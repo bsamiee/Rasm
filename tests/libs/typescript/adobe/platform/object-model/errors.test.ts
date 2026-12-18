@@ -1,23 +1,34 @@
 import { assert, describe, it } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { ErrorReporter, Option } from 'effect';
+import { Effect, ErrorReporter, Option, Queue } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(ObjectModelError, () => {
-    it('preserves the signed integer from a numbered host exception in reporting and the cause', () => {
-        const cause = Object.assign(new Error('cannot write'), { number: -54 });
-        const error = ObjectModelError.thrown('write', Option.some(9))(cause);
-        assert.strictEqual(error.cause, cause);
-        assert.deepStrictEqual(error.number, Option.some(-54));
-        assert.strictEqual(error.message, 'write: thrown (9) (error -54)');
-        assert.deepStrictEqual(error[ErrorReporter.attributes], { subject: 'write', reason: 'Thrown', line: 9, number: -54 });
+    it.each([
+        { cause: Object.assign(new Error('cannot write'), { number: -54 }), number: Option.some(-54) },
+        { cause: { number: '54' }, number: Option.none() },
+        { cause: { number: 2.5 }, number: Option.none() },
+        { cause: undefined, number: Option.none() },
+    ])('reads $number as the host error number of $cause', ({ cause, number }) => {
+        assert.deepStrictEqual(ObjectModelError.refused('save')(cause).number, number);
     });
 
-    it.each([{ number: '54' }, { number: 2.5 }])('does not promote malformed host number from %j', (cause) => {
-        const error = ObjectModelError.refused('save')(cause);
-        assert.deepStrictEqual(error.number, Option.none());
-        assert.strictEqual(error.message, 'save: refused');
-        assert.deepStrictEqual(error[ErrorReporter.attributes], { subject: 'save', reason: 'Refused' });
-    });
+    it.effect.each([
+        { error: ObjectModelError.unavailable('application')({ number: -1712 }), reports: [{ severity: 'Warn', attributes: { subject: 'application', reason: 'Unavailable', number: -1712 } }] },
+        { error: ObjectModelError.invalid('script')(), reports: [] },
+        { error: ObjectModelError.refused('save')(), reports: [] },
+        { error: ObjectModelError.from({ _tag: 'Cancelled' }, 'export')(), reports: [] },
+        { error: ObjectModelError.thrown('script', Option.some(9))(), reports: [] },
+    ])(
+        'sends $reports to error reporters when a host answers $error.reason._tag',
+        Effect.fnUntraced(function* ({ error, reports }) {
+            const received = yield* Queue.unbounded<unknown>();
+            const reporter = ErrorReporter.make(({ severity, attributes }) => {
+                Queue.offerUnsafe(received, { severity, attributes });
+            });
+            yield* Effect.fail(error).pipe(Effect.withErrorReporting, Effect.provideService(ErrorReporter.CurrentErrorReporters, new Set([reporter])), Effect.flip);
+            assert.deepStrictEqual(yield* Queue.clear(received), reports);
+        }),
+    );
 });

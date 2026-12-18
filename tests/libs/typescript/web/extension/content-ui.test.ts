@@ -1,170 +1,212 @@
-import { expect, onTestFinished } from 'vitest';
-import { browserExtension } from '#/browser-extension';
+import { expect } from 'vitest';
+import { it } from '#/unpacked-extension';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OPTIONS = { tag: 'drawing-overlay', surface: 'div', mode: 'closed', css: '[popover] { margin: 0; }', zoom: 1.25 } as const;
+const OPTIONS = { tag: 'drawing-overlay', surface: 'div', mode: 'closed', css: '', zoom: 1.25 } as const;
+const DARK = '@layer components { [popover] { color-scheme: dark; } }';
+const LIGHT = '@layer components { [popover] { color-scheme: light; } }';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-browserExtension.it('localizes accessible text and input hints, including nested inert templates, from the loaded locale', async ({ page }) => {
-    const nested = await page.evaluate(() => {
-        const { fixture } = globalThis.window;
-        document.body.innerHTML = '<main><h1 data-message="title"></h1><input aria-label="Drawing filter" data-message="query" value="existing"><template><button data-message="title"></button><template><span data-message="title"></span></template></template><span>Filename</span></main>';
-        const root = fixture.Option.fromNullishOr(document.querySelector('main')).pipe(fixture.Option.getOrThrowWith(() => new Error('Fixture markup missing')));
-        const template = fixture.Option.fromNullishOr(root.querySelector('template')).pipe(fixture.Option.getOrThrowWith(() => new Error('Fixture markup missing')));
-        fixture.ContentUi.localize(root);
-        root.append(template.content.cloneNode(true));
-        return template.content.querySelector('template')?.content.querySelector('span')?.textContent;
+it('localizes text, input hints, and nested templates in the language of the browser', async ({ page }) => {
+    const localized = await page.evaluate(() => {
+        const main = document.createElement('main');
+        main.innerHTML = '<h1 data-message="title"></h1><input data-message="query" value="hatch"><template><button data-message="title"></button><template><span data-message="title"></span></template></template><span>Filename</span>';
+        globalThis.window.modules.ContentUi.localize(main);
+        return main.outerHTML;
     });
-    const root = page.getByRole('main');
-    const field = root.getByRole('textbox', { name: 'Drawing filter' });
-    const actual = await Promise.all([root.getByRole('heading', { name: 'Choose a drawing' }).count(), root.getByRole('button', { name: 'Choose a drawing' }).count(), field.getAttribute('placeholder'), field.inputValue(), root.getAttribute('lang'), root.getAttribute('dir'), root.getByText('Filename').count()]);
 
-    expect([...actual, nested]).toStrictEqual([1, 1, 'Filter drawings', 'existing', 'en-US', 'ltr', 1, 'Choose a drawing']);
+    expect(localized).toBe(
+        '<main lang="en-US" dir="ltr"><h1 data-message="title">Choose a drawing</h1><input data-message="query" value="hatch" placeholder="Filter drawings"><template><button data-message="title">Choose a drawing</button><template><span data-message="title">Choose a drawing</span></template></template><span>Filename</span></main>',
+    );
 });
 
-browserExtension.it('opens a single manual popover in a closed shadow root, keeps its signal on repeat open and restores focus into a previously closed shadow', async ({ page }) => {
-    const result = await page.evaluate((options) => {
-        const { fixture } = globalThis.window;
-        const owner = document.createElement('section');
-        const prior = owner.attachShadow({ mode: 'closed' });
-        const input = document.createElement('input');
-        prior.append(input);
-        document.body.append(owner);
-        input.focus();
-        const first = fixture.openUi(options);
-        const root = fixture.Option.liftPredicate(first.surface.getRootNode(), (node): node is ShadowRoot => node instanceof ShadowRoot).pipe(fixture.Option.getOrThrowWith(() => new TypeError('Content UI is not shadow mounted')));
-        const control = document.createElement('button');
-        control.textContent = 'Select drawing';
-        first.surface.append(control);
-        control.focus();
-        const second = fixture.openUi(options);
-        const state = {
-            count: document.querySelectorAll(options.tag).length,
-            closed: root.host.shadowRoot === null,
-            popover: first.surface.popover,
-            opened: first.surface.matches(':popover-open'),
-            focused: root.activeElement === control,
-            sameSurface: first.surface === second.surface,
-            sameSignal: first.signal === second.signal,
-            zoom: first.surface.style.getPropertyValue('--page-zoom'),
-        };
-        fixture.ContentUi.close(first.surface);
-        return { ...state, restored: prior.activeElement === input };
+it('opens a manual popover in a shadow root page scripts cannot read', async ({ page }) => {
+    const opened = await page.evaluate((options) => {
+        const { ContentUi, Option } = globalThis.window.modules;
+        const { surface } = Option.getOrThrow(ContentUi.open(options));
+        return { shadowRoot: document.querySelector(options.tag)?.shadowRoot, popover: surface.popover, open: surface.matches(':popover-open'), zoom: surface.style.getPropertyValue('--page-zoom') };
     }, OPTIONS);
 
-    expect(result).toStrictEqual({ count: 1, closed: true, popover: 'manual', opened: true, focused: true, sameSurface: true, sameSignal: true, zoom: '1.25', restored: true });
-
-    await page.locator(OPTIONS.tag).waitFor({ state: 'detached' });
+    expect(opened).toStrictEqual({ shadowRoot: null, popover: 'manual', open: true, zoom: '1.25' });
 });
 
-browserExtension.it('layers its base reset below consumer layers, defers reveal until ready, reuses base sheet on setCss, and guards detached reveal', async ({ page }) => {
-    const result = await page.evaluate((options) => {
-        const { fixture } = globalThis.window;
-        const handle = fixture.openUi({ ...options, deferred: true, css: ['@layer components { :host > [popover] { color-scheme: dark; } }'] });
-        const root = fixture.Option.liftPredicate(handle.surface.getRootNode(), (node): node is ShadowRoot => node instanceof ShadowRoot).pipe(fixture.Option.getOrThrowWith(() => new TypeError('Content UI is not shadow mounted')));
-        const [baseSheet] = root.adoptedStyleSheets;
-        const beforeReveal = { inert: handle.surface.inert, opened: handle.surface.matches(':popover-open') };
-        handle.reveal();
-        const afterReveal = { inert: handle.surface.inert, opened: handle.surface.matches(':popover-open'), scheme: getComputedStyle(handle.surface).colorScheme };
-        handle.setCss('@layer components { :host > [popover] { color-scheme: light; } }');
-        const reusedBase = root.adoptedStyleSheets[0] === baseSheet;
-        const updatedScheme = getComputedStyle(handle.surface).colorScheme;
-        fixture.ContentUi.close(handle.surface);
-        root.host.remove();
-        handle.reveal();
-        return { beforeReveal, afterReveal, reusedBase, updatedScheme, detachedAfterReveal: !handle.surface.isConnected };
+it('updates the open surface when opened again', async ({ page }) => {
+    const reopened = await page.evaluate(
+        ({ options, dark, light }) => {
+            const { ContentUi, Option } = globalThis.window.modules;
+            const first = Option.getOrThrow(ContentUi.open({ ...options, css: dark }));
+            const second = Option.getOrThrow(ContentUi.open({ ...options, css: light, zoom: 2, deferred: true }));
+            return {
+                hosts: document.querySelectorAll(options.tag).length,
+                sameSurface: second.surface === first.surface,
+                sameSignal: second.signal === first.signal,
+                zoom: second.surface.style.getPropertyValue('--page-zoom'),
+                scheme: getComputedStyle(second.surface).colorScheme,
+                inert: second.surface.inert,
+                open: second.surface.matches(':popover-open'),
+            };
+        },
+        { options: OPTIONS, dark: DARK, light: LIGHT },
+    );
+
+    expect(reopened).toStrictEqual({ hosts: 1, sameSurface: true, sameSignal: true, zoom: '2', scheme: 'light', inert: false, open: true });
+});
+
+it('returns focus into the closed shadow root that held it', async ({ page }) => {
+    const focused = await page.evaluate((options) => {
+        const { ContentUi, Option } = globalThis.window.modules;
+        const field = document.createElement('input');
+        const section = document.createElement('section');
+        const root = section.attachShadow({ mode: 'closed' });
+        root.append(field);
+        document.body.append(section);
+        field.focus();
+        const { surface } = Option.getOrThrow(ContentUi.open(options));
+        const button = document.createElement('button');
+        surface.append(button);
+        button.focus();
+        const taken = root.activeElement === null;
+        ContentUi.close(surface);
+        return { taken, returned: root.activeElement === field };
     }, OPTIONS);
 
-    expect(result).toStrictEqual({ beforeReveal: { inert: true, opened: false }, afterReveal: { inert: false, opened: true, scheme: 'dark' }, reusedBase: true, updatedScheme: 'light', detachedAfterReveal: true });
+    expect(focused).toStrictEqual({ taken: true, returned: true });
 });
 
-browserExtension.it('updates zoom and stylesheets on repeat ContentUi.open without leaving an open popover inert', async ({ page }) => {
-    const result = await page.evaluate((options) => {
-        const { fixture } = globalThis.window;
-        const first = fixture.openUi({ ...options, zoom: 1.25, css: '@layer components { :host > [popover] { color-scheme: dark; } }' });
-        const root = fixture.Option.liftPredicate(first.surface.getRootNode(), (node): node is ShadowRoot => node instanceof ShadowRoot).pipe(fixture.Option.getOrThrowWith(() => new TypeError('Content UI is not shadow mounted')));
-        const [baseSheet] = root.adoptedStyleSheets;
-        const before = { zoom: first.surface.style.getPropertyValue('--page-zoom'), scheme: getComputedStyle(first.surface).colorScheme, inert: first.surface.inert, opened: first.surface.matches(':popover-open') };
-        const second = fixture.openUi({ ...options, zoom: 2, css: '@layer components { :host > [popover] { color-scheme: light; } }', deferred: true });
-        const after = {
-            sameSurface: first.surface === second.surface,
-            sameSignal: first.signal === second.signal,
-            reusedBase: root.adoptedStyleSheets[0] === baseSheet,
-            zoom: second.surface.style.getPropertyValue('--page-zoom'),
-            scheme: getComputedStyle(second.surface).colorScheme,
-            inert: second.surface.inert,
-            opened: second.surface.matches(':popover-open'),
-        };
-        fixture.ContentUi.close(second.surface);
-        return { before, after };
+it('keeps a deferred surface hidden and inert until revealed', async ({ page }) => {
+    const states = await page.evaluate((options) => {
+        const { ContentUi, Option } = globalThis.window.modules;
+        const { surface, reveal } = Option.getOrThrow(ContentUi.open({ ...options, deferred: true }));
+        const read = () => ({ inert: surface.inert, open: surface.matches(':popover-open') });
+        const deferred = read();
+        reveal();
+        return { deferred, revealed: read() };
     }, OPTIONS);
 
-    expect(result).toStrictEqual({ before: { zoom: '1.25', scheme: 'dark', inert: false, opened: true }, after: { sameSurface: true, sameSignal: true, reusedBase: true, zoom: '2', scheme: 'light', inert: false, opened: true } });
+    expect(states).toStrictEqual({ deferred: { inert: true, open: false }, revealed: { inert: false, open: true } });
 });
 
-browserExtension.it('returns Option.none() without throwing on non-HTML image/svg+xml documents', async ({ extension: { context } }) => {
-    const svgPage = await context.newPage();
-    onTestFinished(() => svgPage.close());
-    await svgPage.goto(`${browserExtension.host}graphic.svg`);
+it('refuses to reveal a surface removed from its page', async ({ page }) => {
+    const revealed = await page.evaluate((options) => {
+        const { ContentUi, Option } = globalThis.window.modules;
+        const { surface, reveal } = Option.getOrThrow(ContentUi.open({ ...options, deferred: true }));
+        ContentUi.close(surface);
+        return reveal();
+    }, OPTIONS);
 
-    await expect.poll(() => svgPage.evaluate(() => document.documentElement.dataset['contentUi'])).toBe('none');
+    expect(revealed).toBe(false);
 });
 
-browserExtension.it('aborts detached hosts and scoped mounts, then allocates a new live signal when reopened', async ({ page }) => {
-    const state = await page.evaluate(async (options) => {
-        const { fixture } = globalThis.window;
-        const first = fixture.openUi(options);
-        const host = fixture.Option.fromNullishOr(document.querySelector(options.tag)).pipe(fixture.Option.getOrThrowWith(() => new Error('Content UI host missing')));
-        host.remove();
-        await fixture.whenAborted(first.signal);
-        const { mounted, active } = await fixture.Effect.runPromise(
-            fixture.Effect.scoped(
-                fixture.Effect.map(fixture.ContentUi.mount(options), (found) => {
-                    const current = fixture.Option.getOrThrowWith(found, () => new Error('Content UI mount returned none'));
-                    return { mounted: current, active: current.surface.matches(':popover-open') && !current.signal.aborted };
-                }),
-            ),
+it('lets styles of its caller win over its reset, and replaces them', async ({ page }) => {
+    const schemes = await page.evaluate(
+        ({ options, dark, light }) => {
+            const { ContentUi, Option } = globalThis.window.modules;
+            const { surface, setCss } = Option.getOrThrow(ContentUi.open({ ...options, css: [dark] }));
+            const opened = getComputedStyle(surface).colorScheme;
+            setCss(light);
+            return { opened, replaced: getComputedStyle(surface).colorScheme };
+        },
+        { options: OPTIONS, dark: DARK, light: LIGHT },
+    );
+
+    expect(schemes).toStrictEqual({ opened: 'dark', replaced: 'light' });
+});
+
+it('opens nothing in an SVG document', async ({ page, website }) => {
+    await website.goto('/drawing.svg');
+    await page.evaluate(async (url) => {
+        const { Effect, Scripting, findTab, overlay } = globalThis.window.modules;
+        await Effect.runPromise(Scripting.inject({ tabId: await findTab(url) }, { kind: 'script', file: overlay }));
+    }, website.url());
+
+    await expect(website.evaluate(() => document.documentElement.dataset['overlay'])).resolves.toBe('none');
+});
+
+it('aborts its signal when its host leaves the page, and opens with a live one afterwards', async ({ page }) => {
+    const aborted = await page.evaluate(async (options) => {
+        const { ContentUi, Option } = globalThis.window.modules;
+        const first = Option.getOrThrow(ContentUi.open(options));
+        const { promise, resolve } = Promise.withResolvers<unknown>();
+        first.signal.addEventListener('abort', resolve, { once: true });
+        document.querySelector(options.tag)?.remove();
+        await promise;
+        return { first: first.signal.aborted, second: Option.getOrThrow(ContentUi.open(options)).signal.aborted };
+    }, OPTIONS);
+
+    expect(aborted).toStrictEqual({ first: true, second: false });
+});
+
+it('closes a mounted surface with its scope', async ({ page }) => {
+    const hosts = await page.evaluate(async (options) => {
+        const { ContentUi, Effect, Option } = globalThis.window.modules;
+        const count = () => document.querySelectorAll(options.tag).length;
+        const { promise, resolve } = Promise.withResolvers<unknown>();
+        const mounted = await ContentUi.mount(options).pipe(
+            Effect.map((found) => {
+                Option.getOrThrow(found).signal.addEventListener('abort', resolve, { once: true });
+                return count();
+            }),
+            Effect.scoped,
+            Effect.runPromise,
         );
-        await fixture.whenAborted(mounted.signal);
-        return { detached: first.signal.aborted, distinct: first.signal !== mounted.signal, active, released: mounted.signal.aborted, hostCount: document.querySelectorAll(options.tag).length };
+        await promise;
+        return { mounted, released: count() };
     }, OPTIONS);
 
-    expect(state).toStrictEqual({ detached: true, distinct: true, active: true, released: true, hostCount: 0 });
+    expect(hosts).toStrictEqual({ mounted: 1, released: 0 });
 });
 
-browserExtension.it('retains the host during animated transition and keyframe closes until animations complete', async ({ page }) => {
-    const result = await page.evaluate(async (options) => {
-        const { fixture } = globalThis.window;
-        const transitionHandle = fixture.openUi({ ...options, css: '[popover] { opacity: 0; transition: opacity 60s, display 60s allow-discrete, overlay 60s allow-discrete; } [popover]:popover-open { opacity: 1; }' });
-        const transition = await fixture.closeAnimated(transitionHandle.surface, transitionHandle.signal);
-        const keyframeHandle = fixture.openUi({ ...options, css: '@keyframes exit { 0% { opacity: 1; } 100% { opacity: 0; } } :host > [popover] { animation: exit 60s linear; transition: display 60s allow-discrete, overlay 60s allow-discrete; } :host > [popover]:popover-open { animation: none; }' });
-        const keyframe = await fixture.closeAnimated(keyframeHandle.surface, keyframeHandle.signal);
-        return { transition, keyframe };
-    }, OPTIONS);
+it.for([
+    { motion: 'transition', css: '[popover] { opacity: 0; transition: opacity 60s, display 60s allow-discrete, overlay 60s allow-discrete; } [popover]:popover-open { opacity: 1; }' },
+    { motion: 'keyframe animation', css: '@keyframes exit { to { opacity: 0; } } [popover] { animation: exit 60s linear; transition: display 60s allow-discrete, overlay 60s allow-discrete; } [popover]:popover-open { animation: none; }' },
+])('stays in the page until its closing $motion ends', async ({ css }, { page }) => {
+    const states = await page.evaluate(
+        async (options) => {
+            const { ContentUi, Option } = globalThis.window.modules;
+            const { surface, signal } = Option.getOrThrow(ContentUi.open(options));
+            const toggled = () => {
+                const { promise, resolve } = Promise.withResolvers<unknown>();
+                surface.addEventListener('toggle', resolve, { once: true });
+                return promise;
+            };
+            await toggled();
+            const visible = surface.checkVisibility({ opacityProperty: true });
+            const closed = toggled();
+            ContentUi.close(surface);
+            await closed;
+            const closing = surface.isConnected;
+            const { promise, resolve } = Promise.withResolvers<unknown>();
+            signal.addEventListener('abort', resolve, { once: true });
+            surface.getAnimations().forEach((animation) => animation.finish());
+            await promise;
+            return { visible, closing, ended: surface.isConnected };
+        },
+        { ...OPTIONS, css },
+    );
 
-    expect(result).toStrictEqual({ transition: { opacityBefore: '1', retained: true, animated: true, disconnected: true, aborted: true }, keyframe: { opacityBefore: '1', retained: true, animated: true, disconnected: true, aborted: true } });
+    expect(states).toStrictEqual({ visible: true, closing: true, ended: false });
 });
 
-browserExtension.it('forwards native tab zoom changes through Scripting.forwardZoom until close detaches the listener', async ({ extension: { context }, page }) => {
-    const host = await context.newPage();
-    onTestFinished(() => host.close());
-    await host.goto(browserExtension.host);
-    const surface = host.getByRole('status');
-    await surface.waitFor();
+it('follows the zoom of its tab until it closes', async ({ page, website }) => {
+    const setZoom = (zoom: number) =>
+        page.evaluate(
+            async ({ url, factor }) => {
+                await browser.tabs.setZoom(await globalThis.window.modules.findTab(url), factor);
+            },
+            { url: website.url(), factor: zoom },
+        );
+    await page.evaluate(async (url) => {
+        const { Effect, Scripting, findTab, overlay } = globalThis.window.modules;
+        await Effect.runPromise(Scripting.inject({ tabId: await findTab(url) }, { kind: 'script', file: overlay }));
+    }, website.url());
+    await setZoom(1.5);
+    await website.locator('html[data-tab-zoom="1.5"][data-surface-zoom="1.5"]').waitFor({ state: 'attached' });
+    await website.getByRole('status').click();
+    await website.locator(OPTIONS.tag).waitFor({ state: 'detached' });
+    await setZoom(1.25);
+    await website.locator('html[data-tab-zoom="1.25"]').waitFor({ state: 'attached' });
 
-    await expect(surface.evaluate((item) => item.style.getPropertyValue('--page-zoom'))).resolves.toBe('1');
-
-    await page.evaluate(({ url, zoom }) => globalThis.window.fixture.setZoom(url, zoom), { url: browserExtension.host, zoom: 1.5 });
-
-    await expect.poll(() => surface.evaluate((item) => item.style.getPropertyValue('--page-zoom'))).toBe('1.5');
-
-    await surface.click();
-    await host.locator('zoom-fixture').waitFor({ state: 'detached' });
-
-    await page.evaluate(({ url, zoom }) => globalThis.window.fixture.setZoom(url, zoom), { url: browserExtension.host, zoom: 1.25 });
-
-    await expect.poll(() => host.evaluate(() => document.documentElement.dataset['delivered'])).toBe('1.25');
-    await expect(host.evaluate(() => document.documentElement.dataset['zoom'])).resolves.toBe('1.5');
+    await expect(website.evaluate(() => document.documentElement.dataset['surfaceZoom'])).resolves.toBe('1.5');
 });

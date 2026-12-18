@@ -1,141 +1,178 @@
+import { assert, describe, it } from '@effect/vitest';
 import { ExtensionEvents } from '@rasm/web-extension/events';
-import { Array, Context, Deferred, Effect, Exit, Fiber, Logger, MutableRef, Ref, Schema, Scope, Stream } from 'effect';
-import { expect, it } from 'vitest';
+import { Context, Deferred, Effect, Fiber, Logger, Queue, Stream } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PositiveId = Schema.Int.check(Schema.isGreaterThan(0));
+class ChromeEvent<Args extends readonly unknown[], Filter extends readonly unknown[] = readonly []> {
+    readonly #listeners = new Map<(...args: Args) => void, Filter>();
 
-class Prefix extends Context.Service<Prefix, string>()('@rasm/test-web-extension/events.test/Prefix') {}
+    get filters() {
+        return this.#listeners.values().toArray();
+    }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    addListener(listener: (...args: Args) => void, ...filter: Filter) {
+        this.#listeners.set(listener, filter);
+    }
 
-const makeEvent = <Args extends readonly unknown[], Extra extends readonly unknown[] = readonly []>() => {
-    const listeners = new Map<(...args: Args) => void, Extra>();
-    const addCalls = MutableRef.make<readonly Extra[]>([]);
-    return {
-        event: {
-            addListener: (callback: (...args: Args) => void, ...extra: Extra): void => {
-                listeners.set(callback, extra);
-                MutableRef.update(addCalls, Array.append(extra));
-            },
-            removeListener: (callback: (...args: Args) => void): void => {
-                listeners.delete(callback);
-            },
-        },
-        emit: (...args: Args): void => {
-            [...listeners.keys()].forEach((listener) => listener(...args));
-        },
-        size: () => listeners.size,
-        filters: () => MutableRef.get(addCalls),
-    };
-};
+    removeListener(listener: (...args: Args) => void) {
+        this.#listeners.delete(listener);
+    }
+
+    emit(...args: Args) {
+        this.#listeners.keys().forEach((listener) => listener(...args));
+    }
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Window extends Context.Service<Window, number>()('@rasm/test-web-extension/events.test/Window') {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('streams Chrome events with optional filters and detaches on stream end', async () => {
-    const tabs = makeEvent<[tabId: number, url: string]>();
-    const windows = makeEvent<[windowId: number], [filter?: { readonly windowTypes: readonly string[] }]>();
+describe('ExtensionEvents.stream', () => {
+    it.effect(
+        'emits the arguments of each event and stops listening when it ends',
+        Effect.fnUntraced(function* () {
+            const event = new ChromeEvent<[tab: number, url: string]>();
+            const collected = yield* ExtensionEvents.stream(event).pipe(Stream.take(2), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
+            event.emit(1, 'https://a.test');
+            event.emit(2, 'https://b.test');
+            assert.deepStrictEqual(yield* Fiber.join(collected), [
+                [1, 'https://a.test'],
+                [2, 'https://b.test'],
+            ]);
+            assert.deepStrictEqual(event.filters, []);
+        }),
+    );
 
-    const result = await Effect.gen(function* () {
-        const tabFiber = yield* ExtensionEvents.stream(tabs.event).pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped);
-        const winFiber = yield* ExtensionEvents.stream(windows.event, { extra: [{ windowTypes: ['normal'] }] }).pipe(Stream.take(1), Stream.runCollect, Effect.forkScoped);
-        yield* Effect.yieldNow;
-        const activeCounts = { tabs: tabs.size(), windows: windows.size() };
-        tabs.emit(1, 'https://a.test');
-        tabs.emit(2, 'https://b.test');
-        windows.emit(7);
-        const receivedTabs = yield* Fiber.join(tabFiber);
-        const receivedWindows = yield* Fiber.join(winFiber);
-        return { activeCounts, detachedCounts: { tabs: tabs.size(), windows: windows.size() }, receivedTabs, receivedWindows, filters: windows.filters() };
-    }).pipe(Effect.scoped, Effect.runPromise);
+    it.effect(
+        'listens through the filter it is given',
+        Effect.fnUntraced(function* () {
+            const event = new ChromeEvent<[window: number], [filter?: { readonly windowTypes: readonly string[] }]>();
+            yield* ExtensionEvents.stream(event, { extra: [{ windowTypes: ['normal'] }] }).pipe(Stream.runDrain, Effect.forkChild({ startImmediately: true }));
+            assert.deepStrictEqual(event.filters, [[{ windowTypes: ['normal'] }]]);
+        }),
+    );
 
-    expect(result).toStrictEqual({
-        activeCounts: { tabs: 1, windows: 1 },
-        detachedCounts: { tabs: 0, windows: 0 },
-        receivedTabs: [
-            [1, 'https://a.test'],
-            [2, 'https://b.test'],
-        ],
-        receivedWindows: [[7]],
-        filters: [[{ windowTypes: ['normal'] }]],
-    });
+    it.effect(
+        'drops events beyond a full dropping buffer',
+        Effect.fnUntraced(function* () {
+            const event = new ChromeEvent<[value: number]>();
+            const drained = yield* Deferred.make<void>();
+            const collected = yield* ExtensionEvents.stream(event, { bufferSize: 2, strategy: 'dropping' }).pipe(
+                Stream.tap(([value]) => (value === 2 ? Deferred.succeed(drained, undefined) : Effect.void)),
+                Stream.take(3),
+                Stream.runCollect,
+                Effect.forkChild({ startImmediately: true }),
+            );
+            [1, 2, 3, 4].forEach((value) => event.emit(value));
+            yield* Deferred.await(drained);
+            event.emit(5);
+            assert.deepStrictEqual(yield* Fiber.join(collected), [[1], [2], [5]]);
+        }),
+    );
 });
 
-it('registers scoped sync and Effect handlers, isolates handler failures, and interrupts in-flight fibers on close', async () => {
-    const clicks = makeEvent<[id: number]>();
-    const hangs = makeEvent<[]>();
-    const syncSource = makeEvent<[value: string], [filter?: { readonly tag: string }]>();
-    const syncSeen = MutableRef.make<readonly string[]>([]);
+describe('ExtensionEvents.listen', () => {
+    it.effect(
+        'listens through its filter until its scope closes',
+        Effect.fnUntraced(function* () {
+            const event = new ChromeEvent<[tag: string], [filter: { readonly tag: string }]>();
+            const heard = yield* Queue.unbounded<string>();
+            yield* Effect.scoped(
+                Effect.gen(function* () {
+                    yield* ExtensionEvents.listen(
+                        event,
+                        (tag) => {
+                            Queue.offerUnsafe(heard, tag);
+                        },
+                        { tag: 'main' },
+                    );
+                    assert.deepStrictEqual(event.filters, [[{ tag: 'main' }]]);
+                    event.emit('main');
+                }),
+            );
+            event.emit('late');
+            assert.deepStrictEqual(yield* Queue.clear(heard), ['main']);
+        }),
+    );
+});
 
-    const result = await Effect.gen(function* () {
-        const handled = yield* Ref.make<readonly string[]>([]);
-        const started = yield* Deferred.make<void>();
-        const interrupted = yield* Deferred.make<boolean>();
-        const scope = yield* Scope.make();
-
-        yield* ExtensionEvents.listen(
-            syncSource.event,
-            (value) => {
-                MutableRef.update(syncSeen, Array.append(value));
+describe('ExtensionEvents.handle', () => {
+    it.effect.each([
+        { outcome: 'fails', handled: Effect.fail('refused') },
+        { outcome: 'dies', handled: Effect.die(new Error('broken')) },
+    ])(
+        'handles the next event after a handler $outcome',
+        Effect.fnUntraced(
+            function* ({ handled }) {
+                const event = new ChromeEvent<[id: number]>();
+                const seen = yield* Queue.unbounded<number>();
+                yield* ExtensionEvents.handle(event, (id) => (id === 1 ? handled : Queue.offer(seen, id)));
+                event.emit(1);
+                event.emit(2);
+                assert.strictEqual(yield* Queue.take(seen), 2);
             },
-            { tag: 'main' },
-        ).pipe(Effect.provideService(Scope.Scope, scope));
-        yield* ExtensionEvents.handle(clicks.event, (id) =>
-            Effect.gen(function* () {
-                const prefix = yield* Prefix;
-                const valid = yield* Schema.decodeEffect(PositiveId)(id);
-                yield* Ref.update(handled, Array.append(`${prefix}:${valid}`));
-            }),
-        ).pipe(Effect.provideService(Prefix, 'tab'), Effect.provideService(Scope.Scope, scope), Effect.provide(Logger.layer([])));
-        yield* ExtensionEvents.handle(hangs.event, () =>
-            Deferred.succeed(started, undefined).pipe(
-                Effect.andThen(Effect.never),
-                Effect.onInterrupt(() => Deferred.succeed(interrupted, true)),
-            ),
-        ).pipe(Effect.provideService(Scope.Scope, scope), Effect.provide(Logger.layer([])));
+            Effect.provide(Logger.layer([])),
+        ),
+    );
 
-        syncSource.emit('hello');
-        clicks.emit(0);
-        clicks.emit(1);
-        hangs.emit();
-        yield* Deferred.await(started);
-        clicks.emit(2);
-        yield* Effect.yieldNow;
-        yield* Scope.close(scope, Exit.void);
+    it.effect(
+        'runs handlers with the services of its caller',
+        Effect.fnUntraced(function* () {
+            const event = new ChromeEvent<[tab: number]>();
+            const seen = yield* Queue.unbounded<readonly [window: number, tab: number]>();
+            yield* ExtensionEvents.handle(event, (tab) => Effect.flatMap(Window, (window) => Queue.offer(seen, [window, tab]))).pipe(Effect.provideService(Window, 7));
+            event.emit(2);
+            assert.deepStrictEqual(yield* Queue.take(seen), [7, 2]);
+        }),
+    );
 
-        return { syncSeen: MutableRef.get(syncSeen), syncFilters: syncSource.filters(), handled: yield* Ref.get(handled), interrupted: yield* Deferred.await(interrupted), detached: { clicks: clicks.size(), hangs: hangs.size(), sync: syncSource.size() } };
-    }).pipe(Effect.runPromise);
-
-    expect(result).toStrictEqual({ syncSeen: ['hello'], syncFilters: [[{ tag: 'main' }]], handled: ['tab:1', 'tab:2'], interrupted: true, detached: { clicks: 0, hangs: 0, sync: 0 } });
+    it.effect(
+        'interrupts running handlers and stops listening when its scope closes',
+        Effect.fnUntraced(function* () {
+            const event = new ChromeEvent<[]>();
+            const [started, interrupted] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
+            yield* Effect.scoped(
+                Effect.gen(function* () {
+                    yield* ExtensionEvents.handle(event, () =>
+                        Deferred.succeed(started, undefined).pipe(
+                            Effect.andThen(Effect.never),
+                            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+                        ),
+                    );
+                    event.emit();
+                    yield* Deferred.await(started);
+                }),
+            );
+            yield* Deferred.await(interrupted);
+            assert.deepStrictEqual(event.filters, []);
+        }),
+    );
 });
 
-it('resolves ExtensionEvents.once on first emission and cleans up on interruption', async () => {
-    const source = makeEvent<[code: string]>();
-    const pending = makeEvent<[code: string]>();
+describe('ExtensionEvents.once', () => {
+    it.effect(
+        'answers the first event alone',
+        Effect.fnUntraced(function* () {
+            const event = new ChromeEvent<[code: string]>();
+            const answered = yield* Effect.forkChild(ExtensionEvents.once(event), { startImmediately: true });
+            event.emit('ready');
+            assert.deepStrictEqual(event.filters, []);
+            event.emit('late');
+            assert.deepStrictEqual(yield* Fiber.join(answered), ['ready']);
+        }),
+    );
 
-    const result = await Effect.gen(function* () {
-        const waiting = yield* Effect.forkChild(ExtensionEvents.once(source.event));
-        const cancelling = yield* Effect.forkChild(ExtensionEvents.once(pending.event));
-        yield* Effect.yieldNow;
-        const before = { source: source.size(), pending: pending.size() };
-        source.emit('ready');
-        yield* Fiber.interrupt(cancelling);
-        const value = yield* Fiber.join(waiting);
-        return { before, value, after: { source: source.size(), pending: pending.size() } };
-    }).pipe(Effect.runPromise);
-
-    expect(result).toStrictEqual({ before: { source: 1, pending: 1 }, value: ['ready'], after: { source: 0, pending: 0 } });
-});
-
-it('forwards bufferSize and strategy options on ExtensionEvents.stream', async () => {
-    const source = makeEvent<[value: number]>();
-    const dropped = await Effect.gen(function* () {
-        const fiber = yield* ExtensionEvents.stream(source.event, { bufferSize: 2, strategy: 'dropping' }).pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped);
-        yield* Effect.yieldNow;
-        [1, 2, 3, 4].forEach((value) => source.emit(value));
-        return yield* Fiber.join(fiber);
-    }).pipe(Effect.scoped, Effect.runPromise);
-
-    expect(dropped).toStrictEqual([[1], [2]]);
+    it.effect(
+        'stops listening when interrupted',
+        Effect.fnUntraced(function* () {
+            const event = new ChromeEvent<[code: string]>();
+            const waiting = yield* Effect.forkChild(ExtensionEvents.once(event), { startImmediately: true });
+            assert.lengthOf(event.filters, 1);
+            yield* Fiber.interrupt(waiting);
+            assert.deepStrictEqual(event.filters, []);
+        }),
+    );
 });

@@ -1,1 +1,1 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"], "types": ["chrome", "node"] }, "references": [{ "path": "../../../../../libs/typescript/web/extension" }] }
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"], "types": ["chrome", "node", "@rasm/web-extension/client"] }, "references": [{ "path": "../../../../../libs/typescript/web/extension" }] }

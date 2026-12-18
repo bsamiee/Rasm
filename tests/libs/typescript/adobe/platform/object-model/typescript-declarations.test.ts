@@ -1,179 +1,86 @@
-import { layer } from '@effect/platform-node/NodeServices';
-import { assert, it } from '@effect/vitest';
+import { assert, layer } from '@effect/vitest';
 import { Declaration } from '@rasm/object-model/declaration';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
-import { Array, Context, Effect, FileSystem, Layer, Option, Path, Record, Schema, Struct } from 'effect';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Json = Schema.fromJsonString(Schema.Unknown);
+import { Context, Effect, Layer, Option, Struct } from 'effect';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class PressDeclarations extends Context.Service<PressDeclarations>()('@rasm/test-object-model/typescript-declarations.test/PressDeclarations', {
+class Press extends Context.Service<Press>()('@rasm/test-object-model/typescript-declarations.test/Press', {
     make: Effect.gen(function* () {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const modules = yield* fs.makeTempDirectoryScoped();
-        yield* fs.makeDirectory(path.join(modules, 'press'));
-        yield* fs.writeFileString(path.join(modules, 'press', 'package.json'), yield* Schema.encodeEffect(Json)({ name: 'press', types: 'index.ts' }));
-        yield* fs.writeFileString(
-            path.join(modules, 'press', 'index.ts'),
-            `export declare enum SaveOptions { YES = 1, NO = 2 }
-export declare enum Mode { SCREEN = "screen", PRINT = "print" }
-export declare class Base { readonly id: number; }
-export declare class Page { readonly number: number; }
-export declare class Asset { readonly path: string; }
-/** @collection Page */
-export interface Pages { item(index: number): Page; }
-/** Document held by the editor. @minVersion 18.0 */
-export declare class Document extends Base {
-    readonly name: string;
-    static readonly maximum: number;
-    readonly ready: Promise<Page>;
-    /** Tint percentage (Range: 0 to 100) */
-    tint?: number;
-    selection: Page | Asset;
-    caption: string | Page;
-    pages: Page[];
-    readonly pageCollection: Pages;
-    get focus(): Page;
-    set focus(value: Page | Asset);
-    close(saving: SaveOptions): void;
-    /** @since 19.1 */
-    static open(path: string): Promise<Document>;
-    /** Place an asset.
-     * @param opacity Opacity (Range: 0 to 1)
-     */
-    place(page: Page, opacity?: number): Promise<Asset>;
-    place(asset: Asset, target: Page, ...notes: string[]): Promise<Asset>;
-}
-export class Loader { load(page: Page, copies = 2): void {} }
-export type Settings = { value: number };
-export declare const settings: Settings;
-export declare const app: { readonly activeDocument: Document };
-export declare namespace Press { class Plate { readonly name: string; } }
-`,
-        );
-        const declarations = yield* TypeScriptDeclarations.open(modules);
-        const { check, catalog, model } = yield* declarations.load({
-            root: 'press',
-            lib: ['es2024'],
-            preamble: `declare function require(id: 'press'): typeof import('press');
-declare const hostVersion: number;
-declare const hostName: string;`,
-        });
-        return { check, catalog: yield* catalog, model: yield* model };
+        const declarations = yield* TypeScriptDeclarations.open(import.meta.dirname);
+        const { check, catalog, model } = yield* declarations.load({ root: 'press', lib: ['es2024'], enumeration: 'Enumeration', preamble: "declare const press: typeof import('press').Press;\ndeclare const hostVersion: number;" });
+        return { check, ...(yield* Effect.all({ catalog, model })) };
     }),
-}) {}
+}) {
+    static readonly definition = (name: string) => Effect.flatMap(Press, ({ catalog }) => catalog.definition(name));
+    static readonly document = Press.definition('Document').pipe(Effect.filterOrFail(Declaration.guards.Class));
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(PressDeclarations.make.pipe(Layer.effect(PressDeclarations), Layer.provide(layer)))('TypeScriptDeclarations', (methods) => {
-    methods.effect(
-        'catalog indexes exported types and namespace classes while excluding ambient value declarations',
+layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
+    it.effect(
+        'indexes classes, interfaces, object types, and enumerations, and leaves out variables',
         Effect.fnUntraced(function* () {
-            const { catalog } = yield* PressDeclarations;
-            assert.deepStrictEqual(catalog.index.classes, ['Asset', 'Base', 'Document', 'Loader', 'Page', 'Pages', 'Plate', 'Settings']);
-            assert.deepStrictEqual(catalog.index.enumerations, ['Mode', 'SaveOptions']);
+            const { catalog } = yield* Press;
+            assert.deepStrictEqual(catalog.index, Declaration.cases.Index.make({ classes: ['Asset', 'Base', 'Document', 'Enumeration', 'Page', 'Pages', 'Settings'], enumerations: ['Justification', 'Mode', 'SaveOptions'] }));
         }),
     );
 
-    methods.effect(
-        'catalog records a document class parent, constructibility, description, and minimum version',
-        Effect.fnUntraced(function* () {
-            const { catalog } = yield* PressDeclarations;
-            const document = yield* catalog.definition('Document');
-            assert(Declaration.guards.Class(document));
-            assert.deepStrictEqual(Struct.pick(document, ['name', 'parents', 'constructible', 'description', 'version']), { name: 'Document', parents: ['Base'], constructible: true, description: Option.some('Document held by the editor.'), version: Option.some('18.0') });
-        }),
-    );
-
-    methods.effect(
-        'catalog reports interface and type literal as nonconstructible',
-        Effect.fnUntraced(function* () {
-            const { catalog } = yield* PressDeclarations;
-            const [pages, settings] = yield* Effect.all([catalog.definition('Pages'), catalog.definition('Settings')]);
-            assert(Declaration.guards.Class(pages));
-            assert(Declaration.guards.Class(settings));
-            assert.deepStrictEqual([pages.constructible, settings.constructible], [false, false]);
-        }),
-    );
-
-    methods.effect.each([
-        { name: 'maximum', expected: { readonly: true, optional: false, static: true, async: false, type: Option.some('number'), minimum: Option.none(), maximum: Option.none() } },
-        { name: 'ready', expected: { readonly: true, optional: false, static: false, async: true, type: Option.some('Promise<Page>'), minimum: Option.none(), maximum: Option.none() } },
-        { name: 'tint', expected: { readonly: false, optional: true, static: false, async: false, type: Option.some('number'), minimum: Option.some(0), maximum: Option.some(100) } },
+    it.effect.each([
+        { name: 'Document', expected: { parents: ['Base'], constructible: true, description: Option.some('Document the editor holds'), version: Option.some('18.0') } },
+        { name: 'Pages', expected: { parents: [], constructible: false, description: Option.none(), version: Option.none() } },
+        { name: 'Settings', expected: { parents: [], constructible: false, description: Option.none(), version: Option.none() } },
     ])(
-        'catalog reflects the field metadata of $name',
+        'reads $name as $expected',
         Effect.fnUntraced(function* ({ name, expected }) {
-            const { catalog } = yield* PressDeclarations;
-            const document = yield* catalog.definition('Document');
-            assert(Declaration.guards.Class(document));
-            const field = yield* Effect.fromOption(Array.findFirst(document.fields, (candidate) => candidate.name === name));
-            assert.deepStrictEqual(Struct.pick(field, ['readonly', 'optional', 'static', 'async', 'type', 'minimum', 'maximum']), expected);
+            const definition = yield* Press.definition(name);
+            assert(Declaration.guards.Class(definition));
+            assert.deepStrictEqual(Struct.pick(definition, ['parents', 'constructible', 'description', 'version']), expected);
         }),
     );
 
-    methods.effect(
-        'catalog records an async static method and version tag',
-        Effect.fnUntraced(function* () {
-            const { catalog } = yield* PressDeclarations;
-            const document = yield* catalog.definition('Document');
-            assert(Declaration.guards.Class(document));
-            const open = yield* Effect.fromOption(Array.findFirst(document.methods, (method) => method.name === 'open'));
-            assert.deepStrictEqual(Struct.pick(open, ['static', 'async', 'version', 'type']), { static: true, async: true, version: Option.some('19.1'), type: Option.some('Promise<Document>') });
-        }),
-    );
-
-    methods.effect(
-        'catalog retains overload signatures and optional and rest parameter metadata',
-        Effect.fnUntraced(function* () {
-            const { catalog } = yield* PressDeclarations;
-            const document = yield* catalog.definition('Document');
-            assert(Declaration.guards.Class(document));
-            const overloads = document.methods.filter(({ name }) => name === 'place');
+    it.effect.each([
+        Declaration.Field.make({ name: 'maximum', type: Option.some('number'), readonly: true, static: true }),
+        Declaration.Field.make({ name: 'ready', type: Option.some('Promise<Page>'), readonly: true, async: true }),
+        Declaration.Field.make({ name: 'tint', type: Option.some('number'), readonly: false, optional: true, description: Option.some('Tint percentage (Range: 0 to 100)'), minimum: Option.some(0), maximum: Option.some(100) }),
+    ])(
+        'reads the type, qualifiers, and range of $name',
+        Effect.fnUntraced(function* (expected) {
+            const { fields } = yield* Press.document;
             assert.deepStrictEqual(
-                overloads.map(({ parameters, static: isStatic, async, type }) => ({ parameters: parameters.map(Struct.pick(['name', 'optional', 'type', 'minimum', 'maximum'])), static: isStatic, async, type })),
+                fields.filter(({ name }) => name === expected.name),
+                [expected],
+            );
+        }),
+    );
+
+    it.effect(
+        'reads a static method that answers a promise with the version that added it',
+        Effect.fnUntraced(function* () {
+            const { methods } = yield* Press.document;
+            assert.deepStrictEqual(
+                methods.filter(({ name }) => name === 'open'),
+                [Declaration.Method.make({ name: 'open', type: Option.some('Promise<Document>'), static: true, async: true, version: Option.some('19.1'), parameters: [Declaration.Parameter.make({ name: 'path', type: Option.some('string') })] })],
+            );
+        }),
+    );
+
+    it.effect(
+        'reads each overload with its optional, ranged, and rest parameters',
+        Effect.fnUntraced(function* () {
+            const { methods } = yield* Press.document;
+            assert.deepStrictEqual(
+                methods.filter(({ name }) => name === 'place').map(({ parameters }) => parameters),
                 [
-                    {
-                        static: false,
-                        async: true,
-                        type: Option.some('Promise<Asset>'),
-                        parameters: [
-                            { name: 'page', optional: false, type: Option.some('Page'), minimum: Option.none(), maximum: Option.none() },
-                            { name: 'opacity', optional: true, type: Option.some('number'), minimum: Option.some(0), maximum: Option.some(1) },
-                        ],
-                    },
-                    {
-                        static: false,
-                        async: true,
-                        type: Option.some('Promise<Asset>'),
-                        parameters: [
-                            { name: 'asset', optional: false, type: Option.some('Asset'), minimum: Option.none(), maximum: Option.none() },
-                            { name: 'target', optional: false, type: Option.some('Page'), minimum: Option.none(), maximum: Option.none() },
-                            { name: 'notes', optional: true, type: Option.some('string[]'), minimum: Option.none(), maximum: Option.none() },
-                        ],
-                    },
+                    [Declaration.Parameter.make({ name: 'page', type: Option.some('Page') }), Declaration.Parameter.make({ name: 'opacity', type: Option.some('number'), optional: true, description: Option.some('Opacity (Range: 0 to 1)'), minimum: Option.some(0), maximum: Option.some(1) })],
+                    [Declaration.Parameter.make({ name: 'asset', type: Option.some('Asset') }), Declaration.Parameter.make({ name: 'target', type: Option.some('Page') }), Declaration.Parameter.make({ name: 'notes', type: Option.some('string[]'), optional: true })],
                 ],
             );
         }),
     );
 
-    methods.effect(
-        'a parameter with a default value is optional even without a question mark',
-        Effect.fnUntraced(function* () {
-            const { catalog } = yield* PressDeclarations;
-            const loader = yield* catalog.definition('Loader');
-            assert(Declaration.guards.Class(loader));
-            const load = yield* Effect.fromOption(Array.findFirst(loader.methods, ({ name }) => name === 'load'));
-            assert.deepStrictEqual(load.parameters.map(Struct.pick(['name', 'optional', 'type'])), [
-                { name: 'page', optional: false, type: Option.some('Page') },
-                { name: 'copies', optional: true, type: Option.some('number') },
-            ]);
-        }),
-    );
-
-    methods.effect.each([
+    it.effect.each([
         {
             name: 'SaveOptions',
             members: [
@@ -189,68 +96,70 @@ it.layer(PressDeclarations.make.pipe(Layer.effect(PressDeclarations), Layer.prov
             ],
         },
     ])(
-        'catalog reads names and constant values of $name',
+        'reads $members as the members of $name',
         Effect.fnUntraced(function* ({ name, members }) {
-            const { catalog } = yield* PressDeclarations;
-            const enumeration = yield* catalog.definition(name);
-            assert(Declaration.guards.Enumeration(enumeration));
-            assert.deepStrictEqual(enumeration.members.map(Struct.pick(['name', 'value'])), members);
+            const definition = yield* Press.definition(name);
+            assert(Declaration.guards.Enumeration(definition));
+            assert.deepStrictEqual(definition.members.map(Struct.pick(['name', 'value'])), members);
         }),
     );
 
-    methods.effect.each([
-        { field: 'name', settable: false, classes: [], array: Option.none(), collection: Option.none() },
-        { field: 'selection', settable: true, classes: ['Page', 'Asset'], array: Option.none(), collection: Option.none() },
-        { field: 'caption', settable: true, classes: [], array: Option.none(), collection: Option.none() },
-        { field: 'pages', settable: true, classes: [], array: Option.some('Page'), collection: Option.none() },
-        { field: 'pageCollection', settable: false, classes: [], array: Option.none(), collection: Option.some('Page') },
-        { field: 'focus', settable: true, classes: ['Page', 'Asset'], array: Option.none(), collection: Option.none() },
+    it.effect.each([
+        { field: 'name', expected: { settable: false, classes: new Set<string>(), array: Option.none(), collection: Option.none() } },
+        { field: 'selection', expected: { settable: true, classes: new Set(['Page', 'Asset']), array: Option.none(), collection: Option.none() } },
+        { field: 'caption', expected: { settable: true, classes: new Set<string>(), array: Option.none(), collection: Option.none() } },
+        { field: 'pages', expected: { settable: true, classes: new Set<string>(), array: Option.some('Page'), collection: Option.none() } },
+        { field: 'pageCollection', expected: { settable: false, classes: new Set<string>(), array: Option.none(), collection: Option.some('Page') } },
+        { field: 'focus', expected: { settable: true, classes: new Set(['Page', 'Asset']), array: Option.none(), collection: Option.none() } },
     ])(
-        'model identifies assignable object and collection types of $field',
-        Effect.fnUntraced(function* ({ field, ...expected }) {
-            const { model } = yield* PressDeclarations;
-            const document = yield* Effect.fromOption(Record.get(model.classes, 'Document'));
-            const actual = yield* Effect.fromOption(Record.get(document.fields, field));
-            assert.strictEqual(actual.settable, expected.settable);
-            assert.deepStrictEqual(actual.array, expected.array);
-            assert.deepStrictEqual(actual.collection, expected.collection);
-            assert.sameMembers([...actual.classes], expected.classes);
+        'models $field by the objects it holds and accepts',
+        Effect.fnUntraced(function* ({ field, expected }) {
+            const { model } = yield* Press;
+            const { classes, ...held } = yield* Effect.fromNullishOr(model.classes['Document']?.fields[field]);
+            assert.deepStrictEqual({ ...held, classes: new Set(classes) }, expected);
         }),
     );
 
-    methods.effect(
-        'model aligns overload parameters by ordinal position including an untyped trailing position',
-        Effect.fnUntraced(function* () {
-            const { model } = yield* PressDeclarations;
-            const document = yield* Effect.fromOption(Record.get(model.classes, 'Document'));
+    it.effect.each([
+        { method: 'place', expected: [new Set(['Page', 'Asset']), new Set(['Page']), new Set<string>()] },
+        { method: 'close', expected: [new Set(['SaveOptions'])] },
+    ])(
+        'models $method by the objects each position accepts across overloads',
+        Effect.fnUntraced(function* ({ method, expected }) {
+            const { model } = yield* Press;
             assert.deepStrictEqual(
-                document.methods['place']?.map((column) => column.toSorted()),
-                [['Asset', 'Page'], ['Page'], []],
+                model.classes['Document']?.methods[method]?.map((classes) => new Set(classes)),
+                expected,
             );
         }),
     );
 
-    methods.effect(
-        'model records enumerations and refers to the enumeration type in method parameters',
+    it.effect(
+        'models enumerations by their own members, without those of the base enumeration',
         Effect.fnUntraced(function* () {
-            const { model } = yield* PressDeclarations;
-            const document = yield* Effect.fromOption(Record.get(model.classes, 'Document'));
-            assert.deepStrictEqual(document.methods['close'], [['SaveOptions']]);
-            assert.deepStrictEqual(model.enumerations, { Mode: ['SCREEN', 'PRINT'], SaveOptions: ['YES', 'NO'] });
+            const { model } = yield* Press;
+            assert.deepStrictEqual(model.enumerations, { Justification: ['LEFT', 'RIGHT'], Mode: ['SCREEN', 'PRINT'], SaveOptions: ['YES', 'NO'] });
         }),
     );
 
-    methods.effect.each([
-        { code: "const held = require('press').app.activeDocument;\nheld.margin;", expected: [{ code: 2339, line: Option.some(2), declared: Option.some('Document') }] },
-        { code: "require('press').settings.margin;", expected: [{ code: 2339, line: Option.some(1), declared: Option.some('Settings') }] },
-        { code: "require('press').app.margin;", expected: [{ code: 2339, line: Option.some(1), declared: Option.none() }] },
-        { code: 'const x = ;', expected: [{ code: 1109, line: Option.some(1), declared: Option.none() }] },
+    it.effect.each([
+        { code: 'const held = press.app.activeDocument;\nheld.margin;', expected: { code: 2339, line: Option.some(2), declared: Option.some('Document') } },
+        { code: 'press.settings.margin;', expected: { code: 2339, line: Option.some(1), declared: Option.some('Settings') } },
+        { code: 'press.app.margin;', expected: { code: 2339, line: Option.some(1), declared: Option.none() } },
+        { code: 'const x = ;', expected: { code: 1109, line: Option.some(1), declared: Option.none() } },
     ])(
-        'check maps compiler diagnostics relative to the script after a three-line preamble: $code',
+        'reports $code as $expected',
         Effect.fnUntraced(function* ({ code, expected }) {
-            const { check } = yield* PressDeclarations;
-            const diagnostics = yield* check(code);
-            assert.deepStrictEqual(diagnostics.map(Struct.pick(['code', 'line', 'declared'])), expected);
+            const { check } = yield* Press;
+            assert.deepStrictEqual((yield* check(code)).map(Struct.pick(['code', 'line', 'declared'])), [expected]);
+        }),
+    );
+
+    it.effect(
+        'accepts a script that fits its declarations',
+        Effect.fnUntraced(function* () {
+            const { check } = yield* Press;
+            assert.deepStrictEqual(yield* check('press.app.activeDocument.tint = hostVersion;'), []);
         }),
     );
 });

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-web-extension",
     "private": true,
-    "description": "MV3 extension builds and browser content UI behavior",
+    "description": "Suites of @rasm/web-extension, run in Chrome against an extension it builds",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

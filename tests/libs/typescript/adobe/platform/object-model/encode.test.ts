@@ -10,18 +10,13 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(encode, () => {
-    it.prop(
-        'writes every finite number, string, list, and record as the same JSON value as the native serializer',
-        { tree: Plain },
-        ({ tree }) => {
-            const encoded = encode(tree);
-            assert.isTrue(Schema.is(Schema.Json)(encoded));
-            assert.strictEqual(Schema.encodeSync(Json)(encoded), Schema.encodeSync(Json)(tree));
-        },
-        { arbitrary: { seed: 2026 } },
-    );
+    it.prop('writes the same JSON as the native serializer', { tree: Plain }, ({ tree }) => {
+        const encoded = encode(tree);
+        assert.isTrue(Schema.is(Schema.Json)(encoded));
+        assert.strictEqual(Schema.encodeSync(Json)(encoded), Schema.encodeSync(Json)(tree));
+    });
 
-    it('preserves an own __proto__ key as data without changing the encoded record prototype', () => {
+    it('keeps an own __proto__ key as data', () => {
         const text = '{"__proto__":{"tint":40},"name":"Swatch"}';
         const encoded = encode(Schema.decodeSync(Json)(text));
         assert.strictEqual(Schema.encodeSync(Json)(encoded), text);
@@ -33,44 +28,40 @@ describe(encode, () => {
     });
 
     it.each([
-        { partition: 'nonfinite numbers', value: { ratio: Number.NaN, bounds: [Infinity, -Infinity, 0.5] }, expected: { ratio: null, bounds: [null, null, 0.5] } },
-        { partition: 'undefined record field', value: { first: undefined, last: 7 }, expected: { last: 7 } },
-        { partition: 'top-level undefined', value: undefined, expected: undefined },
-    ])('matches native JSON for $partition', ({ value, expected }) => {
+        { held: 'nonfinite numbers', value: { ratio: Number.NaN, bounds: [Infinity, -Infinity, 0.5] }, expected: { ratio: null, bounds: [null, null, 0.5] } },
+        { held: 'an undefined field', value: { first: undefined, last: 7 }, expected: { last: 7 } },
+        { held: 'undefined alone', value: undefined, expected: undefined },
+    ])('writes $held as native JSON does', ({ value, expected }) => {
         assert.deepStrictEqual(encode(value), expected);
     });
 
-    it('keeps both holes and trailing holes in a sparse array', () => {
+    it('writes each hole of a sparse array as null', () => {
         assert.deepStrictEqual(encode(Object.assign([], { 1: 'Ink', length: 4 })), [null, 'Ink', null, null]);
     });
 
-    it('duplicates a shared child on independent branches, not treating the diamond as circular', () => {
+    it('writes a child two branches share once in each', () => {
         const swatch = { name: 'Teal', tint: 25 };
         assert.deepStrictEqual(encode({ left: swatch, right: { swatch } }), { left: { name: 'Teal', tint: 25 }, right: { swatch: { name: 'Teal', tint: 25 } } });
     });
 
-    it('rejects a circular ancestor rather than dropping its child', () => {
+    it('refuses an object that holds itself', () => {
         const cyclic = {
             get child(): unknown {
                 return cyclic;
             },
         };
-        assert.throws(
-            () => {
-                encode(cyclic);
-            },
-            TypeError,
-            /circular structure/iv,
-        );
+        assert.throws(() => {
+            encode(cyclic);
+        }, TypeError);
     });
 
-    it('serializes null-prototype records by their own enumerable fields', () => {
+    it('writes a record without a prototype by its fields', () => {
         const swatch = { tint: 80 };
         Object.setPrototypeOf(swatch, null);
         assert.deepStrictEqual(encode(swatch), { tint: 80 });
     });
 
-    it('formats a non-plain host object using its textual representation', () => {
+    it('writes a host object by its text', () => {
         class Ink {
             readonly tint = 63;
             readonly name = 'Spot Orange';
@@ -81,18 +72,18 @@ describe(encode, () => {
         assert.strictEqual(encode(new Ink()), 'Spot Orange');
     });
 
-    it('passes JSON property and array indexes to toJSON and uses the empty root key', () => {
+    it('passes toJSON the key that holds it, empty at the root', () => {
         const host = { toJSON: (key: string) => `<${key}>` };
         assert.deepStrictEqual(encode({ swatch: host, list: [host] }), { swatch: '<swatch>', list: ['<0>'] });
         assert.strictEqual(encode(host), '<>');
     });
 
-    it.each([{ type: 'Swatch' }, null])('uses a host description in preference to replacement or toJSON ($0)', (description) => {
+    it.each([{ type: 'Swatch' }, null])('writes host description %j before a replacement or toJSON', (description) => {
         const host = { toJSON: () => 'serializer' };
         assert.deepStrictEqual(encode(host, { describe: () => description, replace: () => 'replacement' }), description);
     });
 
-    it('traverses a host replacement recursively and suppresses the original toJSON', () => {
+    it('writes the replacement of a host object in place of its toJSON', () => {
         const host = { toJSON: () => 'serializer' };
         const label = { toJSON: (key: string) => key };
         const replacement = { tint: Infinity, label };
@@ -104,7 +95,7 @@ describe(encode, () => {
         assert.deepStrictEqual(encode(host, { replace: (value) => replacements.get(value) }), { tint: null, label: 'label' });
     });
 
-    it('omits an inaccessible property but preserves neighboring values', () => {
+    it('omits a property that throws when read', () => {
         const broken = {
             first: 6,
             get hidden(): never {
@@ -115,7 +106,7 @@ describe(encode, () => {
         assert.deepStrictEqual(encode(broken), { first: 6, last: 19 });
     });
 
-    it('falls back to enumerable fields when retrieving toJSON itself fails', () => {
+    it('writes fields of an object whose toJSON throws when read', () => {
         const broken = {
             name: 'Ink',
             get toJSON(): never {

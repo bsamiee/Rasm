@@ -5,7 +5,8 @@ import { Array, Effect, Order, Schema } from 'effect';
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     manifest_version: Schema.Literal(3),
     version: Schema.String.check(
-        Schema.isPattern(/^\d+(?:\.\d+){0,3}$/v),
+        Schema.isPattern(/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){0,3}$/v),
+        Schema.isPattern(/[1-9]/v),
         Schema.makeFilter((version: string) => version.split('.').every((part) => Number(part) <= 65_535)),
     ),
     version_name: Schema.optionalKey(Schema.String),

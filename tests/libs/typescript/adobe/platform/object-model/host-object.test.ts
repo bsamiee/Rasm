@@ -4,31 +4,33 @@ import { Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INHERITED_METHOD: unknown = Object.create({ toString: () => 'inherited' });
-const INHERITED_MEMBER: unknown = Object.create({ active: true });
+const INHERITING_TEXT: unknown = Object.create({ toString: () => 'inherited' });
+const INHERITING_ACTIVE: unknown = Object.create({ active: true });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(HostObject, () => {
     it.each([
-        { value: INHERITED_METHOD, valid: false, partition: 'custom inherited method' },
-        { value: { toString: () => 'own' }, valid: true, partition: 'own callable method' },
-        { value: { toString: 'not callable' }, valid: false, partition: 'own wrong-typed member' },
-    ])('checks a prototype-key declaration against $partition', ({ value, valid }) => {
-        assert.strictEqual(Schema.is(HostObject({ toString: HostObject.Callable }))(value), valid);
+        { holder: 'a prototype alone', value: INHERITING_TEXT, accepted: false },
+        { holder: 'the object itself', value: { toString: () => 'own' }, accepted: true },
+        { holder: 'the object as text', value: { toString: 'own' }, accepted: false },
+    ])('answers $accepted to a member every object inherits when $holder holds it', ({ value, accepted }) => {
+        assert.strictEqual(Schema.is(HostObject({ toString: HostObject.Callable }))(value), accepted);
     });
 
     it.each([
-        { value: null, valid: false, partition: 'null' },
-        { value: INHERITED_MEMBER, valid: true, partition: 'inherited host member' },
-    ])('validates host fields for $partition', ({ value, valid }) => {
-        assert.strictEqual(Schema.is(HostObject({ active: Schema.Boolean, name: Schema.optionalKey(Schema.String) }))(value), valid);
+        { holder: 'null', value: null, accepted: false },
+        { holder: 'a prototype', value: INHERITING_ACTIVE, accepted: true },
+        { holder: 'an object with a mistyped optional field', value: { active: true, name: 3 }, accepted: false },
+    ])('answers $accepted to fields $holder holds', ({ value, accepted }) => {
+        assert.strictEqual(Schema.is(HostObject({ active: Schema.Boolean, name: Schema.optionalKey(Schema.String) }))(value), accepted);
     });
 
     it.each([
-        { value: Object.assign(() => 'render', { status: 'ready' }), valid: true, partition: 'callable with fields' },
-        { value: { status: 'ready' }, valid: false, partition: 'non-callable with fields' },
-    ])('requires both a function and declared fields for $partition', ({ value, valid }) => {
-        assert.strictEqual(Schema.is(HostObject.callable({ status: Schema.String }))(value), valid);
+        { holder: 'a function', value: Object.assign(() => 'render', { status: 'ready' }), accepted: true },
+        { holder: 'a function without its fields', value: () => 'render', accepted: false },
+        { holder: 'an object', value: { status: 'ready' }, accepted: false },
+    ])('answers $accepted to $holder where a callable with fields is declared', ({ value, accepted }) => {
+        assert.strictEqual(Schema.is(HostObject.callable({ status: Schema.String }))(value), accepted);
     });
 });

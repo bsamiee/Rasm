@@ -1,25 +1,21 @@
-import { assert, it } from '@effect/vitest';
+import { assert, describe, it } from '@effect/vitest';
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
-import { Result, Schema } from 'effect';
+import { Option, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('decodes a modifier beside a letter holding the keyboard prefix', () => {
-    assert.deepStrictEqual(Schema.decodeSync(ShortcutNotation)('Ctrl+#Keyboard_A'), { key: 'a', modifiers: ['control'] });
-});
+describe('ShortcutNotation', () => {
+    it.each([
+        { notation: 'Ctrl+#Keyboard_A', key: 'a', modifiers: ['control'] },
+        { notation: 'Cmd+Opt++', key: '+', modifiers: ['command', 'option'] },
+        { notation: '+', key: '+', modifiers: [] },
+        { notation: 'Num +', key: 0x45, modifiers: [] },
+        { notation: 'F12', key: 'f12', modifiers: [] },
+    ] as const)('reads $notation as $key held with $modifiers', ({ notation, key, modifiers }) => {
+        assert.deepStrictEqual(Schema.decodeSync(ShortcutNotation)(notation), { key, modifiers });
+    });
 
-it.each([
-    ['Num +', 0x45],
-    ['+', '+'],
-    ['F12', 'f12'],
-] as const)('distinguishes %s from other keys', (notation, key) => {
-    assert.strictEqual(Schema.decodeSync(ShortcutNotation)(notation).key, key);
-});
-
-it('retains both modifiers on a literal plus key', () => {
-    assert.deepStrictEqual(Schema.decodeSync(ShortcutNotation)('Cmd+Opt++'), { key: '+', modifiers: ['command', 'option'] });
-});
-
-it.each(['', 'Shift+', 'F20'])('rejects invalid shortcut %j', (notation) => {
-    assert.isTrue(Result.isFailure(Schema.decodeResult(ShortcutNotation)(notation)));
+    it.each(['', 'Shift+', 'F20'])('refuses %j', (notation) => {
+        assert.deepStrictEqual(Schema.decodeOption(ShortcutNotation)(notation), Option.none());
+    });
 });
