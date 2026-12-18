@@ -68,6 +68,9 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
                 s_lengths)),
         };
 
+    public static Graduation Linear(DocumentUnits units, double minimum)
+        => Linear(units).Find(tick => tick.Step >= minimum).IfNone(() => new Graduation(minimum, s_lengths));
+
     // --- [ANGLES]
 
     private static readonly Angle s_second = Angle.FromArcseconds(1);

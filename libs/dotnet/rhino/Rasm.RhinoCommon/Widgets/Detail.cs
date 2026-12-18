@@ -67,8 +67,37 @@ public closed record DetailMark {
         };
 }
 
+public sealed class DetailProjection {
+    private readonly RhinoViewport _viewport;
+    private readonly Point2d _focus;
+    private readonly double _logicalZoom;
+
+    private DetailProjection(RhinoViewport viewport, Point2d focus, double dpi, double zoom, double calibration)
+        => (_viewport, _focus, _logicalZoom, Zoom, PointsPerUnit) = (viewport, focus, zoom / dpi, zoom, calibration * zoom / dpi);
+
+    public double Zoom { get; }
+    public double PointsPerUnit { get; }
+
+    public Point2d Project(Point3d point) {
+        Vector2d delta = (_viewport.WorldToClient(point) - _focus) * _logicalZoom;
+        return new Point2d(delta.X, -delta.Y);
+    }
+
+    public static Option<DetailProjection> Fit(RhinoViewport viewport, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom, Point3d calibration) {
+        double dpi = viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
+        Point2d center = viewport.WorldToClient(focus);
+        Seq<Point2d> points = subject.Map(viewport.WorldToClient).Strict();
+        return center.IsValid && !points.IsEmpty && points.ForAll(static point => point.IsValid) && radius is > 0d and < double.PositiveInfinity
+            && zoom.T0 > 0d && zoom.T1 >= zoom.T0 && double.IsFinite(zoom.T1)
+            && ((viewport.GetWorldToScreenScale(calibration, out double pixels) && pixels > 0d)
+                || (viewport.GetWorldToScreenScale(focus, out pixels) && pixels > 0d))
+            ? Some(new DetailProjection(viewport, center, dpi, double.Clamp(radius * dpi / points.Max(point => point.DistanceTo(center)), zoom.T0, zoom.T1), pixels))
+            : None;
+    }
+}
+
 public sealed record Detail(Point3d Source, double Radius, Readout Title, params Seq<DetailMark> Marks) {
-    public Option<(double Length, Readout Caption)> Bar { get; init; }
+    public Option<(Graduation Division, double PointsPerUnit)> Scale { get; init; }
     public Seq<Point3d> Avoid { get; init; }
     public Seq<Vector2d> Sites { get; init; } = [Vector2d.Zero];
     public ColorBinding Paper { get; init; } = WidgetStyleSheet.Ground;
@@ -96,10 +125,14 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
         return new Widget(new WidgetPart(new Primitive.Inset.Pixels(Source, 1d, Radius, pixels, UnitPoint.Center) { Places = [new LabelPlace(shift)] }) {
             Role = WidgetRole.Trace, Style = letters with { HaloWidth = 1d, OccludedOpacity = 1d },
         }, new WidgetPart(new Primitive.Label(Title, new Point3d(shift.X - 0.7d * Radius, below, 0d))) { Role = WidgetRole.Measure, Style = letters, Frame = facing })
-            + Bar.Map(bar => new Widget(
-                new WidgetPart(new Primitive.Label(bar.Caption, new Point3d(shift.X + 0.8d * Radius, below, 0d))) { Role = WidgetRole.Measure, Style = letters, Frame = facing },
-                new WidgetPart(new Primitive.Path(new Point3d(end - bar.Length, below + 4d, 0d), new Point3d(end - bar.Length, below, 0d),
-                    new Point3d(end, below, 0d), new Point3d(end, below + 4d, 0d))) { Role = WidgetRole.Line, Style = letters, Frame = facing })).IfNone(Widget.Empty);
+            + Scale.Map(scale => {
+                double start = end - scale.Division.Step * scale.PointsPerUnit;
+                Readout caption = new(new ReadoutRun.Value(scale.Division.Step, scale.Division.Format));
+                return new Widget(
+                    new WidgetPart(new Primitive.Label(caption, new Point3d(shift.X + 0.8d * Radius, below, 0d))) { Role = WidgetRole.Measure, Style = letters, Frame = facing },
+                    new WidgetPart(new Primitive.Path(new Point3d(start, below + 4d, 0d), new Point3d(start, below, 0d),
+                        new Point3d(end, below, 0d), new Point3d(end, below + 4d, 0d))) { Role = WidgetRole.Line, Style = letters, Frame = facing });
+            }).IfNone(Widget.Empty);
     }
 
     private Vector2d Sited(RhinoViewport viewport, double dpi) {
