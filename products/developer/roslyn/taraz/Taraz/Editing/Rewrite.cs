@@ -334,14 +334,6 @@ internal static class Edits {
             "",
             []);
 
-    internal static Edit Space(SyntaxToken before, string whitespace)
-        => string.IsNullOrWhiteSpace(whitespace)
-            ? new(Location.Create(before.SyntaxTree!, TextSpan.FromBounds(before.GetPreviousToken().Span.End, before.SpanStart)), whitespace, [])
-            : throw new ArgumentException("A spacing edit writes whitespace alone", nameof(whitespace));
-
-    internal static Edit Comma(SyntaxToken tail)
-        => tail.IsKind(SyntaxKind.CommaToken) ? new(tail.GetLocation(), "", []) : new(Location.Create(tail.SyntaxTree!, new TextSpan(tail.Span.End, 0)), ",", []);
-
     private static TextSpan SpanWithSeparator(SyntaxNode target, CancellationToken token) {
         (SyntaxToken first, SyntaxToken last) = (target.GetFirstToken(), target.GetLastToken());
         (SyntaxToken previous, SyntaxToken next) = (first.GetPreviousToken(), last.GetNextToken());

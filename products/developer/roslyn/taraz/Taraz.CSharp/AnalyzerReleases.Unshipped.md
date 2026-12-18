@@ -67,10 +67,7 @@ TRZ3043 | CSharp | Error | TeardownConstruction
 TRZ3044 | CSharp | Error | DisposableProperty
 TRZ3045 | CSharp | Error | NamedValue
 TRZ3046 | CSharp | Error | UnownedTemporary
-TRZ3047 | CSharp | Error | NestingDepth
 TRZ3048 | CSharp | Error | DroppedStructEdit
-TRZ3049 | CSharp | Error | QueryKeywordName
-TRZ3050 | CSharp | Error | ArrowPlacement
 TRZ3051 | CSharp | Error | RefusedArgument
 TRZ3052 | CSharp | Error | UntestedResult
 TRZ3053 | CSharp | Error | UnremovedHandler
@@ -83,10 +80,7 @@ TRZ3103 | CSharp | Error | SentinelRecord
 TRZ3104 | CSharp | Error | CapturedWrite
 TRZ3110 | CSharp | Error | TrySibling
 TRZ3111 | CSharp | Error | TrySiblingAcross
-TRZ3117 | CSharp | Error | TrailingComma
 TRZ3118 | CSharp | Error | StoredCollectionView
-TRZ3119 | CSharp | Error | Statement
-TRZ3120 | CSharp | Error | Suppression
 TRZ3121 | CSharp | Error | QueryBind
 TRZ3122 | CSharp | Error | FoldedSum
 TRZ3123 | CSharp | Error | RetriedEffect

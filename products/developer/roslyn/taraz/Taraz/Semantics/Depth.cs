@@ -12,8 +12,6 @@ internal static class Depth {
 
     internal static int Of(SyntaxNode member) => Levels(member).Select(static scope => scope.Level).DefaultIfEmpty().Max();
 
-    internal static IEnumerable<SyntaxNode> Past(SyntaxNode member, int limit = Limit) => Levels(member).Where(scope => scope.Level == limit + 1).Select(static scope => scope.Node);
-
     private static IEnumerable<(SyntaxNode Node, int Level)> Levels(SyntaxNode member) {
         ImmutableArray<(SyntaxNode Node, ImmutableArray<SyntaxNode> Enclosing)> scopes = [
             .. member.DescendantNodesAndSelf().Where(static node => IsFunction(node) || IsBranch(node)).Select(static node => (node, EnclosingScopes(node).ToImmutableArray())),

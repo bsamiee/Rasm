@@ -64,29 +64,6 @@ public sealed class QueryBindRule() : CompilationStartAnalyzer(Descriptors.Query
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class QueryKeywordNameRule() : CompilationStartAnalyzer(Descriptors.QueryKeywordName) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [new AnalyzerAction.NamedType(static type => type.ContainingType is null ? new KeywordNames() : null)];
-
-    private sealed class KeywordNames : ScopeAnalyzer<ISymbol, SymbolAnalysisContext> {
-        internal override ImmutableArray<OperationKind> Kinds => [OperationKind.TranslatedQuery];
-
-        protected override IEnumerable<ISymbol> Facts(IOperation operation, OperationAnalysisContext analysis)
-            => operation.SemanticModel is { } model
-                ? operation.Syntax.DescendantNodes().OfType<IdentifierNameSyntax>()
-                    .Where(static name => name.Parent is not NameColonSyntax
-                        && SyntaxFacts.IsQueryContextualKeyword(SyntaxFacts.GetContextualKeywordKind(name.Identifier.ValueText)))
-                    .Select(name => model.GetSymbolInfo(name, analysis.CancellationToken).Symbol).OfType<ISymbol>()
-                    .Where(static symbol => symbol is ILocalSymbol or IRangeVariableSymbol
-                        || (symbol is IParameterSymbol { ContainingSymbol: var member } && !OverriddenOrImplementedMembers(member).Skip(1).Any()))
-                : [];
-
-        protected override IEnumerable<Diagnostic> Find(ImmutableArray<ISymbol> facts, SymbolAnalysisContext end)
-            => facts.Distinct(DeclarationComparer.s_shared).Select(static name => Diagnostic.Create(Descriptors.QueryKeywordName, name.Locations[0], name.Name));
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.FoldedSum) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));

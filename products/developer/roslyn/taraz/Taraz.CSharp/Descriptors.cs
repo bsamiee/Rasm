@@ -460,13 +460,6 @@ internal static partial class Descriptors {
         "Some members return a new native copy on each call, some fill an output even when they fail, and some refuse an argument its caller still owns. " +
             "Uses are followed through locals, patterns, options and helpers, and a value returned, stored or passed to code out of reach is kept.");
 
-    public static readonly DiagnosticDescriptor NestingDepth = Create(
-        "TRZ3047", nameof(CSharp),
-        "Nesting level past the limit, rebuild the nested steps as one chain",
-        "`{0}` opens nesting level {1}, rebuild nested decisions, loops, or callbacks as one switch expression, query expression, or pipeline over their inputs",
-        "Branching callbacks, loops and decisions add nesting levels. A continuation of the same decision does not add a level. " +
-            "The finding identifies the first line of the nested construct. Option `taraz_nesting_depth` in .editorconfig sets the limit, three levels where a file states none.");
-
     public static readonly DiagnosticDescriptor DroppedStructEdit = Create(
         "TRZ3048", nameof(CSharp),
         "Struct method runs on a dropped copy, hold the value in a local first",
@@ -486,13 +479,6 @@ internal static partial class Descriptors {
         "Cast to a type the call never creates",
         "`{0}` always creates a `{1}`, so the result is never a `{2}`, create the `{2}` with its constructor or from its native handle",
         "The requested native class does not select the managed type. A cast to a derived type throws, and a type test is always false.");
-
-    public static readonly DiagnosticDescriptor ArrowPlacement = Create(
-        "TRZ3050", nameof(CSharp),
-        "Expression body arrow on the wrong line, move it",
-        "`=>` of `{0}` {1}",
-        "Keep the expression body with the signature when both fit the configured width. Otherwise start the arrow on the following line one indentation level deeper.",
-        [Fixable]);
 
     public static readonly DiagnosticDescriptor RefusedArgument = Create(
         "TRZ3051", nameof(CSharp),
@@ -554,12 +540,6 @@ internal static partial class Descriptors {
         "Use the matching Try member for incoming data, names read from a folder, and keys another thread can add before an atom transition runs. " +
         "A test of the same stable key and receiver already establishes membership.");
 
-    public static readonly DiagnosticDescriptor QueryKeywordName = Create(
-        "TRZ3049", nameof(CSharp),
-        "Query keyword named as a value read inside a query, rename it",
-        "`{0}` names a query keyword, so a query reads it only as `@{0}`, rename it",
-        "A name recognized by Roslyn as a query keyword requires escaping when read in a query. An overriding or implementing method keeps its parameter names.");
-
     public static readonly DiagnosticDescriptor TrySiblingAcross = Create(
         "TRZ3111", nameof(CSharp),
         "Throwing wrapper declared in another file with a `Try` sibling, call the `Try` form",
@@ -567,30 +547,11 @@ internal static partial class Descriptors {
         "A forwarding member in another file can expose a matching Try operation. Use it when the wrapper returns the output on success and throws on failure.",
         [WellKnownDiagnosticTags.CompilationEnd]);
 
-    public static readonly DiagnosticDescriptor TrailingComma = Create(
-        "TRZ3117", nameof(CSharp),
-        "Trailing comma out of place, end a list closing below its last element with one and a single-line list without",
-        "`{0}` closes a {1} list, {2} the trailing comma of its last element",
-        "A multiline list takes a comma when its closing token follows the last element on a later line. A single-line list takes none. Leave incomplete syntax unchanged.",
-        [Fixable]);
-
     public static readonly DiagnosticDescriptor StoredCollectionView = Create(
         "TRZ3118", nameof(CSharp),
         "Value derived from changing state stored, derive it at each use",
         "`{0}` stores a value derived from `{1}`, which changes later, derive it from `{1}` at each use",
         "A stored snapshot, view, or count can differ from the state it came from after that state changes. Immutable sources never change.");
-
-    public static readonly DiagnosticDescriptor Statement = Create(
-        "TRZ3119", nameof(CSharp),
-        "Imperative statement, write the expression form",
-        "`{0}` is a {1}, write {2}",
-        "Use expressions for decisions and folds for accumulation. Preserve loops that write buffers, pass each item to a host call or delegate in any source file, or only yield their state.");
-
-    public static readonly DiagnosticDescriptor Suppression = Create(
-        "TRZ3120", nameof(CSharp),
-        "Diagnostic suppressed in source, fix the cause",
-        "`{0}` suppresses {1} in place of fixing it, fix the cause its diagnostic names, or rebuild or delete a rule that flags correct code",
-        "Local warning directives and suppression attributes hide findings at their use. Fix the cause or correct a rule that reports valid code. Trimming can need `UnconditionalSuppressMessage`.");
 
     public static readonly DiagnosticDescriptor QueryBind = Create(
         "TRZ3121", nameof(CSharp),
