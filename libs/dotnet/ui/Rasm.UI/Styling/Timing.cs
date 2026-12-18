@@ -26,6 +26,26 @@ public sealed record Timing {
             none: static timing => timing with { Tone = s_cut, Fade = s_cut, Move = s_cut, Hue = s_cut, Throw = s_cut });
 }
 
+public sealed record MotionCycle {
+    private MotionCycle(NodaTime.Duration period, int repetitions) => (Period, Repetitions) = (period, repetitions);
+
+    public NodaTime.Duration Period { get; }
+    public int Repetitions { get; }
+    public Easing Easing { get; init; } = Easing.Linear;
+    public Fraction Phase { get; init; }
+
+    public static Fin<MotionCycle> Validated(NodaTime.Duration period, int repetitions)
+        => Fault.Unless(period > NodaTime.Duration.Zero && repetitions > 0, UIReason.Range, (period, repetitions))
+            .Map(_ => new MotionCycle(period, repetitions));
+
+    public Option<Fraction> At(NodaTime.Duration elapsed) {
+        double cycles = elapsed / Period;
+        return cycles >= 0d && cycles < Repetitions
+            ? Easing.At(Fraction.Clamped((float)((cycles + (float)Phase) % 1d))).Map(static sample => Fraction.Clamped((float)sample.Progress))
+            : None;
+    }
+}
+
 [SmartEnum<int>]
 public sealed partial class MotionLevel {
     public static readonly MotionLevel Full = new(2);

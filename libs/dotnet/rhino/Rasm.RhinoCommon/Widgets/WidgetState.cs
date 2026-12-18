@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
 using Rasm.RhinoCommon.UI;
@@ -52,6 +53,8 @@ internal sealed class WidgetHistory {
 }
 
 internal sealed class WidgetMotion(HashMap<Key, object> prior) {
+    private readonly long _timestamp = TimeProvider.System.GetTimestamp();
+
     internal HashMap<Key, object> Channels { get; private set; }
     internal bool Moving { get; private set; }
 
@@ -63,6 +66,15 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior) {
         Channels = Channels.AddOrUpdate(key, motion);
         Moving |= !motion.From.Equals(motion.To) && !motion.Settled(now);
         return motion.At(now);
+    }
+
+    internal Option<Fraction> Sample(Key key, MotionCycle cycle) {
+        long started = prior.Find(key).Bind(held => held is (MotionCycle Cycle, long Started) run && run.Cycle == cycle
+            ? Some(run.Started) : None).IfNone(_timestamp);
+        Option<Fraction> progress = cycle.At(NodaTime.Duration.FromTimeSpan(TimeProvider.System.GetElapsedTime(started, _timestamp)));
+        Channels = Channels.AddOrUpdate(key, (cycle, started));
+        Moving |= progress.IsSome;
+        return progress;
     }
 }
 
@@ -121,6 +133,9 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public T Sampled<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
         => Transitions.Sample(_scope.Keyed(key), target, now, curve);
+
+    public Option<Fraction> Sampled(Key key, MotionCycle cycle)
+        => Theme.Filter(static theme => theme.Motion == MotionLevel.Full).Bind(_ => Transitions.Sample(_scope.Keyed(key), cycle));
 
     public double Width(string text, double size, Font.FontWeight weight)
         => Width(text, size, new WidgetStyle { Weight = weight });
