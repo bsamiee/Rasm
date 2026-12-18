@@ -32,22 +32,22 @@ Ownership holds in every checker:
 
 Rows turn off for one reason each, in every language:
 
-| [INDEX] | [REASON]                                        | [ROWS]                                                                    |
-| :-----: | :---------------------------------------------- | :------------------------------------------------------------------------ |
-|  [01]   | Size, count, or complexity limit                | `max-*`, Ruff `too-many-*`, Clippy `too_many_lines`, `CA1502`             |
-|  [02]   | Another tool owns the defect                    | `no-undef` (tsc), Ruff `undefined-name` (ty), `*-no-vendor-prefix`        |
-|  [03]   | Refuses expression forms code is written in     | `no-ternary`, `unicorn/no-array-reduce`, Clippy `option_if_let_else`      |
-|  [04]   | Moves code away from its one caller             | `unicorn/consistent-function-scoping`, Ruff `f-string-in-exception`       |
-|  [05]   | Demands a declaration or comment no reader uses | `CS1591`, Clippy `missing_errors_doc`, `explicit-function-return-type`    |
-|  [06]   | Asks for a form another owner refuses           | Clippy `type_complexity` (Dylint `TYPE_ALIAS`), `redundant_pub_crate`     |
-|  [07]   | Replaces native members with longer equals      | `effecttsgo/prefer-effect-array`, `effecttsgo/prefer-effect-string`       |
-|  [08]   | Reports correct code                            | `typescript/unbound-method`, `selector-class-pattern`, `CA2213`, `CA1517` |
+| [INDEX] | [REASON]                                         | [ROWS]                                                                    |
+| :-----: | :----------------------------------------------- | :------------------------------------------------------------------------ |
+|  [01]   | Holds code to a number, with no defect behind it | `max-*`, Ruff `too-many-*`, Clippy `too_many_arguments`, `CA1502`         |
+|  [02]   | Another tool owns the defect                     | `no-undef` (tsc), Ruff `undefined-name` (ty), `*-no-vendor-prefix`        |
+|  [03]   | Refuses expression forms code is written in      | `no-ternary`, `unicorn/no-array-reduce`, Clippy `option_if_let_else`      |
+|  [04]   | Moves code away from its one caller              | `unicorn/consistent-function-scoping`, Ruff `f-string-in-exception`       |
+|  [05]   | Demands a declaration or comment no reader uses  | `CS1591`, Clippy `missing_errors_doc`, `explicit-function-return-type`    |
+|  [06]   | Asks for a form another owner refuses            | Clippy `type_complexity` (Dylint `TYPE_ALIAS`), `redundant_pub_crate`     |
+|  [07]   | Replaces native members with longer equals       | `effecttsgo/prefer-effect-array`, `effecttsgo/prefer-effect-string`       |
+|  [08]   | Reports correct code                             | `typescript/unbound-method`, `selector-class-pattern`, `CA2213`, `CA1517` |
 
 ## [02]-[PRECISION]
 
 Rules meet each condition before they turn on, whether custom or native:
 1. Reports hold a defect in every case
-2. Shortest edit silencing a report improves code with no added line or name, unless the growth buys a stronger language feature
+2. Shortest edit silencing a report improves code, and a name it adds buys a stronger language feature
 3. No second checker reports the same lines, and no rule asks for the opposite form
 4. Messages state the replacement, beyond naming the violation
 5. Rules name no project, path, or package of one repository, which arrive through configuration
@@ -296,7 +296,7 @@ Products build on host APIs and specification parsers:
 
 Fixes keep meaning in every case they apply to:
 - Rewrites keeping meaning in every reported case are fixes, and every other rewrite is a suggestion
-- Fix budgets keep lines, names, imports, casts, parentheses, and type arguments at or below replaced code, and a finding past one reports with no fix
+- Fix budgets keep names, imports, casts, parentheses, and type arguments at or below replaced code, and a finding past one reports with no fix
 - Fixes keep authored formatting and compose: a fix re-reads current text, and later fixes and rules see the result
 - Suggestions stay within the consumer's stated language version, as Dylint reads each crate's `rust-version` before naming a nightly feature
 - Findings with no fix hold none, in place of a fix returning nothing
