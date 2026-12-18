@@ -141,6 +141,8 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
 
     public ShortSideLength CanvasPitch { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(8d));
 
+    public CanvasWeave Weave { get; init; } = new();
+
     public static Painterly Default { get; } = new Anisotropic();
 
     public static Seq<EffectLook<Painterly>> Looks { get; } = [
@@ -155,7 +157,7 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
         => from radius in context.Varied(input, Size)
            from finish in this is { StrokeHold: 0f, CanvasRelief: 0f }
                ? Option<KuwaharaFinish>.None
-               : KuwaharaFinish.Validated(StrokeHold, EdgeBand, CanvasRelief, (float)CanvasPitch.Pixels(context.Extent)).Map(Some)
+               : KuwaharaFinish.Validated(StrokeHold, EdgeBand, CanvasRelief, (float)CanvasPitch.Pixels(context.Extent), Weave).Map(Some)
            from pass in this switch {
                Classic => Kuwahara.Quadrants(input, radius, finish),
                Anisotropic brush => Kuwahara.Sectors(input, radius, brush.Uniformity.Pixels(context.Extent) / 3d, brush.Sharpness, brush.Eccentricity, brush.Impasto, finish),

@@ -37,19 +37,24 @@ inline auto brush_finish(const float4 paint, const uint2 position, const Kuwahar
         return metal::mix(paint, read(at), finish.hold * hold);
     };
     const float4 picture = finish.hold > 0.0F ? held() : paint;
+    const Canvas_weave_parameters weave = finish.weave;
+    const float2 pitch = finish.pitch * float2(1.0F, weave.pitch_ratio);
+    const float narrow = metal::min(pitch.x, pitch.y);
     const auto woven = [&] {
-        const float2 grid = (float2(position) + 0.5F) / finish.pitch;
+        const uint seed = as_type<uint>(weave.seed);
+        const float2 grid = (rotation(-weave.rotation) * (float2(position) + 0.5F)) / pitch;
         const int2 yarn = int2(metal::floor(grid));
         const float2 cell = metal::fract(grid) - 0.5F;
-        const float parity = ((yarn.x + yarn.y) & 1) != 0 ? 1.0F : -1.0F;
-        const float2 slub = 0.75F + 0.5F * float2(unit_draws(int4(yarn.x, yarn.y >> 2, 0, 0), 0x4C696E65U).x, unit_draws(int4(yarn.x >> 2, yarn.y, 0, 0), 0x57656674U).x);
-        const float tooth = unit_draws(int4(yarn, 0, 0), 0x546F6F74U).x - 0.5F;
+        const float2 draws = float2(unit_draws(int4(yarn.x, yarn.y >> 2, 0, 0), seed ^ 0x4C696E65U).x, unit_draws(int4(yarn.x >> 2, yarn.y, 0, 0), seed ^ 0x57656674U).x);
+        const float2 slub = metal::fma(float2(weave.slub), 2.0F * draws - 1.0F, float2(1.0F));
+        const float tooth = unit_draws(int4(yarn, 0, 0), seed ^ 0x546F6F74U).x - 0.5F;
         const float2 slope = metal::sinpi(2.0F * cell) * metal::cospi(cell.yx) * slub;
-        const float strands = 0.35F * (parity > 0.0F ? slope.x + 0.35F * slope.y : slope.y + 0.35F * slope.x) + 0.18F * tooth;
-        const float ripple = finish.relief * metal::smoothstep(2.0F, 4.0F, finish.pitch) * strands;
+        const float2 facing = ((yarn.x + yarn.y) & 1) != 0 ? slope : slope.yx;
+        const float strands = metal::dot(facing, float2(weave.raised_yarn, weave.recessed_yarn)) + weave.tooth * tooth;
+        const float ripple = finish.relief * metal::smoothstep(2.0F, 4.0F, narrow) * strands;
         return float4(picture.rgb * metal::fast::exp2(ripple), picture.a);
     };
-    return finish.relief > 0.0F && finish.pitch > 2.0F ? woven() : picture;
+    return finish.relief > 0.0F && narrow > 2.0F ? woven() : picture;
 }
 
 template <typename Moments>

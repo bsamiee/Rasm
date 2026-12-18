@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -7,6 +9,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
+using UnitsNet;
 
 namespace Rasm.Imaging.Filtering;
 
@@ -120,18 +123,48 @@ public static class Kuwahara {
     }
 }
 
+public sealed record CanvasWeave {
+    public Angle Rotation { get; init; } = Angle.Zero;
+
+    [Description("Spacing of weft yarns relative to warp yarns")]
+    public float PitchRatio { get; init; } = 1f;
+
+    [Range(0d, 1d)]
+    public float RaisedYarn { get; init; } = 0.35f;
+
+    [Range(0d, 1d)]
+    public float RecessedYarn { get; init; } = 0.1225f;
+
+    [Description("Variation in the thickness of a yarn")]
+    [Range(0d, 1d)]
+    public float Slub { get; init; } = 0.25f;
+
+    [Description("Fine surface irregularity between yarns")]
+    [Range(0d, 1d)]
+    public float Tooth { get; init; } = 0.18f;
+
+    public int Seed { get; init; }
+
+    internal bool IsValid(float pitch)
+        => double.IsFinite((double)Rotation.Radians) && PitchRatio is > 0f and < float.PositiveInfinity && float.IsFinite(pitch * PitchRatio)
+            && RaisedYarn is >= 0f and <= 1f && RecessedYarn is >= 0f and <= 1f && Slub is >= 0f and <= 1f && Tooth is >= 0f and <= 1f;
+}
+
 public sealed record KuwaharaFinish {
-    private KuwaharaFinish(float hold, LevelRange band, float relief, float pitch) => (Hold, Band, Relief, Pitch) = (hold, band, relief, pitch);
+    private KuwaharaFinish(float hold, LevelRange band, float relief, float pitch, CanvasWeave weave)
+        => (Hold, Band, Relief, Pitch, Weave) = (hold, band, relief, pitch, weave);
 
     public float Hold { get; }
     public LevelRange Band { get; }
     public float Relief { get; }
     public float Pitch { get; }
+    public CanvasWeave Weave { get; }
 
-    public static Fin<KuwaharaFinish> Validated(float hold, LevelRange band, float relief, float pitch)
+    public static Fin<KuwaharaFinish> Validated(float hold, LevelRange band, float relief, float pitch, CanvasWeave weave)
         => Fault.Unless(
                 hold is >= 0f and <= 1f && band.Low >= 0f && band.High >= band.Low && float.IsFinite(band.High)
-                    && relief is >= 0f and < float.PositiveInfinity && pitch is >= 0f and < float.PositiveInfinity && (relief is 0f || pitch > 0f),
-                ImagingReason.Range, (hold, band, relief, pitch))
-            .Map(_ => new KuwaharaFinish(hold, band, relief, pitch));
+                    && relief is >= 0f and < float.PositiveInfinity && pitch is >= 0f and < float.PositiveInfinity
+                    && (relief is 0f || pitch > 0f && weave.IsValid(pitch)),
+                ImagingReason.Range, (hold, band, relief, pitch, weave))
+            .Map(_ => new KuwaharaFinish(hold, band, relief, pitch, weave));
 }

@@ -442,6 +442,12 @@ Tags:
   - {Name: origin_y, SwiftName: originY}
 - {Name: Convolution_edges, SwiftName: ConvolutionEdgeParameters}
 - {Name: Edge_source_luma_parameters, SwiftName: EdgeLumaParameters}
+- Name: Canvas_weave_parameters
+  SwiftName: CanvasWeaveParameters
+  Fields:
+  - {Name: pitch_ratio, SwiftName: pitchRatio}
+  - {Name: raised_yarn, SwiftName: raisedYarn}
+  - {Name: recessed_yarn, SwiftName: recessedYarn}
 - {Name: Kuwahara_finish_parameters, SwiftName: KuwaharaFinishParameters}
 - {Name: Kuwahara_quadrants_parameters, SwiftName: KuwaharaQuadrantParameters}
 - {Name: Kuwahara_quadrants_varied_parameters, SwiftName: KuwaharaQuadrantVariedParameters}

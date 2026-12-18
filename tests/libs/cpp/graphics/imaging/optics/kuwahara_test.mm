@@ -137,15 +137,29 @@ TEST_CASE("Circular sectors spread a point only within the local radius and pres
     });
 }
 
-TEST_CASE("Brush resolve returns a flat painted field unchanged where the structure tensor holds no flow", "[gpu][optics]") {
+TEST_CASE("Canvas weave adds relief to a flat painted field only when both yarn spacings resolve", "[gpu][optics]") {
     constexpr int side = 8;
+    const auto [ratio, visible] = GENERATE(table<float, bool>({{0.25F, false}, {0.5F, true}, {1.0F, true}}));
+    const float rotation = GENERATE(0.0F, 0.7F);
+    CAPTURE(ratio, rotation);
     const Image image{.extent = MTLSizeMake(side, side, 1)};
     constexpr std::array paint{0.375F, 0.25F, 0.125F, 1.0F};
     const auto source = std::views::indices(side * side) | std::views::transform([](int pixel) static {
         const auto shade = static_cast<float>(pixel) / (side * side);
         return std::array{shade, 1 - shade, 0.5F * shade, 0.25F + (0.5F * shade)};
     }) | std::ranges::to<std::vector>();
-    const Brush_resolve_parameters brush{.finish = {}, .impasto = 1, .length = 8, .bristle = 1};
+    const Brush_resolve_parameters brush{
+        .finish =
+            {.hold = 0,
+                .low = 0,
+                .high = 0,
+                .relief = 0.5F,
+                .pitch = side,
+                .weave = {.rotation = rotation, .pitch_ratio = ratio, .raised_yarn = 1, .recessed_yarn = 0, .slub = 0, .tooth = 0, .seed = 0}},
+        .impasto = 1,
+        .length = 8,
+        .bristle = 1
+    };
     const auto actual = test::metal::rgba32f_pass(image.gpu,
         {.entry = "brush_resolve",
             .grid = image.extent,
@@ -157,8 +171,11 @@ TEST_CASE("Brush resolve returns a flat painted field unchanged where the struct
             }});
     std::ranges::for_each(std::views::indices(source.size()), [&](std::size_t pixel) {
         CAPTURE(pixel);
-        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(std::array{paint[0], paint[1], paint[2], source[pixel][3]}, test::Tolerance{1e-6}));
+        const float gain = visible ? actual[pixel][0] / paint[0] : 1.0F;
+        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(std::array{gain * paint[0], gain * paint[1], gain * paint[2], source[pixel][3]}, test::Tolerance{1e-6}));
     });
+    const auto [dark, light] = std::ranges::minmax_element(actual, {}, [](const auto& pixel) { return pixel[0]; });
+    CHECK(((*light)[0] - (*dark)[0] > 1e-2F) == visible);
 }
 
 TEST_CASE("Brush relief along coherent flow scales the painted colour within the impasto gain without shifting its hue", "[gpu][optics]") {

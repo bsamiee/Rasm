@@ -154,5 +154,10 @@ public enum ImageKuwahara: Sendable {
 }
 
 extension KuwaharaFinishParameters {
-    fileprivate var isValid: Bool { (0...1).contains(hold) && low >= 0 && high >= low && high.isFinite && relief >= 0 && relief.isFinite && pitch.isFinite && pitch >= 0 && (relief == 0 || pitch > 0) }
+    fileprivate var isValid: Bool {
+        (0...1).contains(hold) && low >= 0 && high >= low && high.isFinite && relief >= 0 && relief.isFinite && pitch.isFinite && pitch >= 0
+            && (relief == 0
+                || (pitch > 0 && weave.rotation.isFinite && weave.pitchRatio > 0 && (pitch * weave.pitchRatio).isFinite && (0...1).contains(weave.raisedYarn) && (0...1).contains(weave.recessedYarn)
+                    && (0...1).contains(weave.slub) && (0...1).contains(weave.tooth)))
+    }
 }

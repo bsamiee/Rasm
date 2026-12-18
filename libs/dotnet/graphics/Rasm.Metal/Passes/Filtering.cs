@@ -440,6 +440,11 @@ internal static class Filtering {
     private static Kuwahara_finish_parameters Finish(Option<KuwaharaFinish> finish)
         => finish.Map(static settings => new Kuwahara_finish_parameters {
             hold = settings.Hold, low = settings.Band.Low, high = settings.Band.High, relief = settings.Relief, pitch = settings.Pitch,
+            weave = new Canvas_weave_parameters {
+                rotation = (float)double.Ieee754Remainder((double)settings.Weave.Rotation.Radians, double.Tau),
+                pitch_ratio = settings.Weave.PitchRatio, raised_yarn = settings.Weave.RaisedYarn, recessed_yarn = settings.Weave.RecessedYarn,
+                slub = settings.Weave.Slub, tooth = settings.Weave.Tooth, seed = settings.Weave.Seed,
+            },
         }).IfNone(default(Kuwahara_finish_parameters));
 
     // --- [EDGES]
