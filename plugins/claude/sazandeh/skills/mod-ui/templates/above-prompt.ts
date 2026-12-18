@@ -23,7 +23,11 @@ function register(on: On) {
         layer,
         hooks: {
             'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, next(e))),
-            'prompt.submit': (e, next) => Effect.andThen(Ledger.use((ledger) => ledger.settle(e)), next(e)),
+            'prompt.submit': (e, next) =>
+                Effect.andThen(
+                    Ledger.use((ledger) => ledger.settle(e)),
+                    next(e),
+                ),
         },
         render: {
             state: Stream.unwrap(Ledger.useSync(({ uses }) => SubscriptionRef.changes(uses))).pipe(
