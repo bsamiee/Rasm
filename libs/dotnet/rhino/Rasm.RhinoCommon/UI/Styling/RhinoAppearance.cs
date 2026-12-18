@@ -86,11 +86,7 @@ public static class RhinoAppearance {
                     Ground = RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
                     Ink = RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
                 },
-                Face = font is null ? platform.Face : platform.Face with {
-                    Family = font.FamilyName,
-                    Weight = font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
-                    Italic = font.Italic,
-                },
+                Face = font is null ? platform.Face : platform.Face.Combine(EtoAppearance.Face(font)),
                 TextSize = font?.Size ?? platform.TextSize,
                 Format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)),
             };

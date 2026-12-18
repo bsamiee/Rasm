@@ -7,6 +7,7 @@ using Microsoft.Win32;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Hosting;
 using Rasm.UI.Typography;
+using SkiaSharp;
 using Wacton.Unicolour;
 
 namespace Rasm.UI.Eto.Styling;
@@ -26,17 +27,33 @@ public static class EtoAppearance {
             using TextBox probe = new();
             return new HostAppearance(
                 new UI.Styling.Palette(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight)),
-                new TextFace { Family = font.FamilyName },
+                Face(font),
                 font.Size,
                 probe.GetPreferredSize().Height,
                 UI.Styling.Rounding.Standard.Share,
                 OperatingSystem.IsWindows() ? Repeated() : OperatingSystem.IsMacOS() ? AppKitAppearance.Repeat : NodaTime.Duration.FromSeconds(1d / 30d),
                 new QuantityFormat(CultureInfo.CurrentUICulture),
                 shaping) {
-                CodeFace = new TextFace { Family = FontFamilies.MonospaceFamilyName },
+                CodeFace = CodeFace(font.Size),
                 Choices = Wpf(control) ? Chosen() : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [],
             };
         });
+
+    /// <summary>Projects an Eto font's resolved family and style into the text renderer.</summary>
+    public static TextFace Face(Font font)
+        => new() {
+            Family = font.FamilyName,
+            Weight = font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
+            Italic = font.Italic,
+        };
+
+    private static TextFace CodeFace(float size)
+        => OperatingSystem.IsMacOS() ? AppKitAppearance.CodeFace(size) : FixedPitch(size);
+
+    private static TextFace FixedPitch(float size) {
+        using Font font = new(FontFamilies.MonospaceFamilyName, size);
+        return Face(font);
+    }
 
     [SupportedOSPlatform("windows")]
     private static NodaTime.Duration Repeated() => NodaTime.Duration.FromMilliseconds(new System.Windows.Controls.Primitives.RepeatButton().Interval);

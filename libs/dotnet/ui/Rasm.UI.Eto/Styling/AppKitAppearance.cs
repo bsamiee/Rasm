@@ -34,6 +34,9 @@ internal static class AppKitAppearance {
 
     internal static NodaTime.Duration Repeat => NodaTime.Duration.FromSeconds(NSEvent.KeyRepeatInterval);
 
+    internal static TextFace CodeFace(NFloat size)
+        => new() { Family = Optional(NSFont.UserFixedPitchFontOfSize(size)).Bind(static font => Optional(font.FamilyName)) };
+
     internal static HashSet<DisplayChoice> Choices {
         get {
             NSWorkspace workspace = NSWorkspace.SharedWorkspace;
@@ -63,7 +66,7 @@ internal static class AppKitAppearance {
                 Repeat,
                 new QuantityFormat(CultureInfo.CurrentUICulture),
                 shaping) {
-                CodeFace = new TextFace { Family = Optional(NSFont.MonospacedSystemFont(size, NSFontWeight.Regular)).Bind(static font => Optional(font.FamilyName)) },
+                CodeFace = CodeFace(size),
                 Headroom = Optional(view.Window).Bind(static window => Optional(window.Screen))
                     .Map(static screen => (float)screen.MaximumExtendedDynamicRangeColorComponentValue).IfNone(1f),
                 Choices = Choices,
