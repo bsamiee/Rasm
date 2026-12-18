@@ -82,7 +82,7 @@ internal sealed class PaintCache : IDisposable {
     private readonly ConditionalWeakTable<Shaping, Decoding> _media = [];
     private readonly Seq<ISlot> _sceneSlots;
     private readonly Seq<ISlot> _frameSlots;
-    private Option<(Seq<LayoutNode> Roots, float Scale, HashSet<Seq<Key>> Moving, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> Art, Seq<Unicolour> Series)> _retained;
+    private Option<(Seq<LayoutNode> Roots, float Scale, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> Art, Seq<Unicolour> Series)> _retained;
 
     internal PaintCache(PaintDevice device, SKImageInfo target, SKSurfaceProperties properties) {
         (_device, _target, _properties) = (device, target, properties);
@@ -93,7 +93,7 @@ internal sealed class PaintCache : IDisposable {
             SubpixelPositioning = true,
         };
         Blobs = run => TextBlobs.GetOrAdd(run, () => Blob(run));
-        _sceneSlots = [Recordings, Leaves, TextOutlines, TextBlobs, Outlines, Interiors, Contours, Sprites, Levels, Labels, Slopes, Arts, Decoded, Pictures];
+        _sceneSlots = [TextOutlines, TextBlobs, Outlines, Interiors, Contours, Sprites, Levels, Labels, Slopes, Arts, Decoded, Pictures];
         _frameSlots = [Filters, Brushes, Valued, Dots, Stamps, Fields, Glyphs, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids];
         Precision = target.BytesPerPixel < 8 ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
     }
@@ -102,7 +102,6 @@ internal sealed class PaintCache : IDisposable {
     internal SKColorSpace Space { get; }
     internal SKCanvasSaveLayerRecFlags Precision { get; }
     internal Func<Typeset.Run, Option<SKTextBlob>> Blobs { get; }
-    internal HashSet<Seq<Key>> Moving => _retained.Map(static held => held.Moving).IfNone([]);
     internal Seq<Unicolour> Series => _retained.Map(static held => held.Series).IfNone([]);
 
     private Option<SKTextBlob> Blob(Typeset.Run run) {
@@ -114,8 +113,6 @@ internal sealed class PaintCache : IDisposable {
 
     // --- [SLOTS]
 
-    internal Slot<(LayoutNode Layout, PaintContext Context, float Alpha, HashSet<Seq<Key>> Live), SKDrawable> Recordings { get; } = new(Release);
-    internal Slot<LayoutNode, Leaf> Leaves { get; } = new(Release);
     internal Slot<Typeset, SKPath> TextOutlines { get; } = new(Release);
     private Slot<Typeset.Run, Option<SKTextBlob>> TextBlobs { get; } = new(Release);
     internal Slot<OutlineKey, Outline> Outlines { get; } = new(Release);
@@ -248,7 +245,6 @@ internal sealed class PaintCache : IDisposable {
 
     private Fin<Unit> Retained(Painting painting, Seq<LayoutNode> roots, float scale) {
         Seq<LayoutNode> drawn = roots.Bind(static layout => layout.Preorder).Strict();
-        drawn.Iter(layout => Leaves.Find(layout));
         drawn.Choose(static layout => layout.TextNode).Bind(static text => text.Typeset.Lines).Bind(static line => line.Runs).Iter(held => TextBlobs.Find(held.Run));
         _retained = None;
         _sceneSlots.Iter(static slot => slot.Evict());
@@ -262,27 +258,18 @@ internal sealed class PaintCache : IDisposable {
             let key = Keyed(layout, art)
             select (Shown: (layout, art), Media: Arts.GetOrAdd(key, () => media.Load(key)))).Strict();
         Seq<(LayoutNode Layout, View.Image Image)> images = drawn.Choose(layout => layout.View.Case<View.Image>().Map(image => (layout, image))).Strict();
-        Seq<(Seq<Key> Path, Fin<Decoded> Frames)> decoded = images.Choose(held =>
+        Seq<Fin<Decoded>> decoded = images.Choose(held =>
             from encoded in Optional(held.Image.Source as ImageSource.Encoded)
             let key = Decoding.Requested(held.Layout, held.Image, encoded, scale)
-            select (held.Layout.Path, Decoded.GetOrAdd(key, () => media.Decode(key)))).Strict();
+            select Decoded.GetOrAdd(key, () => media.Decode(key))).Strict();
         Fin<Seq<SKImage>> opened = toSeq(images.Choose(static held => Optional(held.Image.Source as ImageSource.Backed)).Distinct())
             .Traverse(source => Pictures.GetOrAdd(source,
                 static backed => backed.Retain().ToFin(Fault.Of(UIReason.Unreadable, backed.Info)), lease => lease.Open(_device))).As();
         Seq<Fin<Outline>> outlines = drawn.Filter(static layout => layout.Style.Shape is not (Shape.Rounded or Shape.Capsule))
             .Map(layout => Outline.Of(Outlines, layout, SKRect.Create(layout.Frame.Size), 0f)).Strict();
         Seq<Unicolour> series = painting.Root.Cascade.Theme.Series((int)drawn.Choose(static layout => layout.View.Style.Series).Map(static held => held.Ordinal + 1u).Max(0u));
-        return (arts.Traverse(static held => held.Media).As(), decoded.Traverse(static held => held.Frames)
-            .As(), opened, outlines.Traverse(static held => held).As()).Apply((loaded, _, _, _) =>
-            Held(roots, scale, drawn, toHashMap(arts.Map(static held => held.Shown).Zip(loaded)),
-                decoded.Filter(static held => held.Frames.Exists(static frames => frames.Animated)).Map(static held => held.Path), series)).As();
-    }
-
-    private Unit Held(Seq<LayoutNode> roots, float scale, Seq<LayoutNode> drawn, HashMap<(LayoutNode Layout, Icon.Art Source), LoadedMedia> art, Seq<Seq<Key>> played,
-        Seq<Unicolour> series) {
-        _retained = (roots, scale, toHashSet(drawn.Filter(static layout => layout.Timed || layout.Style.Inputs.Pointing).Map(static layout => layout.Path)
-            + toSeq(art.AsIterable()).Filter(static shown => shown.Value.Animated).Map(static shown => shown.Key.Layout.Path) + played), art, series);
-        return unit;
+        return (arts.Traverse(static held => held.Media).As(), decoded.Traverse(static held => held).As(), opened, outlines.Traverse(static held => held).As())
+            .Apply((loaded, _, _, _) => ignore(_retained = (roots, scale, toHashMap(arts.Map(static held => held.Shown).Zip(loaded)), series))).As();
     }
 
     private static Seq<Icon> Icons(LayoutNode layout)
@@ -302,8 +289,7 @@ internal sealed class PaintCache : IDisposable {
 
     internal Unit Framed(PaintPass pass) {
         _frameSlots.Iter(static slot => slot.Evict());
-        _retained.Iter(held => toSeq(held.Art.Values).Filter(static shown => shown.Animated).Distinct().Iter(shown => shown.Seek(pass.Painting.Now)));
-        return Leaves.Values.Iter(leaf => leaf.Drawn.Swap(held => held with { Pass = pass }));
+        return _retained.Iter(held => toSeq(held.Art.Values).Filter(static shown => shown.Animated).Distinct().Iter(shown => shown.Seek(pass.Painting.Now)));
     }
 
     internal Option<LoadedMedia> Art(LayoutNode layout, Icon.Art source) => _retained.Bind(held => held.Art.Find((layout, source)));

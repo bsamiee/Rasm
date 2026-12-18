@@ -75,15 +75,11 @@ internal sealed record PaintContext(SKMatrix Device) {
 
     // --- [PLACEMENT]
 
-    private const float Phases = 64f;
-
     internal HashMap<StyleState, float> Tones { get; init; }
     internal Option<PlotFrame> Plot { get; init; }
     internal Seq<Unicolour> Series { get; init; }
 
     internal float Scale => Device.MapRadius(1f);
-
-    internal SKMatrix Grid => Device with { TransX = Phased(Device.TransX), TransY = Phased(Device.TransY) };
 
     internal SKPoint Snapped(SKPoint shift)
         => Device switch {
@@ -97,11 +93,6 @@ internal sealed record PaintContext(SKMatrix Device) {
         => this with { Device = Device.PreConcat(SKMatrix.CreateTranslation(at.X, at.Y)), Plot = Plot.Map(plot => plot.Translated(new SKPoint(-at.X, -at.Y))) };
 
     internal Pen Pen(RoleStyle style) => new(style[StyleLength.Stroke], style[StyleLength.Spacing]) { Device = Device, Icon = style[StyleLength.Icon] };
-
-    private static float Phased(float offset) {
-        float aligned = MathF.Round(offset * Phases, MidpointRounding.ToEven) / Phases;
-        return aligned - MathF.Floor(aligned);
-    }
 
     // --- [COLORS]
 
@@ -142,9 +133,6 @@ internal sealed record PaintContext(SKMatrix Device) {
 }
 
 internal sealed record PaintPass(PaintCache Cache, Painting Painting) {
-    internal HashSet<Seq<Key>> Live { get; } = Cache.Moving.Union(Painting.Tweens.Keys).Union(Painting.Tones.Keys)
-        .Union(Painting.Entering.Bind(session => Painting.Root.Preorder.Find(layout => new Key.Path(layout.Path) == session.Field)).Map(static layout => layout.Path).ToSeq());
-
     internal float Clock => (float)Painting.Now.TotalSeconds;
 
     internal PaintContext Context(SKMatrix device) => new(device) { Series = Cache.Series };
@@ -245,29 +233,10 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         SKPoint at = origin + layout.Frame.Location;
         using SKAutoCanvasRestore placed = new(canvas);
         canvas.Translate(at);
-        PaintContext own = context.Translated(at);
-        canvas.DrawDrawable(pass.Live.Contains(layout.Path) || layout.Shifting || (layout.View.Style.Role.IsNone && !context.Tones.IsEmpty)
-            ? pass.Cache.Leaves.GetOrAdd(layout, () => new Leaf(layout, pass, own)).Moved(own)
-            : Recorded(canvas, pass, layout, own), 0f, 0f);
-        return unit;
+        return DrawLive(canvas, pass, layout, context.Translated(at), pass.Painting.Tweens.Find(layout.Path));
     }
 
-    private static SKDrawable Recorded(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext own) {
-        PaintContext still = own with { Tones = [] };
-        float alpha = layout.Alpha;
-        SKDrawable recorded = pass.Cache.Recordings.GetOrAdd((layout, still with { Device = own.Grid }, alpha, pass.Live.Filter(held => held.StartsWith(layout.Path))),
-            () => Recording(pass, layout, still, alpha));
-        layout.Transform.Iter(turn => canvas.Concat(in turn));
-        return recorded;
-    }
-
-    private static SKDrawable Recording(PaintPass pass, LayoutNode layout, PaintContext still, float alpha) {
-        using SKPictureRecorder recorder = new();
-        DrawSelf(recorder.BeginRecording(layout.LocalSubtreeBounds, useRTree: true), pass, layout, still, alpha);
-        return recorder.EndRecordingAsDrawable();
-    }
-
-    internal static Unit DrawLive(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, Option<Tweened> tween) {
+    private static Unit DrawLive(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, Option<Tweened> tween) {
         tween.Iter(held => canvas.Translate(held.Shift));
         tween.Bind(static held => held.Clip).Iter(size => canvas.ClipRect(SKRect.Create(size), antialias: true));
         Turn(layout, tween).Iter(turn => canvas.Concat(in turn));
@@ -280,7 +249,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         };
     }
 
-    internal static Option<SKMatrix> Turn(LayoutNode layout, Option<Tweened> tween)
+    private static Option<SKMatrix> Turn(LayoutNode layout, Option<Tweened> tween)
         => tween.Bind(static held => held.Transform).Map(matrix => layout.Turned(((SKMatrix44)matrix).Matrix, SKPoint.Empty)) || layout.Transform;
 
     private static Unit DrawSelf(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, float alpha) {
@@ -432,26 +401,6 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                 sampling)).Iter(paint => canvas.DrawRect(target, paint)),
             None: () => fun(() => canvas.DrawImage(source, target, sampling,
                 pass.Cache.Solid(Some(source).Filter(static held => held.IsAlphaOnly).Bind(_ => context.Lead(layout)).IfNone(SKColors.Black), layout.Style.Cascaded.Blend)))());
-    }
-}
-
-internal sealed class Leaf(LayoutNode layout, PaintPass pass, PaintContext context) : SKDrawable {
-    internal Atom<(PaintPass Pass, PaintContext Context)> Drawn { get; } = Atom((Pass: pass, Context: context));
-
-    private Option<Tweened> Tween => Drawn.Value.Pass.Painting.Tweens.Find(layout.Path);
-
-    internal Leaf Moved(PaintContext moved) {
-        Drawn.Swap(held => held with { Context = moved });
-        return this;
-    }
-
-    protected override void OnDraw(SKCanvas canvas) => Painter.DrawLive(canvas, Drawn.Value.Pass, layout, Drawn.Value.Context, Tween);
-
-    protected override SKRect OnGetBounds() {
-        Option<Tweened> tween = Tween;
-        SKRect reach = layout.LocalSubtreeBounds;
-        SKRect turned = Painter.Turn(layout, tween).Map(matrix => matrix.MapRect(reach)).IfNone(reach);
-        return SKRect.Union(SKRect.Union(reach, turned), tween.Map(held => NodePlace.Absolute(turned, held.Shift)).IfNone(turned));
     }
 }
 
