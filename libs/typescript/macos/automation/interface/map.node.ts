@@ -65,7 +65,7 @@ const entry = <Atoms extends Schema.Top>(atoms: Atoms) =>
                 presence: Schema.OptionFromOptionalKey(Schema.Struct({ present: atoms, absent: atoms })),
                 stats: Stats,
                 retired: Schema.OptionFromOptionalKey(Schema.String),
-                route: Schema.OptionFromOptionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), passed: Schema.optionalKey(Action.Route.Kind).pipe(Schema.decodeTo(Schema.Option(Floor), SchemaTransformation.transformOptional({ decode: (held) => Option.some(Option.filter(held, isFloor)), encode: Option.flatten }))), failed: Schema.Array(Action.Route.Kind) })),
+                route: Schema.OptionFromOptionalKey(Schema.Struct({ build: Schema.OptionFromOptionalKey(Schema.String), passed: Schema.optionalKey(Action.Route.Kind).pipe(Schema.decodeTo(Schema.Option(Floor), SchemaTransformation.transformOptional({ decode: (held) => held.pipe(Option.filter(isFloor), Option.some), encode: Option.flatten }))), failed: Schema.Array(Action.Route.Kind) })),
             }),
         ),
     });
@@ -353,7 +353,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
         return Option.match(
             Option.all({
                 attempt: Result.match(outcome, {
-                    onSuccess: ({ proof, route, tried }) => Option.map(Option.liftPredicate(proof, isProven), () => ({ passed: Option.some(Option.getOrElse(Option.liftPredicate(route?._tag ?? 'accessibility', isFloor), () => from)), failed: tried.map(Struct.get('route')) })),
+                    onSuccess: ({ proof, route, tried }) => Option.map(Option.liftPredicate(proof, isProven), () => ({ passed: Option.liftPredicate(route?._tag ?? 'accessibility', isFloor).pipe(Option.getOrElse(() => from), Option.some), failed: tried.map(Struct.get('route')) })),
                     onFailure: () => Option.some({ passed: Option.none<typeof Floor.Type>(), failed: Array.drop(Action.Route.Kind.literals, Action.Route.Kind.literals.indexOf(from)) }),
                 }),
                 held: Option.getSuccess(path.getResult(this.containers)),

@@ -48,7 +48,7 @@ struct Standing: Sendable {
     }
 
     func disturbances(
-        _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], rekeyed: Bool, settling reads: some AsyncSequence<(read: Result<Self, AutomationError>, last: Bool), Never>, by target: pid_t,
+        _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], rekeyed: Bool, settling reads: some AsyncSequence<(read: Result<Self, AutomationError>, last: Bool), Never> & Sendable, by target: pid_t,
         aimed: CGWindowID?, consented: Bool
     ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
         let left = { (read: Self) in Set(self.broken(in: read, by: target, aimed: aimed, consented: consented)) }
@@ -89,7 +89,7 @@ extension Standing {
         let raised = raises.map { number in windows.first { window in window.drawingWindowID == number }?.performAction(.raise) }
         let rekeyed = raised.contains(.success) && key() != held
         let start = clock.now
-        let reads = ([Duration.zero] + [8, 4, 2, 1].map { share in settle / share }).async.map { offset in
+        let reads = ([Duration.zero] + [8, 4, 2, 1].map { share in settle / share }).async.map { @Sendable offset in
             (
                 read: await Result { () async throws(AutomationError) -> Self in
                     try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: start.advanced(by: offset), tolerance: .zero) })
