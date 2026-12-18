@@ -62,15 +62,18 @@ Slots can change owners, and writes check their document:
 
 ## [04]-[COMPUTE]
 
-Hops 9.0.2 manages a local Rhino.Compute proxy and its geometry workers. Its definition endpoint cannot evaluate a Grasshopper 2 `.ghz`. Use a live Grasshopper 2 host for graph work and call HTTP geometry methods separately.
+Install Hops through Rhino's Package Manager. On Rhino 9.2 or later for Mac, open Grasshopper and select Solver → Hops → Use local rhino.compute instance. Hops 9.0.2 starts the loopback proxy and manages its workers. [McNeel setup](https://discourse.mcneel.com/t/hops-9-0-2-rhino-compute-now-runs-on-your-mac/225751)
 
-- Use the configured loopback proxy, normally port 6500
+- Send `.gh` and `.ghx` definitions through Hops. Read `/io` for the port contract and export the last solve request when replaying Model Objects
+- Evaluate `.ghz` in Grasshopper 2 following [03]. The Compute worker loads classic Grasshopper for its definition endpoint
+- Address the proxy, normally port 6500. A remote caller can forward that loopback port over SSH to the licensed Mac
 - `/healthcheck` covers the proxy, `/activechildren` can report zero while idle, and `/version` can start Rhino
-- Child answers but the proxy times out on macOS 27 -> use the managed Hops 9.0.2 correction, and confirm a solve through the proxy
-- Proxy answers but accepts no child -> inspect `$TMPDIR/Compute/Logs` and the installed Yak package
-- Child restarts -> keep the Hops client on the proxy
-- Remote clients send the request to the licensed host
-- Compare returned geometry, identifiers, units, and attributes against the source, as equal compressed bytes prove no correct result
+- If the worker answers directly while the proxy times out, inspect `$TMPDIR/Compute/Logs`
+- Compare returned geometry, object IDs, units and attributes against the source
+
+On macOS 27, stock Hops 9.0.2 can miss healthy workers when its listener query sees only its own sockets.
+
+For an independent Linux worker, use McNeel's `rhino-compute` package on Ubuntu Server 24.04 or Amazon Linux 2023 with core-hour billing. [Linux setup](https://developer.rhino3d.com/guides/compute/compute-linux-getting-started/)
 
 ## [05]-[SDK_BEHAVIOR]
 
