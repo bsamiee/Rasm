@@ -1,6 +1,7 @@
 using System.Numerics;
 using Arches.Profiles;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -43,8 +44,15 @@ internal static class Construction {
         Rhino.Geometry.Plane face = arch.Facing;
         Rhino.Geometry.Plane beside = arch.Span.Frame with { Origin = face.Origin };
         WidgetPart center = WidgetPart.Anchored(face.PointAt(0d, height / 2d));
+        WidgetPart left = WidgetPart.Anchored(face.PointAt(-span / 2d, 0d));
+        WidgetPart right = WidgetPart.Anchored(face.PointAt(span / 2d, 0d));
+        WidgetPart foot = WidgetPart.Anchored(face.Origin);
+        WidgetPart head = WidgetPart.Anchored(face.PointAt(0d, span));
+        Scalar width = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
+        Scalar upright = ScalarPoint.OnScreen(foot).Distance(ScalarPoint.OnScreen(head));
+        Scalar spacious = (width >= 105d) * (upright >= 56d);
         Scalar unit = new Scalar.PointAt(center);
-        Scalar near = new Scalar.Proximity(center) * unit < double.Hypot(0.55d * span, height / 2d + span * 0.2d) + 24d * unit;
+        Scalar near = new Scalar.Proximity(center) < 31d + width * 0.34d + upright * 0.18d;
         Scalar value = rise.Number().Max(-rise.Number());
         Scalar caught = scale.Landmarks.Fold((Scalar)0d, (any, mark) => any.Max(value.Is(mark.At)));
         double edge = span / 2d + held.Ring;
@@ -58,11 +66,11 @@ internal static class Construction {
             Follows = follows,
             Graduations = Graduation.Linear(state.Units),
         };
-        Option<Property<ArchState, double>> width = ArchGuides.Feet.Rev().Find(foot => state.Holds(foot.Span) || state.Holds(foot.Heading)).Map(static foot => foot.Span);
-        Widget grid = Field(state, state.Of(width.IfNone(ArchGuides.Span)), rise, factor);
+        Option<Property<ArchState, double>> spanEdit = ArchGuides.Feet.Rev().Find(end => state.Holds(end.Span) || state.Holds(end.Heading)).Map(static end => end.Span);
+        Widget grid = Field(state, state.Of(spanEdit.IfNone(ArchGuides.Span)), rise, factor);
         Widget datums = new WidgetPart(new Primitive.Path(face.PointAt(-0.75d * span, 0d), face.PointAt(0.75d * span, 0d)),
                 new Primitive.Label(Readout.Length(span), face.Origin) {
-                    Places = [new LabelPlace(new Vector2d(0d, -19d))], Priority = 21, Most = 56d,
+                    Places = [new LabelPlace(new Vector2d(0d, 19d)), new LabelPlace(new Vector2d(0d, -19d)) { Cost = 3d }], Priority = 21, Most = 56d,
                 }) { Style = s_line with { Opacity = Some<Scalar>(0.68d) } }
             + new WidgetPart(new Primitive.Path(face.PointAt(-0.72d * span, height), face.PointAt(0.72d * span, height))) {
                 Style = s_line with {
@@ -86,11 +94,11 @@ internal static class Construction {
         Scalar approach = targets.Fold(near.Max(crown.Grip.In(WidgetStyleState.Hover)), static (any, part) => any.Max(new Scalar.Proximity(part) < 96d));
         Scalar reached = pulls.Fold(approach, static (any, pull) => any.Max(new Scalar.Proximity(pull.Grip) < 40d));
         Scalar engaged = state.Holds(ArchGuides.Rise) || held.Draft.IsSome ? 1d : state.Held ? 0d : reached;
-        Scalar visible = engaged * (span > 105d * unit);
-        Scalar field = width.IsSome || state.Holds(ArchGuides.Stilt) ? 1d : visible;
-        Scalar settable = visible * (span >= 125d * unit) * (1d - preview);
+        Scalar visible = engaged * spacious;
+        Scalar field = spanEdit.IsSome || state.Holds(ArchGuides.Stilt) ? spacious : visible;
+        Scalar settable = visible * (width >= 125d) * (1d - preview);
         return [
-            placed with { Beside = placed.Beside.Add(center) + sides + grid.While(field).Parts + drawing.While(visible).Parts },
+            placed with { Beside = placed.Beside + Seq(center, left, right, foot, head) + sides + grid.While(field).Parts + drawing.While(visible).Parts },
             .. pulls.Map(pull => pull.While(settable)),
         ];
     }
@@ -149,16 +157,22 @@ internal static class Construction {
         Scalar caught = rise.Is(signed);
         Option<Arch> other = held.Other(mark);
         WidgetStyle style = s_line with {
-            PickboxRadius = 5d,
+            PickboxRadius = 8d,
             FontSize = Some<Scalar>(12d),
             Opacity = Some<Scalar>(other.IsSome ? 0.9d : 0.83d),
+            Fill = Wash(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.46d, 0.36d),
+            Inset = new Vector2d(4d, 2d),
             States = HashMap(
                 (WidgetStyleState.Hover, new WidgetStyle { Ink = Some<WidgetPaint>(Mint), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Semibold }),
                 (WidgetStyleState.Selected, new WidgetStyle { Ink = Some<WidgetPaint>(Caught), Opacity = Some<Scalar>(1d) })),
         };
         Readout difference = current == mark.At ? mark.Title : (current > mark.At ? "Down  " : "Up  ") + Readout.Length(double.Abs(current - mark.At));
         WidgetPart target = new(new Primitive.Label(mark.Title, Point3d.Origin) {
-            Places = [new LabelPlace(new Vector2d(-8d, 0d)) { Horizontal = TextHorizontalAlignment.Right }], Priority = 40 - index, Most = 85d,
+            Places = [
+                new LabelPlace(new Vector2d(-8d, 0d)) { Horizontal = TextHorizontalAlignment.Right },
+                new LabelPlace(new Vector2d(8d, -10d)) { Horizontal = TextHorizontalAlignment.Left, Cost = 18d },
+            ],
+            Priority = 40 - index, Most = 26d,
         }, new Primitive.Path(Point3d.Origin, new Point3d(0.68d * span, 0d, 0d))) {
             Frame = new PartFrame.Model(arch.Facing with { Origin = left }),
             Input = new PartInput.Choose(rise, signed), Rank = 5, Role = WidgetRole.Measure,

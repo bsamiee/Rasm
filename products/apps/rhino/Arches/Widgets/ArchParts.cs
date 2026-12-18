@@ -316,7 +316,7 @@ internal static class ArchParts {
             Style = new WidgetStyle { Stroke = Some<WidgetPaint>(GuideDrawing.Ink), Width = Some<Scalar>(1.3d), Reveal = WidgetReveal.Always },
         };
         Readout name = string.Create(CultureInfo.CurrentCulture, $"Stone {stone + 1} of {section.Ring.Count}");
-        Readout hint = state.Value.Thrust ? "Click to hide the thrust line" : "Click to show the thrust line";
+        Readout hint = state.Value.Thrust ? "Click to hide the thrust line" : "Click to keep the thrust line";
         return handle with {
             Beside = [lift, axes],
             Follows = middle ? section.Ring.Keystone ? "Click to remove the keystone" : "Click to set a keystone" : name + "\n" + hint,
@@ -386,14 +386,18 @@ internal static class ArchParts {
                 Style = Square(0d, 0d) with { Extent = Some<Scalar>(6.4), Width = Some<Scalar>(1.4), Reveal = WidgetReveal.Always },
             }).Strict());
 
-    private static Widget Pinned(WidgetState<ArchState> state)
-        => state.Value.Thrust
-            ? Monoid.combine(state.Targets.Filter(static target => target.Touched).Choose(target =>
-                from standing in Standing.Of(target.Arch)
-                let bays = target.Arch.Stood
-                select Monoid.combine(bays.Map(bay => GuideDrawing.ThrustOf(standing, bay)))
-                    + (state.Held || target.Relatives.IsSome ? Widget.Empty : GuideDrawing.ThrustPush(standing, target.Arch))))
-            : Widget.Empty;
+    private static Widget Pressure(WidgetState<ArchState> state) {
+        bool near = !state.Held && state.Hovered.Exists(key => key.Within(state.Of(ArchGuides.Ring).Key) || key.Within(state.Of(ArchGuides.Foot).Key));
+        Seq<ArchState> targets = (state.Value.Thrust, near) switch {
+            (true, _) => state.Targets.Filter(static target => target.Touched),
+            (false, true) => Seq(state.Value),
+            (false, false) => [],
+        };
+        return Monoid.combine(targets.Choose(target =>
+            from standing in Standing.Of(target.Arch)
+            select Monoid.combine(target.Arch.Stood.Map(bay => GuideDrawing.ThrustOf(standing, bay)))
+                + (state.Held || target.Relatives.IsSome ? Widget.Empty : GuideDrawing.ThrustPush(standing, target.Arch))));
+    }
 
     private static readonly WidgetStyleSheet s_figures = new(HashMap(
         ((WidgetRole.Readout, Option<uint>.None), new WidgetStyle {
@@ -416,7 +420,7 @@ internal static class ArchParts {
                 ? new ArchDetail(state.Value, active.ActiveViewport).Inspect(state) : Widget.Empty;
             return state.Value.Relatives.IsSome && !state.Held
                 ? menu
-                : outline + Pinned(state) + parts.Of(state).Styled(s_figures) + menu + inset;
+                : outline + Pressure(state) + parts.Of(state).Styled(s_figures) + menu + inset;
         });
     }
 

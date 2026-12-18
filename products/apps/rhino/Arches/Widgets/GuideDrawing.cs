@@ -242,16 +242,25 @@ internal static class GuideDrawing {
 
     private static Widget Polygon(Standing standing, Arch arch) {
         Seq<JointThrust> joints = standing.Line.Joints;
-        Point3d start = arch.Facing.Origin;
-        WidgetPart foot = WidgetPart.Anchored(start);
-        Scalar rise = start.DistanceTo(arch.Top) / new Scalar.PointAt(foot);
+        Rhino.Geometry.Plane face = arch.Facing;
+        WidgetPart foot = WidgetPart.Anchored(face.Origin);
+        WidgetPart crown = WidgetPart.Anchored(arch.Top);
+        WidgetPart left = WidgetPart.Anchored(face.PointAt(-arch.Length / 2d, 0d));
+        WidgetPart right = WidgetPart.Anchored(face.PointAt(arch.Length / 2d, 0d));
+        ScalarPoint start = ScalarPoint.OnScreen(foot);
+        ScalarPoint apex = ScalarPoint.OnScreen(crown);
+        Scalar rise = start.Y - apex.Y;
         Scalar height = (rise * 0.29d).Max(58d).Min(102d);
         Scalar width = height * (2d * standing.Push);
-        Scalar shown = rise >= 2.25d * height;
-        PartFrame frame = new PartFrame.Facing(((ScalarPoint)arch.Top).Toward(start, 0.63d));
+        Scalar room = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
+        Scalar shown = (rise >= 2.25d * height) * (room >= 2d * width + 32d);
+        ScalarPoint middle = start.Toward(apex, 0.37d);
+        Scalar x = middle.X - start.X;
+        Scalar y = start.Y - middle.Y;
+        PartFrame frame = new PartFrame.Facing(face.Origin);
         ColorBinding blue = new ColorBinding.Pair(Rgb(26, 72, 151), Rgb(148, 197, 255));
-        ScalarPoint pole = new(-width / 2d, height / 2d, 0d);
-        ScalarPoint Edge(Scalar x, Scalar down) => new(width / 2d + x, height / 2d - down, 0d);
+        ScalarPoint pole = new(x - width / 2d, y + height / 2d, 0d);
+        ScalarPoint Edge(Scalar offset, Scalar down) => new(x + width / 2d + offset, y + height / 2d - down, 0d);
         Seq<WidgetPart> anchors = joints.Map(joint => WidgetPart.Anchored(arch.At(joint.At))).Strict();
         Seq<Scalar> distances = anchors.Map<Scalar>(static part => new Scalar.Proximity(part)).Strict();
         Scalar nearest = distances.Fold((Scalar)42d, static (best, distance) => best.Min(distance));
@@ -279,9 +288,9 @@ internal static class GuideDrawing {
         Readout caption = ((Readout)"Half-ring forces").Shown(nearest >= 42d) + joints.Map((joint, index) =>
             Readout.Of($"Offset   {Readout.Of(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation)} of bed").Shown(hits[index]))
             .Fold(new Readout(), static (held, offset) => held + offset);
-        return foot + new Widget(anchors + markers) + rays
+        return new Widget(Seq(foot, crown, left, right) + anchors + markers) + rays
             + new WidgetPart(new Primitive.Path(Edge(0d, 0d), Edge(0d, height)),
-                new Primitive.Label(caption, new ScalarPoint(0d, -height / 2d - 16d, 0d)) { Priority = 45, Most = 12d }) {
+                new Primitive.Label(caption, new ScalarPoint(x, y - height / 2d - 16d, 0d)) { Places = LabelPlace.Near, Priority = 45, Most = 12d }) {
                 Frame = frame, Shown = Some(shown), Style = s_ink with { Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.85d), FontSize = Some<Scalar>(11.5d) },
             }
             + new WidgetPart(new Primitive.Path(pole)) {

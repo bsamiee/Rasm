@@ -201,6 +201,15 @@ constexpr std::array steps{
         .kind = rhino_operation_kind_taken,
         .operand = Operand::part,
         .run = &push<[](const Reader& reader, const rhino_operation& operation) static noexcept { return reader.evaluation().placements[operation.component].second ? 1.0 : 0.0; }>
+    },
+    Step{
+        .kind = rhino_operation_kind_projected,
+        .operand = Operand::placed,
+        .run = &push<[](const Reader& reader, const rhino_operation& operation) static noexcept {
+            const Evaluation& evaluation = reader.evaluation();
+            const Part_frame& frame = evaluation.placements[operation.component].frame;
+            return along(evaluation.screen, std::bit_cast<std::array<double, coordinates>>(frame.origin), operation.axis);
+        }>
     }
 };
 static_assert(indexed(steps, &Step::kind));

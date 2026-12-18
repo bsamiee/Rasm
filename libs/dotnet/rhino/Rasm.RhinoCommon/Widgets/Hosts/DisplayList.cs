@@ -252,6 +252,8 @@ internal sealed unsafe class DisplayList {
             }).IfNone(new rhino_operation { kind = rhino_operation_kind.constant, constant = Point3d.Unset.X })),
             Scalar.Placed { Of: var part, Axis: var axis } =>
                 _operations.Add(new rhino_operation { kind = rhino_operation_kind.placed, component = Index(part), axis = (uint)axis }),
+            Scalar.Projected { Of: var part, Axis: var axis } =>
+                _operations.Add(new rhino_operation { kind = rhino_operation_kind.projected, component = Index(part), axis = (uint)axis }),
             Scalar.Proximity { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.proximity, component = Index(part) }),
             Scalar.PointAt { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.point_at, component = Index(part) }),
             Scalar.State { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.state, component = Index(part) }),

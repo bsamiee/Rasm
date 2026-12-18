@@ -25,6 +25,8 @@ public closed record Scalar {
 
     public sealed record Placed(WidgetPart Of, int Axis) : Scalar;
 
+    public sealed record Projected(WidgetPart Of, int Axis) : Scalar;
+
     public sealed record Pane(Key Owner, Key Control, UnitPoint At, int Axis) : Scalar;
 
     public sealed record PointAt(WidgetPart Of) : Scalar;
@@ -118,7 +120,7 @@ public closed record Scalar {
             rhino_operation_kind.arctangent => double.Atan2(left, right),
             rhino_operation_kind.constant or rhino_operation_kind.component or rhino_operation_kind.initial or rhino_operation_kind.requested
                 or rhino_operation_kind.screen or rhino_operation_kind.placed or rhino_operation_kind.point_at or rhino_operation_kind.proximity or rhino_operation_kind.taken
-                    or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier
+                or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier or rhino_operation_kind.projected
                 or rhino_operation_kind.point_size => None,
         };
 
@@ -166,6 +168,7 @@ public closed record Scalar {
             Read { Of: var bound, Component: var component } => scope.Component(bound, component),
             Pane pane => scope.Control(pane.Owner, pane.Control, pane.At)[pane.Axis],
             Placed { Of: var part, Axis: var axis } => scope.Placed(part, axis),
+            Projected { Of: var part, Axis: var axis } => scope.Projected(part, axis),
             Proximity { Of: var part } => scope.Proximity(part),
             PointAt { Of: var part } => scope.PointAt(part),
             State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Map(static state => (double)state.Lowered).Max(0d),
@@ -196,6 +199,8 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 
     public static ScalarPoint Of(WidgetPart part) => new(new Scalar.Placed(part, 0), new Scalar.Placed(part, 1), new Scalar.Placed(part, 2));
 
+    public static ScalarPoint OnScreen(WidgetPart part) => new(new Scalar.Projected(part, 0), new Scalar.Projected(part, 1), 0d);
+
     public ScalarPoint Offset(Plane axes, Scalar x, Scalar y) => Offset(axes, x, y, 0d);
 
     public ScalarPoint Offset(Plane axes, Scalar x, Scalar y, Scalar z)
@@ -219,6 +224,8 @@ public sealed record ScalarScope(Func<Bound, int, double> Component, Func<Widget
     public Func<WidgetPart, double> Proximity { get; init; } = static _ => double.MaxValue;
 
     public Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
+
+    public Func<WidgetPart, int, double> Projected { get; init; } = static (_, _) => 0d;
 
     public Func<WidgetPart, double> Seen { get; init; } = static _ => 1d;
 

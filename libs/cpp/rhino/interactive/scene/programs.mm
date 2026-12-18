@@ -122,7 +122,7 @@ auto reads_in(const Rows& rows, const auto&... nodes) -> Reads {
                                    return std::array{operation.component, operation.second};
                                }));
                                measures = measures || std::ranges::any_of(program, kind(rhino_operation_kind_proximity)) || std::ranges::any_of(program, kind(rhino_operation_kind_point_at))
-                                          || std::ranges::any_of(program, kind(rhino_operation_kind_screen));
+                                          || std::ranges::any_of(program, kind(rhino_operation_kind_screen)) || std::ranges::any_of(program, kind(rhino_operation_kind_projected));
                            }};
     (walk(nodes), ...);
     return {
@@ -263,7 +263,7 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
         const Reads& drawn = drawings[part];
         return (!drawn.parts.empty() && (turns(part) || moving.contains(part))) || std::ranges::any_of(drawn.parts, [&moving](std::uint32_t source) { return moving.contains(source); })
                || reading(rhino_operation_kind_proximity, rows.primitives[primitive]) || reading(rhino_operation_kind_point_at, rows.primitives[primitive])
-               || reading(rhino_operation_kind_screen, rows.primitives[primitive]);
+               || reading(rhino_operation_kind_screen, rows.primitives[primitive]) || reading(rhino_operation_kind_projected, rows.primitives[primitive]);
     };
     const auto varies = [&rows](std::uint32_t primitive) {
         std::size_t programmed = 0U;
