@@ -59,7 +59,9 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
     internal Fin<IO<IO<Source<ChangeNotice>>>> Watch(IO<Instant> now, string channel, Option<string> prefix)
         => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
                 .liftIO<IO, (Channel<Unit> Resets, ChannelMessageQueue Messages)>(
-                    (from resets in IO.lift(static () => Channel.CreateUnbounded<Unit>(new UnboundedChannelOptions { SingleReader = true }))
+                    (from resets in IO.lift(static () => Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) {
+                         SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite,
+                     }))
                      let restored = new EventHandler<ConnectionFailedEventArgs>((_, _) => ignore(resets.Writer.TryWrite(unit)))
                      from reconnecting in use(
                          IO.lift(() => Multiplexer.ConnectionRestored += restored).Map(_ => restored),

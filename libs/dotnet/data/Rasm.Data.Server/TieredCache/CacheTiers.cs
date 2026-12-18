@@ -42,11 +42,8 @@ internal sealed class CacheTiers : IAsyncDisposable {
         DefaultPolicy = address.DefaultPolicy;
         options.DefaultEntryOptions = DefaultPolicy.Fold(options.DefaultEntryOptions.SetDurationInfinite(), Entry);
         _ = options.TagsDefaultEntryOptions.SetDurationInfinite().SetDistributedCacheDurationInfinite().SetFailSafe(isEnabled: true, maxDuration: TimeSpan.MaxValue);
-        _ = valkey.Iter(_ => {
-            options.DefaultEntryOptions.SetSkipMemoryCache();
-            (options.DefaultEntryOptions.ReThrowDistributedCacheExceptions, options.DefaultEntryOptions.ReThrowSerializationExceptions) = (true, true);
-            (options.TagsDefaultEntryOptions.ReThrowDistributedCacheExceptions, options.TagsDefaultEntryOptions.ReThrowSerializationExceptions) = (true, true);
-        });
+        _ = valkey.Iter(_ => Seq(options.DefaultEntryOptions, options.TagsDefaultEntryOptions).Iter(static entry =>
+            (entry.SetSkipMemoryCache().ReThrowDistributedCacheExceptions, entry.ReThrowSerializationExceptions) = (true, true)));
         Cache = new FusionCache(options, logger: loggers.CreateLogger<FusionCache>());
         _connections = valkey.IsSome
             ? HashMap<string, Microsoft.VisualStudio.Threading.AsyncLazy<ValkeyConnection>>()
