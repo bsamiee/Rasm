@@ -88,9 +88,11 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
         internal IEnumerable<(IInvocationOperation Call, IRangeVariableSymbol Range)> Ranged(QueryExpressionSyntax query, SemanticModel model, CancellationToken token)
             => query.DescendantNodes(node => node == query || node is not QueryExpressionSyntax).OfType<InvocationExpressionSyntax>()
                 .Select(invocation => model.GetOperation(invocation, token) is IInvocationOperation call && _mutations.Mutates(call.TargetMethod)
+                    && !Functions(call).Any(function => query.Span.Contains(function.Syntax.Span) && !function.IsImplicit && !Suspended(function))
                     && Receiver(call) is { Syntax: var receiver } && model.GetSymbolInfo(receiver, token).Symbol is IRangeVariableSymbol range
-                    && query.DescendantNodes().OfType<IdentifierNameSyntax>()
-                        .Any(name => name.SpanStart > invocation.Span.End && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(name, token).Symbol, range))
+                    && invocation.FirstAncestorOrSelf<QueryClauseSyntax>() is { } clause && query.DescendantNodes().OfType<IdentifierNameSyntax>()
+                        .Any(name => name.SpanStart >= clause.Span.End && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(name, token).Symbol, range)
+                            && model.GetOperation(name, token) is { } use && ReadsValue(use))
                         ? (Call: call, Range: range)
                         : default((IInvocationOperation Call, IRangeVariableSymbol Range)?))
                 .OfType<(IInvocationOperation Call, IRangeVariableSymbol Range)>();
@@ -136,13 +138,15 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                 _ => Assigned(held).Select(variable => (held, variable, (IOperation?)null)),
             };
 
+        private bool ReadsValue(IOperation use) => Consumer(use) is not IInvocationOperation call || _mutations.Mutated(call) != use;
+
         private bool Read((IOperation Write, ISymbol Held, IOperation? Receiver) written, IOperation callback, IInvocationOperation call, OperationAnalysisContext analysis)
             => Root(call).DescendantsAndSelf().Any(held
                 => !callback.Syntax.Span.Contains(held.Syntax.Span) && !Overwritten(held) && !Inside<INameOfOperation>(held)
                 && (written.Receiver is null
                     ? Same(Cell(held), written.Held)
                     : Variable(held) is ILocalSymbol { Type.IsValueType: false } or IParameterSymbol { Type.IsValueType: false })
-                && Follows(held, call, analysis) && (written.Receiver is not { } receiver || Aliased(receiver, held, analysis)));
+                && ReadsValue(held) && Follows(held, call, analysis) && (written.Receiver is not { } receiver || Aliased(receiver, held, analysis)));
 
         private bool Journaled((IOperation Write, ISymbol Held, IOperation? Receiver) written, IInvocationOperation call, CancellationToken token)
             => (written.Receiver is { } receiver ? Stripped(receiver).Type : written.Held is IFieldSymbol or IPropertySymbol ? Typed(written.Held) : null)
