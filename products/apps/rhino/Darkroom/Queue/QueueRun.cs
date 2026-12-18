@@ -327,6 +327,7 @@ internal static partial class QueueRun {
            from keys in IO.lift((Variable(JobVariable), Variable(ParentVariable)).Apply(static (job, parent) => (Job: job, Parent: parent)).As())
            from opened in RhinoProcess.Open(new RhinoStart {
                Hidden = true,
+               BatchMode = true,
                Script = Some(Macro.Of(QueueCommands.RenderJob)),
                Environment = toHashMap(Seq((Key: keys.Job, Value: packed.File.To()))
                    + Conversions.Present(other.Quits, (Key: keys.Parent, Value: Environment.ProcessId.ToString(CultureInfo.InvariantCulture))).ToSeq()),

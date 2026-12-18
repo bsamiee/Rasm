@@ -23,6 +23,7 @@ public sealed record RhinoStart {
     public Option<Scheme> Scheme { get; init; }
     public bool Splash { get; init; }
     public bool Hidden { get; init; }
+    public bool BatchMode { get; init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -40,7 +41,8 @@ public static class RhinoProcess {
 
     private static Fin<Seq<string>> Arguments(RhinoStart start, char prefix)
         => start.Script.Traverse(static script => script.Text).As().Map(script =>
-            Conversions.Present(!start.Splash, $"{prefix}nosplash").ToSeq()
+            Conversions.Present(start.BatchMode, $"{prefix}batchmode").ToSeq()
+            + Conversions.Present(!start.BatchMode && !start.Splash, $"{prefix}nosplash").ToSeq()
             + script.Map(text => $"{prefix}runscript={text}").ToSeq()
             + start.Scheme.Map(scheme => $"{prefix}scheme={scheme}").ToSeq());
 
