@@ -64,7 +64,7 @@ internal sealed class StyleEnvironment(
         LanguageExt.HashSet<DisplayChoice> choices = theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
         return IO.lift(() => (Face: WidgetStyle.DefaultFace(theme), Culture: theme.Map(static held => held.Host.Format.Culture)
             .IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier)))).Bind(text =>
-                prior.Filter(held => held.Choices == choices && held.Culture.Equals(text.Culture) && held.Face == text.Face).Match(
+                prior.Filter(held => held.Choices == choices && held.Culture.Equals(text.Culture) && string.Equals(held.Face, text.Face, StringComparison.Ordinal)).Match(
                     Some: static held => IO.pure(held),
                     None: () => from palette in RhinoTheme.HostPalette
                                 from view in IO.lift(palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)))
