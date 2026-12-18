@@ -31,6 +31,7 @@ TRZ1033 | LanguageExt | Error | LeaseIdentity
 TRZ1034 | LanguageExt | Error | UnjoinedRace
 TRZ1035 | LanguageExt | Error | StagedRelease
 TRZ1036 | LanguageExt | Error | WrappedAction
+TRZ1037 | LanguageExt | Error | CancelledRun
 TRZ1104 | Thinktecture | Error | ThrowingFactory
 TRZ1107 | Thinktecture | Error | OneSidedBound
 TRZ1108 | Thinktecture | Error | EnumScan

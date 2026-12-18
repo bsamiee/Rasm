@@ -57,11 +57,12 @@ public sealed class OperationTests : IProgress<double> {
     public async Task ACallbackExceptionRefusesOnlyItsOwnBatchRowAndRetainsTheOriginalError() {
         using LineCurve good = new(Point3d.Origin, new Point3d(3, 4, 0));
         using LineCurve bad = new(new Point3d(-8, 1, 0), new Point3d(-2, 0, 0));
-        Deformed<Curve> move = new(new Morph.Function(static point => point.X < 0d ? throw new FormatException() : point + Vector3d.ZAxis));
+        FormatException cause = new();
+        Deformed<Curve> move = new(new Morph.Function(point => point.X < 0d ? throw cause : point + Vector3d.ZAxis));
         using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(Operations.Each(move, ModelGrid.Model, [bad, good]));
         (int source, Error error) = Assert.Single(batch.Refused);
         Assert.Equal(0, source);
-        Assert.True(error.Single<Fault<RhinoReason>>().Inner.Exists(static inner => inner.HasException<FormatException>()));
+        Assert.Same(cause, error.ToException());
         (int index, Shapes<Curve> shapes) = Assert.Single(batch.Made);
         Assert.Equal(1, index);
         RhinoHost.PointsClose(new Point3d(3, 4, 1), Assert.Single(shapes.Values).PointAtEnd, ModelGrid.Model.Absolute);

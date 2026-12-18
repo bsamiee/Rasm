@@ -25,14 +25,14 @@ public sealed class DeformedTests(Fixtures fixtures) {
         Assert.NotNull(left);
         using NurbsCurve right = NurbsCurve.Create(periodic: false, 3, [new(1, 0, 0), new(2, 1, 1), new(3, 2, 1), new(4, 1, 0)]);
         Assert.NotNull(right);
-        Deformed<NurbsCurve> deform = new(new Morph.Function(static point =>
-            point.X < 0d ? throw new FormatException() : point + 5d * Vector3d.YAxis) { PreserveStructure = true });
+        FormatException cause = new();
+        Deformed<NurbsCurve> deform = new(new Morph.Function(point =>
+            point.X < 0d ? throw cause : point + 5d * Vector3d.YAxis) { PreserveStructure = true });
         Fin<Shapes<NurbsCurve>>[] results = await Fixtures.TogetherAsync(
             () => RhinoHost.RunSafeAsync(deform.Run(ModelGrid.Model, left)),
             () => RhinoHost.RunSafeAsync(deform.Run(ModelGrid.Model, right)));
         using Shapes<NurbsCurve> made = results[1].ThrowIfFail();
-        Fault<RhinoReason> refused = Expect.FailedReason(results[0], RhinoReason.Declined);
-        Assert.True(refused.Inner.Exists(static inner => inner.HasException<FormatException>()));
+        Assert.Same(cause, results[0].RequireFailure().ToException());
         Assert.Equal(new Point3d(-4, 1, 0), left.PointAtStart);
         NurbsCurve shifted = Assert.Single(made.Values);
         Assert.All(Enumerable.Range(0, 11), index => {

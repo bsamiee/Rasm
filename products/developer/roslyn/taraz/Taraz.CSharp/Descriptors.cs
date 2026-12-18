@@ -203,6 +203,12 @@ internal static partial class Descriptors {
         "IO.lift accepts an Action and yields Unit. Converting the action through fun first builds a second delegate with the same result.",
         [Fixable]);
 
+    public static readonly DiagnosticDescriptor CancelledRun = Create(
+        "TRZ1037", nameof(CSharp.LanguageExt),
+        "Cancellation can interrupt the run before it returns a failure",
+        "`{0}` uses the token being cancelled, so it can throw before returning `Errors.Cancelled`, observe cancellation outside that scope",
+        "RunSafe and RunSafeAsync execute the error handler in the supplied environment. Cancelling its token can interrupt the handler itself.");
+
     public static readonly DiagnosticDescriptor RecoveredCancellation = Create(
         "TRZ1030", nameof(CSharp.LanguageExt),
         "Recovery from expected errors replaces a cancellation, exclude `Errors.Cancelled`",

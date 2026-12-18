@@ -101,8 +101,9 @@ public sealed class SearchTests {
             Conversions.Present(index is 1, stop).Iter(static source => source.Cancel());
             return new Point3d(index, 0, 0);
         });
-        using EnvIO scope = EnvIO.New(token: stop.Token);
-        Assert.True((await Search.Neighbors(points, queries, proximity).RunSafeAsync(scope)).RequireFailure().Is(Errors.Cancelled));
+        WrappedErrorExpectedException failure = await Assert.ThrowsAsync<WrappedErrorExpectedException>(() =>
+            Search.Neighbors(points, queries, proximity).RunAsync(stop.Token).AsTask());
+        Assert.Equal(Errors.Cancelled, failure.ToError());
         Assert.Equal([0, 1], read);
     }
 }
