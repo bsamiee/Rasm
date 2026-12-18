@@ -160,18 +160,19 @@ public sealed unsafe record RenderSession {
 
     public static IO<Option<RenderSession>> Find(Guid session) => Read(new() { id = session });
 
-    public static IO<Option<RenderSession>> Latest(Renderer renderer)
-        => renderer.Id.Bind(static id => Read(new() {
+    public static IO<Option<RenderSession>> Latest(Renderer renderer, Option<RhinoDoc> document = default)
+        => renderer.Id.Bind(id => Read(new() {
             id = id, order = rhino_render_session_order.most_recent, by_renderer = true, quiescent = true, initializing = true,
-        }));
+        }, document));
 
-    private static IO<Option<RenderSession>> Read(rhino_render_session_request request)
+    private static IO<Option<RenderSession>> Read(rhino_render_session_request request, Option<RhinoDoc> document = default)
         => (Row(request).Map(static row => Some(row))
             | @catch(
                 static error => error.Only(RhinoReason.Declined, RhinoReason.Missing),
                 static _ => IO.pure(Option<rhino_render_session>.None)))
-            .Bind(static found => IO.lift(() => found.Bind(static row => Optional(RenderWindow.FromSessionId(row.id))
-                .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size())))))).OnMainThread;
+            .Bind(found => IO.lift(() => found.Filter(row => document.ForAll(doc => doc.RuntimeSerialNumber == row.document))
+                .Bind(static row => Optional(RenderWindow.FromSessionId(row.id))
+                    .Map(window => new RenderSession(row.id, row.document, RenderFrame.Of(window), new Rectangle(System.Drawing.Point.Empty, window.Size())))))).OnMainThread;
 
     private static IO<rhino_render_session> Row(rhino_render_session_request request)
         => IO.lift(() => Native.Value<rhino_render_session>(request.id, session => Called(request, session))).OnMainThread;

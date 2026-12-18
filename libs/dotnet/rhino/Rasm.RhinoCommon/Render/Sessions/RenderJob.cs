@@ -206,7 +206,7 @@ public sealed unsafe record RenderJob {
     // --- [STARTS]
 
     private IO<Guid> Launched(RhinoDoc doc, Guid renderer)
-        => from before in RenderSession.Latest(Renderer)
+        => from before in RenderSession.Latest(Renderer, Some(doc))
            from request in Start switch {
                RenderStart.Full => IO.pure(Request(renderer, 0u, Rectangle.Empty, RegionOutput.Window)),
                RenderStart.Region region => region.Framed(doc, (port, area) =>
@@ -214,7 +214,7 @@ public sealed unsafe record RenderJob {
            }
            from code in IO.lift(() => Native.Value<uint>(doc.RuntimeSerialNumber, result => Called(doc.RuntimeSerialNumber, request, result))).OnMainThread
            from accepted in IO.lift(((Result)code).ToFin(Renderer))
-           from after in RenderSession.Latest(Renderer)
+           from after in RenderSession.Latest(Renderer, Some(doc))
            from session in IO.lift(after.Map(static held => held.Id).Filter(id => before.ForAll(prior => prior.Id != id)).ToFin(Fault.Of(RhinoReason.Declined, Renderer)))
            select session;
 

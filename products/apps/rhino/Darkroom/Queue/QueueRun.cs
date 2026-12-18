@@ -154,8 +154,8 @@ internal static partial class QueueRun {
             .Map(static rows => rows.Somes().Head);
 
     private static IO<Option<RenderSession>> Current(RhinoDoc doc)
-        => IO.lift(() => RenderJob.Running(doc)).OnMainThread.Bind(running => running.Traverse(static job => RenderSession.Latest(job.Renderer)).As())
-            .Bind(found => IO.lift(() => found.Flatten().Filter(session => session.Document.Exists(owner => owner.RuntimeSerialNumber == doc.RuntimeSerialNumber))).OnMainThread);
+        => IO.lift(() => RenderJob.Running(doc)).OnMainThread.Bind(running =>
+            running.Map(job => RenderSession.Latest(job.Renderer, Some(doc))).IfNone(static () => IO.pure(Option<RenderSession>.None)));
 
     private static IO<bool> Alive(WorkItem<QueueJob, QueueProgress> item, QueueSettings settings, Instant now)
         => item.Owner

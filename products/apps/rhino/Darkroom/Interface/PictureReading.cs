@@ -107,8 +107,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
             from held in atomicIO(() => slot.Value.Map(static owned => owned.Value))
-            from latest in RenderSession.Latest(new Renderer.Current())
-            from local in IO.lift(() => latest.Filter(found => found.Document.Exists(document => document.RuntimeSerialNumber == doc.RuntimeSerialNumber))).OnMainThread
+            from local in RenderSession.Latest(new Renderer.Current(), Some(doc))
             from session in local.Map(static found => IO.pure(Some(found))).IfNone(() =>
                 held.Bind(static picture => picture.Session).Traverse(RenderSession.Find).As().Map(static found => found.Flatten()))
             from state in session.Traverse(static found => found.State.Map(status => (found.Id, State: status))).As()
