@@ -459,8 +459,6 @@ internal static class CameraRows {
     private static readonly Notation.Time s_cueTime = new(NodaTime.Duration.FromMilliseconds(1));
     private static QuantityFormat CueFormat => new(LocalText.Culture);
 
-    internal static string CueTime(int frame, double rate) => CueFormat.Write(s_cueTime, frame / rate);
-
     internal static Func<Guid, int, string> CueLabels(DarkroomState room, QueuedRender entry, string key = "Camera.CueAt") {
         HashMap<Guid, string> names = toHashMap(Named(room));
         Option<double> rate = entry.Series.Map(static series => series.Rate);
@@ -469,19 +467,17 @@ internal static class CameraRows {
     }
 
     private static string CueCaption(string name, int frame, double rate, string key)
-        => DarkroomWords.Write(LocalText.Culture, key, ("name", name), ("time", CueTime(frame, rate)));
+        => DarkroomWords.Write(LocalText.Culture, key, ("name", name), ("time", CueFormat.Write(s_cueTime, frame / rate)));
 
     internal static Widget CueStations(DarkroomState room, QueuedRender entry, Seq<KeyPlanCue> cues) {
         Func<Guid, int, string> label = CueLabels(room, entry);
-        return new(cues.Map(cue => {
-            return new WidgetPart(new Primitive.Grip(cue.Eye) { Marker = Some(GripUserInterfaceObjectShape.Square) }) {
-                Role = room.View.CameraFrame.Exists(frame => frame.Entry == entry.Id && frame.Frame == cue.Frame) ? WidgetRole.Caught : WidgetRole.Tick,
-                Input = new PartInput.Press(new StateEdit((_, _) => Navigate(room.Document, Sought(room.Document, entry, cue.Frame)))) {
-                    Key = Some<Key>(new Key.Ordinal((uint)cue.Frame).Under(new Key.Named(nameof(KeyPlanCue)).Under(DarkroomInterface.KeyOf(entry.Id)))),
-                },
-                Tooltip = label(cue.View, cue.Frame),
-                Style = new WidgetStyle { Reveal = WidgetReveal.Always, PickboxRadius = 8d, OccludedOpacity = 0.7d },
-            };
+        return new(cues.Map(cue => new WidgetPart(new Primitive.Grip(cue.Eye) { Marker = Some(GripUserInterfaceObjectShape.Square) }) {
+            Role = room.View.CameraFrame.Exists(frame => frame.Entry == entry.Id && frame.Frame == cue.Frame) ? WidgetRole.Caught : WidgetRole.Tick,
+            Input = new PartInput.Press(new StateEdit((_, _) => Navigate(room.Document, Sought(room.Document, entry, cue.Frame)))) {
+                Key = Some<Key>(new Key.Ordinal((uint)cue.Frame).Under(new Key.Named(nameof(KeyPlanCue)).Under(DarkroomInterface.KeyOf(entry.Id)))),
+            },
+            Tooltip = label(cue.View, cue.Frame),
+            Style = new WidgetStyle { Reveal = WidgetReveal.Always, PickboxRadius = 8d, OccludedOpacity = 0.7d },
         }));
     }
 

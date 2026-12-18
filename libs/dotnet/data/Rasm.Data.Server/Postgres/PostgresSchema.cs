@@ -105,8 +105,6 @@ file sealed record TimeWindow(string Column) : IPartitionStrategy {
 internal sealed record TablePlan(Table Table, Func<Set<string>, Table> Live, Seq<string> Extensions, Seq<SqlCheck> Checks, Set<string> Excluded,
     Option<string> Analyze, Func<Instant, (Seq<SqlCheck> Ahead, Seq<string> Aged)> Periods) {
     internal PlanRow Repartition(Table expected, Table actual, Seq<TablePlan> tables, PostgresqlMigrator migrator) {
-        using StringWriter writer = new(CultureInfo.InvariantCulture);
-        Table.WriteCreateStatement(migrator, writer);
         Seq<string> carried = toSeq(Table.Columns.Zip(expected.Columns)
             .Where(pair => pair.First.ComputedExpression is null && actual.ColumnFor(pair.Second.Name) is not null)
             .Select(static pair => pair.First.QuotedName));
@@ -136,7 +134,7 @@ internal sealed record TablePlan(Table Table, Func<Set<string>, Table> Live, Seq
                 CREATE TEMP TABLE {temporary} ON COMMIT DROP AS SELECT {columns} FROM {subject};
                 {detach}
                 DROP TABLE {subject} RESTRICT;
-                {writer}
+                {Table.ToCreateSql(migrator)}
                 INSERT INTO {subject} ({columns}) OVERRIDING SYSTEM VALUE SELECT {columns} FROM pg_temp.{temporary};
                 {reseed}
             END;
@@ -687,9 +685,9 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
     }
 
     internal static Seq<(string Name, string Value)> Limits(PostgresLimits limits)
-        => Seq(("statement_timeout", limits.Statement), ("lock_timeout", limits.Lock), ("idle_in_transaction_session_timeout", limits.IdleInTransaction),
-                ("transaction_timeout", limits.Transaction))
-            .Map(static row => (row.Item1, PostgresInterpreter.Milliseconds(row.Item2)));
+        => Seq((Name: "statement_timeout", Span: limits.Statement), (Name: "lock_timeout", Span: limits.Lock),
+                (Name: "idle_in_transaction_session_timeout", Span: limits.IdleInTransaction), (Name: "transaction_timeout", Span: limits.Transaction))
+            .Map(static row => (row.Name, Value: PostgresInterpreter.Milliseconds(row.Span)));
 
     private static SqlCheck Granted(PostgresAddress address, string database, string role, Seq<ISchemaObject> created) {
         (string literal, string to) = (SqlCheck.Literal(role), $"TO {PostgresSources.Quote(role)}");

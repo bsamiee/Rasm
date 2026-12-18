@@ -169,9 +169,13 @@ public sealed record StyleMetrics {
         Angle axis = ReadableAngle(lineAngle);
         UnitsNet.Length width = DraftingConvention.Positive(paperText.Width) ? paperText.Width : UnitsNet.Length.Zero;
         UnitsNet.Length height = DraftingConvention.Positive(paperText.Height) ? paperText.Height : UnitsNet.Length.Zero;
-        UnitsNet.Length label = mode switch {
-            TextOrientation.Aligned => width,
-            TextOrientation.Unidirectional => Projected(width, height, axis),
+        (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = mode switch {
+            TextOrientation.Aligned => (axis, height / 2 + Dimensions.TextGap, width),
+            TextOrientation.Unidirectional => (Angle.Zero, UnitsNet.Length.Zero, axis.Degrees switch {
+                var degrees when degrees == QuantityValue.Zero => width,
+                var degrees when degrees == 90 => height,
+                _ => width * double.Abs(double.Cos(axis.Radians.ToDouble())) + height * double.Abs(double.Sin(axis.Radians.ToDouble())),
+            }),
         };
         UnitsNet.Length gap = Dimensions.TextGap * 2;
         UnitsNet.Length arrows = Dimensions.ArrowLength * (Dimensions.Start.Shape.InwardReach + Dimensions.End.Shape.InwardReach);
@@ -184,23 +188,13 @@ public sealed record StyleMetrics {
         bool inverted = fit is DimensionFit.ArrowsOutside or DimensionFit.BothOutside;
         return new(
             fit,
-            mode is TextOrientation.Aligned ? axis : Angle.Zero,
-            mode switch {
-                TextOrientation.Aligned => height / 2 + Dimensions.TextGap,
-                TextOrientation.Unidirectional => UnitsNet.Length.Zero,
-            },
+            textAngle,
+            offset,
             inverted,
             inverted
                 ? Dimensions.ArrowLength + Dimensions.ExtensionOverrun
                 : Dimensions.Start.HasLineExtension || Dimensions.End.HasLineExtension ? Dimensions.ExtensionOverrun : UnitsNet.Length.Zero);
     }
-
-    private static UnitsNet.Length Projected(UnitsNet.Length width, UnitsNet.Length height, Angle axis)
-        => axis.Degrees switch {
-            var degrees when degrees == QuantityValue.Zero => width,
-            var degrees when degrees == 90 => height,
-            _ => width * double.Abs(double.Cos(axis.Radians.ToDouble())) + height * double.Abs(double.Sin(axis.Radians.ToDouble())),
-        };
 
     public static Angle ReadableAngle(Angle lineAngle, TextOrientation orientation = TextOrientation.Aligned)
         => orientation switch {

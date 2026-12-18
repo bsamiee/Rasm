@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using LanguageExt.UnsafeValueAccess;
 using Rasm.Telemetry.Api;
 
 namespace Rasm.Telemetry;
@@ -101,20 +100,16 @@ public static partial class ErrorDiagnostics {
     private static IO<T> Observe<T>(
         ActivitySource source, string operation, IO<T> effect, ActivityKind kind, ActivityContext parent,
         IEnumerable<KeyValuePair<string, object?>>? tags, IEnumerable<ActivityLink>? links, DateTimeOffset startTime, Option<Action<Activity>> enrich)
-        => IO.liftVAsync(environment => source.StartActivity(operation, kind, parent, tags, links, startTime) is { } scope
-            ? RunObserved(scope, effect, enrich, environment)
-            : effect.RunAsync(environment));
-
-    private static async ValueTask<T> RunObserved<T>(Activity scope, IO<T> effect, Option<Action<Activity>> enrich, EnvIO environment) {
-        using Activity active = scope;
-        _ = active.IsAllDataRequested ? enrich.Iter(annotate => annotate(active)) : unit;
-        try {
-            return await effect.RunAsync(environment).ConfigureAwait(false);
-        } catch (Exception exception) when (active.IsAllDataRequested) {
-            _ = active.Failed(Error.New(exception));
-            throw;
-        }
-    }
+        => IO.liftVAsync(async environment => {
+            using Activity? active = source.StartActivity(operation, kind, parent, tags, links, startTime);
+            try {
+                _ = active is { IsAllDataRequested: true } ? enrich.Iter(annotate => annotate(active)) : unit;
+                return await effect.RunAsync(environment).ConfigureAwait(false);
+            } catch (Exception exception) when (active is { IsAllDataRequested: true }) {
+                _ = active.Failed(Error.New(exception));
+                throw;
+            }
+        });
 
     // --- [REPORTING]
 
@@ -161,30 +156,27 @@ public static partial class ErrorDiagnostics {
             { IsExceptional: true, Exception: var thrown } => thrown.Map(static exception => exception.GetType().ToString()).IfNone(static () => typeof(Exceptional).ToString()),
             { Code: not 0 and var code } => code.ToString(CultureInfo.InvariantCulture),
             IFault fault => fault.Reason.Match(
-                Some: reason => reason is IKeyedObject<string> keyed ? $"{fault.ReasonType.Name}.{keyed.ToValue()}" : fault.ReasonType.ToString(),
+                Some: reason => reason is IKeyedObject<string> keyed ? fault.ReasonType.Name + "." + keyed.ToValue() : fault.ReasonType.ToString(),
                 None: () => fault.ReasonType.ToString()),
             var leaf => leaf.GetType().ToString(),
         };
 
     private static Exception? ThrownException(Error error)
-        => error is not ManyErrors && error.Inner.IsNone
-            ? error.Exception.ValueUnsafe()
-            : Traverse(error, followInner: true, preserveExceptions: true)
-                .Where(static item => item is not ManyErrors && item.IsExceptional)
-                .Aggregate(
-                    (First: (Exception?)null, Extra: Seq<Exception>()),
-                    static (found, item) => item.Exception.Match(
-                        Some: exception => found.First is null ? (exception, found.Extra) : (found.First, found.Extra.Add(exception)),
-                        None: () => found)) switch {
-                (null, _) => null,
-                ({ } single, []) => single,
-                ({ } first, var extra) => new AggregateException(extra.Cons(first)),
-            };
+        => error switch {
+            { IsExceptional: true, Exception: var exception } and not ManyErrors => exception.IfNoneUnsafe(static () => null),
+            { Inner.IsNone: true } and not ManyErrors => null,
+            _ => toSeq(Traverse(error, followInner: true, preserveExceptions: true).Where(static item => item is not ManyErrors))
+                .Choose(static item => item.Exception) switch {
+                    [] => null,
+                    [var single] => single,
+                    var many => new AggregateException(many),
+                },
+        };
 
     private static IEnumerable<Error> Traverse(Error error, bool followInner, bool preserveExceptions = false)
         => LanguageExt.List.unfold(Seq(error), pending => pending.Head.Map(item => (item, item switch {
             ManyErrors many => many.Errors + pending.Tail,
-            _ when !followInner || preserveExceptions && item.IsExceptional => pending.Tail,
+            _ when !followInner || (preserveExceptions && item.IsExceptional) => pending.Tail,
             _ => item.Inner.ToSeq() + pending.Tail,
         })));
 

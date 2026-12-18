@@ -35,7 +35,7 @@ internal sealed record Openings {
     // --- [VIEWS]
 
     internal static Seq<OpenedView> Triggered(HitMap map)
-        => map.Panes.Bind(static pane => pane.Tree.Layout.Preorder).Choose(static layout => layout.View switch {
+        => map.Panes.Bind(static pane => pane.Tree.Layout.Bearing(NodeTrait.Opening).Choose(pane.Tree.Index.Find)).Choose(static layout => layout.View switch {
             View.Opening opening => Some(new OpenedView(layout, opening)),
             { Behavior.Menu.IsEmpty: false } view => Some(new OpenedView(layout, new View.Opening(view,
                 new Lazy<View>(() => new Controls.Menu<Unit>(view.Behavior.Menu.Map(static Row<Unit> (command) => command), s_commands))) {
@@ -107,5 +107,5 @@ internal sealed record Openings {
         => toHashMap(map.Triggers.Filter(held => !Open.ContainsKey(held.Anchor) && Over(map, held, pointer)).Choose(static held => held.Delay.Map(delay => (held.Anchor, delay))));
 
     private static bool Contains(HitMap map, Seq<Key> path, (Key Pane, SKPoint At) at)
-        => map.Tree(path).Exists(tree => tree.Pane == at.Pane && tree.Visible(path).Exists(shown => shown.Contains(at.At)));
+        => path.Head.Bind(map.Presented).Exists(tree => tree.Pane == at.Pane && tree.Visible(path).Exists(shown => shown.Contains(at.At)));
 }

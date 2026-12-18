@@ -1091,7 +1091,7 @@ internal static class ViewRows {
                 (camera, group) => Inked(camera, new Figure.Points([camera.Position]) { Marker = Some(s_ring) },
                     KeyOf(camera), s_station, station, BehaviorFor(camera, group, station: true)));
             Seq<Pinned> motion = interactive ? snapshot.Tracks.Map(path => Linework(path.Plan, path.Aim ? 0.26f : 0.45f)) : [];
-            Seq<Pinned> cues = interactive ? Room.Chosen.Map(entry => {
+            Seq<Pinned> cues = interactive && !snapshot.Cues.IsEmpty ? Room.Chosen.Map(entry => {
                 Func<Guid, int, string> labels = CameraRows.CueLabels(Room, entry);
                 return snapshot.Cues.Map(cue => Cue(entry, cue, timing, labels(cue.View, cue.Frame)));
             }).IfNone([]) : [];

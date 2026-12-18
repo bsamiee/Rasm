@@ -13,7 +13,6 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
 
 namespace Darkroom.Interface;
 

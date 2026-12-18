@@ -33,7 +33,7 @@ public sealed partial class RevisionIndex : IComparable<RevisionIndex> {
     public RevisionAlphabet Alphabet { get; }
     public int Ordinal { get; }
 
-    public static RevisionIndex First(RevisionAlphabet alphabet) => Create(alphabet, 1);
+    public static Fin<RevisionIndex> First(RevisionAlphabet alphabet) => Validated(alphabet, 1);
 
     [MethodShape]
     public static Fin<RevisionIndex> Validated(RevisionAlphabet alphabet, int ordinal) => TryCreate(alphabet, ordinal, out RevisionIndex? index, out DraftingReason? fault) ? index : fault;
@@ -44,7 +44,7 @@ public sealed partial class RevisionIndex : IComparable<RevisionIndex> {
     public static Fin<RevisionIndex> FromLetters(RevisionAlphabet alphabet, string text)
         => text.Length >= 1 && text.Length <= alphabet.MaxLetters
             && ParseOrdinal(alphabet.Symbols.AsSpan(), text.AsSpan(), 0, 0) is > 0 and var ordinal
-                ? Create(alphabet, ordinal)
+                ? Validated(alphabet, ordinal)
                 : new DraftingReason.RevisionLetters(alphabet, text);
 
     private static int ParseOrdinal(ReadOnlySpan<char> symbols, ReadOnlySpan<char> text, int index, int ordinal)
@@ -56,10 +56,7 @@ public sealed partial class RevisionIndex : IComparable<RevisionIndex> {
     public Fin<RevisionIndex> Next() => Advance(1);
     public Fin<RevisionIndex> Previous() => Advance(-1);
 
-    public Fin<RevisionIndex> Advance(int steps)
-        => (long)Ordinal + steps is >= 1 and var next && next <= Alphabet.Count
-            ? Create(Alphabet, (int)next)
-            : new DraftingReason.RevisionOrdinal(Alphabet, (int)long.Clamp((long)Ordinal + steps, int.MinValue, int.MaxValue));
+    public Fin<RevisionIndex> Advance(int steps) => Validated(Alphabet, int.CreateSaturating((long)Ordinal + steps));
 
     public int CompareTo(RevisionIndex? other)
         => other is null ? 1
@@ -127,8 +124,8 @@ public closed partial class TitleField {
         public static readonly Iso7200 PaperSize = new("Paper size", Obligation.Optional, TitleValue.FromText);
 
         public static Seq<TitleField> All => toSeq<TitleField>(Items).Strict();
-        public static Seq<TitleField> Mandatory => toSeq<TitleField>(Items.Where(static field => field.Obligation is Obligation.Mandatory)).Strict();
-        public static Seq<TitleField> Optional => toSeq<TitleField>(Items.Where(static field => field.Obligation is Obligation.Optional)).Strict();
+        public static Seq<TitleField> Mandatory => All.Filter(static item => item.Obligation is Obligation.Mandatory).Strict();
+        public static Seq<TitleField> Optional => All.Filter(static item => item.Obligation is Obligation.Optional).Strict();
 
         public override string Name => Key;
     }
@@ -178,7 +175,7 @@ public sealed record TitleBlock {
         });
 
     public Fin<TitleBlock> With(TitleField field, string text)
-        => Fields.Contains(field)
+        => Fields.Exists(declared => declared.Equals(field))
             ? ReadField(field, Alphabet, Some(text)).Map(value => new TitleBlock(Fields, Alphabet,
                 value.Match(Some: held => Values.AddOrUpdate(field, held), None: () => Values.Remove(field))))
             : new DraftingReason.TitleUnknown([field]);
@@ -186,7 +183,7 @@ public sealed record TitleBlock {
     public Fin<TitleBlock> NextIssue(LocalDate issueDate) {
         TitleField revision = TitleField.Iso7200.RevisionIndex;
         TitleField date = TitleField.Iso7200.DateOfIssue;
-        Seq<TitleField> unknown = Seq(revision, date).Filter(field => !Fields.Contains(field));
+        Seq<TitleField> unknown = Seq(revision, date).Filter(field => !Fields.Exists(declared => declared.Equals(field)));
         return unknown.IsEmpty
             ? Revision.Match<Fin<RevisionIndex>>(Some: static current => current.Next(), None: () => RevisionIndex.First(Alphabet))
                 .Map(next => new TitleBlock(Fields, Alphabet, Values.AddOrUpdate(revision, next).AddOrUpdate(date, issueDate)))
@@ -196,7 +193,7 @@ public sealed record TitleBlock {
     [MethodShape]
     public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries) {
         Seq<TitleField> declared = fields.Strict();
-        HashSet<TitleField> allowed = [.. declared];
+        FrozenSet<TitleField> allowed = declared.ToFrozenSet();
         Seq<string> duplicates = toSeq(declared.GroupBy(static field => field.Name, StringComparer.OrdinalIgnoreCase)
             .Where(static group => group.Skip(1).Any())
             .Select(static group => group.Key)).Strict();
@@ -210,5 +207,8 @@ public sealed record TitleBlock {
     private static Fin<Option<TitleValue>> ReadField(TitleField field, RevisionAlphabet alphabet, Option<string> value)
         => value.Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match<Fin<Option<TitleValue>>>(
             Some: text => field.Read(alphabet, text).Map(static held => Some(held)).MapFail(error => new DraftingReason.TitleInvalid(field, error)),
-            None: () => field.Obligation is Obligation.Optional ? Option<TitleValue>.None : new DraftingReason.TitleMissing(field));
+            None: () => field.Obligation switch {
+                Obligation.Optional => Option<TitleValue>.None,
+                Obligation.Mandatory => new DraftingReason.TitleMissing(field),
+            });
 }

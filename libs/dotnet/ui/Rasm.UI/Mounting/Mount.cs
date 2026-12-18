@@ -88,13 +88,18 @@ public sealed partial record Mount {
     public (Mount Next, Dispatch Dispatch) Measured(Stage stage, SolvedTheme theme, NodaTime.Duration now) {
         if (Stage == stage && Theme == theme) return (this, Dispatch.Empty);
         Mount staged = Begun with { Laid = Laid with { Stage = stage, Theme = theme, Shaping = ReferenceEquals(theme.Host, Theme.Host) ? Laid.Shaping : theme.Host.Shaping } };
-        Mount settled = (Laid.Stage.Activity, stage.Activity) switch {
-            (var was, var next) when was == Activity.Hidden && next != Activity.Hidden
+        Mount settled = (Laid.Stage.Activity, stage.Activity, theme.Motion == MotionLevel.None) switch {
+            (_, _, true)
+                => staged with {
+                    Laid = staged.Laid.Revealed,
+                    Pointers = staged.Pointers with { Coasts = [], Flung = None },
+                },
+            (var was, var next, false) when was == Activity.Hidden && next != Activity.Hidden
                 => staged with {
                     Laid = staged.Laid.Revealed,
                     Pointers = staged.Pointers with { Coasts = [] },
                 },
-            (var was, var next) when was == Activity.Active && next != Activity.Active
+            (var was, var next, false) when was == Activity.Active && next != Activity.Active
                 => (staged with { Keys = staged.Keys with { Pending = None, Entering = None } }).Cancel().Unheld(staged.Laid.Map),
             _ => staged,
         };
@@ -209,7 +214,12 @@ public sealed partial record Mount {
         Mount relaid = Arranging(Laid.Relaid(toSeq(was.Union(prior.Within(prior.Laid)).SymmetricExcept(active.Union(Within(Laid))))
             .Choose(static state => state.Path.Head).Distinct(), Live));
         Mount faded = relaid.Arranging(relaid.Laid.Faded(prior.Laid, was, active, now));
-        StageLayout shown = ReferenceEquals(Laid.Map, faded.Laid.Map) && Laid.Tweens.Transitions == faded.Laid.Tweens.Transitions
+        StageLayout shown = ReferenceEquals(Laid.Map, faded.Laid.Map)
+            && Laid.Tweens.Transitions == faded.Laid.Tweens.Transitions
+            && Laid.Tweens.Transforms == faded.Laid.Tweens.Transforms
+            && Laid.Tweens.Planes == faded.Laid.Tweens.Planes
+            && Laid.Tweens.Figures == faded.Laid.Tweens.Figures
+            && Laid.Tweens.Panes == faded.Laid.Tweens.Panes
             ? faded.Laid : faded.Laid.Sampled(now);
         return faded with { Laid = shown with { LastTick = now }, Timers = Timers.Rearmed(faded, now) };
     }
@@ -246,8 +256,8 @@ public sealed partial record Mount {
             .Choose(frame => Laid.Trees.Find(frame.Pane).Map(tree => Laid.Mounted(frame, tree, active, Keys.Focus, Pointers, Keys.Entering, now))).Strict();
         StageLayout laid = Laid with { Spoken = Laid.Spoken.Filter((pane, _) => Laid.Frames.Exists(frame => frame.Pane == pane)) };
         CursorShape cursor = Pointers.Pointing(Laid, Keys.Modifiers);
-        FrameSchedule schedule = (Laid.Stage.Activity != Activity.Hidden && (Laid.Tweens.Running || !Laid.Clocks.IsEmpty
-            || !Laid.Closing.IsEmpty || !Pointers.Coasts.IsEmpty || !Busy.IsEmpty)) switch {
+        FrameSchedule schedule = (Laid.Stage.Activity != Activity.Hidden && Theme.Motion != MotionLevel.None
+            && (Laid.HasVisibleMotion || !Laid.Clocks.IsEmpty || !Laid.Closing.IsEmpty || !Pointers.Coasts.IsEmpty || !Busy.IsEmpty)) switch {
                 true => new FrameSchedule.Frame(),
                 false => Timers.Next(Keys),
             };

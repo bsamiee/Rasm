@@ -148,10 +148,10 @@ internal sealed record Pointers {
     }
 
     internal Seq<IO<Unit>> Watching(StageLayout laid, StageLayout was, Pointers prior)
-        => (was.Trees == laid.Trees && prior.Hover == Hover && prior.Pointer == Pointer && prior.Nearest == Nearest) switch {
+        => (was.Trees == laid.Trees && was.Map.Sampled == laid.Map.Sampled && prior.Hover == Hover && prior.Pointer == Pointer && prior.Nearest == Nearest) switch {
             true => [],
-            false => laid.Frames.Choose(frame => laid.Trees.Find(frame.Pane)).Bind(tree => tree.Watching.Bind(layout => Watched(
-                from held in was.Trees.Find(tree.Pane)
+            false => laid.Frames.Choose(frame => laid.Map.Presented(frame.Pane)).Bind(tree => tree.Watching.Bind(layout => Watched(
+                from held in was.Map.Presented(tree.Pane)
                 from before in held.Index.Find(layout.Path)
                 select new HoverState(held, before, prior.Hover, prior.At(tree.Pane), prior.Nearest),
                 new HoverState(tree, layout, Hover, At(tree.Pane), Nearest)))),
@@ -236,10 +236,11 @@ internal sealed record Pointers {
 
     internal static Option<(Key Pane, SKPoint At)> Aimed(HitMap map, Key pane, SKPoint at)
         => from point in Staged(map, pane, at)
-           from target in map.Panes.Find(held => !map.Inert(held.Tree.Pane) && held.Frame.Frame.Contains(point))
-           select (target.Tree.Pane, point - target.Frame.Frame.Location);
+           from target in map.Panes.Find(held => !map.Inert(held.Tree.Pane) && map.PresentedFrame(held.Tree.Pane).IfNone(held.Frame).Frame.Contains(point))
+           let shown = map.PresentedFrame(target.Tree.Pane).IfNone(target.Frame)
+           select (target.Tree.Pane, point - shown.Frame.Location);
 
-    internal static Option<SKPoint> Staged(HitMap map, Key pane, SKPoint at) => map.Frame(pane).Map(frame => frame.Frame.Location + at);
+    internal static Option<SKPoint> Staged(HitMap map, Key pane, SKPoint at) => map.PresentedFrame(pane).Map(frame => frame.Frame.Location + at);
 
     private static Seq<IO<Unit>> Watched(Option<HoverState> before, HoverState after)
         => after.Layout.View.Behavior.Part.Map(part => part.Watched(before.Filter(static held => held.Layout.View.Behavior.Part.IsSome), after)).IfNone([])

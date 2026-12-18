@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Globalization;
-using LanguageExt.UnsafeValueAccess;
 using Rasm.Telemetry;
 
 namespace Rasm.Telemetry.Api;
@@ -28,18 +27,10 @@ public sealed record Fault<TReason>(object? Subject, Option<TReason> Reason, Opt
     Option<IFaultReason> IFault.Reason => Reason.Map<IFaultReason>(static reason => reason);
 
     public override string Message
-        => (Subject switch { null => null, "" => "\"\"", var subject => string.Create(CultureInfo.InvariantCulture, $"{subject}") },
-            Reason.Map(static reason => reason.Message).ValueUnsafe(),
-            Index.Map(static index => string.Create(CultureInfo.InvariantCulture, $"at index {index}")).ValueUnsafe()) switch {
-            ({ } subject, { } reason, { } index) => $"{subject} {reason} {index}",
-            ({ } subject, { } reason, null) => $"{subject} {reason}",
-            ({ } subject, null, { } index) => $"{subject} {index}",
-            (null, { } reason, { } index) => $"{reason} {index}",
-            ({ } subject, null, null) => subject,
-            (null, { } reason, null) => reason,
-            (null, null, { } index) => index,
-            (null, null, null) => "",
-        };
+        => string.Join(' ', Seq(
+            Optional(Subject).Map(static subject => subject is "" ? "\"\"" : string.Create(CultureInfo.InvariantCulture, $"{subject}")),
+            Reason.Map(static reason => reason.Message),
+            Index.Map(static index => string.Create(CultureInfo.InvariantCulture, $"at index {index}"))).Somes());
 
     public bool HasReason(TReason reason) => Reason.Exists(held => EqualityComparer<TReason>.Default.Equals(held, reason));
 

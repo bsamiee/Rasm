@@ -1,7 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
-using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Viewport.Cameras;
 
