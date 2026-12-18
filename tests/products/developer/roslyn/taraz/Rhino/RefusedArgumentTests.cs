@@ -6,7 +6,7 @@ namespace Taraz.Tests.Rhino;
 
 public sealed class ArgumentContracts {
     public ArgumentContracts() {
-        string path = Path.Join(MetadataReferences.RepositoryRoot, "products/developer/roslyn",
+        string path = Path.Join(MetadataReferences.RepositoryRoot, "products/developer/roslyn/taraz",
             typeof(RefusedArgumentRule).Assembly.GetName().Name, "buildTransitive/Arguments.Rhino.txt");
         Source = (path, File.ReadAllText(path));
     }
