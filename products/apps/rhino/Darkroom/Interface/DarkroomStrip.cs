@@ -48,7 +48,9 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
 
     public float Available => float.Max(1f, Width - 2f * (Side + Inset));
 
-    public SKSize Levels => new(float.Clamp(Width - 126f, 110f, 560f), 48f);
+    public SKSize Levels(SolvedTheme theme)
+        => new(float.Clamp(Available - 3f * (theme.Control + theme.Points(Gap.Row)), 1f, 560f),
+            Height + theme.Control / 2f);
 
     public static Option<StripLayout> Of(SessionView session)
         => session.Stage.Regions.Head.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {
@@ -101,13 +103,9 @@ internal static class DarkroomStrip {
     private static readonly Notation s_stopLabels = new Notation.Number(0) { Signed = true };
     private static readonly StyleRole s_lightTrace = new(StyleRole.Series);
     private static readonly StyleRole s_grayLine = new(StyleRole.Series);
-    private static readonly StyleRole s_burntShare = new();
     private static readonly StyleSheet s_levels = new([
         (s_lightTrace, new ViewStyle { Strokes = Seq(new Stroke(new ColorValue.Hue(PaletteHue.Mark))) }),
         (s_grayLine, new ViewStyle { Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(0.75f) })) }),
-        (s_burntShare, new ViewStyle {
-            Fills = Seq<Material>(new Material.Hatch(new ColorValue.Ink(Ink.Soft), 45f, 4f, 1f)),
-        }),
     ]);
     private static readonly TimeSpan s_fillTime = TimeSpan.FromMilliseconds(300);
     private static readonly TimingCurve s_fillMotion = new TimingCurve.Eased(NodaTime.Duration.FromTimeSpan(s_fillTime),
@@ -175,8 +173,8 @@ internal static class DarkroomStrip {
 
     private static View.Layers Film(DarkroomState room, StripContent content, StripLayout layout, Snapshot<DarkroomState> snapshot, SessionView session, SolvedTheme theme)
         => new(content switch {
-            StripContent.Levels => new View.Flex(PhysicalAxis.Horizontal, LevelsBar(room, layout.Levels).Map(row => Form.Button(row, snapshot))) {
-                Style = new(s_surface) { Rules = s_film }, Align = UnitPoint.Center,
+            StripContent.Levels => new View.Flex(PhysicalAxis.Horizontal, LevelsBar(room, layout.Levels(theme)).Map(row => Form.Button(row, snapshot))) {
+                Style = new(s_surface) { Rules = s_film }, Align = UnitPoint.Center, Gap = Gap.Row,
             },
             StripContent.Night => Surfaced(layout, snapshot, Views(room, ViewRows.NightEntries, snapshot, layout.Available / layout.Height), [], []),
             StripContent.Views when session.Tool == DarkroomInterface.Views => Surfaced(layout, snapshot, Views(room, ViewRows.Entries, snapshot), [Every], [Add]),
@@ -441,15 +439,12 @@ internal static class DarkroomStrip {
                     Guides = [new Guide(PhysicalAxis.Horizontal) { Title = DarkroomWords.Write(culture, title) }],
                 };
             }).IfNone(static () => new View.Layers());
-        PlotPlane.Cartesian share = PlotPlane.Cartesian.Unit;
-        Seq<View> coverage = Figure.Region.Spanning(1f - (float)levels.Burnt, 1f, 0f, 1f).Map<View>(region =>
-            new View.Plotted(share, new Pinned(share.Center, new View.Mark(region) { Style = new(s_burntShare) })) {
-                BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(2f)),
-            }).ToSeq();
-        return new View.Flex(PhysicalAxis.Vertical,
-            Seq(chart with { BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(size.Height)) })
-            + coverage + Seq<View>(new View.Flex(PhysicalAxis.Horizontal, new View.Text(burnt) { Role = TypeRole.Note }) { Align = UnitPoint.Trailing })) {
+        return new View.Flex(PhysicalAxis.Horizontal,
+            chart with { BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(size.Height)) },
+            new View.Text(burnt) { Role = TypeRole.Note, Style = new(StyleRole.Tick) }) {
+            Align = UnitPoint.Bottom,
             BoxSizing = new BoxSizing(DarkroomInterface.Fixed(size.Width), Sizing.Content),
+            Gap = Gap.Row,
             Style = new(None) { Rules = s_levels },
         };
     }
