@@ -5,15 +5,18 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
+        "conformance/page-validation",
         "viewer/*.css"
     ],
     "type": "module",
     "sideEffects": [
+        "./conformance/page-validation/*.js",
         "./viewer/*.css",
         "./worker/runner.worker.ts",
         "./dist/worker/runner.worker.js"
     ],
     "imports": {
+        "#/conformance/page-validation": "./conformance/page-validation/index.js",
         "#/*": "./*.ts"
     },
     "exports": {
@@ -73,7 +76,6 @@
         "@u1f992/gs-wasm": "catalog:",
         "kura-pdf-wasm": "catalog:",
         "mupdf": "catalog:",
-        "page-validation-wasm": "catalog:",
         "papersizes-guide": "catalog:",
         "pdfnative": "catalog:",
         "pixelmatch": "catalog:",
@@ -89,6 +91,7 @@
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "@types/whatwg-mimetype": "catalog:",
+        "@typescript/native": "catalog:",
         "effect": "catalog:",
         "kura-pdf": "catalog:",
         "lucide": "catalog:",
@@ -154,6 +157,48 @@
         },
         "vite": {
             "optional": true
+        }
+    },
+    "nx": {
+        "targets": {
+            "codegen": {
+                "command": "bash codegen.sh",
+                "options": {
+                    "cwd": "{projectRoot}"
+                },
+                "cache": true,
+                "inputs": [
+                    "{projectRoot}/codegen.sh",
+                    "{workspaceRoot}/.config/patches/git/page-validation.patch",
+                    {
+                        "runtime": "rustc -vV"
+                    },
+                    {
+                        "externalDependencies": [
+                            "typescript"
+                        ]
+                    }
+                ],
+                "outputs": [
+                    "{projectRoot}/conformance/page-validation"
+                ],
+                "metadata": {
+                    "description": "Builds the page validation engine to WebAssembly from a checkout of the pinned release private to the run, with the patch accepting a stream Length followed by one end-of-line marker, generates its bindings for the bundler target with the wasm-bindgen CLI at the version the checkout locks, compiles its TypeScript API, and moves the result into conformance/page-validation"
+                }
+            },
+            "clean": {
+                "configurations": {
+                    "cache": {
+                        "cache": true,
+                        "cacheFolders": [
+                            {
+                                "variable": "CACHE_DIR",
+                                "directory": "page-validation"
+                            }
+                        ]
+                    }
+                }
+            }
         }
     }
 }

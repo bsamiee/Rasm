@@ -1,8 +1,9 @@
 import { assert, layer } from '@effect/vitest';
+import { PDF, PdfArray, PdfStream } from '@libpdf/core';
 import { Kura } from '@rasm/pdf/conformance/kura';
 import { Validation } from '@rasm/pdf/conformance/validation';
 import { PdfError } from '@rasm/pdf/errors';
-import { Effect, Layer, Option } from 'effect';
+import { Array, Effect, Layer, Option, Order } from 'effect';
 import { samplePdf } from '#/sample-pdf';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -27,6 +28,34 @@ layer(Layer.effect(Kura, Kura.make()))('Validation', (it) => {
             const embedding = findings.filter(({ clause }) => Option.contains(clause, '6.2.11.4.1'));
             assert.isNotEmpty(embedding);
             assert.isTrue(embedding.every(({ severity, source }) => severity === 'Error' && source === 'page-validation'));
+        }),
+    );
+
+    it.effect.each([
+        { name: 'counting the carriage return that ends its data', declared: 4, expected: { compliant: true, findings: [] } },
+        { name: 'two bytes short of its data', declared: 2, expected: { compliant: false, findings: ['kura FILE_STRUCTURE_NONCONFORMING', 'page-validation ISO 19005-2:2011:6.1.7.1:1'] } },
+    ])(
+        'judges a stream Length $name',
+        Effect.fnUntraced(function* ({ declared, expected }) {
+            const kura = yield* Kura;
+            const { pdf } = yield* kura.convert(yield* samplePdf({ lines: ['Validation body'] }), Option.some('2b'));
+            const document = yield* Effect.promise(() => PDF.load(pdf));
+            const page = yield* Effect.fromNullishOr(document.getPage(0));
+            const data = 'q Q\r';
+            page.dict.set('Contents', PdfArray.of(...Array.fromNullishOr(page.dict.get('Contents')), document.context.register(new PdfStream([], new TextEncoder().encode(data)))));
+            const saved = yield* Effect.promise(() => document.save({ incremental: true, compressStreams: false }));
+            const bytes = saved.with(new TextDecoder('latin1').decode(saved).indexOf(`>>\nstream\n${data}\nendstream`) - 1, String(declared).charCodeAt(0));
+            const { compliant, findings } = yield* Validation.validate(bytes, '2b');
+            assert.deepStrictEqual(
+                {
+                    compliant,
+                    findings: Array.sort(
+                        findings.map(({ source, code }) => `${source} ${code}`),
+                        Order.String,
+                    ),
+                },
+                expected,
+            );
         }),
     );
 

@@ -265,7 +265,6 @@ catalog:
     mupdf: 1.28.6 # PDF painted object walk and bounds
     onnxruntime-node: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on Node running the PaddleOCR models
     onnxruntime-web: 1.33.0-dev.20261112-74f861c52 # ONNX Runtime on WebAssembly and WebGPU running the PaddleOCR models in browsers and workers
-    page-validation-wasm: 0.14.0 # PDF/A and PDF/UA rule check
     papersizes-guide: 1.1.1 # Named paper formats with their standards
     pdfjs-dist: 6.5.438
     pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks

@@ -1,13 +1,12 @@
 import { Array, Effect, Number, Option, Order, Record, Result, Schema, Struct, Tuple } from 'effect';
-import type { ValidationErrorKind, ValidationOptions } from 'page-validation-wasm';
 import { Finding } from '#/conformance/finding';
 import { Kura } from '#/conformance/kura';
+import type { ValidationErrorKind, ValidationOptions } from '#/conformance/page-validation';
 import { Standard } from '#/conformance/standard';
 import { PdfError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STREAM_LENGTH = /^ISO 19005-\d:\d{4}:6\.1\.7(?:\.1)?:1$/v;
 const FAILURES = { input_io: { _tag: 'Engine', engine: 'page-validation' }, parser: { _tag: 'Malformed' }, safety_limit: { _tag: 'Unsupported', engine: 'page-validation' }, profile: { _tag: 'Unsupported', engine: 'page-validation' }, unknown: { _tag: 'Engine', engine: 'page-validation' } } as const satisfies Record<
     ValidationErrorKind,
     PdfError['reason']
@@ -25,7 +24,7 @@ const Validation = {
     validate: Effect.fn('Validation.validate')(function* (bytes: Uint8Array, standard: Standard, options: Pick<ValidationOptions, 'limits'> & Pick<NonNullable<Parameters<Kura['Service']['check']>[2]>, 'password'> = {}) {
         const kura = yield* Kura;
         const subject = Standard.designation(standard);
-        const engine = yield* Effect.tryPromise({ try: () => import('page-validation-wasm'), catch: PdfError.from({ _tag: 'Unavailable' }, 'page-validation-wasm') });
+        const engine = yield* Effect.tryPromise({ try: () => import('#/conformance/page-validation'), catch: PdfError.from({ _tag: 'Unavailable' }, 'page-validation') });
         const profile = Array.findFirst(Record.values(engine.ValidationProfile), (value: string) => value === standard);
         const { validation, conformance } = yield* Effect.all(
             {
@@ -38,9 +37,9 @@ const Validation = {
             { concurrency: 'unbounded' },
         );
         const verdicts = [
-            ...Option.toArray(validation).map(({ failures }) => failures.filter(({ ruleId }) => Option.isNone(conformance) || !STREAM_LENGTH.test(ruleId))).map((failures) => ({
-                compliant: failures.length === 0,
-                findings: failures.map((failure) =>
+            ...Option.toArray(validation).map((report) => ({
+                compliant: report.isCompliant,
+                findings: report.failures.map((failure) =>
                     Finding.make({
                         code: failure.ruleId,
                         detail: failure.message,

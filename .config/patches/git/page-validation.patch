@@ -1,0 +1,35 @@
+diff --git a/crates/page_validation/src/stream_safety.rs b/crates/page_validation/src/stream_safety.rs
+index de7908a..43be619 100644
+--- a/crates/page_validation/src/stream_safety.rs
++++ b/crates/page_validation/src/stream_safety.rs
+@@ -392,7 +392,7 @@ fn inspect_raw_stream_measurements(
+         declared_length
+             .filter(|length| {
+                 declared_stream_end_matches(bytes, start, *length, keyword)
+-                    && declared_length_includes_utf16le_delimiter(bytes, start, *length, keyword)
++                    && start.checked_add(*length) != Some(keyword)
+             })
+             .or(missing_eol_length)
+             .or_else(|| {
+@@ -482,21 +482,6 @@ fn declared_stream_end_matches(
+             .is_some_and(|bytes| bytes.starts_with(b"endstream"))
+ }
+ 
+-fn declared_length_includes_utf16le_delimiter(
+-    bytes: &[u8],
+-    start: usize,
+-    length: usize,
+-    endstream: usize,
+-) -> bool {
+-    let Some(end) = start.checked_add(length) else {
+-        return false;
+-    };
+-    end.checked_add(1) == Some(endstream)
+-        && endstream >= 3
+-        && bytes.get(endstream - 3) == Some(&0)
+-        && bytes.get(endstream - 2..endstream) == Some(b"\r\n")
+-}
+-
+ #[cfg(test)]
+ fn inspect_hex_strings(
+     bytes: &[u8],

@@ -1,6 +1,6 @@
 import { Array, DateTime, Equal, Option, pipe, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { CheckOnlyLevel, Level } from 'kura-pdf-wasm';
-import type { ValidationProfile } from 'page-validation-wasm';
+import type { ValidationProfile } from '#/conformance/page-validation';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
