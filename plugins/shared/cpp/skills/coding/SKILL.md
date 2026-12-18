@@ -40,15 +40,13 @@ Pure functions take time, random state, locale, and configuration as inputs. Ret
 
 Select callable parameter types by ownership and inlining need:
 
-| [INDEX] | [OWNERSHIP]               | [TYPE]                                | [USE]                                              |
-| :-----: | :------------------------ | :------------------------------------ | :------------------------------------------------- |
-|  [01]   | Inline template parameter | `std::invocable<Args...> auto`        | Generic range steps and immediate calls            |
-|  [02]   | Non-owning erased borrow  | `std::function_ref<R(Args...) const>` | Immediate calls through a fixed signature          |
-|  [03]   | Owned move-only callback  | `std::move_only_function<R(Args...)>` | Stored handlers capturing unique resources         |
-|  [04]   | Owned copyable callback   | `std::copyable_function<R(Args...)>`  | Value-copied callbacks with `const` and `noexcept` |
+| [INDEX] | [OWNERSHIP]               | [TYPE]                                     | [USE]                                      |
+| :-----: | :------------------------ | :----------------------------------------- | :----------------------------------------- |
+|  [01]   | Inline template parameter | `std::invocable<Args...> auto`             | Generic range steps and immediate calls    |
+|  [02]   | Owned move-only callback  | Class template parameter `F` held by value | Stored handlers capturing unique resources |
+|  [03]   | Owned erased callback     | `std::function<R(Args...)>`                | Stored handlers with copyable captures     |
 
 - Bind compile-time callables with `std::bind_front<fn>`, `std::bind_back<fn>`, or `std::not_fn<pred>()` without storing a function pointer
-- Bind a compile-time callable to `std::function_ref` with `std::cw<fn>`
 - Constrain the callable category the body invokes, such as `std::invocable<F&, Args...>` when it calls a named `F` as an lvalue
 - Collapse `&`, `const&`, `&&`, and `const&&` accessors into one explicit-object member (`this auto&& self`) using `std::forward_like`
 - Pass small trivial receivers by value (`this Vec3 self`) and write mixins with `this const auto& self` in place of CRTP
@@ -149,18 +147,17 @@ Use `write_staged` with a private staging path on the target filesystem. Exclusi
 |  [01]   | Accumulate into one value           | `std::ranges::fold_left`, `fold_left_first`, `fold_right`                   |
 |  [02]   | Running prefix states or generators | `flux::ref(r).scan(f, init)`, `prescan`, `scan_first`, `flux::unfold`       |
 |  [03]   | Indices, pairs, or neighbors        | `views::indices`, `enumerate`, `zip`, `zip_transform`, `pairwise_transform` |
-|  [04]   | Batches, windows, strides, runs     | `views::chunk`, `slide`, `stride`, `chunk_by` and `concat`                 |
+|  [04]   | Batches, windows, strides, runs     | `views::stride`, `chunk_by`, `concat`, Flux `chunk` and `slide`             |
 |  [05]   | Early exit or search                | `views::take_while`, `ranges::find_if`, `ranges::find_last_if`, `contains`  |
-|  [06]   | Filter after a costly map           | `views::cache_latest` ahead of `views::filter`, else the map collected      |
+|  [06]   | Filter after a costly map           | `transform` to `std::optional` and `views::join`, else the map collected    |
 |  [07]   | Collect into container              | `std::ranges::to<std::vector>()`                                            |
 
-- Read `<version>` for the selected standard library's feature-test macros. Use a sequence library's `chunk` and `slide` when the standard library lacks the needed adaptor
+- Standard ranges stop at `views::stride`, `chunk_by`, and `concat` in libc++, so Flux holds `chunk`, `slide`, and cached maps
 - Fuse a costly projection with its consumer when a sequence's `filter_map` evaluates the projection again on dereferencing an accepted cursor
 - Pass views by value or forwarding reference when the view lacks `const` iteration
 - Return a member by value when a transform projects it from a prvalue element. Returning a reference leaves it dangling
 - With `__cpp_lib_optional_range_support`, join a transform's `optional` prvalues to evaluate it once per input in one pass
 - Keep borrowed sources and captures alive through traversal. A second pass needs a forward range and can repeat projections
-- `views::cache_latest` is single-pass. Take ownership before incrementing. Move from `*it` to consume a cached prvalue because `ranges::iter_move(it)` delegates to the base and can evaluate the projection again
 - Finish Flux pipelines with a fold or `for_each` when materialization would repeat a costly map on a multipass sequence
 - Fold trees through recursive explicit-object lambdas (`this const auto& self`), and search bounded prefixes of `flux::unfold` for fixed points
 
