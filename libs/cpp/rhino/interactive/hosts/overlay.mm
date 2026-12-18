@@ -182,14 +182,15 @@ auto Canvas::IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool {
     return values::contain(false, [&] {
         const std::shared_ptr<Overlay> owner = overlay_.lock();
         const auto check = [&](Overlay& shown) {
-            const auto found = hit(shown, mouse);
             const auto primary = [&] {
-                const auto reveal = [&] { approach(shown, mouse, now); };
-                stage_of(shown.gesture) == Stage::idle ? reveal() : skip();
-                return found.has_value() || CRhinoUserInterfaceObject::IsMouseOver(mouse);
+                stage_of(shown.gesture) == Stage::idle ? approach(shown, mouse, now) : skip();
+                return hit(shown, mouse).has_value() || CRhinoUserInterfaceObject::IsMouseOver(mouse);
             };
             const auto secondary = [&] {
-                return found.and_then([&](Part part) { return shown.part_of(part); }).transform([](const Held_row<rhino_part>& held) { return held.row.get().secondary.count != 0U; }).value_or(false);
+                return hit(shown, mouse)
+                    .and_then([&](Part part) { return shown.part_of(part); })
+                    .transform([](const Held_row<rhino_part>& held) { return held.row.get().secondary.count != 0U; })
+                    .value_or(false);
             };
             switch (mouse.MouseButton()) {
             case CRhinoMouseCallback::no_mouse_button:

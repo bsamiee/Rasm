@@ -499,8 +499,8 @@ auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::t
     const auto renewed = [&](Clock::time_point at) {
         return values::borrowed(viewport.DisplayPipeline()).and_then(view_of).and_then([&](const View& view) -> std::optional<Evaluation&> { return prepare(list, view, at); });
     };
-    const auto defined = held.and_then([](const Evaluation& evaluation) { return evaluation.refreshed.transform([](const Refresh_key& key) static { return key.values.lettering.defined; }); });
-    return defined == list.defined ? held : held.transform([](const Evaluation& evaluation) { return evaluation.at; }).or_else([&] { return unseen; }).and_then(renewed);
+    const bool current = held && held->refreshed && held->refreshed->values.revision == list.revision;
+    return current ? held : held.transform([](const Evaluation& evaluation) { return evaluation.at; }).or_else([&] { return unseen; }).and_then(renewed);
 }
 
 auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit> {
