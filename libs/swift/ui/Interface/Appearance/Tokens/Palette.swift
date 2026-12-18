@@ -1,10 +1,94 @@
 internal import Algorithms
+package import AppKit
 public import Color
 private import Containers
 public import SwiftUI
 private import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public struct ResolvedAppearance: Hashable, Sendable {
+    public let colorScheme: ColorScheme
+    public let contrast: ColorSchemeContrast
+    public let displayScale: CGFloat
+    public let dynamicRange: SwiftUI.Image.DynamicRange?
+    public let reduceTransparency: Bool
+    public let differentiateWithoutColor: Bool
+
+    public init(
+        colorScheme: ColorScheme = .dark, contrast: ColorSchemeContrast = .standard, displayScale: CGFloat = 2.0, dynamicRange: SwiftUI.Image.DynamicRange? = nil,
+        reduceTransparency: Bool = false, differentiateWithoutColor: Bool = false
+    ) {
+        self.colorScheme = colorScheme
+        self.contrast = contrast
+        self.displayScale = displayScale.isFinite && displayScale > 0 ? displayScale : 1.0
+        self.dynamicRange = dynamicRange
+        self.reduceTransparency = reduceTransparency
+        self.differentiateWithoutColor = differentiateWithoutColor
+    }
+
+    public init(environment: EnvironmentValues) {
+        let scale =
+            environment.displayScale.isFinite && environment.displayScale > 0
+            ? environment.displayScale : (environment.pixelLength.isFinite && environment.pixelLength > 0 ? 1.0 / environment.pixelLength : 1.0)
+        self.init(
+            colorScheme: environment.colorScheme, contrast: environment.effectiveColorSchemeContrast, displayScale: scale, dynamicRange: environment.allowedDynamicRange,
+            reduceTransparency: environment.accessibilityReduceTransparency, differentiateWithoutColor: environment.accessibilityDifferentiateWithoutColor)
+    }
+
+    public var pixelLength: CGFloat { 1.0 / displayScale }
+
+    package var nsAppearance: NSAppearance? { NSAppearance.resolved(for: colorScheme, contrast: contrast) }
+
+    var documentAppearance: ThemeDocument.Appearance { ThemeDocument.Appearance(scheme: colorScheme, contrast: contrast) }
+
+    public var environmentValues: EnvironmentValues {
+        var environment = EnvironmentValues()
+        environment.colorScheme = colorScheme
+        environment.colorSchemeContrastOverride = contrast
+        environment.displayScale = displayScale
+        environment.allowedDynamicRange = dynamicRange
+        return environment
+    }
+
+    public func resolveHDR(_ color: SwiftUI.Color, in environment: EnvironmentValues? = nil) -> SwiftUI.Color.ResolvedHDR {
+        switch environment {
+        case let live? where live.colorScheme == colorScheme && live.colorSchemeContrast == contrast && live.colorSchemeContrastOverride == nil:
+            color.resolveHDR(in: live)
+        default: resolveOverriddenHDR(color, in: environment)
+        }
+    }
+
+    public func resolvePerceptual(_ color: SwiftUI.Color, in environment: EnvironmentValues? = nil) -> PerceptualColor { PerceptualColor(resolved: resolveHDR(color, in: environment)) }
+
+    private func resolveOverriddenHDR(_ color: SwiftUI.Color, in base: EnvironmentValues?) -> SwiftUI.Color.ResolvedHDR {
+        var target = base ?? EnvironmentValues()
+        target.colorScheme = colorScheme
+        target.colorSchemeContrastOverride = contrast
+        target.displayScale = displayScale
+        target.allowedDynamicRange = dynamicRange
+        let resolved = color.resolveHDR(in: target)
+        return contrast == target.colorSchemeContrast ? resolved : resolveAppKitContrastFallback(color, target: target, resolved: resolved)
+    }
+
+    private func resolveAppKitContrastFallback(_ color: SwiftUI.Color, target: EnvironmentValues, resolved: SwiftUI.Color.ResolvedHDR) -> SwiftUI.Color.ResolvedHDR {
+        var baseline = target
+        baseline.colorSchemeContrastOverride = target.colorSchemeContrast
+        let baselineResolved = color.resolveHDR(in: baseline)
+        return resolved != baselineResolved ? resolved : resolveNativeAppKitColor(color, systemContrast: target.colorSchemeContrast, fallback: resolved)
+    }
+
+    private func resolveNativeAppKitColor(_ color: SwiftUI.Color, systemContrast: ColorSchemeContrast, fallback: SwiftUI.Color.ResolvedHDR) -> SwiftUI.Color.ResolvedHDR {
+        let native = NSColor(color)
+        let desired = nsAppearance.flatMap { appearance in native.resolvedPerceptualColor(in: appearance) }
+        let standard = NSAppearance.resolved(for: colorScheme, contrast: systemContrast).flatMap { appearance in native.resolvedPerceptualColor(in: appearance) }
+        return switch (desired, standard) {
+        case (let overridden?, let baseColor?) where overridden != baseColor:
+            PerceptualColor(xyz: overridden.xyz, alpha: overridden.alpha, headroom: fallback.headroom.map(Double.init) ?? overridden.headroom).resolved
+        default: fallback
+        }
+    }
+}
 
 public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
     private indirect enum Source: Hashable, Sendable {
@@ -42,32 +126,32 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
         }
     }
 
-    public func color(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> PerceptualColor { color(in: Self.environment(for: colorScheme, contrast: contrast)) }
-
-    static func environment(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> EnvironmentValues {
-        var environment = EnvironmentValues()
-        environment.colorScheme = colorScheme
-        environment._colorSchemeContrast = contrast
-        return environment
+    public func color(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> PerceptualColor {
+        color(in: ResolvedAppearance(colorScheme: colorScheme, contrast: contrast).environmentValues)
     }
+
+    public func color(for appearance: ResolvedAppearance) -> PerceptualColor { color(in: appearance.environmentValues) }
 
     public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> SwiftUI.Color.ResolvedHDR { color(for: colorScheme, contrast: contrast).resolved }
 
+    public func resolved(for appearance: ResolvedAppearance) -> SwiftUI.Color.ResolvedHDR { color(for: appearance).resolved }
+
     func color(in environment: EnvironmentValues) -> PerceptualColor {
-        let appearance = ThemeDocument.Appearance(scheme: environment.colorScheme, contrast: environment.colorSchemeContrast)
-        return switch (source, appearance) {
+        let appearance = ResolvedAppearance(environment: environment)
+        let documentAppearance = appearance.documentAppearance
+        return switch (source, documentAppearance) {
         case (.variants(_, _, let high, _), .lightIncreasedContrast), (.variants(_, _, _, let high), .darkIncreasedContrast): high
         case (.variants(_, let dark, _, _), .dark): dark
         case (.variants(let light, _, _, _), _): light
-        case (.native(let color), _): PerceptualColor(resolved: color.resolveHDR(in: environment))
-        case (.layered(let layers, let fallback), _): appearance.layers.reversed().firstNonNil { layer in layers[layer] } ?? fallback.color(in: environment)
+        case (.native(let color), _): appearance.resolvePerceptual(color, in: environment)
+        case (.layered(let layers, let fallback), _): documentAppearance.layers.reversed().firstNonNil { layer in layers[layer] } ?? fallback.color(in: environment)
         case (.token(let token, let palette), _): palette.resolved(in: environment)[token]
         }
     }
 
     public func resolve(in environment: EnvironmentValues) -> SwiftUI.Color.ResolvedHDR {
         switch source {
-        case .native(let color): color.resolveHDR(in: environment)
+        case .native(let color): ResolvedAppearance(environment: environment).resolveHDR(color, in: environment)
         default: color(in: environment).resolved
         }
     }
@@ -97,7 +181,7 @@ public struct SolvedForeground: ShapeStyle, Hashable, Sendable {
         let ground = background.color(in: environment)
         let base = backing?.color(in: environment).withAlpha(1)
         let backdrop = ground.composited(over: base)
-        return preferred.color(in: environment).legible(on: backdrop, requirement: requirement.promoted(for: SchemeContrast(environment.colorSchemeContrast))).resolved
+        return preferred.color(in: environment).legible(on: backdrop, requirement: requirement.promoted(for: SchemeContrast(environment.effectiveColorSchemeContrast))).resolved
     }
 }
 
@@ -106,6 +190,7 @@ public struct ResolvedPalette: Equatable, Hashable, Sendable {
     public let washes: [Palette.InteractionWash: PerceptualColor]
     public let chartSeries: [PerceptualColor]
     fileprivate let unadjusted: [Palette.Role: PerceptualColor]
+    let revision: UInt64
 
     public subscript(role: Palette.Role) -> PerceptualColor { colors[role] ?? .clear }
 
@@ -118,6 +203,17 @@ public struct ResolvedPalette: Equatable, Hashable, Sendable {
         case .wash(let wash): self[wash]
         case .chart(let index): chartSeries.indices.contains(index) ? chartSeries[index] : .clear
         }
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.colors == rhs.colors && lhs.washes == rhs.washes && lhs.chartSeries == rhs.chartSeries && lhs.unadjusted == rhs.unadjusted
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(colors)
+        hasher.combine(washes)
+        hasher.combine(chartSeries)
+        hasher.combine(unadjusted)
     }
 }
 
@@ -273,6 +369,8 @@ public struct Palette: Equatable, Hashable, Sendable {
     }
 
     private final class Storage: Equatable, Sendable {
+        private static let nextRevision = Atomic<UInt64>(1)
+
         let inputs: Inputs
         let varying: [AdaptiveColor]
         private let cache = Mutex(BoundedCache<Context, ResolvedPalette>(capacity: 16))
@@ -282,10 +380,11 @@ public struct Palette: Equatable, Hashable, Sendable {
             varying = inputs.authored.filter(\.variesBeyondAppearance)
         }
 
-        func resolved(in context: Context, solving solve: () -> ResolvedPalette) -> ResolvedPalette {
+        func resolved(in context: Context, solving solve: (UInt64) -> ResolvedPalette) -> ResolvedPalette {
             cache.withLock { cache in cache.touch(context) }
                 ?? {
-                    let solved = solve()
+                    let revision = Self.nextRevision.wrappingAdd(1, ordering: .relaxed).oldValue
+                    let solved = solve(revision)
                     cache.withLock { cache in cache[context] = solved }
                     return solved
                 }()
@@ -392,20 +491,24 @@ public struct Palette: Equatable, Hashable, Sendable {
 
     // --- [RESOLUTION]
 
-    public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> ResolvedPalette { resolved(in: AdaptiveColor.environment(for: colorScheme, contrast: contrast)) }
+    public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> ResolvedPalette {
+        resolved(for: ResolvedAppearance(colorScheme: colorScheme, contrast: contrast))
+    }
+
+    public func resolved(for appearance: ResolvedAppearance) -> ResolvedPalette { resolved(in: appearance.environmentValues) }
 
     public func resolved(in environment: EnvironmentValues) -> ResolvedPalette {
         let context = Context(
-            appearance: ThemeDocument.Appearance(scheme: environment.colorScheme, contrast: environment.colorSchemeContrast),
+            appearance: ThemeDocument.Appearance(scheme: environment.colorScheme, contrast: environment.effectiveColorSchemeContrast),
             system: inputs.readsSystemColors ? systemColors ?? SystemColorStore.shared.colors : nil, accent: scopedAccent?.color(in: environment),
             authored: storage.varying.map { color in color.color(in: environment) })
-        return storage.resolved(in: context) { solved(in: environment, context: context) }
+        return storage.resolved(in: context) { revision in solved(in: environment, context: context, revision: revision) }
     }
 
-    private func solved(in environment: EnvironmentValues, context: Context) -> ResolvedPalette {
+    private func solved(in environment: EnvironmentValues, context: Context, revision: UInt64) -> ResolvedPalette {
         let inputs = inputs
         let standard = inputs.standardScheme
-        let contrast = SchemeContrast(environment.colorSchemeContrast)
+        let contrast = SchemeContrast(environment.effectiveColorSchemeContrast)
         let scheme = contrast == .high ? inputs.highContrast.scheme : standard
         let roles = environment.colorScheme == .dark ? scheme.dark : scheme.light
         let system = context.system?.colors(for: context.appearance) ?? [:]
@@ -466,7 +569,8 @@ public struct Palette: Equatable, Hashable, Sendable {
 
         let series = Dictionary(uniqueKeysWithValues: zip(roles.chartIndices, roles.chart))
         let chart = zip(standard.light.chartIndices, roles.chart.cycled()).map { index, repeated in series[index] ?? repeated }
-        return ResolvedPalette(colors: colors, washes: washes, chartSeries: inputs.chartOverride?.map { color in color.color(in: environment) } ?? chart, unadjusted: unadjusted)
+        return ResolvedPalette(
+            colors: colors, washes: washes, chartSeries: inputs.chartOverride?.map { color in color.color(in: environment) } ?? chart, unadjusted: unadjusted, revision: revision)
     }
 
     public func foreground(_ preferred: AdaptiveColor, on background: AdaptiveColor, requirement: ContrastRequirement = .text) -> SolvedForeground {

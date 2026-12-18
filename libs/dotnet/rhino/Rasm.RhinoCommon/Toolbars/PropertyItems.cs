@@ -1,5 +1,7 @@
 using System.Globalization;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -37,6 +39,9 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
     public Seq<Assignment<TState>> Alternate { get; init; }
     public Seq<T> Stops { get; init; }
     public Option<Preference<TState>> Marks { get; init; }
+    public Option<Func<RhinoDoc, Preference<TState>>> DocumentMarks { get; init; }
+    public Option<Condition<Option<RhinoDoc>>> Enabled { get; init; }
+
     public Func<T, Presentation> Presented {
         get
             => _presented.IfNone(() => value => new Presentation((StateShape.Of<T>(), value) switch {
@@ -44,12 +49,16 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
                 (_, bool) => Property.Name,
                 (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe, _)
                     => string.Create(CultureInfo.InvariantCulture, $"{value}"),
-            }));
+            }) { Platforms = Command.Presentation.Platforms });
         init => _presented = Some(value);
     }
 
     public Presentation Whole {
-        get => _whole.IfNone(() => new Presentation($"{Command.EnglishName}.{Property.Key.Identifier}") { Caption = Property.Name, Help = Property.Help });
+        get => _whole.IfNone(() => new Presentation($"{Command.EnglishName}.{Property.Key.Identifier}") {
+            Caption = Property.Name,
+            Help = Property.Help,
+            Platforms = Command.Presentation.Platforms,
+        });
         init => _whole = Some(value);
     }
 
@@ -67,16 +76,36 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
         }
     }
 
+    public Fin<Seq<Seq<CommandItem<Macro>>>> CheckedGroups {
+        get {
+            Seq<Seq<CommandItem<Macro>>> groups = Groups.Strict();
+            Seq<MacroStep.Assign> assigns = groups.Flatten()
+                .Bind(static item => item.Runs)
+                .Bind(static run => run.Alternate.ToSeq().Cons(run))
+                .Bind(static run => run.Action.Steps)
+                .Choose(static step => step switch {
+                    MacroStep.Assign assign => Some(assign),
+                    MacroStep.Literal or MacroStep.Pause or MacroStep.Enter => None,
+                })
+                .Distinct()
+                .Strict();
+            return assigns.Traverse(Command.Accepts).As().Map(_ => groups);
+        }
+    }
+
     private CommandItem<Macro>.Run WithAlternate(Presentation shown, Seq<Assignment<TState>> assigned, Seq<Assignment<TState>> configured, Option<T> chosen) {
         Seq<Assignment<TState>> alternates = configured.IsEmpty
             ? Typed(chosen.Exists(static value => value is false)).Map(Property.To).ToSeq()
             : configured;
         HashSet<Key> replaced = toHashSet(alternates.Map(static assignment => assignment.Property.Key));
         Seq<Assignment<TState>> right = assigned.Filter(step => !replaced.Contains(step.Property.Key)) + alternates;
-        CommandItem<Macro>.Run left = Run(shown, assigned);
+        Presentation scoped = shown.Platforms.Within(Command.Presentation.Platforms)
+            .Map(platforms => shown with { Platforms = platforms })
+            .IfNone(shown);
+        CommandItem<Macro>.Run left = Run(scoped, assigned);
         return alternates.IsEmpty || assigned.Map(static value => value.Step) == right.Map(static value => value.Step)
             ? left
-            : left with { Alternate = Some(Run(shown with { Help = AlternateHelp(shown, alternates.Map(static assignment => assignment.Effect)) }, right)) };
+            : left with { Alternate = Some(Run(scoped with { Help = AlternateHelp(scoped, alternates.Map(static assignment => assignment.Effect)) }, right)) };
     }
 
     private static Seq<Assignment<TState>> LastByProperty(Seq<Assignment<TState>> assignments)
@@ -84,7 +113,7 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 
     private Seq<T> Values
         => (Stops, StateShape.Of<T>()) switch {
-            ( { IsEmpty: false }, _) => Stops,
+            ({ IsEmpty: false }, _) => Stops,
             (_, StateShape.Choice { Items: var items }) => items.Choose(static item => Typed(item.Item)),
             (_, StateShape.Cases { Instances: var instances }) => instances.Choose(Typed),
             (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) => Typed(item: true).ToSeq(),
@@ -94,8 +123,22 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 
     private CommandItem<Macro>.Run Run(Presentation presented, Seq<Assignment<TState>> assigned)
         => new(presented, Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)))) {
-            Marked = Marks.Filter(_ => !assigned.IsEmpty).Map(marks => Condition.Over((Option<RhinoDoc> _) => marks, state => assigned.ForAll(assignment => assignment.Holds(state))) with { Menus = true }),
+            Enabled = Enabled,
+            Marked = MarkCondition(assigned),
         };
+
+    private Option<Condition<Option<RhinoDoc>>> MarkCondition(Seq<Assignment<TState>> assigned) {
+        if (assigned.IsEmpty)
+            return None;
+        Option<Condition<Option<RhinoDoc>>> documentMark = DocumentMarks.Map(read => new Condition<Option<RhinoDoc>>(doc =>
+            doc.Match(Some: open => read(open).Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state))), None: static () => IO.pure(value: false))) {
+                Changed = doc => doc.Match(Some: open => HostEvent.Of(read(open).State.Changed), None: static () => HostEvent.Empty<Unit>()),
+                Menus = true,
+            });
+        Option<Condition<Option<RhinoDoc>>> globalMark = Marks.Map(marks =>
+            Condition.Over((Option<RhinoDoc> _) => marks, state => assigned.ForAll(assignment => assignment.Holds(state))) with { Menus = true });
+        return documentMark | globalMark;
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -36,6 +36,7 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason JambsCross = new("Narrower and the jambs cross");
     public static readonly ArchReason JambLevel = new("Flatter than 60° and it is no side of an opening");
     public static readonly ArchReason NoArch = new("One arch is the least");
+    public static readonly ArchReason TooManyBays = new("The arcade exceeds the geometry limit for this profile and stone count");
     public static readonly ArchReason RingsOverlap = new("Closer and the rings overlap");
     public static readonly ArchReason CurveShort = new("The curve is too short for these arches");
     public static readonly ArchReason CurveSetsSpan = new("The curve, bay count and piers set the span");
@@ -49,6 +50,7 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason NoStone = new("One stone is the least");
     public static readonly ArchReason KeystoneAlone = new("A keystone needs a stone on each side");
     public static readonly ArchReason StonesThin = new("More and a stone is thinner than its joints");
+    public static readonly ArchReason CamberExposed = new("The ring crown must stand above the camber");
     public static readonly ArchReason JointsWide = new("Wider and a joint is thicker than its stones");
     public static readonly ArchReason KeystoneSunk = new("A keystone ends level with the ring");
     public static readonly ArchReason KeystoneNarrow = new("Half a stone is the narrowest keystone");
@@ -60,6 +62,7 @@ internal sealed partial class ArchReason : IFaultReason {
     // --- [GEOMETRY]
 
     public static readonly ArchReason Degenerate = new("Span has no length or runs along its normal");
+    public static readonly ArchReason ShapeChanged = new("The transformation no longer describes an editable arch profile");
     public static readonly ArchReason Line = new("This arch is a line. Pull it outward to make stones first");
     public static readonly ArchReason JointMissed = new("A joint crosses no edge of the ring");
     public static readonly ArchReason GravityOutsideSection = new("Gravity acts across the arch face");

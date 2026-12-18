@@ -1,4 +1,3 @@
-internal import Accelerate
 package import CoreFoundation
 package import CoreGraphics
 internal import Foundation
@@ -25,7 +24,6 @@ package enum CGImageFixtureError: Error, Equatable {
     case nonRGBColorSpace(name: String)
     case bitmapCreationFailed(width: Int, height: Int, bitsPerComponent: Int, bitmapInfo: CGBitmapInfo, colorSpace: String)
     case imageCreationFailed
-    case conversionFailed(status: Int)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -72,16 +70,16 @@ extension CGImage {
         let space = try Self.namedColorSpace(colorSpace)
         guard space.model == .rgb else { throw .nonRGBColorSpace(name: colorSpace as String) }
         let layout = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
-        guard var format = unsafe vImage_CGImageFormat(bitsPerComponent: UInt8.bitWidth, bitsPerPixel: bytesPerPixel * UInt8.bitWidth, colorSpace: space, bitmapInfo: layout) else {
-            throw .conversionFailed(status: vImage.Error.invalidImageFormat.rawValue)
-        }
-        let pixels = try withExtendedLifetime(space) { () throws(CGImageFixtureError) in
-            try unsafe [SIMD4<UInt8>](unsafeUninitializedCapacity: width * height) { buffer, count throws(CGImageFixtureError) in
-                var destination = unsafe vImage_Buffer(data: buffer.baseAddress, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width * bytesPerPixel)
-                let status = unsafe vImageBuffer_InitWithCGImage(&destination, &format, nil, self, vImage.Options.noAllocate.rawValue)
-                guard status == kvImageNoError else { throw .conversionFailed(status: Int(status)) }
-                count = buffer.count
+        var pixels = [SIMD4<UInt8>](repeating: .zero, count: width * height)
+        try pixels.withUnsafeMutableBufferPointer { buffer throws(CGImageFixtureError) in
+            guard let context = unsafe CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: UInt8.bitWidth, bytesPerRow: width * bytesPerPixel, space: space, bitmapInfo: layout)
+            else {
+                throw .bitmapCreationFailed(width: width, height: height, bitsPerComponent: UInt8.bitWidth, bitmapInfo: layout, colorSpace: colorSpace as String)
             }
+            context.contentToneMappingInfo = .none
+            context.setBlendMode(.copy)
+            context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
         return RGBA8Raster(width: width, height: height, pixels: pixels)
     }

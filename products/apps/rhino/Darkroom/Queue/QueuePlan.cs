@@ -54,6 +54,10 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public Option<LocalDate> Date { get; init; }
     public Option<FilePath> Origin { get; init; }
     public Option<QueueProgress> Continuation { get; init; }
+    public bool OwnedSnapshot { get; init; }
+    public Option<QueueTarget> Target { get; init; }
+    public Option<TakeFailure> Failure { get; init; }
+    public HashMap<Guid, EncodedBytes> Grades { get; init; }
     public HashMap<Guid, string> Omitted { get; init; }
     public bool DeliverOnComplete { get; init; }
     public bool HasSidecars => DeliverOnComplete && (Output.ExportLut || Output.ExportStMap);
@@ -63,18 +67,22 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     private static readonly FileExtension s_model = FileExtension.Create(".3dm");
     private static readonly FileExtension s_json = FileExtension.Create(".json");
     private static readonly NamePart s_schema = NamePart.Create("Schema");
+    private static readonly StoreCodec<EffectChain> s_grade = EffectCatalog.Standard.Info;
 
     public static StoreCodec<QueueJob> Codec { get; } = DictionaryCodec.Info<QueueJob>();
 
     public Fin<string> Partition
         => Codec.Encode(this with {
             RhinoVersion = 0,
-            Document = Model.Map(static _ => 0u).IfNone(Document),
+            Model = OwnedSnapshot ? Origin : Model,
+            Document = (OwnedSnapshot ? Origin : Model).Map(static _ => 0u).IfNone(Document),
             Priority = 0,
             Starts = None,
             Date = None,
             Origin = None,
             Continuation = None,
+            OwnedSnapshot = false,
+            Target = None,
         })
             .Map(static encoded => ContentKeys.Of(nameof(QueueJob), hash => hash.Bytes(encoded.Bytes.Span)).Id.ToString("N"));
 
@@ -92,22 +100,27 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
 
     public static IO<QueueJob> Read(FilePath path) => FilePublication.Read(path, Codec).Bind(found => IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path))));
 
+    public IO<QueueJob> Graded(RhinoDoc doc)
+        => from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
+           from libraries in LookLibrary.Of(doc).Read
+           let looks = libraries.Head.IfNone(LookLibrary.Empty)
+           from grades in IO.lift(Entries.Traverse(entry => s_grade.Encode(entry.Stack(looks, stack)).Map(ready => (entry.Id, ready))).As())
+           select this with { Grades = toHashMap(grades) };
+
+    internal Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
+        => Grades.Find(entry.Id).Match(Some: s_grade.Decode, None: () => Fin.Succ(entry.Stack(looks, stack)));
+
     public IO<QueueJob> Snapshot(RhinoDoc doc)
-        => from modified in IO.lift(() => doc.Modified).OnMainThread
-           from saved in IO.lift(() => Model.Exists(path => File.Exists(path.To())))
-           from snapshot in (modified || !saved)
-               ? from folder in Snapshots
-                 let copy = folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), s_model]
-                 from written in Copy(doc, copy)
-                 select this with { Model = Some(copy), Origin = Origin || Model }
-               : IO.pure(this)
-           select snapshot;
+        => from folder in Snapshots
+           let copy = folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), s_model]
+           from written in Copy(doc, copy)
+           select this with { Model = Some(copy), Origin = Origin || Model, OwnedSnapshot = true };
 
     public IO<Unit> ReleaseSnapshot
         => from folder in Snapshots
            from open in IO.lift(() => Conversions.Rows(RhinoDoc.OpenDocuments())
                .Exists(doc => Model.Exists(path => string.Equals(path.To(), doc.Path, StringComparison.Ordinal)))).OnMainThread
-           from deleted in Model.Filter(path => !open && !Origin.Exists(origin => origin == path) && path.Folder == folder && path.Extension == Some(s_model)
+           from deleted in Model.Filter(path => OwnedSnapshot && !open && !Origin.Exists(origin => origin == path) && path.Folder == folder && path.Extension == Some(s_model)
                && Guid.TryParseExact(Path.GetFileNameWithoutExtension(path.To()), "N", out _))
                .Traverse(path => IO.lift(() => File.Delete(path.To()))).As()
            select unit;
@@ -144,8 +157,8 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
 
     private static IO<FileWritten> Copy(RhinoDoc doc, FilePath path) => Exchange.Write(doc, new WriteTarget.Copy(path), ModelFormat.Default with { Bitmaps = true, RenderMeshes = true });
 
-    public IO<Unit> Deliver(RhinoDoc doc, BatchProgress batch) {
-        Seq<(QueuedRender First, TakeProgress Second)> finished = Entries.Zip(batch.Takes)
+    public IO<Unit> Deliver(RhinoDoc doc, QueueProgress progress) {
+        Seq<(QueuedRender First, TakeProgress Second)> finished = Entries.Zip(progress.Batch.Takes)
             .Filter(static row => !row.Second.Frames.IsEmpty).Strict();
         HashMap<Guid, HashSet<SequenceNumber>> included = toHashMap(finished.Map(static row =>
             (row.First.Id, toHashSet(row.Second.CompletedPositions))));
@@ -155,7 +168,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
             from active in LookLibrary.ActiveLook(doc).Read
             from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
             from plan in DeliveryPlan.For(doc, Output with { Targets = [] }, looks, active.Head.Flatten(), stack,
-                finished.Map(static row => row.First), included, Date, Origin)
+                finished.Map(static row => row.First), included, Date, Origin, progress.Committed(Entries), Grades)
             from published in DeliveryReading.Publish(doc, plan)
             select unit;
     }
@@ -174,7 +187,7 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<Guid
     public static IO<QueuePlan> Of(RhinoDoc doc, QueueJob job, QueueSettings settings)
         => Inspect(doc, job, settings).Bind(plan => plan.Materialized(job.Entries));
 
-    public static IO<QueuePlan> Inspect(RhinoDoc doc, QueueJob job, QueueSettings settings)
+    public static IO<QueuePlan> Inspect(RhinoDoc doc, QueueJob job, QueueSettings settings, Func<KeptGeneration, IO<Unit>>? recorded = null)
         => from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
            from libraries in LookLibrary.Of(doc).Read
            from looks in IO.lift(libraries.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(LookLibrary))))
@@ -185,10 +198,11 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<Guid
                DarkroomReason.Unplanned, nameof(OutputCapture.Targets)))
            from takes in job.Entries
                .Map(static (entry, index) => (Entry: entry, Index: index))
-               .MapM(row => Taken(doc, job.DeliverOnComplete, settings.KeptSide, row.Entry, row.Entry.Stack(looks, stack), naming.Name(row.Entry), parts)
+               .MapM(row => IO.lift(job.Grade(row.Entry, looks, stack))
+                   .Bind(grade => Taken(doc, job.DeliverOnComplete, settings.KeptSide, row.Entry, grade, naming.Name(row.Entry), parts, recorded))
                    .MapFail(error => error.Is(Errors.Cancelled) ? error : Fault.Of(DarkroomReason.Unplanned, row.Entry.Label, row.Index, error)))
            select new QueuePlan(
-               new RenderBatch(takes) { Clock = DarkroomPlugIn.Clock, Failure = settings.Failure },
+               new RenderBatch(takes) { Clock = DarkroomPlugIn.Clock, Failure = job.Failure.IfNone(settings.Failure) },
                new RenderPlan(doc, takes.Map(static take => take.Job), Conversions.Present(job.DeliverOnComplete, job.Output.Output).ToSeq()),
                job.Entries.Map(static entry => entry.Id), parts);
 
@@ -198,23 +212,24 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<Guid
 
     private static IO<RenderTake> Taken(
         RhinoDoc doc, bool deliver, int side, QueuedRender entry, EffectChain stack, Fin<FileOutput> named,
-        Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> parts)
+        Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)> parts, Func<KeptGeneration, IO<Unit>>? recorded)
         => from scope in IO.lift(deliver && !parts.IsEmpty ? named.Map(Some) : Fin.Succ(Option<FileOutput>.None))
            from frames in IO.lift(Fault.Unless(entry.Frames > 0, RhinoReason.OutOfRange, entry.Frames))
            from job in entry.JobFor(doc)
            select new RenderTake(job with { Closes = job.Start is not RenderStart.Region { Output: RegionOutput.Viewport } }, scope,
-               frame => Kept(entry, stack, side, frame)
+               frame => Kept(entry, stack, side, frame, recorded)
                >> (scope.IsSome
                    ? IO.lift(parts.Traverse(part => part.Target.Staged(FramePrint.Of(frame), stack, part.Parts, entry.PrintDensity)).As())
                    : IO.pure(Seq<StagedFile>())));
 
-    private static IO<Unit> Kept(QueuedRender entry, EffectChain stack, int side, TakeFrame frame)
+    private static IO<Unit> Kept(QueuedRender entry, EffectChain stack, int side, TakeFrame frame, Func<KeptGeneration, IO<Unit>>? recorded)
         => (from stamp in DocumentEvents.Stamp(frame.Document)
             from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
-            from graded in use(GradedFrame.Open(run with { PreviousCamera = frame.PreviousCamera }, frame.Session, frame.Camera))
-            from kept in KeptFrames.Keep(entry.Id, frame.Moment.Number.Map(static number => number.To()).IfNone(SequenceNumber.MinValue.To()),
+            from graded in use(GradedFrame.Open(run with { PreviousCamera = frame.PreviousCamera, Time = frame.Moment.Time }, frame.Session, frame.Camera))
+            from kept in KeptFrames.Save(entry.Id, frame.Moment.Number.Map(static number => number.To()).IfNone(SequenceNumber.MinValue.To()),
                 graded, side, Some(stamp))
-            select kept).Bracket();
+            from saved in recorded is null ? unitIO : recorded(kept)
+            select unit).Bracket();
 
     // --- [STORAGE]
 

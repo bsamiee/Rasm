@@ -75,9 +75,13 @@ Runs on macOS hold the machine awake through `caffeinate`, and each report repla
 |  [03]   | `work_items`, `lock_contentions`                        | Threading diagnoser                                |
 |  [04]   | `exceptions`                                            | Exception diagnoser, with no growth tolerated      |
 |  [05]   | `instructions`, `cycles`, `energy_nj`                   | `CpuCounterDiagnoser` per iteration, macOS alone   |
-|  [06]   | `live_bytes`, `footprint_bytes`                         | `NativeMemoryDiagnoser` across the measured stage  |
-|  [07]   | `footprint_growth_bytes`                                | Footprint change less managed heap growth          |
-|  [08]   | `gpu_ns`, `schedule_ns`                                 | `MetalGpuDiagnoser`, GPU run and driver scheduling |
+|  [06]   | `live_bytes`                                            | `NativeMemoryCollector`, managed live growth       |
+|  [07]   | `footprint_growth_bytes`                                | Footprint change less managed commitment change    |
+|  [08]   | `footprint_bytes`                                       | Memory peak above stage entry                      |
+|  [09]   | `resident_peak_bytes`                                   | Resident set peak during the stage, Linux alone    |
+|  [10]   | `gpu_ns`, `schedule_ns`                                 | `MetalGpuDiagnoser`, GPU run and driver scheduling |
+
+`NativeMemoryCollector` runs in the final launch and samples memory after a full collection at both ends of the stage, resetting the high-water mark after the first sample. macOS reads physical footprint, Linux reads resident set size through a writable `/proc/self/clear_refs`, and other platforms report `live_bytes` alone.
 
 Hosted sessions too long for a case (Rhino load, document open) take `dotnet-counters` and `dotnet-trace` attached by process id.
 
@@ -97,7 +101,7 @@ Each case names the production change that turns it red and the metric that show
 - `DepthReading`: `Drawn` decodes the full frame and slices, or widens through LINQ (`alloc_bytes`, `wall_ns`)
 - `DisplayList` `ValuesOnly`: `Define` drops the `Shaped` to `Revalue` path (`wall_ns`)
 - `DisplayList` `ShapeChanged`: lowering allocates a list in place of `_spare`, or `Written` rewrites unchanged bounds (`alloc_bytes`, `wall_ns`)
-- `ShownWidget` `RedrawToForeground`: scene list evaluations re-run every frame in place of staying retained per viewport (`wall_ns`)
+- `ShownWidget` `RedrawToOverlay`: camera redraw rebuilding retained widget definitions (`wall_ns`)
 - `DocumentStatistics`: statistics add per object in place of per `AggregateBy` group (`alloc_bytes`, `wall_ns`)
 - `ArchiveDiff` `Since`: `Except` and `Contains` replace the hash sets (`wall_ns`)
 - `ArchiveGraph` `Of`: `Resolve` scans rows in place of the frozen dictionary and set (`wall_ns`)

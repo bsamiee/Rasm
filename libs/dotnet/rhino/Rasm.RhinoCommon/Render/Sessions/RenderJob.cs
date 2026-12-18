@@ -62,8 +62,6 @@ public closed record RenderStart {
         internal IO<T> Framed<T>(RhinoDoc doc, RenderSettings settings, Func<ViewportRef, Fin<Rectangle>, IO<T>> body)
             => Viewports.With(doc, Viewport, port => use(() => settings.SafeFrame).Map(frame => Area.Of(port.Viewport.Size, frame))
                 .Bracket().Bind(area => body(port, area)));
-
-        internal Fin<CameraView> Framed(CameraView camera, Rectangle area) => camera.Cropped(area);
     }
 }
 
@@ -151,22 +149,20 @@ public sealed unsafe record RenderJob {
     // --- [RUNS]
 
     public IO<T> Run<T>(RhinoDoc doc, Func<RenderSession, IO<T>> finished)
-        => (from invocation in Scopes.Acquired(
+        => Scopes.Acquired(
                 Calls.Of(() => new Invocation(this)).Bind(active => s_running.SwapIO(jobs => jobs.TryAdd(doc.RuntimeSerialNumber, active))
                     .Bind(jobs => IO.lift(jobs.Find(doc.RuntimeSerialNumber).Filter(held => held.Ticket == active.Ticket)
                         .ToFin(Fault.Of(RhinoReason.Taken, doc.RuntimeSerialNumber))))),
                 active => s_running.SwapIO(jobs => jobs.Find(doc.RuntimeSerialNumber).Exists(held => held.Ticket == active.Ticket)
                     ? jobs.Remove(doc.RuntimeSerialNumber) : jobs).Map(unit))
-            from value in RenderSettingsSource.Within(doc, Steps, Prepared(doc, invocation, finished))
-            select value).Bracket();
+            .Bind(invocation => RenderSettingsSource.Within(doc, Steps, Prepared(doc, invocation, finished)))
+            .Bracket();
 
     private IO<T> Prepared<T>(RhinoDoc doc, Invocation invocation, Func<RenderSession, IO<T>> finished)
-        => from valid in IO.lift(Fault.Unless(Overscan is >= 0d and <= 1d && (Overscan is 0d || Start is RenderStart.Full),
-               RhinoReason.OutOfRange, (Start, Overscan)))
-           from value in Camera.IsNone && Overscan is 0d
-               ? Rendered(doc, invocation, None, None, finished)
-               : Placed(doc, invocation, finished)
-           select value;
+        => IO.lift(Fault.Unless(Overscan is >= 0d and <= 1d && (Overscan is 0d || Start is RenderStart.Full), RhinoReason.OutOfRange, (Start, Overscan)))
+            .Bind(_ => Camera.IsNone && Overscan is 0d
+                ? Rendered(doc, invocation, None, None, finished)
+                : Placed(doc, invocation, finished));
 
     private IO<T> Placed<T>(RhinoDoc doc, Invocation invocation, Func<RenderSession, IO<T>> finished)
         => from view in RenderSettingsSource.Read(doc, static settings => IO.lift(RenderView.Of(settings)))
@@ -178,7 +174,7 @@ public sealed unsafe record RenderJob {
            from extent in Overscan > 0d ? RenderFraming.Extent.Read(doc) : IO.pure(opening.Pixels)
            from padded in IO.lift(Overscan > 0d
                ? opening.Sized(extent).Bind(camera => camera.Overscanned(Overscan)).Map(static held => (held.Padded, Window: Some(held.DataWindow)))
-               : Fin.Succ((Padded: opening, Window: Option<Rectangle>.None)))
+               : (Padded: opening, Window: Option<Rectangle>.None))
            let steps = Start is RenderStart.Full && view is RenderView.Named ? Seq(new RenderView.Active().Chosen) : []
            from value in RenderSettingsSource.Within(doc,
                padded.Window.IsSome ? steps.Add(new RenderSize.Fixed(padded.Padded.Pixels).Chosen) : steps,
@@ -195,8 +191,8 @@ public sealed unsafe record RenderJob {
                 from rectangle in IO.lift(area)
                 let framed = new EnginePipeline.Region(port, rectangle, region.Output)
                 from opening in camera.Match(Some: IO.pure, None: () => new CameraSource.Port(region.Viewport).Read(doc))
-                from source in IO.lift((opening.Pixels == framed.ViewportSize ? Fin.Succ(opening) : opening.Sized(framed.ViewportSize))
-                    .Bind(view => region.Framed(view, rectangle)))
+                from source in IO.lift((opening.Pixels == framed.ViewportSize ? opening : opening.Sized(framed.ViewportSize))
+                    .Bind(view => view.Cropped(rectangle)))
                 select (Camera: Some(source), Region: Some(framed))),
         }
             let watch = new RenderObservations(session => session with {
@@ -217,12 +213,12 @@ public sealed unsafe record RenderJob {
     private sealed record Invocation(RenderJob Job) {
         internal Guid Ticket { get; } = Guid.NewGuid();
         internal Option<(Guid Session, RenderObservations Watch)> Open { get; init; }
-        internal IO<Option<RenderSession>> Current => Open.Match(Some: run => run.Watch.Read(run.Session), None: static () => IO.pure(Option<RenderSession>.None));
+        internal IO<Option<RenderSession>> Current => Open.Match(Some: static run => run.Watch.Read(run.Session), None: static () => IO.pure(Option<RenderSession>.None));
     }
 
     private static IO<RenderSession> Finished(RenderObservations watch, Guid started)
         => IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
-            | @catch(static error => error.Is(Errors.Cancelled) || error.IsCancellation, _ => Stopped(watch, started))).Uninterrupted);
+            | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted);
 
     private static IO<T> Completed<T>(RenderSession session, Func<RenderSession, IO<T>> finished)
         => from state in session.State

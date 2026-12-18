@@ -1,5 +1,6 @@
-private import AppKit
+package import AppKit
 internal import Color
+private import CoreGraphics
 internal import Foundation
 internal import Observation
 internal import SwiftUI
@@ -28,10 +29,10 @@ final class SystemColors: Hashable, Sendable {
     }
 
     private static func sample(_ appearance: ThemeDocument.Appearance) -> [Palette.Role: PerceptualColor] {
-        appearance.traits.map { scheme, contrast in
-            let environment = AdaptiveColor.environment(for: scheme, contrast: contrast)
-            return Dictionary(
-                uniqueKeysWithValues: Palette.Role.allCases.compactMap { role in role.system.map { color in (role, PerceptualColor(resolved: Color(nsColor: color).resolveHDR(in: environment))) } })
+        appearance.traits.flatMap { scheme, contrast in
+            NSAppearance.resolved(for: scheme, contrast: contrast).map { effective in
+                Dictionary(uniqueKeysWithValues: Palette.Role.allCases.compactMap { role in role.system.flatMap { color in color.resolvedPerceptualColor(in: effective).map { (role, $0) } } })
+            }
         } ?? [:]
     }
 
@@ -70,6 +71,51 @@ final class SystemColorStore: Observable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+private enum SystemColorSpace {
+    case linear(NSColorSpace)
+    case encoded(NSColorSpace)
+
+    static let preferred: Self = CGColorSpace(name: CGColorSpace.extendedLinearSRGB).flatMap(NSColorSpace.init(cgColorSpace:)).map(Self.linear) ?? .encoded(.extendedSRGB)
+}
+
+extension NSAppearance {
+    package static func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance? {
+        let name: NSAppearance.Name =
+            switch (colorScheme, contrast) {
+            case (.dark, .increased): .accessibilityHighContrastDarkAqua
+            case (.dark, _): .darkAqua
+            case (.light, .increased): .accessibilityHighContrastAqua
+            case (.light, _): .aqua
+            @unknown default: .aqua
+            }
+        return NSAppearance(named: name)
+    }
+}
+
+extension NSColor {
+    package func resolvedPerceptualColor(in appearance: NSAppearance) -> PerceptualColor? {
+        var resolved: PerceptualColor?
+        appearance.performAsCurrentDrawingAppearance {
+            resolved =
+                switch SystemColorSpace.preferred {
+                case .linear(let space):
+                    usingColorSpace(space).map { converted in
+                        PerceptualColor(
+                            gamut: .sRGB, linear: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)),
+                            alpha: Double(converted.alphaComponent))
+                    }
+                case .encoded(let space):
+                    usingColorSpace(space).map { converted in
+                        PerceptualColor(
+                            gamut: .sRGB, encoded: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)),
+                            alpha: Double(converted.alphaComponent))
+                    }
+                }
+        }
+        return resolved
+    }
+}
 
 extension Palette.Role {
     fileprivate var system: NSColor? {

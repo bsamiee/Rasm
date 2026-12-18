@@ -45,7 +45,9 @@ internal static class DarkroomModel {
                     None: () => {
                         Widget active = room.Value.Picture.Frame
                             .Filter(_ => room.Value.View.CornerHeld || room.Value.View.CameraPlayback.IsNone &&
-                                (session.Tool != DarkroomInterface.Views || !room.Value.View.ShowViewport))
+                                (session.Tool != DarkroomInterface.Views || !room.Value.View.ShowViewport)
+                                && (session.Tool != DarkroomInterface.Picture || !room.Value.ShowingModel
+                                    || room.Value.View.Tool.IsSome || room.Value.View.Proof.IsSome))
                             .Map(frame => Picture(room, session, frame)).IfNone(Widget.Empty);
                         return session.Hidden || room.Value.View.CornerHeld
                             ? active

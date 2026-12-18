@@ -1,7 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
 using Rhino.DocObjects;
 
@@ -9,13 +8,13 @@ namespace Rasm.RhinoCommon.Display.Styles;
 
 public static class ViewportStyles {
     private static readonly Lazy<DisplayModeDefinition> s_paleGum = new(static () =>
-        Mode("Pale Gum", DisplayModeDescription.ShadedId,
-            ViewportAppearance.Background(ColorTranslator.FromHtml("#fff8f7"), Some(ColorTranslator.FromHtml("#ede1e4"))),
+        ShadedStudy("Pale Gum", DisplayModeDescription.AmbientOcclusionId,
             new ViewportMaterial(ColorTranslator.FromHtml("#ffbfbf")) {
-                Shine = Material.MaxShine * 0.05d, ShineIntensity = Some(5), Transparency = 0.35d, Reflectivity = 0.05d,
-            }.Override,
+                Shine = Material.MaxShine * 0.05d, ShineIntensity = Some(5), Transparency = 0.28d,
+            },
+            ColorTranslator.FromHtml("#fff8f7"), Some(ColorTranslator.FromHtml("#ded0d5")),
             ViewportAppearance.Edges(ColorTranslator.FromHtml("#987580"), meshEdges: false),
-            ViewportAppearance.Shadows(30, quality: 8, blur: 7d, color: Some(ColorTranslator.FromHtml("#94717a"))),
+            ViewportAppearance.Shadows(33, quality: 8, blur: 7d, color: Some(ColorTranslator.FromHtml("#94717a"))),
             ViewportAppearance.ShadowGround(visible: true),
             ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.AmbientOcclusion, Some(ColorTranslator.FromHtml("#9a8990")))));
 
@@ -37,9 +36,11 @@ public static class ViewportStyles {
         Color solarInk = ColorTranslator.FromHtml("#435e9c");
         Color topologyInk = ColorTranslator.FromHtml("#647984");
         Color defectInk = ColorTranslator.FromHtml("#b4523e");
-        Step<DisplayModeDescription> ceramicLights = DisplayModes.Lighting(
-            (new(-0.64d, -0.53d, -0.56d), Color.White),
-            (new(0.72d, 0.31d, -0.62d), ColorTranslator.FromHtml("#98bac8")));
+        Seq<ViewportLight> ceramicLights = [
+            new(new(-0.53d, -0.58d, -0.62d), ColorTranslator.FromHtml("#fff0d6"), ColorTranslator.FromHtml("#fff8ed")) { Intensity = 0.78d },
+            new(new(0.72d, 0.25d, -0.64d), ColorTranslator.FromHtml("#93afb3"), Color.Black) { Intensity = 0.38d },
+            new(new(0.43d, -0.37d, 0.82d), ColorTranslator.FromHtml("#4f8c9e"), ColorTranslator.FromHtml("#b2ebff")) { Intensity = 0.57d },
+        ];
         Seq<TechnicalStyle> drafting = [
             new(TechnicalLine.Silhouettes, Some(ink), 2),
             new(TechnicalLine.Edges, Some(fineInk), 1),
@@ -51,35 +52,32 @@ public static class ViewportStyles {
             ViewportAppearance.Curves(Some((solarInk, 1))),
             ViewportAppearance.Shadows(75, quality: 1, blur: 1d, color: Some(solarInk)),
             ViewportAppearance.ShadowGround(visible: true),
-            ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.SceneLighting, Some(ColorTranslator.FromHtml("#8199cb")), lightColors: Some(false)));
+            ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.SceneLighting, ambient: Some(ColorTranslator.FromHtml("#8199cb")), lightColors: Some(false)));
         return [
             PaleGum,
-            Mode("Chalk Maquette", DisplayModeDescription.AmbientOcclusionId,
-                ViewportAppearance.Background(ColorTranslator.FromHtml("#e4e7e7"), Some(paper)),
-                ViewportAppearance.SurfaceColor(ColorTranslator.FromHtml("#faf6e9")),
-                ViewportAppearance.Shadows(49, quality: 10, blur: 10d, color: Some(ColorTranslator.FromHtml("#585b62"))),
+            ShadedStudy("Chalk Maquette", DisplayModeDescription.AmbientOcclusionId,
+                new ViewportMaterial(ColorTranslator.FromHtml("#fbf3df")) { ShineIntensity = Some(0) },
+                ColorTranslator.FromHtml("#d9d7ce"), Some(paper),
+                ViewportAppearance.Shadows(47, quality: 10, blur: 10d, color: Some(ColorTranslator.FromHtml("#555758"))),
                 ViewportAppearance.ShadowGround(visible: true)),
             Mode("Layer Diagram", DisplayModeDescription.ShadedId, ViewportAppearance.Background(paper),
                 ViewportAppearance.Curves(), ViewportAppearance.Edges(ink), ViewportAppearance.ObjectColors(),
                 ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.None)),
-            Mode("Blueprint", DisplayModeDescription.TechId,
-                ViewportAppearance.Background(navy), ViewportAppearance.Section(Some((blueprintInk, 2)), Some(ColorTranslator.FromHtml("#375771"))))
-                .Styled(TechnicalDrawing(ColorTranslator.FromHtml("#1d3a53"), [
+            PaperDrawing("Blueprint", DisplayModeDescription.TechId, navy, Some(ColorTranslator.FromHtml("#1d3a53")), [
                     new(TechnicalLine.Silhouettes, Some(blueprintInk), 2),
                     new(TechnicalLine.Edges, Some(ColorTranslator.FromHtml("#b3d3e3")), 1),
                     new(TechnicalLine.Creases, Some(blueprintDetail), 1),
                     new(TechnicalLine.Intersections, Some(blueprintDetail), 1),
-                ], Some((blueprintDetail, 1)))),
+                ], Some((blueprintDetail, 1)))
+                .Styled(new([ViewportAppearance.Section(Some((blueprintInk, 2)), Some(ColorTranslator.FromHtml("#375771")))], [])),
             Mode("Section Poché", DisplayModeDescription.ShadedId, ViewportAppearance.Background(paper),
                 ViewportAppearance.SurfaceColor(ColorTranslator.FromHtml("#eee8dc")),
                 ViewportAppearance.Edges(fineInk, meshEdges: false),
                 ViewportAppearance.Section(fill: Some(ink)),
                 ViewportAppearance.Shadows(18, quality: 6, blur: 5d)),
             solar,
-            Mode("Construction Axon", DisplayModeDescription.TechId, ViewportAppearance.Background(coolPaper))
-                .Styled(TechnicalDrawing(coolPaper,
-                    drafting.Add(new(TechnicalLine.Hidden, Some(ColorTranslator.FromHtml("#a5bac4")), 1)),
-                    Some((marine, 1)))),
+            PaperDrawing("Construction Axon", DisplayModeDescription.TechId, coolPaper, Some(coolPaper),
+                drafting.Add(new(TechnicalLine.Hidden, Some(ColorTranslator.FromHtml("#a5bac4")), 1)), Some((marine, 1))),
             Mode("Ink Elevation", DisplayModeDescription.PenId, ViewportAppearance.Background(paper),
                 ViewportAppearance.Section(Some((ink, 2))))
                 .Styled(TechnicalDrawing(paper, drafting, Some((fineInk, 1)))),
@@ -88,8 +86,7 @@ public static class ViewportStyles {
                 .Styled(TechnicalDrawing(ColorTranslator.FromHtml("#efe4d0"), drafting, Some((fineInk, 1)),
                     DisplayPipelineAttributes.LightingSchema.DefaultLighting)
                     + new ParallelLineShading(WidthInPixels: 1, SeparationInLines: 5, RotationInDegrees: 23).Appearance),
-            Mode("Contour Drawing", DisplayModeDescription.PenId, ViewportAppearance.Background(paper))
-                .Styled(TechnicalDrawing(paper, [new(TechnicalLine.Silhouettes, Some(ink), 3)])),
+            PaperDrawing("Contour Drawing", DisplayModeDescription.PenId, paper, Some(paper), [new(TechnicalLine.Silhouettes, Some(ink), 3)]),
             Mode("Shaded Ink", DisplayModeDescription.MonochromeId,
                 ViewportAppearance.Background(ColorTranslator.FromHtml("#e7e9e6"), Some(ColorTranslator.FromHtml("#c2c8c7"))),
                 ViewportAppearance.Shadows(50, quality: 4, blur: 3d, color: Some(ink)),
@@ -126,11 +123,13 @@ public static class ViewportStyles {
             Mode("Faceted Card", DisplayModeDescription.ShadedId,
                 ViewportAppearance.Background(ColorTranslator.FromHtml("#e3eaf0")),
                 new ViewportMaterial(ColorTranslator.FromHtml("#e9c79e")) { FlatShaded = true }.Override),
-            Mode("Glazed Ceramic", DisplayModeDescription.ShadedId,
-                ViewportAppearance.Background(ColorTranslator.FromHtml("#d5dedf"), Some(ColorTranslator.FromHtml("#8eaaae"))),
-                new ViewportMaterial(ColorTranslator.FromHtml("#538887")) {
+            ShadedStudy("Glazed Ceramic", DisplayModeDescription.ShadedId,
+                new ViewportMaterial(ColorTranslator.FromHtml("#477d79")) {
                     Shine = Material.MaxShine * 0.44d, ShineIntensity = Some(62), Reflectivity = 0.16d,
-                }.Override, Step.Then<DisplayModeDescription>(draft => Native.Available ? ceramicLights.Run(draft) : IO.pure(draft))),
+                }, ColorTranslator.FromHtml("#c9d6d7"), Some(ColorTranslator.FromHtml("#7f9ca2")),
+                ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.CustomLighting,
+                    ambient: Some(ColorTranslator.FromHtml("#566567")), perPixel: Some(true)))
+                .Styled(DisplayModes.CustomLighting(ceramicLights)),
             Mode("Glazing Study", DisplayModeDescription.ShadedId,
                 ViewportAppearance.Background(ColorTranslator.FromHtml("#eef2f2"), Some(ColorTranslator.FromHtml("#aac3ce"))),
                 new ViewportMaterial(ColorTranslator.FromHtml("#b3d3dc")) {
@@ -144,7 +143,7 @@ public static class ViewportStyles {
                 ViewportAppearance.Background(ColorTranslator.FromHtml("#d7d9d9")),
                 ViewportAppearance.Shadows(0, quality: 0, blur: 0d), ViewportAppearance.ShadowGround(visible: false),
                 DisplayModes.Attributes(static attributes => attributes.UseAssignedObjectMaterial = true),
-                ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.DefaultLighting, lightColors: Some(false))),
+                ViewportAppearance.Lighting(scheme: DisplayPipelineAttributes.LightingSchema.DefaultLighting, lightColors: Some(false))),
             Mode("Section Materials", DisplayModeDescription.ShadedId,
                 ViewportAppearance.Background(ColorTranslator.FromHtml("#f9f5ed")),
                 ViewportAppearance.SurfaceColor(ColorTranslator.FromHtml("#e2d8c7")),
@@ -163,19 +162,13 @@ public static class ViewportStyles {
                     attributes.BackMaterialDiffuseColor = ColorTranslator.FromHtml("#be4f47");
                 })),
             Mode("Mesh Survey", DisplayModeDescription.ShadedId, ViewportAppearance.Background(coolPaper),
-                DisplayModes.Attributes(attributes => {
-                    attributes.ShadeVertexColors = true;
-                    attributes.ShowMeshEdges = true;
-                    attributes.ShowMeshNakedEdges = true;
-                    attributes.ShowMeshNonmanifoldEdges = true;
-                    attributes.MeshSpecificAttributes.ShowMeshWires = true;
-                    attributes.MeshSpecificAttributes.AllMeshWiresColor = fineInk;
-                    attributes.MeshEdgeColor = fineInk;
-                    attributes.MeshNakedEdgeColor = ColorTranslator.FromHtml("#327381");
-                    attributes.MeshNonmanifoldEdgeColor = defectInk;
-                    attributes.MeshNakedEdgeThickness = 2;
-                    attributes.MeshNonmanifoldEdgeThickness = 2;
-                })),
+                DisplayModes.Attributes(static attributes => attributes.ShadeVertexColors = true),
+                new ViewportEdges {
+                    Mesh = new ViewportStroke(fineInk, 1),
+                    MeshWires = new ViewportStroke(topologyInk, 1),
+                    NakedMesh = new ViewportStroke(ColorTranslator.FromHtml("#327381"), 2),
+                    NonmanifoldMesh = new ViewportStroke(defectInk, 3),
+                }.Appearance),
             Mode("Surface Flow", DisplayModeDescription.ShadedId, ViewportAppearance.Background(coolPaper),
                 ViewportAppearance.SurfaceColor(ColorTranslator.FromHtml("#dde5e4")),
                 ViewportAppearance.Edges(marine, meshEdges: false),
@@ -183,32 +176,41 @@ public static class ViewportStyles {
                 DisplayModes.Attributes(static attributes => attributes.ShowTangentSeams = true)),
             Mode("SubD Topology", DisplayModeDescription.ShadedId, ViewportAppearance.Background(coolPaper),
                 ViewportAppearance.SurfaceColor(ColorTranslator.FromHtml("#d5e0e2")),
-                ViewportAppearance.Edges(marine, width: 2, meshEdges: false),
-                DisplayModes.Attributes(attributes => {
-                    attributes.ShowSubDEdges = true;
-                    attributes.ShowSubDNonmanifoldEdges = true;
-                    attributes.SubDSmoothInteriorEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
-                    attributes.SubDSmoothInteriorEdgeColor = topologyInk;
-                    attributes.SubDSmoothInteriorThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
-                    attributes.SubDSmoothInteriorEdgeThickness = 1;
-                    attributes.SubDNonManifoldEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
-                    attributes.SubDNonManifoldEdgeColor = defectInk;
-                    attributes.SubDNonManifoldThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
-                    attributes.SubDNonManifoldEdgeThickness = 3;
-                })),
-            Mode("Assembly Ink", DisplayModeDescription.MonochromeId, ViewportAppearance.Background(paper))
-                .Styled(TechnicalDrawing(paper, drafting.Map(static line => line with { Thickness = 1 }), Some((fineInk, 1)))),
+                new ViewportEdges {
+                    SmoothSubD = new ViewportStroke(topologyInk, 1),
+                    CreaseSubD = new ViewportStroke(marine, 2),
+                    BoundarySubD = new ViewportStroke(ink, 2),
+                    NonmanifoldSubD = new ViewportStroke(defectInk, 3),
+                }.Appearance),
+            PaperDrawing("Assembly Ink", DisplayModeDescription.MonochromeId, paper, Some(paper),
+                drafting.Map(static line => line with { Thickness = 1 }), authoredCurves: true),
             solar with {
                 Name = "Daylight Section",
                 Steps = solar.Steps + Seq(ViewportAppearance.SectionStyles(fills: false),
                     DisplayModes.Attributes(static attributes => attributes.ShadowsIgnoreUserDefinedClippingPlanes = true)),
             },
+            ShadedStudy("Charcoal Relief", DisplayModeDescription.AmbientOcclusionId,
+                new ViewportMaterial(ColorTranslator.FromHtml("#62676a")) { ShineIntensity = Some(0) },
+                ColorTranslator.FromHtml("#1e2024"), Some(ColorTranslator.FromHtml("#40434a")),
+                ViewportAppearance.Shadows(43, quality: 9, blur: 9d, color: Some(ColorTranslator.FromHtml("#171920"))),
+                ViewportAppearance.ShadowGround(visible: true),
+                ViewportAppearance.Section(Some((ColorTranslator.FromHtml("#e5cdb1"), 2)), Some(ColorTranslator.FromHtml("#996c53")))),
         ];
     }
 
+    /// <summary>Builds a smooth or faceted material study with additional lighting, edge or section treatments.</summary>
+    public static DisplayModeDefinition ShadedStudy(string name, Guid basis, ViewportMaterial material, Color top, Option<Color> bottom = default,
+        params Seq<Step<DisplayModeDescription>> treatments)
+        => Mode(name, basis, [ViewportAppearance.Background(top, bottom), material.Override, .. treatments]);
+
+    /// <summary>Builds a technical drawing on a solid field with separately styled lines and face color.</summary>
+    public static DisplayModeDefinition PaperDrawing(string name, Guid basis, Color paper, Option<Color> face, Seq<TechnicalStyle> lines,
+        Option<(Color Color, int Thickness)> curves = default, bool authoredCurves = false)
+        => Mode(name, basis, ViewportAppearance.Background(paper)).Styled(TechnicalDrawing(face, lines, curves, authoredCurves: authoredCurves));
+
     /// <summary>Composes occluding faces and independently styled Rhino technical line families.</summary>
     public static DisplayModeAppearance TechnicalDrawing(Option<Color> surfaceColor, Seq<TechnicalStyle> lines, Option<(Color Color, int Thickness)> curves = default,
-        DisplayPipelineAttributes.LightingSchema lighting = DisplayPipelineAttributes.LightingSchema.None) {
+        DisplayPipelineAttributes.LightingSchema lighting = DisplayPipelineAttributes.LightingSchema.None, bool authoredCurves = false) {
         (Seq<Step<DisplayModeDescription>> strokes, HashMap<ModeKey, ModeValue> keys) = TechnicalStyle.Edits(lines);
         Seq<Step<DisplayModeDescription>> unlit = lighting is DisplayPipelineAttributes.LightingSchema.None
             ? [ViewportAppearance.Shadows(0, quality: 0, blur: 0d), ViewportAppearance.ShadowGround(visible: false)]
@@ -221,7 +223,8 @@ public static class ViewportStyles {
                 attributes.ShowCurves = false;
             }),
             .. unlit,
-            .. curves.Map(stroke => ViewportAppearance.Curves(Some(stroke))).ToSeq(),
+            .. curves.Match(Some: static stroke => Seq(ViewportAppearance.Curves(Some(stroke))),
+                None: () => authoredCurves ? Seq(ViewportAppearance.Curves()) : []),
             .. strokes,
         ], keys);
     }

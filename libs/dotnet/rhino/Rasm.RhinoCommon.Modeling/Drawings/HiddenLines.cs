@@ -66,12 +66,12 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
     // --- [RUN]
 
     public IO<HiddenLineShapes> Run(Conditions conditions, Seq<DrawingSubject> subjects)
-        => Draw(conditions, subjects, (drawing, clips, perspective) => Read(drawing, clips, perspective, None));
+        => Draw(conditions, subjects, None);
 
     internal IO<HiddenLineShapes> Project(Conditions conditions, Seq<DrawingSubject> subjects, Plane plane)
-        => Draw(conditions, subjects, (drawing, clips, perspective) => Read(drawing, clips, perspective, Some(plane)));
+        => Draw(conditions, subjects, Some(plane));
 
-    private IO<T> Draw<T>(Conditions conditions, Seq<DrawingSubject> subjects, Func<HiddenLineDrawing, Seq<Plane>, bool, IO<T>> read) {
+    private IO<HiddenLineShapes> Draw(Conditions conditions, Seq<DrawingSubject> subjects, Option<Plane> projection) {
         IO<Seq<GeometryBase>> Lowered(GeometryBase geometry, int index)
             => geometry switch {
                 SubD subd => Scopes.Acquired(new BrepConversion().Run(conditions, subd))
@@ -103,7 +103,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                  let local = selective ? (global + row.Subject.Clips).Distinct().ToList() : null
                  select (row.Subject, row.Index, Pieces: pieces, Clips: local))
              from nonempty in IO.lift(Fault.Unless(lowered.Exists(static row => !row.Pieces.IsEmpty), RhinoReason.Missing, nameof(DrawingSubject)))
-             from camera in use(() => new ViewportInfo(View))
+             from camera in FitDepth ? use(() => new ViewportInfo(View)) : IO.pure(View)
              from bounded in FitDepth
                  ? Calls.Accepted(() => camera.SetFrustumNearFar(lowered.Fold(BoundingBox.Empty, static (box, row) => row.Pieces.Fold(box,
                      (held, piece) => BoundingBox.Union(held, piece.GetBoundingBox(row.Subject.Xform))))))
@@ -116,6 +116,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                  IncludeHiddenCurves = HiddenCurves,
                  OccludingSectionOption = OccludingSections,
              }
+             let perspective = camera.IsPerspectiveProjection
              from viewed in IO.lift(() => parameters.SetViewport(camera))
              from clipped in IO.lift(() => clips.Iter(parameters.AddClippingPlane))
              from added in IO.lift(() => Calls.Each(lowered, (row, _) => Calls.Each(row.Pieces, (piece, _) => Fault.Unless(
@@ -128,7 +129,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                      : token.IsCancellationRequested ? Errors.Cancelled : Fault.Of(RhinoReason.Declined, nameof(HiddenLines))))
              from completed in DrawingProgress.Active(token)
              from rejoined in when(Rejoined, IO.lift(drawing.RejoinCompatibleVisible)).As()
-             from result in read(drawing, clips, camera.IsPerspectiveProjection)
+             from result in Read(drawing, clips, perspective, projection)
              select result).Bracket());
     }
 
@@ -140,15 +141,17 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             : parameters.AddGeometryAndPlanes(geometry, placement, index, occluding, clips);
 
     private static IO<HiddenLineShapes> Read(HiddenLineDrawing drawing, Seq<Plane> clips, bool perspective, Option<Plane> projection)
-        => from token in cancelToken
+        => (from token in cancelToken
            let modelToDrawing = drawing.WorldToHiddenLine
            from placement in IO.lift(() => projection.Match(
                Some: plane => Conversions.Required(Conversions.Present(modelToDrawing.TryGetInverse(out Transform inverse), inverse), subject: modelToDrawing)
-                   .Map(undo => Transform.Translation(plane.ClosestPoint(undo * Point3d.Origin) - undo * Point3d.Origin) * undo),
-               None: () => Fin.Succ(Transform.Identity)))
-           let points = toSeq(drawing.Points).Map(point => (projection.IsSome ? projection.IfNone(Plane.Unset).ClosestPoint(placement * point.Location) : point.Location,
-               point.PointVisibility, Subject(point.SourceObject),
-               point.SourceObjectComponentIndex, ClipIndex(point.ClippingPlaneIndex, clips.Count, perspective))).Strict()
+                   .Map(undo => OnSection(plane, undo)),
+               None: static () => Transform.Identity))
+           let points = toSeq(drawing.Points).Map(point => (
+               At: projection.Match(Some: plane => plane.ClosestPoint(placement * point.Location), None: () => point.Location),
+               Visibility: point.PointVisibility, Subject: Subject(point.SourceObject), Component: point.SourceObjectComponentIndex,
+               Clip: ClipIndex(point.ClippingPlaneIndex, clips.Count, perspective)))
+               .Filter(point => projection.IsNone || (point.Clip.IsNone && point.Visibility is HiddenLineDrawingPoint.Visibility.Visible or HiddenLineDrawingPoint.Visibility.Hidden)).Strict()
            let candidates = projection.IsNone ? toSeq(drawing.Segments) : toSeq(drawing.Segments).Filter(static segment =>
                segment.SegmentVisibility is HiddenLineDrawingSegment.Visibility.Visible or HiddenLineDrawingSegment.Visibility.Hidden)
            from segments in IO.lift(() => Calls.Each(candidates, static (segment, index) =>
@@ -159,15 +162,20 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                Clip: ClipIndex(row.Parent.ClippingPlaneIndex, clips.Count, perspective),
                Partition: (Conversions.Present(row.Parent.OriginalDomainStart), toSeq(row.Parent.Parameters).Strict(), row.Parent.IsProjecting)))
            let lines = rows.Map(row => {
-               var parent = parents[row.Index];
-               return new HiddenLine(row.Segment.SegmentVisibility, parent.SilhouetteType, parent.Subject, parent.SourceObjectComponentIndex,
-                   parent.Clip, row.Segment.IsSceneSilhouette, toSeq(row.Segment.CurveSideFills).Strict());
+               (SilhouetteType kind, Option<int> subject, ComponentIndex component, Option<int> clip, (Option<double>, Seq<double>, bool) _) = parents[row.Index];
+               return new HiddenLine(row.Segment.SegmentVisibility, kind, subject, component, clip, row.Segment.IsSceneSilhouette,
+                   toSeq(row.Segment.CurveSideFills).Strict());
            }).Strict()
-           let visibleBounds = drawing.BoundingBox(includeHidden: false)
-           let bounds = drawing.BoundingBox(includeHidden: true)
-           from curves in Scopes.Transfer(rows.Map(row => DrawingProgress.Active(token) >> Scopes.Transfer(
-               Calls.Of(row.Segment.CurveGeometry.DuplicateCurve), copy => placement.IsIdentity
-                   ? IO.pure(copy) : Calls.Accepted(() => copy.Transform(placement)).Map(_ => copy))))
+           from curves in rows.MapM(row =>
+               from active in DrawingProgress.Active(token)
+               from copy in Scopes.Acquired(Calls.Of(row.Segment.CurveGeometry.DuplicateCurve))
+               from placed in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
+               select copy)
+           let boxes = projection.IsNone
+               ? (Visible: drawing.BoundingBox(includeHidden: false), All: drawing.BoundingBox(includeHidden: true))
+               : ProjectedBounds(curves.Zip(lines).Map(static row => (row.First.GetBoundingBox(accurate: true), row.Second.Visibility is HiddenLineDrawingSegment.Visibility.Visible))
+                   + points.Map(static point => (new BoundingBox(point.At, point.At), point.Visibility is HiddenLineDrawingPoint.Visibility.Visible)))
+           from ready in DrawingProgress.Active(token)
            select new HiddenLineShapes(curves) {
                Lines = lines,
                Sources = lines.Map(static line => line.Subject.ToSeq()).Strict(),
@@ -176,16 +184,22 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                Parents = rows.Map(static row => row.Index).Strict(),
                Partitions = parents.ToFrozenDictionary(static row => row.Key, static row => row.Value.Partition),
                WorldToDrawing = projection.Map(Transform.PlanarProjection).IfNone(modelToDrawing),
-               VisibleBounds = placement.IsIdentity ? visibleBounds : TransformBounds(placement, visibleBounds),
-               Bounds = placement.IsIdentity ? bounds : TransformBounds(placement, bounds),
-           };
+               VisibleBounds = boxes.Visible,
+               Bounds = boxes.All,
+           }).BracketFail();
 
-    private static BoundingBox TransformBounds(Transform placement, BoundingBox bounds)
-        => bounds.IsValid ? new BoundingBox(bounds.GetCorners().Select(point => placement * point)) : BoundingBox.Empty;
+    private static Transform OnSection(Plane plane, Transform drawingToModel) {
+        Point3d origin = drawingToModel * Point3d.Origin;
+        return Transform.Translation(plane.ClosestPoint(origin) - origin) * drawingToModel;
+    }
+
+    private static (BoundingBox Visible, BoundingBox All) ProjectedBounds(Seq<(BoundingBox Box, bool Visible)> pieces)
+        => pieces.Fold((Visible: BoundingBox.Empty, All: BoundingBox.Empty), static (bounds, piece) => (
+            piece.Visible ? BoundingBox.Union(bounds.Visible, piece.Box) : bounds.Visible, BoundingBox.Union(bounds.All, piece.Box)));
 
     private static Option<int> ClipIndex(int nativeIndex, int count, bool perspective) {
-        const int perspectiveFrustumPlanes = 5;
-        int index = nativeIndex - (perspective ? perspectiveFrustumPlanes : 0);
+        const int PerspectiveFrustumPlanes = 5;
+        int index = nativeIndex - (perspective ? PerspectiveFrustumPlanes : 0);
         return Conversions.Present(index >= 0 && index < count, index);
     }
 

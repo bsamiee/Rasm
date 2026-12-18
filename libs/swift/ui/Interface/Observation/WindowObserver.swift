@@ -49,36 +49,98 @@ public enum WindowEvent: Equatable, Sendable {
     isolated deinit { observer.handlers[id] = nil }
 }
 
-@MainActor @Observable final class WindowObserver {
+@MainActor @Observable public final class WindowObserver {
     private static let registry = NSMapTable<NSWindow, WindowObserver>.weakToWeakObjects()
 
-    private(set) weak var window: NSWindow?
-    private(set) var state: WindowState
+    public private(set) weak var window: NSWindow?
+    public private(set) var windowNumber: Int
+    public private(set) var frame: CGRect
+    public private(set) var contentLayoutRect: CGRect
+    public private(set) var screenFrame: CGRect
+    public private(set) var screenVisibleFrame: CGRect
+    public private(set) var backingScaleFactor: CGFloat
+    public private(set) var isKey: Bool
+    public private(set) var isMain: Bool
+    public private(set) var isVisible: Bool
+    public private(set) var isMiniaturized: Bool
+    public private(set) var isFullScreen: Bool
+    public private(set) var isLiveResizing: Bool
+    public private(set) var isOccluded: Bool
+    public private(set) var isActiveApplication: Bool
 
+    @ObservationIgnored public private(set) var currentState: WindowState
+    @ObservationIgnored private var isClosed = false
     @ObservationIgnored private var observations: [NotificationCenter.ObservationToken] = []
     @ObservationIgnored private var contentFrameObservation: NotificationCenter.ObservationToken?
     @ObservationIgnored private weak var observedContentView: NSView?
     @ObservationIgnored fileprivate var handlers: [UUID: @MainActor (WindowEvent, WindowState) -> Void] = [:]
 
-    init(state: WindowState) { self.state = state }
+    public var state: WindowState {
+        WindowState(
+            windowNumber: windowNumber, frame: frame, contentLayoutRect: contentLayoutRect, screenFrame: screenFrame, screenVisibleFrame: screenVisibleFrame,
+            backingScaleFactor: backingScaleFactor, isKey: isKey, isMain: isMain, isVisible: isVisible, isMiniaturized: isMiniaturized, isFullScreen: isFullScreen,
+            isLiveResizing: isLiveResizing, isOccluded: isOccluded, isActiveApplication: isActiveApplication)
+    }
 
-    static func observing(_ window: NSWindow) -> WindowObserver {
-        registry.object(forKey: window)
-            ?? {
+    public var visibility: WindowVisibility { WindowVisibility(windowNumber: windowNumber, isVisible: isVisible, isOccluded: isOccluded, isMiniaturized: isMiniaturized) }
+
+    public init(state: WindowState) {
+        self.windowNumber = state.windowNumber
+        self.frame = state.frame
+        self.contentLayoutRect = state.contentLayoutRect
+        self.screenFrame = state.screenFrame
+        self.screenVisibleFrame = state.screenVisibleFrame
+        self.backingScaleFactor = state.backingScaleFactor
+        self.isKey = state.isKey
+        self.isMain = state.isMain
+        self.isVisible = state.isVisible
+        self.isMiniaturized = state.isMiniaturized
+        self.isFullScreen = state.isFullScreen
+        self.isLiveResizing = state.isLiveResizing
+        self.isOccluded = state.isOccluded
+        self.isActiveApplication = state.isActiveApplication
+        self.currentState = state
+    }
+
+    public static func observing(_ window: NSWindow) -> WindowObserver {
+        switch registry.object(forKey: window) {
+        case let existing? where !existing.isClosed: existing
+        default:
+            {
                 let observer = WindowObserver(state: WindowState(window: window))
                 registry.setObject(observer, forKey: window)
                 observer.window = window
                 observer.installObservers(on: window, workspace: .shared)
                 return observer
             }()
+        }
     }
 
-    static func existing(for window: NSWindow) -> WindowObserver? { registry.object(forKey: window) }
+    public static func existing(for window: NSWindow) -> WindowObserver? {
+        switch registry.object(forKey: window) {
+        case let existing? where !existing.isClosed: existing
+        default: nil
+        }
+    }
 
-    func synchronize(emitting event: WindowEvent? = nil) {
-        window.map { window in
+    public func synchronize(emitting event: WindowEvent? = nil) {
+        switch isClosed ? nil : window {
+        case let window?:
             trackContentView(of: window)
-            receive(event, state: WindowState(window: window))
+            let updated = WindowState(window: window)
+            switch isParkedRedundant(event: event, updated: updated) ? nil as WindowState? : updated {
+            case let next?: receive(event, state: next)
+            case nil: break
+            }
+        case nil: break
+        }
+    }
+
+    private func isParkedRedundant(event: WindowEvent?, updated: WindowState) -> Bool {
+        let staysParked = !currentState.isVisible && !currentState.isMiniaturized && !updated.isVisible && !updated.isMiniaturized
+        return switch (staysParked, event) {
+        case (true, .applicationActivated), (true, .willResignActive), (true, .applicationDeactivated), (true, .screenParametersChanged), (true, .activeSpaceChanged): true
+        default: false
         }
     }
 
@@ -123,23 +185,54 @@ public enum WindowEvent: Equatable, Sendable {
     }
 
     func receive(_ event: WindowEvent?, state updated: WindowState) {
-        let changed = state != updated
-        state = updated
-        event.map { emit($0, state: updated) }
-        switch event {
-        case .willClose:
-            window.map { Self.registry.removeObject(forKey: $0) }
-            window = nil
-            state = .detached
-            observations = []
-            contentFrameObservation = nil
-            handlers.removeAll()
-        case _ where changed && state == updated: emit(.stateChanged(updated), state: updated)
-        default: break
+        switch isClosed ? nil as WindowState? : updated {
+        case nil: break
+        case let next?:
+            let changed = currentState != next
+            apply(next)
+            event.map { emit($0, state: next) }
+            switch event {
+            case .willClose:
+                isClosed = true
+                window.map { Self.registry.removeObject(forKey: $0) }
+                window = nil
+                apply(.detached)
+                observations = []
+                contentFrameObservation = nil
+                observedContentView = nil
+                handlers.removeAll()
+            case _ where changed && currentState == next: emit(.stateChanged(next), state: next)
+            default: break
+            }
         }
     }
 
-    private func emit(_ event: WindowEvent, state: WindowState) { handlers.values.forEach { $0(event, state) } }
+    private func apply(_ updated: WindowState) {
+        currentState = updated
+        assign(\.windowNumber, to: updated.windowNumber)
+        assign(\.frame, to: updated.frame)
+        assign(\.contentLayoutRect, to: updated.contentLayoutRect)
+        assign(\.screenFrame, to: updated.screenFrame)
+        assign(\.screenVisibleFrame, to: updated.screenVisibleFrame)
+        assign(\.backingScaleFactor, to: updated.backingScaleFactor)
+        assign(\.isKey, to: updated.isKey)
+        assign(\.isMain, to: updated.isMain)
+        assign(\.isVisible, to: updated.isVisible)
+        assign(\.isMiniaturized, to: updated.isMiniaturized)
+        assign(\.isFullScreen, to: updated.isFullScreen)
+        assign(\.isLiveResizing, to: updated.isLiveResizing)
+        assign(\.isOccluded, to: updated.isOccluded)
+        assign(\.isActiveApplication, to: updated.isActiveApplication)
+    }
+
+    private func assign<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<WindowObserver, Value>, to value: Value) {
+        switch self[keyPath: keyPath] == value ? nil as Value? : value {
+        case let updated?: self[keyPath: keyPath] = updated
+        case nil: break
+        }
+    }
+
+    private func emit(_ event: WindowEvent, state: WindowState) { Array(handlers.values).forEach { handler in handler(event, state) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -149,21 +242,38 @@ public enum WindowEvent: Equatable, Sendable {
     @ObservationIgnored var onChange: (@MainActor (NSWindow?) -> Void)?
     @ObservationIgnored var onEvent: (@MainActor (WindowEvent, WindowState) -> Void)?
     @ObservationIgnored private var attachment: Task<Void, Never>?
+    @ObservationIgnored private weak var pendingWindow: NSWindow?
+    @ObservationIgnored private var hasPendingWindow = false
 
     isolated deinit { attachment?.cancel() }
 
     func schedule(_ window: NSWindow?) {
-        attachment?.cancel()
-        attachment = Task { @MainActor [weak self, weak window] in
-            switch self {
-            case let owner? where !Task.isCancelled: owner.attach(to: window)
-            default: break
+        pendingWindow = window
+        hasPendingWindow = true
+        switch attachment {
+        case .some: break
+        case nil:
+            attachment = Task { @MainActor [weak self] in
+                switch self {
+                case let owner? where !Task.isCancelled: owner.flushPending()
+                default: break
+                }
             }
         }
     }
 
-    private func attach(to window: NSWindow?) {
+    private func flushPending() {
         attachment = nil
+        switch hasPendingWindow ? Optional(pendingWindow) : nil {
+        case let target?:
+            hasPendingWindow = false
+            pendingWindow = nil
+            attach(to: target)
+        case nil: break
+        }
+    }
+
+    private func attach(to window: NSWindow?) {
         let next = window.map(WindowObserver.observing)
         switch observation?.observer {
         case let current where current === next: break
@@ -216,6 +326,12 @@ private struct WindowAttachmentView: NSViewRepresentable {
     }
 }
 
+struct WindowStateBridge: ViewModifier {
+    let observer: WindowObserver?
+
+    func body(content: Content) -> some View { content.environment(\.windowState, observer?.state ?? .detached) }
+}
+
 private struct WindowObserverModifier: ViewModifier {
     let chrome: WindowChromeConfiguration?
     let onChange: (@MainActor (NSWindow?) -> Void)?
@@ -225,7 +341,7 @@ private struct WindowObserverModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let observer = attachment.observation?.observer
-        return content.environment(\.windowState, observer?.state ?? .detached).background {
+        return content.environment(\.windowObserver, observer).modifier(WindowStateBridge(observer: observer)).background {
             WindowAttachmentView(attachment: attachment, onChange: onChange, onEvent: onEvent).allowsHitTesting(false).accessibilityHidden(true)
         }.onChange(of: chrome) { _, next in
             switch (next, observer?.window) {

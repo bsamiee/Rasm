@@ -12,6 +12,8 @@ namespace Arches.Masonry;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record ArchRing(double Crown, double Depth) {
+    internal const int MaximumStones = 99;
+
     public double Depth { get; init { field = value; Deepest = None; } } = Depth;
 
     [JsonIgnore]
@@ -225,20 +227,45 @@ internal sealed class RingSection {
     private double Thickness(double along, double raised)
         => double.Lerp(Ring.Crown, Ring.Foot, double.Abs(1d - along)) + raised;
 
+    private Option<(Func<double, Complex> At, Seq<double> Breaks)> TaperedHaunch(double raised, ArcCorner corner)
+        => Profile.Bedding is ProfileLine.Struck { Half: { Arcs: [var before, var after] } half, Stations: [var station] }
+            && Complex.Abs(before.Tangent(1d) - after.Tangent(0d)) > ArchProfile.Tolerance
+            ? (half.Offset(Thickness(station, raised), corner).ToOption() ||
+                half.Offset(Thickness(station, raised), ArcCorner.ByCurvature).ToOption()).Map<(Func<double, Complex>, Seq<double>)>(chain => {
+                    double atTurn = Thickness(station, raised);
+                    double blend = chain.Arcs.Count == 3 ? chain.Arcs[1].Length / (2d * chain.Length) : 0d;
+                    double low = station * (1d - blend);
+                    double high = station + (1d - station) * blend;
+                    Complex Shift(CircularArc arc, double t, double along) => arc.Center + (arc.At(t) - arc.Center)
+                        * (1d - double.Sign(arc.Sweep) * (Thickness(along, raised) - atTurn) / arc.Radius);
+                    Complex At(double at) => at <= low ? Shift(chain.Arcs[0], at / low, station * (at / low))
+                        : at < high ? chain.Arcs[1].At((at - low) / (high - low))
+                        : Shift(chain.Arcs[^1], (at - high) / (1d - high), double.Lerp(station, 1d, (at - high) / (1d - high)));
+                    return (At, blend > 0d ? Seq(low, high) : Seq(station));
+                })
+            : None;
+
     private (Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks) Offset(double raised) {
         double height = Thickness(1d, raised);
         ArcCorner corner = Ring.Corner == ArcCorner.Extended && Profile.Pointed && Profile.Arcs is [.., { Sweep: > 0d } hollow]
             && hollow.Radius - height < double.Abs(hollow.Center.Real) ? ArcCorner.ByCurvature : Ring.Corner;
-        Seq<double> joins = Profile.Bedding.Stations;
         Option<ArcChain> exact = Profile.Bedding is ProfileLine.Struck struck && Aim.IsNone && Ring.Taper is 1d
-            ? struck.Whole.Bind(whole => whole.Bind(chain => chain.Offset(height, corner)).ToOption())
+            ? struck.Whole.Bind(whole => whole.ToOption()
+                .Bind(chain => chain.Offset(height, corner).ToOption() || chain.Offset(height, ArcCorner.ByCurvature).ToOption()))
             : None;
-        if (exact.Case is ArcChain exactChain)
-            return (exact, along => exactChain.At(along / 2d).Point, 2d, exactChain.Stations.Init.Map(static at => 2d * at).Strict());
+        return exact.Match<(Option<ArcChain>, Func<double, Complex>, double, Seq<double>)>(
+            Some: chain => (exact, along => chain.At(along / 2d).Point, 2d, chain.Stations.Init.Map(static at => 2d * at).Strict()),
+            None: () => TracedRim(raised, height, corner));
+    }
 
+    private (Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks) TracedRim(double raised, double height, ArcCorner corner) {
+        Option<(Func<double, Complex> At, Seq<double> Breaks)> adjusted = TaperedHaunch(raised, corner);
+        Seq<double> joins = adjusted.Map(static half => half.Breaks).IfNone(Profile.Bedding.Stations);
         Complex Edge(double along) {
             (Complex at, Complex outward) = Bed(along);
-            return at + outward * (Aim.IsSome ? (height - at.Imaginary) / outward.Imaginary : Thickness(along, raised));
+            return adjusted.Match(
+                Some: half => along <= 1d ? half.At(along) : -Complex.Conjugate(half.At(2d - along)),
+                None: () => at + outward * (Aim.IsSome ? (height - at.Imaginary) / outward.Imaginary : Thickness(along, raised)));
         }
 
         if (!Profile.Pointed || Aim.IsSome)
@@ -345,12 +372,17 @@ internal sealed class RingSection {
         }
     }
 
+    public Complex JambAt(double floor) {
+        Complex haunch = Haunch;
+        return new(floor > haunch.Imaginary ? double.Lerp(Strokes.Foot.Real, haunch.Real, floor / haunch.Imaginary) : haunch.Real, floor);
+    }
+
     public Seq<Complex> Outline(double floor) {
         Seq<Complex> back = Middle.Filter(stone => Raised(stone) > 0d).Map(stone => {
             (double from, double to) = Stones[stone];
             return Extrados(0d, from) + Extrados(from, to, Raised(stone)) + Extrados(to, 2d);
         }).IfNone(() => Extrados(0d, 2d));
-        Seq<Complex> jamb = floor < 0d ? [new(Haunch.Real, floor), new(Strokes.Foot.Real, floor)] : [];
+        Seq<Complex> jamb = floor < 0d ? [JambAt(floor), new(Strokes.Foot.Real, floor)] : [];
         return (Profile.Line.Sampled() + jamb.Rev().Map(static at => -Complex.Conjugate(at)) + back.Rev() + jamb + Strokes.Foot).Strict();
     }
 

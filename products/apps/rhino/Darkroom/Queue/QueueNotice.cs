@@ -79,17 +79,18 @@ internal sealed partial class NoticeSender(HttpClient client) {
 
     // --- [DELIVERY]
 
-    public IO<Unit> Notify(NoticeSettings settings, QueueNotice notice, Option<(string Caption, IO<Unit> Run)> action = default)
+    public IO<Unit> Notify(NoticeSettings settings, QueueNotice notice, Option<(string Caption, IO<Unit> Run)> action = default,
+        Option<RhinoDoc> document = default)
         => (from culture in IO.lift(static () => LocalText.Culture)
             let title = notice.Title(culture)
             let description = notice.Description(DarkroomPlugIn.Zone, culture)
             from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, title, description)))
-            from shown in when(settings.Here, Posted(notice, title, description, action)).As()
+            from shown in when(settings.Here, Posted(notice, title, description, action, document)).As()
             from sent in settings.Topic.Filter(_ => settings.Phone).Traverse(topic => Sent(settings, topic, notice, title, description)).As()
             select unit)
             | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)));
 
-    private static IO<Unit> Posted(QueueNotice notice, string title, string description, Option<(string Caption, IO<Unit> Run)> action)
+    private static IO<Unit> Posted(QueueNotice notice, string title, string description, Option<(string Caption, IO<Unit> Run)> action, Option<RhinoDoc> document)
         => from posted in new Notice.Posted(raised => {
             (raised.Title, raised.Message, raised.SeverityLevel) = (title, description, notice.Severity);
             action.Iter(held => {
@@ -98,9 +99,10 @@ internal sealed partial class NoticeSender(HttpClient client) {
                     .Iter(static run => ignore(Session.StartAsync(run)));
             });
         }) { Reveals = Some(DarkroomPanel.Definition) }.Show().Scoped().OnMainThread
-           from active in IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).OnMainThread
+           from active in IO.lift(() => document.Bind(doc => Optional(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber)))).OnMainThread
            from told in active.Traverse(doc => iff(
-               DarkroomPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread,
+               IO.lift(() => RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber).OnMainThread
+                   .Bind(current => current ? DarkroomPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread : IO.pure(false)),
                DarkroomPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
                new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
            select unit;

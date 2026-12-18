@@ -56,8 +56,12 @@ struct Texture_binding {
 };
 
 struct Threadgroup_memory {
+    static constexpr NSUInteger alignment = 16U;
+
     NSUInteger index{};
     NSUInteger length{};
+
+    constexpr auto blocks() const noexcept -> NSUInteger { return length / alignment + (length % alignment != 0U); }
 };
 
 struct Texture_layout {

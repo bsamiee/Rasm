@@ -12,7 +12,7 @@ namespace Darkroom.Interface;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal static class ComparisonPage {
+internal sealed record ComparisonPage(Guid Session, int Index) {
     internal const int Length = 6;
 
     internal static int Count(int items) => int.Max(1, (items + Length - 1) / Length);
@@ -36,6 +36,8 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
     public int Page { get; init; }
 
     internal bool Stands(DarkroomState room) => room.Picture.LiveViewport == Some(ViewportId);
+
+    internal Option<ComparisonPage> Comparison => Session.Map(id => new ComparisonPage(id, Page));
 
     internal int PageCount => ComparisonPage.Count(Styles.Count);
 

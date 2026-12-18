@@ -13,6 +13,7 @@ import pytest
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _SAFE_LABEL = re.compile(r"[^A-Za-z0-9_.-]+")
+_EXR_FORMAT = "openexr"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -21,7 +22,7 @@ def read_exr(path: Path, /, *, subimage: int = 0) -> NDArray[numpy.float32]:
     """Reads a float32 image array from an OpenEXR file via OpenImageIO.
 
     Returns:
-        Array of shape `(height, width, channels)` in top-first row order.
+        Top-first data window of shape `(height, width, channels)` in OpenImageIO channel order.
 
     Raises:
         OSError: When OpenImageIO cannot read `subimage` of `path`.
@@ -31,12 +32,14 @@ def read_exr(path: Path, /, *, subimage: int = 0) -> NDArray[numpy.float32]:
     if image is None:
         raise OSError(f"{location}: {OpenImageIO.geterror()}")
     with closing(image):
+        if (format_name := image.format_name()) != _EXR_FORMAT:
+            raise OSError(f"{location}: expected OpenEXR, found {format_name}")
         if not image.seek_subimage(subimage, 0):
             raise OSError(f"{location}: {image.geterror() or 'subimage unavailable'}")
         spec = image.spec()
         if spec.deep or spec.depth != 1:
             raise OSError(f"{location}: expected a flat 2D image")
-        pixels = image.read_image(OpenImageIO.FLOAT)
+        pixels = image.read_image(subimage, 0, 0, spec.nchannels, OpenImageIO.FLOAT)
         if pixels is None:
             raise OSError(f"{location}: {image.geterror()}")
         return numpy.asarray(pixels, dtype=numpy.float32)
@@ -53,7 +56,12 @@ def write_exr(path: Path, pixels: NDArray[numpy.float32], /) -> None:
     output = OpenImageIO.ImageOutput.create(filename)
     if output is None:
         raise OSError(f"{path}: {OpenImageIO.geterror()}")
+    if (format_name := output.format_name()) != _EXR_FORMAT:
+        raise OSError(f"{path}: expected OpenEXR, found {format_name}")
     spec = OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT)
+    if (digits := len(str(channels - 1))) > 1:
+        extras = spec.alpha_channel + 1
+        spec.channelnames = (*spec.channelnames[:extras], *(f"channel{index:0{digits}d}" for index in range(extras, channels)))
     if not output.open(filename, spec):
         raise OSError(f"{path}: {output.geterror()}")
     try:
@@ -62,7 +70,7 @@ def write_exr(path: Path, pixels: NDArray[numpy.float32], /) -> None:
     finally:
         closed = output.close()
     if not closed:
-        raise OSError(f"{path}: {output.geterror()}")
+        raise OSError(f"{path}: {output.geterror() or 'could not finalize EXR'}")
 
 
 def pixel_at(image: NDArray[numpy.float32], x: int, y: int, /) -> tuple[float, ...]:
@@ -89,15 +97,19 @@ def assert_pixels_close(
 
     got, want = numpy.asarray(actual), numpy.asarray(expected)
     with numpy.errstate(invalid="ignore", over="ignore", under="ignore"):
-        close = numpy.equal(got, want) if rtol == atol == 0 else numpy.isclose(got, want.astype(numpy.float64, copy=False), rtol=rtol, atol=atol)
-    outside = ~(numpy.isfinite(got) & close)
+        diff = numpy.asarray(numpy.subtract(got, want, dtype=numpy.float64))
+        abs_diff = numpy.abs(diff)
+        finite_samples = numpy.isfinite(got) & numpy.isfinite(want)
+        limit = atol + rtol * numpy.abs(want.astype(numpy.float64, copy=False)) if rtol else atol
+        outside = numpy.asarray(~finite_samples | (abs_diff > limit))
+        if rtol and numpy.any(overflow := finite_samples & numpy.isinf(abs_diff) & numpy.isinf(limit)):
+            half_got = numpy.multiply(got[overflow], 0.5, dtype=numpy.float64)
+            half_want = numpy.multiply(want[overflow], 0.5, dtype=numpy.float64)
+            outside[overflow] = numpy.abs(half_got - half_want) > atol * 0.5 + rtol * numpy.abs(half_want)
     bad_count = int(numpy.count_nonzero(outside))
     if not bad_count:
         return
 
-    with numpy.errstate(invalid="ignore", over="ignore"):
-        diff = numpy.subtract(got, want, dtype=numpy.float64)
-    abs_diff = numpy.abs(diff)
     finite = numpy.isfinite(abs_diff)
     nonfinite_failures = outside & ~finite
     worst_flat = numpy.argmax(nonfinite_failures) if numpy.any(nonfinite_failures) else numpy.argmax(numpy.where(outside, abs_diff, -inf))

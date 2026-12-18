@@ -18,12 +18,15 @@ public enum DepthRegion {
 [BenchmarkCategory("Viewport", "Interface", "macOS")]
 [SupportedOSPlatform("macos")]
 public class DepthReadingBenchmarks {
-    private EnvIO? _scope;
+    private RhinoBenchHost.Scope? _scope;
     private IO<ReadOnlyMemory2D<double>>? _read;
     private IO<Unit>? _verify;
 
     [ParamsAllValues]
     public DepthRegion Region { get; init; }
+
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
 
     [GlobalSetup]
     public void Prepare()
@@ -32,25 +35,27 @@ public class DepthReadingBenchmarks {
                 from scene in IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 512, MeshResolution: 96)))
                 from ready in DisplayBenchHarness.InViewport(document, nameof(DepthReadingBenchmarks), new Size(1_920, 1_080), view => Prepared(document, view),
                     DisplayModeDescription.ShadedId, Some(scene.Bounds))
-                select ready));
+                select ready), cancellationToken: Cancellation);
 
     [Benchmark]
-    public ReadOnlyMemory2D<double> Read() => RhinoBenchHost.Run(DigestValidator.Required(_read));
+    public ReadOnlyMemory2D<double> Read() => RhinoBenchHost.Run(DigestValidator.Required(_read), Cancellation);
 
     [GlobalCleanup]
-    public void Verify() => DisplayBenchHarness.Verify(ref _scope, _verify);
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
     private IO<(IO<ReadOnlyMemory2D<double>> Read, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view)
         => from warmed in DisplayBenchHarness.WarmUp(view)
            let source = new DepthSource.Drawn(new ViewportTarget.Serial(view.RuntimeSerialNumber))
-           from frame in DepthReading.Read(document, source, static reading => reading.Depths)
-           let expected = Expected(frame, view.DisplayPipeline.FrameSize)
-           let read = DepthReading.Read(document, source with { Region = expected.Crop }, static reading => reading.Depths)
-           let verify = read.Map(expected.Check)
+           from pixels in IO.lift(() => view.DisplayPipeline.FrameSize).OnMainThread
+           from expected in DepthReading.Read(document, source, reading => reading.Depths.Map(depths => Expected(depths, pixels, reading.Area)))
+           let request = source with { Region = expected.Crop }
+           let read = DepthReading.Read(document, request, static reading => reading.Depths)
+           let verify = DepthReading.Read(document, request, reading => reading.Depths.Map(depths => expected.Check(depths, reading.Area)))
            from checkedRead in verify
            select (read, DisplayBenchHarness.Audited(document, nameof(Read), verify));
 
-    private ExpectedDepth Expected(ReadOnlyMemory2D<double> frame, Size pixels) {
+    private ExpectedDepth Expected(ReadOnlyMemory2D<double> frame, Size pixels, Rectangle area) {
+        DigestValidator.RequireEqual(nameof(DepthReading.Area), new Rectangle(default, pixels), area);
         DigestValidator.RequireEqual(nameof(Read), pixels, new Size(frame.Width, frame.Height));
         ReadOnlyMemory<double> samples = Pixels(frame);
         int hit = Enumerable.Range(0, samples.Length).FirstOrDefault(index => samples.Span[index] is >= 0d and < 1d, -1);
@@ -61,13 +66,13 @@ public class DepthReadingBenchmarks {
             DepthRegion.Tile => Tile(pixels, x, y),
             DepthRegion.Frame => None,
         };
-        Rectangle area = crop.IfNone(new Rectangle(default, pixels));
+        Rectangle requested = crop.IfNone(area);
         ulong digest = crop.Map(region => {
             double[] slice = GC.AllocateUninitializedArray<double>(checked(region.Width * region.Height));
             frame.Span.Slice(region.Y, region.X, region.Height, region.Width).CopyTo(slice);
             return DigestValidator.HashSpan(slice);
         }).IfNone(() => DigestValidator.HashSpan(samples.Span));
-        return new ExpectedDepth(crop, area, x - area.X, y - area.Y, samples.Span[hit], digest);
+        return new ExpectedDepth(crop, requested, x - requested.X, y - requested.Y, samples.Span[hit], digest);
     }
 
     private static Rectangle Tile(Size frame, int x, int y) {
@@ -83,7 +88,8 @@ public class DepthReadingBenchmarks {
             : throw new InvalidDataException("The depth image is not contiguous.");
 
     private sealed record ExpectedDepth(Option<Rectangle> Crop, Rectangle Area, int HitX, int HitY, double Depth, ulong Digest) {
-        public Unit Check(ReadOnlyMemory2D<double> image) {
+        public Unit Check(ReadOnlyMemory2D<double> image, Rectangle area) {
+            DigestValidator.RequireEqual(nameof(DepthReading.Area), Area, area);
             DigestValidator.RequireEqual(nameof(Read), Area.Size, new Size(image.Width, image.Height));
             DigestValidator.RequireEqual(nameof(Read), Depth, image.Span[HitY, HitX]);
             DigestValidator.RequireEqual(nameof(Read), Digest, DigestValidator.HashSpan(Pixels(image).Span));

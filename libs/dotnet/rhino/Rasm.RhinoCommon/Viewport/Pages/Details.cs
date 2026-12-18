@@ -109,28 +109,28 @@ public static class Details {
 
     private static IO<Unit> Written(RhinoDoc doc, Guid detail, DetailState wanted, Option<NurbsCurve> boundary)
         => (from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail)
-           from held in IO.lift(() => State(found.Geometry, found.Object.Attributes, Some(found.Object.IsActive)))
-           let change = (wanted with { Layers = None }).Except(held)
-           let viewport = found.Geometry.Viewport.Id
-           from parallel in IO.lift(Fault.Unless(change.Scale.IsNone || found.Geometry.IsParallelProjection, RhinoReason.Unsupported, detail))
-           from layers in wanted.Layers.Traverse(edits => toSeq(edits.AsIterable()).MapM(row =>
-               Layers.Table.Find(doc, new ComponentRef<Layer>.ById(row.Key)).Map(layer => (Layer: layer, Visible: row.Value)))).As()
-           from shaped in boundary.Traverse(outline => Shaped(doc, found.Geometry, outline)).As()
-           from scaled in change.Scale.Traverse(scale => Calls.Accepted(() => {
-               LengthUnit page = doc.PageUnits;
-               LengthUnit model = doc.ModelUnits;
-               return found.Geometry.SetScale(Quantities.As(scale.ToModel(Quantities.From(1d, page)), model), model, 1d, page);
-           })).As()
-           from locked in change.ProjectionLocked.Traverse(value => IO.lift(() => ignore(found.Geometry.IsProjectionLocked = value))).As()
-           from committed in when(boundary.IsSome || change.Scale.IsSome || change.ProjectionLocked.IsSome, Calls.Accepted(found.Object.CommitChanges)).As()
-           from layered in layers.IfNone([]).Filter(row => row.Layer.PerViewportIsVisible(viewport) != row.Visible)
-               .MapM(row => Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(row.Layer.Id)), [
-               Step.Set<Layer, bool>(layer => layer.PerViewportIsVisible(viewport), (layer, visible) => layer.SetPerViewportVisible(viewport, visible), row.Visible)]))
-           from named in change.Name.Traverse(name => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([detail]), _ => [
-               Step.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, value) => attributes.Name = value, name)], ObjectModes.Ignored)).As()
-           from activated in change.Active.Traverse(active => Calls.Of(() => found.Object.ParentPageView)
-               .Bind(page => Viewports.Activate(page, Conversions.Present(active, detail)))).As()
-           select unit).Bracket().OnMainThread;
+            from held in IO.lift(() => State(found.Geometry, found.Object.Attributes, Some(found.Object.IsActive)))
+            let change = (wanted with { Layers = None }).Except(held)
+            let viewport = found.Geometry.Viewport.Id
+            from parallel in IO.lift(Fault.Unless(change.Scale.IsNone || found.Geometry.IsParallelProjection, RhinoReason.Unsupported, detail))
+            from layers in wanted.Layers.Traverse(edits => toSeq(edits.AsIterable()).MapM(row =>
+                Layers.Table.Find(doc, new ComponentRef<Layer>.ById(row.Key)).Map(layer => (Layer: layer, Visible: row.Value)))).As()
+            from shaped in boundary.Traverse(outline => Shaped(doc, found.Geometry, outline)).As()
+            from scaled in change.Scale.Traverse(scale => Calls.Accepted(() => {
+                LengthUnit page = doc.PageUnits;
+                LengthUnit model = doc.ModelUnits;
+                return found.Geometry.SetScale(Quantities.As(scale.ToModel(Quantities.From(1d, page)), model), model, 1d, page);
+            })).As()
+            from locked in change.ProjectionLocked.Traverse(value => IO.lift(() => ignore(found.Geometry.IsProjectionLocked = value))).As()
+            from committed in when(boundary.IsSome || change.Scale.IsSome || change.ProjectionLocked.IsSome, Calls.Accepted(found.Object.CommitChanges)).As()
+            from layered in layers.IfNone([]).Filter(row => row.Layer.PerViewportIsVisible(viewport) != row.Visible)
+                .MapM(row => Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(row.Layer.Id)), [
+                Step.Set<Layer, bool>(layer => layer.PerViewportIsVisible(viewport), (layer, visible) => layer.SetPerViewportVisible(viewport, visible), row.Visible)]))
+            from named in change.Name.Traverse(name => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([detail]), _ => [
+                Step.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, value) => attributes.Name = value, name)], ObjectModes.Ignored)).As()
+            from activated in change.Active.Traverse(active => Calls.Of(() => found.Object.ParentPageView)
+                .Bind(page => Viewports.Activate(page, Conversions.Present(active, detail)))).As()
+            select unit).Bracket().OnMainThread;
 
     private static IO<Unit> Shaped(RhinoDoc doc, DetailView geometry, NurbsCurve boundary)
         => from valid in IO.lift(() => Fault.Unless(boundary.IsValid && boundary.IsClosed && boundary.IsInPlane(Plane.WorldXY, doc.PageAbsoluteTolerance),

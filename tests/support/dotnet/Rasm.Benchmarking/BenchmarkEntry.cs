@@ -227,9 +227,13 @@ public static class BenchmarkEntry {
                     summary.Reports.All(static report => report is { Success: true, ResultStatistics: not null })) ? 0 : 1;
             }
 
-            int exitCode = session is null
-                ? await RunCasesAsync(cancellationToken).ConfigureAwait(false)
-                : await session(IO.liftAsync(environment => RunCasesAsync(environment.Token))).RunAsync(cancellationToken).ConfigureAwait(false);
+            async ValueTask<int> RunSessionAsync(Func<IO<int>, IO<int>> hosted) {
+                using CancellationTokenSource lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                using EnvIO scope = EnvIO.New(token: lifetime.Token, source: lifetime);
+                return await hosted(IO.liftAsync(environment => RunCasesAsync(environment.Token))).RunAsync(scope).ConfigureAwait(false);
+            }
+
+            int exitCode = session is null ? await RunCasesAsync(cancellationToken).ConfigureAwait(false) : await RunSessionAsync(session).ConfigureAwait(false);
             return cancellationToken.IsCancellationRequested ? 130 : exitCode;
         } catch (OperationCanceledException interrupted) when (cancellationToken.IsCancellationRequested || interrupted.CancellationToken.IsCancellationRequested) {
             return 130;

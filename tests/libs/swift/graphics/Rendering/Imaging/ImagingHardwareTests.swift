@@ -44,8 +44,7 @@ internal import Testing
         #expect(bottom.z > 0.8 && bottom.x < 0.1)
 
         let flippedBack = try queue.createCGImage(from: scene, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
-        expectNoDifference(flippedBack.width, 16)
-        expectNoDifference(flippedBack.height, 16)
+        try #require(flippedBack.width == 16 && flippedBack.height == 16)
         let cgPixels = try flippedBack.premultipliedRGBA8(in: CGColorSpace.displayP3)
         let cgTop = cgPixels[2, 2]
         let cgBottom = cgPixels[2, 13]

@@ -116,9 +116,7 @@ internal static class ModeStore {
 
     internal static IO<T> Detached<T>(DisplayModeDefinition mode, ModeTable table, Func<DisplayModeDescription, IO<T>> body)
         => DisplayModes.With(mode.Base, draft =>
-            from seeded in Basis(mode, draft) >> WriteRows(mode.Base, new ModeTable(table.Rows.Filter(static (key, _) => !key.IsRegistration)), draft)
-            from read in body(draft)
-            select read);
+            Basis(mode, draft) >> WriteRows(mode.Base, new ModeTable(table.Rows.Filter(static (key, _) => !key.IsRegistration)), draft).Bind(_ => body(draft)));
 
     private static unsafe IO<Unit> Basis(DisplayModeDefinition mode, DisplayModeDescription draft)
         => Basis(mode.Base, mode.Basis, unitIO,
@@ -252,6 +250,7 @@ internal static class ModeStore {
                 values[index] = row.Encode(cursor);
                 cursor += row.Length;
             }
+
             fixed (rhino_mode_row* pinned = values) {
                 nint written = (nint)pinned;
                 return Native.Value<Unit>(mode, _ => draft is null
@@ -273,7 +272,7 @@ internal static class ModeStore {
         => IO.lift(static () => Native.Rows<Guid, Guid>(nameof(Pipelines), static id => id, static rows => HostNative.rhino_display_mode_pipelines_read(*rows))
             .Map(static rows => toHashSet(rows))).OnMainThread;
 
-    private static unsafe IO<Unit> RequirePipeline(DisplayModeDefinition mode)
+    private static IO<Unit> RequirePipeline(DisplayModeDefinition mode)
         => mode.Pipeline.Traverse(pipeline => Native.Available
             ? IO.lift(() => Native.Value<Unit>(pipeline.Id, _ => HostNative.rhino_display_pipeline_require(pipeline.Id)))
             : IO.fail<Unit>(Native.Unavailable)).As().Map(unit);

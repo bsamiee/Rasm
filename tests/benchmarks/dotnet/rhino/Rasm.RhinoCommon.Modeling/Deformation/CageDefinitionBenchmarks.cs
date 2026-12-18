@@ -12,12 +12,15 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Deformation;
 [BenchmarkCategory("Deformation", "macOS")]
 [SupportedOSPlatform("macos")]
 public class CageDefinitionBenchmarks {
-    private EnvIO? _scope;
+    private RhinoBenchHost.Scope? _scope;
     private IO<CageDefinition>? _refine;
     private ulong _expected;
 
     [Params(4, 8, 16, 32)]
     public int PointsPerAxis { get; init; }
+
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
@@ -28,12 +31,12 @@ public class CageDefinitionBenchmarks {
         CageDefinition volume = CageDefinition.Validated(frame, direction, direction, direction).ThrowIfFail();
         _scope = RhinoBenchHost.OpenSession(
             RhinoBenchHost.Native >> new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket(),
-            (cage, _) => {
+            (cage, cancellation) => {
                 int degree = direction.Order - 1;
                 Seq<double> knots = cage.R.Knots;
                 double knot = (knots[degree - 1] + knots[degree]) / 2d;
                 _refine = cage.Refine(CageAxis.R, knot).OnMainThread;
-                CageDefinition refined = Refine();
+                CageDefinition refined = RhinoBenchHost.Run(_refine, cancellation);
                 int layer = cage.S.PointCount * cage.T.PointCount;
                 DigestValidator.Require(nameof(Refine), refined.R.PointCount == PointsPerAxis + 1 && refined.R.Order == direction.Order
                     && refined.S == cage.S && refined.T == cage.T && refined.R.Knots.SequenceEqual(knots.Append(knot).Order())
@@ -48,7 +51,7 @@ public class CageDefinitionBenchmarks {
                         };
                     }));
                 _expected = DigestValidator.HashSpan(refined.Points.AsSpan());
-            }).Scope;
+            }, Cancellation).Scope;
     }
 
     [Benchmark]
@@ -56,6 +59,6 @@ public class CageDefinitionBenchmarks {
 
     [GlobalCleanup]
     public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() =>
-            DigestValidator.RequireEqual(nameof(Refine), _expected, DigestValidator.HashSpan(Refine().Points.AsSpan()))));
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.Required(_refine)).Flatten()
+            .Bind(refined => IO.lift(() => DigestValidator.RequireEqual(nameof(Refine), _expected, DigestValidator.HashSpan(refined.Points.AsSpan())))));
 }

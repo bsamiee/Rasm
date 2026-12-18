@@ -164,10 +164,13 @@ internal static class SettingOut {
 
     public static Seq<(double Rise, Complex Center)> Centers(ArchShape shape, Scale range) {
         double rise = double.Abs(shape.Rise);
-        if (shape.Profile.Foiled || shape.Type.Focus.IsSome || !range.Nearest(rise).At.Equals(rise)
-            || Visible(shape.Type.Pin(shape.Profile)).Case is not Complex live)
+        if (shape.Profile.Foiled || shape.Type.Focus.IsSome || rise < range.Low.At || rise > range.High.At)
             return [];
 
+        return Visible(shape.Type.Pin(rise, () => shape.Profile)).Map(live => Locus(shape, range, rise, live)).IfNone([]);
+    }
+
+    private static Seq<(double Rise, Complex Center)> Locus(ArchShape shape, Scale range, double rise, Complex live) {
         double reach = double.Min(range.High.At, double.Max(2d, double.Ceiling(rise) + 1d));
         Seq<(double Rise, Complex Center)> locus = s_loci.GetOrAdd(
             (shape.Type, shape.Crown, shape.Lobes, range.Low.At, reach, range.Landmarks.Map(static mark => mark.At).Strict()),
@@ -175,7 +178,7 @@ internal static class SettingOut {
                     .Where(at => at >= key.Low && at <= key.High).Distinct().Order())
                 .Choose(at => {
                     ArchType type = key.Type.At(at);
-                    return Visible(type.Pin(type.Struck(key.Crown, key.Lobes, at))).Map(center => (at, center));
+                    return Visible(type.Pin(at, () => type.Struck(key.Crown, key.Lobes, at))).Map(center => (at, center));
                 }).Strict());
         Seq<Seq<(double Rise, Complex Center)>> runs = toSeq(locus.Filter(sample => sample.Rise != rise).Add((rise, live))
             .OrderBy(static sample => sample.Rise).GroupAdjacent(static sample => Axis(sample.Center))

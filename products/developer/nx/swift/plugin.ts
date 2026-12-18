@@ -425,12 +425,17 @@ const plugin = Plugin({
                                         }),
                                         ...(analyzedContainers.some((c) => c.root === root) ? [] : [runTarget('swift', 'check', { dependsOn: [buildTarget], inputs: buildInputs, options: { runs: [] }, metadata: { description: `Checks ${title} by building its SwiftPM targets` } })]),
                                         ...Array.fromNullishOr(targets.find(({ type, host }) => type === 'test' && host === undefined)).map(({ name: tested }) =>
-                                            runTarget('swift', 'test', {
-                                                parallelism: false,
-                                                inputs: testInputs,
-                                                options: { runs: [['swift', 'test', '--parallel', ...pin(scratch), ...targets.flatMap(({ name: hostedName, host }) => (host === undefined ? [] : ['--skip', `^${RegExp.escape(hostedName)}\\.`]))]] },
-                                                metadata: { help: Plugin.help('swift test --help', '--filter', tested) },
-                                            }, targets.filter(({ host }) => host === undefined)),
+                                            runTarget(
+                                                'swift',
+                                                'test',
+                                                {
+                                                    parallelism: false,
+                                                    inputs: testInputs,
+                                                    options: { runs: [['swift', 'test', '--parallel', ...pin(scratch), ...targets.flatMap(({ name: hostedName, host }) => (host === undefined ? [] : ['--skip', `^${RegExp.escape(hostedName)}\\.`]))]] },
+                                                    metadata: { help: Plugin.help('swift test --help', '--filter', tested) },
+                                                },
+                                                targets.filter(({ host }) => host === undefined),
+                                            ),
                                         ),
                                     ]),
                               upgrade({
@@ -493,13 +498,18 @@ const plugin = Plugin({
                                             technology: 'swift',
                                             hosted: { host, deps: [root] },
                                             targets: [
-                                                runTarget('swift', 'test-host', {
-                                                    cache: false,
-                                                    parallelism: false,
-                                                    inputs: testInputs,
-                                                    options: { runs: [['swift', 'test', ...pin(scratch), '--filter', `^${RegExp.escape(hostedName)}\\.`]] },
-                                                    metadata: { description: `Runs ${host} host tests of ${hostedName} through ${title}`, help: Plugin.help('swift test --help', '--verbose') },
-                                                }, [member]),
+                                                runTarget(
+                                                    'swift',
+                                                    'test-host',
+                                                    {
+                                                        cache: false,
+                                                        parallelism: false,
+                                                        inputs: testInputs,
+                                                        options: { runs: [['swift', 'test', ...pin(scratch), '--filter', `^${RegExp.escape(hostedName)}\\.`]] },
+                                                        metadata: { description: `Runs ${host} host tests of ${hostedName} through ${title}`, help: Plugin.help('swift test --help', '--verbose') },
+                                                    },
+                                                    [member],
+                                                ),
                                             ],
                                         },
                                     ];
@@ -632,9 +642,11 @@ const plugin = Plugin({
                           const checkScope = scopeOf('analyze');
                           const testScope = scopeOf('test', schemes.filter(Struct.get('tests')));
                           const hostedSuites = Array.dedupeWith(
-                              schemes.filter(Struct.get('tests')).flatMap(({ plans }) =>
-                                  plans.flatMap(({ entries }) => entries.flatMap(({ container: at, target, selected }) => Array.fromNullishOr(hostOf(selected)).flatMap((host) => packageAt(at).flatMap(({ targets }) => targets.filter(({ name: held }) => held === target).map((member) => ({ member, host })))))),
-                              ),
+                              schemes
+                                  .filter(Struct.get('tests'))
+                                  .flatMap(({ plans }) =>
+                                      plans.flatMap(({ entries }) => entries.flatMap(({ container: at, target, selected }) => Array.fromNullishOr(hostOf(selected)).flatMap((host) => packageAt(at).flatMap(({ targets }) => targets.filter(({ name: held }) => held === target).map((member) => ({ member, host })))))),
+                                  ),
                               (a, b) => a.member === b.member,
                           );
                           const archiveScope = scopeOf(
@@ -672,7 +684,9 @@ const plugin = Plugin({
                           const debugged = Array.groupBy(installable.flatMap(Struct.get('launched')), ({ configuration }) => configuration.toLowerCase());
                           const tests = schemes
                               .filter(Struct.get('tests'))
-                              .flatMap(({ name: scheme, plans, testables }) => Array.match(plans, { onEmpty: () => [{ default: true, scheme, plan: Array.empty<string>(), entries: testables.map((entry) => ({ ...entry, selected: Array.empty<string>() })) }], onNonEmpty: Array.map((p) => ({ default: p.default, scheme, plan: [p.name], entries: p.entries })) }))
+                              .flatMap(({ name: scheme, plans, testables }) =>
+                                  Array.match(plans, { onEmpty: () => [{ default: true, scheme, plan: Array.empty<string>(), entries: testables.map((entry) => ({ ...entry, selected: Array.empty<string>() })) }], onNonEmpty: Array.map((p) => ({ default: p.default, scheme, plan: [p.name], entries: p.entries })) }),
+                              )
                               .map(({ default: selected, scheme, plan, entries }) => ({
                                   default: selected,
                                   plan,
@@ -837,16 +851,21 @@ const plugin = Plugin({
                               ),
                               ...(maxTestResults > 0
                                   ? [
-                                        runTarget('xcode', 'test', {
-                                            ...xcodeRun,
-                                            inputs: testInputs,
-                                            ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
-                                            options: configureTests(portableDefaults),
-                                            ...(resolvedOutput !== undefined && { outputs: Array.makeBy(maxTestResults, (i) => `{options.results.${i}}`) }),
-                                            configurations: { ...Record.mapEntries({ ...configured, ...SANITIZERS }, (added, variant) => [variant.toLowerCase(), configureTests(portableDefaults, added, variant)]), ...Record.map(plans, (rows) => configureTests(rows)) },
-                                            ...launched,
-                                            metadata: { description: 'Tests the default test plan of each shared scheme, or a non-default plan under the configuration of its lowercase name', help: Plugin.help('xcodebuild test -help', '-quiet') },
-                                        }, testScope.packageMembers.filter((member) => 'type' in member && member.host === undefined)),
+                                        runTarget(
+                                            'xcode',
+                                            'test',
+                                            {
+                                                ...xcodeRun,
+                                                inputs: testInputs,
+                                                ...(Array.isReadonlyArrayNonEmpty(compiling) && { dependsOn: compiling }),
+                                                options: configureTests(portableDefaults),
+                                                ...(resolvedOutput !== undefined && { outputs: Array.makeBy(maxTestResults, (i) => `{options.results.${i}}`) }),
+                                                configurations: { ...Record.mapEntries({ ...configured, ...SANITIZERS }, (added, variant) => [variant.toLowerCase(), configureTests(portableDefaults, added, variant)]), ...Record.map(plans, (rows) => configureTests(rows)) },
+                                                ...launched,
+                                                metadata: { description: 'Tests the default test plan of each shared scheme, or a non-default plan under the configuration of its lowercase name', help: Plugin.help('xcodebuild test -help', '-quiet') },
+                                            },
+                                            testScope.packageMembers.filter((member) => 'type' in member && member.host === undefined),
+                                        ),
                                     ]
                                   : []),
                               ...(installable.length > 0
@@ -922,20 +941,25 @@ const plugin = Plugin({
                                           technology: 'xcode',
                                           hosted: { host, deps: Array.dedupe(reached.map(rootOf)).filter((dep) => dep !== member.at && dep !== root) },
                                           targets: [
-                                              runTarget('xcode', 'test-host', {
-                                                  ...xcodeRun,
-                                                  cache: false,
-                                                  inputs: Array.dedupe([
-                                                      ...[...basePaths, ...testScope.schemeFiles].flatMap((e) => (NxWorkspace.isContained(e) ? [NxWorkspace.fileset(e)] : [])),
-                                                      ...reached.flatMap((n) => [...inputsOf(n), ...('at' in n ? (targetManifests.get(n) ?? []) : [])]),
-                                                      { runtime: 'xcodebuild -version' },
-                                                  ]),
-                                                  ...(Array.isReadonlyArrayNonEmpty(prerequisites) && { dependsOn: prerequisites }),
-                                                  options: selected(hosting),
-                                                  ...(!Record.isEmptyReadonlyRecord(variants) && { configurations: Record.map(variants, selected) }),
-                                                  ...(resolvedOutput !== undefined && { outputs: Array.makeBy(outputs, (i) => `{options.results.${i}}`) }),
-                                                  metadata: { description: `Runs ${host} host tests of ${member.name} through the test plans of ${name}`, help: Plugin.help('xcodebuild test -help', '-quiet') },
-                                              }, [member]),
+                                              runTarget(
+                                                  'xcode',
+                                                  'test-host',
+                                                  {
+                                                      ...xcodeRun,
+                                                      cache: false,
+                                                      inputs: Array.dedupe([
+                                                          ...[...basePaths, ...testScope.schemeFiles].flatMap((e) => (NxWorkspace.isContained(e) ? [NxWorkspace.fileset(e)] : [])),
+                                                          ...reached.flatMap((n) => [...inputsOf(n), ...('at' in n ? (targetManifests.get(n) ?? []) : [])]),
+                                                          { runtime: 'xcodebuild -version' },
+                                                      ]),
+                                                      ...(Array.isReadonlyArrayNonEmpty(prerequisites) && { dependsOn: prerequisites }),
+                                                      options: selected(hosting),
+                                                      ...(!Record.isEmptyReadonlyRecord(variants) && { configurations: Record.map(variants, selected) }),
+                                                      ...(resolvedOutput !== undefined && { outputs: Array.makeBy(outputs, (i) => `{options.results.${i}}`) }),
+                                                      metadata: { description: `Runs ${host} host tests of ${member.name} through the test plans of ${name}`, help: Plugin.help('xcodebuild test -help', '-quiet') },
+                                                  },
+                                                  [member],
+                                              ),
                                           ],
                                       };
                                   }),

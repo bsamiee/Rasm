@@ -1,14 +1,12 @@
-#include <CoreFoundation/CFRunLoop.h>
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <array>
-#include <memory>
 
 #include "rhino/headless_document.hpp"
+#include "rhino/interactive/lists.h"
 #include "rhino/library_session.hpp"
-#include "rhino/session/display.h"
 #include "rhino/session/library.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -21,7 +19,8 @@ TEST_CASE("Refusing a session clears the incoming pointer without consuming the 
     auto* incoming = library.ownership.get();
     SECTION("An anonymous product has no ownership identity") { CHECK(rhino_open({}, &incoming) == rhino_status_invalid); }
     SECTION("A worker cannot open a host session") {
-        CHECK(test::off_main_thread([&] { return rhino_open(library.product, &incoming); }) == rhino_status_declined);
+        const auto open = [](rhino_uuid product, rhino_session*& output) static { return rhino_open(product, &output); };
+        CHECK(test::off_main_thread(open, library.product, incoming) == rhino_status_declined);
     }
     CHECK(incoming == nullptr);
     CHECK(rhino_release(library.ownership.get(), {}) == rhino_status_mismatched);
@@ -60,81 +59,43 @@ TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore th
 
 TEST_CASE("A stale or off-thread release cannot retire the replacement display registration", "[rhino][session]") {
     ON::Begin();
-    struct Receipt {
-        unsigned count{};
-        bool awaiting{};
-    };
-    const auto older = std::make_shared<Receipt>();
-    const auto newer = std::make_shared<Receipt>();
     test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
     rhino_display_list list{};
     list.scale = 1.0;
-    const auto register_list = [&](const std::shared_ptr<Receipt>& receipt) {
-        auto retained = std::make_unique<std::shared_ptr<Receipt>>(receipt);
-        const rhino_display_callbacks callbacks{
-            .on = [](void*, const rhino_display_event*) static { return rhino_status_done; },
-            .released = [](void* context) static {
-                const std::unique_ptr<std::shared_ptr<Receipt>> owner{static_cast<std::shared_ptr<Receipt>*>(context)};
-                auto& received = **owner;
-                ++received.count;
-                if (received.awaiting) {
-                    CFRunLoopStop(CFRunLoopGetMain());
-                }
-            },
-            .context = retained.get()
-        };
-        rhino_handle handle{};
-        REQUIRE(rhino_display_list_add(library.ownership.get(), &list, callbacks, &handle) == rhino_status_done);
-        static_cast<void>(retained.release());
-        return handle;
-    };
-    const auto await_release = [](Receipt& receipt) static {
-        if (receipt.count == 0U) {
-            receipt.awaiting = true;
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, false);
-            receipt.awaiting = false;
-        }
-    };
-    const auto old = register_list(older);
-    REQUIRE(rhino_release(library.ownership.get(), old) == rhino_status_done);
-    const auto replacement = register_list(newer);
-    CHECK(rhino_release(library.ownership.get(), old) == rhino_status_missing);
-    CHECK(test::off_main_thread([&] { return rhino_release(library.ownership.get(), replacement); }) == rhino_status_declined);
-    await_release(*older);
-    CHECK(std::array{older->count, newer->count} == std::array{1U, 0U});
+    const auto old = test::Display_list_registration::add(library.ownership.get(), list);
+    REQUIRE(old.has_value());
+    REQUIRE(rhino_release(library.ownership.get(), old->handle()) == rhino_status_done);
+    const auto replacement = test::Display_list_registration::add(library.ownership.get(), list);
+    REQUIRE(replacement.has_value());
+    CHECK(rhino_release(library.ownership.get(), old->handle()) == rhino_status_missing);
+    CHECK(test::off_main_thread([&] { return rhino_release(library.ownership.get(), replacement->handle()); }) == rhino_status_declined);
+    CHECK(old->await_release() == 1U);
+    CHECK(replacement->releases() == 0U);
     library.ownership.reset();
-    await_release(*newer);
-    CHECK(newer->count == 1U);
+    CHECK(replacement->await_release() == 1U);
 }
 
 TEST_CASE("Reopening a product leaves its closed session and registrations retired", "[rhino][session]") {
     ON::Begin();
-    std::array released{0U, 0U};
     test::Library_session first;
     REQUIRE(first.opened == rhino_status_done);
     auto* const closed = first.ownership.get();
     rhino_display_list list{};
     list.scale = 1.0;
-    rhino_display_callbacks callbacks{
-        .on = [](void*, const rhino_display_event*) static { return rhino_status_done; },
-        .released = [](void* context) static { ++*static_cast<unsigned*>(context); },
-        .context = &released.front()
-    };
-    rhino_handle retired{};
-    REQUIRE(rhino_display_list_add(closed, &list, callbacks, &retired) == rhino_status_done);
+    const auto retired = test::Display_list_registration::add(closed, list);
+    REQUIRE(retired.has_value());
     first.ownership.reset();
-    CHECK(released == std::array{1U, 0U});
+    CHECK(retired->await_release() == 1U);
 
     test::Library_session reopened{.product = first.product};
     REQUIRE(reopened.opened == rhino_status_done);
-    callbacks.context = &released.back();
-    rhino_handle current{};
-    REQUIRE(rhino_display_list_add(reopened.ownership.get(), &list, callbacks, &current) == rhino_status_done);
-    CHECK(rhino_release(closed, current) == rhino_status_missing);
-    CHECK(rhino_release(reopened.ownership.get(), retired) == rhino_status_mismatched);
+    const auto current = test::Display_list_registration::add(reopened.ownership.get(), list);
+    REQUIRE(current.has_value());
+    CHECK(rhino_release(closed, current->handle()) == rhino_status_missing);
+    CHECK(rhino_release(reopened.ownership.get(), retired->handle()) == rhino_status_mismatched);
     rhino_close(closed);
-    CHECK(released == std::array{1U, 0U});
+    CHECK(current->releases() == 0U);
     reopened.ownership.reset();
-    CHECK(released == std::array{1U, 1U});
+    CHECK(current->await_release() == 1U);
 }

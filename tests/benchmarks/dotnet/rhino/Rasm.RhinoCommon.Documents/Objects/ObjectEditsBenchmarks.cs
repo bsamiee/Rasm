@@ -19,7 +19,7 @@ public enum ObjectCommitKind {
 
 [BenchmarkCategory("Objects")]
 public class ObjectEditsBenchmarks {
-    private EnvIO? _scope;
+    private RhinoBenchHost.Scope? _scope;
     private RhinoDoc? _document;
     private int _layerA;
     private int _layerB;
@@ -39,6 +39,9 @@ public class ObjectEditsBenchmarks {
 
     [ParamsAllValues]
     public ObjectCommitKind Kind { get; init; }
+
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
 
     [GlobalSetup]
     public void Prepare()
@@ -87,7 +90,7 @@ public class ObjectEditsBenchmarks {
             Cleanup();
             _ = Commit();
             Cleanup();
-        }).Scope;
+        }, Cancellation).Scope;
 
     [Benchmark]
     public Committed<Seq<Guid>> Commit() {

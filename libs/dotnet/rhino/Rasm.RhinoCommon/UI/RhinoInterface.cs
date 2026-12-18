@@ -120,7 +120,7 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
                    (false, true) => host.Show(doc),
                    (true, false) => host.Close(doc),
                    _ => unitIO,
-               }).As()).Map(unit),
-               presence.SwapMaybeIO(current => Conversions.Present(current == next, prior)).Map(unit))).As()
+                }).As()).Map(unit),
+               presence.SwapMaybeIO(current => Conversions.Present(current == next, prior)).Map(unit)).Map(unit)).As()
            select unit;
 }

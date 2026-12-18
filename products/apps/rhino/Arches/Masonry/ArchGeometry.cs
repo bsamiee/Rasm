@@ -22,14 +22,20 @@ internal static class ArchGeometry {
                 .Bind(static whole => whole.Only).Map(static GeometryBase (solid) => solid).Bracket(),
             None: () => Soffit(conditions, arch).Map(static GeometryBase (curve) => curve));
 
-    internal static IO<Curve> Soffit(Conditions conditions, Arch arch) {
+    private static IO<Curve> SoffitOf(Conditions conditions, Arch arch) {
         IO<Shapes<Curve>> profile = arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length);
-        IO<Curve> single = arch.Stilt > 0d
+        return arch.Stilt > 0d
             ? Joined(conditions, profile, curve => [new(arch.Span.Start, curve.PointAtStart), new(curve.PointAtEnd, arch.Span.End)])
             : profile.Bind(static drawn => drawn.Only);
-        return arch.Row is { Bays: 1, Rail.IsNone: true }
-            ? single
-            : (from bays in Scopes.Acquired(Bays(conditions, arch, single.Map(static curve => Seq(curve))))
+    }
+
+    internal static IO<Shapes<Curve>> Soffits(Conditions conditions, Arch arch)
+        => Bays(conditions, arch, SoffitOf(conditions, arch).Map(static curve => Seq(curve)));
+
+    internal static IO<Curve> Soffit(Conditions conditions, Arch arch)
+        => arch.Row is { Bays: 1, Rail.IsNone: true }
+            ? SoffitOf(conditions, arch)
+            : (from bays in Scopes.Acquired(Soffits(conditions, arch))
                from chain in Scopes.Transfer(static () => new PolyCurve(), joined =>
                    bays.Values.FoldM(unit, (_, bay) => (
                        joined.SegmentCount > 0 && joined.PointAtEnd.DistanceTo(bay.PointAtStart) > conditions.Tolerances.Absolute
@@ -37,7 +43,6 @@ internal static class ArchGeometry {
                            : unitIO)
                        >> Calls.Accepted(() => joined.Append(bay))).Map(_ => joined))
                select (Curve)chain).Bracket();
-    }
 
     // --- [STONES]
 
@@ -92,13 +97,16 @@ internal static class ArchGeometry {
     public static Seq<Seq<Complex>> Faces(Arch arch, RingSection section) => section.Faces + Legs(arch, section);
 
     private static Seq<Seq<Complex>> Legs(Arch arch, RingSection section) {
+        if (!(arch.Stilt > 0d))
+            return [];
+
         (double floor, Complex haunch) = (-arch.Stilt / arch.Length, section.Haunch);
         double reach = double.Max(section.Ring.Foot, section.EdgeLengths(0).Outer);
-        int rows = int.Max(1, int.CreateSaturating(double.Round(-floor / reach, MidpointRounding.ToEven)));
+        int rows = int.CreateSaturating(double.Clamp(double.Round(-floor / reach, MidpointRounding.ToEven), 1d, ArchRing.MaximumStones));
         double outerTop = double.Max(floor, haunch.Imaginary);
-        double outerX = floor > haunch.Imaginary ? double.Lerp(Strokes.Foot.Real, haunch.Real, floor / haunch.Imaginary) : haunch.Real;
+        double outerX = section.JambAt(floor).Real;
         double gap = double.Min(section.Ring.Joint / 2d, double.Min(-floor, outerTop - floor) / (3d * rows));
-        return from row in arch.Stilt > 0d ? toSeq(Range(0, rows)) : []
+        return from row in toSeq(Range(0, rows))
                 let from = row / (double)rows
                 let to = (row + 1d) / rows
                 let bottom = row is 0 ? 0d : gap
@@ -147,7 +155,8 @@ internal static class ArchGeometry {
                 ArchReason.JambsCross, (front, back)))
             >> (arch.Ring.ForAll(static ring => ring.Square)
             ? (from outline in Scopes.Acquired(face(front))
-               from extruded in Scopes.Acquired(new ProfileExtrusion(arch.Span.Frame with { Origin = arch.Span.Frame.Origin + arch.Inward * front }, front - back)
+               let extrusion = (back - front) * (arch.Inward * arch.Span.Frame.ZAxis)
+               from extruded in Scopes.Acquired(new ProfileExtrusion(arch.Span.Frame with { Origin = arch.Span.Frame.Origin + arch.Inward * front }, extrusion)
                    .Run(conditions, [outline])).Bind(static made => made.Only)
                from solid in new BrepConversion { SplitKinkyFaces = true }.Run(conditions, extruded)
                from only in solid.Only
@@ -163,10 +172,9 @@ internal static class ArchGeometry {
     public static IO<Shapes<Brep>> Voids(Conditions conditions, Arch arch, Interval through)
         => Bays(conditions, arch, Void(conditions, arch, through).Map(static bay => Seq(bay)));
 
-    public static IO<Shapes<Brep>> Voids(Conditions conditions, Arch arch, Func<Arch, Option<Interval>> through)
+    public static IO<Shapes<Brep>> Voids(Conditions conditions, Arch arch, Seq<(int Bay, Interval Depth)> through)
         => (from bays in IO.lift(arch.Bays)
-            let cuts = bays.Choose(bay => through(bay).Map(depth => Void(conditions, bay, depth)))
-            from voids in Scopes.Transfer(cuts)
+            from voids in Scopes.Transfer(through.Map(cut => Void(conditions, bays[cut.Bay], cut.Depth)))
             select new Shapes<Brep>(voids)).Bracket();
 
     private static IO<Brep> Void(Conditions conditions, Arch arch, Interval through)

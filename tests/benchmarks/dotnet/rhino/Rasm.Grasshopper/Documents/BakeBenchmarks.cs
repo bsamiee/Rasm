@@ -13,7 +13,7 @@ namespace Rasm.Grasshopper.Benchmarks.Documents;
 
 [BenchmarkCategory("Documents")]
 public class BakeBenchmarks {
-    private EnvIO? _scope;
+    private RhinoBenchHost.Scope? _scope;
     private ImmutableArray<Point3d> _anchors;
     private ImmutableArray<Point3d> _shifted;
     private RhinoDoc? _document;

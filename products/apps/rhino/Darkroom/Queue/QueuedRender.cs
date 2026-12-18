@@ -208,8 +208,10 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
                     ? IO.pure(DarkroomWords.Undo(held, next, None, commit.Name))
                     : EffectList.State<DarkroomEffect, EffectChain>(doc).Map(stack => DarkroomWords.Undo(held, next, Some(stack), commit.Name))
                 from committed in Commits.Commit(doc, label, RenderSettingsSource.Dictionary(doc).Save(s_codec, next), echo: true)
-                from dropped in KeptFrames.Drop(held.Entries.Filter(entry => !next.Entries.Exists(kept => kept.Id == entry.Id)).Map(static entry => entry.Id))
                 select unit);
+
+    internal static IO<bool> Contains(RhinoDoc doc, Guid entry)
+        => RenderSettingsSource.Dictionary(doc).Load(s_codec).Map(held => held.Exists(queue => queue.Entries.Exists(row => row.Id == entry)));
 
     public static IO<RenderQueue> Read(RhinoDoc doc)
         => from held in RenderSettingsSource.Dictionary(doc).Load(s_codec)

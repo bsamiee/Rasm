@@ -114,6 +114,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     public Option<DocumentStamp> Stamp { get; }
     public CameraView Camera { get; }
+    public Option<NodaTime.Duration> Time => _run.Time;
     public PixelExtent Extent { get; }
     public Gamut Working => _run.Working;
     public Source<Unit> Changed => _changes.Source;
@@ -133,7 +134,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            let metres = LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
            select (UnitsNet.Length.FromMeters(range.Least * metres), UnitsNet.Length.FromMeters(range.Most * metres));
 
-    public Fin<FramePrint> Print => _run.Document.ToFin(Fault.Of(RhinoReason.Missing, nameof(StackRun.Document))).Map(doc => new FramePrint(this, doc, Camera) { Window = Some(_window) });
+    public Fin<FramePrint> Print => _run.Document.ToFin(Fault.Of(RhinoReason.Missing, nameof(StackRun.Document))).Map(doc =>
+        new FramePrint(this, doc, Camera) { Window = Some(_window), Time = Time, PreviousCamera = _run.PreviousCamera });
 
     IO<Size> IRenderedFrame.Size => IO.pure(new Size(Extent.Width, Extent.Height));
 
@@ -172,11 +174,12 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                .Apply(static (camera, held, window) => (Camera: camera, Held: held, Window: window)).As())
            from stamp in IO.lift(metadata.Fields.Find(nameof(DocumentStamp)).Traverse(static text => Decoded<DocumentStamp>(text)).As())
            from previous in IO.lift(metadata.Fields.Find(nameof(StackRun.PreviousCamera)).Traverse(static text => Decoded<CameraView>(text)).As())
+           from time in IO.lift(metadata.Fields.Find(nameof(StackRun.Time)).Traverse(static text => Decoded<NodaTime.Duration>(text)).As())
            from owners in IO.lift(metadata.Fields.Find(nameof(CapturedOwnerIds)).Traverse(static text => Decoded<Seq<RenderOwnerId>>(text)).As())
            from light in Imaging.Files.ImageFile.Read(layers, Some(Named(s_rgba)))
            from working in IO.lift(light.Content.Encoding.Map(static encoding => encoding.Gamut).ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(StackRun.Working)))))
            from guides in kept.Held.MapM(role => Imaging.Files.ImageFile.Read(layers, Some(Named(role.Channel))).Map(frame => (role, frame)))
-           from graded in Made(run with { Working = working, PreviousCamera = run.PreviousCamera || previous }, kept.Camera, kept.Window, light, guides, stamp,
+           from graded in Made(run with { Working = working, Time = run.Time || time, PreviousCamera = run.PreviousCamera || previous }, kept.Camera, kept.Window, light, guides, stamp,
                owners.Map(static rows => toHashMap(rows.Map(static row => ((row.Channel, row.Id), row.Owners)))))
            select graded;
 
@@ -301,6 +304,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                           Working = _run.Working,
                           Camera = run.Camera || Some(Camera),
                           PreviousCamera = run.PreviousCamera || _run.PreviousCamera,
+                          Time = run.Time || Time,
                       }, target)
                       select (graph, new FramePixels(target) { Frame = light, Guides = toHashMap(_guides.Map(static guide => (guide.Role, guide.Frame))) }));
 
@@ -416,9 +420,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                    (nameof(CapturedOwnerIds), owners))).As())
            from stored in IO.lift((stamp || Stamp).Traverse(static value => Field(value)).As())
            from previous in IO.lift(_run.PreviousCamera.Traverse(static value => Field(value)).As())
-           let metadata = new FileMetadata(software, clock.GetUtcNow(), density, previous.Fold(
+           from time in IO.lift(Time.Traverse(static value => Field(value)).As())
+           let metadata = new FileMetadata(software, clock.GetUtcNow(), density, time.Fold(previous.Fold(
                stored.Fold(fields, static (entries, value) => entries.Add(nameof(DocumentStamp), value)),
-               static (entries, value) => entries.Add(nameof(StackRun.PreviousCamera), value)))
+               static (entries, value) => entries.Add(nameof(StackRun.PreviousCamera), value)),
+               static (entries, value) => entries.Add(nameof(StackRun.Time), value)))
            let planes = pixels.Guides.Map(static guide => new ExrLayer<PixelFrame>(Named(guide.Role.Channel), guide.Frame, ExrChannels.Rgba))
            let file = new Imaging.Files.ImageFile.Exr(new ExrLayer<PixelFrame>(Named(s_rgba), pixels.Light, ExrChannels.Rgba).Cons(planes),
                OutputDepth.Float32, ExrCompression.Zip, Multipart: !planes.IsEmpty)
@@ -498,9 +504,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 _ => float.NegativeInfinity,
             },
             DistanceAt(point), objects.Count is 1 ? objects.Head : None, materials.Count is 1 ? materials.Head : None) {
-                ObjectCandidates = objects,
-                MaterialCandidates = materials,
-            };
+            ObjectCandidates = objects,
+            MaterialCandidates = materials,
+        };
     }
 
     private static bool IsDepth(float distance) => distance is > 0f and < 1e9f;

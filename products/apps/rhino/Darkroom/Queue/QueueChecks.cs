@@ -69,12 +69,14 @@ internal static class QueueChecks {
 
     private static RenderCheck Viewed(QueueJob job)
         => new(plan => RenderCheck.ViewExists.Find(plan).Map(found => found.Map(finding => finding with {
-            Remedy = finding.Job.Bind(index => job.Entries.At(index)).Map(entry => new Remedy(
-                DarkroomWords.Write(LocalText.Culture, "Check.TurnOff"),
-                RenderQueue.Of(plan.Document).Write(new Commit<RenderQueue>(
-                    DarkroomWords.Write(LocalText.Culture, "Undo.View.Off", ("view", entry.Label)),
-                    queue => queue.Replaced(entry with { Active = false }))))),
+            Remedy = finding.Job.Bind(index => job.Entries.At(index)).Map(entry => TurnOff(plan.Document, entry)),
         })));
+
+    private static Remedy TurnOff(RhinoDoc doc, QueuedRender entry)
+        => new(DarkroomWords.Write(LocalText.Culture, "Check.TurnOff"),
+            RenderQueue.Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Undo.View.Off", ("view", entry.Label)),
+                queue => queue.Entries.Find(held => held.Id == entry.Id).ToFin(Fault.Of(DarkroomReason.Missing, entry.Id))
+                    .Map(held => queue.Replaced(held with { Active = false })))));
 
     private static RenderCheck Motion(QueueJob job)
         => new(plan => job.Entries.Map((entry, index) => (entry, index))
@@ -87,12 +89,7 @@ internal static class QueueChecks {
                 | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(Some(
                     new RenderFinding(CheckGrade.Refusal, Error.New(DarkroomWords.Write("Camera.MotionProblem", ("view", row.entry.Label)), error)) {
                         Job = Some(row.index),
-                        Remedy = Some(new Remedy(DarkroomWords.Write("Check.TurnOff"),
-                            RenderQueue.Of(plan.Document).Write(new Commit<RenderQueue>(
-                                DarkroomWords.Write("Undo.View.Off", ("view", row.entry.Label)),
-                                queue => queue.Entries.Find(entry => entry.Id == row.entry.Id)
-                                    .ToFin(Fault.Of(DarkroomReason.Missing, row.entry.Id))
-                                    .Map(entry => queue.Replaced(entry with { Active = false })))))),
+                        Remedy = Some(TurnOff(plan.Document, row.entry)),
                     }))))
             .Map(static results => results.Somes()));
 

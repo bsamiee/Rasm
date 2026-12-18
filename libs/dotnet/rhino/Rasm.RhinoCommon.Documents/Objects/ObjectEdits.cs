@@ -40,13 +40,18 @@ public static class ObjectEdits {
 
     public static IO<Seq<Guid>> Add(RhinoDoc doc, Seq<GeometryPair> members, Option<HistoryRecord> history = default, Option<RowOrigin> origin = default) {
         bool reference = origin.Exists(static held => held == RowOrigin.Reference);
-        return Commits.Commit(doc, nameof(Add), members.Map(static (member, index) => (Member: member, Index: index)).MapM(row =>
-                GeometryPair.WithAttributes(doc.CreateDefaultAttributes, row.Member.Attributes, attributes =>
-                    IO.lift(() => Conversions.Present(doc.Objects.Add(row.Member.Geometry, attributes, history.ValueUnsafe(), reference))
+        IO<Seq<Guid>> additions = EditTransaction.Run(transaction =>
+            members.Map(static (member, index) => (Member: member, Index: index)).MapM(row =>
+                GeometryPair.WithAttributes(doc.CreateDefaultAttributes, row.Member.Attributes, attributes => {
+                    IO<Guid> write = IO.lift(() => Conversions.Present(doc.Objects.Add(row.Member.Geometry, attributes, history.ValueUnsafe(), reference))
                         .ToFin(Fault.Of(RhinoReason.Declined, row.Member.Geometry.ObjectType, row.Index)))
-                    .MapFail(error => error.HasException<NotImplementedException>() || error.HasException<NotSupportedException>()
-                        ? Fault.Of(RhinoReason.Unsupported, row.Member.Geometry.ObjectType, row.Index, error)
-                        : error))), new Redraw.Silent())
+                        .MapFail(error => error.HasException<NotImplementedException>() || error.HasException<NotSupportedException>()
+                            ? Fault.Of(RhinoReason.Unsupported, row.Member.Geometry.ObjectType, row.Index, error)
+                            : error);
+                    return transaction.Apply(write, id => IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
+                        .Bind(found => Calls.Accepted(() => doc.Objects.Delete(found, quiet: true, ignoreModes: true))));
+                })));
+        return Commits.Commit(doc, nameof(Add), additions, new Redraw.Silent())
             .Map(static committed => committed.Value)
             .OnMainThread;
     }

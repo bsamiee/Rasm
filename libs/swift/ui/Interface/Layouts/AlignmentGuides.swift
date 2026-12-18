@@ -11,7 +11,10 @@ enum VerticalTextMetrics: Sendable {
         return height.isFinite && height > 0 ? height : 0
     }
 
-    static func capHeight(of font: Font, in context: Font.Context) -> CGFloat { capHeight(of: font.resolve(in: context).ctFont) }
+    static func capHeight(of font: Font, in context: Font.Context) -> CGFloat {
+        let height = Typography.capHeight(of: font, in: context)
+        return height.isFinite && height > 0 ? height : 0
+    }
 
     static func snappedToPixel(_ value: CGFloat, pixelLength: CGFloat) -> CGFloat {
         let units = value / pixelLength

@@ -69,7 +69,6 @@ private struct Session: Sendable {
                         event.yield(.started(id))
                         defer { event.yield(.cancelled(id)) }
                         try await Task.waitForCancellation()
-                        throw CancellationError()
                     }
                 })
         }

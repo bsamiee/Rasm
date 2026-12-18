@@ -79,9 +79,12 @@ public closed record FrameSave {
 
 public sealed record FramePrint(IRenderedFrame Frame, RhinoDoc Document, CameraView Camera) {
     public Option<NodaTime.Duration> Time { get; init; }
+    public Option<CameraView> PreviousCamera { get; init; }
     public Option<Rectangle> Window { get; init; }
 
-    public static FramePrint Of(TakeFrame take) => new(take.Session.Frame, take.Document, take.Camera) { Time = take.Moment.Time, Window = Some(take.Session.DataWindow) };
+    public static FramePrint Of(TakeFrame take) => new(take.Session.Frame, take.Document, take.Camera) {
+        Time = take.Moment.Time, PreviousCamera = take.PreviousCamera, Window = Some(take.Session.DataWindow),
+    };
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

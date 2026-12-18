@@ -280,7 +280,8 @@ internal static class ArchPlacement {
     private static IO<StageStep<Placing, PlacedArch>> Finished(RhinoDoc doc, Placing stage, ArchState state) {
         (ArchState final, Seq<PlacementRefusal> refusals) = stage.Proportioned(state.Arch with { Span = state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span) });
         PlacedArch placed = new(stage, final.Arch, refusals);
-        return placed.Wall.Traverse(wall => WallOpening.Check(doc, wall, placed.Arch)).As().Map(StageStep<Placing, PlacedArch> (_) => new StageStep<Placing, PlacedArch>.Done(placed));
+        return placed.Wall.Match(Some: wall => WallOpening.Check(doc, wall, placed.Arch), None: () => IO.lift(() => placed.Arch.Accepted()))
+            .Map(StageStep<Placing, PlacedArch> arch => new StageStep<Placing, PlacedArch>.Done(placed with { Arch = arch }));
     }
 
     private static IO<StageStep<Placing, PlacedArch>> Spanned(RhinoDoc doc, Placing stage, ArchState state) => state.Type.Own.IsSome

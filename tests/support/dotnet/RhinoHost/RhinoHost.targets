@@ -176,7 +176,18 @@
                 {
                     using var file = File.OpenRead(path);
                     using var reader = JsonReaderWriterFactory.CreateJsonReader(file, XmlDictionaryReaderQuotas.Max);
-                    return XElement.Load(reader, LoadOptions.PreserveWhitespace);
+                    XElement root;
+                    try
+                    {
+                        root = XElement.Load(reader, LoadOptions.PreserveWhitespace);
+                    }
+                    catch (XmlException error)
+                    {
+                        throw new InvalidDataException($"Invalid runtime configuration '{path}'. {error.Message}", error);
+                    }
+                    foreach (var empty in root.Descendants().Where(element => !element.HasElements && (string)element.Attribute("type") is "null" or "array" or "object"))
+                        empty.RemoveNodes();
+                    return root;
                 }
 
                 string PropertyName(XElement property) => (string)property.Attribute("item") ?? property.Name.LocalName;
@@ -186,10 +197,10 @@
                     var config = ReadObject(ProjectConfiguration);
                     var runtime = config.Element("runtimeOptions");
                     var properties = runtime.Element("configProperties");
-                    var installed = new HashSet<string>(rhino.Elements().Select(PropertyName), StringComparer.Ordinal);
+                    var installed = rhino.Elements().ToLookup(PropertyName, StringComparer.Ordinal);
                     var merged = new XElement(rhino.Name, rhino.Attributes(),
                         (properties?.Elements() ?? Enumerable.Empty<XElement>()).Where(property => !installed.Contains(PropertyName(property))),
-                        rhino.Elements());
+                        installed.Select(options => options.Last()));
                     if (!XNode.DeepEquals(properties, merged))
                     {
                         if (properties == null)
@@ -220,6 +231,8 @@
     </Target>
 
     <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolveRhinoSuppliedFiles" Condition="'$(_IsHostTargetFramework)' == 'true'">
+        <Error Condition="'$(_RhinoApplicationPath)' == ''" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor). Install Rhino or set RhinoApplication to its path." />
+        <Error Condition="!Exists('$(_RhinoApplicationPath)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(_RhinoApplicationPath)'" />
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
             <RunCommand>$(_RhinoResources)dotnet/$(PlatformTarget)/dotnet</RunCommand>
         </PropertyGroup>
@@ -242,8 +255,6 @@
             <RunCommand Condition="'$(_DotNetInstall)' != ''">$([MSBuild]::NormalizePath('$(_DotNetInstall)', 'dotnet.exe'))</RunCommand>
             <RunCommand Condition="'$(_DotNetInstall)' == ''" />
         </PropertyGroup>
-        <Error Condition="'$(_RhinoApplicationPath)' == ''" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor). Install Rhino or set RhinoApplication to its path." />
-        <Error Condition="!Exists('$(_RhinoApplicationPath)')" Text="$(MSBuildProjectName) requires Rhino $(RhinoSdkMajor) at '$(_RhinoApplicationPath)'" />
         <Error Condition="'$(RhinoInProcess)' == 'true' and (!Exists('$(_RhinoResources)') or !Exists('$(RunCommand)'))" Text="$(MSBuildProjectName) requires the .NET runtime of Rhino $(RhinoSdkMajor) under '$(_RhinoResources)' and .NET at '$(RunCommand)'" />
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(UseAppHost)' == 'true'">
             <RunArguments>exec &quot;$(TargetPath)&quot; $(RunArguments)</RunArguments>

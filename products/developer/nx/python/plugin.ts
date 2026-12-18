@@ -340,9 +340,10 @@ const plugin = Plugin({
                             return {
                                 group: group?.name,
                                 selection,
-                                includes: (name: string) =>
-                                    Option.exists(Option.fromUndefinedOr(providers.get(name)), (ids) => !declaredClosure.isDisjointFrom(ids) || groups.some((id) => !groupClosures.getOrInsertComputed(id, () => reachDeclared([id])).isDisjointFrom(ids))),
-                                importInputs: [...dirInputs, ...fileInputs], plugins: localNames(plugins, context.readProjectName).filter((n) => n !== nxName) };
+                                includes: (name: string) => Option.exists(Option.fromUndefinedOr(providers.get(name)), (ids) => !declaredClosure.isDisjointFrom(ids) || groups.some((id) => !groupClosures.getOrInsertComputed(id, () => reachDeclared([id])).isDisjointFrom(ids))),
+                                importInputs: [...dirInputs, ...fileInputs],
+                                plugins: localNames(plugins, context.readProjectName).filter((n) => n !== nxName),
+                            };
                         });
                     const check = (
                         command: Array.NonEmptyReadonlyArray<string>,
@@ -406,7 +407,15 @@ const plugin = Plugin({
                                     const args = [...command, ...list([...folders, ...extraFiles].map((at) => NxWorkspace.relativize(cwd, at))), ...scopedArgs];
                                     const matchedAny = globs.flatMap((p) => hits.get(p) ?? []).some((f) => !skipped.has(f) && (!scoped || outside.isDisjointFrom(new Set(NxWorkspace.ancestors(f)))));
                                     return matchedAny
-                                        ? Option.some({ prefix, sync, includes, entry: { command: [...prefix, ...args], cwd, env: entryEnv }, noSyncEntry: { command: [...noSyncPrefix, ...args], cwd, env: entryEnv }, inputs: [...baseInputs, ...excluded.map(excluding)], help: Plugin.help(`uv run ${command.join(' ')} --help`) })
+                                        ? Option.some({
+                                              prefix,
+                                              sync,
+                                              includes,
+                                              entry: { command: [...prefix, ...args], cwd, env: entryEnv },
+                                              noSyncEntry: { command: [...noSyncPrefix, ...args], cwd, env: entryEnv },
+                                              inputs: [...baseInputs, ...excluded.map(excluding)],
+                                              help: Plugin.help(`uv run ${command.join(' ')} --help`),
+                                          })
                                         : Option.none();
                                 },
                             };

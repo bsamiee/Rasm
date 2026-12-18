@@ -192,7 +192,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
     const bool exact = pointer.typed || pointer.snap || from_start;
     const bool ruled = (pointer.modifiers & NSEventModifierFlagShift) != 0U;
     const bool bypass = (pointer.modifiers & NSEventModifierFlagOption) != 0U;
-    const bool grid = !exact && !bypass && !ruled && drag.grid.has_value();
+    const bool grid = !exact && !bypass && drag.grid.has_value();
     const auto gridded = [&] {
         const ON_3dVector axis = drag.grid->Direction();
         const double distance = (pointer.point - drag.grid->from) * axis / axis.LengthSquared();
@@ -228,7 +228,11 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
     const auto increment = [&](std::uint32_t component) {
         const auto found = held.increments.find(component);
         const double stated = found == held.increments.end() ? 0.0 : found->second;
-        return ruled ? tick_of(reader, component).value_or(stated) : stated;
+        const rhino_format& format = rows.formats[rows.components[component].format];
+        const bool discrete = format.kind == rhino_format_kind_item || (format.kind == rhino_format_kind_number && format.digits == 0);
+        const bool adaptive = drag.settings.sets(rhino_drag_flags_ruler_snap);
+        const bool free = drag.settings.sets(rhino_drag_flags_free_ruler);
+        return discrete ? stated : bypass ? 0.0 : ruled || adaptive ? tick_of(reader, component, ruled).value_or(free || adaptive ? 0.0 : stated) : free ? 0.0 : stated;
     };
     const auto snapped = pointer.snap.transform([](const Snap_mark& mark) { return Capture{.at = mark.point, .name = ON_wString{RhinoApp().OsnapName(mark.mode)}}; });
     const bool precise = exact || grid;

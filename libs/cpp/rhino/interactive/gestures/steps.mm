@@ -25,7 +25,7 @@ namespace {
 
 // --- [TICKS]
 
-auto visible_tick(const scene::Reader& owner, const rhino_ruler& ruler, double value) -> std::optional<double> {
+auto visible_tick(const scene::Reader& owner, const rhino_ruler& ruler, double value, double spacing) -> std::optional<double> {
     return scene::track_of(owner, ruler.rail).and_then([&](const scene::Track& track) {
         return scene::point_of(track, value).and_then([&](const ON_3dPoint& point) {
             const ON_Xform placed = owner.evaluation().screen * owner.placement().frame.sized;
@@ -37,7 +37,7 @@ auto visible_tick(const scene::Reader& owner, const rhino_ruler& ruler, double v
                 const ON_Interval& span = track.scale.range;
                 const auto adjacent = track.closed || span.Includes(value + tick) ? std::optional{value + tick} : span.Includes(value - tick) ? std::optional{value - tick} : std::nullopt;
                 return adjacent.and_then([&track](double at) { return scene::point_of(track, at); })
-                    .transform([&](const ON_3dPoint& next) { return origin.DistanceTo(ON_2dPoint{placed * next}) >= ruler.tick_spacing; })
+                    .transform([&](const ON_3dPoint& next) { return origin.DistanceTo(ON_2dPoint{placed * next}) >= spacing; })
                     .value_or(false);
             };
             const auto found = std::ranges::find_if(ticks, visible);
@@ -52,11 +52,14 @@ auto logarithmic(const rhino_component& component) noexcept -> bool { return com
 
 // --- [INCREMENTS]
 
-auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optional<double> {
+auto tick_of(const scene::Reader& reader, std::uint32_t component, bool major) -> std::optional<double> {
     const scene::Rows& rows = reader.rows();
     const rhino_component& row = rows.components[component];
     auto ticks = rulers_of(rows, reader.part(), component)
-                 | std::views::transform([&](const Located_ruler& location) { return visible_tick(reader.at(rows.owners[location.primitive]), location.row, reader.list().values[component].current); })
+                 | std::views::transform([&](const Located_ruler& location) {
+                       const rhino_ruler& ruler = location.row;
+                       return visible_tick(reader.at(rows.owners[location.primitive]), ruler, reader.list().values[component].current, major ? ruler.spacing : ruler.tick_spacing);
+                   })
                  | std::views::join;
     const auto shown = ticks.begin();
     return shown == ticks.end() || (logarithmic(row) && row.range.t0 <= 0.0) ? std::nullopt : std::optional{logarithmic(row) ? 1.0 + (*shown / row.range.t0) : *shown};

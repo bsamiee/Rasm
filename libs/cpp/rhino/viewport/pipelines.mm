@@ -613,7 +613,8 @@ extern "C" rhino_status rhino_display_mode_draft_lights(void* draft, const rhino
                             ON_Light light;
                             light.SetStyle(ON::camera_directional_light);
                             light.SetDirection(direction);
-                            light.SetDiffuse(values::color_of(entry.color));
+                            light.SetDiffuse(values::color_of(entry.diffuse));
+                            light.SetSpecular(values::color_of(entry.specular));
                             return light;
                         });
                     });

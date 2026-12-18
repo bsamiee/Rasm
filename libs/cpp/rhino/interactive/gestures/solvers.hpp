@@ -251,7 +251,7 @@ inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::opt
     });
 }
 
-auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optional<double>;
+auto tick_of(const scene::Reader& reader, std::uint32_t component, bool major = false) -> std::optional<double>;
 
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double;
 

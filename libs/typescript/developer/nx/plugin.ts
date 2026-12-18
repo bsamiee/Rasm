@@ -564,9 +564,7 @@ const Plugin = Object.assign(
                         const policy = { ...Struct.pick(row, ['sampling']), ...(suite && { suite: resolveTargetName(raw, verb) }) };
                         const details = launch ? { ...annotated, launch: policy } : annotated;
                         const entry = { name, target: { ...base, ...(Struct.keys(details).length > 0 && { metadata: details }) }, release: row.release === true, suppressed: row.technology === null };
-                        return launch && suite && row.sampling !== undefined
-                            ? [entry, { ...entry, name: resolveTargetName(raw, 'explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }]
-                            : [entry];
+                        return launch && suite && row.sampling !== undefined ? [entry, { ...entry, name: resolveTargetName(raw, 'explore'), target: { ...base, cache: false, metadata: { ...annotated, launch: { ...policy, fresh: true } } } }] : [entry];
                     });
                     const merged = Array.reduce(rows, Record.empty<string, TargetConfiguration>(), (held, { name, target }) => ({
                         ...held,

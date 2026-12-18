@@ -42,7 +42,7 @@ namespace Darkroom.Interface;
 
 internal sealed record StripLayout(float Width, float Scale, float Height, float Rest, float Chosen, float Hovered, float Side, float Bottom) {
     public const float Inset = 6f;
-    public const float Magnification = 3f;
+    public const float BandShare = 0.34f;
     public const float End = 34f;
     public const float EndGap = 2f;
     public const float Timeline = 30f;
@@ -57,8 +57,8 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
     public static Option<StripLayout> Of(SessionView session)
         => session.Stage.Regions.Head.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {
             not { Width: > 0f and < float.PositiveInfinity, Height: >= 330f and < float.PositiveInfinity } => None,
-            ({ Width: < 600f } or { Height: < 420f }) and var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 44f, 40f, 112f, 28f, 10f, 8f)),
-            var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 56f, 50f, 50f * Magnification, 36f, 70f, 14f)),
+            ({ Width: < 600f } or { Height: < 420f }) and var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 42f, 35f, 104f, 28f, 10f, 8f)),
+            var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 54f, 48f, 144f, 36f, 70f, 14f)),
         };
 
     public Metric Margin(SolvedTheme theme) => new Metric.Points(float.Max(0f, Bottom - theme.Points(Gap.Float)));
@@ -286,14 +286,17 @@ internal static class DarkroomStrip {
         Key Identity(Option<Looks.Look.Stack> item) => item.Map(static look => DarkroomInterface.KeyOf(look.Id)).IfNone(original);
         return Frames(
             new Key.Named(nameof(StripContent.Looks)), cards, Identity, active.Map(DarkroomInterface.KeyOf) || Some(original), hover,
-            item => new Item<Option<Looks.Look.Stack>>(item.Map(static look => look.Name).IfNone(() => DarkroomWords.Write(culture, "Light.AsRendered"))) {
+            item => new Item<Option<Looks.Look.Stack>>(item.Map(static look => look.Name).IfNone(() => DarkroomWords.Write(culture, room.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"))) {
                 Picture = Some<ItemPicture>(new ItemPicture.Live((room.Picture.Frame, room.Picture.Revision, room.Stack, item, active, room.Walled), size => RenderPicture.Frame(
                     PictureCache.Of(room.Document), room, item.Filter(look => room.Walled || active != Some(look.Id)).Map(look => look.On(room.Stack)).IfNone(room.Stack),
                     None, layout.Rendered(room).IfNone(size)))),
                 Actions = item.Map(Actions).IfNone([]),
             },
-            item => item.Map(look => ChooseLook(room, look)).IfNone(() => Preview(room, None)),
-            item => Preview(room, item.Bind(static look => look).Filter(held => active != Some(held.Id)).Map<PicturePreview>(static held => new PicturePreview.Look(held.Id))),
+            item => item.Map(look => ChooseLook(room, look)).IfNone(() => DarkroomState.Write(room.Document,
+                static view => view with { ModelReference = None, Preview = None })),
+            item => Preview(room, item.Bind(static look => look).Filter(held => room.ShowingModel || active != Some(held.Id))
+                .Map<PicturePreview>(static held => new PicturePreview.Look(held.Id)) ||
+                Conversions.Present<PicturePreview>(room.ShowingModel && item.Exists(static look => look.IsNone), new PicturePreview.Chain(room.Stack))),
             Some<Func<Option<Looks.Look.Stack>, Edit<string>, IO<Unit>>>((item, edit) => item.Filter(look => look.Place.Writable && edit.Phase == EditPhase.Commit)
                 .Map(look => IO.lift(edit.From(Some(look.Name))).Bind(name => EditLook(room, new LookEdit.Renamed(look.Id, name)))).IfNone(unitIO)));
 
@@ -337,7 +340,7 @@ internal static class DarkroomStrip {
                     .ToFin(Fault.Of(DarkroomReason.Missing, wall.Target))
                     .Map(entry => queue.Replaced(entry with { Look = Conversions.Present(shared != Some(look.Id), look.Id) }))))
             : when(shared != Some(look.Id), ApplySharedLook(room, look)).As();
-        return chosen.Ensuring(Preview(room, None));
+        return (chosen >> DarkroomState.Write(room.Document, static view => view with { ModelReference = None })).Ensuring(Preview(room, None));
     }
 
     private static IO<Unit> ApplySharedLook(DarkroomState room, Looks.Look.Stack look)
@@ -578,7 +581,7 @@ internal static class DarkroomStrip {
             .. limits.ToSeq().Bind(scale => Seq(-1, 1).Map(shift => Row.Change(DarkroomWords.Write(culture, shift < 0 ? "Strip.Finer" : "Strip.Wider"),
                 (DarkroomState state) => strip.Zoom(scale, shift).Map(next => state.Tooled(Some<PictureTool>(new PictureTool.Strip(next))))))),
             Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.Cancel"), state => DarkroomState.Write(state.Document, view =>
-                view.Held<PictureTool.Strip>().Exists(active => ReferenceEquals(active.Bands.Session, strip.Session))
+                view.Held<PictureTool.Strip>().Exists(active => active.Bands.Session == strip.Session)
                     ? view with { Tool = None, Preview = None }
                     : view)),
         ];
@@ -630,8 +633,8 @@ internal static class DarkroomStrip {
             strip.Bands(state).Map(band => new Slice(band.Index, band.Label, band.Current, band.Chain.Map(stack =>
                 new CameraPicture(frame.Camera, (typeof(DarkroomStrip), band.Look.Map<object>(static look => look).IfNone(() => (strip.Source, band.Index))),
                     (frame, state.Picture.Revision, stack),
-                    size => RenderPicture.Slice(state, frame, stack, strip.Session, size)) {
-                    FrameGroup = Some(strip.Session),
+                    size => RenderPicture.Slice(state, frame, stack, strip.Comparison, size)) {
+                    FrameGroup = Some<object>(strip.Session),
                 }), () => Pick(room, strip, band))), strip.Filling.Map(static fill => fill.Index));
     }
 
@@ -650,13 +653,22 @@ internal static class DarkroomStrip {
                select Drawn(theme, visible);
 
         Widget Drawn(SolvedTheme theme, UnitRect visible) {
-            Fraction focus = Fraction.Clamped(StripLayout.Magnification / (bands.Count - 1 + StripLayout.Magnification));
+            Fraction focus = Fraction.Clamped(float.Max(StripLayout.BandShare, 2f / (bands.Count + 1)));
             TrackPartition target = (filling | hover)
                 .Bind(id => bands.Map((band, slot) => (band.Index, Slot: slot)).Find(item => item.Index == id))
                 .Map(item => TrackPartition.Focused(bands.Count, item.Slot, filling.IsSome ? Fraction.MaxValue : focus))
                 .IfNone(() => TrackPartition.Equal(bands.Count));
             TrackPartition layout = room.Sampled(scope, target, filling.IsSome ? s_fillMotion : s_bandMotion);
-            Seq<(Slice Band, float Left, float Right)> spans = bands.Zip(layout.Spans, static (band, span) => (band, span.Start, span.End)).Strict();
+            Option<(float Origin, float Width)> frame = from sample in live
+                                                       from window in sample.Viewer.VisibleWindow(camera, sample.Tolerance)
+                                                       from session in room.Session
+                                                       let stage = session.Stage
+                                                       let pixels = stage.Scale * stage.Regions.Head.Map(static region => region.Frame.Width).IfNone(stage.Bounds.Width)
+                                                       let width = pixels * ((float)window.High.X - (float)window.Low.X)
+                                                       where width is > 0f and < float.PositiveInfinity
+                                                       select (pixels * (float)window.Low.X, width);
+            Seq<(float Start, float End)> edges = frame.Map(bounds => layout.PixelSpans(bounds.Origin, bounds.Width)).IfNone(layout.Spans);
+            Seq<(Slice Band, float Left, float Right)> spans = bands.Zip(edges, static (band, span) => (band, span.Start, span.End)).Strict();
             Widget images = Monoid.combine(spans.Filter(span => span.Right > span.Left || (filling.IsSome && span.Band.Picture.IsSome))
                 .Map(span => Band(camera.Sheet, BandKey(scope, span.Band.Index), span.Band,
                     new UnitRect(new UnitPoint(At(span.Left), visible.Low.Y), new UnitPoint(At(span.Right), visible.High.Y)), filling.IsSome)));
@@ -738,7 +750,7 @@ internal static class DarkroomStrip {
                 Ink = Some(emphasized ? selected : ink),
             };
             double advance = room.Width(band.Label, size, lettering);
-            bool upright = advance + 2d * gap > width * (right - left);
+            bool upright = spans.Count > 8 || advance + 2d * gap > width * (right - left);
             (double across, double up) = upright ? (size, advance) : (advance, size);
             return new WidgetPart(new Primitive.Label(band.Label, At(area.Width * (left + right) / 2d, baseline + (2d * gap + up / 2d) * point)) {
                 Along = Some(upright ? plane.YAxis : plane.XAxis),

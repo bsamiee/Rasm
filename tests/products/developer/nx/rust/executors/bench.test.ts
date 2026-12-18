@@ -37,7 +37,10 @@ const it = test.extend('measured', async ({ workspace, cargo }) => {
     const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot'], { encoding: 'utf-8' })).trim();
     vi.stubEnv('RUSTC', join(sysroot, 'bin', platform === 'win32' ? 'rustc.exe' : 'rustc'));
     vi.stubEnv('CARGO_HOME', join(workspace.root, '.cargo-home'));
-    const graph = await workspace.write(SOURCES).commands(Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, 'exit 0'] as const)).graph(rust);
+    const graph = await workspace
+        .write(SOURCES)
+        .commands(Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, 'exit 0'] as const))
+        .graph(rust);
     cargo('generate-lockfile');
     const git = workspace.committed();
     const task = { graph, project: 'kernels', target: 'bench' };
@@ -46,7 +49,7 @@ const it = test.extend('measured', async ({ workspace, cargo }) => {
     return {
         sha: git('rev-parse', 'HEAD').toString().trim(),
         reports: () => readdirSync(reports).toSorted(),
-        report: (name: string) => Schema.decodeUnknownSync(Report)(JSON.parse(readFileSync(join(reports, `${name}.json`), 'utf-8'))),
+        report: (name: string) => Schema.decodeSync(Schema.fromJsonString(Report))(readFileSync(join(reports, `${name}.json`), 'utf-8')),
         run: (configuration?: string, overrides: object = {}) => workspace.execute(bench, { ...task, ...(configuration !== undefined && { configuration }) }, { base: 'main', ...overrides }),
     };
 });

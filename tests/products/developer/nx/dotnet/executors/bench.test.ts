@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { bench } from '@rasm/nx-dotnet/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Array, Formatter, Predicate, Record } from 'effect';
+import { Array, Formatter, Predicate, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
@@ -40,13 +40,13 @@ const bdnReport = ({ ns = 1000, alloc = 0, exceptions = 0 }: { readonly ns?: num
                     { Value: alloc, Descriptor: { Id: 'Allocated Memory', Unit: 'B', TheGreaterTheBetter: false } },
                     { Value: exceptions, Descriptor: { Id: 'ExceptionFrequency', Unit: 'Count', TheGreaterTheBetter: false } },
                     { Value: 1, Descriptor: { Id: 'alloc_count', Unit: 'Count', TheGreaterTheBetter: false } },
-                    ...['live_bytes', 'footprint_bytes', 'footprint_growth_bytes'].map((Id) => ({ Value: 4_096, Descriptor: { Id, Unit: 'B', TheGreaterTheBetter: false } })),
+                    ...['live_bytes', 'footprint_bytes', 'footprint_growth_bytes'].map((Id) => ({ Value: 4096, Descriptor: { Id, Unit: 'B', TheGreaterTheBetter: false } })),
                 ],
             },
         ],
     });
 const lines = (file: string) => readFileSync(file, 'utf-8').trim().split('\n').filter(Boolean);
-const published = (file: string): unknown => JSON.parse(readFileSync(file, 'utf-8'));
+const published = (file: string) => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(file, 'utf-8'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -58,7 +58,6 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const processOrder = join(workspace.root, 'order.txt');
         const prepared = join(workspace.root, 'prepared.txt');
         const graph = await workspace.write({ [`${folder}/Rhino.csproj`]: '<Project />', [runReport]: bdnReport({ alloc: 128 }), [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }), 'order.txt': '', 'prepared.txt': '', ...report({ [`${folder}/Rhino.csproj`]: RHINO }) }).graph(plugin);
-        const recorded = (name: string) => [`case "$1" in store) echo "$FIXTURE_STORE"; exit 0 ;; esac`, `printf '%s|${name} %s\\n' "$PWD" "$*" >> "$FIXTURE_PREPARED"`].join('\n');
         workspace.commands({
             caffeinate: '[ "$1" = "-dims" ] || exit 17\nshift\nexec "$@"',
             dotnet: [
@@ -73,7 +72,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
                 '[ -f missing-trace ] || printf trace > "$artifacts/results/Rhino.nettrace"',
                 'case "$PWD" in "$FIXTURE_HEAD") echo head ;; *) echo base ;; esac >> "$FIXTURE_ORDER"',
             ].join('\n'),
-            ...Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, recorded(name)] as const),
+            ...Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, [`case "$1" in store) echo "$FIXTURE_STORE"; exit 0 ;; esac`, `printf '%s|${name} %s\\n' "$PWD" "$*" >> "$FIXTURE_PREPARED"`].join('\n')] as const),
         });
         vi.stubEnv('FIXTURE_HEAD', join(workspace.root, folder));
         vi.stubEnv('FIXTURE_ORDER', processOrder);
@@ -100,13 +99,13 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const steps = lines(prepared).map((line) => line.split('|'));
 
         expect(order.length).toBeGreaterThan(2);
-        expect({
-            regression: matchError(/wall_ns/v)(rejected),
-            order,
-            outsideWorkspace: steps.every(([at]) => at !== workspace.root),
-            built: steps.some(([, command]) => /nx run Rhino:build\b/v.test(command ?? '')),
-            compared: Predicate.hasProperty(published(suiteReport), 'comparisons'),
-        }).toStrictEqual({ regression: true, order: Array.makeBy(order.length / 2, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(), outsideWorkspace: true, built: true, compared: true });
+        expect({ regression: matchError(/wall_ns/v)(rejected), order, outsideWorkspace: steps.every(([at]) => at !== workspace.root), built: steps.some(([, command]) => /nx run Rhino:build\b/v.test(command ?? '')), compared: Predicate.hasProperty(published(suiteReport), 'comparisons') }).toStrictEqual({
+            regression: true,
+            order: Array.makeBy(order.length / 2, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(),
+            outsideWorkspace: true,
+            built: true,
+            compared: true,
+        });
     });
 
     it('refuses a candidate that recorded timings without its runtime trace', async ({ workspace, benchmarks: { folder, task } }) => {

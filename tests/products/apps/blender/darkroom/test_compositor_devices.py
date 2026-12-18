@@ -9,7 +9,7 @@ import numpy
 import pytest
 
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import PreviewSampler
+from rasm.blender_host.plugin import preview_sampler, PreviewSampler
 from rasm.testing.arrays import synthetic_hdr_grid
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -32,6 +32,10 @@ def test_gpu_compositor_matches_cpu_compositor(
     sampler.device("CPU")
     reference = sampler(entries, plate)
     cpu_device = sampler.runtime.render.compositor_device
+    runtime_uid = sampler.runtime.session_uid
+    with preview_sampler(sampler.identity, camera_scene, render_module=sampler.render_module, preview=sampler.preview) as borrowed:
+        assert borrowed.runtime.session_uid == runtime_uid
+    assert sampler.runtime.session_uid == runtime_uid
     gpu.init()
     assert (backend := gpu.platform.backend_type_get()) not in {"NONE", "UNKNOWN"}, backend
     sampler.device("GPU")

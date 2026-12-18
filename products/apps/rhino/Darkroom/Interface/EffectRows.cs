@@ -1073,7 +1073,8 @@ internal static class EffectRows {
         }).Map(run => run >> CloseSearch(room, query)).IfNone(unitIO);
 
     private static IO<Unit> ApplyLook(DarkroomState room, Looks.Look.Stack look, CultureInfo culture)
-        => LookLibrary.Apply(room.Document, look, DarkroomWords.AppliedLook(look.Name, culture));
+        => LookLibrary.Apply(room.Document, look, DarkroomWords.AppliedLook(look.Name, culture))
+            >> DarkroomState.Write(room.Document, static view => view with { ModelReference = None });
 
     private static IO<Unit> ApplyPreset(DarkroomState room, Looks.Look.Single look, CultureInfo culture)
         => from files in IO.lift(() => LookLibrary.MissingFiles(room.Document, look)).OnMainThread

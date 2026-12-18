@@ -90,7 +90,7 @@ const plugin = Plugin({
                 const images = hasImages(context.readJson(manifest, PackageManifest));
                 const dir = join(context.workspaceRoot, root);
                 const targets: readonly Plugin['TargetRow'][] = [
-                    ...(needsEngine && (tested.has(root) || testTarget in context.readDeclaredTargets(root) || Plugin.hasConfig(dir, 'vitest') || Plugin.hasConfig(dir, 'playwright')) ? [{ verb: 'test', technology: null, channels: ['containers'], target: {} }] : []),
+                    ...(needsEngine && (tested.has(root) || testTarget in context.readDeclaredTargets(root) || Plugin.hasConfig(dir, 'vitest') || Plugin.hasConfig(dir, 'playwright')) ? [{ verb: 'test', technology: null, channels: ['containers'], target: {} } satisfies Plugin['TargetRow']] : []),
                     ...(images ? [upgradeRow({ manifest, dockerfiles: dockerfilesByRoot[root] ?? [] })] : []),
                 ];
                 return { root, manifest, needsEngine, images, targets };

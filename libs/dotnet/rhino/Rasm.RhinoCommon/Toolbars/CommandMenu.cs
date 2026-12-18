@@ -5,7 +5,9 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Toolbars;
@@ -15,104 +17,142 @@ namespace Rasm.RhinoCommon.Toolbars;
 public sealed record CommandMenu<TAction>(
     Seq<Seq<CommandItem<TAction>>> Groups, Func<Option<RhinoDoc>, TAction, IO<Unit>> Dispatch) where TAction : notnull {
 
+    private sealed record Binding(Seq<Condition<Option<RhinoDoc>>> Conditions, Func<Option<RhinoDoc>, bool, IO<Unit>> Refresh);
+
+    private sealed record Rendered(MenuItem Item, Seq<Binding> Bindings);
+
     // --- [LIFETIME]
 
-    public IO<Option<RhinoDoc>> Document { get; init; } = IO.lift(static () => Optional(RhinoDoc.ActiveDoc));
+    public IO<Option<RhinoDoc>> Document { get; init; } = IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(static doc => !doc.IsClosing && !doc.IsHeadless));
+    public Option<uint> CapturedDocument { get; init; }
 
     public IO<ContextMenu> Create
-        => Items(Groups, None).Bind(static items => use(() => new ContextMenu(items))).OnMainThread;
+        => (from entries in Render(MenuEntry.Projected(Guid.Empty, Groups, "command", includeLinks: true, nestChoices: true))
+            from menu in use(() => new ContextMenu(entries.Map(static entry => entry.Item)))
+            from watching in Follow(menu, entries.Bind(static entry => entry.Bindings).Strict())
+            select menu).BracketFail().OnMainThread;
 
     public IO<Unit> PopUp(Control owner, Option<Eto.Drawing.PointF> at = default)
-        => (from menu in Scopes.Owned(Create)
-            from closed in (HostEvent.Of<EventArgs>(h => menu.Value.Closed += h, h => menu.Value.Closed -= h)
-                    + HostEvent.Of<EventArgs>(h => owner.UnLoad += h, h => owner.UnLoad -= h))
-                .Within(_ => menu.Release, Delivery.Posted).Scoped(menu.Scope)
-            from shown in IO.lift(() => menu.Value.Show(owner, at.ToNullable()))
-                .Catch(error => IO.fail<Unit>(error).Ensuring(menu.Release))
-            select unit).OnMainThread;
+        => Scopes.Owned(Create).Bind(menu =>
+            ((HostEvent.Of<EventArgs>(h => menu.Value.Closed += h, h => menu.Value.Closed -= h)
+                + HostEvent.Of<EventArgs>(h => owner.UnLoad += h, h => owner.UnLoad -= h))
+                .Within(_ => menu.Release, Delivery.Posted).Scoped(Some(menu.Scope))
+             >> IO.lift(() => menu.Value.Show(owner, at.ToNullable())))
+            | @catch(error => IO.fail<Unit>(error).Ensuring(menu.Release))).OnMainThread;
 
     public IO<Unit> Attach(Control owner)
         => (from menu in Create
             from attached in CommandMenu.Attached(owner).Held(Some(menu))
             select unit).OnMainThread;
 
-    // --- [GROUPS]
+    // --- [CONTEXT]
 
-    private IO<Seq<MenuItem>> Items(Seq<Seq<CommandItem<TAction>>> groups, Option<Condition<Option<RhinoDoc>>> parent)
-        => from realized in groups.MapM(entries => entries
-               .Filter(static item => item.Presentation.Platforms.IsCurrent)
-               .MapM(item => Items(item, parent)).Map(static items => items.Flatten().Strict()))
-           from joined in realized.Filter(static entries => !entries.IsEmpty).Map((entries, index) => index == 0
-               ? IO.pure(entries)
-               : use<MenuItem>(static () => new SeparatorMenuItem()).Map(separator => separator.Cons(entries))).MapM(identity)
-           select joined.Flatten().Strict();
+    private IO<(Option<RhinoDoc> Document, bool Available)> Context
+        => CapturedDocument.Match(
+            Some: static serial => IO.lift(() => Live(serial)).Map(static found => (found, found.IsSome)),
+            None: () => Document.Map(static found => {
+                Option<RhinoDoc> live = found.Filter(static doc => !doc.IsClosing && !doc.IsHeadless);
+                return (live, found.IsNone || live.IsSome);
+            }));
 
-    private IO<Seq<MenuItem>> Items(CommandItem<TAction> item, Option<Condition<Option<RhinoDoc>>> parent)
-        => item switch {
-            CommandItem<TAction>.Run run => Presses(run.Within(parent)),
-            CommandItem<TAction>.Choice choice => Choices(choice, parent)
-                .Bind(members => Nested(choice.Presentation, Condition.Within(choice.Enabled, parent), members)),
-            CommandItem<TAction>.Menu menu => Submenu(menu, Condition.Within(menu.Enabled, parent)),
-            CommandItem<TAction>.Link link => Items([MenuEntry.Leading(link.Primary, link.Alternate)], Condition.Within(link.Enabled, parent)),
+    private static Option<RhinoDoc> Live(uint serial)
+        => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static doc => !doc.IsClosing && !doc.IsHeadless);
+
+    private IO<Unit> Follow(ContextMenu menu, Seq<Binding> bindings)
+        => from scope in IO.env
+           let watcher = Ref(Option<Owned<Unit>>.None)
+           let rules = bindings.Bind(static binding => binding.Conditions).Distinct().Strict()
+           let documents = CapturedDocument.Match(
+               Some: static serial => DocumentEvents.Closing.Choose(e => Conversions.Present(e.DocumentSerialNumber == serial, unit)),
+               None: static () => DocumentEvents.Closing.Signal() + DocumentEvents.Activated.Signal())
+           let refresh = Context.Bind(state => bindings.IterM(binding => binding.Refresh(state.Document, state.Available)))
+           let follow = Context.Bind(state =>
+               Scopes.Replace(watcher, state.Available
+                       ? Monoid.combine(rules.Map(rule => rule.Changed(state.Document))).PerTurn().Within(_ => refresh)
+                       : unitIO)
+                   .Scoped(Some(scope))
+               >> bindings.IterM(binding => binding.Refresh(state.Document, state.Available)))
+           from first in follow
+           from opened in HostEvent.Of<EventArgs>(h => menu.Opening += h, h => menu.Opening -= h).Within(_ => follow)
+           from changed in documents.PerTurn().Within(_ => follow)
+           select unit;
+
+    // --- [PROJECTION]
+
+    private IO<Seq<Rendered>> Render(Seq<MenuEntry<TAction>> entries)
+        => from built in entries.MapM(RenderEntry)
+           from linked in LinkRadios(built.Map(static entry => entry.Item))
+           select built.Strict();
+
+    private IO<Rendered> RenderEntry(MenuEntry<TAction> entry)
+        => entry switch {
+            MenuEntry<TAction>.Separator => use(static () => new SeparatorMenuItem()).Map(static item => new Rendered(item, [])),
+            MenuEntry<TAction>.Item item => ActionItem(item.Run, ReferenceEquals(item.Mark, MenuMark.Radio)),
+            MenuEntry<TAction>.Submenu submenu => SubmenuItem(submenu),
         };
 
-    private IO<Seq<MenuItem>> Submenu(CommandItem<TAction>.Menu menu, Option<Condition<Option<RhinoDoc>>> enabled)
-        => Items(MenuEntry.Groups(menu), enabled).Bind(items => Nested(menu.Presentation, enabled, items));
+    private IO<Rendered> SubmenuItem(MenuEntry<TAction>.Submenu submenu)
+        => from children in Render(submenu.Children)
+           from item in use(static () => new ButtonMenuItem())
+           from decorated in Decorated(item, submenu.Menu.Presentation)
+           from added in IO.lift(() => item.Items.AddRange(children.Map(static child => child.Item)))
+           let enabled = submenu.Menu.Enabled
+           let binding = new Binding(enabled.ToSeq(), (doc, live) => State(item,
+               live ? Condition.Applies(enabled, doc).Map(static allowed => (allowed, Option<bool>.None)) : Disabled))
+           select new Rendered(item, binding.Cons(children.Bind(static child => child.Bindings)));
 
-    private IO<Seq<MenuItem>> Nested(Presentation presentation, Option<Condition<Option<RhinoDoc>>> enabled, Seq<MenuItem> items)
-        => items.IsEmpty ? IO.pure(Seq<MenuItem>())
-            : (from item in Button(presentation)
-               let validate = enabled.Map(condition => Document.Bind(condition.Holds).Bind(held => IO.lift(() => ignore(item.Enabled = held))))
-               from added in IO.lift(() => item.Items.AddRange(items))
-               from first in validate.Traverse(identity).As()
-               from follows in validate.Traverse(refresh => HostEvent.Of<EventArgs>(h => item.Validate += h, h => item.Validate -= h).Within(_ => refresh)).As()
-               select Seq<MenuItem>(item));
+    private IO<Rendered> ActionItem(CommandItem<TAction>.Run run, bool radio)
+        => from item in use<MenuItem>(() => (run.Marked.IsSome, radio) switch {
+               (true, true) => new RadioMenuItem(),
+               (true, false) => new CheckMenuItem(),
+               (false, _) => new ButtonMenuItem(),
+           })
+           from decorated in Decorated(item, run.Presentation)
+           from activated in HostEvent.Of<EventArgs>(h => item.Click += h, h => item.Click -= h).Within(_ => Activated(run))
+           select new Rendered(item, [new(run.Enabled.ToSeq() + run.Marked.ToSeq(),
+               (doc, live) => State(item, live ? run.Read(doc) : Disabled))]);
 
-    // --- [ACTIONS]
+    private IO<Unit> Activated(CommandItem<TAction>.Run run)
+        => Context.Bind(state => when(state.Available,
+            MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(
+                IO.lift(() => state.Document.Bind(doc => Live(doc.RuntimeSerialNumber))).Bind(current =>
+                    when(state.Document.IsNone || current.IsSome,
+                        Condition.Applies(run.Enabled, current)
+                            .Bind(allowed => when(allowed, unitIO.Bind(_ => Dispatch(current, run.Action))).As())).As())
+                    .OnMainThread, run.Presentation.Name))))).As());
 
-    private IO<Seq<MenuItem>> Choices(CommandItem<TAction>.Choice choice, Option<Condition<Option<RhinoDoc>>> parent)
-        => from presses in choice.Runs.Filter(static run => run.Presentation.Platforms.IsCurrent)
-               .MapM(run => Presses(run.Within(parent), radio: true))
-           let items = presses.Flatten().Strict()
-           let radios = toSeq(items.OfType<RadioMenuItem>()).Strict()
-           from linked in radios.Head.Traverse(controller => IO.lift(() => radios.Skip(1).Iter(item => item.Controller = controller))).As()
-           select items;
+    private static IO<(bool Enabled, Option<bool> Marked)> Disabled => IO.pure((false, Option<bool>.None));
 
-    private IO<Seq<MenuItem>> Presses(CommandItem<TAction>.Run run, bool radio = false)
-        => from primary in Pressed(run, radio)
-           from alternate in run.Alternate.Filter(static press => press.Presentation.Platforms.IsCurrent)
-               .Traverse(press => Pressed(run.NamedAlternate(press), radio: false)).As()
-           select primary.Cons(alternate.ToSeq());
+    private static IO<Unit> State(MenuItem item, IO<(bool Enabled, Option<bool> Marked)> read)
+        => (read | @catch(error => IO.lift(() => Session.Failed(error, item.Text)) >> Disabled))
+            .Bind(state => IO.lift(() => {
+                item.Enabled = state.Enabled;
+                bool marked = state.Marked.IfNone(value: false);
+                ignore(item switch {
+                    RadioMenuItem radio => radio.Checked = marked,
+                    CheckMenuItem check => check.Checked = marked,
+                    _ => marked,
+                });
+            }));
 
-    private IO<MenuItem> Pressed(CommandItem<TAction>.Run run, bool radio)
-        => from command in use(() => new Eto.Forms.Command())
-           from made in (run.Marked.IsSome, radio) switch {
-               (true, true) => use<MenuItem>(() => new RadioMenuItem { Text = run.Presentation.Text, Command = command }),
-               (true, false) => use<MenuItem>(() => new CheckMenuItem { Text = run.Presentation.Text, Command = command }),
-               (false, _) => Button(run.Presentation, Some(command)).Map(static MenuItem (item) => item),
-           }
-           let read = Document.Bind(document => run.Read(document).Map(state => (Document: document, state.Enabled, state.Marked)))
-           let validate = read.Bind(state => IO.lift(() => {
-               command.Enabled = state.Enabled;
-               state.Marked.Iter(held => {
-                   ignore(made switch {
-                       RadioMenuItem radioItem => radioItem.Checked = held,
-                       CheckMenuItem check => check.Checked = held,
-                       _ => held,
-                   });
-               });
-           }))
-           from first in validate
-           from follows in HostEvent.Of<EventArgs>(h => made.Validate += h, h => made.Validate -= h).Within(_ => validate)
-           from activated in HostEvent.Of<EventArgs>(h => command.Executed += h, h => command.Executed -= h)
-               .Within(_ => Document.Bind(document => Condition.Applies(run.Enabled, document).Bind(enabled => when(enabled,
-                   MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(Dispatch(document, run.Action).OnMainThread))))).As())))
-           select made;
+    private static IO<Unit> LinkRadios(Seq<MenuItem> items)
+        => IO.lift(() => {
+            ignore(items.Fold(Option<RadioMenuItem>.None, static (controller, item) => item switch {
+                SeparatorMenuItem => None,
+                RadioMenuItem radio => controller.Match(
+                    Some: head => ignore(radio.Controller = head).Return(Some(head)),
+                    None: () => Some(radio)),
+                _ => controller,
+            }));
+        });
 
-    private static IO<ButtonMenuItem> Button(Presentation presentation, Option<Eto.Forms.Command> command = default)
-        => from button in use(() => new ButtonMenuItem { Text = presentation.Text, Command = command.ValueUnsafe() })
-           from themed in presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => button.Image = frames)).As()
-           select button;
+    private static IO<Unit> Decorated(MenuItem item, Presentation presentation)
+        => IO.lift(() => {
+                item.Text = presentation.Text;
+                presentation.Help.Iter(help => item.ToolTip = LocalText.Of(help).Local);
+            }) >> (item is ButtonMenuItem button
+                ? presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.DropDownItem, None, frames => button.Image = frames)).As().Map(unit)
+                : unitIO);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -125,11 +165,16 @@ public static class CommandMenu {
             IO.lift(() => Optional(control.ContextMenu)).OnMainThread,
             menu => IO.lift(() => ignore(control.ContextMenu = menu.ValueUnsafe())).OnMainThread));
 
-    public static CommandMenu<Macro> For(RhinoDoc document, Seq<Seq<CommandItem<Macro>>> groups) {
+    public static CommandMenu<Macro> For(RhinoDoc document, Seq<Seq<CommandItem<Macro>>> groups)
+        => For(document, groups, static (doc, macro) => (macro with { FromMenu = true }).Run(doc));
+
+    public static CommandMenu<TAction> For<TAction>(
+        RhinoDoc document, Seq<Seq<CommandItem<TAction>>> groups, Func<RhinoDoc, TAction, IO<Unit>> dispatch) where TAction : notnull {
         uint serial = document.RuntimeSerialNumber;
-        return new(groups, static (doc, macro) => doc.Match(
-            Some: current => (macro with { FromMenu = true }).Run(current),
-            None: () => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, typeof(RhinoDoc))))) {
+        return new(groups, (doc, action) => doc.Match(
+            Some: current => dispatch(current, action),
+            None: static () => unitIO)) {
+            CapturedDocument = Some(serial),
             Document = IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static doc => !doc.IsClosing && !doc.IsHeadless)),
         };
     }

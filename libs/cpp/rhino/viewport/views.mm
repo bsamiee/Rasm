@@ -48,7 +48,7 @@ auto visible(CRhinoView& view, std::optional<const rhino_region&> region) -> std
     ON_4iRect client = ON_4iRect::Zero;
     view.GetClientRect(client);
     return values::decode_optional(region, rectangle).transform([&](const std::optional<ON_4iRect>& requested) {
-        ON_4iRect clipped = ON_4iRect::Zero;
+        ON_4iRect clipped = client;
         ON_SimpleArray<const CRhinoObject*> objects{};
         const bool search = !client.IsRectEmpty() && (!requested || clipped.IntersectRect(client, *requested));
         const int appended = search ? view.GetVisibleObjects(clipped, objects) : 0;
@@ -126,8 +126,10 @@ auto capture(CRhinoViewport& source, const ON_Viewport& camera, const CDisplayPi
         .and_then([&](CRhinoDisplayPipeline& parent) {
             CRhinoViewport target{};
             target.CopyFrom(source, true, true);
+            ON_Viewport projection{camera};
+            projection.ChangeViewportId(source.ViewportId());
             CRhinoDib dib{};
-            return values::require(target.SetVP(camera, BOOL32{1}, BOOL32{0}), values::Rhino_error::declined)
+            return values::require(target.SetVP(projection, BOOL32{1}, BOOL32{0}), values::Rhino_error::declined)
                 .and_then([&] {
                     const std::unique_ptr<CRhinoDisplayPipeline> pipeline{parent.ClonePipeline(target)};
                     return values::present(pipeline.get(), values::Rhino_error::missing).and_then([&](CRhinoDisplayPipeline& cloned) {
@@ -151,9 +153,13 @@ auto capture(CRhinoViewport& source, const ON_Viewport& camera, const CDisplayPi
 
 auto draw_tile(const CRhinoPrintInfo& info, CDisplayPipelineAttributes& used, const ON_4iRect& tile, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
     CRhinoDib dib{};
-    return values::present(info.GetRhinoViewport(), values::Rhino_error::missing)
-        .and_then([&](const CRhinoViewport& viewport) {
-            return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing).and_then([&](CRhinoDisplayPipeline& pipeline) {
+    const ON_4iRect scaled = info.GetScaledDrawRect();
+    return values::require(tile.left >= 0 && tile.top >= 0 && tile.right <= scaled.Width() && tile.bottom <= scaled.Height(), values::Rhino_error::out_of_range)
+        .and_then([&] { return values::present(info.GetRhinoViewport(), values::Rhino_error::missing); })
+        .and_then([&](const CRhinoViewport& source) { return values::present(source.DisplayPipeline(), values::Rhino_error::missing); })
+        .and_then([&](CRhinoDisplayPipeline& pipeline) {
+            const std::unique_ptr<CRhinoViewport> page{info.CreateDeviceViewport()};
+            return values::present(page.get(), values::Rhino_error::declined).and_then([&](const CRhinoViewport& viewport) {
                 return values::require(info.DrawTileToDib(dib, tile, viewport, &pipeline, &used), values::Rhino_error::declined);
             });
         })

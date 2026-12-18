@@ -8,7 +8,7 @@ namespace Rasm.RhinoCommon.Documents.Benchmarks.Contents;
 
 [BenchmarkCategory("Contents")]
 public class DocumentStatisticsBenchmarks {
-    private EnvIO? _scope;
+    private RhinoBenchHost.Scope? _scope;
     private IO<DocumentStatistics>? _read;
     private int _objects;
     private int _placements;
@@ -20,9 +20,12 @@ public class DocumentStatisticsBenchmarks {
     [Params(0, 32)]
     public int InstancesPerBlock { get; init; }
 
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
+
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, _) => {
+        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
             SceneSpec scene = new(CurveCount: Curves, InstancesPerBlock: InstancesPerBlock);
             _placements = scene.BlockDefinitionCount * scene.InstancesPerBlock;
             int visible = scene.CurveCount + scene.SurfaceCount + scene.BrepCount + (scene.MeshResolution > 0 ? 1 : 0) + _placements;
@@ -30,17 +33,17 @@ public class DocumentStatisticsBenchmarks {
             SceneSummary populated = RhinoBenchHost.OnMainThread(() => DeterministicFixtures.PopulateScene(document, scene));
             DigestValidator.Require(nameof(Prepare), populated.ObjectCount == visible);
             _read = DocumentStatistics.Read(document);
-            _expected = Digest();
-        }).Scope;
+            _expected = Digest(RhinoBenchHost.Run(_read, cancellation));
+        }, Cancellation).Scope;
 
     [Benchmark]
     public DocumentStatistics Read() => RhinoBenchHost.Run(DigestValidator.Required(_read));
 
     [GlobalCleanup]
-    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.RequireEqual(nameof(Read), _expected, Digest())));
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.Required(_read)).Flatten()
+        .Bind(statistics => IO.lift(() => DigestValidator.RequireEqual(nameof(Read), _expected, Digest(statistics)))));
 
-    private ulong Digest() {
-        DocumentStatistics statistics = Read();
+    private ulong Digest(DocumentStatistics statistics) {
         DigestValidator.Require(nameof(Read), statistics.ObjectCount == _objects && statistics.PlacementCount == _placements
             && Enumerable.Sum(statistics.LayerUsage.Values) == _objects && statistics.MemoryEstimate > 0);
         ulong[] summary = [

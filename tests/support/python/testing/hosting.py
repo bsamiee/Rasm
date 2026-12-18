@@ -36,6 +36,8 @@ class Received(msgspec.Struct, frozen=True, kw_only=True):
 
     method: str
     path: str
+    raw_path: bytes
+    query_string: bytes
     headers: Mapping[str, str]
     header_items: tuple[tuple[str, str], ...]
     body: bytes
@@ -79,24 +81,40 @@ async def _read_body(receive: ASGIReceiveCallable, /) -> bytes | None:
 
 
 async def _respond(receive: ASGIReceiveCallable, send: ASGISendCallable, answer: Answer, /) -> None:
-    async def ready() -> None:
-        if answer.gate is not None:
-            await answer.gate.wait()
-        if answer.delay > timedelta():
-            await anyio.sleep(answer.delay.total_seconds())
+    gate = answer.gate
+    delay = answer.delay.total_seconds()
 
-    if answer.gate is not None or answer.delay > timedelta():
-        async with anyio.as_completed(ready(), receive()) as completed:
-            if await (await completed.receive()) is not None:
-                return
+    if gate is not None or delay > 0:
+        with anyio.CancelScope() as disconnected:
+
+            async def disconnect() -> None:
+                await receive()
+                disconnected.cancel()
+
+            async with anyio.create_task_group() as waiting:
+                waiting.start_soon(disconnect)
+                if gate is not None:
+                    await gate.wait()
+                if delay > 0:
+                    await anyio.sleep(delay)
+                waiting.cancel_scope.cancel()
+        if disconnected.cancel_called:
+            return
 
     headers = answer.headers.items() if isinstance(answer.headers, Mapping) else answer.headers
-    await send({"type": "http.response.start", "status": answer.status, "headers": [(name.encode("ascii"), value.encode("latin-1")) for name, value in headers]})
+    await send({"type": "http.response.start", "status": answer.status, "headers": [(name.lower().encode("ascii"), value.encode("latin-1")) for name, value in headers]})
     await send({"type": "http.response.body", "body": answer.body, "more_body": False})
 
 
 def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Received], Answer], /) -> tuple[str, Sequence[Received]]:
     received: list[Received] = []
+    active: set[anyio.CancelScope] = set()
+    stopped = portal.call(anyio.Event)
+
+    def stop() -> None:
+        stopped.set()
+        for request in active:
+            request.cancel()
 
     async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
         if scope["type"] == "lifespan":
@@ -104,20 +122,28 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
             await send({"type": "lifespan.startup.complete"})
             await receive()
             await send({"type": "lifespan.shutdown.complete"})
-        elif scope["type"] == "http" and (body := await _read_body(receive)) is not None:
-            at = timedelta(seconds=anyio.current_time())
-            headers = tuple((name.decode("ascii").lower(), value.decode("latin-1")) for name, value in scope["headers"])
-            request = Received(method=scope["method"], path=scope["path"], headers=dict(headers), header_items=headers, body=body, at=at)
-            received.append(request)
-            await _respond(receive, send, answering(request))
+        elif scope["type"] == "http" and not stopped.is_set():
+            with anyio.CancelScope() as lifetime:
+                active.add(lifetime)
+                try:
+                    if (body := await _read_body(receive)) is None:
+                        return
+                    at = timedelta(seconds=anyio.current_time())
+                    headers = tuple((name.decode("ascii").lower(), value.decode("latin-1")) for name, value in scope["headers"])
+                    request = Received(
+                        method=scope["method"], path=scope["path"], raw_path=scope["raw_path"], query_string=scope["query_string"], headers=dict(headers), header_items=headers, body=body, at=at
+                    )
+                    received.append(request)
+                    await _respond(receive, send, answering(request))
+                finally:
+                    active.remove(lifetime)
 
     with ExitStack() as starting:
         listener = starting.enter_context(socket.create_server(_LOOPBACK))
         host, port = listener.getsockname()
-        stopped = portal.call(anyio.Event)
         served = portal.start_task_soon(functools.partial(serve, app, _LoopbackConfig(listener), shutdown_trigger=stopped.wait, mode="asgi"))
         starting.callback(served.result)
-        starting.callback(portal.call, stopped.set)
+        starting.callback(portal.call, stop)
         stack.enter_context(starting.pop_all())
     return f"http://{host}:{port}", received
 

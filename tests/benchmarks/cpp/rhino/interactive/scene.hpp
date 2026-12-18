@@ -20,8 +20,8 @@
 #include "rhino/geometry_kernel.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/library_session.hpp"
 #include "rhino/runtime.hpp"
-#include "rhino/session/display.h"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
@@ -193,17 +193,14 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
 inline auto with_registered_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino_session*, rhino_handle> auto work) -> void {
     const auto session = open_session(state);
     const auto spec = fixture.spec();
-    const rhino_display_callbacks callbacks{
-        .on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr
-    };
     std::ranges::for_each(session, [&](const auto& opened) {
         auto* const held = opened.held.get();
-        rhino_handle handle{};
-        const auto status = rhino_display_list_add(held, &spec, callbacks, &handle);
-        verify_oracle(state, rhino_status_done, status);
-        if (status == rhino_status_done) {
-            work(held, handle);
-            verify_oracle(state, rhino_status_done, rhino_release(held, handle));
+        const auto registered = test::Display_list_registration::add(held, spec);
+        verify_oracle(state, rhino_status_done, registered ? rhino_status_done : registered.error());
+        if (registered) {
+            work(held, registered->handle());
+            const auto released = rhino_release(held, registered->handle());
+            verify_oracle(state, released == rhino_status_done && registered->await_release() == 1U, "display-list registration was not released exactly once");
         }
     });
 }

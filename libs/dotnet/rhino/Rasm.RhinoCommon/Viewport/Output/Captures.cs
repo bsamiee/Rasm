@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.FileIO;
 using Rhino.Runtime;
 
@@ -39,6 +40,12 @@ public closed record CaptureDestination {
 
 [SupportedOSPlatform("macos")]
 public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, Guid Mode) {
+    public ViewportCapture(CaptureRegistration registration, Guid mode)
+        : this(new ViewportTarget.Id(registration.Viewport), registration.Camera, mode)
+        => Registration = Some(registration);
+
+    private Option<CaptureRegistration> Registration { get; }
+
     public IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read) => Read(doc, read, draft: null, None);
 
     public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, Func<PixelView, T> read)
@@ -55,13 +62,32 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
     public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, FrameMask mask, Func<PixelView, T> read)
         => ModeStore.Preview(Mode, definition, basis: None, draft => Read(doc, read, draft, Some(mask)));
 
-    private unsafe IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read, DisplayModeDescription? draft, Option<FrameMask> mask)
-        => Viewports.With<T>(doc, Target, row => use(IO.lift(() => Camera.In(Viewports.Units(doc, row.Viewport)).Projection()))
-            .Bind(projection => IO.lift(() => Native.Sent(mask.Map(static pass => pass.NativeRequest), request =>
-                Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
-                    HostNative.rhino_viewport_capture_image(doc.RuntimeSerialNumber, row.Viewport.Id, (void*)Interop.NativeNonConstPointer(projection), Mode,
-                        draft is null ? null : (void*)ModeStore.Pointer(draft), request, *rows), projection, draft))
-                .Bind(captured => captured.Head.ToFin(Fault.Of(RhinoReason.Missing, this))).Bind(static image => image)))).OnMainThread;
+    public IO<Seq<T>> Read<T>(RhinoDoc doc, IterableNE<Option<FrameMask>> passes, Func<Option<FrameMask>, PixelView, T> read)
+        => Projected(doc, (viewport, projection) => toSeq(passes).MapM(pass =>
+            IO.lift(() => Captured(doc, viewport, projection, held => read(pass, held), draft: null, pass))));
+
+    private IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read, DisplayModeDescription? draft, Option<FrameMask> mask)
+        => Projected(doc, (viewport, projection) => IO.lift(() => Captured(doc, viewport, projection, read, draft, mask)));
+
+    private IO<T> Projected<T>(RhinoDoc doc, Func<Guid, ViewportInfo, IO<T>> read)
+        => Viewports.With(doc, Target, row =>
+            from current in Registration.Match(
+                Some: held => IO.lift(() => Fault.Unless(Camera == held.Camera, RhinoReason.Mismatched, (Camera, held.Camera)))
+                    >> held.Validate(doc, row.Viewport),
+                None: static () => unitIO)
+            let viewport = row.Viewport.Id
+            from projection in use(IO.lift(() => CaptureRegistration.Projection(Camera.In(Viewports.Units(doc, row.Viewport)), viewport)))
+            from captured in read(viewport, projection)
+            select captured).OnMainThread;
+
+    private unsafe Fin<T> Captured(RhinoDoc doc, Guid viewport, ViewportInfo projection, Func<PixelView, T> read, DisplayModeDescription? draft, Option<FrameMask> mask)
+        => from images in Native.Sent(mask.Map(static pass => pass.NativeRequest), request =>
+               Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
+                   HostNative.rhino_viewport_capture_image(doc.RuntimeSerialNumber, viewport, (void*)Interop.NativeNonConstPointer(projection), Mode,
+                       draft is null ? null : (void*)ModeStore.Pointer(draft), request, *rows), projection, draft))
+           from image in images.Head.ToFin(Fault.Of(RhinoReason.Missing, this))
+           from value in image
+           select value;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

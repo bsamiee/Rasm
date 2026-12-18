@@ -4,7 +4,7 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Effect, FileSystem, MutableRef, Record, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, MutableRef, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 import { suiteOf } from '#/suite-builders';
 
@@ -36,6 +36,7 @@ describe('benchmark gate', () => {
                 Effect.map(({ sha, tree }) => ({ sha, tree, input: readFileSync(join(tree, 'input.txt'), 'utf-8'), prepared: readFileSync(join(tree, 'prepared'), 'utf-8') })),
             ),
         );
+
         await expect(Runtime(BenchGate.base({ root: workspace.root, ref: 'upstream', prepare: (tree) => FileSystem.FileSystem.use((fs) => fs.writeFileString(refused, tree)).pipe(Effect.andThen(Effect.fail('offline install refused'))) }))).rejects.toThrow(/offline install refused/v);
 
         expect({ ...Struct.omit(prepared, ['tree']), retained: [prepared.tree, readFileSync(refused, 'utf-8')].map((tree) => existsSync(dirname(tree))) }).toStrictEqual({ sha: fork, input: 'fork', prepared: 'ready', retained: [false, false] });
@@ -50,11 +51,7 @@ describe('benchmark gate', () => {
             });
         const paired = await Runtime(BenchGate.paired({ base: roundOf('base'), head: roundOf('head'), required: () => 4, baseCommit: 'abc1234' }));
 
-        expect({ order: MutableRef.get(order), commit: paired.base.host?.commit, rounds: paired.base.benchmarks[0]?.metrics['wall_ns']?.rounds }).toStrictEqual({
-            order: ['base:0', 'head:0', 'head:1', 'base:1', 'base:2', 'head:2', 'head:3', 'base:3'],
-            commit: 'abc1234',
-            rounds: [[100], [101], [102], [103]],
-        });
+        expect({ order: MutableRef.get(order), commit: paired.base.host?.commit, rounds: paired.base.benchmarks[0]?.metrics['wall_ns']?.rounds }).toStrictEqual({ order: ['base:0', 'head:0', 'head:1', 'base:1', 'base:2', 'head:2', 'head:3', 'base:3'], commit: 'abc1234', rounds: [[100], [101], [102], [103]] });
     });
 
     it('measures a workload whose first pair errors once instead of for every required pair', async () => {
@@ -88,6 +85,7 @@ describe('benchmark gate', () => {
         const compared = (head: number) => Runtime(opened(artifact).pipe(Effect.flatMap((gate) => gate.paired({ base: () => Effect.succeed(timing(1000)), head: () => Effect.succeed(timing(head)), baseCommit: 'abc1234', minimum: 8 }))));
 
         const unchanged = await compared(1000);
+
         await expect(compared(1200)).rejects.toMatchObject({ reason: { _tag: 'Refused', findings: [expect.stringMatching(/^hot \[wall_ns, median\]: 1000\.00 -> 1200\.00 ns \(20\.00%\).+\[regressed:median-regression\]$/v)] } });
 
         expect({ unchanged: unchanged.comparisons.map(Struct.get('status')), files: readdirSync(dirname(artifact)) }).toStrictEqual({ unchanged: ['unchanged'], files: ['suite.json'] });
@@ -119,6 +117,6 @@ describe('benchmark gate', () => {
         await Runtime(opened(artifact).pipe(Effect.flatMap((gate) => gate.smoke(measured))));
         const report = readReport(artifact);
 
-        expect({ fields: Record.keys(report), benchmarks: report.head.benchmarks }).toStrictEqual({ fields: ['head'], benchmarks: measured.benchmarks });
+        expect({ fields: Struct.keys(report), benchmarks: report.head.benchmarks }).toStrictEqual({ fields: ['head'], benchmarks: measured.benchmarks });
     });
 });

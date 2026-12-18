@@ -81,9 +81,13 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
         => this switch {
             Run run => [run],
             Choice choice => choice.Members.Choose(Inherit),
-            Menu menu => menu.Primary.Bind(Inherit).ToSeq() + menu.Groups.Flatten().Bind(static item => item.Runs).Choose(Inherit),
-            Link link => link.Primary.Bind(Inherit).ToSeq(),
+            Menu menu => Leading(menu.Primary, menu.Alternate) + menu.Groups.Flatten().Bind(static item => item.Runs).Choose(Inherit),
+            Link link => Leading(link.Primary, link.Alternate),
         };
+
+    private Seq<Run> Leading(Option<Run> primary, Option<Run> alternate)
+        => primary.Map(run => alternate.IsSome ? run with { Alternate = None } : run).Bind(Inherit).ToSeq()
+            + alternate.Bind(press => Inherit(primary.Map(run => run.NamedAlternate(press)).IfNone(press))).ToSeq();
 
     public Option<Run> Inherit(Run run)
         => run.Presentation.Platforms.Within(Presentation.Platforms)
@@ -111,7 +115,7 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
             };
 
         public Run NamedAlternate(Run alternate)
-            => alternate.Presentation.Caption == Presentation.Caption
+            => string.Equals(alternate.Presentation.Caption, Presentation.Caption, StringComparison.Ordinal)
                 ? alternate with { Presentation = alternate.Presentation with { Caption = alternate.Presentation.Help.IfNone(alternate.Presentation.Caption) } }
                 : alternate;
     }

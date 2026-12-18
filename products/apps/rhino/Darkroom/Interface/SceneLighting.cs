@@ -23,25 +23,30 @@ internal static class SceneLighting {
             }, pick => IO.lift(Fault.Unless(pick.View.Exists(static view => view.Space == Space.Model), RhinoReason.Invalid, pick.Point))
                 .Map(_ => pick.Point)).Ask(room.Document)
             from aimed in Applied(room.Document, lamp.Id, target)
-            select unit));
+            select unit)) with {
+        Shown = static room => room.CanRender && !room.Run.Paused,
+    };
 
     internal static Command<DarkroomState> AimAtSample { get; } = Row.Run<DarkroomState>(Word("SceneLight.AimSample"), static room =>
         Picking(room.Document, from sample in IO.lift(Sample(room).ToFin(Fault.Of(RhinoReason.Unavailable, nameof(AimAtSample))))
             from lamp in Selected(room.Document)
             from changes in DocumentEvents.Diff(room.Document, sample.Stamp)
-            from current in IO.lift(Fault.Unless(Aligned(changes), RhinoReason.Mismatched, sample.Target))
+            from current in IO.lift(() => Fault.Unless(Aligned(changes) && sample.Unit == room.Document.ModelUnits, RhinoReason.Mismatched, sample.Target)).OnMainThread
             from aimed in Applied(room.Document, lamp.Id, sample.Target)
             select unit)) with {
-        Shown = static room => Sample(room).IsSome,
+        Shown = static room => room.CanRender && !room.Run.Paused && Sample(room).IsSome,
     };
 
-    private static Option<(Point3d Target, DocumentStamp Stamp)> Sample(DarkroomState room)
+    internal static bool HasOlderPicture(DarkroomState room)
+        => room.Picture.Frame.IsSome && room.Picture.Active.IsNone && room.Picture.Changes.Scene.HasFlag(SceneInvalidation.Light);
+
+    private static Option<(Point3d Target, DocumentStamp Stamp, LengthUnit Unit)> Sample(DarkroomState room)
         => from frame in room.Picture.Frame
            from stamp in frame.Stamp
            where !room.Walking && Aligned(room.Picture.Changes) && frame.Camera.Unit == room.Document.ModelUnits
                && Optional(room.Document.Views.ActiveView?.ActiveViewport).Exists(static viewport => Viewports.SpaceIn(Some(viewport)) == Space.Model)
            from target in frame.SurfaceAt(room.View.Spot)
-           select (target, stamp);
+           select (target, stamp, frame.Camera.Unit);
 
     private static bool Aligned(DocumentChanges changes)
         => changes.Objects.IsEmpty && (changes.Scene & (SceneInvalidation.Clipping | SceneInvalidation.Ground)) == SceneInvalidation.None;

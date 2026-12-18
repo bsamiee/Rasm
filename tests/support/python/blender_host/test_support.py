@@ -40,6 +40,99 @@ def _write_probe_zip(destination: Path, /) -> Path:
     return destination
 
 
+@pytest.mark.parametrize(
+    ("arguments", "expected_status", "evidence"),
+    (
+        (("--collect-only",), pytest.ExitCode.OK, ("test_resumed", "test_interrupted")),
+        (("-k", "resumed"), pytest.ExitCode.TESTS_FAILED, ("\nfirst tick\n", "\nsecond tick\n", "test_steps.py:")),
+        (("-k", "interrupted"), pytest.ExitCode.INTERRUPTED, ("KeyboardInterrupt",)),
+        (("-k", "wrapper_error"), pytest.ExitCode.TESTS_FAILED, ("RuntimeError: call wrapper refused", "RuntimeError: generator cleanup failed", "\nsuspended generator closed\n")),
+        (("--unknown-blender-option",), pytest.ExitCode.USAGE_ERROR, ("unrecognized arguments: --unknown-blender-option",)),
+    ),
+    ids=("collect-only", "captured-failure", "interrupt", "hook-error", "usage-error"),
+)
+def test_windowed_pytest_preserves_reports_and_teardown(pytester: pytest.Pytester, arguments: tuple[str, ...], expected_status: pytest.ExitCode, evidence: tuple[str, ...]) -> None:
+    """Retains pytest's exit status, captured output, and fixture cleanup across timer steps."""
+    pytester.makeini("[pytest]")
+    pytester.makeconftest(
+        """
+import inspect
+import pytest
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pycollect_makeitem(collector, name, obj):
+    if name.startswith("test_") and inspect.isgeneratorfunction(obj):
+        return pytest.Function.from_parent(collector, name=name, callobj=obj)
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    result = yield
+    if item.name == "test_wrapper_error":
+        raise RuntimeError("call wrapper refused")
+    return result
+"""
+    )
+    pytester.makepyfile(
+        test_steps="""
+from pathlib import Path
+import pytest
+
+@pytest.fixture
+def close():
+    yield
+    Path("closed").write_text("fixture finalized", encoding="utf-8")
+
+def test_resumed(close):
+    print("first tick")
+    yield 0.0
+    print("second tick")
+    assert 1 == 2
+
+def test_interrupted(close):
+    yield 0.0
+    raise KeyboardInterrupt
+
+def test_wrapper_error(close):
+    try:
+        yield 0.0
+        pytest.fail("the test resumed after its call hook failed")
+    finally:
+        print("suspended generator closed")
+        raise RuntimeError("generator cleanup failed")
+"""
+    )
+    process = pytester.run(
+        sys.executable,
+        "-c",
+        """
+import sys
+from rasm.blender_host.bootstrap import _ui_pytest
+
+steps = _ui_pytest(sys.argv[1:], measured=False)
+try:
+    while True:
+        next(steps)
+except StopIteration as completed:
+    sys.exit(completed.value)
+""",
+        "--disable-plugin-autoload",
+        "--color=no",
+        *arguments,
+        timeout=15,
+    )
+    output = f"{process.stdout}\n{process.stderr}"
+    assert process.ret == expected_status, output
+    assert all(line in output for line in evidence), output
+    receipt = pytester.path / "closed"
+    if expected_status in (pytest.ExitCode.OK, pytest.ExitCode.USAGE_ERROR):
+        assert not receipt.exists()
+    else:
+        assert receipt.read_text(encoding="utf-8") == "fixture finalized"
+    if "wrapper_error" in arguments:
+        assert "1 failed" in output
+        assert "Captured stdout call" in output
+
+
 def test_read_manifest_decodes_valid_archive_and_refuses_corrupt_inputs(tmp_path: Path) -> None:
     """`read_manifest` decodes valid extension manifests and returns `Reason.UNREADABLE` on bad archives."""
     valid = _write_probe_zip(tmp_path / "probe.zip")
@@ -64,16 +157,20 @@ def test_read_manifest_decodes_valid_archive_and_refuses_corrupt_inputs(tmp_path
 def test_verify_archive_members_detects_match_corruption_absence_and_zip_slip(tmp_path: Path) -> None:
     """`verify_archive_members` verifies exact SHA-256 digests and catches tampering, missing files, and path escape."""
     archive = _write_probe_zip(tmp_path / "probe.zip")
+    members = {"vendor/one/__init__.py": b"one\n", "vendor/two/__init__.py": b"two\n"}
+    with ZipFile(archive, "a") as packed:
+        seq.iter(lambda member: packed.writestr(*member))(members.items())
+        packed.mkdir("empty")
     installed = tmp_path / "installed"
     installed.mkdir()
     with ZipFile(archive) as packed:
         packed.extractall(installed)
 
     count, names = settled(verify_archive_members(archive, installed))
-    assert count == 2
-    assert names == frozenset({"__init__.py", "blender_manifest.toml"})
+    assert count == 4
+    assert names == frozenset({"__init__.py", "blender_manifest.toml", *members})
 
-    entry = installed / "__init__.py"
+    entry = installed / "vendor" / "two" / "__init__.py"
     entry.write_text("# tampered\n", encoding="utf-8")
     refused(verify_archive_members(archive, installed), Reason.INVALID)
 
@@ -110,15 +207,28 @@ def test_read_exr_selects_a_subimage_and_returns_its_data_window(tmp_path: Path)
         read_exr(path, subimage=2)
 
 
-def test_write_exr_preserves_float_values_and_order_from_a_strided_view(tmp_path: Path) -> None:
+@pytest.mark.parametrize("channels", [4, 12], ids=["rgba", "additional-passes"])
+def test_write_exr_preserves_float_values_and_order_from_a_strided_view(tmp_path: Path, channels: int) -> None:
     """The file holds the view's logical samples in order and at full float precision."""
     path = tmp_path / "view.exr"
-    source = (numpy.arange(96, dtype=numpy.float32).reshape(3, 8, 4) / 13 - 1)[::-1, ::2]
+    source = (numpy.arange(3 * 8 * channels, dtype=numpy.float32).reshape(3, 8, channels) / 13 - 1)[::-1, ::2]
     write_exr(path, source)
 
     reader = OpenImageIO.ImageBuf(str(path))
     assert reader.read(), reader.geterror()
     numpy.testing.assert_array_equal(reader.get_pixels(OpenImageIO.FLOAT), source, strict=True)
+
+
+def test_exr_io_rejects_a_different_image_format(tmp_path: Path) -> None:
+    """PNG input and output cannot silently enter the scene-linear EXR comparison path."""
+    path = tmp_path / "frame.png"
+    source = OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(1, 1, 3, OpenImageIO.UINT8))
+    assert source.write(str(path)), source.geterror()
+
+    with pytest.raises(OSError, match="expected OpenEXR"):
+        read_exr(path)
+    with pytest.raises(OSError, match="expected OpenEXR"):
+        write_exr(path, numpy.zeros((1, 1, 3), dtype=numpy.float32))
 
 
 @pytest.mark.parametrize("coordinates", [(-1, 0), (3, 0), (0, -1), (0, 2)], ids=["left", "right", "bottom", "top"])
@@ -163,6 +273,16 @@ def test_pixel_mismatch_points_to_a_pixel_outside_its_own_tolerance(tmp_path: Pa
         numpy.testing.assert_array_equal(evidence["outside_tolerance"], [[[False], [True]]])
 
 
+def test_relative_pixel_tolerance_distinguishes_overflowing_differences() -> None:
+    """Opposite finite extrema are precisely twice the reference magnitude apart."""
+    highest = numpy.finfo(numpy.float64).max
+    expected, actual = numpy.array(highest), numpy.array(-highest)
+    with numpy.errstate(over="raise"):
+        assert_pixels_close(actual, expected, rtol=2.0, atol=0.0)
+        with pytest.raises(pytest.fail.Exception, match="1/1 elements outside"):
+            assert_pixels_close(actual, expected, rtol=1.75, atol=0.0)
+
+
 @pytest.mark.parametrize("value", [numpy.nan, numpy.inf, -numpy.inf], ids=["nan", "infinity", "negative-infinity"])
 def test_pixel_mismatch_rejects_matching_nonfinite_samples(value: float) -> None:
     """Identical nonfinite samples fail even with zero tolerance and raise the pixel diagnostic."""
@@ -188,21 +308,100 @@ def test_non_black_rejects_an_hdr_frame_with_zero_mean_rgb() -> None:
         assert_non_black(pixels)
 
 
-def test_cycles_log_reports_completed_renders_without_treating_tile_counts_as_bytes() -> None:
-    """Adaptive sampling's path tracing average survives mixed stats, and incomplete work contributes no render."""
+def test_cycles_log_uses_the_final_view_timing_and_ignores_non_device_peaks() -> None:
+    """A view layer's footer and sample average describe its final view."""
     log = """\
-00:01.00 | Render Scheduler Summary
-00:01.00 |       Path Tracing             0.375000             0.031250
+00:00.800  render           | Rendering frame -1
+00:00.810  render           | Start rendering: Scene, Main
+00:01.000  cycles           | System memory statistics after full device sync:
+                            |   Usage: 16,777,216 (16.00M)
+                            |   Peak: 33,554,432 (32.00M)
+00:01.000  render           | Fra: -1 | Mem: 160M | Finished
+00:01.000  cycles           | Full path tracing report:
+                            | Render Scheduler Summary
+                            |       Path Tracing             0.125000             0.062500
+                            | Average time per sample: 0.075000 seconds
+00:01.100  cycles           | Full path tracing report:
+                            | Render Scheduler Summary
+                            |       Path Tracing             0.375000             0.031250
 Image statistics:
+    Peak total image memory: 49.00M (51,380,224)
     Tiles:
       Peak: 512 (50.0%)
-00:01.00 | Render time (without synchronization): 0.625
+00:01.200  cycles           | Total render time: 0.75
+00:01.200  cycles           | Render time (without synchronization): 0.625
+00:01.800  192M  render     | Start rendering: Scene, Foreground
 00:02.00 |       Path Tracing             0.160000             0.040000
 00:02.00 | Average time per sample: 0.050000 seconds
 00:02.00 | Render time (without synchronization): 0.250
-00:03.00 |       Path Tracing             0.999000             0.999000
 """
     assert parse_cycles_log(log) == (CyclesMetrics(render_ns=625_000_000, render_sample_ns=31_250_000), CyclesMetrics(render_ns=250_000_000, render_sample_ns=50_000_000))
+
+
+def test_cycles_log_discards_cancelled_and_unfinished_layers() -> None:
+    """A cancelled callback can omit its footer or emit a partial render duration."""
+    log = """\
+00:00.100  render           | Rendering frame 1
+00:00.110  render           | Start rendering: Scene, First
+00:00.150  cycles           | Rendering was canceled.
+00:00.200  render           | Start rendering: Scene, Second
+00:00.450  cycles           | Render time (without synchronization): 0.250
+00:00.500  render           | Rendering frame 2
+00:00.510  render           | Start rendering: Scene, Main
+00:00.580  render           | Fra: 2 | Mem: 160M | Cancelled
+00:00.590  cycles           | Render time (without synchronization): 0.075
+00:00.600  render           | Start rendering: Scene, Unfinished
+00:00.610  render           | Fra: 2 | Mem: 160M | Rendering | Sample 8/32
+00:00.620  cycles           | Full path tracing report:
+                            | Render Scheduler Summary
+                            |       Path Tracing             0.125000             0.015000
+00:00.700  render           | Rendering frame 3
+00:00.710  render           | Start rendering: Scene, Main
+00:00.720  render           | Fra: 3 | Mem: 160M | Waiting for render to start
+00:00.890  render           | Fra: 3 | Mem: 210M | Finished
+00:00.900  cycles           | Render time (without synchronization): 0.125
+00:00.910  render           | Start rendering: Scene, Failed
+00:00.920  render           | Fra: 3 | Mem: 160M | Waiting for render to start
+00:00.940  render           | Fra: 3 | Mem: 192M | Failed to allocate memory
+00:00.950  cycles           | Render time (without synchronization): 0.030
+00:01.000  render           | Start rendering: Scene, Truncated
+00:01.125  cycles           |       Path Tracing             0.999000             0.999000
+"""
+    assert parse_cycles_log(log) == (CyclesMetrics(render_ns=250_000_000), CyclesMetrics(render_ns=125_000_000))
+
+
+def test_cycles_log_scopes_legacy_device_peaks_to_their_render() -> None:
+    """A legacy progress row reports device memory separately from Blender's host memory."""
+    log = "\r\n".join((
+        "Fra:1 Mem:2481.06M (Peak 2940.32M) | Time:00:00.80 | Remaining:00:01.21 | Mem:12.50M, Peak:13.50M | Scene, main | Rendering",
+        "Fra:1 Mem:2481.06M (Peak 2940.32M) | Time:00:00.81 | Mem:4.00M, Peak:7.00M | Scene, main | Finished",
+        "I1023 10:11:41.508597 13104 blender_session.cpp:468] Render time (without synchronization): 3.125e-1",
+        "Average time per sample: 0.03125 seconds",
+        "Fra:2 Mem:3000.00M (Peak 4000.00M) | Time:00:00.24 | Mem:4.00M, Peak:6.00M | Scene, main | Finished",
+        "I1023 10:11:41.508597 13104 blender_session.cpp:468] Render time (without synchronization): 0.25",
+        "Fra:3 Mem:6000.00M (Peak 7000.00M) | Time:00:00.24 | Mem:90.00M, Peak:96.00M | Scene, main | Initializing",
+    ))
+    assert parse_cycles_log(log) == (
+        CyclesMetrics(render_ns=312_500_000, render_sample_ns=31_250_000, render_peak_bytes=14_155_776),
+        CyclesMetrics(render_ns=250_000_000, render_peak_bytes=6_291_456),
+    )
+
+
+def test_cycles_log_keeps_footer_continuations_and_resets_after_an_invalid_duration() -> None:
+    """A malformed footer still closes its report and its timings stay local."""
+    log = """\
+00:00.812  cycles           | Render time (without synchronization): 3.125e-1
+                            | /blender/intern/cycles/blender/session.cpp:475 render
+
+00:00.812  cycles           | Total render time: 0.5 seconds
+00:00.812  cycles           | Average time per sample: 0.03125 seconds
+00:00.850  cycles           | Full path tracing report:
+                            | Render Scheduler Summary
+                            |       Path Tracing             0.125000             0.015000
+00:00.860  cycles           | Render time (without synchronization): nan
+00:00.950  cycles           | Render time (without synchronization): 0.125
+"""
+    assert parse_cycles_log(log) == (CyclesMetrics(render_ns=312_500_000, render_sample_ns=31_250_000), CyclesMetrics(render_ns=125_000_000))
 
 
 def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: Path) -> None:
@@ -288,6 +487,27 @@ sys.exit(23)
     assert "session-exit.json" in result.verdict_fault
     assert result.artifacts is not None
     assert (result.artifacts / "session-exit.json").read_text(encoding="utf-8") == '{"exit_code":'
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The subprocess fixture uses a POSIX executable shim")
+def test_runner_requests_both_native_log_categories_for_cycles_metrics(tmp_path: Path, child_program: Callable[[str], str]) -> None:
+    """Blender gets the render boundary and timing categories before bootstrap arguments."""
+    binary = child_program("""
+import sys
+from pathlib import Path
+
+native_args = sys.argv[1:sys.argv.index('--')]
+categories = native_args[native_args.index('--log') + 1]
+print(categories)
+verdict = Path(sys.argv[sys.argv.index('--verdict') + 1])
+verdict.write_text('{"exit_code":0,"duration_seconds":0.0,"ru_maxrss_bytes":0,"blender_version":"child","blender_build_hash":"child"}', encoding='utf-8')
+""")
+    artifacts = tmp_path / "evidence"
+    result = run_blender_pytest(SessionOptions(pytest_args=(), artifacts=artifacts, blender_bin=binary, debug_cycles=True), echo=False)
+
+    log = (artifacts / "blender.log").read_text(encoding="utf-8")
+    assert result.exit_code == 0, log
+    assert set(log.strip().split(",")) == {"cycles", "render"}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="The subprocess fixture uses a POSIX executable shim")
@@ -389,6 +609,16 @@ from rasm.blender_host.plugin import no_datablock_leaks
 from rasm.blender.settings import Attachment
 
 
+pytestmark = pytest.mark.usefixtures("restored_test_state")
+
+
+@pytest.fixture(scope="session")
+def restored_test_state(identity):
+    yield
+    assert active not in bpy.app.handlers.load_post, "case handler survived teardown"
+    assert identity.identifier("smoke_props") not in bpy.types.Scene.bl_rna.properties, "case property survived teardown"
+
+
 class _ProbeProps(bpy.types.PropertyGroup):
     count: bpy.props.IntProperty(default=7)
 
@@ -457,6 +687,7 @@ def test_duplicate_handler_fails_teardown(blender_artifacts):
     assert result.verdict.origins.archive_sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
     assert not (tmp_path / "unused-profile").exists()
     assert "handlers.load_post: +1 leaked" in log
+    assert "survived teardown" not in log
     assert sorted(receipt.read_text(encoding="utf-8") for receipt in result.artifacts.glob("*/frame")) == ["1", "2", "leaked-handler"]
     junit = (tmp_path / "junit.xml").read_text(encoding="utf-8")
     assert all(field in junit for field in ('tests="6"', 'failures="0"', 'errors="1"', 'skipped="0"')), junit

@@ -1,5 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 
@@ -17,16 +18,16 @@ internal static class DisplayBenchHarness {
             view => Configured(view, title, mode, bounds) >> prepare(view)).OnMainThread;
 
     private static IO<T> Prepared<A, T>(IO<A> opened, Func<A, IO<T>> prepare)
-        => Scopes.Acquired(
-                (from scope in IO.env
-                 from resource in opened
-                 from prepared in Scopes.Owned(prepare(resource))
-                 select (scope.Resources, Prepared: prepared)).BracketFail(),
-                static held => Calls.Each(Seq(held.Prepared.Release, IO.lift(held.Resources.Dispose))).Map(unit).OnMainThread)
-            .Map(static held => held.Prepared.Value);
+        => from parent in IO.env
+           from scopes in Scopes.Acquired(IO.lift(() => (Resource: parent.LocalResources, Payload: parent.LocalResources)),
+               static scopes => IO.lift(scopes.Payload.DisposeResources)
+                   .Ensuring(IO.lift(scopes.Resource.DisposeResources)).OnMainThread)
+           from resource in opened.Scoped(Some(scopes.Resource))
+           from prepared in prepare(resource).Scoped(Some(scopes.Payload))
+           select prepared;
 
     private static IO<Unit> Configured(RhinoView view, string title, Guid? mode, Option<BoundingBox> bounds)
-        => (from viewport in use(() => view.MainViewport)
+        => (from viewport in IO.lift(() => view.MainViewport)
             from changed in (mode is Guid id
                 ? use(IO.lift(() => DisplayModeDescription.GetDisplayMode(id)
                     ?? throw new InvalidOperationException($"Rhino display mode '{id}' could not be resolved.")))
@@ -44,30 +45,55 @@ internal static class DisplayBenchHarness {
             freezeDrawList: false, direction: 0,
             angleRadians is > 0d and < double.PositiveInfinity ? angleRadians : throw new ArgumentOutOfRangeException(nameof(angleRadians)))).OnMainThread;
 
-    internal static IO<Unit> Redrawn(RhinoView view, Func<RhinoViewport, Func<RhinoViewport, bool>> prepare, TimeSpan timeout)
-        => (from signal in IO.lift(static () => new TaskCompletionSource<Unit>(TaskCreationOptions.RunContinuationsAsynchronously))
-            from requested in (from request in IO.lift(() => {
-                                   using RhinoViewport viewport = view.MainViewport;
-                                   return (viewport.Id, Matches: prepare(viewport));
-                               })
-                               let document = view.Document?.RuntimeSerialNumber
-                                   ?? throw new InvalidOperationException("The viewport has no owning document.")
-                               from observed in Scopes.Acquired(IO.lift(() => {
-                                   bool Matches(DrawEventArgs args) {
-                                       using RhinoViewport candidate = args.Viewport;
-                                       return candidate.Id == request.Id && request.Matches(candidate);
-                                   }
+    internal sealed class OverlayFrames {
+        private sealed record Request(TaskCompletionSource<Unit> Completed, Point3d Camera);
 
-                                   EventHandler<DrawEventArgs> handler = (_, args) => ignore(args.RhinoDoc?.RuntimeSerialNumber == document
-                                       && args.Display is { IsPrinting: false, IsInViewCapture: false }
-                                       && Matches(args) && signal.TrySetResult(unit));
-                                   DisplayPipeline.DrawForeground += handler;
-                                   return handler;
-                               }), static handler => IO.lift(() => DisplayPipeline.DrawForeground -= handler).OnMainThread)
-                               from redrawn in IO.lift(view.Redraw)
-                               select unit).OnMainThread
-            from drawn in Session.Waited(cancellation => signal.Task.WaitAsync(timeout, cancellation))
-            select drawn).Bracket();
+        private readonly RhinoView _view;
+        private readonly uint _document;
+        private readonly Guid _viewport;
+        private Request? _pending;
+
+        private OverlayFrames(RhinoView view) {
+            _view = view;
+            _document = view.Document?.RuntimeSerialNumber ?? throw new InvalidOperationException("The viewport has no owning document.");
+            _viewport = view.MainViewport.Id;
+        }
+
+        internal static IO<OverlayFrames> Observe(RhinoView view)
+            => Scopes.Acquired(IO.lift(() => {
+                OverlayFrames frames = new(view);
+                DisplayPipeline.DrawOverlay += frames.Painted;
+                return frames;
+            }), static frames => IO.lift(() => DisplayPipeline.DrawOverlay -= frames.Painted).OnMainThread).OnMainThread;
+
+        internal IO<Unit> Redrawn(Point3d target, Func<Point3d, Point3d> locate, TimeSpan timeout)
+            => IO.lift(static () => new TaskCompletionSource<Unit>(TaskCreationOptions.RunContinuationsAsynchronously))
+                .Bind(completed =>
+                    (IO.lift(() => {
+                        RhinoViewport viewport = _view.MainViewport;
+                        Request request = new(completed, locate(viewport.CameraLocation));
+                        _ = Interlocked.CompareExchange(ref _pending, request, null) is null
+                            ? unit
+                            : throw new InvalidOperationException($"Viewport '{_viewport}' already has a pending overlay redraw.");
+                        viewport.SetCameraLocations(target, request.Camera);
+                        _view.Redraw();
+                    }).OnMainThread >>
+                     Session.Waited(cancellation => completed.Task.WaitAsync(timeout, cancellation), nameof(DisplayPipeline.DrawOverlay)))
+                    .Ensuring(IO.lift(() => {
+                        if (Volatile.Read(ref _pending) is { } pending && ReferenceEquals(pending.Completed, completed))
+                            _ = Interlocked.CompareExchange(ref _pending, null, pending);
+                    }).OnMainThread));
+
+        private void Painted(object? sender, DrawEventArgs args)
+            => ignore(Volatile.Read(ref _pending) is { } request
+                && args.RhinoDoc?.RuntimeSerialNumber == _document
+                && args.Display is { IsPrinting: false, IsInViewCapture: false }
+                && args.Viewport is { } viewport
+                && viewport.Id == _viewport
+                && viewport.ParentView?.RuntimeSerialNumber == _view.RuntimeSerialNumber
+                && viewport.CameraLocation.EpsilonEquals(request.Camera, RhinoMath.ZeroTolerance)
+                && request.Completed.TrySetResult(unit));
+    }
 
     internal static IO<Unit> Audited(RhinoDoc doc, string phase, IO<Unit> verify)
         => Calls.Each(Seq(verify,
@@ -76,10 +102,4 @@ internal static class DisplayBenchHarness {
                     : throw new InvalidOperationException($"RhinoDoc.Audit failed {phase}:{Environment.NewLine}{audit.Log}")),
                 RhinoFaults.Current.Checked(phase, Console.Error.WriteLine)))
             .Map(unit);
-
-    internal static void Verify(ref EnvIO? scope, IO<Unit>? verify)
-        => Optional(Interlocked.Exchange(ref scope, value: null))
-            .Iter(held => RhinoBenchHost.Run(Calls.Each(Seq(
-                IO.lift(() => verify ?? throw new InvalidOperationException("The display benchmark has no validation.")).Flatten(),
-                IO.lift(held.Dispose).OnMainThread)).Map(unit)));
 }

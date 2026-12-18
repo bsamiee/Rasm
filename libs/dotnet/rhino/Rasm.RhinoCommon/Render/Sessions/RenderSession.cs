@@ -153,13 +153,13 @@ public sealed unsafe record RenderSession {
         => from actual in Camera
            let model = camera.In(actual.Unit)
            from cropped in IO.lift(SourceRegion.Match(
-               Some: source => (model.Pixels == source.Viewport ? Fin.Succ(model) : model.Sized(source.Viewport))
+               Some: source => (model.Pixels == source.Viewport ? model : model.Sized(source.Viewport))
                    .Bind(view => view.Cropped(source.Crop)),
-               None: () => Fin.Succ(model)))
+               None: Fin<CameraView> () => model))
            from padded in IO.lift(Overscan > 0d
                ? cropped.Sized(DataWindow.Size).Bind(view => view.Overscanned(Overscan)).Map(static view => view.Padded)
-               : Fin.Succ(cropped))
-           from framed in IO.lift(padded.Pixels == actual.Pixels ? Fin.Succ(padded) : padded.Sized(actual.Pixels))
+               : cropped)
+           from framed in IO.lift(padded.Pixels == actual.Pixels ? padded : padded.Sized(actual.Pixels))
            select framed;
 
     private IO<CameraView> NativeCamera

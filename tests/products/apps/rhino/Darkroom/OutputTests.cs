@@ -78,7 +78,7 @@ public sealed class OutputTests(Fixtures fixtures) {
         FilePath lens = print.Folder[NamePart.Create("Garden_lens"), FileExtension.Create(".exr")];
         FilePath earlier = FilePath.From(await fixtures.PathAsync("Garden_lens.exr")).ThrowIfFail();
         DeliveryPlan plan = new([
-            new PlannedFile.Print(Guid.NewGuid(), SequenceNumber.MinValue, DateTime.UnixEpoch, 0, 1, print, 2048),
+            new PlannedFile.Print(new KeptGeneration(Guid.NewGuid(), SequenceNumber.MinValue, 1L, DateTime.UnixEpoch), 0, 1, print, 2048),
             new PlannedFile.Auxiliary(new OutputExport.StMap(), lens, 1024),
         ], 8192, print.Folder) {
             Key = Guid.NewGuid(),
@@ -86,6 +86,7 @@ public sealed class OutputTests(Fixtures fixtures) {
             Grades = [],
             Stack = EffectChain.Empty,
             Date = new LocalDate(2026, 12, 16),
+            Names = [],
         };
         DeliveryReading wrong = new(None, [(print, 2001L), (earlier, 901L)], Some(print.Folder), None);
         DeliveryReading finished = wrong with { Written = [(lens, 901L), (print, 2001L)] };

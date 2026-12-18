@@ -4,6 +4,7 @@ using Arches.Profiles;
 using Arches.Widgets;
 using CsCheck;
 using Rasm.Geometry;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Xunit;
@@ -11,6 +12,26 @@ using Xunit;
 namespace Arches.Tests;
 
 public sealed class StandingTests {
+    [Fact]
+    public void AForceMarkerResolvesTheSolvedBedOnItsOwnBayAndOwner() {
+        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1.4d, 1d) { Count = 13, Keystone = true, KeyWidth = 1.5d } };
+        RingSection section = arch.Section.ToFin().ThrowIfFail();
+        Standing solution = Standing.Solve(arch).ThrowIfFail();
+        Guid owner = Guid.NewGuid();
+        const int bay = 2;
+        int ordinal = section.Ring.Count / 2;
+        Key marker = ThrustDrawing.BedKey(owner, bay, ordinal);
+        (int pickedBay, int pickedBed) = ThrustDrawing.SelectedBed(Some(marker), owner).ToFin().ThrowIfFail();
+        Standing.Bed bed = solution.AtBed(pickedBed).ToFin().ThrowIfFail();
+
+        Assert.Equal(bay, pickedBay);
+        Assert.Same(solution.Line.Joints[ordinal], bed.Result);
+        Assert.Equal(section.Across(section.Beds[ordinal]), bed.Result.Joint);
+        Assert.NotEqual(section.Sections[ordinal], bed.Result.Joint);
+        Assert.True(ThrustDrawing.SelectedBed(Some(marker), Guid.NewGuid()).IsNone);
+        Assert.True(solution.AtBed(section.Beds.Count).IsNone);
+    }
+
     [Theory]
     [InlineData(1d)]
     [InlineData(0.3048d)]

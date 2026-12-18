@@ -27,7 +27,7 @@ bench     = ["memray; sys_platform != 'win32'", "psutil", "pytest-benchmark", "p
 fonts     = ["fonttools"]                                                                                               # Probe fonts built in memory
 hosting   = ["anyio", "hypercorn"]                                                                                      # HTTP server a test hosts
 ocio      = ["opencolorio; python_version == '3.13'"]                                                                   # Session OCIO config on Blender's interpreter
-telemetry = ["opentelemetry-test-utils", "structlog"]                                                                   # Telemetry globals reset and logging isolation
+telemetry = ["opentelemetry-api", "opentelemetry-test-utils", "structlog"]                                               # Context, provider state and logging isolation
 
 [project.entry-points.pytest11]
 rasm_testing   = "rasm.testing.plugin"

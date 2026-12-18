@@ -1,7 +1,31 @@
 internal import Color
+private import Containers
 public import SwiftUI
+private import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public struct ResolvedTheme: Equatable, Sendable {
+    public let appearance: ResolvedAppearance
+    public let palette: ResolvedPalette
+    public let uniforms: ThemeUniforms
+    public let spacing: SpacingScale
+    public let radii: CornerRadii
+    public let elevation: Elevation
+    public let motion: MotionScale
+    public let surface: SurfaceConfiguration
+    public let controls: ControlMetrics
+    public let panels: PanelMetrics
+    public let typography: Typography
+    public let hairlineWidth: CGFloat
+    public let focusRingWidth: CGFloat
+
+    public func color(for role: Palette.Role) -> PerceptualColor { palette[role] }
+
+    public func wash(for wash: Palette.InteractionWash) -> PerceptualColor { palette[wash] }
+
+    public func font(for role: Typography.Role) -> Font { typography.font(for: role) }
+}
 
 public struct ThemeUniforms: Equatable, Hashable, Sendable, BitwiseCopyable {
     public let canvas: SIMD4<Float>
@@ -62,15 +86,42 @@ public struct Theme: Equatable, Sendable {
         var metrics = MetricsOverride()
     }
 
+    private struct ResolutionKey: Hashable, Sendable {
+        let paletteRevision: UInt64
+        let appearance: ResolvedAppearance
+    }
+
     private final class Storage: Equatable, Sendable {
         let values: Values
         let spacing: SpacingScale
         let radii: CornerRadii
+        private let resolvedCache = Mutex(BoundedCache<ResolutionKey, ResolvedTheme>(capacity: 16))
 
         init(_ values: Values) {
             self.values = values
             spacing = (values.spacing ?? values.surface.defaultDensity.spacingScale).with(item: values.metrics.itemSpacing, contentPadding: values.metrics.contentPadding)
             radii = (values.radii ?? values.surface.defaultDensity.cornerRadii).with(fixedRadius: values.metrics.cornerRadius)
+        }
+
+        func resolved(for palette: ResolvedPalette, appearance: ResolvedAppearance) -> ResolvedTheme {
+            let key = ResolutionKey(paletteRevision: palette.revision, appearance: appearance)
+            return resolvedCache.withLock { cache in cache.touch(key) }
+                ?? {
+                    let channel = { (role: Palette.Role) in palette[role].linearDisplayP3SIMD4 }
+                    let validPixelLength = appearance.pixelLength.isFinite && appearance.pixelLength > 0 ? appearance.pixelLength : 1.0
+                    let hairline = hairlineStrokeWidth(pixelLength: validPixelLength, contrast: appearance.contrast)
+                    let uniforms = ThemeUniforms(
+                        canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel), overlay: channel(.overlay), primaryInk: channel(.primary),
+                        secondaryInk: channel(.secondary), mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle), accent: channel(.accent),
+                        selection: channel(.selection), scrim: channel(.scrim), shadow: channel(.shadow), cornerRadius: Float(radii.panel), hairlineWidth: Float(hairline),
+                        contrastScale: appearance.contrast == .increased ? 1.5 : 1.0, pixelScale: Float(1.0 / validPixelLength))
+                    let resolved = ResolvedTheme(
+                        appearance: appearance, palette: palette, uniforms: uniforms, spacing: spacing, radii: radii, elevation: values.elevation, motion: values.motion, surface: values.surface,
+                        controls: values.controls, panels: values.panels, typography: values.typography, hairlineWidth: hairline,
+                        focusRingWidth: values.controls.focusRingWidth(for: appearance.contrast))
+                    resolvedCache.withLock { cache in cache[key] = resolved }
+                    return resolved
+                }()
         }
 
         static func == (lhs: Storage, rhs: Storage) -> Bool { lhs === rhs || lhs.values == rhs.values }
@@ -172,24 +223,16 @@ public struct Theme: Equatable, Sendable {
         return surface.usesConcentricCorners ? .concentricMinimum(radius) : .fixed(radius)
     }
 
+    public func resolved(for appearance: ResolvedAppearance) -> ResolvedTheme { storage.resolved(for: colors.resolved(for: appearance), appearance: appearance) }
+
+    public func resolved(in environment: EnvironmentValues) -> ResolvedTheme { storage.resolved(for: colors.resolved(in: environment), appearance: ResolvedAppearance(environment: environment)) }
+
     public func uniforms(colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard, pixelLength: CGFloat = 0.5) -> ThemeUniforms {
-        var environment = AdaptiveColor.environment(for: colorScheme, contrast: contrast)
-        environment.displayScale = pixelLength.isFinite && pixelLength > 0 ? 1.0 / pixelLength : 1.0
-        return uniforms(in: environment)
+        let scale = pixelLength.isFinite && pixelLength > 0 ? 1.0 / pixelLength : 1.0
+        return resolved(for: ResolvedAppearance(colorScheme: colorScheme, contrast: contrast, displayScale: scale)).uniforms
     }
 
-    public func uniforms(in environment: EnvironmentValues) -> ThemeUniforms {
-        let resolved = colors.resolved(in: environment)
-        let channel = { (role: Palette.Role) in resolved[role].linearDisplayP3SIMD4 }
-        let pixelLength = environment.pixelLength
-        let contrast = environment.colorSchemeContrast
-        let validPixelLength = pixelLength.isFinite && pixelLength > 0 ? pixelLength : 1.0
-        return ThemeUniforms(
-            canvas: channel(.canvas), surface: channel(.surface), panel: channel(.panel), overlay: channel(.overlay), primaryInk: channel(.primary), secondaryInk: channel(.secondary),
-            mutedInk: channel(.muted), border: channel(.border), borderSubtle: channel(.borderSubtle), accent: channel(.accent), selection: channel(.selection), scrim: channel(.scrim),
-            shadow: channel(.shadow), cornerRadius: Float(radii.panel), hairlineWidth: Float(hairlineStrokeWidth(pixelLength: validPixelLength, contrast: contrast)),
-            contrastScale: contrast == .increased ? 1.5 : 1.0, pixelScale: Float(1.0 / validPixelLength))
-    }
+    public func uniforms(in environment: EnvironmentValues) -> ThemeUniforms { resolved(in: environment).uniforms }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -197,6 +240,13 @@ public struct Theme: Equatable, Sendable {
 extension EnvironmentValues {
     @Entry package var configuredTheme: Theme = .system
     @Entry public var themeAccent: AdaptiveColor?
+    @Entry public var colorSchemeContrastOverride: ColorSchemeContrast?
+
+    public var effectiveColorSchemeContrast: ColorSchemeContrast { colorSchemeContrastOverride ?? colorSchemeContrast }
+
+    public var resolvedAppearance: ResolvedAppearance { ResolvedAppearance(environment: self) }
+
+    public var resolvedTheme: ResolvedTheme { theme.resolved(in: self) }
 
     public var theme: Theme {
         get {
@@ -243,6 +293,8 @@ private struct MotionAnimationModifier<Value: Equatable>: ViewModifier {
 }
 
 extension View {
+    public func colorSchemeContrastOverride(_ contrast: ColorSchemeContrast?) -> some View { environment(\.colorSchemeContrastOverride, contrast) }
+
     public func motionPolicy(_ policy: MotionPolicy) -> some View { modifier(MotionPolicyScope()).transformEnvironment(\.requestedMotionPolicy) { inherited in inherited = max(inherited, policy) } }
 
     public func motionAnimation(_ token: MotionScale.Token, value: some Equatable, fallback: MotionFallback = .fade, isTracking: Bool = false) -> some View {

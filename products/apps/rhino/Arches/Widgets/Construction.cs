@@ -1,14 +1,17 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Arches.Commands;
 using Arches.Profiles;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Interfaces;
 using Rhino.Display;
 using Rhino.DocObjects;
 using static Arches.Widgets.GuideDrawing;
@@ -56,6 +59,8 @@ internal static class Construction {
         WidgetPart right = WidgetPart.Anchored(face.PointAt(span / 2d, 0d));
         WidgetPart foot = WidgetPart.Anchored(face.Origin);
         WidgetPart head = WidgetPart.Anchored(face.PointAt(0d, span));
+        Option<DraftingAids> aids = Optional(state.Document.Views.ActiveView).Map(static view => DraftingAids.Current(view.ActiveViewport));
+        ArchIncrements increments = ArchIncrements.Current;
         Scalar width = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
         Scalar upright = ScalarPoint.OnScreen(foot).Distance(ScalarPoint.OnScreen(head));
         Scalar spacious = (width >= 105d) * (upright >= 56d);
@@ -72,16 +77,21 @@ internal static class Construction {
         Readout follows = held.Reach.IsSome
             ? Readout.Of($"{held.Type.Title}  ·  {Readout.Of(value / span, Scale.Percent.Notation)} of span")
             : Readout.Of($"{held.Type.Title}  ·  Span {Readout.Length(span)}");
+        Option<Line> plumb = aids.Bind(grid => grid.Lattice(arch.Span.Frame.YAxis));
+        Scalar free = Scalar.Held(KeyModifiers.Option).Max(increments.Enabled || plumb.IsSome ? 0d : 1d - Scalar.Held(KeyModifiers.Shift));
+        Readout mode = plumb.Map(line => Readout.Of($"Grid {Readout.Length(line.Length)}")).IfNone(() =>
+            increments.PartsOfSpan ? "Parts of span" : "Metre increments");
+        Readout precision = ((Readout)"Free").Shown(free) + mode.Shown(1d - free);
         Handle placed = crown with {
             Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(beside, side * (edge + 29d * unit), at * factor)),
-            Follows = follows,
-            Graduations = Graduation.Linear(state.Units),
+            Follows = follows + "  ·  " + precision,
+            Graduations = increments.Lengths(held),
         };
         Option<(Property<ArchState, double> Span, double Anchor)> spanEdit = ArchGuides.Feet.Map(static (end, index) => (end.Span, end.Heading, Anchor: 0.5d * index))
             .Rev().Find(end => state.Holds(end.Span) || state.Holds(end.Heading)).Map(static end => (end.Span, end.Anchor));
         (Property<ArchState, double> spanProperty, double anchor) = spanEdit.IfNone(() => held.Draft.Exists(static draft => draft.Centered)
             ? (ArchGuides.BothFeet, 0.5d) : (ArchGuides.Span, 0d));
-        Widget grid = Field(state, state.Of(spanProperty), held.Turned ? 1d - anchor : anchor, rise, factor, extent, heightLimit);
+        Widget grid = Field(state, state.Of(spanProperty), held.Turned ? 1d - anchor : anchor, rise, factor, extent, heightLimit, aids, increments);
         Widget datums = new WidgetPart(new Primitive.Path(face.PointAt(-extent, 0d), face.PointAt(extent, 0d))) {
             Style = s_line with { Opacity = Some<Scalar>(0.53d) },
         }
@@ -126,32 +136,42 @@ internal static class Construction {
         return (double.Max(double.Abs(contour.Min.X), double.Abs(contour.Max.X)), contour.Max.Y);
     }
 
-    private static Widget Field(WidgetState<ArchState> state, Bound<double> width, double anchor, Bound<double> rise, double factor, double extent, double top) {
+    private static Widget Field(WidgetState<ArchState> state, Bound<double> width, double anchor, Bound<double> rise, double factor, double extent, double top,
+        Option<DraftingAids> aids, ArchIncrements increments) {
         Arch arch = state.Value.Arch;
         double span = arch.Length;
         Rhino.Geometry.Plane plane = arch.Facing;
         double sign = double.CopySign(1d, arch.Rise);
-        Seq<Graduation> divisions = Graduation.Linear(state.Units);
-        Primitive.Ruler Lines(Rail rail, Interval across, Bound snap)
-            => new(rail, divisions) {
+        Seq<Graduation> divisions = increments.Lengths(state.Value);
+        Primitive.Ruler Lines(Primitive.Path path, Point3d start, Point3d zero, Vector3d dir, double pace, double length, Interval across, Bound snap) {
+            Option<Line> lattice = aids.Bind(visible => visible.Lattice(dir));
+            double offset = lattice.Match(line => line.ClosestParameter(start) * line.Length * pace, () => (start - zero) * dir * pace);
+            Rail rail = new(path, offset, offset + pace * length);
+            Seq<Graduation> ticks = lattice.Map(line => toSeq(Enumerable.Range(0, double.ILogB(double.MaxValue))
+                .Select(power => double.ScaleB(line.Length * double.Abs(pace), power)).TakeWhile(step => step <= 2d * (extent + top))
+                .Select(step => new Graduation(step, Scale.Length.Notation)))).IfNone(divisions);
+            return new(rail, ticks) {
                 Facing = new RulerFacing.In(plane) { Grid = Some((across, 0.75d, 320d, 252d)) },
-                Spacing = 56d, TickSpacing = 12d, Labeled = false, Ends = false, SnapTo = Some(snap),
+                Spacing = 56d, TickSpacing = 12d, Labeled = false, Ends = false, SnapTo = lattice.IsNone ? Some(snap) : None,
             };
+        }
         Primitive.Ruler Across(double from, double to, double zero, double pace) {
             bool reverse = from > to;
-            Rail distance = new(new Primitive.Path(plane.PointAt(from, 0d), plane.PointAt(to, 0d)), (from - zero) * pace, (to - zero) * pace);
-            return Lines(distance, reverse ? new Interval(-top, arch.Stilt) : new Interval(-arch.Stilt, top), width);
+            Point3d start = plane.PointAt(from, 0d);
+            return Lines(new Primitive.Path(start, plane.PointAt(to, 0d)), start, plane.PointAt(zero, 0d), plane.XAxis * (reverse ? -1d : 1d),
+                double.Abs(pace), double.Abs(to - from), reverse ? new Interval(-top, arch.Stilt) : new Interval(-arch.Stilt, top), width);
         }
         Seq<Primitive> spanGrid = anchor switch {
             0d => [Across(-extent, extent, -span / 2d, 1d)],
             1d => [Across(extent, -extent, span / 2d, -1d)],
             _ => [Across(0d, extent, 0d, 2d), Across(0d, -extent, 0d, -2d)],
         };
-        Primitive.Path vertical = new(plane.PointAt(0d, -arch.Stilt), plane.PointAt(0d, top));
-        (Bound<double> height, Rail upright) = state.Holds(ArchGuides.Stilt)
-            ? (state.Of(ArchGuides.Stilt), new Rail(vertical, 0d, arch.Stilt + top))
-            : (rise, new Rail(vertical, -sign * arch.Stilt / factor, sign * top / factor));
-        return new WidgetPart(spanGrid.Add(Lines(upright, new Interval(-extent, extent), height))) {
+        Point3d floor = plane.PointAt(0d, -arch.Stilt);
+        Primitive.Path vertical = new(floor, plane.PointAt(0d, top));
+        bool ground = state.Holds(ArchGuides.Stilt);
+        Primitive.Ruler upright = Lines(vertical, floor, ground ? floor : plane.Origin, plane.YAxis, ground ? 1d : sign / factor,
+            arch.Stilt + top, new Interval(-extent, extent), ground ? state.Of(ArchGuides.Stilt) : rise);
+        return new WidgetPart(spanGrid.Add(upright)) {
             Style = s_line with {
                 Stroke = Wash(Ink, 0.30d, 0.26d),
                 Ink = Wash(Ink, 0.11d, 0.08d),

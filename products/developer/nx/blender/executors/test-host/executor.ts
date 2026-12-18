@@ -39,7 +39,7 @@ const testHost = executor(
         artifactsPath: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Directory for test artifacts, defaulting to BLENDER_TEST_ARTIFACTS or the workspace artifacts directory' })),
         gpuBackend: Schema.optionalKey(Schema.Literals(['auto', 'metal', 'vulkan', 'opengl']).annotate({ description: 'Explicit GPU backend passed to Blender via --gpu-backend (auto resolves metal on macOS and vulkan on Linux)' })),
         timeout: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0)).annotate({ description: 'Session timeout in seconds passed to the script of the support package' })),
-        debugCycles: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Pass --debug-cycles to Blender for Cycles timing and memory metrics' })),
+        debugCycles: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Capture Blender Cycles timing and render progress logs' })),
         smoke: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Runs every benchmark of the workspace once and reports it with no comparison' })),
         base: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Ref whose merge base with HEAD a benchmark comparison measures as its base, defaulting to the nx.json base' })),
         ...BenchGate.options({ instructionMinDeltaRatio: 0.01, allocTolerance: 0.05 }),
@@ -135,15 +135,18 @@ const testHost = executor(
         const compared = Effect.fnUntraced(function* () {
             const gate = yield* BenchGate.open({ ecosystem: 'blender', suite: suiteName, gpu, artifact: path.join(directory, 'suite.json'), ...floors, ...thresholds });
             const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) });
-            const listed = yield* Effect.forEach(Array.dedupe(built.map((file) => path.dirname(file))), (folder) => Effect.map(NxWorkspace.list(path.join(tree, folder)), Array.map((name) => path.join(folder, name))));
+            const listed = yield* Effect.forEach(Array.dedupe(built.map((file) => path.dirname(file))), (folder) =>
+                Effect.map(
+                    NxWorkspace.list(path.join(tree, folder)),
+                    Array.map((name) => path.join(folder, name)),
+                ),
+            );
             const prior = yield* (yield* NxWorkspace.decodeFile(Manifest, manifest, { root: tree, ...Manifest.decoding })).archive(tree, listed.flat(), subject);
             return yield* gate.paired({ base: () => measured(tree, prior), head: () => measured(root, archive), baseCommit: sha });
         });
         const tested = Effect.fnUntraced(function* () {
             yield* fs.makeDirectory(directory, { recursive: true });
-            const artifacts = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: 'run-' }), (folder, exit) =>
-                Exit.isSuccess(exit) && requestedArtifacts === undefined ? fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie) : Console.log(`Blender test artifacts: ${folder}`),
-            );
+            const artifacts = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: 'run-' }), (folder, exit) => (Exit.isSuccess(exit) && requestedArtifacts === undefined ? fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie) : Console.log(`Blender test artifacts: ${folder}`)));
             yield* session(root, archive, artifacts);
         });
         yield* Match.value({ benchmark, smoke: smoke === true }).pipe(

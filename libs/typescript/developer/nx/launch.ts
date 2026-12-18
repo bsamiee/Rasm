@@ -22,13 +22,9 @@ const decodeHash = Schema.decodeUnknownEffect(Schema.BigIntFromString);
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HOST_CHANNELS: Record.ReadonlyRecord<string, readonly (typeof Channel.Type)[]> = { appkit: ['display'], blender: ['gpu'], metal: ['gpu', 'display'], rhino: ['profile', 'display'], wpf: ['display'] };
-const CHANNELS = {
-    containers: /^(?:docker|testcontainers)_/iv,
-    display: /^(?:dbus_session_bus_address|display|wayland_display|xauthority)$/iv,
-    gpu: /^(?:metal|mtl)_/iv,
-};
-const PRIVATE = /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_application_support$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
-
+const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:dbus_session_bus_address|display|wayland_display|xauthority)$/iv, gpu: /^(?:metal|mtl)_/iv };
+const PRIVATE =
+    /^(?:appdata$|bash_env$|browser$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_application_support$|launchd_|localappdata$|moz_profile|npm_config_userconfig$|onepassword_|op_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,21 +47,10 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
     const tmp = yield* fs.makeTempDirectoryScoped();
     const home = join(tmp, 'home');
     yield* fs.makeDirectory(home);
-    const excluded = Record.collect(CHANNELS, (channel, pattern) => channels.includes(channel) ? [] : [pattern]).flat();
+    const excluded = Record.collect(CHANNELS, (channel, pattern) => (channels.includes(channel) ? [] : [pattern])).flat();
     const allowed = (name: string) => !PRIVATE.test(name) && !excluded.some((pattern) => pattern.test(name));
     const owner = platform === 'darwin' ? userInfo().homedir : undefined;
-    const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        CFFIXED_USER_HOME: home,
-        APPDATA: home,
-        LOCALAPPDATA: home,
-        TMPDIR: tmp,
-        TMP: tmp,
-        TEMP: tmp,
-        BROWSER: 'true',
-        ...(owner !== undefined && channels.includes('profile') && { HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }),
-    };
+    const environment = { HOME: home, USERPROFILE: home, CFFIXED_USER_HOME: home, APPDATA: home, LOCALAPPDATA: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, BROWSER: 'true', ...(owner !== undefined && channels.includes('profile') && { HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }) };
     const ambient = Record.filter(process.env, (_, name) => allowed(name));
     const agents = [process.env['SSH_AUTH_SOCK'], process.env['GPG_AGENT_INFO']?.split(':')[0]].filter(Predicate.isString).filter(isAbsolute);
     const profile = [
@@ -116,10 +101,7 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
         ...(channels.includes('display') ? [] : ['(deny appleevent-send lsopen)', '(deny mach-lookup (global-name-prefix "com.apple.windowserver") (global-name-prefix "com.apple.lsd.") (global-name-prefix "com.apple.coreservices.launchservicesd"))']),
         ...(channels.includes('profile') ? [] : ['(deny file-read* (owner "/Library/Application Support"))']),
     ].join('\n');
-    const confine = UndefinedOr.match(owner, {
-        onUndefined: () => Function.identity,
-        onDefined: (user) => ChildProcess.prefix('/usr/bin/sandbox-exec', ['-D', `OWNER=${user}`, ...agents.flatMap((socket, index) => ['-D', `AGENT${index}=${socket}`]), '-p', profile]),
-    });
+    const confine = UndefinedOr.match(owner, { onUndefined: () => Function.identity, onDefined: (user) => ChildProcess.prefix('/usr/bin/sandbox-exec', ['-D', `OWNER=${user}`, ...agents.flatMap((socket, index) => ['-D', `AGENT${index}=${socket}`]), '-p', profile]) });
     const own = (command: ChildProcess.Command): ChildProcess.Command =>
         ChildProcess.isPipedCommand(command)
             ? own(command.left).pipe(ChildProcess.pipeTo(own(command.right), command.options))

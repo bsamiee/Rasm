@@ -344,7 +344,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
     expected_build = options.expected_build if options.expected_build is not None else (os.environ.get("BLENDER_BUILD_HASH") or None)
     startup = (str(binary), "--offline-mode", "--factory-startup")
     gpu = ("--gpu-backend", options.gpu_backend.value, "--debug-gpu-backend-no-fallback") if options.gpu_backend is not None else ()
-    cycles = ("--debug-cycles", "--verbose", "2") if options.debug_cycles else ()
+    cycles = ("--log", "cycles,render") if options.debug_cycles else ()
     site_candidates = (*(location for name in ("purelib", "platlib") if (location := sysconfig.get_path(name))), *site.getsitepackages())
     site_paths = tuple(dict.fromkeys(str(resolved) for raw in site_candidates if (resolved := Path(raw).resolve()).is_dir()))
 
@@ -435,7 +435,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--blender-bin", default=None, help="Blender executable path or name (default: BLENDER_BIN or blender on PATH).")
     parser.add_argument("--expected-build", default=None, help="Expected Blender build hash (default: BLENDER_BUILD_HASH when set).")
     parser.add_argument("--timeout", type=int, default=None, help=f"Session timeout in seconds (default: {', '.join(f'{mode} {mode.deadline}' for mode in RunMode)}).")
-    parser.add_argument("--debug-cycles", action="store_true", help="Pass --debug-cycles --verbose 2 to Blender.")
+    parser.add_argument("--debug-cycles", action="store_true", help="Capture Blender's Cycles timing and render progress logs.")
     parsed, remainder = parser.parse_known_args(argv)
     if parsed.timeout is not None and parsed.timeout <= 0:
         parser.error("--timeout must be positive")

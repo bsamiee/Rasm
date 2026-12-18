@@ -105,7 +105,21 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
             const baselineMedian = Sample.of(old).median;
             const candidateMedian = Sample.of(next).median;
             const deltaRatio = Math.expm1(shift);
-            return { statistic, baselineMedian, candidateMedian, n: values.length, deltaRatio, lower: Math.expm1(lower), upper: Math.expm1(upper), pValue, resolution, tolerance: Number.max(baselineMedian * ratio, pair.unit === 'ns' ? this.noiseFloorNs : 0), delta: baselineMedian * deltaRatio, invalid, underpowered: values.length < MIN_PAIRED_ROUNDS };
+            return {
+                statistic,
+                baselineMedian,
+                candidateMedian,
+                n: values.length,
+                deltaRatio,
+                lower: Math.expm1(lower),
+                upper: Math.expm1(upper),
+                pValue,
+                resolution,
+                tolerance: Number.max(baselineMedian * ratio, pair.unit === 'ns' ? this.noiseFloorNs : 0),
+                delta: baselineMedian * deltaRatio,
+                invalid,
+                underpowered: values.length < MIN_PAIRED_ROUNDS,
+            };
         });
     }
 
@@ -151,14 +165,7 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
         const [, comparisons] = Array.mapAccum(measured, 0, (index, { pair: { benchmark, metric, baseline: series, unit }, reading: { invalid, underpowered, resolution, tolerance, delta, ...reading } }) => {
             const qValue = reading.pValue === undefined ? undefined : adjusted[index];
             const changed = (qValue === undefined || qValue < this.alpha) && Math.abs(delta) > tolerance;
-            const outcome = Match.value({
-                invalid,
-                underpowered: underpowered || (reading.pValue !== undefined && resolution >= this.alpha / family.length),
-                changed,
-                improved: delta * POLARITY_SIGN[series.polarity] <= 0,
-                budget: series.budget,
-                statistic: reading.statistic,
-            }).pipe(
+            const outcome = Match.value({ invalid, underpowered: underpowered || (reading.pValue !== undefined && resolution >= this.alpha / family.length), changed, improved: delta * POLARITY_SIGN[series.polarity] <= 0, budget: series.budget, statistic: reading.statistic }).pipe(
                 Match.when({ invalid: true }, () => ({ status: 'insufficient', reason: 'invalid-observations' }) as const),
                 Match.when({ underpowered: true }, () => ({ status: 'insufficient', reason: 'insufficient-resolution' }) as const),
                 Match.when({ changed: false }, () => ({ status: 'unchanged', reason: undefined }) as const),

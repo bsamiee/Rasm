@@ -9,7 +9,6 @@ using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Runtime.Notifications;
 using Rhino.UI;

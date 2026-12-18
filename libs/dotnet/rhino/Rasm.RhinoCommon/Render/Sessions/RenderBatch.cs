@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
@@ -39,7 +38,8 @@ public sealed record RenderMoment(Option<SequenceNumber> Number, Option<NodaTime
     public static IO<Seq<RenderMoment>> Of(RhinoDoc doc, AnimationSequence sequence, double frameRate = 24d, Option<CameraView> opening = default)
         => sequence.Kind switch {
             AnimationKind.Sun { Place: var place, North: var north, Window: var window } => IO.lift(Of(window, frameRate, [SunSite.Located(place, north)])),
-            _ => sequence.Resolve(doc, opening).Bind(track => IO.lift(Of(track, frameRate))),
+            AnimationKind.Orbit or AnimationKind.Turntable or AnimationKind.CameraAndTarget or AnimationKind.Flythrough or AnimationKind.Keyframes =>
+                sequence.Resolve(doc, opening).Bind(track => IO.lift(Of(track, frameRate))),
         };
 
     public static Fin<Seq<RenderMoment>> Of(CameraTrack track, double frameRate = 24d)
@@ -134,7 +134,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
     public IO<BatchProgress> Run(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, Option<BatchProgress> resumed = default)
         => from valid in IO.lift(Calls.Each(Takes, static (take, index) => {
             Seq<RenderMoment> shots = take.Shots;
-            return Fault.Unless(shots.Count == 1 || (shots.ForAll(static shot => shot.Number.IsSome)
+            return Fault.Unless(shots.Count is 1 || (shots.ForAll(static shot => shot.Number.IsSome)
                 && shots.Zip(shots.Tail).ForAll(static pair => pair.First.Position < pair.Second.Position)),
                 RhinoReason.Invalid, take.Moments.Map(static moment => moment.Number), index);
         }))
@@ -160,7 +160,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
 
         IO<TakeProgress> Attempt(TakeProgress prior, int retry)
             => IO.lift(() => new TakeJournal(prior with { Attempts = checked(prior.Attempts + 1), FinishedAt = None }, Record))
-                .Bind(current => Process(current) | @catch(static error => !error.Is(Errors.Cancelled) && !error.IsCancellation && !DataReason.Fenced.IsCauseOf(error),
+                .Bind(current => Process(current) | @catch(static error => !error.Is(Errors.Cancelled) && !DataReason.Fenced.IsCauseOf(error),
                     error => current.Read.Bind(held => Failed(held with { PriorFailure = Some(error.Message) }, held.Last == prior.Last ? retry : 0, error))));
 
         IO<TakeProgress> Process(TakeJournal current)

@@ -16,7 +16,6 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Mounting;
 using Rasm.UI.Plotting;
 using Rhino;
 using Wacton.Unicolour;
@@ -129,7 +128,8 @@ internal sealed record TestBand(int Index, string Label, bool Current, Option<Ef
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     Option<(int Index, long Started)> Filling = default) {
-    internal object Session { get; } = new();
+    internal Guid Session { get; } = Guid.CreateVersion7();
+    internal ComparisonPage Comparison => new(Session, Page);
     public int Page { get; init; }
 
     internal int PageCount(DarkroomState room) => Source is StripSource.Looks ? ComparisonPage.Count(room.Looks.Stacks.Count) : 1;
@@ -154,12 +154,14 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
         QuantityFormat format = RhinoQuantities.Of(room.Document);
         return Source switch {
             StripSource.Looks => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.Model"),
-                Current: false, None, static state => DarkroomPanel.Interface.Toggle(state.Document, PanelState.Closed))
+                Current: room.ShowingModel, None, static state => DarkroomState.Write(state.Document, view =>
+                    view with { ModelReference = Some(state.Picture.SourceId), Preview = None }))
                 .Cons(ComparisonPage.Of(room.Looks.Stacks, Page).Map((look, index) => {
                     bool current = room.BaseLook.Exists(held => held.Id == look.Id);
                     return (current ? Some(room.Stack) : look.On(room.Stack).ToOption()).Map(stack =>
-                        new TestBand(index + 1, look.Name, current, Some(stack),
-                            state => when(!current, LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, format.Culture))).As()) { Look = Some(look.Id) });
+                        new TestBand(index + 1, look.Name, current && !room.ShowingModel, Some(stack),
+                            state => when(!current, LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, format.Culture))).As()
+                                >> DarkroomState.Write(state.Document, static view => view with { ModelReference = None, Preview = None })) { Look = Some(look.Id) });
                 }).Somes()),
             StripSource.Family family => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(room.Stack), static _ => unitIO)
                 .Cons(EffectRows.Available(room.Stack).Filter(kind => kind.Family == family.Kind).Map((kind, index) =>

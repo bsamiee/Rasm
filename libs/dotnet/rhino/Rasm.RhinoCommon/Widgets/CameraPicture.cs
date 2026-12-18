@@ -442,11 +442,11 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
            from loaded in toSeq(batch.DistinctBy(static picture => picture.Frame)).Filter(picture => !cached.ContainsKey(picture.Frame)).MapM(picture =>
             from wanted in current
             from frame in (Scopes.Acquired(IO.lift(() => picture.Render(resident.Request.Size)).Bind(identity)).Bind(fresh => IO.lift(() => {
-                    IMTLTexture texture = fresh.Texture.Texture;
-                    return Fault.Unless(texture.Device.Handle == resident.Request.Device && texture.TextureType is MTLTextureType.k2D && !texture.FramebufferOnly
-                        && texture.StorageMode is not MTLStorageMode.Memoryless && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(MTLTextureUsage.ShaderRead)),
-                        RhinoReason.Unsupported, fresh.Texture.Shape).Map(_ => fresh);
-                })).Map(Some)
+                IMTLTexture texture = fresh.Texture.Texture;
+                return Fault.Unless(texture.Device.Handle == resident.Request.Device && texture.TextureType is MTLTextureType.k2D && !texture.FramebufferOnly
+                    && texture.StorageMode is not MTLStorageMode.Memoryless && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(MTLTextureUsage.ShaderRead)),
+                    RhinoReason.Unsupported, fresh.Texture.Shape).Map(_ => fresh);
+            })).Map(Some)
                 | @catch(static error => !error.Is(Errors.Cancelled), error =>
                     from reported in IO.lift(() => Session.Failed(error, nameof(CameraPicture)))
                     from retained in Retained(prior, picture.Frame)

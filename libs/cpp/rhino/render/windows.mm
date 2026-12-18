@@ -270,8 +270,15 @@ auto run_effects(IRhRdkRenderWindow& window, const rhino_effect_run& spec, const
 // --- [OVERLAYS]
 
 auto copy_overlay(const rhino_pixels& from, const rhino_pixels& into, std::invocable<const vImage_Buffer&, const vImage_Buffer&> auto convert) -> std::expected<void, values::Rhino_error> {
-    return values::build_from(
+    return values::require(from.region.width == into.region.width && from.region.height == into.region.height, values::Rhino_error::mismatched)
+        .and_then([&] { return values::build_from(
         [&](auto sources, auto targets) {
+            if (from.bottom_up == into.bottom_up) {
+                const vImage_Buffer read{.data = from.data, .height = static_cast<vImagePixelCount>(from.region.height),
+                    .width = static_cast<vImagePixelCount>(from.region.width), .rowBytes = from.stride};
+                const vImage_Buffer written{.data = into.data, .height = read.height, .width = read.width, .rowBytes = into.stride};
+                return values::require(std::invoke(convert, read, written) == kvImageNoError, values::Rhino_error::failed);
+            }
             return values::each(std::views::zip(sources, targets), [&](const auto& rows) {
                 const auto& [source, target] = rows;
                 const vImage_Buffer read{.data = source.data(), .height = 1U, .width = static_cast<vImagePixelCount>(from.region.width), .rowBytes = source.size()};
@@ -280,7 +287,7 @@ auto copy_overlay(const rhino_pixels& from, const rhino_pixels& into, std::invoc
             });
         },
         values::rows_of(from),
-        values::rows_of(into));
+        values::rows_of(into)); });
 }
 
 auto overlay(const rhino_render_overlay& spec, const rhino_pixels& output) -> std::expected<void, values::Rhino_error> {
@@ -296,14 +303,24 @@ auto overlay(const rhino_render_overlay& spec, const rhino_pixels& output) -> st
                 return values::read_dib_pixels(image, [&](const rhino_pixels& from) { return copy_overlay(from, output, convert); }, rhino_pixel_format_bgra8);
             };
             const auto render_dib = [&](std::uint32_t expected_pixel_size, auto finish) {
-                CRhinoRenderOverlays overlays{doc};
-                CRhinoDib dib;
-                return values::all(values::require(output.pixel_size == expected_pixel_size, values::Rhino_error::mismatched),
+                return values::all(
+                    values::require(output.pixel_size == expected_pixel_size, values::Rhino_error::mismatched),
                     values::require(left == 0 && top == 0 && width > 0 && height > 0, values::Rhino_error::out_of_range))
-                    .and_then([&] { return values::require(overlays.CreateOverlays(view, attributes, width, height, flags, combine), values::Rhino_error::failed); })
-                    .and_then([&] { return values::require(overlays.GetOverlay(dib, flags) && dib.IsAllocated(), values::Rhino_error::missing); })
-                    .and_then([&] { return values::require(dib.Width() == width && (dib.Height() == height || dib.Height() == -height), values::Rhino_error::mismatched); })
-                    .and_then([&] { return std::invoke(finish, overlays, dib); });
+                    .and_then([&] { return values::rows_of(output); })
+                    .and_then([&](auto rows) -> std::expected<void, values::Rhino_error> {
+                        if (flags == 0U) {
+                            if (spec.format != rhino_overlay_format_combined)
+                                std::ranges::for_each(rows, [](std::span<std::byte> row) static { std::ranges::fill(row, std::byte{}); });
+                            return {};
+                        }
+                        CRhinoRenderOverlays overlays{doc};
+                        CRhinoDib dib;
+                        return values::require(overlays.CreateOverlays(view, attributes, width, height, flags, combine), values::Rhino_error::failed)
+                            .and_then([&] { return values::require(overlays.GetOverlay(dib, flags) && dib.IsAllocated(), values::Rhino_error::missing); })
+                            .and_then([&] { return values::require(dib.Width() == width && (dib.Height() == height || dib.Height() == -height), values::Rhino_error::mismatched); })
+                            .and_then([&] { return values::require(dib.ColorDepth() == 32, values::Rhino_error::unsupported); })
+                            .and_then([&] { return std::invoke(finish, overlays, dib); });
+                    });
             };
             return values::visit_enumerator(spec.format,
                 values::Overloaded{

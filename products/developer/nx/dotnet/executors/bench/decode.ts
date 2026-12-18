@@ -46,7 +46,15 @@ const Report = Schema.fromJsonString(
 );
 
 const Companion = Schema.fromJsonString(
-    Schema.Record(Schema.NonEmptyString, Schema.Struct({ series: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.Finite)), host: Schema.Struct({ p_core_ratio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) }), error: Schema.optionalKey(Schema.NonEmptyString) })),
+    Schema.Record(
+        Schema.NonEmptyString,
+        Schema.Struct({
+            launches: Schema.Array(Schema.Int.check(Schema.isGreaterThan(0))).check(Schema.isMinLength(2)).pipe(Schema.optionalKey),
+            series: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.Finite)),
+            host: Schema.Struct({ p_core_ratio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) }),
+            error: Schema.optionalKey(Schema.NonEmptyString),
+        }),
+    ),
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -75,15 +83,26 @@ const decodeBdnFullJson = Effect.fnUntraced(function* (
                     const name = [framework, options.includeJob === true ? DisplayInfo : FullName].filter(Predicate.isNotUndefined).join(' :: ');
                     const rows = Measurements.filter(({ IterationMode, IterationStage }) => IterationMode === 'Workload' && IterationStage === 'Actual');
                     const taken = (byCase.get(FullName) ?? []).map(([, sample]) => sample);
-                    const series = taken.flatMap((entry) => Record.toEntries(entry.series));
-                    const launches = Map.groupBy(rows.entries(), ([, { LaunchIndex }]) => LaunchIndex)
-                        .values()
-                        .filter(Array.isArrayNonEmpty)
-                        .toArray();
+                    const declared = taken.flatMap(({ launches }) => Array.fromNullishOr(launches));
+                    const sizes = declared[0];
+                    const indexed = rows.entries().toArray();
+                    const byLaunch = Map.groupBy(indexed, ([, { LaunchIndex }]) => LaunchIndex);
+                    const [covered, groups] = sizes !== undefined && byLaunch.size === 1 && byLaunch.has(0)
+                        ? Array.mapAccum(sizes, 0, (offset, count) => [offset + count, indexed.slice(offset, offset + count)] as const)
+                        : [rows.length, byLaunch.values().toArray()] as const;
+                    const launches = groups.filter(Array.isArrayNonEmpty);
+                    const inconsistent = sizes !== undefined && (covered !== rows.length || launches.length !== sizes.length || declared.some((counts) => counts.length !== sizes.length || counts.some((count, index) => count !== launches[index]?.length)));
                     const invalid = launches.some((launch) => new Set(launch.map(([, row]) => row.IterationIndex)).size !== launch.length || launch.some(([, { Operations, Nanoseconds }]) => Operations <= 0 || Nanoseconds <= 0));
                     const findings = [
-                        ...taken.flatMap(({ error }) => Array.fromNullishOr(error)),
-                        ...series.flatMap(([metric, samples]) => (samples.length === rows.length ? [] : [`${metric}: got ${samples.length}, expected ${rows.length} actual workload samples`])),
+                        ...(inconsistent ? ['Declared launch sizes do not match the actual workload measurements'] : []),
+                        ...taken.flatMap(({ error, launches: counts, series }) => {
+                            const expected = counts?.at(-1) ?? rows.length;
+                            const suffix = counts === undefined ? '' : ' for the final launch';
+                            return [
+                                ...Array.fromNullishOr(error),
+                                ...Record.toEntries(series).flatMap(([metric, samples]) => (samples.length === expected ? [] : [`${metric}: got ${samples.length}, expected ${expected} actual workload samples${suffix}`])),
+                            ];
+                        }),
                         ...(invalid ? ['Actual workload measurements contain duplicate indices or invalid operations or nanoseconds'] : []),
                     ];
                     yield* findings.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${name}: ${findings.join('. ')}` }, file);
@@ -108,10 +127,13 @@ const decodeBdnFullJson = Effect.fnUntraced(function* (
                     const entries = [
                         ...memory,
                         ...metrics,
-                        ...series.map(([metric, samples]) => {
-                            const contract = ITERATIONS[metric] ?? ({ unit: metric.endsWith('_bytes') ? 'bytes' : 'ns', budget: 'latency', sampling: 'sampled' } as const);
-                            return [metric, { ...rounds(samples), ...contract }] as const;
-                        }),
+                        ...taken.flatMap(({ launches: counts, series }) =>
+                            Record.toEntries(series).map(([metric, samples]) => {
+                                const contract = ITERATIONS[metric] ?? ({ unit: metric.endsWith('_bytes') ? 'bytes' : 'ns', budget: 'latency', sampling: 'sampled' } as const);
+                                const reading = counts === undefined ? rounds(samples) : { samples, rounds: Array.make(samples) };
+                                return [metric, { ...reading, ...contract }] as const;
+                            }),
+                        ),
                     ];
                     const repeated = Map.groupBy(entries, ([metric]) => metric)
                         .entries()

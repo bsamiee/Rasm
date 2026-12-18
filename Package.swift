@@ -254,7 +254,7 @@ let unexported: [(target: Target, suite: [String]?)] = [
 
     // --- [SUPPORT]
 
-    (library("TestSupport", "tests/support/swift/TestSupport", ["Files", "ImagingLayout", "ConcurrencyExtras"], swift: suiteSwiftSettings), nil)
+    (library("TestSupport", "tests/support/swift/TestSupport", ["Files", "ImagingLayout"], swift: suiteSwiftSettings), nil)
 ]
 
 let package = Package(

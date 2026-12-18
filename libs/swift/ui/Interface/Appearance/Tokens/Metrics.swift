@@ -359,7 +359,7 @@ private struct ConcentricScrollIndicatorsModifier: ViewModifier {
 
 private struct HairlineBorderModifier<Border: View>: ViewModifier {
     @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
 
     let widthMultiplier: CGFloat
     let stroke: (CGFloat) -> Border

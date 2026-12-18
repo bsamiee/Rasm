@@ -21,10 +21,10 @@ internal sealed class Standing {
     private Standing(ThrustLine line, MasonryRing ring, RingSection section, Option<ThrustBand> leastWithin, Complex gravity) {
         (Line, Weight, LeastWithin) = (line, Complex.Abs(ring.Resultant) / Complex.Abs(gravity), leastWithin);
         IncludesFill = ring.Blocks.Exists(static loads => loads.Count > 1);
-        Pressures = line.Joints.Map(At).Strict();
-        Limiting = Pressures.Max();
+        Beds = line.Joints.Map((joint, ordinal) => new Bed(ordinal, joint, At(joint), line.Joints.Count - 1)).Strict();
+        Limiting = Beds.Max(static bed => bed.Pressure);
         _band = new(() => MiddleThird(section));
-        _traces = new(() => Traced(line, Pressures));
+        _traces = new(() => Traced(line, Beds));
         _stationing = new(() =>
             from path in StationedPolyline.Validated(line.Polygon.Vertices).ToOption()
             from crown in path.Closest(new Complex(0d, section.Profile.Rise))
@@ -49,7 +49,15 @@ internal sealed class Standing {
 
     public BedPressure Limiting { get; }
 
-    public Seq<BedPressure> Pressures { get; }
+    public readonly record struct Bed(int Ordinal, JointThrust Result, BedPressure Pressure, int Last) {
+        public bool IsBearing => Ordinal == 0 || Ordinal == Last;
+        public string Name(System.Globalization.CultureInfo culture) => Ordinal == 0 ? "Left bearing"
+            : Ordinal == Last ? "Right bearing" : string.Create(culture, $"Joint {Ordinal}");
+    }
+
+    public Option<Bed> AtBed(int ordinal) => Beds.At(ordinal);
+
+    public Seq<Bed> Beds { get; }
 
     public (Seq<Complex> Inside, Seq<Complex> Outside) Band => _band.Value;
 
@@ -60,9 +68,9 @@ internal sealed class Standing {
         : Line.Contains(joint, ThrustBand.Ring) ? BedPressure.Edge
         : BedPressure.Departure;
 
-    private static Seq<(BedPressure Pressure, Seq<Complex> Points)> Traced(ThrustLine line, Seq<BedPressure> pressures)
-        => toSeq(pressures.Zip(pressures.Tail, static (first, last) =>
-                first.CompareTo(last) >= 0 ? first : last)
+    private static Seq<(BedPressure Pressure, Seq<Complex> Points)> Traced(ThrustLine line, Seq<Bed> beds)
+        => toSeq(beds.Zip(beds.Tail, static (first, last) =>
+                first.Pressure.CompareTo(last.Pressure) >= 0 ? first.Pressure : last.Pressure)
             .Zip(line.Paths, static (pressure, points) => (Pressure: pressure, Points: points))
             .GroupAdjacent(static span => span.Pressure))
             .Map(run => (run.Key, (run.First().Points + toSeq(run.Skip(1)).Bind(static span => span.Points.Tail)).Strict())).Strict();
@@ -114,22 +122,6 @@ internal sealed class Standing {
             BedPressure.Departure when arch.Wall.IsSome => "No compression line in the loaded ring",
             BedPressure.Departure => "Cannot stand alone",
         };
-
-    public string JointCaption(int index, Arch arch, QuantityFormat format) {
-        JointThrust joint = Line.Joints[index];
-        string station = index == Line.Joints.Count - 1 ? "Right bearing" : index is 0 ? "Left bearing" : string.Create(format.Culture, $"Joint {index}");
-        string magnitude = format.Write(Scale.Percent.Notation, Complex.Abs(joint.Force) / Weight);
-        string distance = format.Write(Scale.Length.Notation, double.Abs(joint.EdgeClearance) * arch.Length);
-        string edge = joint.Eccentricity < 0d ? "intrados" : "extrados";
-        string offset = (joint.Normal, Pressures[index]) switch {
-            (< 0d, _) => "Tension required",
-            (0d, _) => "No compression across bed",
-            (_, BedPressure.Departure) => $"{distance} beyond {edge}",
-            (_, BedPressure.Central) => "Compression within middle third",
-            _ => $"{distance} to {edge}",
-        };
-        return $"{station}  {magnitude} of weight\n{offset}";
-    }
 
     private static (Seq<Complex> Inside, Seq<Complex> Outside) MiddleThird(RingSection section) {
         Seq<Joint> profile = section.Middle.Filter(stone => section.Raised(stone) > 0d).Map(stone => {

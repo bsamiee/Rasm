@@ -47,19 +47,19 @@ public static class CameraPlayer {
             let interval = TimeSpan.FromSeconds(1d / playback.FramesPerSecond)
             from started in IO.lift(playback.Clock.GetTimestamp)
             let tick = (from previous in atomicIO(() => current.Value)
-                       from now in IO.lift(() => playback.Clock.GetElapsedTime(started))
-                       let step = long.CreateSaturating(now.TotalSeconds * playback.FramesPerSecond) + (double)playback.StartFrame
-                       let index = Index(step, track.Count, playback.Loop)
-                       let active = Owns(doc, row, serial, id, previous.Counter)
-                           && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && doc.Views.ActiveView?.ActiveViewportID == id
-                       from shown in when(active && index != previous.Index,
-                           from frame in IO.lift(() => track.Frame(index).Bind(view => Fitted(doc, row, view))
-                               .Bind(view => Apply(doc, row, view with { Blur = view.Blur || Some(focus) }, record: false)))
-                           from kept in current.Exchange(_ => (index, row.Viewport.ChangeCounter))
-                           from redraw in IO.lift(row.View.Redraw)
-                           from notified in presented?.Invoke(index) ?? unitIO
-                           select unit).As()
-                       select active && (playback.Loop != CameraLoop.Once || step < track.Count)).Uninterrupted
+                        from now in IO.lift(() => playback.Clock.GetElapsedTime(started))
+                        let step = long.CreateSaturating(now.TotalSeconds * playback.FramesPerSecond) + (double)playback.StartFrame
+                        let index = Index(step, track.Count, playback.Loop)
+                        let active = Owns(doc, row, serial, id, previous.Counter)
+                            && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && doc.Views.ActiveView?.ActiveViewportID == id
+                        from shown in when(active && index != previous.Index,
+                            from frame in IO.lift(() => track.Frame(index).Bind(view => Fitted(doc, row, view))
+                                .Bind(view => Apply(doc, row, view with { Blur = view.Blur || Some(focus) }, record: false)))
+                            from kept in current.Exchange(_ => (index, row.Viewport.ChangeCounter))
+                            from redraw in IO.lift(row.View.Redraw)
+                            from notified in presented?.Invoke(index) ?? unitIO
+                            select unit).As()
+                        select active && (playback.Loop != CameraLoop.Once || step < track.Count)).Uninterrupted
             let restore = from previous in atomicIO(() => current.Value)
                           from restored in when(previous.Index >= 0 && Owns(doc, row, serial, id, previous.Counter),
                               IO.lift(() => Applied(doc, row, opening, record: false).Map(_ => { focus.Write(info); return unit; }))

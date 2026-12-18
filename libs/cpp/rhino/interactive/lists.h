@@ -143,7 +143,9 @@ typedef enum __attribute__((flag_enum)) rhino_drag_flags : uint32_t {
     rhino_drag_flags_draw_bounds = 1U << 9U,
     rhino_drag_flags_shaded_meshes = 1U << 10U,
     rhino_drag_flags_scrub = 1U << 11U,
-    rhino_drag_flags_grid_snap = 1U << 12U
+    rhino_drag_flags_grid_snap = 1U << 12U,
+    rhino_drag_flags_ruler_snap = 1U << 13U,
+    rhino_drag_flags_free_ruler = 1U << 14U
 } rhino_drag_flags;
 
 typedef enum rhino_snap_curve_extent : uint32_t { rhino_snap_curve_extent_segment, rhino_snap_curve_extent_infinite, rhino_snap_curve_extent_ray } rhino_snap_curve_extent;

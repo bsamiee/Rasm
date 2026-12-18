@@ -65,6 +65,31 @@ public struct WindowState: Equatable, Sendable {
     public var availableScreenHeight: CGFloat { max(0, screenVisibleFrame.height - chromeHeight) }
 }
 
+public struct WindowVisibility: Equatable, Hashable, Sendable {
+    public let windowNumber: Int
+    public let isVisible: Bool
+    public let isOccluded: Bool
+    public let isMiniaturized: Bool
+
+    public static let detached = Self(windowNumber: 0, isVisible: false, isOccluded: true, isMiniaturized: false)
+
+    public init(windowNumber: Int = 0, isVisible: Bool = false, isOccluded: Bool = true, isMiniaturized: Bool = false) {
+        self.windowNumber = windowNumber
+        self.isVisible = isVisible
+        self.isOccluded = isOccluded
+        self.isMiniaturized = isMiniaturized
+    }
+
+    public init(_ state: WindowState) {
+        self.init(windowNumber: state.windowNumber, isVisible: state.isVisible, isOccluded: state.isOccluded, isMiniaturized: state.isMiniaturized)
+    }
+
+    public var isEffectivelyVisible: Bool { isVisible && !isOccluded && !isMiniaturized }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extension EnvironmentValues { @Entry public var windowState: WindowState = .detached }
+extension EnvironmentValues {
+    @Entry public var windowState: WindowState = .detached
+    @Entry public var windowObserver: WindowObserver?
+}

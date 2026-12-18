@@ -123,9 +123,11 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 }
 
 internal closed record PlannedFile(FilePath Destination, long EstimatedBytes) {
-    internal sealed record Print(Guid View, SequenceNumber Moment, DateTime SavedAt, int Index, int Count, FilePath Destination, long EstimatedBytes)
+    internal sealed record Print(KeptGeneration Source, int Index, int Count, FilePath Destination, long EstimatedBytes)
         : PlannedFile(Destination, EstimatedBytes) {
-        public Option<NodaTime.Duration> Time { get; init; }
+        public Guid View => Source.Entry;
+        public SequenceNumber Moment => Source.Moment;
+        internal Option<NodaTime.Duration> LegacyTime { get; init; }
         public Option<double> PrintDensity { get; init; }
         public Option<PixelExtent> Extent { get; init; }
         public UnitSystem PrintUnit { get; init; }
@@ -133,12 +135,12 @@ internal closed record PlannedFile(FilePath Destination, long EstimatedBytes) {
     }
 
     internal sealed record Auxiliary(OutputExport Export, FilePath Destination, long EstimatedBytes) : PlannedFile(Destination, EstimatedBytes) {
-        public Option<(Guid View, SequenceNumber Moment)> LensFrame { get; init; }
+        public Option<KeptGeneration> LensFrame { get; init; }
         public Option<CameraView> Camera { get; init; }
         public Option<Rectangle> Region { get; init; }
 
         public IO<Unit> Encoded(RhinoDoc doc, DeliveryPlan plan, Stream stream)
-            => Export.Encoded(doc, LensFrame.Bind(frame => plan.Grades.Find(frame.View)).IfNone(plan.Stack), stream, Camera, window: Region);
+            => Export.Encoded(doc, LensFrame.Bind(frame => plan.Grades.Find(frame.Entry)).IfNone(plan.Stack), stream, Camera, window: Region);
     }
 
     public Option<Guid> Entry => this is Print print ? Some(print.View) : None;
@@ -170,12 +172,12 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
             .Bind(static size => PixelExtent.Validated(size.Width, size.Height).ToOption());
     }
 
-    private static IO<Option<FrameInfo>> Frame(QueuedRender entry, (SequenceNumber Moment, DateTime At) saved)
-        => KeptFrames.Metadata(entry.Id, saved.Moment.To(), KeptSize.Print, static file =>
+    private static IO<Option<FrameInfo>> Frame(KeptGeneration saved)
+        => KeptFrames.Metadata(saved, KeptSize.Print, static file =>
             from camera in KeptFrames.Field<CameraView>(file, nameof(CameraView))
             from region in KeptFrames.Field<Rectangle>(file, nameof(RenderSession.DataWindow))
             from guides in KeptFrames.Field<Seq<GuideRole>>(file, nameof(GuideRole))
-            select new FrameInfo(camera, region, guides.Map(static roles => roles.Map<RenderChannel>(static role => role.Channel).Strict())), Some(saved.At));
+            select new FrameInfo(camera, region, guides.Map(static roles => roles.Map<RenderChannel>(static role => role.Channel).Strict())));
 
     // --- [PLANNING]
 
@@ -199,12 +201,12 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
            from kept in prints.MapM(entry =>
                let selected = included.Find(entry.Id)
            from moments in entry.Series.IsSome
-               ? KeptFrames.Written(entry.Id, KeptSize.Print).Map(index => index.Filter(row =>
+               ? KeptFrames.Index(entry.Id).Map(index => index.Filter(row =>
                    selected.Map(positions => positions.Contains(row.Moment)).IfNone(row.Moment.To() < entry.Frames)).Strict())
                : selected.ForAll(positions => positions.Contains(SequenceNumber.MinValue))
-                   ? KeptFrames.Written(entry.Id, 0, KeptSize.Print).Map(static written => written.Map(at => (Moment: SequenceNumber.MinValue, At: at)).ToSeq())
-                   : IO.pure(Seq<(SequenceNumber Moment, DateTime At)>())
-           from frames in (capture.ExportStMap ? moments : moments.Take(1)).MapM(saved => Frame(entry, saved))
+                   ? KeptFrames.At(entry.Id, 0).Map(static written => written.ToSeq())
+                   : IO.pure(Seq<KeptGeneration>())
+           from frames in (capture.ExportStMap ? moments : moments.Take(1)).MapM(Frame)
            let fallback = frames.Head.Flatten()
            select (Entry: entry, Moments: moments, Frames: moments.Map((moment, index) =>
                (Saved: moment, Info: capture.ExportStMap ? frames[index] : fallback)).Strict()))
@@ -222,19 +224,19 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
                let density = row.Entry.PrintDensity || Conversions.Present(printSettings.Density is > 0d and < double.PositiveInfinity, printSettings.Density)
                let unit = Optional(row.Entry.Size as RenderSize.Fixed).Bind(static size => size.Print).Map(static print => print.Unit).IfNone(printSettings.Unit)
                select row.Frames.Bind(frame => {
-                   var (moment, at) = frame.Saved;
+                   SequenceNumber moment = frame.Saved.Moment;
                    Option<PixelExtent> extent = frame.Info.Bind(static info => info.Extent) || Optional(row.Entry.Size as RenderSize.Fixed)
                        .Bind(static size => PixelExtent.Validated(size.Pixels.Width, size.Pixels.Height).ToOption());
                    Option<Seq<RenderChannel>> channels = frame.Info.Bind(static info => info.Channels);
-                   Option<CameraView> camera = frame.Info.Bind(static info => info.Camera);
+                   Option<CameraView> recorded = frame.Info.Bind(static info => info.Camera);
                    Option<SequenceNumber> number = row.Entry.Series.Map(_ => moment);
                    return parts.Map((part, index) => (Stem: stem, Name: new OutputName(output.Scope, output.Version, part.Parts, number, part.Extension),
-                       File: (Func<FilePath, PlannedFile>)(path => new PlannedFile.Print(row.Entry.Id, moment, at, index, row.Moments.Count, path,
+                       File: (Func<FilePath, PlannedFile>)(path => new PlannedFile.Print(frame.Saved, index, row.Moments.Count, path,
                            extent.Map(size => part.Target.EstimatedBytes(size, grade, channels)).IfNone(0L)) {
-                           Time = row.Entry.Series.Map(series => NodaTime.Duration.FromSeconds(moment.To() / series.Rate)),
+                           LegacyTime = row.Entry.Series.Map(series => NodaTime.Duration.FromSeconds(moment.To() / series.Rate)),
                            PrintDensity = density, PrintUnit = unit, Extent = extent, Channels = channels,
-                       }))) + (capture.ExportStMap ? camera.Filter(view => OutputExport.HasLensMap(view, grade))
-                           .Map(view => LensQuote(stem, output, number, view, frame.Info.Bind(static info => info.Region), Some((row.Entry.Id, moment)))).ToSeq() : []);
+                       }))) + (capture.ExportStMap ? recorded.Filter(view => OutputExport.HasLensMap(view, grade))
+                           .Map(view => LensQuote(stem, output, number, view, frame.Info.Bind(static info => info.Region), Some(frame.Saved))).ToSeq() : []);
                })
                ).As().Map(static rows => rows.Flatten()))
            from extras in IO.lift(Auxiliary(capture, document, camera.Filter(view => OutputExport.HasLensMap(view, stack))))
@@ -243,7 +245,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
            let represented = ready.Filter(row => !capture.Targets.IsEmpty || capture.ExportStMap && row.Frames.Exists(frame =>
                frame.Info.Bind(static info => info.Camera).Exists(view => OutputExport.HasLensMap(view, grades.Find(row.Entry.Id).IfNone(stack))))).Map(static row => row.Entry)
            from config in IO.lift(ConfigOf(capture, document, represented, grades, stack, names))
-           from key in IO.lift(KeyOf(config, camera, ready.Map(static row => row.Moments)))
+           from key in IO.lift(KeyOf(config, camera, ready.Map(static row => row.Moments), printSettings.Density, printSettings.Unit))
            from journal in DeliveryReceipt.Located(key)
            from received in FilePublication.Read(journal, DeliveryReceipt.Codec)
            from paths in received.Match(
@@ -274,7 +276,7 @@ internal IO<DeliveryPlan> Placed(Option<DeliveryReceipt> stored)
 internal static IO<Unit> Verify(RhinoDoc doc, DeliveryPlan plan, RenderQueue queue, LookLibrary looks, Option<Guid> activeLook, EffectChain stack) {
     Seq<Guid> views = plan.Files.Choose(static file => file switch {
         PlannedFile.Print print => Some(print.View),
-        PlannedFile.Auxiliary auxiliary => auxiliary.LensFrame.Map(static frame => frame.View),
+        PlannedFile.Auxiliary auxiliary => auxiliary.LensFrame.Map(static frame => frame.Entry),
     }).Distinct().Strict();
     HashMap<Guid, QueuedRender> planned = toHashMap(queue.Entries.Map(static entry => (entry.Id, entry)));
     Seq<QueuedRender> entries = views.Choose(planned.Find).Strict();
@@ -288,12 +290,12 @@ internal static IO<Unit> Verify(RhinoDoc doc, DeliveryPlan plan, RenderQueue que
            from named in IO.lift(entries.Traverse(entry =>
                from output in naming.Name(entry)
                from stem in output.Stem.Of(document)
-               select (entry.Id, (Stem: stem, Output: output, Series: entry.Series.IsSome))).As().Map(toHashMap))
+               select (entry.Id, (Stem: stem, Output: output, Series: entry.Series.IsSome))).As().Map(static rows => toHashMap(rows)))
            let names = plan.Files.Zip(plan.Names).Map(row => row.First switch {
                PlannedFile.Print print => named.Find(print.View).Map(entry => (entry.Stem, new OutputName(entry.Output.Scope, entry.Output.Version,
                    parts[print.Index].Parts, Conversions.Present(entry.Series, print.Moment), parts[print.Index].Extension))).IfNone(row.Second),
                PlannedFile.Auxiliary { LensFrame: var lens } => (from frame in lens
-                   from entry in named.Find(frame.View)
+                   from entry in named.Find(frame.Entry)
                    select (entry.Stem, LensName(entry.Output, Conversions.Present(entry.Series, frame.Moment)))).IfNone(row.Second),
            }).Strict()
            from config in IO.lift(ConfigOf(queue.Output, document, entries, grades, stack, names))
@@ -313,12 +315,12 @@ private static Fin<Guid> ConfigOf(OutputCapture capture, Option<FilePath> docume
                .Rows(row.Name.Parts, static (parts, part) => parts.Text(part.To()))
                .Rows(row.Name.Number.ToSeq(), static (number, part) => number.Integer(part.To())))).Id;
 
-private static Fin<Guid> KeyOf(Guid config, Option<CameraView> camera, Seq<Seq<(SequenceNumber Moment, DateTime At)>> moments)
+private static Fin<Guid> KeyOf(Guid config, Option<CameraView> camera, Seq<Seq<KeptGeneration>> moments, double density, UnitSystem unit)
     => camera.Traverse(static value => s_camera.Encode(value)).As()
-        .Map(view => ContentKeys.Of(nameof(DeliveryPlan), hash => hash.Id(config)
+        .Map(view => ContentKeys.Of(nameof(DeliveryPlan), hash => hash.Id(config).Number(density).Integer((int)unit)
             .Rows(view.ToSeq(), static (content, row) => content.Bytes(row.Bytes.Span))
             .Rows(moments, static (content, row) => content.Rows(row,
-                static (frames, frame) => frames.Integer(frame.Moment.To()).Integer(frame.At.Ticks)))).Id);
+                static (frames, frame) => frames.Id(frame.Entry).Integer(frame.Moment.To()).Integer(frame.Generation).Integer(frame.Written.Ticks)))).Id);
 
 private static Fin<Seq<(NamePart Stem, OutputName Name, Func<FilePath, PlannedFile> File)>> Auxiliary(
     OutputCapture capture, Option<FilePath> document, Option<CameraView> camera) {
@@ -335,10 +337,10 @@ private static Fin<Seq<(NamePart Stem, OutputName Name, Func<FilePath, PlannedFi
 }
 
 private static OutputName LensName(FileOutput output, Option<SequenceNumber> number)
-    => new(output.Scope, output.Version, [NamePart.Create("lens")], number, new OutputExport.StMap().Extension.IfNone(FileExtension.Create(".exr")));
+    => new(output.Scope, output.Version, [NamePart.Create("lens")], number, OutputTarget.Exr.Suffix);
 
 private static (NamePart Stem, OutputName Name, Func<FilePath, PlannedFile> File) LensQuote(NamePart stem, FileOutput output,
-    Option<SequenceNumber> number, CameraView camera, Option<Rectangle> region = default, Option<(Guid View, SequenceNumber Moment)> frame = default) {
+    Option<SequenceNumber> number, CameraView camera, Option<Rectangle> region = default, Option<KeptGeneration> frame = default) {
     Size extent = region.Map(static held => held.Size).IfNone(camera.Pixels);
     return (stem, LensName(output, number), path => new PlannedFile.Auxiliary(new OutputExport.StMap(), path,
         long.CreateSaturating((Int128)extent.Width * extent.Height * 4 * sizeof(float))) { Camera = Some(camera), Region = region, LensFrame = frame });
@@ -504,7 +506,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Work(DeliveryReceipt held) {
             HashMap<string, FileReceipt> completed = held.Indexed;
             Seq<PlannedFile> missing = plan.Files.Filter(file => !completed.ContainsKey(file.DisplayName));
-            var prints = toSeq(missing.OfType<PlannedFile.Print>().GroupBy(static print => (print.View, print.Moment, print.SavedAt, print.Time)));
+            var prints = toSeq(missing.OfType<PlannedFile.Print>().GroupBy(static print => print.Source));
             return from printed in prints.FoldM((Progress: held, Failures: Seq<Error>()), (state, group) =>
                        Printed(state, group.Key, toSeq(group)))
                    from auxiliary in toSeq(missing.OfType<PlannedFile.Auxiliary>()).FoldM(printed, (state, file) =>
@@ -514,16 +516,16 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
         }
 
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Printed((DeliveryReceipt Progress, Seq<Error> Failures) state,
-            (Guid View, SequenceNumber Moment, DateTime SavedAt, Option<NodaTime.Duration> Time) frame, Seq<PlannedFile.Print> prints)
-            => (from found in KeptFrames.Find(doc, frame.View, frame.Moment.To(), KeptSize.Print, written: Some(frame.SavedAt))
+            KeptGeneration frame, Seq<PlannedFile.Print> prints)
+            => (from found in KeptFrames.Find(doc, frame, KeptSize.Print)
                 from graded in use(IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, frame))))
                 from print in IO.lift(graded.Print)
-                let dated = print with { Time = frame.Time }
-                let stack = plan.Grades.Find(frame.View).IfNone(plan.Stack)
-                from files in IO.lift(prints.Traverse(file =>
-                    plan.Capture.Targets[file.Index].Staged(dated, stack, density: file.PrintDensity)
-                    .Map(staged => (Path: file.Destination, staged.Write))).As())
-                from saved in Write(state, files)
+                let stack = plan.Grades.Find(frame.Entry).IfNone(plan.Stack)
+                from saved in prints.FoldM(state, (progress, file) =>
+                    (from staged in IO.lift(plan.Capture.Targets[file.Index].Staged(print with { Time = print.Time || file.LegacyTime },
+                         stack, density: file.PrintDensity))
+                     from written in Write(progress, [(file.Destination, staged.Write)])
+                     select written) | @catch(Recoverable, error => Failed(progress, [file.Destination], error)))
                 select saved).Bracket()
                | @catch(Recoverable, error => Failed(state, prints.Map(static file => file.Destination), error));
 

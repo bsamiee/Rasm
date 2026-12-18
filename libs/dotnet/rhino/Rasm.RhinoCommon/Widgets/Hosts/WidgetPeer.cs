@@ -46,18 +46,26 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     // --- [STATE]
 
-    private sealed record Definition(DisplayList List, Seq<CameraPicture> Pictures, HashSet<DisplayImage> Images, bool Keyframed);
+    private sealed record Definition(DisplayList List, Seq<CameraPicture> Pictures, HashSet<DisplayImage> Images, bool Keyframed) {
+        internal bool Repeats(Definition held)
+            => Keyframed == held.Keyframed && List.Values.Span.SequenceEqual(held.List.Values.Span) && Placed(held.Pictures, Pictures);
+    }
 
     private readonly Atom<Option<Definition>> _shown = Atom(Option<Definition>.None);
-    private readonly Atom<Option<DisplayList>> _spare = Atom(Option<DisplayList>.None);
     private readonly Atom<Option<StyleEnvironment>> _environment = Atom(Option<StyleEnvironment>.None);
     private readonly Atom<rhino_handle> _handle = Atom(default(rhino_handle));
     private readonly Atom<HashSet<Key>> _pressed = Atom(HashSet<Key>());
     private readonly Ref<HashMap<DisplayImage, Owned<rhino_handle>>> _images = Ref(HashMap<DisplayImage, Owned<rhino_handle>>());
     private readonly Ref<Option<Owned<Seq<rhino_handle>>>> _attached = Ref(Option<Owned<Seq<rhino_handle>>>.None);
     private Definition? _pending;
+    private DisplayList? _spare;
 
-    private IO<DisplayList> Shown => IO.lift(() => _shown.Value.Map(static held => held.List).ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))));
+    private IO<Definition> Current => IO.lift(() => _shown.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))));
+
+    private IO<DisplayList> Shown => Current.Map(static held => held.List);
+
+    private static bool Placed(Seq<CameraPicture> exposed, Seq<CameraPicture> fresh)
+        => exposed.Count == fresh.Count && exposed.Zip(fresh).ForAll(static pair => pair.First.SamePlacement(pair.Second));
 
     internal ShownWidget Widget
         => new(Native.Call<BoundingBox>(typeof(TState), (session, bounds) => HostNative.rhino_display_list_bounds_read(session, _handle.Value, bounds)), WidgetNeeds.None) {
@@ -81,52 +89,54 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     internal IO<Unit> Refreshed
         => serialize((from fresh in Lowering
-                      from prior in Shown
+                      from prior in Current
                       from defined in Listed(fresh.List, Native.Call<Unit>(typeof(TState), (session, _) => Define(session, fresh, prior)))
                       select unit).Ensuring(RetiredImages).OnMainThread);
 
-    private rhino_status Define(rhino_session* session, Definition fresh, DisplayList shown) {
-        if (_pending is null && fresh.List.Shaped(shown)) {
-            bool animate = !fresh.Keyframed && !_shown.Value.Exists(static held => held.Keyframed) && _pressed.Value.IsEmpty;
-            rhino_status valued = fresh.List.Revalue(session, _handle.Value, shown, animate);
-            return valued is rhino_status.done ? Publish(fresh) : valued;
-        }
+    private rhino_status Define(rhino_session* session, Definition fresh, Definition shown) {
+        Definition? pending = Volatile.Read(ref _pending);
+        Definition held = pending ?? shown;
+        return (fresh.List.Shaped(held.List), pending) switch {
+            (true, _) when fresh.Repeats(held) => Recycled(fresh.List).Return(rhino_status.done),
+            (true, null) => Revalued(session, fresh, shown),
+            (true, not null) or (false, _) => Defined(session, fresh, held.List),
+        };
+    }
 
-        Definition? prior = Interlocked.Exchange(ref _pending, fresh);
-        bool accepted = false;
-        try {
-            rhino_status status = fresh.List.Define(session, _handle.Value, prior?.List ?? shown);
-            accepted = status is rhino_status.done;
-            return status;
-        } finally {
-            if (!accepted)
-                ignore(Interlocked.CompareExchange(ref _pending, prior, fresh));
-        }
+    private rhino_status Revalued(rhino_session* session, Definition fresh, Definition shown) {
+        rhino_status valued = fresh.List.Revalue(session, _handle.Value, shown.List, !fresh.Keyframed && !shown.Keyframed && _pressed.Value.IsEmpty);
+        return valued is rhino_status.done ? Publish(fresh) : Recycled(fresh.List).Return(valued);
+    }
+
+    private rhino_status Defined(rhino_session* session, Definition fresh, DisplayList prior) {
+        Definition? replaced = Interlocked.Exchange(ref _pending, fresh);
+        Fin<rhino_status> status = Try.lift(() => fresh.List.Define(session, _handle.Value, prior)).Run();
+        Unit settled = status.Exists(static held => held is rhino_status.done)
+            ? Optional(replaced).Map(static held => held.List).Map(Recycled).IfNone(unit)
+            : ignore(Interlocked.CompareExchange(ref _pending, replaced, fresh)).Return(Recycled(fresh.List));
+        return settled.Return(status.ThrowIfFail());
     }
 
     internal override rhino_status Adopted(uint hovered)
-        => Interlocked.Exchange(ref _pending, value: null) is { } adopted ? Published(adopted, hovered) : rhino_status.done;
-
-    private rhino_status Published(Definition adopted, uint hovered) {
-        rhino_status status = Publish(adopted, source.Host is WidgetHost.Overlay ? None : Some(hovered));
-        ignore(MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(serialize(RetiredImages.OnMainThread), nameof(WidgetPeer))))).RunSafe());
-        return status;
-    }
+        => Interlocked.Exchange(ref _pending, value: null) is { } adopted
+            ? Publish(adopted, source.Host is WidgetHost.Overlay ? None : Some(hovered))
+                .Return(ignore(MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(serialize(RetiredImages.OnMainThread), nameof(WidgetPeer))))).RunSafe()))
+            : rhino_status.done;
 
     private rhino_status Publish(Definition fresh, Option<uint> hovered = default) {
         Option<Definition> prior = _shown.Value;
-        _shown.Swap(_ => Some(fresh));
         Seq<CameraPicture> exposed = pictures.Value;
-        if (exposed.Count != fresh.Pictures.Count || !exposed.Zip(fresh.Pictures).ForAll(static pair => pair.First.SamePlacement(pair.Second))) {
-            pictures.Swap(_ => fresh.Pictures);
-            Redraw redraw = (exposed + fresh.Pictures).Exists(static picture => picture.Projection is PictureProjection.Standing or PictureProjection.Worn)
-                ? new Redraw.AllViews() : new Redraw.Overlays();
-            ignore(MainLoop.Post(IO.lift(() => _handle.Value.pool != 0).Bind(active => when(active, Commits.Drawn(document, redraw, unitIO)).As())).RunSafe());
-        }
-        hovered.Map(fresh.List.Hovered).Iter(Pointed);
-        prior.Map(static held => held.List.Cleared()).Iter(cleared => ignore(_spare.Swap(_ => Some(cleared))));
-        return rhino_status.done;
+        ignore(_shown.Swap(_ => Some(fresh)));
+        ignore(when(!Placed(exposed, fresh.Pictures), pictures.SwapIO(_ => fresh.Pictures).Map(unit) >> MainLoop.Post(
+            IO.lift(() => _handle.Value.pool is not 0u).Bind(active => when(active, Commits.Drawn(document,
+                (exposed + fresh.Pictures).Exists(static picture => picture.Projection is PictureProjection.Standing or PictureProjection.Worn)
+                    ? new Redraw.AllViews(Deferred: true)
+                    : new Redraw.Overlays(), unitIO)).As()))).As().RunSafe());
+        ignore(hovered.Map(fresh.List.Hovered).Map(Pointed));
+        return prior.Map(static held => held.List).Map(Recycled).IfNone(unit).Return(rhino_status.done);
     }
+
+    private Unit Recycled(DisplayList spent) => ignore(Interlocked.CompareExchange(ref _spare, spent.Cleared(), comparand: null));
 
     private Unit Pointed(Option<Key> key)
         => key == source.ObservedHover.Value ? unit : ignore(source.ObservedHover.Swap(_ => key));

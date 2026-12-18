@@ -204,7 +204,12 @@ const bench = Object.assign(
                         }),
                     );
                     return Array.isReadonlyArrayNonEmpty(runs)
-                        ? Option.some(yield* Effect.map(decodeRuns(runs), (suites) => new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((measured) => (measured.suite === project.name ? measured.benchmarks : measured.benchmarks.map((entry) => ({ ...entry, name: `${measured.suite}/${entry.name}` })))) })))
+                        ? Option.some(
+                              yield* Effect.map(
+                                  decodeRuns(runs),
+                                  (suites) => new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((measured) => (measured.suite === project.name ? measured.benchmarks : measured.benchmarks.map((entry) => ({ ...entry, name: `${measured.suite}/${entry.name}` })))) }),
+                              ),
+                          )
                         : Option.none<Suite>();
                 });
             const scratchFolder = fs.makeTempDirectoryScoped({ prefix: 'bench-swift-' });

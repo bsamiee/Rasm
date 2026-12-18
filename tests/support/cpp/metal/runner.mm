@@ -63,12 +63,13 @@ constexpr std::array gpu_metrics{
     Metric{.name = "pipeline_binary_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "threadgroup_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "tile_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
+    Metric{.name = "render_imageblock_sample_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "resource_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
     Metric{.name = "residency_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
     Metric{.name = "residency_allocations", .sampling = Sampling::context},
     Metric{.name = "max_threads_per_threadgroup", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "simd_width", .polarity = Polarity::higher, .sampling = Sampling::context},
-    Metric{.name = "occupancy_ratio", .polarity = Polarity::higher, .sampling = Sampling::context},
+    Metric{.name = "threadgroup_limit_ratio", .sampling = Sampling::context},
     Metric{.name = "mpix_per_sec", .polarity = Polarity::higher, .sampling = Sampling::context, .unit = Unit::megapixels_per_second}
 };
 
@@ -189,9 +190,10 @@ private:
         state.counters["residency_allocations"] = benchmark::Counter{static_cast<double>(res_metrics.allocation_count)};
         state.counters["max_threads_per_threadgroup"] = benchmark::Counter{static_cast<double>(pipeline.max_threads_per_threadgroup)};
         state.counters["simd_width"] = benchmark::Counter{static_cast<double>(pipeline.simd_width)};
-        state.counters["occupancy_ratio"] = benchmark::Counter{pipeline.occupancy_ratio};
+        state.counters["threadgroup_limit_ratio"] = benchmark::Counter{pipeline.threadgroup_limit_ratio};
         state.counters["threadgroup_bytes"] = benchmark::Counter{static_cast<double>(pipeline.threadgroup_bytes)};
         state.counters["tile_bytes"] = benchmark::Counter{static_cast<double>(pipeline.tile_bytes)};
+        state.counters["render_imageblock_sample_bytes"] = benchmark::Counter{static_cast<double>(pipeline.render_imageblock_sample_bytes)};
         state.counters["pipeline_binary_bytes"] = benchmark::Counter{static_cast<double>(pipeline.binary_bytes)};
         std::ranges::for_each(totals.spans, [&, kind = workload_.mode == Commit_mode::pass_timestamps ? "pass" : "stage"](const auto& span) {
             const auto label = span.first | std::views::transform([](char ch) {
@@ -262,11 +264,15 @@ auto Gpu_session::measure(benchmark::State& state, test::metal::Pipeline_inspect
                         return std::move(checked).and_then(replay);
                     });
                 })
-                .transform([&] {
+                .and_then([&] {
                     const auto cycle = std::span{commands_}.first(offsets_[frames_.size()]);
                     const auto allocation_growth = allocated_after - std::min(allocated_before, allocated_after);
-                    record_digest(state, digest(expected_));
-                    record_counters(state, *totals, inspector.inspect_graph(cycle), allocation_growth);
+                    return inspector.inspect_graph(cycle)
+                        .transform_error([](test::metal::Compute_error error) { return std::move(error.detail); })
+                        .transform([&](const Pipeline_metrics& pipeline) {
+                            record_digest(state, digest(expected_));
+                            record_counters(state, *totals, pipeline, allocation_growth);
+                        });
                 });
         });
 }

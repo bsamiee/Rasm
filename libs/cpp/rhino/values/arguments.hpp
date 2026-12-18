@@ -16,6 +16,7 @@
 #include <span>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "rhino/values/errors.hpp"
@@ -42,6 +43,32 @@ struct Overloaded : Cases..., std::ranges::range_adaptor_closure<Overloaded<Case
 
 template <typename... Cases>
 Overloaded(Cases...) -> Overloaded<Cases...>;
+
+struct Strided_bounds {
+    std::size_t rows;
+    std::size_t row_bytes;
+    std::size_t stride;
+    std::size_t total_bytes;
+};
+
+template <typename Element>
+class Borrowed_span {
+public:
+    explicit Borrowed_span(std::span<const Element> borrowed [[clang::lifetimebound]]) noexcept
+        : held_{borrowed} {}
+
+    explicit Borrowed_span(std::vector<Element> owned) noexcept
+        : held_{std::move(owned)} {}
+
+    auto span() const noexcept -> std::span<const Element> {
+        return std::visit(Overloaded{[](std::span<const Element> view) static noexcept { return view; },
+                              [](const std::vector<Element>& owned) static noexcept -> std::span<const Element> { return owned; }},
+            held_);
+    }
+
+private:
+    std::variant<std::span<const Element>, std::vector<Element>> held_;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -83,6 +110,11 @@ auto filled(Out seed, Rhino_error refusal, Fill fill) -> std::expected<Out, Rhin
 
 // --- [ELEMENTS]
 
+template <std::integral Count>
+constexpr auto bounded_count(std::size_t count) noexcept -> std::expected<Count, Rhino_error> {
+    return std::in_range<Count>(count) ? std::expected<Count, Rhino_error>{static_cast<Count>(count)} : std::unexpected{Rhino_error::out_of_range};
+}
+
 template <typename Element>
 auto elements_of(Element* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::expected<std::span<Element>, Rhino_error> {
     const auto address = std::bit_cast<std::uintptr_t>(first);
@@ -93,11 +125,44 @@ auto elements_of(Element* _Nullable first [[clang::lifetimebound]], std::size_t 
         .transform([=] { return std::views::counted(first, static_cast<std::ptrdiff_t>(count)); });
 }
 
+inline auto bytes_of(const void* _Nullable first [[clang::lifetimebound]], std::size_t length) noexcept -> std::expected<std::span<const std::byte>, Rhino_error> {
+    return elements_of(static_cast<const std::byte*>(first), length);
+}
+
+inline auto writable_bytes_of(void* _Nullable first [[clang::lifetimebound]], std::size_t length) noexcept -> std::expected<std::span<std::byte>, Rhino_error> {
+    return elements_of(static_cast<std::byte*>(first), length);
+}
+
 template <std::ranges::input_range Factors, std::integral Count = std::ranges::range_value_t<Factors>>
 auto product_of(Factors&& factors, Count seed = 1) -> std::expected<Count, Rhino_error> {
     return std::ranges::fold_left(std::forward<Factors>(factors), std::expected<Count, Rhino_error>{seed}, [](std::expected<Count, Rhino_error> held, Count factor) {
         return held.and_then([factor](Count value) { return filled(Count{}, Rhino_error::out_of_range, [value, factor](Count& product) { return !ckd_mul(&product, value, factor); }); });
     });
+}
+
+inline auto strided_bounds(std::size_t rows, std::size_t width, std::size_t element_size, std::size_t stride, std::size_t buffer_length) noexcept -> std::expected<Strided_bounds, Rhino_error> {
+    return require(element_size != 0U && stride / element_size >= width, Rhino_error::invalid)
+        .and_then([=] { return product_of(std::array{rows, stride}); })
+        .and_then([=](std::size_t total) {
+            return require(total <= buffer_length, Rhino_error::out_of_range)
+                .transform([=] { return Strided_bounds{.rows = rows, .row_bytes = width * element_size, .stride = stride, .total_bytes = total}; });
+        });
+}
+
+inline auto disjoint(std::span<const std::byte> left, std::span<const std::byte> right) noexcept -> bool {
+    const auto left_start = std::bit_cast<std::uintptr_t>(left.data());
+    const auto right_start = std::bit_cast<std::uintptr_t>(right.data());
+    return left.empty() || right.empty() || (left_start < right_start ? right_start - left_start >= left.size() : left_start - right_start >= right.size());
+}
+
+template <typename Left, typename Right>
+auto disjoint(std::span<Left> left, std::span<Right> right) noexcept -> bool {
+    return disjoint(std::as_bytes(left), std::as_bytes(right));
+}
+
+template <typename Element, typename Target>
+auto scoped_read(std::span<const Element> source [[clang::lifetimebound]], std::span<Target> target) -> Borrowed_span<Element> {
+    return disjoint(source, target) ? Borrowed_span<Element>{source} : Borrowed_span<Element>{std::vector<Element>{std::from_range, source}};
 }
 
 template <typename Element>

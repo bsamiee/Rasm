@@ -1,6 +1,10 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
+using AppKit;
 using Eto.Drawing;
 using Eto.Forms;
+using Foundation;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -72,7 +76,7 @@ public sealed record SkinDefinition {
         = static load => new View.Flex(PhysicalAxis.Vertical, new View.Text(new Span(load.Status)), new ProgressIndicator(load.Progress));
     public Option<View> About { get; init; }
     public Option<FolderPath> TemplateFolder { get; init; }
-    public IO<Seq<FilePath>> Recent { get; init; } = IO.lift(static () => toSeq(FileSettings.RecentlyOpenedFiles()).Choose(static path => FilePath.From(path).ToOption()));
+    public IO<Seq<FilePath>> Recent { get; init; } = IO.lift(static () => toSeq(FileSettings.RecentlyOpenedFiles()).Choose(static path => FilePath.From(path).ToOption()).Strict()).OnMainThread;
     public IO<Unit> MainFrameCreated { get; init; } = IO.pure(unit);
     public IO<Unit> LicenseChecked { get; init; } = IO.pure(unit);
     public IO<Unit> CommandsRegistered { get; init; } = IO.pure(unit);
@@ -93,12 +97,13 @@ public sealed class SkinBody {
     private readonly Assembly _assembly;
     private readonly SkinDefinition _definition;
     private readonly SkinMembers _members;
+    private readonly Lazy<Fin<Unit>> _started;
 
     internal SkinBody(Skin host, Assembly assembly, SkinDefinition definition, SkinMembers members) {
         (_assembly, _definition, _members) = (assembly, definition, members);
         ApplicationName = definition.ApplicationName
             .IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? assembly.ManifestModule.Name);
-        _ = Session.Run(
+        _started = new(() => Session.Run(
                 Telemetry.Bind(host, assembly, [])
                 >> HostEvent.Of<EventHandler, EventArgs>(
                     static handler => RhinoApp.Closing += handler,
@@ -106,8 +111,7 @@ public sealed class SkinBody {
                     static deliver => (_, args) => deliver(args))
                     .Within(static _ => Session.Close)
                     .Scoped(),
-                $"{nameof(Skin)}.{nameof(Session.Bind)}")
-            .ThrowIfFail();
+                $"{nameof(Skin)}.{nameof(Session.Bind)}"));
     }
 
     // --- [IDENTITY]
@@ -115,29 +119,32 @@ public sealed class SkinBody {
     public string ApplicationName { get; }
 
     public System.Drawing.Bitmap? MainRhinoIcon
-        => Session.Run(IconResource.PlugIn(_assembly).Traverse(static art => IconSlot.Application.Square.Bind(pixels => Icons.Raster(art, pixels))).As())
-            .IfFail(Option<System.Drawing.Bitmap>.None)
-            .ValueUnsafe();
+        => OperatingSystem.IsWindows()
+            ? Session.Run(IconResource.PlugIn(_assembly).Traverse(static art => IconSlot.Application.Square.Bind(pixels => Icons.Raster(art, pixels))).As())
+                .IfFail(Option<System.Drawing.Bitmap>.None).ValueUnsafe()
+            : null;
+
+    private Fin<T> Run<T>(IO<T> work, [CallerMemberName] string operation = "") => _started.Value.Bind(_ => Session.Run(work, operation));
 
     // --- [LOADS]
 
     public void OnBeginLoadAtStartPlugIns(int expectedCount)
-        => ignore(Session.Run(Advanced(_ => new SkinLoad.Loading(expectedCount, None, Ended: 0))
+        => ignore(Run(Advanced(_ => new SkinLoad.Loading(expectedCount, None, Ended: 0))
             >> toSeq(_definition.PlugIns.Distinct()).MapM(static plugIn => InstalledPlugIns.Load(plugIn, new LoadOptions())).Map(unit)));
 
     public void OnBeginLoadPlugIn(string description)
-        => ignore(Session.Run(Advanced(current => current switch {
+        => ignore(Run(Advanced(current => current switch {
             SkinLoad.Loading loading => loading with { Current = Some(description) },
             SkinLoad.Starting or SkinLoad.Ready => current,
         })));
 
     public void OnEndLoadPlugIn()
-        => ignore(Session.Run(Advanced(static current => current switch {
+        => ignore(Run(Advanced(static current => current switch {
             SkinLoad.Loading loading => loading with { Current = None, Ended = loading.Ended + 1 },
             SkinLoad.Starting or SkinLoad.Ready => current,
         })));
 
-    public void OnEndLoadAtStartPlugIns() => ignore(Session.Run(Advanced(static _ => new SkinLoad.Ready()).Ensuring(IO.lift(_members.DismissBootSplash))));
+    public void OnEndLoadAtStartPlugIns() => ignore(Run(Advanced(static _ => new SkinLoad.Ready())));
 
     private IO<Unit> Advanced(Func<SkinLoad, SkinLoad> transition)
         => (from rows in _load.Read
@@ -148,59 +155,64 @@ public sealed class SkinBody {
                 from loading in _definition.Loading(next)
                 from progress in when(_members.HasBootSplash(),
                     IO.lift(() => next.Percent.Filter(percent => current.Percent != Some(percent)).Iter(_members.SetBootSplashProgress))).As()
-                from placed in _splash.Value.Traverse(static owned =>
-                    Placed(owned.Value.Window, owned.Value.Content)
-                        >> IO.lift(static () => Application.Instance.RunIteration()).Map(unit)).As()
+                from placed in _splash.Value.Traverse(static owned => Placed(owned.Value.Window, owned.Value.Content)).As()
                 select unit).As()
             select unit).OnMainThread;
 
     // --- [HOOKS]
 
-    public void OnMainFrameWindowCreated() => ignore(Session.Run(_definition.MainFrameCreated));
+    public void OnMainFrameWindowCreated()
+        => ignore(Run((OperatingSystem.IsMacOS() ? ApplicationIcon : unitIO).Ensuring(_definition.MainFrameCreated.OnMainThread)));
 
-    public void OnLicenseCheckCompleted() => ignore(Session.Run(_definition.LicenseChecked));
+    public void OnLicenseCheckCompleted() => ignore(Run(_definition.LicenseChecked.OnMainThread));
 
-    public void OnBuiltInCommandsRegistered() => ignore(Session.Run(_definition.CommandsRegistered));
+    public void OnBuiltInCommandsRegistered() => ignore(Run(_definition.CommandsRegistered.OnMainThread));
+
+    [SupportedOSPlatform("macos")]
+    private IO<Unit> ApplicationIcon
+        => IconResource.PlugIn(_assembly).Traverse(static art => Icons.Frames(art, IconSlot.Application).Bind(icon => IO.lift(() => {
+            using NSData data = NSData.FromArray(icon.GetFrame(scale: 1).Bitmap.ToByteArray(ImageFormat.Png));
+            using NSImage image = new(data);
+            NSApplication.SharedApplication.ApplicationIconImage = image;
+        }))).As().Map(unit).OnMainThread;
 
     // --- [SPLASH]
 
     public void ShowSplash()
-        => ignore(Session.Run(IO.lift(() => _splash.Value.IsNone && (_definition.ReplaceBootSplash || !_members.HasBootSplash()))
+        => ignore(Run(IO.lift(() => _splash.Value.IsNone && (_definition.ReplaceBootSplash || !_members.HasBootSplash()))
             .Bind(needed => when(needed,
-                Scopes.Replace(_splash, Splashed).Scoped()
-                >> IO.lift(static () => Application.Instance.RunIteration())
-                >> IO.lift(_members.DismissBootSplash)).As()).OnMainThread));
+                Scopes.Replace(_splash, Splashed).Scoped().Bind(_ => IO.lift(_members.DismissBootSplash))).As()).OnMainThread));
 
-    public void HideSplash() => ignore(Session.Run(Scopes.Clear(_splash).Scoped().OnMainThread));
+    public void HideSplash() => ignore(Run(Scopes.Clear(_splash).Scoped().OnMainThread));
 
     private IO<(Eto.Forms.Form Window, InterfaceControl Content)> Splashed
         => from content in Shown(load => Framed(_definition.Splash(load)))
            from window in use(() => new Eto.Forms.Form {
                Title = ApplicationName, WindowStyle = WindowStyle.None, Resizable = false, Minimizable = false, Maximizable = false, ShowInTaskbar = false, Topmost = true,
                Content = content,
-           }, static form => IO.lift(form.Close).Ensuring(Detached(form)))
+           }, static form => IO.lift(form.Close).Ensuring(Detached(form)).OnMainThread)
            from styled in IO.lift(window.UseRhinoStyle)
            from placed in Placed(window, content)
            from shown in IO.lift(window.Show)
            select (window, content);
 
-    private static IO<Unit> Detached(Window window) => IO.lift(() => ignore(window.Content = null)).Ensuring(IO.lift(window.Dispose));
+    private static IO<Unit> Detached(Window window) => IO.lift(() => ignore(window.Content = null)).Ensuring(IO.lift(window.Dispose)).OnMainThread;
 
     // --- [HELP]
 
     public void ShowHelp()
-        => ignore(Session.Run(_definition.Help.Match(
+        => ignore(Run(_definition.Help.Match(
             Some: static topic => topic.Show,
             None: () => (from content in Shown(_ => Framed(_definition.About.IfNone(() => new View.Text(new Span(LocalText.Of("Rhino {0}", RhinoApp.Version).Local)))))
                          from dialog in use(() => new Dialog { Title = ApplicationName, Resizable = false, Content = content }, static dialog => Detached(dialog))
                          from styled in IO.lift(dialog.UseRhinoStyle)
                          from shown in IO.lift(() => dialog.ShowModal(RhinoEtoApp.MainWindow))
-                         select unit).Bracket())));
+                         select unit).Bracket()).OnMainThread));
 
     // --- [DOCUMENTS]
 
     public void ShowChooseTemplate()
-        => ignore(Session.Run(Chosen(_definition.ChooseTemplate.IfNone(() =>
+        => ignore(Run(Chosen(_definition.ChooseTemplate.IfNone(() =>
             from folder in _definition.TemplateFolder.Match(Some: static held => IO.pure(Some(held)), None: static () => AppSettings.TemplateFolder.Read)
             from path in new ValueDialog<FilePath>(LocalText.Of("New from Template"), new ValueKind<FilePath>.File(
                 new FileRules(FileChoice.Open) { Kinds = [(LocalText.Of("Rhino Templates").Local, Seq(".3dm"))] },
@@ -210,13 +222,13 @@ public sealed class SkinBody {
             select unit))));
 
     public void ShowChooseRecent()
-        => ignore(Session.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
+        => ignore(_started.Value.Map(_ => Session.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
             from recent in _definition.Recent
             from chosen in new ValueDialog<FilePath>(LocalText.Of("Open Recent"), new ValueKind<FilePath>.Choice(recent)) {
                 Message = Some(LocalText.Of("Choose a file to open")),
             }.Ask()
             from opened in new DocumentSource.Window(chosen).Use(static _ => IO.pure(unit))
-            select unit))));
+            select unit)))));
 
     private static IO<Unit> Chosen(IO<Unit> choice) => choice.OnMainThread | @catch(Errors.Cancelled, unitIO);
 

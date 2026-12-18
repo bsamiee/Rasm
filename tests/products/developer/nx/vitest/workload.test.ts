@@ -18,8 +18,6 @@ const samplesOf = ({ task }: TestContext, name: string, metric: string) =>
         Option.getOrThrow,
     );
 
-const total = (values: readonly number[]) => Number.sumAll(values);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(Workload, { timeout: 120_000 }, () => {
@@ -46,7 +44,7 @@ describe(Workload, { timeout: 120_000 }, () => {
     });
 
     it('surfaces the assertion of a failing verify under the name of its workload', async (context) => {
-        const broken = Workload.measure(measuredBy(context), [[3, [1, 2, 3]]], (workload) => [workload('broken', { work: total, verify: (sum) => assert.strictEqual(sum, 7, 'total is wrong') })]);
+        const broken = Workload.measure(measuredBy(context), [[3, [1, 2, 3]]], (workload) => [workload('broken', { work: Number.sumAll, verify: (sum) => assert.strictEqual(sum, 7, 'total is wrong') })]);
 
         await expect(broken).rejects.toMatchObject({ message: 'broken 3 failed', cause: { message: 'total is wrong: expected 6 to equal 7' } });
     });

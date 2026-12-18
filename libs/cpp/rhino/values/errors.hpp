@@ -1,7 +1,6 @@
 #pragma once
 
 #include <concepts>
-#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -14,7 +13,7 @@ namespace rhino::values {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-enum class Rhino_error : std::uint8_t {
+enum class Rhino_error : std::underlying_type_t<rhino_status> {
     declined = rhino_status_declined,
     missing = rhino_status_missing,
     invalid = rhino_status_invalid,

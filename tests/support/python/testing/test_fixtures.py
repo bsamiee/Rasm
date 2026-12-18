@@ -8,8 +8,10 @@ from http.client import HTTPConnection, HTTPMessage
 from io import BytesIO
 import os
 from pathlib import Path
+import select
 import socket
 import sys
+from threading import Event
 from urllib.parse import urlparse
 
 import anyio
@@ -107,29 +109,11 @@ def test_refused_fails_with_diagnostic_on_mismatch(outcome: Outcome[object], rea
     assert not (missing := tuple(fragment for fragment in fragments if fragment not in message)), missing
 
 
-def test_tcp_opens_for_a_test_requesting_the_event_loop_and_stays_refused_for_others(pytester: pytest.Pytester) -> None:
-    """Under `--disable-socket` with warnings as errors, a test requesting `portal` creates a socket and a test requesting no fixture of the plugin is refused one."""
-    pytester.makepyfile("""
-        import socket
-
-        import pytest
-
-
-        def test_reaching(portal):
-            socket.socket().close()
-
-
-        def test_refused():
-            with pytest.raises(UserWarning, match="tried to use socket"):
-                socket.socket()
-    """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket", "-W", "error").assert_outcomes(passed=2)
-
-
 def test_hosted_captures_chunked_request_body_and_repeated_headers(hosted: Hosted) -> None:
     """Chunked bodies assemble completely and repeated field lines keep their order in both directions."""
+
     def submit(connection: HTTPConnection) -> None:
-        connection.putrequest("POST", "/jobs/submit")
+        connection.putrequest("POST", "/jobs%2Fsubmit?frame=7&frame=8&label=caf%C3%A9+noir")
         connection.putheader("X-Trace", "first")
         connection.putheader("x-trace", "café")
         connection.putheader("Transfer-Encoding", "chunked")
@@ -143,6 +127,7 @@ def test_hosted_captures_chunked_request_body_and_repeated_headers(hosted: Hoste
     assert (status, headers.get_all("x-echo"), payload) == (HTTPStatus.CREATED, ["first", "café"], b"FRAME-7")
     (request,) = received
     assert (request.method, request.path, request.headers["x-trace"], request.body) == ("POST", "/jobs/submit", "café", b"frame-7")
+    assert (request.raw_path, request.query_string) == (b"/jobs%2Fsubmit", b"frame=7&frame=8&label=caf%C3%A9+noir")
 
 
 def test_hosted_omits_an_incomplete_request_after_disconnect(hosted: Hosted) -> None:
@@ -162,7 +147,7 @@ def test_hosted_omits_an_incomplete_request_after_disconnect(hosted: Hosted) -> 
 
 def test_hosted_answer_gate_blocks_response_until_event_releases(hosted: Hosted, portal: BlockingPortal) -> None:
     """A gated response waits for release while the same server answers another request."""
-    arrived = portal.call(anyio.Event)
+    arrived = Event()
     release = portal.call(anyio.Event)
 
     def respond(request: Received) -> Answer:
@@ -174,33 +159,61 @@ def test_hosted_answer_gate_blocks_response_until_event_releases(hosted: Hosted,
                 return Answer(body=b"independent")
 
     url, received = hosted(respond)
-    future = portal.start_task_soon(anyio.to_thread.run_sync, _exchange, url, lambda connection: connection.request("GET", "/gated"))
-    portal.call(arrived.wait)
-    status, _, payload = _exchange(url, lambda connection: connection.request("GET", "/independent"))
-    assert (status, payload) == (HTTPStatus.OK, b"independent")
-    assert tuple(request.path for request in received) == ("/gated", "/independent")
-    assert not future.done()
+    with closing(HTTPConnection(urlparse(url).netloc, timeout=5)) as gated:
+        gated.request("GET", "/gated")
+        assert arrived.wait(5)
+        status, _, payload = _exchange(url, lambda connection: connection.request("GET", "/independent"))
+        assert (status, payload) == (HTTPStatus.OK, b"independent")
+        assert tuple(request.path for request in received) == ("/gated", "/independent")
+        assert gated.sock is not None
+        assert not select.select((gated.sock,), (), (), 0)[0]
 
-    portal.call(release.set)
-    status, _, payload = future.result(timeout=5)
-    assert (status, payload) == (HTTPStatus.ACCEPTED, b"released")
+        portal.call(release.set)
+        with gated.getresponse() as response:
+            assert (response.status, response.read()) == (HTTPStatus.ACCEPTED, b"released")
 
 
-def test_loopback_listeners_reach_tcp_and_hosted_servers_stop_with_a_gated_request_in_flight(pytester: pytest.Pytester) -> None:
-    """A test requesting `loopback_socket` reaches TCP while one requesting no fixture of the plugin stays refused, and server teardown cancels an unreleased `Answer.gate` without hanging."""
+def test_hosted_preserves_completed_request_when_peer_disconnects_before_gate_releases(hosted: Hosted, portal: BlockingPortal) -> None:
+    """The peer reaches EOF with the gate closed, and its completed request stays in the capture."""
+    arrived = Event()
+    release = portal.call(anyio.Event)
+
+    def respond(request: Received) -> Answer:
+        arrived.set()
+        return Answer(body=request.body, gate=release)
+
+    url, received = hosted(respond)
+    endpoint = urlparse(url)
+    assert endpoint.hostname is not None and endpoint.port is not None
+    with socket.create_connection((endpoint.hostname, endpoint.port), timeout=5) as client:
+        client.sendall(b"POST /complete HTTP/1.1\r\nHost: localhost\r\nContent-Length: 7\r\n\r\nentered")
+        assert arrived.wait(5)
+        client.shutdown(socket.SHUT_WR)
+        assert client.recv(1) == b""
+
+    (request,) = received
+    assert (request.path, request.body) == ("/complete", b"entered")
+
+
+def test_loopback_listeners_reach_tcp_and_hosted_teardown_closes_inflight_connections(pytester: pytest.Pytester) -> None:
+    """Loopback permissions apply to requesting tests and fixture teardown closes active TCP streams."""
     pytester.makepyfile(
         test_loopback="""
         import socket
         import pytest
         from pytest_socket import SocketBlockedError
 
+        def test_portal(portal):
+            with socket.socket() as client:
+                assert client.getsockname()[1] == 0
+
         def test_bound(loopback_socket):
             assert loopback_socket.getsockname()[0] == "127.0.0.1"
             with socket.create_connection(loopback_socket.getsockname(), timeout=5) as client:
                 connection, _ = loopback_socket.accept()
-                with connection:
+                with connection, connection.makefile("rb") as input_stream:
                     client.sendall(b"ping")
-                    assert connection.recv(4) == b"ping"
+                    assert input_stream.read(4) == b"ping"
 
         def test_other():
             with pytest.raises(SocketBlockedError):
@@ -208,6 +221,7 @@ def test_loopback_listeners_reach_tcp_and_hosted_servers_stop_with_a_gated_reque
     """,
         test_shutdown="""
         import socket
+        from threading import Event
         from urllib.parse import urlparse
 
         import anyio
@@ -226,7 +240,7 @@ def test_loopback_listeners_reach_tcp_and_hosted_servers_stop_with_a_gated_reque
 
 
         def test_unreleased_gate_shutdown(client, hosted, portal):
-            arrived = portal.call(anyio.Event)
+            arrived = Event()
             never = portal.call(anyio.Event)
 
             def hold(_request):
@@ -236,11 +250,24 @@ def test_loopback_listeners_reach_tcp_and_hosted_servers_stop_with_a_gated_reque
             url, _ = hosted(hold)
             parsed = urlparse(url)
             client.connect((parsed.hostname, parsed.port))
-            client.sendall(b"GET /stall HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n")
-            portal.call(arrived.wait)
+            client.sendall(b"GET /stall HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n")
+            assert arrived.wait(5)
+
+
+        def test_unfinished_upload_shutdown(client, hosted):
+            url, received = hosted(lambda request: Answer(body=b"late"))
+            parsed = urlparse(url)
+            client.connect((parsed.hostname, parsed.port))
+            client.sendall(b"POST /stall HTTP/1.1\\r\\nHost: localhost\\r\\nContent-Length: 10\\r\\nExpect: 100-continue\\r\\n\\r\\n")
+            with client.makefile("rb", buffering=0) as response:
+                status = response.readline()
+                assert status.split()[1] == b"100"
+                assert any(line == b"\\r\\n" for line in response)
+            client.sendall(b"first")
+            assert received == []
     """,
     )
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket").assert_outcomes(passed=3)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket", "-W", "error", timeout=20).assert_outcomes(passed=5)
 
 
 def test_refused_cause_type_matches_same_fault_and_preserves_all_faults() -> None:
@@ -289,7 +316,7 @@ def test_base_plugin_does_not_require_optional_dependencies(pytester: pytest.Pyt
 
 
 def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every case sees no inherited telemetry settings and cannot leak settings, logging, or providers into the next case or past the session."""
+    """Failed fixture setup restores telemetry settings, logging, providers, and context before the next case."""
     monkeypatch.setenv("OTEL_SERVICE_NAME", "inherited")
     monkeypatch.setenv("TRACEPARENT", "inherited-trace")
     monkeypatch.setenv("BAGGAGE", "tenant=outer")
@@ -297,51 +324,126 @@ def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest
         import logging
         import os
 
+        from opentelemetry import baggage, context, logs, metrics, trace
+        import opentelemetry.sdk.logs
+        import opentelemetry.sdk.metrics
+        import opentelemetry.sdk.trace
+        import pytest
         import structlog
-        from opentelemetry import trace
-        from opentelemetry.sdk.trace import TracerProvider
+        from structlog.contextvars import bind_contextvars, get_contextvars
 
         root = logging.getLogger()
         held = {}
+        signals = (
+            (trace.get_tracer_provider, trace.set_tracer_provider, opentelemetry.sdk.trace.TracerProvider),
+            (metrics.get_meter_provider, metrics.set_meter_provider, opentelemetry.sdk.metrics.MeterProvider),
+            (logs.get_logger_provider, logs.set_logger_provider, opentelemetry.sdk.logs.LoggerProvider),
+        )
 
         def state():
             return {name: value for name, value in os.environ.items() if name != "PYTEST_CURRENT_TEST"}, root.level, root.handlers.copy()
 
+        @pytest.fixture
+        def providers():
+            return signals
+
         def pytest_sessionstart(session):
             held["state"] = state()
+            held["providers"] = tuple(provider(shutdown_on_exit=False) for _, _, provider in signals)
+            for (_, install, _), provider in zip(signals, held["providers"], strict=True):
+                install(provider)
+            structlog.configure(processors=[structlog.processors.JSONRenderer()])
+            held["structlog"] = structlog.get_config()
+            bind_contextvars(tenant="outer")
+            held["span"] = held["providers"][0].get_tracer(__name__).start_span("session")
+            held["context"] = context.attach(trace.set_span_in_context(held["span"], baggage.set_baggage("tenant", "outer")))
 
         def pytest_sessionfinish(session):
-            assert state() == held["state"]
-            assert not structlog.is_configured()
-            assert not isinstance(trace.get_tracer_provider(), TracerProvider)
+            try:
+                assert state() == held["state"]
+                assert structlog.is_configured()
+                assert structlog.get_config() == held["structlog"]
+                assert get_contextvars() == {"tenant": "outer"}
+                assert baggage.get_all() == {"tenant": "outer"}
+                assert trace.get_current_span() is held["span"]
+                for (read, install, build), provider in zip(signals, held["providers"], strict=True):
+                    assert read() is provider
+                    replacement = build(shutdown_on_exit=False)
+                    try:
+                        install(replacement)
+                        assert read() is provider
+                    finally:
+                        replacement.shutdown()
+            finally:
+                context.detach(held["context"])
+                held["span"].end()
+                for provider in held["providers"]:
+                    provider.shutdown()
     """)
     pytester.makepyfile("""
         import logging
         import os
 
+        from opentelemetry import baggage, context, trace
+        import pytest
         import structlog
-        from opentelemetry import trace
-        from opentelemetry.sdk.trace import TracerProvider
+        from structlog.contextvars import bind_contextvars, get_contextvars
 
-        def test_writes():
+        @pytest.fixture
+        def writes_then_raises(providers):
             assert not {"OTEL_SERVICE_NAME", "TRACEPARENT", "BAGGAGE"} & os.environ.keys()
+            assert not structlog.is_configured()
+            assert get_contextvars() == {}
+            assert baggage.get_all() == {}
+            assert not trace.get_current_span().get_span_context().is_valid
             os.environ["OTEL_NEW"] = "inner"
             logging.getLogger().setLevel(logging.CRITICAL)
+            assert not logging.getLogger().isEnabledFor(logging.ERROR)
             logging.getLogger().addHandler(logging.NullHandler())
             structlog.configure(processors=[])
-            trace.set_tracer_provider(TracerProvider())
+            bind_contextvars(tenant="inner", request="42")
+            context.attach(baggage.set_baggage("tenant", "inner"))
+            for read, install, provider in providers:
+                assert not isinstance(read(), provider)
+                inner = provider(shutdown_on_exit=False)
+                try:
+                    install(inner)
+                    assert read() is inner
+                finally:
+                    inner.shutdown()
+            raise RuntimeError("fixture setup interrupted")
 
-        def test_reads_none_of_it(quiet_telemetry):
+        def test_failed_setup(writes_then_raises):
+            pytest.fail("test body reached")
+
+        @pytest.fixture
+        def before_quiet():
+            os.environ["OTEL_TRACES_EXPORTER"] = "earlier fixture"
+            yield
+            assert os.environ["OTEL_TRACES_EXPORTER"] == "earlier fixture"
+            assert "OTEL_METRICS_EXPORTER" not in os.environ
+            assert os.environ["OTEL_NEW"] == "independent write"
+
+        def test_reads_none_of_it(providers, before_quiet, request, caplog):
             assert "OTEL_NEW" not in os.environ
+            quiet_telemetry = request.getfixturevalue("quiet_telemetry")
             assert os.environ["OTEL_TRACES_EXPORTER"] == "none"
-            assert quiet_telemetry() is logging.getLogger().handlers
-            assert logging.getLogger().level != logging.CRITICAL
+            root = logging.getLogger()
+            assert quiet_telemetry() is root.handlers
+            root.error("first record after failed setup")
+            assert "first record after failed setup" in caplog.messages
             assert not structlog.is_configured()
-            assert not isinstance(trace.get_tracer_provider(), TracerProvider)
+            assert get_contextvars() == {}
+            assert baggage.get_all() == {}
+            assert not trace.get_current_span().get_span_context().is_valid
+            for read, _, provider in providers:
+                assert not isinstance(read(), provider)
+            os.environ["OTEL_NEW"] = "independent write"
     """)
     outcome = pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin")
-    outcome.assert_outcomes(passed=2)
-    assert outcome.ret == pytest.ExitCode.OK
+    outcome.assert_outcomes(passed=1, errors=1)
+    outcome.stdout.fnmatch_lines(["*RuntimeError: fixture setup interrupted"])
+    assert outcome.ret == pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.mark.parametrize("hosted", [False, True], ids=["headless", "blender"])

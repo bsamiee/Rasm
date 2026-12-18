@@ -61,7 +61,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
     private static readonly Seq<(HeldKey Held, KeyModifiers Modifiers)> s_modifiers =
         [(HeldKey.Control, KeyModifiers.Primary), (HeldKey.Option, KeyModifiers.Option), (HeldKey.Shift, KeyModifiers.Shift)];
 
-    private readonly ConditionalWeakTable<object, Task<Fin<Unit>>> _pending = new();
+    private readonly ConditionalWeakTable<object, Task<Fin<Unit>>> _pending = [];
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Atom<Routed> _routed = Atom(new Routed());
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);

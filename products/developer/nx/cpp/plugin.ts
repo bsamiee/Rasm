@@ -69,7 +69,6 @@ const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: strin
         ...ports.map((port) => ({ ...port, manifest: posix.join(port.root, 'vcpkg.json'), install: false, tested: false, appRuntimeTests: false })),
     ];
     const folder = reply.built('.');
-    const outputs = (file: string) => [file, ...(context.options.artifactSuffixes?.[posix.extname(file)] ?? []).map((suffix) => file + suffix)];
     const targets = [...reply.targets, ...reply.imported];
     const sourcePath = (at: string) => {
         const ancestors = NxWorkspace.ancestorsOrSelf(at);
@@ -105,7 +104,7 @@ const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: strin
             const buildable = own.filter(({ abstract }) => abstract !== true);
             const programs = executablesByRoot[member.root] ?? [];
             const benchmarks = programs.filter(Struct.get('benchmark'));
-            const manifest = member.manifest.endsWith(CMakeLists.filename) ? new CMakeLists({ file: member.manifest, text: yield* fs.readFileString(join(workspaceRoot, member.manifest)) }) : undefined;
+            const lists = member.manifest.endsWith(CMakeLists.filename) ? new CMakeLists({ file: member.manifest, text: yield* fs.readFileString(join(workspaceRoot, member.manifest)) }) : undefined;
             const packed = member.manifest.endsWith(CMakeLists.filename) && (yield* fs.exists(join(workspaceRoot, member.directory, 'CPackConfig.cmake')));
             const usage = compiled.reach(found(own.flatMap(({ compileDependencies = [], interfaceCompileDependencies = [] }) => [...compileDependencies, ...interfaceCompileDependencies])));
             const rawIncludes = Array.dedupe([...own.flatMap(({ includePaths, interfacePaths }) => [...includePaths, ...interfacePaths]), ...usage.flatMap(Struct.get('interfacePaths'))]);
@@ -119,14 +118,17 @@ const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: strin
                 runnable: buildable.some(({ type }) => type === 'EXECUTABLE'),
                 testHost: Option.getOrUndefined(Array.findFirst(programs, (p) => Option.fromUndefinedOr(p.host))),
                 packed,
-                catch2: manifest?.calls('catch2_suite', 'catch_discover_tests') === true,
-                versioned: packed && manifest !== undefined && (yield* Effect.isSuccess(manifest.version)),
+                catch2: lists?.calls('catch2_suite', 'catch_discover_tests') === true,
+                versioned: packed && lists !== undefined && (yield* Effect.isSuccess(lists.version)),
                 targets: Array.dedupe(buildable.map(Struct.get('name'))),
                 executables: Array.dedupe(benchmarks.flatMap(Struct.get('artifacts')).map(({ path }) => reply.built(path))),
                 benchmarkHost: Option.getOrUndefined(Array.findFirst(benchmarks, (b) => Option.fromUndefinedOr(b.host))),
                 languages: Array.dedupe(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language')))),
                 hasAbstractTargets: own.length > buildable.length,
-                artifacts: Array.dedupe([...member.artifacts, ...buildable.flatMap(({ artifacts = [], generatedArtifacts }) => [...artifacts.flatMap(({ path }) => outputs(reply.built(path))), ...generatedArtifacts])]),
+                artifacts: Array.dedupe([
+                    ...member.artifacts,
+                    ...buildable.flatMap(({ artifacts = [], generatedArtifacts }) => [...artifacts.map(({ path }) => reply.built(path)).flatMap((file) => [file, ...(context.options.artifactSuffixes?.[posix.extname(file)] ?? []).map((suffix) => file + suffix)]), ...generatedArtifacts]),
+                ]),
                 inputs: Array.dedupe([...own.flatMap(({ files, linkFiles, backtraceGraph }) => [...files, ...linkFiles, ...backtraceGraph.files.map(reply.source)]), ...usage.flatMap(Struct.get('interfaceFiles'))]).filter((at) => held.has(at)),
                 includeInputs,
             };

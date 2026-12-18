@@ -17,7 +17,8 @@ const bdnReport = ({
     configuration = 'RELEASE',
     debuggerAttached = false,
     launchCount = 1,
-}: { readonly name?: string; readonly ns?: number; readonly alloc?: number; readonly exceptions?: number; readonly configuration?: string; readonly debuggerAttached?: boolean; readonly launchCount?: number } = {}) =>
+    unlabelledLaunches = false,
+}: { readonly name?: string; readonly ns?: number; readonly alloc?: number; readonly exceptions?: number; readonly configuration?: string; readonly debuggerAttached?: boolean; readonly launchCount?: number; readonly unlabelledLaunches?: boolean } = {}) =>
     Formatter.formatJson({
         HostEnvironmentInfo: { HasAttachedDebugger: debuggerAttached, Configuration: configuration, PhysicalCoreCount: 16 },
         Benchmarks: [
@@ -30,7 +31,14 @@ const bdnReport = ({
                     { IterationMode: 'Workload', IterationStage: 'Warmup', LaunchIndex: 1, IterationIndex: 1, Operations: 100, Nanoseconds: 19 },
                     ...Array.makeBy(10, (index) => {
                         const operations = index + 1;
-                        return { IterationMode: 'Workload', IterationStage: 'Actual', LaunchIndex: (index % launchCount) + 1, IterationIndex: Math.floor(index / launchCount) + 1, Operations: operations, Nanoseconds: (ns + (index % 3)) * operations };
+                        return {
+                            IterationMode: 'Workload',
+                            IterationStage: 'Actual',
+                            LaunchIndex: unlabelledLaunches ? 0 : (index % launchCount) + 1,
+                            IterationIndex: (unlabelledLaunches ? index % (10 / launchCount) : Math.floor(index / launchCount)) + 1,
+                            Operations: operations,
+                            Nanoseconds: (ns + (index % 3)) * operations,
+                        };
                     }),
                 ],
                 Memory: { BytesAllocatedPerOperation: alloc, Gen0Collections: 0, Gen1Collections: 0, Gen2Collections: 0, TotalOperations: 100 },
@@ -72,7 +80,7 @@ describe('BDN full JSON decoder', () => {
             wallCount: 10,
             wallFirst: 1000,
             alloc: { samples: [0], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
-            managedLive: { samples: [32], unit: 'bytes', budget: 'zero-tolerance', polarity: 'lower', sampling: 'sampled' },
+            managedLive: { samples: [32], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
             footprintGrowth: { samples: [-64], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
             footprintPeak: { samples: [128], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
             residentPeak: { samples: [4096], unit: 'bytes', budget: 'ceiling', polarity: 'lower', sampling: 'sampled' },
@@ -122,8 +130,34 @@ describe('BDN full JSON decoder', () => {
     });
 
     it.each([
+        { runner: 'a separate process', unlabelledLaunches: false, wall: [[1000, 1002, 1001, 1000, 1002], [1001, 1000, 1002, 1001, 1000]] },
+        { runner: 'an in-process toolchain', unlabelledLaunches: true, wall: [[1000, 1001, 1002, 1000, 1001], [1002, 1000, 1001, 1002, 1000]] },
+    ])('keeps all timing launches and attributes diagnostic samples to the final launch in $runner', async ({ unlabelledLaunches, wall }) => {
+        const cycles = [261, 263, 265, 267, 269];
+        const instructions = [101, 103, 105, 107, 109];
+        const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { launches: [5, 5], series: { cycles, instructions }, host: { p_core_ratio: 0.975 } } }) }];
+        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport({ launchCount: 2, unlabelledLaunches }), companions }], { ecosystem: 'rhino', suiteName: 'Rhino' }));
+
+        expect(suite).toMatchObject({
+            host: { pCoreRatio: 0.975 },
+            benchmarks: [
+                {
+                    name: KERNEL,
+                    metrics: {
+                        wall_ns: { rounds: wall },
+                        cycles: { samples: cycles, rounds: [cycles] },
+                        instructions: { samples: instructions, rounds: [instructions] },
+                    },
+                },
+            ],
+        });
+    });
+
+    it.each([
         ['unknown case', { moved: { series: { cycles: [1] }, host: {} } }, /no corresponding benchmark/v],
         ['incomplete series', { [KERNEL]: { series: { cycles: [1] }, host: {} } }, /expected 10 actual workload samples/v],
+        ['unexpected launch sizes', { [KERNEL]: { launches: [5, 5], series: { cycles: [1, 2, 3, 4, 5] }, host: {} } }, /Declared launch sizes do not match/v],
+        ['incomplete final launch series', { [KERNEL]: { launches: [4, 6], series: { cycles: [1] }, host: {} } }, /expected 6 actual workload samples for the final launch/v],
         ['exporter error', { [KERNEL]: { series: {}, host: {}, error: 'counter samples did not align' } }, /counter samples did not align/v],
         ['colliding metric', { [KERNEL]: { series: { wall_ns: Array.replicate(42, 10) }, host: {} } }, /metric ids repeat: wall_ns/v],
     ] as const)('refuses a companion with %s', async (_, raw, detail) => {

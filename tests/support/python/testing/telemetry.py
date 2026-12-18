@@ -1,13 +1,17 @@
-"""pytest plugin of the `telemetry` extra: each test isolated from process logging, OpenTelemetry globals, and telemetry environment, with exporters quieted on request."""
+"""Isolate test logging and OpenTelemetry state."""
 
 from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 import logging
 import os
 from unittest.mock import patch
 
-from opentelemetry.test.globals_test import reset_logging_globals, reset_metrics_globals, reset_trace_globals
+from opentelemetry import context
+from opentelemetry.context.context import Context
+from opentelemetry.test import globals_test
 import pytest
 import structlog
+from structlog.contextvars import bind_contextvars, clear_contextvars, get_contextvars
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -16,41 +20,60 @@ QUIET_OTEL_ENV = {"OTEL_TRACES_EXPORTER": "none", "OTEL_METRICS_EXPORTER": "none
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _reset() -> None:
-    structlog.reset_defaults()
-    reset_trace_globals()
-    reset_metrics_globals()
-    reset_logging_globals()
+def isolate_providers(restore: ExitStack, /) -> None:
+    """Preserves the provider, registration gate, and proxy replaced by each OpenTelemetry reset helper."""
+    for api, kind, reset in (
+        (globals_test.trace_api, "TRACER", globals_test.reset_trace_globals),
+        (globals_test.metrics_api, "METER", globals_test.reset_metrics_globals),
+        (globals_test.logging_api, "LOGGER", globals_test.reset_logging_globals),
+    ):
+        state = vars(api)
+        names = (f"_{kind}_PROVIDER", f"_{kind}_PROVIDER_SET_ONCE", f"_PROXY_{kind}_PROVIDER")
+        restore.callback(state.update, {name: state[name] for name in names})
+        reset()
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 @pytest.fixture(autouse=True)
-def isolated_telemetry(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[], list[logging.Handler]]]:
-    """Runs each test without inherited `OTEL_*`, `TRACEPARENT`, or `BAGGAGE` variables, SDK providers, or structlog configuration, on a copy of the root logger's handlers and level, and restores all of them after it.
+def isolated_telemetry() -> Iterator[Callable[[], list[logging.Handler]]]:
+    """Runs with fresh OpenTelemetry providers, context, and structlog state, a copy of the root handlers, and no inherited `OTEL_*`, `TRACEPARENT`, or `BAGGAGE` variables.
 
     Yields:
         A reader of the root logger's live handler list.
     """
     root = logging.getLogger()
-    monkeypatch.setattr(root, "handlers", root.handlers.copy())
-    monkeypatch.setattr(root, "level", root.level)
-    with patch.dict(os.environ, {name: value for name, value in os.environ.items() if not name.startswith("OTEL_") and name not in {"TRACEPARENT", "BAGGAGE"}}, clear=True):
-        _reset()
+    with (
+        patch.dict(os.environ, {name: value for name, value in os.environ.items() if not name.startswith("OTEL_") and name not in {"TRACEPARENT", "BAGGAGE"}}, clear=True),
+        patch.object(root, "handlers", root.handlers.copy()),
+        ExitStack() as restore,
+    ):
+        restore.callback(root.setLevel, root.level)
+        if structlog.is_configured():
+            restore.callback(structlog.configure, **structlog.get_config())
+        else:
+            restore.callback(structlog.reset_defaults)
+        restore.callback(bind_contextvars, **get_contextvars())
+        restore.callback(clear_contextvars)
+        restore.callback(context.detach, context.attach(Context()))
+        structlog.reset_defaults()
+        clear_contextvars()
+        isolate_providers(restore)
         yield lambda: root.handlers
-        _reset()
 
 
 @pytest.fixture
-def quiet_telemetry(isolated_telemetry: Callable[[], list[logging.Handler]]) -> Callable[[], list[logging.Handler]]:
+def quiet_telemetry(isolated_telemetry: Callable[[], list[logging.Handler]]) -> Iterator[Callable[[], list[logging.Handler]]]:
     """Sets `QUIET_OTEL_ENV` over the isolated environment, so instrumentation the test opens exports nothing and samples no system metrics.
 
-    Returns:
+    Yields:
         The reader `isolated_telemetry` yields.
     """
-    os.environ.update(QUIET_OTEL_ENV)
-    return isolated_telemetry
+    with pytest.MonkeyPatch.context() as environment:
+        for name, value in QUIET_OTEL_ENV.items():
+            environment.setenv(name, value)
+        yield isolated_telemetry
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
@@ -25,6 +26,32 @@ namespace Rasm.RhinoCommon.Display.Modes;
 public enum DisplayModeBasis {
     Factory,
     Registered,
+}
+
+/// <summary>A camera-relative directional light in a Rhino display mode.</summary>
+public sealed record ViewportLight(Vector3d Direction, Color Diffuse, Color Specular) {
+    /// <summary>Scales the two profile RGB colors uniformly from black (0) to their full channel values (1).</summary>
+    public double Intensity { get; init; } = 1d;
+
+    internal static Fin<Seq<ViewportLight>> Profile(Seq<ViewportLight> lights)
+        => Fault.Unless(lights.Count is >= 1 and <= 8, RhinoReason.OutOfRange, lights.Count)
+            .Bind(_ => lights.Traverse(static light => light.Prepared).As());
+
+    private Fin<ViewportLight> Prepared {
+        get {
+            Vector3d direction = Direction;
+            return from unitized in Fault.Unless(direction.IsValid && direction.Unitize(), RhinoReason.Invalid, Direction)
+                   from colors in Fault.Unless(Diffuse is { IsEmpty: false, A: byte.MaxValue } && Specular is { IsEmpty: false, A: byte.MaxValue }
+                       && Intensity is >= 0d and <= 1d, RhinoReason.OutOfRange, this)
+                   select new ViewportLight(direction, WithIntensity(Diffuse), WithIntensity(Specular));
+        }
+    }
+
+    internal rhino_mode_light NativeLight => new() { direction = Direction, diffuse = Native.Argb(Diffuse), specular = Native.Argb(Specular) };
+
+    private Color WithIntensity(Color color) => Color.FromArgb(Channel(color.R), Channel(color.G), Channel(color.B));
+
+    private int Channel(byte value) => (int)double.Round(value * Intensity);
 }
 
 public sealed record DisplayModeInfo(Guid Id, string Name, string EnglishName) {
@@ -110,13 +137,13 @@ public static class DisplayModes {
             from owner in Owner
             from registered in atomIO(HashMap<Guid, Owned<PipelineDefinition>>())
             let successors = toHashMap(spec.Successors.AsIterable().Map(pair => (Uuid.NewNameBased(owner, pair.Key), Id(owner, pair.Value))))
+            let register = (PipelineDefinition pipeline) => registered.Value.Find(pipeline.Id).Match<IO<Unit>>(
+                Some: held => IO.lift(Fault.Unless(held.Value == pipeline, RhinoReason.Taken, pipeline.Id)),
+                None: () => (Scopes.Owned(pipeline.Register().Map(_ => pipeline)).Scoped(Some(scope))
+                    .Bind(held => registered.SwapIO(current => current.TryAdd(pipeline.Id, held))).Map(unit)).Uninterrupted)
             let refresh = Serialized(from modes in spec.Modes
                                      from pipelines in IO.lift(Conversions.Unique(modes.Choose(static mode => mode.Pipeline).Distinct(), static pipeline => pipeline.Id))
-                                     from added in pipelines.MapM(pipeline => registered.Value.Find(pipeline.Id).Match(
-                                         Some: held => IO.lift(Fault.Unless(held.Value == pipeline, RhinoReason.Taken, pipeline.Id)),
-                                         None: () => (from held in Scopes.Owned(pipeline.Register().Map(_ => pipeline)).Scoped(Some(scope))
-                                                      from tracked in registered.SwapIO(current => current.TryAdd(pipeline.Id, held))
-                                                      select unit).Uninterrupted))
+                                     from added in pipelines.MapM(register)
                                      from reconciled in Reconcile(owner, spec, modes)
                                      let active = toHashSet(pipelines.Map(static pipeline => pipeline.Id))
                                      let unused = toSeq(registered.Value.Keys).Filter(id => !active.Contains(id)).Strict()
@@ -140,14 +167,14 @@ public static class DisplayModes {
 
     public static IO<Guid> Ensure(Guid owner, DisplayModeDefinition mode)
         => Serialized(from package in Package(owner)
-            let id = Id(owner, mode)
-            from present in Scopes.Acquired(Calls.Maybe(() => DisplayModeDescription.GetDisplayMode(id))).Map(static found => found.IsSome).Bracket()
-            from basis in ModeStore.Basis(mode.Base, mode.Basis)
-            from plan in Planned(Records(owner).Child(nameof(Ensure)), id, mode, basis, package, present)
-            from changed in plan
-            from saved in when(changed.IsSome, IO.lift(DisplayModeDescription.SaveDisplayModes) >> Redrawn).As()
-            from raised in when(!Native.Available && changed.IsSome, IO.lift(() => Raise(changed.ToSeq()))).As()
-            select id);
+                      let id = Id(owner, mode)
+                      from present in Scopes.Acquired(Calls.Maybe(() => DisplayModeDescription.GetDisplayMode(id))).Map(static found => found.IsSome).Bracket()
+                      from basis in ModeStore.Basis(mode.Base, mode.Basis)
+                      from plan in Planned(Records(owner).Child(nameof(Ensure)), id, mode, basis, package, present)
+                      from changed in plan
+                      from saved in when(changed.IsSome, IO.lift(DisplayModeDescription.SaveDisplayModes) >> Redrawn).As()
+                      from raised in when(!Native.Available && changed.IsSome, IO.lift(() => Raise(changed.ToSeq()))).As()
+                      select id);
 
     private static IO<Seq<Guid>> Reconcile(Guid owner, DisplayModeSpec spec, Seq<DisplayModeDefinition> definitions)
         => from declared in IO.lift(Conversions.Unique(definitions.Map(mode => (Id: Id(owner, mode), Mode: mode)).Strict(), static row => row.Id))
@@ -248,14 +275,14 @@ public static class DisplayModes {
 
     public static IO<Unit> Edit(Seq<Guid> modes, Seq<Step<DisplayModeDescription>> steps, HashMap<ModeKey, ModeValue> keys = default)
         => Serialized(from patch in IO.lift(() => ModePatch.Of(keys))
-            from patched in modes.Distinct().MapM(id =>
-                from before in Keys(id)
-                from after in ModeStore.Edit(id, before, steps, patch)
-                select Conversions.Present(after != before, id)).Ensuring(IO.lift(DisplayModeDescription.SaveDisplayModes))
-            let changed = patched.Somes().Strict()
-            from redrawn in when(!changed.IsEmpty, Redrawn).As()
-            from raised in when(!Native.Available && !keys.IsEmpty, IO.lift(() => Raise(changed))).As()
-            select unit);
+                      from patched in modes.Distinct().MapM(id =>
+                          from before in Keys(id)
+                          from after in ModeStore.Edit(id, before, steps, patch)
+                          select Conversions.Present(after != before, id)).Ensuring(IO.lift(DisplayModeDescription.SaveDisplayModes))
+                      let changed = patched.Somes().Strict()
+                      from redrawn in when(!changed.IsEmpty, Redrawn).As()
+                      from raised in when(!Native.Available && !keys.IsEmpty, IO.lift(() => Raise(changed))).As()
+                      select unit);
 
     public static IO<Unit> Restore(Guid mode)
         => Serialized(from restored in ModeStore.Restore(mode)
@@ -291,9 +318,34 @@ public static class DisplayModes {
         => Step.Write<DisplayModeDescription>(mode => IO.lift(() => edit(mode.DisplayAttributes)));
 
     /// <summary>Sets Rhino's custom camera-relative lighting, with one to eight directional lights.</summary>
-    public static Step<DisplayModeDescription> Lighting(params Seq<(Vector3d Direction, Color Color)> lights) {
-        rhino_mode_light[] entries = [.. lights.Map(static light => new rhino_mode_light { direction = light.Direction, color = Native.Argb(light.Color) })];
-        return Step.Write<DisplayModeDescription>(draft => ModeStore.Lighting(draft, entries));
+    public static Step<DisplayModeDescription> Lighting(params Seq<(Vector3d Direction, Color Color)> lights)
+        => Lighting(lights.Map(static light => new ViewportLight(light.Direction, light.Color, Color.White)));
+
+    public static Step<DisplayModeDescription> Lighting(Seq<ViewportLight> lights) {
+        Fin<Seq<ViewportLight>> rig = ViewportLight.Profile(lights);
+        return Step.Write<DisplayModeDescription>(draft => IO.lift(rig).Bind(held => ModeStore.Lighting(draft, [.. held.Map(static light => light.NativeLight)])));
+    }
+
+    /// <summary>Composes a custom light rig as display-mode profile settings for registration and import.</summary>
+    public static DisplayModeAppearance CustomLighting(Seq<ViewportLight> lights) {
+        const string section = "Lighting";
+        Fin<Seq<ViewportLight>> rig = ViewportLight.Profile(lights);
+        Step<DisplayModeDescription> enabled = Step.Write<DisplayModeDescription>(mode => IO.lift(rig).Bind(_ => IO.lift(() => {
+            DisplayPipelineAttributes attributes = mode.DisplayAttributes;
+            attributes.LightingScheme = DisplayPipelineAttributes.LightingSchema.CustomLighting;
+            attributes.UseLightColor = true;
+            attributes.ShowLighting = true;
+        })));
+        return new([enabled], rig.Match(
+            Succ: static held => HashMap<ModeKey, ModeValue>((new(section, "LightCount"), new ModeValue.Whole(held.Count)))
+                .AddOrUpdateRange(held.Map(static (light, index) => {
+                    string name = string.Create(CultureInfo.InvariantCulture, $"Light{index + 1}");
+                    return Seq<(ModeKey, ModeValue)>((new(section, $"{name}Direction"), new ModeValue.Vector(light.Direction)),
+                        (new(section, $"{name}Color"), new ModeValue.Colour(light.Diffuse)),
+                        (new(section, $"{name}Specular"), new ModeValue.Colour(light.Specular)),
+                        (new(section, $"{name}ID"), new ModeValue.Id(Guid.Empty)));
+                }).Flatten()),
+            Fail: static _ => HashMap<ModeKey, ModeValue>()));
     }
 
     public static Step<DisplayModeDescription> Faces(Option<Material> front, Option<Material> back)

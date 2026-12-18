@@ -24,7 +24,9 @@ namespace {
 
 auto release_chain(std::shared_ptr<Protected_region::Retire_node> node, auto step) noexcept -> void {
     while (node != nullptr) {
-        node = std::invoke(step, std::move(node));
+        auto next = std::invoke(step, *node);
+        contain([&node] { node.reset(); });
+        node = std::move(next);
     }
 }
 
@@ -95,13 +97,14 @@ auto Protected_region::end(std::shared_ptr<Retire_node> object) noexcept -> void
         const Protected_region region;
         pending.enqueue(std::move(object));
     };
-    object != nullptr && (active.load(std::memory_order::seq_cst) != 0U || pthread_main_np() == 0) ? defer() : object.reset();
+    const auto drop = [&] noexcept { contain([&object] { object.reset(); }); };
+    object != nullptr && (active.load(std::memory_order::seq_cst) != 0U || pthread_main_np() == 0) ? defer() : drop();
 }
 
 auto Protected_region::drain() noexcept -> void {
     @autoreleasepool {
         const Protected_region region;
-        release_chain(pending.detach(), [](std::shared_ptr<Retire_node> node) static noexcept { return std::exchange(node->next_, nullptr); });
+        release_chain(pending.detach(), [](Retire_node& node) static noexcept { return std::exchange(node.next_, nullptr); });
     }
 }
 

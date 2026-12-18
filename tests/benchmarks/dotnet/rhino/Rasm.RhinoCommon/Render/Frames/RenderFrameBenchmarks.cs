@@ -22,7 +22,7 @@ public enum FrameRegion {
 public class RenderFrameBenchmarks {
     private const RenderWindow.StandardChannels Channel = RenderWindow.StandardChannels.RGBA;
     private const int SamplesPerPixel = 4;
-    private EnvIO? _scope;
+    private RhinoBenchHost.Scope? _scope;
     private IO<Memory2D<float>>? _read;
     private IO<Unit>? _verify;
 
@@ -32,24 +32,29 @@ public class RenderFrameBenchmarks {
     [ParamsAllValues]
     public FrameRegion Region { get; init; }
 
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
+
     [GlobalSetup]
     public void Prepare()
         => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(
             DisplayBenchHarness.InDocument(document =>
                 DisplayBenchHarness.InViewport(document, nameof(RenderFrameBenchmarks), new Size(1_280, 720), view => Prepared(document, view),
-                    DisplayModeDescription.ShadedId)));
+                    DisplayModeDescription.ShadedId)), cancellationToken: Cancellation);
 
     [Benchmark]
-    public Memory2D<float> Read() => RhinoBenchHost.Run(DigestValidator.Required(_read));
+    public Memory2D<float> Read() => RhinoBenchHost.Run(DigestValidator.Required(_read), Cancellation);
 
     [GlobalCleanup]
-    public void Verify() => DisplayBenchHarness.Verify(ref _scope, _verify);
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
     private IO<(IO<Memory2D<float>> Read, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view)
         => from camera in new CameraSource.Port(new ViewportTarget.Serial(view.RuntimeSerialNumber)).Read(document)
            let pixels = new Size(Width, Width * 9 / 16)
            from sized in IO.lift(camera.Sized(pixels))
            from frame in RenderFrame.Create(document, sized)
+           from extent in frame.Size
+           from matched in IO.lift(() => DigestValidator.RequireEqual(nameof(RenderFrame.Size), pixels, extent))
            let written = new DeterministicLcg(DeterministicLcg.DefaultSeed)
                .Generate(checked(pixels.Width * pixels.Height * SamplesPerPixel), static (rng, _) => rng.NextSingle()).Items
                .AsMemory().AsMemory2D(pixels.Height, pixels.Width * SamplesPerPixel)

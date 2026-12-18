@@ -34,7 +34,7 @@ public class DisplayListBenchmarks {
     private const double MarkerElevation = 20d;
     private const double DragShift = 6d;
 
-    private EnvIO? _scope;
+    private RhinoBenchHost.Scope? _scope;
     private WidgetPeer<BaySpan>? _peer;
     private ShownWidget? _shown;
     private Store<BaySpan>? _store;
@@ -49,6 +49,9 @@ public class DisplayListBenchmarks {
 
     [ParamsAllValues]
     public DragFrameRegime Regime { get; init; }
+
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
@@ -80,18 +83,19 @@ public class DisplayListBenchmarks {
             (prepared, cancellation) => {
                 (_peer, _shown, _store) = prepared;
                 _toSecond = true;
-                _ = Drag();
-                _boundsB = CurrentBounds(_poseB[0]);
-                cancellation.ThrowIfCancellationRequested();
-                _ = Drag();
-                _boundsA = CurrentBounds(_poseA[0]);
+                _ = Drag(cancellation);
+                _boundsB = CurrentBounds(_poseB[0], cancellation);
+                _ = Drag(cancellation);
+                _boundsA = CurrentBounds(_poseA[0], cancellation);
                 DigestValidator.Require(nameof(Drag), _boundsA.IsValid && _boundsB.IsValid
                     && double.Abs(_boundsB.Max.Y - _boundsA.Max.Y - DragShift) <= 1e-3d);
-            }).Scope;
+            }, Cancellation).Scope;
     }
 
     [Benchmark]
-    public Unit Drag() {
+    public Unit Drag() => Drag(Cancellation);
+
+    private Unit Drag(CancellationToken cancellation) {
         double[] values = _toSecond ? _poseB : _poseA;
         _toSecond = !_toSecond;
         WidgetPeer<BaySpan> peer = DigestValidator.Required(_peer);
@@ -103,20 +107,21 @@ public class DisplayListBenchmarks {
                     value_count = (nuint)values.Length,
                     held = 0u,
                 };
-                rhino_status status = RhinoBenchHost.Run(peer.On(moved));
+                rhino_status status = RhinoBenchHost.Run(peer.On(moved), cancellation);
                 DigestValidator.Require(nameof(Drag), status is rhino_status.done);
             }
         }
 
-        return RhinoBenchHost.Run(peer.Refreshed);
+        return RhinoBenchHost.Run(peer.Refreshed, cancellation);
     }
 
     [GlobalCleanup]
     public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => {
-            ValidateCurrent();
-            _ = Drag();
-            ValidateCurrent();
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(environment => {
+            ValidateCurrent(environment.Token);
+            _ = Drag(environment.Token);
+            ValidateCurrent(environment.Token);
+            return unit;
         }));
 
     private Widget Build(WidgetState<BaySpan> state) {
@@ -137,20 +142,20 @@ public class DisplayListBenchmarks {
         return handles + marker;
     }
 
-    private void ValidateCurrent() {
+    private void ValidateCurrent(CancellationToken cancellation) {
         (double expectedOffset, BoundingBox expectedBounds) = _toSecond ? (_poseA[0], _boundsA) : (_poseB[0], _boundsB);
-        BoundingBox actual = CurrentBounds(expectedOffset);
+        BoundingBox actual = CurrentBounds(expectedOffset, cancellation);
         DigestValidator.Require(nameof(Drag), actual.IsValid
             && actual.Min.DistanceTo(expectedBounds.Min) <= 1e-3d
             && actual.Max.DistanceTo(expectedBounds.Max) <= 1e-3d);
     }
 
-    private BoundingBox CurrentBounds(double expectedOffset) {
-        Snapshot<BaySpan> snapshot = RhinoBenchHost.Run(DigestValidator.Required(_store).Now);
+    private BoundingBox CurrentBounds(double expectedOffset, CancellationToken cancellation) {
+        Snapshot<BaySpan> snapshot = RhinoBenchHost.Run(DigestValidator.Required(_store).Now, cancellation);
         DigestValidator.Require(nameof(Drag), !snapshot.Targets.IsEmpty
             && double.Abs(snapshot.Targets[0].Slots[0].Offset - expectedOffset) <= 1e-9d);
         ShownWidget shown = DigestValidator.Required(_shown);
         DigestValidator.Require(nameof(Drag), shown.IsPresented);
-        return RhinoBenchHost.Run(shown.Bounds);
+        return RhinoBenchHost.Run(shown.Bounds, cancellation);
     }
 }

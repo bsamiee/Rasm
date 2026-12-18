@@ -41,49 +41,65 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
            let window = Region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, size))
            from valid in IO.lift(Fault.Unless(RenderRegion.Fits(window, size), RhinoReason.OutOfRange, (window, size)))
            from cropped in IO.lift(PixelExtent.Validated(window.Width, window.Height))
-           from registration in IO.lift(Position ? (Camera.Pixels == size ? Fin.Succ(Camera) : Camera.Sized(size)).Bind(camera => camera.Cropped(window))
-               .Bind(static camera => camera.Imaging).Map(Some) : Fin.Succ(Option<Camera>.None))
-           let asked = channels.IfNone(() => held.Requested.Map<RenderChannel>(static id => new RenderChannel.Standard(RenderWindow.StandardChannelForGuid(id))))
-               .Choose(static channel => channel is RenderChannel.Standard { Channel: var standard } && standard is not (
-                       RenderWindow.StandardChannels.None or RenderWindow.StandardChannels.Wireframe or RenderWindow.StandardChannels.RGB or RenderWindow.StandardChannels.RGBA)
-                   ? Some(standard)
-                   : None)
-           let read = (Position ? asked.Add(RenderWindow.StandardChannels.DistanceFromCamera) : asked)
-               .Filter(channel => held.Holds(new RenderChannel.Standard(channel))).Distinct().Strict()
-           from ready in IO.lift(Fault.Unless(!Position || read.Exists(static channel => channel is RenderWindow.StandardChannels.DistanceFromCamera),
-               RhinoReason.Missing, RenderWindow.StandardChannels.DistanceFromCamera))
+           let captured = Optional(frame as GradedFrame)
+           from read in IO.lift(Requested(held, channels))
+           from registration in IO.lift(Registered(captured, window, size, read))
            let meters = (float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
-           from frames in read.MapM(channel => frame.Read(channel, Some(window)).Map(pixels => (Channel: channel, Frame: Framed(
-               pixels,
-               channel is RenderWindow.StandardChannels.AlbedoRGB || new RenderChannel.Standard(channel).Wireframe
-                   ? Light(Working)
-                   : new PixelContent.Values(),
-               cropped,
-               extent,
-               window.Location))))
-           from planes in IO.lift(() => {
-               Option<GradedFrame> captured = frame is GradedFrame graded ? Some(graded) : None;
-               Seq<RhinoObject> objects = captured.IsNone && read.Exists(channel => Mattes.Contains(channel)) ? Objects(Document) : [];
-               return frames.Traverse(row => {
-                   Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> owners = Mattes.Contains(row.Channel)
-                       ? captured.Map(kept => Captured(kept, row.Channel)).IfNone(() => Owners(Document, objects, row.Channel))
-                       : [];
-                   return Planes(row.Channel, row.Frame, meters, owners, registration).Map(layers => (row.Channel, layers.Planes, layers.Mattes));
-               }).As();
-           }).OnMainThread
-           from rendered in planes.MapM(row =>
-               from samples in row.Planes.MapM(layer => Rendered(layer, window.Location, cropped, extent))
-               from mattes in row.Mattes.MapM(layer => Rendered(layer, window.Location, cropped, extent))
-               select (row.Channel, Planes: samples, Mattes: mattes))
+           from objects in IO.lift(() => captured.IsNone && read.Exists(channel => Mattes.Exists(matte => matte == channel.Channel))
+               ? Objects(Document) : Seq<RhinoObject>()).OnMainThread
+           from rendered in read.MapM(channel =>
+               from pixels in frame.Read(channel.Channel, Some(window))
+               from aligned in IO.lift(Fault.Unless(pixels.Height == window.Height && pixels.Width == (long)window.Width * 4,
+                   RhinoReason.Mismatched, (channel, window, pixels.Width, pixels.Height)))
+               let picture = Framed(pixels, channel.Wireframe || channel.Channel is RenderWindow.StandardChannels.AlbedoRGB
+                   ? Light(Working) : new PixelContent.Values(), cropped, extent, window.Location)
+               from owners in IO.lift(() => Mattes.Exists(matte => matte == channel.Channel)
+                   ? captured.Map(kept => Captured(kept, channel.Channel)).IfNone(() => Owners(Document, objects, channel.Channel))
+                   : Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)>()).OnMainThread
+               from present in IO.lift(() => owners.IsEmpty ? System.Array.Empty<bool>() : Present(picture.View))
+               from identities in IO.lift(() => owners.IsEmpty ? Seq<(ushort Id, Option<string> Name, Vector3 Color)>()
+                   : Identified(owners, present)).OnMainThread
+               from layers in IO.lift(Planes(channel, picture, meters, identities, registration.View, registration.Position))
+               from samples in layers.Planes.MapM(layer => Rendered(layer, window.Location, cropped, extent))
+               from mattes in layers.Mattes.MapM(layer => Rendered(layer, window.Location, cropped, extent))
+               select (channel.Channel, Planes: samples, Mattes: mattes))
            select rendered;
 
+    private Fin<Seq<RenderChannel.Standard>> Requested(FrameChannels frame, Option<Seq<RenderChannel>> channels) {
+        static bool Auxiliary(RenderChannel.Standard row) => row.Channel is not (
+            RenderWindow.StandardChannels.None or RenderWindow.StandardChannels.Wireframe or RenderWindow.StandardChannels.RGB or RenderWindow.StandardChannels.RGBA);
+
+        RenderChannel.Standard depth = new(RenderWindow.StandardChannels.DistanceFromCamera);
+        return from supported in Fault.Unless(channels.ForAll(given => given.ForAll(channel => channel is RenderChannel.Standard row && Auxiliary(row))),
+                   RhinoReason.Unsupported, channels)
+               let asked = channels.Match(
+                   Some: given => toSeq(given.OfType<RenderChannel.Standard>()),
+                   None: () => RenderChannel.Standards.Filter(row => Auxiliary(row) && frame.Holds(row))
+                       .Filter(row => frame.Requested.Exists(id => id == row.Id) || row.Wireframe || GuideRole.Items.Any(role => role.Channel == row)))
+               let read = (Position ? asked.Add(depth) : asked).Distinct().Strict()
+               let missing = read.Filter(row => !frame.Holds(row))
+               from available in Fault.Unless(missing.IsEmpty, RhinoReason.Missing, missing)
+               select read;
+    }
+
+    private Fin<(Option<Camera> View, Option<Camera> Position)> Registered(
+        Option<GradedFrame> frame, Rectangle window, Size size, Seq<RenderChannel.Standard> channels) {
+        bool normals = ViewSpace && channels.Exists(static channel => channel.Channel is RenderWindow.StandardChannels.NormalXYZ);
+        CameraView full = Camera with { Pixels = size };
+        return from matched in Fault.Unless(!(normals || Position) || frame.ForAll(held => held.Camera.SameProjection(full.In(held.Camera.Unit))),
+                   RhinoReason.Mismatched, (Camera, size))
+               from view in normals ? full.Imaging.Map(Some) : Option<Camera>.None
+               from position in Position ? full.Cropped(window).Bind(static camera => camera.Imaging).Map(Some) : Option<Camera>.None
+               select (view, position);
+    }
+
     private Fin<(Seq<ExrLayer<PixelPass>> Planes, Seq<ExrLayer<PixelPass>> Mattes)> Planes(
-        RenderWindow.StandardChannels channel, PixelFrame frame, float meters,
-        Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> owners, Option<Camera> registration)
-        => from view in ViewSpace && channel is RenderWindow.StandardChannels.NormalXYZ ? Camera.Imaging.Map(static camera => Some(camera)) : Option<Camera>.None
-           let plane = toSeq(GuideRole.Items).Find(role => role.Channel == new RenderChannel.Standard(channel))
+        RenderChannel.Standard standard, PixelFrame frame, float meters,
+        Seq<(ushort Id, Option<string> Name, Vector3 Color)> owners, Option<Camera> view, Option<Camera> registration)
+        => from plane in Fin.Succ(toSeq(GuideRole.Items).Find(role => role.Channel == standard)
                .Map(role => role.Measured(PixelPass.Of(frame), frame.Size, Some(meters)))
-               .IfNone(() => PixelPass.Of(frame))
+               .IfNone(() => PixelPass.Of(frame)))
+           let channel = standard.Channel
            let named = channel switch {
                RenderWindow.StandardChannels.DistanceFromCamera => Seq(Naming.Depth(plane),
                    new ExrLayer<PixelPass>("InverseDepth", new PixelPass.Positional(plane, new PositionalOperation.Reciprocal()), ExrChannels.Z)),
@@ -91,18 +107,15 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                RenderWindow.StandardChannels.AlbedoRGB => Seq(new ExrLayer<PixelPass>("DiffCol", plane, ExrChannels.Rgb)),
                RenderWindow.StandardChannels.MaterialIds => Seq(new ExrLayer<PixelPass>("IndexMA", plane, ExrChannels.V)),
                RenderWindow.StandardChannels.ObjectIds => Seq(new ExrLayer<PixelPass>("IndexOB", plane, ExrChannels.V)),
-               var auxiliary => Seq(new ExrLayer<PixelPass>(auxiliary.ToString(), plane,
-                   new RenderChannel.Standard(auxiliary).Wireframe ? ExrChannels.Rgba : ExrChannels.V)),
+               var auxiliary => Seq(new ExrLayer<PixelPass>(auxiliary.ToString(), plane, standard.Wireframe ? ExrChannels.Rgba : ExrChannels.V)),
            }
            let position = registration.Filter(_ => channel is RenderWindow.StandardChannels.DistanceFromCamera).Map(camera => Naming.Position(plane, camera)).ToSeq()
-           from mattes in !owners.IsEmpty
-               ? Matted(channel, plane, Identified(owners, Present(frame.View)))
-               : Seq<ExrLayer<PixelPass>>()
+           from mattes in Matted(channel, plane, owners)
            select (named + position, mattes);
 
     private Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> Captured(GradedFrame frame, RenderWindow.StandardChannels channel)
         => frame.CapturedOwnerIds.Filter(owner => owner.Channel == channel).Bind(owner => owner.Owners
-            .Map(id => (owner.Id, id, fun(() => channel == RenderWindow.StandardChannels.ObjectIds
+            .Map(id => (owner.Id, id, fun(() => channel is RenderWindow.StandardChannels.ObjectIds
                 ? Optional(Document.Objects.FindId(id)).Map(item => (Name(item), item.Attributes.DrawColor(Document)))
                     .IfNone(() => (Some(id.ToString("D", CultureInfo.InvariantCulture)), Color.White))
                 : Optional(Document.RenderMaterials.Find(id)).Map(Simulated)
@@ -122,7 +135,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         => toSeq(owners.AsEnumerable().Where(owner => present[owner.Id])
                 .GroupBy(static owner => owner.Id, static owner => owner.Shown())
                 .OrderBy(static group => group.Key)
-                .Select(static group => (Id: group.Key, Names: group.SelectMany(static shown => shown.Name.ToSeq()), group.First().Color))
+                .Select(static group => (Id: group.Key, Names: group.SelectMany(static shown => shown.Name.ToSeq()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal), group.First().Color))
                 .Select(owner => (owner.Id, Name: Conversions.Present(string.Join(", ", owner.Names)),
                     Color: Working.Linear(new Unicolour(ColourSpace.Rgb255, owner.Color.R, owner.Color.G, owner.Color.B)).AsVector3())))
             .Strict();
@@ -192,12 +205,15 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     }
 
     private static bool[] Present(ReadOnlyMemory2D<Vector4> ids) {
-        bool[] present = new bool[ushort.MaxValue + 1];
+        bool[] present = new bool[IdMask + 1];
         ParallelHelper.For2D(..ids.Height, ..ids.Width, new Marking(ids, present));
         return present;
     }
 
     private readonly struct Marking(ReadOnlyMemory2D<Vector4> ids, bool[] present) : IAction2D {
-        public void Invoke(int i, int j) => present[ushort.CreateSaturating(ids.Span[i, j].X)] = true;
+        public void Invoke(int i, int j) {
+            float id = ids.Span[i, j].X;
+            if (id is >= 0f and <= IdMask && float.IsInteger(id)) present[(int)id] = true;
+        }
     }
 }

@@ -1,15 +1,31 @@
 private import AppKit
 internal import CasePathsCore
 internal import Color
+private import CoreText
 internal import Foundation
 public import SwiftUI
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@MainActor private enum InstalledFontCatalog {
+    static let all: [String] = NSFontManager.shared.availableFonts.sorted(using: .localizedStandard)
+    static let fixedPitch: [String] = all.filter { name in CTFontGetSymbolicTraits(CTFontCreateWithName(name as CFString, 0, nil)).contains(.traitMonoSpace) }
+
+    static func fonts(for role: Typography.Role, including storedName: String?) -> [String] {
+        let base = role == .code ? fixedPitch : all
+        return switch storedName {
+        case let name? where !name.isEmpty && !base.contains(name): (base + [name]).sorted(using: .localizedStandard)
+        default: base
+        }
+    }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public struct ThemeEditor<Preview: View>: View {
     @Environment(\.theme) private var inherited
     @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.effectiveColorSchemeContrast) private var systemContrast
 
     @State private var layer: ThemeDocument.Appearance = .all
     @State private var role: Palette.Role = .accent
@@ -32,7 +48,7 @@ public struct ThemeEditor<Preview: View>: View {
         let error = session.validationError ?? saveError.flatMap { $0.draft == session.draft ? $0.error : nil }
         return HSplitView {
             editor
-            preview.themeDocument(session).environment(\.colorScheme, scheme).environment(\._colorSchemeContrast, contrast)
+            preview.themeDocument(session).environment(\.colorScheme, scheme).colorSchemeContrastOverride(contrast)
         }.safeAreaInset(edge: .bottom) {
             HStack(spacing: inherited.spacing.item) {
                 error.map { error in Text(error.localizedDescription).font(inherited.typography.callout).foregroundStyle(inherited.colors.secondary) }
@@ -156,9 +172,7 @@ public struct ThemeEditor<Preview: View>: View {
             case .custom(let name): name
             default: nil
             }
-        let pointSize = role.defaultPointSize
-        let available = NSFontManager.shared.availableFonts.filter { name in role != .code || NSFont(name: name, size: pointSize)?.isFixedPitch == true }
-        let fonts = Set(available).union([storedName].compactMap(\.self)).sorted(using: .localizedStandard)
+        let fonts = InstalledFontCatalog.fonts(for: role, including: storedName)
         return Group {
             Picker("Text Role", selection: $fontRole) { ForEach(Typography.Role.allCases, id: \.self) { Text($0.title).tag($0) } }
             inheritedPicker("Font Face", selection: selection, values: [.system] + fonts.map(Typography.Face.custom(postScriptName:))) { face in
@@ -175,11 +189,10 @@ public struct ThemeEditor<Preview: View>: View {
 
     private func colorPicker(_ title: LocalizedStringResource, selection: Binding<PerceptualColor>) -> some View {
         let (scheme, contrast) = appearance
+        let resolvedAppearance = ResolvedAppearance(colorScheme: scheme, contrast: contrast)
         return ColorPicker(
             title,
-            selection: Binding(
-                get: { selection.wrappedValue.swiftUIColor },
-                set: { color in selection.wrappedValue = PerceptualColor(resolved: color.resolveHDR(in: AdaptiveColor.environment(for: scheme, contrast: contrast))) }))
+            selection: Binding(get: { selection.wrappedValue.swiftUIColor }, set: { color in selection.wrappedValue = resolvedAppearance.resolvePerceptual(color) }))
     }
 }
 

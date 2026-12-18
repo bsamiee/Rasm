@@ -369,6 +369,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
     internal Option<(Seq<Factor> Steps, Metric Pitch)> Scrub { get; init; }
 
     public bool GridSnap { get; init; }
+    public Option<(Seq<Graduation> Steps, bool Enabled)> Ruling { get; init; }
 
     public Drag Lanes(Seq<Factor> steps, Metric pitch) => this with { Scrub = Some((steps.Strict(), pitch)) };
 
@@ -398,6 +399,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
             Pressure = Pressure | shared.Pressure,
             Scrub = Scrub | shared.Scrub,
             GridSnap = GridSnap || shared.GridSnap,
+            Ruling = Ruling | shared.Ruling,
         };
 
     // --- [PATHS]
@@ -479,9 +481,15 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 Fin<IO<Unit>> write = Scrubbed(travel, theme).Bind(value => encoding.Bind(held => held.Codec.Written(motion.By, [value, .. held.Tail], phase)));
                 return IO.lift(write).Flatten();
             });
-        IO<Unit> Follow(Point3d point, Option<System.Drawing.Point> window, Option<PointSnap> snap, EditPhase phase)
-            => together(snap.IsSome ? Moved(scope, anchor, point, phase, snapped: true)
-                : lanes.Bind(scrub => window.Map(at => scrub(at, phase))).IfNone(() => Moved(scope, anchor, Snapped(point), phase, snapped: grid.IsSome)));
+        IO<Unit> Follow(Point3d point, Option<System.Drawing.Point> window, Option<PointSnap> snap, HeldKey keys, bool typed, EditPhase phase) {
+            bool exact = typed || snap.IsSome;
+            bool gridded = !exact && !keys.HasFlag(HeldKey.Option) && grid.IsSome;
+            Option<(Rhino.Display.RhinoViewport Viewport, HeldKey Keys)> ruler = Ruling.IsSome && !exact && !gridded
+                ? view.Map(active => (active.ActiveViewport, keys)) : None;
+            return together(exact ? Moved(scope, anchor, point, phase, snapped: true)
+                : lanes.Bind(scrub => window.Map(at => scrub(at, phase))).IfNone(() => Moved(scope, anchor,
+                    gridded ? Snapped(point) : point, phase, snapped: gridded, ruling: ruler)));
+        }
         return (new PointRequest {
             Guide = Guide with { Constraint = path },
             Base = Some(Base.Map(place => place.Value(scope)).IfNone(anchor)),
@@ -489,23 +497,28 @@ public sealed record Drag(params Seq<Motion> Motions) {
             On = moment,
             SnapPoints = SnapPoints,
             ConstructionPoints = ConstructionPoints,
-            Handlers = [PointHandler.MouseMove(move => Follow(move.At, move.WindowPoint, move.Snap, EditPhase.Preview))],
-        }, pick => Follow(pick.Point, pick.WindowPoint, pick.Snap, EditPhase.Commit));
+            Handlers = [PointHandler.MouseMove(move => Follow(move.At, move.WindowPoint, move.Snap, move.Keys, move.Typed.IsSome, EditPhase.Preview))],
+        }, pick => HeldKeys.Read.Bind(keys => Follow(pick.Point, pick.WindowPoint, pick.Snap, keys, pick.WindowPoint.IsNone, EditPhase.Commit)));
     }
 
-    internal IO<Unit> Moved(ScalarScope scope, Point3d start, Point3d end, EditPhase phase, bool snapped = false)
+    internal IO<Unit> Moved(ScalarScope scope, Point3d start, Point3d end, EditPhase phase, bool snapped = false,
+        Option<(Rhino.Display.RhinoViewport Viewport, HeldKey Keys)> ruling = default)
         => IO.lift(Motions.Map(static (motion, index) => (Motion: motion, Index: index))
-                .FoldM((Scope: scope, Start: start, End: end, Writes: Seq<IO<Unit>>()), (outer, step) => Carried(outer, step, phase, snapped)).As())
+                .FoldM((Scope: scope, Start: start, End: end, Writes: Seq<IO<Unit>>()), (outer, step) => Carried(outer, step, phase, snapped, ruling)).As())
             .Bind(static outer => outer.Writes.MapM(static write => write))
             .Map(static _ => unit);
 
     private Fin<(ScalarScope Scope, Point3d Start, Point3d End, Seq<IO<Unit>> Writes)> Carried(
-        (ScalarScope Scope, Point3d Start, Point3d End, Seq<IO<Unit>> Writes) outer, (Motion Motion, int Index) step, EditPhase phase, bool snapped)
+        (ScalarScope Scope, Point3d Start, Point3d End, Seq<IO<Unit>> Writes) outer, (Motion Motion, int Index) step, EditPhase phase, bool snapped,
+        Option<(Rhino.Display.RhinoViewport Viewport, HeldKey Keys)> ruling)
         => from codec in BoundComponents.For(step.Motion.By)
            from rows in codec.Rows(step.Motion.By)
            let held = step.Motion.Held(outer.Scope, rows)
            from asked in step.Motion.Moved(outer.Scope, held, outer.Start, outer.End, snapped)
-           let values = asked.Map((value, index) => rows.At(index).Map(row => row.Scale.Nearest(value).At).IfNone(value)).ToArray()
+           let values = asked.Map((value, index) => rows.At(index).Map(row =>
+               (step.Index == Motions.Count - 1 && rows.Count == 1 ? ruling.Bind(active => Ruling.Map(rule =>
+                    Ruled(step.Motion, outer.Scope, outer.Start, row, held, value, active, rule))) : None)
+               .IfNone(() => row.Scale.Nearest(value).At)).IfNone(value)).ToArray()
            from write in codec.Written(step.Motion.By, values, phase)
            let moved = outer.Scope with { Component = (bound, index) => ReferenceEquals(bound, step.Motion.By) ? values[index] : outer.Scope.Component(bound, index) }
            from carried in step.Index == Motions.Count - 1
@@ -513,6 +526,36 @@ public sealed record Drag(params Seq<Motion> Motions) {
                : (Returned(step.Motion, outer.Scope, held), Returned(step.Motion, moved, step.Motion.Held(moved, rows)))
                    .Apply((before, after) => (Start: before * outer.Start, End: after * outer.End)).As()
            select (moved, carried.Start, carried.End, outer.Writes.Add(write));
+
+    private static double Ruled(Motion motion, ScalarScope scope, Point3d start, ComponentRow row, Seq<(Interval Range, double Value)> held,
+        double asked, (Rhino.Display.RhinoViewport Viewport, HeldKey Keys) active, (Seq<Graduation> Steps, bool Enabled) ruling) {
+        Scale scale = row.Scale;
+        double inside = scale.Nearest(asked).At;
+        bool bypass = active.Keys.HasFlag(HeldKey.Option);
+        bool coarse = active.Keys.HasFlag(HeldKey.Shift);
+        if (bypass || inside != asked)
+            return inside;
+
+        Option<Transform> frame = motion.Placed(scope, held).ToOption().Filter(static original => original.IsValid);
+        Point2d Project(double value) => (from original in frame
+                                         where original.TryGetInverse(out Transform inverse)
+                                         from trial in motion.Placed(scope, [(held[0].Range, value)]).ToOption()
+                                         select active.Viewport.WorldToClient(trial * (inverse * start))).IfNone(Point2d.Unset);
+        Point2d cursor = Project(inside);
+        double dpi = active.Viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
+        double Distance(double value) => cursor.IsValid && Project(value) is { IsValid: true } projected ? cursor.DistanceTo(projected) / dpi : double.PositiveInfinity;
+        Option<double> landmark = coarse ? None : toSeq(scale.Landmarks
+            .Map(mark => scale.Signed ? double.CopySign(mark.At, inside) : mark.At)
+            .Map(value => (Value: value, Search: Distance(value))).Where(static mark => mark.Search <= 8d)
+            .OrderBy(static mark => mark.Search).Take(1)).Head.Map(static mark => mark.Value);
+        return landmark.IfNone(() => ruling.Enabled || coarse
+            ? ruling.Steps.Find(tick => {
+                double adjacent = scale.Nearest(inside + tick.Step).At == inside + tick.Step ? inside + tick.Step : inside - tick.Step;
+                double distance = Distance(adjacent);
+                return scale.Nearest(adjacent).At == adjacent && double.IsFinite(distance) && distance >= (coarse ? 56d : 12d);
+            }).Map(tick => scale.Nearest(scale.Origin + tick.Step * double.Round((inside - scale.Origin) / tick.Step, MidpointRounding.AwayFromZero)).At).IfNone(inside)
+            : inside);
+    }
 
     private static Fin<Transform> Returned(Motion motion, ScalarScope scope, Seq<(Interval Range, double Value)> held)
         => motion.Placed(scope, held).Bind(static placed => placed.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, placed));

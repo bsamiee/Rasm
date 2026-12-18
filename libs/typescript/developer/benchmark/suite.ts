@@ -59,7 +59,9 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
                     const required = Record.toEntries(head.metrics);
                     const ok =
                         entries.length === rounds.length &&
-                        entries.every(({ digest, metrics }) => digest === head.digest && Record.keys(metrics).length === required.length && required.every(([m, s]) => Option.exists(Record.get(metrics, m), (h) => h.unit === s.unit && sameSeries(h, s) && (s.sampling !== 'exact' || h.samples.every((v) => v === s.samples[0])))));
+                        entries.every(
+                            ({ digest, metrics }) => digest === head.digest && Record.keys(metrics).length === required.length && required.every(([m, s]) => Option.exists(Record.get(metrics, m), (h) => h.unit === s.unit && sameSeries(h, s) && (s.sampling !== 'exact' || h.samples.every((v) => v === s.samples[0])))),
+                        );
                     const metrics = Record.map(head.metrics, (series, metric) => {
                         const pooled = Array.flatMap(entries, ({ metrics: m }) => m[metric]?.rounds ?? [m[metric]?.samples ?? series.samples]);
                         return { ...series, samples: Array.flatten(pooled), rounds: pooled };
@@ -129,7 +131,6 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     encode(): string {
         return `${Formatter.formatJson(Schema.encodeSync(Suite)(this), { space: 4 })}\n`;
     }
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

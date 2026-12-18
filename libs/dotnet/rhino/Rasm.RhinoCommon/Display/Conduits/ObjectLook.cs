@@ -2,6 +2,7 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing.Values;
+using Rhino.Display;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
@@ -35,16 +36,31 @@ public sealed record ObjectScope {
     public SelectionFilter Selection { get; init; }
     public Seq<Guid> Objects { get; init; }
 
-    internal Func<RhinoObject, bool> Predicate {
-        get {
-            FrozenSet<Guid> ids = Objects.ToFrozenSet();
-            return found => (Geometry is ObjectType.AnyObject || (found.ObjectType & Geometry) is not ObjectType.None)
-                && (ids.Count is 0 || ids.Contains(found.Id)) && Accepts(found);
-        }
+    internal bool NeedsManagedSelectionCheck => Selection is SelectionFilter.Unselected;
+
+    internal Func<RhinoObject, bool> Compile() {
+        ObjectType geometry = Geometry;
+        FrozenSet<Guid> ids = Objects.ToFrozenSet();
+        bool anyGeometry = geometry is ObjectType.AnyObject;
+        bool anyObject = ids.Count is 0;
+        SelectionFilter selection = Selection;
+        return found => (anyGeometry || (found.ObjectType & geometry) is not ObjectType.None)
+            && (anyObject || ids.Contains(found.Id))
+            && MatchesSelection(selection, found);
     }
 
-    internal bool Accepts(RhinoObject found)
-        => Selection switch {
+    internal bool Accepts(RhinoObject found) => MatchesSelection(Selection, found);
+
+    internal void ApplyTo(DisplayConduit conduit, Guid[] objectIds) {
+        conduit.GeometryFilter = Geometry;
+        conduit.SetSelectionFilter(
+            Selection is SelectionFilter.Selected or SelectionFilter.SelectedIncludingSubobjects,
+            checkSubObjects: Selection is SelectionFilter.SelectedIncludingSubobjects);
+        conduit.SetObjectIdFilter(objectIds);
+    }
+
+    private static bool MatchesSelection(SelectionFilter selection, RhinoObject found)
+        => selection switch {
             SelectionFilter.Any => true,
             SelectionFilter.Selected => found.IsSelected(checkSubObjects: false) is not 0,
             SelectionFilter.SelectedIncludingSubobjects => found.IsSelected(checkSubObjects: true) is not 0,
@@ -53,6 +69,13 @@ public sealed record ObjectScope {
 }
 
 public sealed record ObjectLook(ObjectScope Scope, Seq<LookEffect> Effects) {
+
+    // --- [VALIDATION]
+
+    internal Fin<Unit> Validate()
+        => Conversions.Known(Scope.Selection)
+            .Bind(_ => Effects.Traverse(static effect => effect.Validate()).As())
+            .Map(static _ => unit);
 
     // --- [ROWS]
 
@@ -96,6 +119,17 @@ public closed record LookEffect {
         public Fraction FaceOpacity { get; init; }
         public Option<WireframeLines> Lines { get; init; }
     }
+
+    internal Fin<Unit> Validate()
+        => this switch {
+            Faded { Amount: var amount } => Fault.Unless(float.IsFinite(amount) && amount is >= 0f and <= 1f, RhinoReason.OutOfRange, amount),
+            Dithered { Amount: var amount } => Fault.Unless(float.IsFinite(amount) && amount is >= 0f and <= 1f, RhinoReason.OutOfRange, amount),
+            Hatched { Strength: var strength, WidthInPixels: var width } => Fault.Unless(
+                float.IsFinite(strength) && strength is >= 0f and <= 1f && float.IsFinite(width) && width >= 0f,
+                RhinoReason.OutOfRange, (strength, width)),
+            Placed { Motion: var motion } => Fault.Unless(motion.IsValid, RhinoReason.Invalid, motion),
+            Tinted or Edged or Hidden or Wireframe => unit,
+        };
 
     internal rhino_look_effect Row
         => this switch {

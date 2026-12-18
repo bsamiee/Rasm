@@ -115,11 +115,14 @@ internal static class GuideDrawing {
         WidgetPart start = WidgetPart.Anchored(arch.At(SettingOut.Reflect(mark.From, side)));
         Complex normal = Complex.ImaginaryOne * direction / length;
         double across = mark.Away < 0d ? normal.Imaginary : normal.Real;
-        Complex shift = SettingOut.Reflect(mark.Away * double.CopySign(1d, across) * normal, side);
+        Complex tick = SettingOut.Reflect(double.CopySign(1d, across) * normal, side);
+        Complex shift = mark.Away * tick;
         Scalar unit = new Scalar.PointAt(start);
-        ScalarPoint At(Complex at) => ((ScalarPoint)arch.At(SettingOut.Reflect(at, side))).Offset(arch.Facing, shift.Real * unit, shift.Imaginary * unit);
-        return start
-            + Trace(new Primitive.Ruler(new Rail(new Primitive.Path(At(mark.From), At(mark.To)), 0d, 1d), []) { Labeled = false, Side = RulerSide.Both, Major = 4d }, style)
+        ScalarPoint At(Complex at, double end = 0d) => ((ScalarPoint)arch.At(SettingOut.Reflect(at, side)))
+            .Offset(arch.Facing, (shift.Real + tick.Real * end) * unit, (shift.Imaginary + tick.Imaginary * end) * unit);
+        WidgetPart spine = new(new Primitive.Path(At(mark.From), At(mark.To)), new Primitive.Path(At(mark.From, -4d), At(mark.From, 4d)),
+            new Primitive.Path(At(mark.To, -4d), At(mark.To, 4d))) { Role = WidgetRole.Trace, Style = style };
+        return start + spine
             + (side > 0d ? Label(mark.Caption.Map(text => Readout.Of($"{text} {Readout.Length(length * arch.Length)}"))
                 .IfNone(() => Readout.Length(length * arch.Length)),
                 At((mark.From + mark.To) / 2d), LabelPlace.Beside) : Widget.Empty);

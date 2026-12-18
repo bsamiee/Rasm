@@ -266,7 +266,9 @@ internal static class ArchMenu {
         ArchState current = state.Value;
         bool stone = current.Arch.Ring.IsSome;
         bool keyed = current.Stone.Keystone;
-        StateEdit Run(CommandDefinition command) => new((on, at) => close.Ran(on, at) >> MainLoop.Post((Macro.Of(command) with { FromMenu = true }).Run(state.Document)));
+        StateEdit Run(IO<Unit> command) => new((on, at) => close.Ran(on, at) >> MainLoop.Post(command));
+        IO<Unit> Menu(CommandDefinition command, params Seq<MacroStep> steps)
+            => (Macro.Of(command, steps) with { FromMenu = true }).Run(state.Document);
         Fin<ArchState> Stones(ArchState held) => ArchGuides.Ring.Written(held, stone ? 0d : held.Stone.Crown * held.Metres);
         Fin<ArchState> Key(ArchState held) => ArchGuides.Keystone.Written(held, !keyed);
         Fin<ArchState> Pin(ArchState held) => held with { Thrust = !held.Thrust };
@@ -294,11 +296,16 @@ internal static class ArchMenu {
             Change(ArchGuides.Thrust, current.Thrust ? "Hide thrust" : "Show thrust", "Line the weight takes through the stones",
                 Requires("A line carries nothing"), Pin, static (next, _) => next.Thrust ? ThrustDrawing.Preview(next.Arch) : Widget.Empty),
             Action(new Key.Named(WallOpening.Definition.EnglishName), "Cut opening", "Cut the wall behind this arch", opening,
-                Run(WallOpening.Definition), _ => GuideDrawing.Plan(current.Arch)),
+                Run(WallOpening.For(state.Document, current.Owner)), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), "Split stones", "Make each stone a solid, numbered from the left foot", split,
-                Run(ArchEditing.Stones), _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
+                Run(Menu(ArchEditing.Stones)), _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
+            current.Arch.Row.Rail.IsSome
+                ? Action(new Key.Named(ArchEditing.Straight), "Straighten row", "Lay the bays on a straight baseline", None,
+                    state.Press("Straighten row", held => held.Arch.Rowed(held.Arch.Row with { Rail = None }).Bind(held.Fitted).Bind(Close)), static _ => Widget.Empty)
+                : Action(new Key.Named(ArchEditing.AlongCurve), "Along curve", "Set a guide curve for the bays", None,
+                    Run(Menu(ArchEditing.Edit, new MacroStep.Literal(new ScriptValue.Named(ArchEditing.AlongCurve)))), static _ => Widget.Empty),
             Action(new Key.Named(ArchEditing.Edit.EnglishName), "Edit values", "Enter dimensions or set a curve for the bays", None,
-                Run(ArchEditing.Edit), static _ => Widget.Empty),
+                Run(Menu(ArchEditing.Edit)), static _ => Widget.Empty),
         ]) { Uniform = true, Divider = new WidgetStyle { Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d } };
     }
 

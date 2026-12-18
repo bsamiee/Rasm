@@ -49,7 +49,7 @@ internal sealed class WholeTreeBay : IDefined<ObjectDefinition> {
 public class ComponentSolveBenchmarks {
     private const double AlternateLoadFactor = 1.5d;
 
-    private EnvIO? _scope;
+    private RhinoBenchHost.Scope? _scope;
     private Document? _document;
     private ModularComponent? _component;
     private IParameter? _loadInput;
@@ -129,12 +129,13 @@ public class ComponentSolveBenchmarks {
 
     [GlobalCleanup]
     public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => {
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(environment => {
             SolutionReport report = DigestValidator.Required(_report);
-            double component = ValidateRun(report, CancellationToken.None).TotalMilliseconds;
+            double component = ValidateRun(report, environment.Token).TotalMilliseconds;
             double elapsed = report.Age.TotalMilliseconds;
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"Grasshopper last solve ({Dispatch}, {Items} items, {Branches} branches): {component:F3} ms component, {elapsed - component:F3} ms remaining"));
+            return unit;
         }));
 
     private TimeSpan ValidateRun(SolutionReport report, CancellationToken token) {

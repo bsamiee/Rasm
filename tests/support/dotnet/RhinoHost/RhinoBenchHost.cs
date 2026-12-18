@@ -10,10 +10,24 @@ using Rhino;
 namespace Rasm.RhinoCommon.Host;
 
 public static class RhinoBenchHost {
-    private static readonly AsyncLocal<CancellationToken> s_cancellation = new();
+    internal sealed class Scope(CancellationTokenSource cancellation) {
+        private readonly EnvIO _environment = EnvIO.New(token: cancellation.Token, source: cancellation);
+
+        internal CancellationToken Token => _environment.Token;
+
+        internal IO<T> Within<T>(IO<T> work) => work.Scoped(Some(_environment));
+
+        internal IO<Unit> Released => IO.lift(_environment.DisposeResources).OnMainThread.Ensuring(IO.lift(cancellation.Dispose));
+    }
 
     public static T Run<T>(IO<T> effect, CancellationToken cancellationToken = default)
-        => Session.Run(cancellationToken.CanBeCanceled ? IO.liftVAsync(() => effect.RunAsync(cancellationToken)) : effect).ThrowIfFail();
+        => Session.Run(cancellationToken.CanBeCanceled ? IO.liftVAsync(() => RanAsync(effect, cancellationToken)) : effect).ThrowIfFail();
+
+    private static async ValueTask<T> RanAsync<T>(IO<T> effect, CancellationToken cancellationToken) {
+        using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using EnvIO environment = EnvIO.New(token: cancellation.Token, source: cancellation);
+        return await effect.RunAsync(environment).ConfigureAwait(false);
+    }
 
     public static T OnMainThread<T>(Func<T> body) => Run(IO.lift(body).OnMainThread);
 
@@ -21,18 +35,18 @@ public static class RhinoBenchHost {
 
     public static IO<Unit> Native => RhinoProcess.Native.OnMainThread;
 
-    public static (T Value, EnvIO Scope) OpenSession<T>(IO<T> setup, Action<T, CancellationToken>? validate = null,
+    internal static (T Value, Scope Scope) OpenSession<T>(IO<T> setup, Action<T, CancellationToken>? validate = null,
         CancellationToken cancellationToken = default) {
-        EnvIO scope = EnvIO.New(token: cancellationToken.CanBeCanceled ? cancellationToken : s_cancellation.Value);
+        Scope scope = new(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
         try {
-            T value = Run(setup.OnMainThread.Scoped(Some(scope)));
+            T value = Run(scope.Within(setup.OnMainThread));
             scope.Token.ThrowIfCancellationRequested();
             validate?.Invoke(value, scope.Token);
             scope.Token.ThrowIfCancellationRequested();
             return (value, scope);
         } catch (Exception setupFailure) {
             try {
-                _ = Run(Released(scope));
+                _ = Run(scope.Released);
             } catch (Exception releaseFailure) {
                 throw new AggregateException(setupFailure, releaseFailure);
             }
@@ -40,26 +54,13 @@ public static class RhinoBenchHost {
         }
     }
 
-    internal static void CloseSession(ref EnvIO? scope, IO<Unit>? verify = null)
-        => Optional(Interlocked.Exchange(ref scope, value: null))
-            .Iter(held => Run((held.Token.IsCancellationRequested ? unitIO : verify ?? unitIO).Ensuring(Released(held))));
+    internal static void CloseSession(ref Scope? scope, IO<Unit>? verify = null)
+        => Optional(Interlocked.Exchange(ref scope, value: null)).Iter(held => Run(
+            verify is { } check && !held.Token.IsCancellationRequested ? held.Within(check).Ensuring(held.Released) : held.Released));
 
     internal static IO<RhinoDoc> HeadlessDocument
         => Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Headless), RhinoProcess.Closed).OnMainThread;
 
-    private static IO<Unit> Released(EnvIO scope)
-        => IO.lift(scope.DisposeResources).Ensuring(IO.lift(scope.DisposeNonResources)).OnMainThread;
-
-    internal static IO<T> Cancellable<T>(IO<T> work)
-        => IO.liftVAsync(async environment => {
-            CancellationToken previous = s_cancellation.Value;
-            s_cancellation.Value = environment.Token;
-            try {
-                return await work.RunAsync(environment).ConfigureAwait(false);
-            } finally {
-                s_cancellation.Value = previous;
-            }
-        });
 }
 
 internal static partial class RhinoProcess {
@@ -67,9 +68,16 @@ internal static partial class RhinoProcess {
 
     private static async partial Task<int> RunAsync(string[] args, string launchDirectory) {
         using CancellationTokenSource cancellation = new();
+        Lock gate = new();
+        Task? forwarding = null;
+        bool active = true;
         ConsoleCancelEventHandler interrupt = (_, signal) => {
-            signal.Cancel = true;
-            _ = cancellation.CancelAsync();
+            lock (gate) {
+                if (!active)
+                    return;
+                signal.Cancel = true;
+                forwarding ??= cancellation.CancelAsync();
+            }
         };
         Console.CancelKeyPress += interrupt;
         try {
@@ -77,10 +85,18 @@ internal static partial class RhinoProcess {
                 new SimpleFilter(static benchmark =>
                     (RhinoPlatform.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&
                     (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS"))),
-                static work => Boot.Bind(_ => Finished(RhinoBenchHost.Cancellable(work), "after benchmarks", Console.Error.WriteLine)),
+                static work => Boot.Bind(_ => Finished(work, "after benchmarks", Console.Error.WriteLine)),
                 cancellationToken: cancellation.Token).ConfigureAwait(false);
         } finally {
             Console.CancelKeyPress -= interrupt;
+            lock (gate) active = false;
+            if (forwarding is not null) {
+                try {
+                    await forwarding.ConfigureAwait(false);
+                } catch (AggregateException error) {
+                    Console.Error.WriteLine(error);
+                }
+            }
         }
     }
 }

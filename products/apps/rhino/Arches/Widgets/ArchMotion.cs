@@ -138,7 +138,7 @@ internal static class ArchMotion {
     public static Widget Transforming(WidgetState<ArchState> widget, Transform transform, RhinoViewport viewport) {
         ArchState state = widget.Value;
         Arch before = state.Arch;
-        return FrameChange.Of(before.Span.Frame, transform).Bind(change => before.Moved(change).Map(moved => (change, moved)))
+        return FrameChange.Of(before.Span.Frame, transform).Bind(change => before.Moved(transform).Map(moved => (change, moved)))
             .ToOption().Filter(result => result.moved != before).Map(result => {
             (FrameChange change, Arch moved) = result;
             Point3d origin = before.Span.Frame.Origin;
@@ -197,7 +197,10 @@ internal static class ArchMotion {
         double margin = double.Min(double.DegreesToRadians(28d), before.Length / (2d * radius));
         Point3d At(double radians) => plane.PointAt(radius * double.Cos(radians), radius * double.Sin(radians));
         Interval extent = new(low - margin, high + margin);
-        Rail sweep = new(new ArcCurve(new Arc(new Circle(plane, radius), extent)), extent.T0, extent.T1);
+        int divisions = int.Max(2, (int)double.Ceiling(extent.Length / double.DegreesToRadians(2d)));
+        Seq<ScalarPoint> stations = toSeq(Enumerable.Range(0, divisions + 1))
+            .Map(index => (ScalarPoint)At(extent.ParameterAt((double)index / divisions))).Strict();
+        Rail sweep = new(new Primitive.Path(stations), extent.T0, extent.T1) { ByLength = false };
         string kind = axis.IsParallelTo(originalFrame.XAxis) != 0 ? "Tilt" : axis.IsParallelTo(Vector3d.ZAxis) != 0 ? "Turn" : "Rotate";
         double repeat = kind == "Turn"
             ? double.Ieee754Remainder(moved.Span.Heading - before.Span.Heading, double.Tau)

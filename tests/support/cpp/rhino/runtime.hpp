@@ -18,6 +18,7 @@
 #include "rhino/headless_document.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
+#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 
 namespace bench {
@@ -48,9 +49,21 @@ inline auto open_session(benchmark::State& state) -> std::optional<Session> {
     if (const auto status = rhino_interface_verify(RHINO_INTERFACE_DIGEST); status != rhino_status_done) {
         return refused("rhino_interface_verify", status);
     }
+    if (!rhino::values::on_main_thread()) {
+        state.SkipWithError("Rhino session creation requires the Rhino main thread");
+        return std::nullopt;
+    }
+    static std::optional<rhino_uuid> product;
+    if (!product) {
+        ON_UUID id{};
+        if (!ON_CreateUuid(id)) {
+            state.SkipWithError("ON_CreateUuid could not create the benchmark product identity");
+            return std::nullopt;
+        }
+        product.emplace(std::bit_cast<rhino_uuid>(id));
+    }
     Session session;
-    static const auto product = std::bit_cast<rhino_uuid>(ON_CreateId());
-    if (const auto status = rhino_open(product, std::out_ptr(session.held)); status != rhino_status_done) {
+    if (const auto status = rhino_open(*product, std::out_ptr(session.held)); status != rhino_status_done) {
         return refused("rhino_open", status);
     }
     if (!session.held) {
@@ -64,7 +77,7 @@ inline auto with_document(benchmark::State& state, std::invocable<CRhinoDoc&, st
     if (state.skipped()) {
         return;
     }
-    if (!RhinoIsMainThread()) {
+    if (!rhino::values::on_main_thread()) {
         state.SkipWithError("Headless document creation requires the Rhino main thread");
         return;
     }
@@ -79,7 +92,7 @@ inline auto with_document(benchmark::State& state, std::invocable<CRhinoDoc&, st
                                                      : std::format("Rhino created document {} without headless mode", serial));
         return;
     }
-    std::invoke(std::move(work), *opened.document, serial);
+    std::invoke(std::move(work), *opened.document, auto{serial});
 }
 
 }

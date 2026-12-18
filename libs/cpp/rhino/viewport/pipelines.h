@@ -114,7 +114,8 @@ typedef struct rhino_mode_row {
 
 typedef struct rhino_mode_light {
     rhino_vector direction;
-    rhino_color color;
+    rhino_color diffuse;
+    rhino_color specular;
 } rhino_mode_light;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

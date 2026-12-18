@@ -26,7 +26,16 @@ public enum InferenceKinds {
 public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPlane Grid, SmartTrackSettingsState Tracking) {
     public static IO<DraftingAids> Read(RhinoViewport viewport) => IO.lift(() => Current(viewport)).OnMainThread;
 
-    internal static DraftingAids Current(RhinoViewport viewport) => new(ModelAidSettings.GetCurrentState(), viewport.GetConstructionPlane(), SmartTrackSettings.GetCurrentState());
+    public static DraftingAids Current(RhinoViewport viewport) => new(ModelAidSettings.GetCurrentState(), viewport.GetConstructionPlane(), SmartTrackSettings.GetCurrentState());
+
+    public Option<Line> Lattice(Vector3d direction) {
+        bool Parallel(Plane plane) => direction.IsParallelTo(plane.XAxis) is not 0 || direction.IsParallelTo(plane.YAxis) is not 0
+            || direction.IsParallelTo(plane.ZAxis) is not 0;
+        bool construction = Parallel(Grid.Plane);
+        Point3d origin = construction ? Grid.Plane.Origin : Point3d.Origin;
+        return Settings.GridSnap && Grid.SnapSpacing is > 0d and < double.PositiveInfinity && (construction || Parallel(Plane.WorldXY)) && direction.Unitize()
+            ? Some(new Line(origin, origin + Grid.SnapSpacing * direction)) : None;
+    }
 }
 
 public sealed record SnapReference(uint Document, Guid ObjectId, ComponentIndex Component) {
@@ -86,9 +95,9 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
             : (from touched in picked.Map(IO.pure).IfNone(() => Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject())))
                from parameter in picked.IsSome ? IO.lift(() => CurveParameter(getter)) : IO.pure(Option<double>.None)
                select Some(new PointSnap(mode, OsnapModes.None) {
-                Resolved = Conversions.Present(point),
-                Parameter = parameter,
-                On = touched.Map(static reference => SnapReference.Of(reference)),
+                   Resolved = Conversions.Present(point),
+                   Parameter = parameter,
+                   On = touched.Map(static reference => SnapReference.Of(reference)),
                })).Bracket());
 
     private static Option<double> CurveParameter(GetPoint getter) {

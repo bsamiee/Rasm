@@ -25,7 +25,7 @@ public sealed record ViewportMaterial(Color Diffuse) {
                 attributes.UseAssignedObjectMaterial = false;
                 attributes.UseCustomObjectColor = false;
                 attributes.UseCustomObjectMaterial = true;
-                attributes.DisableTransparency = Transparency == 0d;
+                attributes.DisableTransparency = Transparency is 0d;
                 attributes.ShadeVertexColors = false;
                 attributes.BackfaceDisplayStyle = DisplayPipelineAttributes.BackfaceStyle.UseFrontFaceSettings;
 
@@ -44,18 +44,99 @@ public sealed record ViewportMaterial(Color Diffuse) {
             })));
 }
 
+public sealed record ViewportStroke(Color Color, int Pixels) {
+    internal bool IsValid => Color is { IsEmpty: false, A: byte.MaxValue } && Pixels > 0;
+}
+
+/// <summary>Fixed strokes for independent geometry edge families. An omitted family is hidden.</summary>
+public sealed record ViewportEdges {
+    public Option<ViewportStroke> Surface { get; init; }
+    public Option<ViewportStroke> NakedSurface { get; init; }
+    public Option<ViewportStroke> Mesh { get; init; }
+    public Option<ViewportStroke> NakedMesh { get; init; }
+    public Option<ViewportStroke> NonmanifoldMesh { get; init; }
+    public Option<ViewportStroke> MeshWires { get; init; }
+    public Option<ViewportStroke> SmoothSubD { get; init; }
+    public Option<ViewportStroke> CreaseSubD { get; init; }
+    public Option<ViewportStroke> BoundarySubD { get; init; }
+    public Option<ViewportStroke> NonmanifoldSubD { get; init; }
+
+    public Step<DisplayModeDescription> Appearance
+        => Step.Write<DisplayModeDescription>(mode => IO.lift(() => Fault.Unless(
+            Seq(Surface, NakedSurface, Mesh, NakedMesh, NonmanifoldMesh, MeshWires, SmoothSubD, CreaseSubD, BoundarySubD, NonmanifoldSubD)
+                .Somes().ForAll(static stroke => stroke.IsValid), RhinoReason.OutOfRange, this)).Bind(_ => IO.lift(() => Apply(mode.DisplayAttributes))));
+
+    internal void Apply(DisplayPipelineAttributes attributes) {
+        attributes.ShowSurfaceEdges = Surface.IsSome || NakedSurface.IsSome;
+        attributes.ShowSurfaceEdge = Surface.IsSome;
+        attributes.ShowSurfaceNakedEdge = NakedSurface.IsSome;
+        Surface.Iter(stroke => {
+            attributes.SurfaceEdgeColorUsage = DisplayPipelineAttributes.SurfaceEdgeColorUse.SingleColorForAll;
+            attributes.SurfaceEdgeColor = stroke.Color;
+            attributes.SurfaceEdgeColorReductionPercent = 0;
+            attributes.SetSurfaceEdgeThicknessUsage(DisplayPipelineAttributes.SurfaceThicknessUse.Pixels);
+            attributes.SurfaceEdgeThickness = stroke.Pixels;
+        });
+        NakedSurface.Iter(stroke => {
+            attributes.SurfaceNakedEdgeColorUsage = DisplayPipelineAttributes.SurfaceNakedEdgeColorUse.SingleColorForAll;
+            attributes.SurfaceNakedEdgeColor = stroke.Color;
+            attributes.SurfaceNakedEdgeColorReductionPercent = 0;
+            attributes.SetSurfaceNakedEdgeThicknessUsage(DisplayPipelineAttributes.SurfaceNakedEdgeThicknessUse.Pixels);
+            attributes.SurfaceNakedEdgeThickness = stroke.Pixels;
+        });
+
+        DisplayPipelineAttributes.MeshDisplayAttributes mesh = attributes.MeshSpecificAttributes;
+        attributes.ShowMeshEdges = Mesh.IsSome;
+        attributes.ShowMeshNakedEdges = NakedMesh.IsSome;
+        attributes.ShowMeshNonmanifoldEdges = NonmanifoldMesh.IsSome;
+        mesh.ShowMeshWires = MeshWires.IsSome;
+        Mesh.Iter(stroke => (attributes.MeshEdgeColor, attributes.MeshEdgeThickness, attributes.MeshEdgeColorReduction) = (stroke.Color, stroke.Pixels, 0));
+        NakedMesh.Iter(stroke => (attributes.MeshNakedEdgeColor, attributes.MeshNakedEdgeThickness, attributes.MeshNakedEdgeColorReduction) = (stroke.Color, stroke.Pixels, 0));
+        NonmanifoldMesh.Iter(stroke =>
+            (attributes.MeshNonmanifoldEdgeColor, attributes.MeshNonmanifoldEdgeThickness, attributes.MeshNonmanifoldEdgeColorReduction) = (stroke.Color, stroke.Pixels, 0));
+        MeshWires.Iter(stroke => (mesh.AllMeshWiresColor, mesh.MeshWireThickness) = (stroke.Color, stroke.Pixels));
+
+        attributes.ShowSubDEdges = SmoothSubD.IsSome;
+        attributes.ShowSubDCreases = CreaseSubD.IsSome;
+        attributes.ShowSubDBoundary = BoundarySubD.IsSome;
+        attributes.ShowSubDNonmanifoldEdges = NonmanifoldSubD.IsSome;
+        SmoothSubD.Iter(stroke => {
+            attributes.SubDSmoothInteriorEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
+            attributes.SubDSmoothInteriorThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
+            (attributes.SubDSmoothInteriorEdgeColor, attributes.SubDSmoothInteriorEdgeThickness) = (stroke.Color, stroke.Pixels);
+        });
+        CreaseSubD.Iter(stroke => {
+            attributes.SubDCreaseInteriorEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
+            attributes.SubDCreaseInteriorThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
+            (attributes.SubDCreaseInteriorEdgeColor, attributes.SubDCreaseInteriorEdgeThickness) = (stroke.Color, stroke.Pixels);
+        });
+        BoundarySubD.Iter(stroke => {
+            attributes.SubDBoundaryEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
+            attributes.SubDBoundaryThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
+            (attributes.SubDBoundaryEdgeColor, attributes.SubDBoundaryEdgeThickness) = (stroke.Color, stroke.Pixels);
+        });
+        NonmanifoldSubD.Iter(stroke => {
+            attributes.SubDNonManifoldEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
+            attributes.SubDNonManifoldThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
+            (attributes.SubDNonManifoldEdgeColor, attributes.SubDNonManifoldEdgeThickness) = (stroke.Color, stroke.Pixels);
+        });
+    }
+}
+
 public static class ViewportAppearance {
     public static Step<DisplayModeDescription> Background(Color top, Option<Color> bottom = default)
         => DisplayModes.Attributes(attributes => bottom.Match(
             Some: color => attributes.SetFill(top, color),
             None: () => attributes.SetFill(top)));
 
-    public static Step<DisplayModeDescription> Lighting(DisplayPipelineAttributes.LightingSchema scheme, Option<Color> ambient = default, Option<bool> lightColors = default)
+    public static Step<DisplayModeDescription> Lighting(DisplayPipelineAttributes.LightingSchema scheme, Option<Color> ambient = default,
+        Option<bool> lightColors = default, Option<bool> perPixel = default)
         => DisplayModes.Attributes(attributes => {
             attributes.LightingScheme = scheme;
             attributes.ShowLighting = scheme is not DisplayPipelineAttributes.LightingSchema.None;
             ambient.Iter(color => attributes.AmbientLightingColor = color);
             lightColors.Iter(used => attributes.UseLightColor = used);
+            perPixel.Iter(enabled => attributes.PerPixelLighting = enabled);
         });
 
     public static Step<DisplayModeDescription> Shadows(int intensity, int quality, double blur, Option<Color> color = default,
@@ -63,16 +144,16 @@ public static class ViewportAppearance {
         => Step.Write<DisplayModeDescription>(mode => IO.lift(() => Fault.Unless(intensity is >= 0 and <= 100 && quality is >= 0 and <= 12
             && blur is >= 0d and <= 16d && transparencyTolerance.ForAll(static tolerance => tolerance is >= 0 and <= 100),
             RhinoReason.OutOfRange, (intensity, quality, blur, transparencyTolerance))).Bind(_ => IO.lift(() => {
-            DisplayPipelineAttributes attributes = mode.DisplayAttributes;
-            attributes.ShadowsOn = intensity > 0;
-            attributes.CastShadows = intensity > 0;
-            attributes.ShadowIntensity = intensity;
-            attributes.ShadowSoftEdgeQuality = quality;
-            attributes.ShadowEdgeBlur = blur;
-            color.Iter(shadow => attributes.ShadowColor = shadow);
-            clippedGeometryCasts.Iter(casts => attributes.ShadowsIgnoreUserDefinedClippingPlanes = casts);
-            transparencyTolerance.Iter(tolerance => attributes.ShadowTransparencyTolerance = tolerance);
-        })));
+                DisplayPipelineAttributes attributes = mode.DisplayAttributes;
+                attributes.ShadowsOn = intensity > 0;
+                attributes.CastShadows = intensity > 0;
+                attributes.ShadowIntensity = intensity;
+                attributes.ShadowSoftEdgeQuality = quality;
+                attributes.ShadowEdgeBlur = blur;
+                color.Iter(shadow => attributes.ShadowColor = shadow);
+                clippedGeometryCasts.Iter(casts => attributes.ShadowsIgnoreUserDefinedClippingPlanes = casts);
+                transparencyTolerance.Iter(tolerance => attributes.ShadowTransparencyTolerance = tolerance);
+            })));
 
     /// <summary>Sets a shadow-only ground at the scene minimum or an explicit elevation in document units.</summary>
     public static Step<DisplayModeDescription> ShadowGround(bool visible, Option<double> altitude = default)
@@ -121,31 +202,16 @@ public static class ViewportAppearance {
         });
 
     /// <summary>Shows model boundaries across surface, mesh and SubD geometry.</summary>
-    public static Step<DisplayModeDescription> Edges(Color color, int width = 1, bool meshEdges = true)
-        => DisplayModes.Attributes(attributes => {
-            attributes.ShowSurfaceEdges = true;
-            attributes.ShowSurfaceEdge = true;
-            attributes.ShowSurfaceNakedEdge = true;
-            attributes.SurfaceEdgeColorUsage = DisplayPipelineAttributes.SurfaceEdgeColorUse.SingleColorForAll;
-            attributes.SurfaceEdgeColor = color;
-            attributes.SurfaceNakedEdgeColorUsage = DisplayPipelineAttributes.SurfaceNakedEdgeColorUse.UseSurfaceEdgeSettings;
-            attributes.SetSurfaceEdgeThicknessUsage(DisplayPipelineAttributes.SurfaceThicknessUse.Pixels);
-            attributes.SurfaceEdgeThickness = width;
-            attributes.SetSurfaceNakedEdgeThicknessUsage(DisplayPipelineAttributes.SurfaceNakedEdgeThicknessUse.UseSurfaceEdgeSettings);
-            attributes.ShowMeshEdges = meshEdges;
-            attributes.MeshEdgeColor = color;
-            attributes.MeshEdgeThickness = width;
-            attributes.ShowSubDCreases = true;
-            attributes.SubDCreaseInteriorEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
-            attributes.SubDCreaseInteriorEdgeColor = color;
-            attributes.SubDCreaseInteriorThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
-            attributes.SubDCreaseInteriorEdgeThickness = width;
-            attributes.ShowSubDBoundary = true;
-            attributes.SubDBoundaryEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
-            attributes.SubDBoundaryEdgeColor = color;
-            attributes.SubDBoundaryThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
-            attributes.SubDBoundaryEdgeThickness = width;
-        });
+    public static Step<DisplayModeDescription> Edges(Color color, int width = 1, bool meshEdges = true) {
+        ViewportStroke stroke = new(color, width);
+        return new ViewportEdges {
+            Surface = stroke,
+            NakedSurface = stroke,
+            Mesh = meshEdges ? Some(stroke) : None,
+            CreaseSubD = stroke,
+            BoundarySubD = stroke,
+        }.Appearance;
+    }
 
     /// <summary>Draws the document's isocurves with independently colored surface directions.</summary>
     public static Step<DisplayModeDescription> Isocurves(Color u, Color v, int width = 1, bool includePlanar = false)
@@ -164,20 +230,20 @@ public static class ViewportAppearance {
     public static Step<DisplayModeDescription> Section(Option<(Color Color, int Pixels)> edge = default, Option<Color> fill = default)
         => Step.Write<DisplayModeDescription>(mode => IO.lift(() => Fault.Unless(edge.ForAll(static stroke => stroke.Pixels is > 0 and <= byte.MaxValue),
             RhinoReason.OutOfRange, edge)).Bind(_ => IO.lift(() => {
-            DisplayPipelineAttributes attributes = mode.DisplayAttributes;
-            attributes.UseSectionStyles = false;
-            attributes.ShowClippingEdges = edge.IsSome;
-            attributes.ShowClippingFills = fill.IsSome;
-            edge.Iter(stroke => {
-                attributes.ClippingEdgeColorUsage = DisplayPipelineAttributes.ClippingEdgeColorUse.SolidColor;
-                attributes.ClippingEdgeColor = stroke.Color;
-                attributes.ClippingEdgeThickness = stroke.Pixels;
-            });
-            fill.Iter(color => {
-                attributes.ClippingPlaneFillColorUsage = DisplayPipelineAttributes.ClippingPlaneFillColorUse.SolidColor;
-                attributes.ClippingFillColor = color;
-            });
-        })));
+                DisplayPipelineAttributes attributes = mode.DisplayAttributes;
+                attributes.UseSectionStyles = false;
+                attributes.ShowClippingEdges = edge.IsSome;
+                attributes.ShowClippingFills = fill.IsSome;
+                edge.Iter(stroke => {
+                    attributes.ClippingEdgeColorUsage = DisplayPipelineAttributes.ClippingEdgeColorUse.SolidColor;
+                    attributes.ClippingEdgeColor = stroke.Color;
+                    attributes.ClippingEdgeThickness = stroke.Pixels;
+                });
+                fill.Iter(color => {
+                    attributes.ClippingPlaneFillColorUsage = DisplayPipelineAttributes.ClippingPlaneFillColorUse.SolidColor;
+                    attributes.ClippingFillColor = color;
+                });
+            })));
 
     public static Step<DisplayModeDescription> SectionStyles(bool edges = true, bool fills = true)
         => DisplayModes.Attributes(attributes => {
@@ -187,20 +253,10 @@ public static class ViewportAppearance {
         });
 
     internal static Step<DisplayModeDescription> WithoutEdges { get; } = DisplayModes.Attributes(static attributes => {
+        new ViewportEdges().Apply(attributes);
         attributes.ShowIsoCurves = false;
-        attributes.ShowSurfaceEdges = false;
-        attributes.ShowSurfaceEdge = false;
-        attributes.ShowSurfaceNakedEdge = false;
         attributes.ShowTangentEdges = false;
         attributes.ShowTangentSeams = false;
-        attributes.ShowMeshEdges = false;
-        attributes.ShowMeshNakedEdges = false;
-        attributes.ShowMeshNonmanifoldEdges = false;
-        attributes.MeshSpecificAttributes.ShowMeshWires = false;
         attributes.MeshSpecificAttributes.ShowMeshVertices = false;
-        attributes.ShowSubDEdges = false;
-        attributes.ShowSubDCreases = false;
-        attributes.ShowSubDBoundary = false;
-        attributes.ShowSubDNonmanifoldEdges = false;
     });
 }

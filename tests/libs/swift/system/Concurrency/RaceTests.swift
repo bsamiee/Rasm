@@ -2,6 +2,7 @@ internal import Clocks
 internal import Concurrency
 internal import CustomDump
 internal import Foundation
+internal import Synchronization
 internal import TestSupport
 internal import Testing
 
@@ -46,13 +47,108 @@ private func pending(_ value: Int, cancelled: AsyncStream<Int>.Continuation) -> 
         expectNoDifference(cancelled, [1])
     }
 
-    @Test func expiresACallbackThatNeverAnswersAtTheTimeout() async {
-        let clock = ImmediateClock<Duration>()
+    @Test func expiresAndUnregistersACallbackThatNeverAnswers() async {
+        let (registration, registered) = AsyncStream<Never>.makeStream()
+        let clock = ScheduledClock { _ in
+            var signal = registration.makeAsyncIterator()
+            _ = await signal.next(isolation: #isolation)
+        }
+        let start = clock.now
+        let stops = Mutex(0)
         let outcome = await Result { () async throws(Refusal) -> Int in
-            try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: clock) { _ in nil }
+            try await Task.withTimeout(.seconds(5), expired: Refusal(field: "timeout"), cancelled: Refusal(field: "cancelled"), clock: clock) { _ in
+                registered.finish()
+                return { stops.withLock { count in count += 1 } }
+            }
         }
         expectNoDifference(outcome, .failure(Refusal(field: "timeout")))
-        expectNoDifference(clock.now, ImmediateClock<Duration>.Instant(offset: .seconds(5)))
+        expectNoDifference(start.duration(to: clock.now), .seconds(5))
+        expectNoDifference(stops.withLock { $0 }, 1)
+    }
+
+    @Test(arguments: [Duration.zero, .nanoseconds(-1)]) func reachedDeadlinesDoNotEnterTheWait(offset: Duration) async throws {
+        let clock = ScheduledClock { delay in Issue.record("Entered the wait for a reached deadline with remaining duration \(delay)") }
+        let now = clock.now
+        try await clock.sleep(until: now.advanced(by: offset), tolerance: nil)
+        #expect(clock.now == now)
+    }
+
+    @Test func acceptsAnExpiredDeadlineBeyondTheRangeOfADuration() async throws {
+        let origin = ContinuousClock().systemEpoch
+        let now = origin.advanced(by: .nanoseconds(1))
+        let expired = origin.advanced(by: Duration(attoseconds: .min))
+        let clock = ScheduledClock(now: now) { _ in Issue.record("Entered the wait for an expired deadline") }
+        try await clock.sleep(until: expired, tolerance: nil)
+        #expect(clock.now == now)
+    }
+
+    @Test(arguments: [Duration.zero, .seconds(1)]) func cancelledSleepDoesNotEnterTheWaitOrAdvanceTime(delay: Duration) async {
+        let clock = ScheduledClock { delay in Issue.record("Entered the wait after cancellation with remaining duration \(delay)") }
+        let start = clock.now
+        await withDiscardingTaskGroup { group in
+            group.cancelAll()
+            group.addTask {
+                await #expect(throws: CancellationError.self) { try await clock.sleep(until: start.advanced(by: delay), tolerance: nil) }
+            }
+        }
+        #expect(clock.now == start)
+    }
+
+    @Test(arguments: [false, true]) func cancellationWhileWaitingPreservesManualAdvance(throwsOnWake: Bool) async {
+        let (registration, registered) = AsyncStream<Duration>.makeStream()
+        let blocked = AsyncStream<Never>.makeStream().stream
+        let clock = ScheduledClock { remaining in
+            registered.yield(remaining)
+            registered.finish()
+            var wait = blocked.makeAsyncIterator()
+            _ = await wait.next(isolation: #isolation)
+            if throwsOnWake { throw Refusal(field: "wait") }
+        }
+        let start = clock.now
+        let delay = Duration.seconds(1)
+        await withDiscardingTaskGroup { group in
+            group.addTask {
+                await #expect(throws: CancellationError.self) { try await clock.sleep(for: delay) }
+            }
+            expectNoDifference(await registration.first { _ in true }, delay)
+            clock.advance(by: delay / 2)
+            group.cancelAll()
+        }
+        #expect(start.duration(to: clock.now) == delay / 2)
+    }
+
+    @Test func reportsAnUncancelledWaitFailureWithoutAdvancingTime() async {
+        let failure = Refusal(field: "wait")
+        let clock = ScheduledClock { _ in throw failure }
+        let start = clock.now
+        let error = await #expect(throws: Refusal.self) { try await clock.sleep(for: .seconds(1)) }
+        #expect(error == failure)
+        #expect(clock.now == start)
+    }
+
+    @Test func releasingAnEarlierSleepAfterALaterSleepPreservesTheLaterInstant() async throws {
+        let early = Duration.seconds(1)
+        let late = early * 2
+        let (waiting, announce) = AsyncStream<Duration>.makeStream()
+        let (release, resume) = AsyncStream<Never>.makeStream()
+        let clock = ScheduledClock { remaining in
+            if remaining == early {
+                announce.yield(remaining)
+                announce.finish()
+                var gate = release.makeAsyncIterator()
+                _ = await gate.next(isolation: #isolation)
+            }
+        }
+        let start = clock.now
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await clock.sleep(until: start.advanced(by: early), tolerance: nil) }
+            try #require(await waiting.first { _ in true } == early)
+            #expect(clock.now == start)
+            try await clock.sleep(until: start.advanced(by: late), tolerance: nil)
+            resume.finish()
+            try await group.waitForAll()
+        }
+        #expect(start.duration(to: clock.now) == late)
     }
 
     @Test(arguments: [Result<Int, Refusal>.success(1), .failure(Refusal(field: "host"))]) func answersWithTheCallbackOutcomeBeforeTheTimeout(answered: Result<Int, Refusal>) async {

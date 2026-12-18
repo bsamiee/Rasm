@@ -31,7 +31,12 @@ private struct AlignedColumnGroupModifier: ViewModifier {
     @State private var widths: [Int: CGFloat] = [:]
 
     func body(content: Content) -> some View {
-        content.environment(\.alignedColumnWidths, widths).onPreferenceChange(AlignedColumnWidthsKey.self) { widths = $0 }.transformPreference(AlignedColumnWidthsKey.self) { $0 = [:] }
+        content.environment(\.alignedColumnWidths, widths).onPreferenceChange(AlignedColumnWidthsKey.self) { updated in
+            switch updated == widths ? nil as [Int: CGFloat]? : updated {
+            case let next?: widths = next
+            case nil: break
+            }
+        }.transformPreference(AlignedColumnWidthsKey.self) { $0 = [:] }
     }
 }
 

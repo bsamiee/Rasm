@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.Settings;
@@ -15,6 +16,7 @@ using Rhino.Commands;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
+using Rhino.Runtime;
 using Rhino.UI;
 using Rhino.UI.Forms;
 
@@ -68,7 +70,9 @@ public closed record HostView {
         public Option<Eto.Drawing.Size> MinimumSize { get; init; }
         public Func<RhinoDoc, PanelClose, IO<Unit>> Closing { get; init; } = static (_, _) => unitIO;
 
-        public HostPanel Host => new(Identity.GUID);
+        public PanelType PanelKind => Kind.IfNone(PanelType.PerDoc);
+
+        public HostPanel Host => new(Identity.GUID) { Kind = PanelKind };
 
         public CommandDefinition Command
             => new(Presentation.Name, new CommandInput.Document(run => run.Mode switch {
@@ -89,15 +93,27 @@ public closed record HostView {
                 .Bind(mode => mode.Traverse(chosen => Show(doc, chosen)).As().Map(static _ => unit));
 
         public IO<Unit> Show(Panels.FloatPanelMode mode)
-            => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)).Bind(doc => Show(doc, mode)).OnMainThread;
+            => (PanelKind == PanelType.System && !HostUtils.RunningOnOSX
+                ? ShowApplication(mode)
+                : IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)).Bind(doc => Show(doc, mode))).OnMainThread;
 
         public IO<Unit> Show(RhinoDoc doc, Panels.FloatPanelMode mode)
-            => ((Placement, mode) switch {
-                (DockPlacement.Floating, _) => Host.Float(doc, mode),
-                (_, Panels.FloatPanelMode.Show) => Host.Place(doc, Placement),
-                (_, Panels.FloatPanelMode.Hide) => Host.Close(doc),
-                (_, Panels.FloatPanelMode.Toggle) => Host.Visible(doc, isSelectedTab: true).Bind(shown => Show(doc, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
-            }).OnMainThread;
+            => (PanelKind == PanelType.System && !HostUtils.RunningOnOSX
+                ? ShowApplication(mode)
+                : (Placement, mode) switch {
+                    (DockPlacement.Floating, _) => Host.Float(doc, mode),
+                    (_, Panels.FloatPanelMode.Show) => Host.Place(doc, Placement),
+                    (_, Panels.FloatPanelMode.Hide) => Host.Close(doc),
+                    (_, Panels.FloatPanelMode.Toggle) => Host.Visible(doc, isSelectedTab: true).Bind(shown => Show(doc, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
+                }).OnMainThread;
+
+        private IO<Unit> ShowApplication(Panels.FloatPanelMode mode)
+            => (Placement, mode) switch {
+                (DockPlacement.Floating, _) => Host.Float(mode),
+                (_, Panels.FloatPanelMode.Show) => Host.Place(Placement),
+                (_, Panels.FloatPanelMode.Hide) => Host.Close(),
+                (_, Panels.FloatPanelMode.Toggle) => Host.Visible(isSelectedTab: true).Bind(shown => ShowApplication(shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
+            };
     }
 
     public sealed record Window : HostView {
@@ -196,7 +212,9 @@ public closed record CommitMode {
 
     public sealed record Deferred(Settlements Held) : CommitMode;
 
-    public sealed record Targets(IO<Seq<RhinoObject>> Objects, IO<Option<RhinoViewport>> Viewport) : CommitMode;
+    public sealed record Targets(IO<Seq<RhinoObject>> Objects, IO<Option<RhinoViewport>> Viewport) : CommitMode {
+        public IO<Selection> Selection { get; init; } = IO.pure(Documents.Objects.Selection.Empty);
+    }
 
     public sealed record Contents(IO<Seq<RenderContent>> Selected) : CommitMode;
 

@@ -12,11 +12,6 @@ import { test } from '#/vitest-workspace';
 
 const ROOT = { 'package.json': '{ "name": "repo", "type": "module", "workspaces": ["libs/*", "benchmarks/*"] }' };
 const OUTPUT = { outputPath: '.artifacts/vitest/{projectName}' };
-const RUN = '{ iterations: 2, time: 0, warmupIterations: 0, warmupTime: 0 }';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const written = (root: string, project: string) => Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite })))(readFileSync(join(root, '.artifacts/vitest', project, 'bench', `${project}.json`), 'utf-8')).head;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,12 +31,17 @@ test('runs the benchmarks of the selected package alone, named by their file and
         .graph(plugin, OUTPUT);
 
     await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench', configuration: 'smoke' })).resolves.toMatchObject({ success: true });
-    expect(written(workspace.root, 'a').benchmarks.map(({ name }) => name)).toStrictEqual(['nested/a.bench.ts > adds > adds > sum 2']);
+    expect(Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite })))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.json'), 'utf-8')).head.benchmarks.map(({ name }) => name)).toStrictEqual(['nested/a.bench.ts > adds > adds > sum 2']);
 });
 
 test('fails with the error a benchmark throws', async ({ workspace }) => {
     const graph = await workspace
-        .write({ ...ROOT, 'libs/a/package.json': '{ "name": "a", "type": "module" }', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/broken.bench.ts': `import { it } from 'vitest';\n\nit('throws', ({ bench }) => bench('boom', () => { throw new Error('boom'); }).run(${RUN}));\n` })
+        .write({
+            ...ROOT,
+            'libs/a/package.json': '{ "name": "a", "type": "module" }',
+            'libs/a/vitest.config.ts': 'export default {};\n',
+            'libs/a/broken.bench.ts': `import { it } from 'vitest';\n\nit('throws', ({ bench }) => bench('boom', () => { throw new Error('boom'); }).run({ iterations: 2, time: 0, warmupIterations: 0, warmupTime: 0 }));\n`,
+        })
         .graph(plugin);
 
     await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench', configuration: 'smoke' })).rejects.toSatisfy(matchError(/boom/v));

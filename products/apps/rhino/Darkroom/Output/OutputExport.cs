@@ -42,16 +42,17 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
 
     public IO<Seq<double>> Response(ImageFormation formation, StackRun run)
         => Rendered(formation.View, formation, run)
-            .Map(rendered => toSeq(MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray())
-                .Map(texel => (double)Vector3.Dot(run.Working.Luminance, texel.AsVector3())).Strict());
+            .Map(rendered => toSeq(Enumerable.Range(0, rendered.Size.Width))
+                .Map(index => (double)Vector3.Dot(run.Working.Luminance, rendered.View.Span[0, index].AsVector3())).Strict());
 
     public IO<ColorRamp> Ramp(ImageFormation formation, StackRun run)
         => Bands(formation, run).Map(ColorRamp (bands) => new ColorRamp.Stepped(bands.Map(band => new Stop(
             new ColorValue.Fixed(new Unicolour(ColourSpace.Rgb, band.Color.X, band.Color.Y, band.Color.Z)),
-            Fraction.Clamped((High - Low) switch { > 0f and var span => (band.Low - Low) / span, _ => 0f })))));
+            Fraction.Clamped((band.Low - Low) / (High - Low))))));
 
     private IO<PixelFrame> Rendered(ToneMapping view, ImageFormation formation, StackRun run)
-        => from transform in IO.lift(view.Transform(run.Working, formation.Shown(run.Display)))
+        => from range in IO.lift(Fault.Unless(float.IsFinite(Low) && float.IsFinite(High) && Low < High, RhinoReason.OutOfRange, (Low, High)))
+           from transform in IO.lift(view.Transform(run.Working, formation.Shown(run.Display)))
            from samples in IO.lift(PixelExtent.Validated(Samples, 1))
            from rendered in PassEncoder.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples)
            select rendered;
@@ -66,7 +67,7 @@ internal closed record OutputExport {
     public Option<FileExtension> Extension
         => this switch {
             Lut { Table.Format.Extension: var extension } => FileExtension.From(extension).ToOption(),
-            StMap or Reference => new OutputTarget.Exr(OutputDepth.Float32).Extension.ToOption(),
+            StMap or Reference => Some(OutputTarget.Exr.Suffix),
             Legend => None,
         };
 
@@ -89,7 +90,7 @@ internal closed record OutputExport {
                 select written,
         });
 
-    public IO<Seq<string>> OmittedForLut(RhinoDoc doc, EffectChain stack) => this is Lut ? LutGraph(doc, stack).Map(Omitted) : IO.pure(Seq<string>());
+    public IO<Seq<string>> OmittedForLut(RhinoDoc doc, EffectChain stack) => this is Lut ? LutGraph(doc, stack).Map(graph => Omitted(stack, graph)) : IO.pure(Seq<string>());
 
     public IO<Unit> WriteTo(RhinoDoc doc, EffectChain stack, FilePath path, FileWriteMode mode) => FilePublication.Write(path, stream => Encoded(doc, stack, stream), mode);
 
@@ -100,7 +101,7 @@ internal closed record OutputExport {
         => this switch {
             Lut { Table: var table } =>
                 from graph in LutGraph(doc, stack)
-                from reported in report.Traverse(tell => Omitted(graph) is { IsEmpty: false } omitted ? tell(omitted) : unitIO).As()
+                from reported in report.Traverse(tell => Omitted(stack, graph) is { IsEmpty: false } omitted ? tell(omitted) : unitIO).As()
                 from baked in table.Baked(graph)
                 from metadata in OutputTarget.Metadata(doc)
                 from plugin in IO.lift(static () => Session.PlugIn)
@@ -139,22 +140,29 @@ internal closed record OutputExport {
             && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix == 1f);
 
     internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)
-        => from source in IO.lift(PixelExtent.Validated(view.Pixels.Width, view.Pixels.Height))
-           from projection in IO.lift(view.Imaging.Bind(static camera =>
+        => from projection in IO.lift(view.Imaging.Bind(static camera =>
                camera.Rectilinear.ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear)))))
            let lenses = Lenses(stack)
            from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix == 1f), RhinoReason.Unsupported, nameof(LensProfile)))
-           let region = window.IfNone(() => new Rectangle(Point.Empty, view.Pixels))
+           let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, view.Pixels))
+           from inside in IO.lift(view.Cropped(region))
            from native in IO.lift(PixelExtent.Validated(region.Width, region.Height))
-           let output = new CoordinateMap.Planar(Matrix3x2.CreateScale((float)region.Width / extent.Width, (float)region.Height / extent.Height)
-               * Matrix3x2.CreateTranslation(region.X, region.Y), Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))
-           let map = lenses.Map(lens => lens.State.Map(projection)).Reverse()
-               .Fold((CoordinateMap)output, static (prior, lens) => new CoordinateMap.Composed(prior, lens))
-           let local = window.Map(_ => new CoordinateMap.Planar(Matrix3x2.CreateTranslation(-region.X, -region.Y),
-               Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)))
-           let coordinatesMap = local.Map<CoordinateMap>(offset => new CoordinateMap.Composed(map, offset)).IfNone(map)
-           from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(coordinatesMap,
-               window.IsSome ? native : source)), extent)
+           let output = native.Fitted(extent)
+           let across = (double)output.Width / region.Width
+           let down = (double)output.Height / region.Height
+           from grid in IO.lift(PixelExtent.Validated(int.CreateSaturating(double.Round(view.Pixels.Width * across)),
+               int.CreateSaturating(double.Round(view.Pixels.Height * down))))
+           let left = int.Min(grid.Width - output.Width, (int)double.Round(region.Left * across))
+           let top = int.Min(grid.Height - output.Height, (int)double.Round(region.Top * down))
+           let cropped = new Rectangle(left, top, output.Width, output.Height)
+           let lensView = new Projection.Rectilinear(grid, projection.Window, projection.Distortion)
+           let identity = new CoordinateMap.Planar(Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))
+           let map = lenses.Fold((CoordinateMap)identity, (prior, lens) => new CoordinateMap.Composed(lens.State.Map(lensView), prior))
+           let pass = (PixelPass)new PixelPass.Generated(grid, new ProceduralField.STMap(map, grid))
+           let local = output == grid ? pass : new PixelPass.Point(new PixelPass.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
+               Matrix4x4.CreateScale((float)grid.Width / output.Width, (float)grid.Height / output.Height, 1f)
+               * Matrix4x4.CreateTranslation(-(float)left / output.Width, -(float)(grid.Height - cropped.Bottom) / output.Height, 0f)))
+           from coordinates in PassEncoder.Rendered(local, output)
            select coordinates;
 
     private static IO<EffectGraph> LutGraph(RhinoDoc doc, EffectChain stack)
@@ -164,7 +172,10 @@ internal closed record OutputExport {
            from graph in stack.Graph(new PixelPass.Frame(), context, run.Files)
            select graph;
 
-    private static Seq<string> Omitted(EffectGraph graph) => graph.Omitted.Map(static effect => effect.Kind.Name).Distinct().Strict();
+    private static Seq<string> Omitted(EffectChain stack, EffectGraph graph) {
+        HashSet<Guid> included = toHashSet(graph.Steps.Choose(step => Conversions.Present(step.Effect.Kind.Stage <= graph.Through && step.Color.IsSome, step.Effect.Id)));
+        return stack.Effects.Filter(effect => effect.Runs && !included.Contains(effect.Id)).Map(static effect => effect.Kind.Name).Distinct().Strict();
+    }
 
     private static IO<Unit> Printed(RhinoDoc doc, EffectChain stack, LegendChoice choice)
         => from run in DarkroomEffect.Definition.Run(Some(doc), stack)

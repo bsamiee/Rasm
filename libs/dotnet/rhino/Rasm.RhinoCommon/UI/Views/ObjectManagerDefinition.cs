@@ -35,8 +35,10 @@ public sealed record NodeDefinition(NodeKey Key, Presentation Presentation) {
     public bool SupportsMultipleSelection { get; init; } = true;
 
     internal Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> Entries
-        => MenuEntry.Walked(
-            Uuid.NewNameBased(Key.Type, Key.Id), Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands, None, "command");
+        => MenuEntry.Projected(
+            Uuid.NewNameBased(Key.Type, Key.Id),
+            Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands,
+            "command");
 }
 
 public sealed record ObjectManagerDefinition(Presentation Presentation, Func<Option<NodeKey>, IO<Seq<NodeDefinition>>> Children) {
@@ -58,6 +60,7 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
     // --- [STATE]
 
     private readonly AtomHashMap<NodeKey, Lazy<HostedNode>> _nodes = AtomHashMap<NodeKey, Lazy<HostedNode>>();
+    private readonly Atom<bool> _disposed = Atom(value: false);
 
     // --- [IDENTITY]
 
@@ -72,30 +75,37 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
     // --- [NODES]
 
     public override ObjectManagerNode[] ChildNodes(ObjectManagerNode node)
-        => Optional(node).Map(static held => new NodeKey(held.TypeId, held.Id)) switch {
-            var parent when parent.Exists(_nodes.ContainsKey) => [],
-            var parent => Listed(parent, None),
-        };
+        => _disposed.Value
+            ? []
+            : Optional(node).Map(static held => new NodeKey(held.TypeId, held.Id)) switch {
+                var parent when parent.Exists(_nodes.ContainsKey) => [],
+                var parent => Listed(parent, None),
+            };
 
     public override ObjectManagerNode? CreateNodeFromArchive(Guid type, BinaryArchiveWriter archive)
-        => Session.Run(
-                from reader in IO.lift(() => new BinaryArchiveReader(archive.NonConstPointer()))
-                from id in IO.lift(() => reader.ReadString())
-                from read in IO.lift(() => Fault.Unless(!reader.ReadErrorOccured, RhinoReason.Unreadable, type))
-                from found in definition.Find(new NodeKey(type, id))
-                select found.Map(held => _nodes.Find(held.Key).Map(static node => node.Value).IfNone(() => Hosted(held, None))))
-            .ToOption()
-            .Flatten()
-            .ValueUnsafe();
+        => _disposed.Value
+            ? null
+            : Session.Run(
+                    from reader in IO.lift(() => new BinaryArchiveReader(archive.NonConstPointer()))
+                    from id in IO.lift(() => reader.ReadString())
+                    from read in IO.lift(() => Fault.Unless(!reader.ReadErrorOccured, RhinoReason.Unreadable, type))
+                    from found in definition.Find(new NodeKey(type, id))
+                    select found.Map(held => _nodes.Find(held.Key).Map(static node => node.Value).IfNone(() => Hosted(held, None))))
+                .ToOption()
+                .Flatten()
+                .ValueUnsafe();
 
-    internal ObjectManagerNode[] Listed(Option<NodeKey> parent, Option<HostedNode> owner) => [.. Session.Run(definition.Children(parent)).IfFail([]).Map(child => Hosted(child, owner))];
+    internal ObjectManagerNode[] Listed(Option<NodeKey> parent, Option<HostedNode> owner)
+        => _disposed.Value ? [] : [.. Session.Run(definition.Children(parent)).IfFail([]).Map(child => Hosted(child, owner))];
 
     private HostedNode Hosted(NodeDefinition node, Option<HostedNode> owner)
         => _nodes.FindOrAdd(node.Key, () => new Lazy<HostedNode>(() => new HostedNode(this, node, owner))).Value.Restated(node, owner);
 
     protected override void Dispose(bool disposing) {
-        Conversions.Present(disposing, _nodes.Values).Iter(static nodes => toSeq(nodes)
-            .Choose(static node => node.IsValueCreated ? Some(node.Value) : None).Iter(static node => node.Dispose()));
+        if (disposing) {
+            ignore(_disposed.Swap(static _ => true));
+            toSeq(_nodes.Values).Choose(static node => node.IsValueCreated ? Some(node.Value) : None).Iter(static node => node.Dispose());
+        }
         base.Dispose(disposing);
     }
 }
@@ -107,6 +117,7 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
     private readonly Atom<(NodeDefinition Definition, Option<HostedNode> Owner)> _held = Atom((definition, owner));
     private readonly AtomHashMap<(Guid Id, Seq<NodeKey> Selection), Lazy<HostedCommand>> _commands = AtomHashMap<(Guid Id, Seq<NodeKey> Selection), Lazy<HostedCommand>>();
     private readonly AtomHashMap<Guid, Lazy<HostedParameter>> _parameters = AtomHashMap<Guid, Lazy<HostedParameter>>();
+    private readonly Atom<bool> _disposed = Atom(value: false);
 
     internal NodeDefinition Definition => _held.Value.Definition;
 
@@ -130,9 +141,9 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     public override ObjectManagerNode? Parent => _held.Value.Owner.ValueUnsafe();
 
-    public override ObjectManagerNode[] Children => extension.Listed(Some(Definition.Key), Some(this));
+    public override ObjectManagerNode[] Children => _disposed.Value ? [] : extension.Listed(Some(Definition.Key), Some(this));
 
-    public override bool IsSelected => Session.Run(Definition.Selected).IfFail(alternative: false);
+    public override bool IsSelected => !_disposed.Value && Session.Run(Definition.Selected).IfFail(alternative: false);
 
     // --- [IMAGES]
 
@@ -142,18 +153,19 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     // --- [PARAMETERS]
 
-    public override ObjectManagerNodeQuickAccessProperty[] QuickAccessProperties => [.. Definition.Parameters.Map(Property)];
+    public override ObjectManagerNodeQuickAccessProperty[] QuickAccessProperties => _disposed.Value ? [] : [.. Definition.Parameters.Map(Property)];
 
     public override ObjectManagerNodeQuickAccessProperty? LookupQuickAccessProperty(Guid property_id)
-        => Definition.Parameters.Find(parameter => parameter.Id == property_id).Map(Property).ValueUnsafe();
+        => _disposed.Value ? null : Definition.Parameters.Find(parameter => parameter.Id == property_id).Map(Property).ValueUnsafe();
 
-    public override object? GetParameter(string parameterName) => Session.Run(Named(parameterName).Traverse(static parameter => parameter.Read).As()).ToOption().Flatten().ValueUnsafe();
+    public override object? GetParameter(string parameterName)
+        => _disposed.Value ? null : Session.Run(Named(parameterName).Traverse(static parameter => parameter.Read).As()).ToOption().Flatten().ValueUnsafe();
 
     public override bool SetParameter(string parameterName, object value)
-        => Session.Run(Named(parameterName).Bind(static parameter => parameter.Write).Traverse(write => write(value switch {
-            Variant variant => variant.AsObject(),
-            _ => value,
-        })).As())
+        => !_disposed.Value && Session.Run(Named(parameterName).Bind(static parameter => parameter.Write).Traverse(write => write(value switch {
+                Variant variant => variant.AsObject(),
+                _ => value,
+            })).As())
             .Exists(static written => written.IsSome);
 
     public override ObjectManagerNode BeginChange() => this;
@@ -172,39 +184,45 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
         => Commanded(Definition.Entries, toSeq(nodes).Map(static node => new NodeKey(node.TypeId, node.Id)).Strict());
 
     internal ObjectManagerNodeCommand[] Commanded(Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> entries, Seq<NodeKey> keys)
-        => [.. entries.Filter(static entry => entry switch {
-            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Presentation.Platforms.IsCurrent: var current } => current,
-            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu { Menu.Presentation.Platforms.IsCurrent: var current } => current,
-            MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => true,
-        }).Map((entry, order) => _commands.FindOrAdd((entry.Id, keys),
-            () => new Lazy<HostedCommand>(() => new HostedCommand(this, entry, keys, order))).Value.Restated(entry, order))];
+        => _disposed.Value
+            ? []
+            : [.. entries.Map((entry, order) => _commands.FindOrAdd((entry.Id, keys),
+                () => new Lazy<HostedCommand>(() => new HostedCommand(this, entry, keys, order))).Value.Restated(entry, order))];
 
     // --- [DRAG_AND_DROP]
 
-    public override bool IsDragable => Definition.Drop.IsSome;
+    public override bool IsDragable => !_disposed.Value && Definition.Drop.IsSome;
 
     public override bool WriteToArchive(BinaryArchiveWriter archive)
         => IsDragable && Session.Run(IO.lift(() => archive.WriteString(Id)).Map(_ => !archive.WriteErrorOccured)).IfFail(alternative: false);
 
-    public override bool SupportsDropTarget(ObjectManagerNodeDropTarget dt) => Dropped(dt).IsSome;
+    public override bool SupportsDropTarget(ObjectManagerNodeDropTarget dt) => !_disposed.Value && Dropped(dt).IsSome;
 
-    public override bool Drop(ObjectManagerNodeDropTarget dt) => Dropped(dt).Exists(static drop => Session.Run(drop).IsSucc);
+    public override bool Drop(ObjectManagerNodeDropTarget dt) => !_disposed.Value && Dropped(dt).Exists(static drop => Session.Run(drop).IsSucc);
 
     private Option<IO<Unit>> Dropped(ObjectManagerNodeDropTarget target) => Definition.Drop.Bind(drop => drop(new NodeDrop(target.Target, target.Id, target.Document)));
 
     // --- [VIEWS]
 
-    public override void AddUiSections(ICollapsibleSectionHolder holder)
-        => Definition.Sections.Filter(static section => section.Presentation.Platforms.IsCurrent).Iter(section => holder.Add(new DefinedSection(section, _ =>
+    public override void AddUiSections(ICollapsibleSectionHolder holder) {
+        if (_disposed.Value)
+            return;
+        Definition.Sections.Filter(static section => section.Presentation.Platforms.IsCurrent).Iter(section => holder.Add(new DefinedSection(section, _ =>
             new DocumentSource.Modeless().Use(doc => HostedView.Opened(section, new RowScope(section.Identity, Some(doc), new CommitMode.Immediate()))))));
+    }
 
-    public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen) => ignore(Definition.Highlight.Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
+    public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen) {
+        if (!_disposed.Value)
+            ignore(Definition.Highlight.Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
+    }
 
     protected override void Dispose(bool disposing) {
-        (disposing
-            ? toSeq(_commands.Values).Choose(static command => command.IsValueCreated ? Some<IDisposable>(command.Value) : None)
-              + toSeq(_parameters.Values).Choose(static parameter => parameter.IsValueCreated ? Some<IDisposable>(parameter.Value) : None)
-            : Seq<IDisposable>()).Iter(static held => held.Dispose());
+        if (disposing) {
+            ignore(_disposed.Swap(static _ => true));
+            (toSeq(_commands.Values).Choose(static command => command.IsValueCreated ? Some<IDisposable>(command.Value) : None)
+                + toSeq(_parameters.Values).Choose(static parameter => parameter.IsValueCreated ? Some<IDisposable>(parameter.Value) : None))
+                .Iter(static held => held.Dispose());
+        }
         base.Dispose(disposing);
     }
 }

@@ -35,8 +35,6 @@ private struct RenderedBand: Equatable, Sendable {
     var width: Int { maxX - minX + 1 }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 private extension RGBA8Raster {
     init(image: NSImage) throws {
         let resolvedImage = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
@@ -82,6 +80,8 @@ private extension RGBA8Raster {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct RelayAlignmentTests {
     @Test func accountUsageCodableRoundTripPreservesArrayWireFormatOrderAndReportedRestriction() throws {

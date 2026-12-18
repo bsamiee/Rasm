@@ -9,9 +9,7 @@ import { Metal } from '#/metal';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({ ...Struct.Record(['manifests', 'includes', 'headers'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)), checks: Schema.Array(Schema.NonEmptyString) }),
-) {}
+class Options extends Schema.Opaque<Options>()(Schema.Struct({ ...Struct.Record(['manifests', 'includes', 'headers'] as const, Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey)), checks: Schema.Array(Schema.NonEmptyString) })) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -67,22 +65,22 @@ const plugin = Plugin({
                           return {
                               ...(groupName !== undefined && { name: groupName }),
                               targets: Array.isReadonlyArrayNonEmpty(analysisGroups)
-                                      ? [
-                                            {
-                                                verb: 'check',
-                                                tool: 'metal',
-                                                technology: 'metal',
-                                                target: {
-                                                    executor: executor('analyze'),
-                                                    cache: rootGroups.every((g) => Metal.cacheable(workspaceRoot, { config: configFile, group: g, environment })),
-                                                    parallelism: false,
-                                                    inputs,
-                                                    options: { config: configFile, groups: analysisGroups, ...(triggers.length > 0 && { triggers }) },
-                                                    metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },
-                                                },
+                                  ? [
+                                        {
+                                            verb: 'check',
+                                            tool: 'metal',
+                                            technology: 'metal',
+                                            target: {
+                                                executor: executor('analyze'),
+                                                cache: rootGroups.every((g) => Metal.cacheable(workspaceRoot, { config: configFile, group: g, environment })),
+                                                parallelism: false,
+                                                inputs,
+                                                options: { config: configFile, groups: analysisGroups, ...(triggers.length > 0 && { triggers }) },
+                                                metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },
                                             },
-                                        ]
-                                      : [],
+                                        },
+                                    ]
+                                  : [],
                           };
                       });
                       return {

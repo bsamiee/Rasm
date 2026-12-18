@@ -9,7 +9,6 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
-using Rhino.DocObjects;
 using Rhino.PlugIns;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
@@ -49,14 +48,14 @@ internal sealed class EnginePipeline : RenderPipeline {
             => ignore(Session.Run(
                 from answer in IO.liftVAsync(() => render.RunAsync(_cancellation.Token)).Map(_ =>
                     _cancellation.IsCancellationRequested ? rhino_render_outcome.canceled : rhino_render_outcome.completed)
-                    | @catch(static error => error.Is(Errors.Cancelled) || error.IsCancellation, static _ => IO.pure(rhino_render_outcome.canceled))
+                    | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(rhino_render_outcome.canceled))
                     | @catch(error => IO.lift(() => Session.Failed(error, caption)).Map(static _ => rhino_render_outcome.failed))
                 from ended in when(answer is rhino_render_outcome.completed, IO.lift(() => window.SetProgress(caption, 1f))).As()
                     .Ensuring(IO.lift(() => Ended(window, answer)))
                 from kept in IO.lift(() => control.Iter(GC.KeepAlive))
                 select unit));
 
-        private static unsafe Fin<Unit> Ended(RenderWindow window, rhino_render_outcome outcome)
+        private static Fin<Unit> Ended(RenderWindow window, rhino_render_outcome outcome)
             => Native.Available
                 ? Native.Value<byte>(window.SessionId, _ => HostNative.rhino_render_window_finish(window.SessionId, outcome), window).Map(static _ => unit)
                 : Try.lift(() => window.EndAsyncRender(outcome is rhino_render_outcome.failed
@@ -179,14 +178,14 @@ internal sealed class EnginePipeline : RenderPipeline {
                      from work in Opened(window, frame, quiet, camera).Scoped(Some(scope))
                      select work).Bracket()),
                 RenderStart.Region region => new CameraSource.Port(region.Viewport).Read(_document).Bind(camera =>
-                    IO.lift(_region.Match(Some: held => region.Framed(camera, held.Area), None: () => Fin.Succ(camera)))
+                    IO.lift(_region.Match(Some: held => camera.Cropped(held.Area), None: Fin<CameraView> () => camera))
                         .Bind(sized => Opened(window, frame, quiet, sized))),
             });
 
     private IO<RenderWork> Opened(RenderWindow window, RenderFrame frame, Option<Size> quiet, CameraView camera)
         => from size in frame.Size
            from added in Requested(frame, _engine.RenderChannels, _engine.InitialChannel)
-           from sized in IO.lift(camera.Pixels == size ? Fin.Succ(camera) : camera.Sized(size))
+           from sized in IO.lift(camera.Pixels == size ? camera : camera.Sized(size))
            from view in use(IO.lift(sized.Info))
            from applied in IO.lift(() => window.SetView(view))
            from wired in when(_engine.HostWireframe, Calls.Accepted(() =>

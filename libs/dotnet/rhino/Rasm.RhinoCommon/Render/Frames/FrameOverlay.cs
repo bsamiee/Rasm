@@ -6,7 +6,10 @@ using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Viewport.Output;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -59,24 +62,40 @@ public closed record OverlayFormat {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[SupportedOSPlatform("macos")]
 public static class FrameOverlay {
-    [SupportedOSPlatform("macos")]
-    public static unsafe IO<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, OverlayFormat format)
-        => IO.lift(() => camera.Info().Bind(view => {
-            using (view)
-                return RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), format.PixelBytes, format.Seed,
-                    pixels => Drawn(doc, view, displayMode, features, format, pixels), view);
-        }))
-            .OnMainThread;
+    public static IO<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, OverlayFormat format)
+        => IO.lift(() => Draw(doc, camera.In(doc.ModelUnits), Guid.Empty, displayMode, features, format)).OnMainThread;
 
-    [SupportedOSPlatform("macos")]
+    public static IO<Memory2D<byte>> Draw(RhinoDoc doc, CaptureRegistration registration, Guid displayMode, OverlayFeatures features, OverlayFormat format)
+        => Viewports.With(doc, new ViewportTarget.Id(registration.Viewport), row =>
+            from model in IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model, RhinoReason.Unsupported, registration.Viewport))
+            from current in registration.Validate(doc, row.Viewport)
+            from drawn in IO.lift(() => Draw(doc, registration.Camera, registration.Viewport, displayMode, features, format))
+            select drawn).OnMainThread;
+
     public static IO<TextureLease> Upload(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, TexturePool textures)
-        => from extent in IO.lift(PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height))
-           from rows in Draw(doc, camera, displayMode, features, new OverlayFormat.Rgba())
+        => Upload(Draw(doc, camera, displayMode, features, new OverlayFormat.Rgba()), camera.Pixels, textures);
+
+    public static IO<TextureLease> Upload(RhinoDoc doc, CaptureRegistration registration, Guid displayMode, OverlayFeatures features, TexturePool textures)
+        => Upload(Draw(doc, registration, displayMode, features, new OverlayFormat.Rgba()), registration.Window.Size, textures);
+
+    private static IO<TextureLease> Upload(IO<Memory2D<byte>> draw, Size size, TexturePool textures)
+        => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+           from rows in draw
            from texture in IO.lift(() => rows.TryGetMemory(out Memory<byte> pixels)
                ? new PixelView(extent, rows.Width, DisplayPixelFormat.Rgba8, pixels.Span).Upload(textures)
-               : Fault.Of(RhinoReason.Mismatched, camera.Pixels))
+               : Fault.Of(RhinoReason.Mismatched, size))
            select texture;
+
+    private static unsafe Fin<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Guid viewport, Guid displayMode, OverlayFeatures features, OverlayFormat format)
+        => camera.Info().Bind(view => {
+            using (view) {
+                if (viewport != Guid.Empty) view.Viewport.Id = viewport;
+                return RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), format.PixelBytes, format.Seed,
+                    pixels => Drawn(doc, view, displayMode, features, format, pixels), view);
+            }
+        });
 
     private static unsafe rhino_status Drawn(RhinoDoc doc, ViewInfo view, Guid displayMode, OverlayFeatures features, OverlayFormat format, rhino_pixels* pixels) {
         rhino_render_overlay overlay = new() {

@@ -221,7 +221,7 @@ TEST_CASE("Specializations of one entry keep their own constants within one batc
 
 // --- [TRANSFERS]
 
-TEST_CASE("The final texture row needs no trailing padding and the shader never sees the gaps", "[gpu]") {
+TEST_CASE("Texture passes read rows without padding and report the first unwritten output", "[gpu]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const auto padding = GENERATE(1UZ, 5UZ);
@@ -235,11 +235,13 @@ TEST_CASE("The final texture row needs no trailing padding and the shader never 
         const auto bytes = std::as_bytes(std::span{source});
         const Texture_layout layout{.bytes_per_row = stride * sizeof(source.front())};
         const auto input = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, bytes, layout));
-        const auto output = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
-        const std::array textures{Texture_binding{.index = 0U, .texture = output}, Texture_binding{.index = 1U, .texture = input}};
-        const std::array uniforms{Buffer_binding{.index = 0U, .buffer = checked(harness.upload(std::array{-1.0F}))}};
-        checked(harness.dispatch("texture_probe", grid, uniforms, std::nullopt, textures));
-        const auto pixels = checked(harness.read_texture<std::array<float, 4>>(output));
+        Dispatch probe{
+            .entry = "texture_probe",
+            .grid = grid,
+            .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::array{-1.0F}))}},
+            .textures = {{.index = 1U, .texture = input}}
+        };
+        const auto pixels = rgba32f_pass(harness, probe);
         REQUIRE(pixels.size() == grid.width * grid.height);
         std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t at) {
             CAPTURE(at);
@@ -250,6 +252,13 @@ TEST_CASE("The final texture row needs no trailing padding and the shader never 
         const auto partial = harness.texture(grid, input.pixelFormat, input.usage, bytes.first(bytes.size() - 1U), layout);
         REQUIRE_FALSE(partial.has_value());
         CHECK(partial.error().kind == Compute_failure::texture);
+
+        probe.threadgroup = MTLSizeMake(grid.width, 1U, 1U);
+        probe.threadgroups = MTLSizeMake(1U, 1U, 1U);
+        const auto unwritten = run_rgba32f(harness, std::move(probe));
+        REQUIRE_FALSE(unwritten.has_value());
+        CHECK(unwritten.error().kind == Compute_failure::readback);
+        CHECK(unwritten.error().detail == "texture_probe left RGBA32Float output unwritten at (0, 1)");
     }
 }
 

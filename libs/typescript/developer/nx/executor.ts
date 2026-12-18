@@ -18,10 +18,7 @@ type TaskContext = ExecutorContext & { readonly launch?: Effect.Success<ReturnTy
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Run = Schema.Struct({
-    dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))),
-    __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
-});
+const Run = Schema.Struct({ dryRun: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Config.Boolean('NX_DRY_RUN').pipe(Config.withDefault(false), Effect.orDie))), __unparsed__: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) });
 type RunState = typeof Run.Type;
 
 class Command extends Schema.Opaque<Command>()(

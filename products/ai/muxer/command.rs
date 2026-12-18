@@ -79,10 +79,8 @@ impl FromRequestParts<Arc<Daemon>> for Command {
             let directory = match parts.headers.get(DIRECTORY) {
                 None => state.home.as_path(),
                 Some(value) => str::from_utf8(value.as_bytes())
-                    .ok()
-                    .map(Path::new)
-                    .filter(|path| path.is_absolute())
-                    .ok_or_else(|| RequestError::Directory { value: String::from_utf8_lossy(value.as_bytes()).into_owned() })?,
+                    .map_err(|source| RequestError::Encoding { source })
+                    .and_then(|text| Some(Path::new(text)).filter(|path| path.is_absolute()).ok_or_else(|| RequestError::Directory { value: text.to_owned() }))?,
             };
             Self {
                 program: program.into(),
@@ -132,7 +130,7 @@ impl Command {
 pub(crate) enum RequestError {
     #[error("request path names no program")]
     Program,
-    #[error("request path is not UTF-8")]
+    #[error("request path or {DIRECTORY} header is not UTF-8")]
     Encoding { source: Utf8Error },
     #[error("{DIRECTORY} requires an absolute directory, received {value:?}")]
     Directory { value: String },

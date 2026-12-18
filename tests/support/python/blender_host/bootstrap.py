@@ -1,39 +1,27 @@
-"""In-Blender `--python` entrypoint: verifies host isolation, injects locked test site-packages, and drives pytest in headless or UI timer mode."""
+"""Run pytest inside Blender with isolated resources and recorded session evidence."""
 
 import argparse
-from collections.abc import Generator
-from contextlib import ExitStack
-from dataclasses import dataclass
-from functools import reduce
+from collections.abc import Callable, Generator
+from contextlib import AbstractContextManager, closing, nullcontext
+from functools import partial
 from importlib import import_module
 import inspect
+from math import isfinite
 import os
 from pathlib import Path
 import site
 import sys
+from tempfile import NamedTemporaryFile
 import time
 import tomllib
-from types import TracebackType
+from traceback import format_exception, print_exc, print_exception
 from zipfile import ZipFile
-
-import bpy
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _inject_site_paths(paths: tuple[str, ...], /) -> None:
-    def added(current: list[str], directory: str, /) -> list[str]:
-        match directory in current:
-            case True:
-                return current
-            case False:
-                site.addsitedir(directory)
-                return sys.path
-
-    reduce(added, paths, sys.path)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
+    for directory in paths:
+        if directory not in sys.path:
+            site.addsitedir(directory)
 
 
 def _require(checks: tuple[tuple[bool, str], ...], /) -> None:
@@ -44,13 +32,198 @@ def _require(checks: tuple[tuple[bool, str], ...], /) -> None:
             raise RuntimeError("\n".join(failures))
 
 
+def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, int]:
+    import pytest
+
+    from _pytest.config import _prepareconfig, ConftestImportFailure, PluginImportFailure, print_conftest_import_error, print_plugin_import_error, print_usage_error
+    from _pytest.outcomes import Exit
+    from _pytest.runner import call_and_report, check_interactive_exception, get_reraise_exceptions, show_test_item
+    from _pytest.timing import Instant
+    from _pytest.warnings import catch_warnings_for_item
+
+    resume = pytest.StashKey[Callable[[], None]]()
+
+    class TimerCalls:
+        @staticmethod
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> bool | None:
+            advance = pyfuncitem.stash.get(resume, None)
+            if advance is None:
+                return None
+            advance()
+            return True
+
+    def warnings_for(item: pytest.Item, /) -> AbstractContextManager[None]:
+        return catch_warnings_for_item(item.config, item.ihook, "runtest", item=item) if item.config.pluginmanager.has_plugin("warnings") else nullcontext()
+
+    def delays(item: pytest.Function, /) -> Generator[float]:
+        with closing(item.obj(**{name: item.funcargs[name] for name in item._fixtureinfo.argnames})) as steps:
+            for interval in steps:
+                match interval:
+                    case None:
+                        yield 0.0
+                    case int() | float() if isfinite(interval) and interval >= 0:
+                        yield float(interval)
+                    case _:
+                        raise ValueError(f"{item.nodeid} yielded an invalid Blender timer interval {interval!r}")
+
+    def stepped(item: pytest.Function, /) -> Generator[float]:
+        hooks = item.ihook
+        call_hook = partial(hooks.pytest_runtest_call, item=item)
+        reraise = get_reraise_exceptions(item.config)
+        with closing(delays(item)) as steps:
+            delay: float | None
+
+            def advance() -> None:
+                nonlocal delay
+                delay = next(steps, None)
+
+            instant = Instant()
+            item.stash[resume] = advance
+            try:
+                while True:
+                    delay = None
+                    with warnings_for(item):
+                        call = pytest.CallInfo.from_call(call_hook, when="call", reraise=reraise)
+                    if call.excinfo is not None or delay is None:
+                        break
+                    yield delay
+            finally:
+                del item.stash[resume]
+
+        elapsed = instant.elapsed()
+        outcome = pytest.CallInfo(result=None, excinfo=call.excinfo, start=elapsed.start.time, stop=elapsed.stop.time, duration=elapsed.seconds, when="call", _ispytest=True)
+        report: pytest.TestReport = hooks.pytest_runtest_makereport(item=item, call=outcome)
+        hooks.pytest_runtest_logreport(report=report)
+        if check_interactive_exception(outcome, report):
+            hooks.pytest_exception_interact(node=item, call=outcome, report=report)
+
+    def run_item(item: pytest.Item, nextitem: pytest.Item | None, /) -> Generator[float]:
+        if not isinstance(item, pytest.Function) or not inspect.isgeneratorfunction(item.obj):
+            if measured:
+                raise pytest.UsageError(f"Viewport benchmark {item.nodeid} must yield to Blender's event loop")
+            item.ihook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+            return
+
+        item.ihook.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)
+        try:
+            with warnings_for(item):
+                setup = call_and_report(item, "setup")
+                setup_only = item.config.getoption("setuponly", False)
+                if setup.passed and item.config.getoption("setupshow", False):
+                    show_test_item(item, add_space=not setup_only)
+            if setup.passed and not setup_only:
+                yield from stepped(item)
+        finally:
+            failure = sys.exception()
+            try:
+                with warnings_for(item):
+                    call_and_report(item, "teardown", nextitem=None if failure is not None or item.session.shouldfail or item.session.shouldstop else nextitem)
+                item.ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
+            except BaseException as cleanup_failure:
+                if failure is None:
+                    raise
+                failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
+            finally:
+                item.funcargs.clear()
+
+    def run_session(config: pytest.Config, /) -> Generator[float, None, int]:
+        session = pytest.Session.from_config(config)
+        session.exitstatus = pytest.ExitCode.OK
+        started = False
+        try:
+            config._do_configure()
+            config.hook.pytest_sessionstart(session=session)
+            started = True
+            config.hook.pytest_collection(session=session)
+            if config.option.collectonly or (session.testsfailed and not config.option.continue_on_collection_errors):
+                config.hook.pytest_runtestloop(session=session)
+            else:
+                for index, item in enumerate(session.items, start=1):
+                    yield from run_item(item, session.items[index] if index < len(session.items) else None)
+                    if session.shouldfail:
+                        raise session.Failed(session.shouldfail)
+                    if session.shouldstop:
+                        raise session.Interrupted(session.shouldstop)
+                    if index < len(session.items):
+                        yield 0.0
+            if session.testsfailed:
+                session.exitstatus = pytest.ExitCode.TESTS_FAILED
+            elif not session.testscollected:
+                session.exitstatus = pytest.ExitCode.NO_TESTS_COLLECTED
+        except session.Failed:
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        except (KeyboardInterrupt, Exit) as interrupted:
+            session.exitstatus = interrupted.returncode if isinstance(interrupted, Exit) and interrupted.returncode is not None else pytest.ExitCode.INTERRUPTED
+            if not started:
+                print_exception(interrupted)
+            config.hook.pytest_keyboard_interrupt(excinfo=pytest.ExceptionInfo.from_current())
+        except pytest.UsageError:
+            session.exitstatus = pytest.ExitCode.USAGE_ERROR
+            raise
+        except GeneratorExit:
+            session.exitstatus = pytest.ExitCode.INTERNAL_ERROR
+            raise
+        except BaseException:
+            session.exitstatus = pytest.ExitCode.INTERNAL_ERROR
+            try:
+                config.notify_exception(pytest.ExceptionInfo.from_current(), config.option)
+            except Exit as requested:
+                sys.stderr.write(f"{type(requested).__name__}: {requested}\n")
+                if requested.returncode is not None:
+                    session.exitstatus = requested.returncode
+        finally:
+            os.chdir(session.startpath)
+            if started:
+                try:
+                    config.hook.pytest_sessionfinish(session=session, exitstatus=session.exitstatus)
+                except Exit as requested:
+                    sys.stderr.write(f"{type(requested).__name__}: {requested}\n")
+                    if requested.returncode is not None:
+                        session.exitstatus = requested.returncode
+        return int(session.exitstatus)
+
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("PYTEST_VERSION", pytest.__version__)
+        try:
+            if args.count("--version") + args.count("-V") == 1:
+                return int(pytest.main(args))
+            config = _prepareconfig(args, [TimerCalls()])
+            try:
+                if config.option.help or config.option.version:
+                    return int(config.hook.pytest_cmdline_main(config=config))
+                return (yield from run_session(config))
+            finally:
+                config._ensure_unconfigure()
+        except (pytest.UsageError, ConftestImportFailure) as error:
+            match error:
+                case ConftestImportFailure():
+                    print_conftest_import_error(error, sys.stderr)
+                case _:
+                    print_usage_error(error, sys.stderr)
+            return pytest.ExitCode.USAGE_ERROR
+        except PluginImportFailure as error:
+            print_plugin_import_error(error, sys.stderr)
+            return pytest.ExitCode.INTERNAL_ERROR
+        except GeneratorExit:
+            raise
+        except KeyboardInterrupt:
+            print_exc()
+            return pytest.ExitCode.INTERRUPTED
+        except BaseException:
+            print_exc()
+            return pytest.ExitCode.INTERNAL_ERROR
+
+
 def main() -> None:
     """Bootstraps pytest inside Blender using the arguments passed by `runner.py`."""
+    import bpy
+
     started = time.perf_counter()
     after_blender = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     split = after_blender.index("--") if "--" in after_blender else len(after_blender)
     own_args, pytest_args = after_blender[:split], tuple(after_blender[split + 1 :])
-    parser = argparse.ArgumentParser(prog="rasm-blender-bootstrap")
+    parser = argparse.ArgumentParser(prog=Path(__file__).stem, allow_abbrev=False)
     parser.add_argument("--site-path", action="append", default=[])
     parser.add_argument("--expected-build", default=None)
     parser.add_argument("--archive", type=Path, default=None)
@@ -85,7 +258,10 @@ def main() -> None:
     assert preferences is not None
     resource_root = Path(raw_resource).resolve()
     config_root = Path(bpy.utils.user_resource("CONFIG")).resolve()
-    (repository,) = (repo for repo in preferences.extensions.repos if repo.module == "user_default")
+    repositories = tuple(repo for repo in preferences.extensions.repos if repo.module == "user_default")
+    if len(repositories) != 1:
+        raise RuntimeError(f"Expected one user_default extension repository in the isolated profile, found {len(repositories)}")
+    (repository,) = repositories
     repo_dir = Path(repository.directory).resolve()
     expected_dir = resource_root / "extensions" / "user_default"
     path_checks = (
@@ -191,142 +367,50 @@ def main() -> None:
             "blender_build_hash": build,
             "origins": origins_dict,
         }
-        verdict_path.write_bytes(msgspec.json.format(msgspec.json.encode(verdict), indent=2) + b"\n")
+        with NamedTemporaryFile(dir=verdict_path.parent, delete_on_close=False) as stream:
+            stream.write(msgspec.json.format(msgspec.json.encode(verdict), indent=2) + b"\n")
+            stream.close()
+            Path(stream.name).replace(verdict_path)
 
     def drive_ui_session() -> None:
-        from _pytest.config import get_config
+        steps = _ui_pytest(full_args, measured=measured)
+        preferences.view.show_splash = False
 
-        @dataclass(frozen=True, slots=True)
-        class UiReady:
-            """Idle cursor positioned at `index` within the collected test items."""
+        def window() -> bpy.types.Window:
+            manager = bpy.context.window_manager
+            if manager is None or not manager.windows:
+                raise RuntimeError("Blender UI window closed before pytest completed")
+            return manager.windows[0]
 
-            index: int = 0
+        def tick() -> float | None:
+            try:
+                with bpy.context.temp_override(window=window()):
+                    return next(steps)
+            except StopIteration as completed:
+                code = completed.value
+            except BaseException as failure:
+                code = pytest.ExitCode.INTERRUPTED if isinstance(failure, KeyboardInterrupt) else pytest.ExitCode.INTERNAL_ERROR
+                try:
+                    steps.close()
+                except BaseException as cleanup_failure:
+                    failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
+                print_exception(failure)
 
-        @dataclass(frozen=True, slots=True)
-        class UiActive:
-            """Running generator test item stepped across Blender timer callbacks."""
-
-            index: int
-            active: Generator[float]
-            item: pytest.Function
-            started: float
-
-        type UiPhase = UiReady | UiActive
-
-        match bpy.context.preferences:
-            case None:
-                pass
-            case preferences:
-                preferences.view.show_splash = False
-
-        config = get_config(full_args)
-        config.parse(full_args)
-        session = pytest.Session.from_config(config)
-        phase: UiPhase | None = None
-
-        def _window() -> bpy.types.Window:
-            match bpy.context.window_manager:
-                case manager if manager is not None and manager.windows:
-                    return manager.windows[0]
-                case _:
-                    raise RuntimeError("Blender UI window closed before pytest completed")
-
-        def _next_item(index: int) -> pytest.Item | None:
-            return session.items[index + 1] if index + 1 < len(session.items) else None
-
-        def _reported(item: pytest.Item, call: pytest.CallInfo[object]) -> pytest.TestReport:
-            match item.ihook.pytest_runtest_makereport(item=item, call=call):
-                case pytest.TestReport() as report:
-                    item.ihook.pytest_runtest_logreport(report=report)
-                    return report
-                case report:
-                    raise TypeError(f"Expected pytest.TestReport, got {type(report).__name__}")
-
-        def _teardown(item: pytest.Item, index: int) -> None:
-            _reported(item, pytest.CallInfo.from_call(lambda: item.ihook.pytest_runtest_teardown(item=item, nextitem=_next_item(index)), when="teardown"))
-            item.ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
-
-        def _finish_generator(phase: UiActive, excinfo: pytest.ExceptionInfo[BaseException] | None) -> None:
-            stop = time.perf_counter()
-            _reported(phase.item, pytest.CallInfo(result=None, excinfo=excinfo, start=phase.started, stop=stop, duration=stop - phase.started, when="call", _ispytest=True))
-            _teardown(phase.item, phase.index)
-
-        def _finalize(code: int) -> None:
-            def finish() -> None:
+            try:
                 _record_verdict(code)
-                bpy.ops.wm.quit_blender()
+            except BaseException:
+                code = pytest.ExitCode.INTERNAL_ERROR
+                print_exc()
 
-            with ExitStack() as cleanup:
-                cleanup.callback(finish)
-                config.hook.pytest_sessionfinish(session=session, exitstatus=code)
-                config._ensure_unconfigure()
+            try:
+                with bpy.context.temp_override(window=window()):
+                    if "FINISHED" in bpy.ops.wm.quit_blender():
+                        return None
+            except Exception:
+                print_exc()
+            sys.exit(code or pytest.ExitCode.INTERNAL_ERROR)
 
-        def _start_item(index: int) -> UiPhase:
-            current = session.items[index]
-            match current:
-                case pytest.Function() if inspect.isgeneratorfunction(current.obj):
-                    current.ihook.pytest_runtest_logstart(nodeid=current.nodeid, location=current.location)
-                    setup = _reported(current, pytest.CallInfo.from_call(lambda: current.ihook.pytest_runtest_setup(item=current), when="setup"))
-                    match setup.passed:
-                        case True:
-                            params = inspect.signature(current.obj).parameters
-                            funcargs = {name: current.funcargs[name] for name in params if name in current.funcargs}
-                            return UiActive(index=index, active=current.obj(**funcargs), item=current, started=time.perf_counter())
-                        case False:
-                            _teardown(current, index)
-                case _ if measured:
-                    raise RuntimeError(f"Viewport benchmark {current.nodeid} must be a blender_ui generator yielding to Blender's event loop")
-                case _:
-                    current.ihook.pytest_runtest_protocol(item=current, nextitem=_next_item(index))
-            return UiReady(index=index + 1)
-
-        def _advance(active: UiActive, /) -> tuple[UiPhase, float]:
-            step_call = pytest.CallInfo.from_call(lambda: next(active.active), when="call")
-            match step_call.excinfo:
-                case None:
-                    delay = step_call.result
-                    return active, delay if isinstance(delay, int | float) and delay >= 0 else 0.0
-                case error:
-                    _finish_generator(active, None if error.errisinstance(StopIteration) else error)
-                    return UiReady(index=active.index + 1), 0.0
-
-        def _failed(_kind: type[BaseException] | None, error: BaseException | None, _traceback: TracebackType | None) -> None:
-            match error:
-                case None:
-                    pass
-                case _:
-                    _finalize(pytest.ExitCode.INTERNAL_ERROR)
-
-        def _step() -> float | None:
-            nonlocal phase
-            with ExitStack() as cleanup:
-                cleanup.push(_failed)
-                match phase:
-                    case None:
-                        config._do_configure()
-                        config.hook.pytest_sessionstart(session=session)
-                        config.hook.pytest_collection(session=session)
-                        phase = UiReady()
-                        match session.testsfailed:
-                            case 0:
-                                pass
-                            case failed:
-                                session.shouldfail = f"{failed} errors during collection"
-                        return 0.0
-                    case UiActive() as active:
-                        with bpy.context.temp_override(window=_window()):
-                            phase, delay = _advance(active)
-                            return delay
-                    case UiReady(index=index) if index >= len(session.items) or session.shouldfail or session.shouldstop:
-                        code = pytest.ExitCode.TESTS_FAILED if session.testsfailed else (pytest.ExitCode.NO_TESTS_COLLECTED if session.testscollected == 0 else pytest.ExitCode.OK)
-                    case UiReady(index=index):
-                        with bpy.context.temp_override(window=_window()):
-                            phase = _start_item(index)
-                        return 0.0
-            _finalize(int(code))
-            return None
-
-        bpy.app.timers.register(_step, first_interval=0.0, persistent=True)
+        bpy.app.timers.register(tick, persistent=True)
 
     match bpy.app.background:
         case True:

@@ -50,20 +50,27 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
            from sections in IO.lift(Listed<HostView.ContentSection>)
            from fallback in iff(panels.Exists(static panel => panel.Presentation.Icon.IsNone),
                IO.lift(static () => Session.Assembly.Map(IconResource.PlugIn)), IO.pure(Option<IconResource>.None)).As()
-           from registered in Register(panels, (panel, plugIn) =>
-               (panel.Presentation.Icon | fallback).Traverse(static art => Icons.DrawingIcon(art, IconSlot.PanelTab)).As()
-                   .Bind(icon => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, icon.ValueUnsafe(), panel.Kind.IfNone(PanelType.PerDoc)))))
+           from registered in Register(panels, (panel, plugIn) => RegisterPanel(panel, plugIn, panel.Presentation.Icon | fallback))
            from embedded in when(!sections.IsEmpty,
                HostEvent.Of<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)
                    .Within(args => IO.lift(() => sections.Iter(section => args.ExpandableContentUI.AddSection(new DefinedContentSection(section)))))).As()
            let byId = toHashMap(panels.Map(static panel => (panel.Identity.GUID, panel)))
-           from notifications in when(!byId.IsEmpty,
+           from notifications in Optional(Eto.Forms.Application.Instance).Filter(_ => !byId.IsEmpty).Traverse(app =>
                HostEvent.Of<Eto.Forms.NotificationEventArgs>(
-                       static h => Eto.Forms.Application.Instance.NotificationActivated += h,
-                       static h => Eto.Forms.Application.Instance.NotificationActivated -= h)
+                       h => app.NotificationActivated += h,
+                       h => app.NotificationActivated -= h)
                    .Choose(args => parseGuid(args.UserData).Bind(byId.Find))
-                   .Within(static panel => panel.Show(Panels.FloatPanelMode.Show))).As()
+                   .Within(static panel => panel.Show(Panels.FloatPanelMode.Show), Delivery.Posted)).As()
            select unit;
+
+    private static IO<Unit> RegisterPanel(HostView.Panel panel, Rhino.PlugIns.PlugIn plugIn, Option<IconResource> icon)
+        => icon.Match(
+            Some: art => art switch {
+                IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, embedded.Assembly, embedded.Id, panel.PanelKind)),
+                IconResource.Host => Icons.DrawingIcon(art, IconSlot.PanelTab)
+                    .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, drawn, panel.PanelKind))),
+            },
+            None: () => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, (System.Drawing.Icon?)null, panel.PanelKind)));
 
     // --- [REGISTRATION]
 

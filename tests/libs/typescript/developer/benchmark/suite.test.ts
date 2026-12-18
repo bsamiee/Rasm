@@ -7,12 +7,12 @@ import { describe, expect, it } from 'vitest';
 
 describe(Suite, () => {
     it('retains each independent process and minimum pCoreRatio when merging, and refuses divergent coverage, digest, unit, or exact counts', async () => {
-        const roundOf = (values: Array.NonEmptyReadonlyArray<number>, extra: { readonly digest?: string; readonly pCoreRatio?: number; readonly exact?: number } = {}) =>
+        const roundOf = (values: Array.NonEmptyReadonlyArray<number>, { digest, pCoreRatio, exact }: { readonly digest: string; readonly pCoreRatio: number; readonly exact: number }) =>
             Schema.decodeSync(Suite)({
                 ecosystem: 'cpp',
                 suite: 'unit',
-                ...(extra.pCoreRatio !== undefined && { host: { platform: 'darwin', arch: 'arm64', pCoreRatio: extra.pCoreRatio } }),
-                benchmarks: [{ name: 'command', ...(extra.digest !== undefined && { digest: extra.digest }), metrics: { instructions: { samples: values, rounds: Array.map(values, (value) => [value] as const) }, ...(extra.exact !== undefined && { ops: { samples: [extra.exact], sampling: 'exact' } }) } }],
+                host: { platform: 'darwin', arch: 'arm64', pCoreRatio },
+                benchmarks: [{ name: 'command', digest, metrics: { instructions: { samples: values, rounds: Array.map(values, (value) => [value] as const) }, ops: { samples: [exact], sampling: 'exact' } } }],
             });
         const first = roundOf([781, 789, 793, 797], { digest: 'v1', pCoreRatio: 0.99, exact: 42 });
         const next = roundOf([780, 784, 797, 800], { digest: 'v1', pCoreRatio: 0.94, exact: 42 });
@@ -20,8 +20,8 @@ describe(Suite, () => {
 
         expect({ rounds: combined.benchmarks[0]?.metrics['instructions']?.rounds, pCoreRatio: combined.host?.pCoreRatio }).toStrictEqual({ rounds: [[781], [789], [793], [797], [780], [784], [797], [800]], pCoreRatio: 0.94 });
 
-        await expect(Runtime(Suite.merge([first, roundOf([780], { digest: 'v2', exact: 42 })]))).rejects.toThrow(/coverage, digest, or metric metadata changed/v);
-        await expect(Runtime(Suite.merge([first, roundOf([780], { digest: 'v1', exact: 43 })]))).rejects.toThrow(/coverage, digest, or metric metadata changed/v);
+        await expect(Runtime(Suite.merge([first, roundOf([780], { digest: 'v2', pCoreRatio: 0.99, exact: 42 })]))).rejects.toThrow(/coverage, digest, or metric metadata changed/v);
+        await expect(Runtime(Suite.merge([first, roundOf([780], { digest: 'v1', pCoreRatio: 0.99, exact: 43 })]))).rejects.toThrow(/coverage, digest, or metric metadata changed/v);
     });
 
     it('keeps timing and count metrics comparable, leaves context and rate metrics out, and catches ISA feature drift on instruction counts', () => {
@@ -33,7 +33,7 @@ describe(Suite, () => {
         });
         const otherIsa = new Suite({ ...measured, host: { platform: 'darwin', arch: 'arm64', isaFeatures: 'neon sve' } });
 
-        expect({ comparable: Record.keys(measured.comparable().benchmarks[0]?.metrics ?? {}), isaMismatch: measured.align(otherIsa).incompatible }).toStrictEqual({ comparable: ['wall_ns', 'instructions'], isaMismatch: ['hot [instructions]: ISA features differ'] });
+        expect({ comparable: measured.comparable().benchmarks.flatMap(({ metrics }) => Record.keys(metrics)), isaMismatch: measured.align(otherIsa).incompatible }).toStrictEqual({ comparable: ['wall_ns', 'instructions'], isaMismatch: ['hot [instructions]: ISA features differ'] });
     });
 
     it('infers polarity from camelCase, acronym, and snake_case metric names', () => {

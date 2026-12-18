@@ -25,6 +25,8 @@ namespace Arches.Commands;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class ArchEditing {
+    internal const string AlongCurve = "Along";
+    internal const string Straight = nameof(Straight);
 
     // --- [SELECTION]
 
@@ -44,11 +46,13 @@ internal static class ArchEditing {
         handle is Handle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict();
 
     public static CommandDefinition Edit { get; } = new("ArchEdit", CommandInput.Editing(
-        "Value to change", s_editable, static run => s_arches.Ask(run.Document).Bind(ids => Selected(run.Document, ids)).Map(_ => ArchState.Selected(run.Document)),
+        "Value to change", s_editable, static run => from ids in s_arches.Ask(run.Document)
+            from selected in Selected(run.Document, ids)
+            select ArchState.Selected(run.Document, ids.Head),
         static (run, source) => [
-            new Operation<ArchState>(_ => Along(run, source)) { Name = "Along" },
+            new Operation<ArchState>(_ => Along(run, source)) { Name = AlongCurve },
             new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None })
-                .Map(state.With)) { Name = "Straight", Shown = static state => state.Arch.Row.Rail.IsSome },
+                .Bind(state.Fitted)) { Name = Straight, Shown = static state => state.Arch.Row.Rail.IsSome },
         ])) {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
@@ -60,7 +64,7 @@ internal static class ArchEditing {
             UnselectObjectsOnExit = true,
         }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArchRail.Of(curve))).Bracket()).Ask(run.Document)
             .Bind(rail => run.Commit(label, source.Write(new Commit<ArchState>(label,
-                state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With)))) >> CommandRun.Tell(label);
+                state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Bind(state.Fitted)))) >> CommandRun.Tell(label);
     }
 
     // --- [STONES]

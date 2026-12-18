@@ -1,5 +1,6 @@
 import Clocks
 import CustomDump
+import Dispatch
 import Encoding
 import Files
 import Foundation
@@ -17,23 +18,31 @@ private struct WorkError: Error, Equatable {}
     @Test func heartbeatFailureStillReleasesTheLocksItUpdated() async throws {
         let folder = try #require(TemporaryDirectory.current)
         let (kept, lost) = (folder.appending(component: "kept.lock"), folder.appending(component: "lost.lock"))
-        let outcome = await Result { () async throws(AggregateError<FileError>) in
-            try await Lockfile.withLocks([Lockfile(kept, policy: .init(stale: .seconds(2))), Lockfile(lost, policy: .init(stale: .seconds(2)))], clock: ImmediateClock(), wallClock: { .testEpoch }) {
-                do { try FileManager.default.removeItem(at: lost) } catch { Issue.record(error) }
+        let (removal, removed) = AsyncStream<Never>.makeStream()
+        let clock = ScheduledClock { _ in
+            var signal = removal.makeAsyncIterator()
+            _ = await signal.next(isolation: #isolation)
+        }
+        let policy = Lockfile.Policy(stale: .seconds(2))
+        let failure = await #expect(throws: AggregateError<FileError>.self) {
+            _ = try await Lockfile.withLocks([Lockfile(kept, policy: policy), Lockfile(lost, policy: policy)], clock: clock, wallClock: { .testEpoch }) {
+                do { try FileManager.default.removeItem(at: lost) } catch {
+                    Issue.record(error)
+                    return
+                }
+                removed.finish()
                 _ = await Result(catching: Task.waitForCancellation)
             }
         }
-        let failure: AggregateError<FileError>? =
-            switch outcome {
-            case .failure(let aggregate): aggregate
-            case .success: nil
+        let errors = try #require(failure?.errors)
+        let lostURLs: [URL?] = errors.map { error in
+            switch error.reason {
+            case .lockLost(let url): url
+            default: nil
             }
-        switch (failure, failure?.first.reason) {
-        case (let aggregate?, .lockLost):
-            #expect(!aggregate.remaining.isEmpty)
-            #expect(!FileManager.default.fileExists(atPath: kept.path(percentEncoded: false)))
-        default: Issue.record("withLocks ended with \(outcome)")
         }
+        expectNoDifference(lostURLs, [lost, lost])
+        #expect(!FileManager.default.fileExists(atPath: kept.path(percentEncoded: false)))
     }
 
     @Test func staleTakeoverLeavesADirectoryWithContentsWhole() async throws {
@@ -55,7 +64,7 @@ private struct WorkError: Error, Equatable {}
         }
     }
 
-    @Test func waiterAcquiresOnTheReleaseOfTheHolderBeforeItsDeadline() async throws {
+    @Test(arguments: [nil, DispatchSource.FileSystemEvent.delete.rawValue]) func waiterAcquiresAfterReleaseWithEitherRegistrationOrDeletion(event: UInt?) async throws {
         let folder = try #require(TemporaryDirectory.current)
         let lock = folder.appending(component: "held.lock")
         try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
@@ -67,7 +76,7 @@ private struct WorkError: Error, Equatable {}
             switch await waits.first(where: { _ in true }) {
             case .some:
                 try FileManager.default.removeItem(at: lock)
-                emitEvent.yield(DispatchSource.FileSystemEvent.delete.rawValue)
+                emitEvent.yield(event)
             case nil: break
             }
         }()
@@ -76,7 +85,6 @@ private struct WorkError: Error, Equatable {}
             releaseEvents: { _ in
                 waiting.yield()
                 waiting.finish()
-                emitEvent.yield(nil)
                 return events
             }, { 42 })
         try await holder

@@ -36,6 +36,7 @@ using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Styling;
 using Rhino;
+using Rhino.UI;
 using SkiaSharp;
 using SuperLinq;
 
@@ -88,8 +89,7 @@ internal static class FileRows {
         bool empty = selected == 0 && !files.ExportLut && !files.ExportStMap;
         bool missing = plan.Exists(static current => current.Files.IsEmpty);
         string folder = DarkroomWords.Write(LocalText.Culture, "Files.Folder");
-        string destination = plan.Map(static current => current.Folder.To()).IfNone(files.Folder.ToValue);
-        View heading = Heading(room, DarkroomWords.Write(LocalText.Culture, empty ? "Files.Empty" : missing ? "Morning.Missing"
+        View heading = Heading(room, DarkroomWords.Write(LocalText.Culture, empty ? "Files.Empty" : missing ? "Files.NoApplicable"
             : delivery.Failure.IsSome ? "Files.Unavailable" : "Files.Preparing"));
 
         View Clause<T>(string caption, T current, Seq<T> choices, Func<T, string> label, Func<OutputCapture, T, OutputCapture> write) where T : notnull
@@ -105,9 +105,15 @@ internal static class FileRows {
             Clause("Files.Existing", files.Overwrite, [false, true],
                 static replace => DarkroomWords.Write(LocalText.Culture, replace ? "Files.Overwrite.Replace" : "Files.Overwrite.Keep"),
                 static (capture, replace) => capture with { Overwrite = replace }),
-            ViewRows.Setting(folder, Some(destination), busy ? [] : Some(destination).Cons(delivery.Recent.Map(static held => Some(held.To()))).Add(None),
-                static path => path.Map(static held => Shown(new DirectoryInfo(held))).IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Files.ChooseFolder")),
-                next => next.Match(Some: path => Moved(room, path), None: () => Browse(room))),
+            ViewRows.Setting(folder, Some(files.Folder), busy ? [] : delivery.Recent.Map(static held => Some<OutputFolder>(new OutputFolder.Absolute(held)))
+                    .Add(Some<OutputFolder>(new OutputFolder.BesideDocument([]))).Add(None),
+                option => option.Match(Some: path => path switch {
+                    OutputFolder.Absolute absolute => Shown(new DirectoryInfo(absolute.Folder.To())),
+                    OutputFolder.BesideDocument { Segments.IsEmpty: true } => DarkroomWords.Write(LocalText.Culture, "Files.BesideModel"),
+                    OutputFolder.BesideDocument beside => DarkroomWords.Write(LocalText.Culture, "Files.ModelSubfolder",
+                        ("folder", Path.Join([.. beside.Segments.Map(static segment => segment.To())]))),
+                }, None: static () => DarkroomWords.Write(LocalText.Culture, "Files.ChooseFolder")),
+                next => next.Match(Some: path => Change(room, "Files.Folder", capture => capture with { Folder = path }), None: () => Browse(room))),
         ]);
         string targets = DarkroomWords.Write(LocalText.Culture, "Files.Targets");
         View formats = ViewRows.Section(targets, files.Targets.Map((target, index) => Format(room, target, index, busy, form.State)),
@@ -138,7 +144,7 @@ internal static class FileRows {
                 Seq<PlannedFile.Auxiliary> saved = candidates.Filter(file => delivery.Written.ContainsKey(file.Destination)).Strict();
                 Option<Error> failure = candidates.Choose(file => delivery.Refused.Find(file.Destination)).Head;
                 string detail = !lut ? DarkroomWords.Write(LocalText.Culture, "Files.Coordinates")
-                    : excluded.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Files.LutAll") : DarkroomWords.LutOmitted(excluded, LocalText.Culture);
+                    : excluded.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Files.LutPointColor") : DarkroomWords.LutOmitted(excluded, LocalText.Culture);
                 Option<string> unmapped = plan.Filter(static held => held.Unmapped > 0).Map(held =>
                     DarkroomWords.Write(LocalText.Culture, "Files.MapUnavailable", ("count", held.Unmapped)));
                 Option<string> status = Writing(lut) ? Some(DarkroomWords.Write(LocalText.Culture, "Files.Active"))
@@ -153,13 +159,13 @@ internal static class FileRows {
                         : SheetImage(from file in IO.lift(first.ToFin(Fault.Of(DarkroomReason.Missing, nameof(OutputExport.StMap))))
                                      from view in IO.lift(file.Camera.ToFin(Fault.Of(DarkroomReason.Missing, nameof(CameraView))))
                                      from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                                     let grade = file.LensFrame.Bind(frame => plan.Bind(held => held.Grades.Find(frame.View))).IfNone(room.Stack)
+                                     let grade = file.LensFrame.Bind(frame => plan.Bind(held => held.Grades.Find(frame.Entry))).IfNone(room.Stack)
                                      from pixels in OutputExport.Coordinates(view, grade, extent, file.Region)
                                      select pixels, size))).Filter(_ => lut || first.IsSome),
                     Omitted = !option.Value.Exists(static on => on),
                     On = Some(s_included with { Name = option.Name }),
                     Reading = Some(candidates.Count > 1 ? DarkroomWords.Write(LocalText.Culture, "Files.Count", ("count", candidates.Count))
-                        : lut ? LutFormat.Cube.Extension : s_exr.To()),
+                        : lut ? LutFormat.Cube.Extension : OutputTarget.Exr.Suffix.To()),
                     Note = Some(string.Join(" · ", status.ToSeq().Add(detail) + (lut ? [] : unmapped.ToSeq())
                         + failure.Map(static error => error.Message).ToSeq())),
                     Progress = failure.Map<Progress>(static error => new Progress.Failed(error)),
@@ -178,10 +184,13 @@ internal static class FileRows {
                 Activated = Conversions.Present<Func<Bound<bool>, IO<Unit>>>(!busy, static option => option.Write(EditPhase.Commit, !option.Value.Exists(static on => on))),
             },
         ]);
-        int written = plan.Map(current => current.Files.Count(file => delivery.Written.ContainsKey(file.Destination))).IfNone(0);
-        Option<View> progress = plan.Map<View>(current => new View.Text(finished.IsSome ? DarkroomWords.Write(LocalText.Culture, "Files.Written")
-            : busy || written > 0 ? DarkroomWords.Write(LocalText.Culture, "Files.Progress", ("done", written), ("total", current.Files.Count))
-            : selected.ToString(LocalText.Culture)) { Role = TypeRole.Note });
+        Option<View> progress = plan.Map<View>(current => {
+            Seq<PlannedFile.Print> prints = toSeq(current.Files.OfType<PlannedFile.Print>()).Strict();
+            int written = prints.Count(file => delivery.Written.ContainsKey(file.Destination));
+            return new View.Text(prints.Count > 0 && written == prints.Count ? DarkroomWords.Write(LocalText.Culture, "Files.Written")
+                : busy || written > 0 ? DarkroomWords.Write(LocalText.Culture, "Files.Progress", ("done", written), ("total", prints.Count))
+                : selected.ToString(LocalText.Culture)) { Role = TypeRole.Note };
+        });
         View rows = ViewRows.Section(DarkroomWords.Write(LocalText.Culture, "Files.Prints"), [
             .. plan.Filter(static current => !current.Files.IsEmpty).Map(current => Listed(room, current, form)).ToSeq(),
             .. delivery.Failure.Filter(_ => delivery.Refused.IsEmpty).Map(error => ViewRows.Line(error.Message,
@@ -192,7 +201,7 @@ internal static class FileRows {
             (_, 0) => DarkroomWords.Write(LocalText.Culture, "Files.Deliver"),
             _ => DarkroomWords.Write(LocalText.Culture, "Morning.Deliver", ("count", selected)),
         };
-        View button = empty ? ViewRows.Button(DarkroomWords.Write(LocalText.Culture, "Files.Choose"),
+        View button = empty || missing && delivery.Failure.IsNone ? ViewRows.Button(DarkroomWords.Write(LocalText.Culture, "Files.Choose"),
                 ViewRows.Page(room, DarkroomInterface.Views) >> DarkroomState.Write(room.Document, view =>
                     room.Prints.IsEmpty ? view : view with { Wall = new WallState.Morning(view.Wall.Seen) }))
             : delivery.Active.Map<View>(active => ViewRows.Button(DarkroomWords.Write(LocalText.Culture, "Files.Writing",
@@ -211,25 +220,53 @@ internal static class FileRows {
             => ViewRows.Setting(Word(key), current, busy ? [] : choices, title,
                 next => UpdateTarget(room, key, index, target, live => Some(changed(live, next))));
 
+        View Toggle(string key, bool active, Func<OutputTarget, bool, OutputTarget> edit)
+            => Clause(key, active, [false, true], on => Word(on ? "Files.Option.On" : "Files.Option.Off"), edit);
+        View Quality(int quality, Func<OutputTarget, int, OutputTarget> edit) => ViewRows.Line(Word("Files.Quality"),
+            ViewRows.Button(quality.ToString(state.Format.Culture), Conversions.Present(!busy,
+                new ValueDialog<int>(LocalText.Of(Word("Files.Quality")), new ValueKind<int>.Number(RasterCodec.Jpeg.Qualities)) { Initial = Some(quality) }
+                    .Ask(Some(room.Document)).Bind(value => UpdateTarget(room, "Files.Quality", index, target, live => Some(edit(live, value)))))));
         Seq<View> specific = target switch {
             OutputTarget.Exr exr => [Clause("Files.Layers", exr.HasLayers, [false, true], enabled => Word(enabled ? "Files.Layers.DepthMattes" : "Files.Layers.PictureAlone"),
                 (live, enabled) => live is OutputTarget.Exr held
                     ? enabled ? held with { ExtraLayers = true } : held with { ExtraLayers = false, Position = false, Reader = None }
-                    : live)],
+                    : live),
+                .. exr.HasLayers ? Seq(
+                    Clause("Files.LayerReader", exr.Reader, Seq<Option<LayerReader>>(None) + toSeq(LayerReader.Items).Map(Some),
+                        reader => reader.Map(held => Word($"Files.LayerReader.{held.Key}")).IfNone(() => Word("Files.LayerReader.Single")),
+                        static (live, reader) => live is OutputTarget.Exr held ? held with { Reader = reader, ExtraLayers = true } : live),
+                    Toggle("Files.Mattes", exr.Mattes, static (live, enabled) => live is OutputTarget.Exr held ? held with { Mattes = enabled } : live),
+                    Toggle("Files.Position", exr.Position, static (live, enabled) => live is OutputTarget.Exr held ? held with { Position = enabled } : live)) : [],
+                Clause("Files.Compression", exr.Codec, toSeq(ExrCompression.Items), codec => codec.Key.ToUpperInvariant(),
+                    static (live, codec) => live is OutputTarget.Exr held ? held with { Codec = codec } : live)],
             OutputTarget.Layered layered => [Clause("Files.Layers", layered.Mode, toSeq(LayeredMode.Items),
                 mode => Word(mode.Map(byEffect: "Files.Layers.ByEffect", byStage: "Files.Layers.ByStage", mattesOnly: "Files.Layers.MattesOnly")),
-                (live, mode) => live is OutputTarget.Layered held ? held with { Mode = mode } : live)],
-            OutputTarget.Png or OutputTarget.Tiff or OutputTarget.Dng or OutputTarget.Jpeg or OutputTarget.GainMap or OutputTarget.Heic
-                or OutputTarget.Bmp or OutputTarget.Targa => [],
+                static (live, mode) => live is OutputTarget.Layered held ? held with { Mode = mode } : live),
+                .. layered.Mode == LayeredMode.MattesOnly ? Seq<View>() : Seq(Toggle("Files.Position", layered.Position,
+                    static (live, enabled) => live is OutputTarget.Layered held ? held with { Position = enabled } : live))],
+            OutputTarget.Jpeg jpeg => [Quality(jpeg.Quality, static (live, value) => live is OutputTarget.Jpeg held ? held with { Quality = value } : live)],
+            OutputTarget.Heic heic => [Quality(heic.Quality, static (live, value) => live is OutputTarget.Heic held ? held with { Quality = value } : live)],
+            OutputTarget.GainMap gain => [Quality(gain.Quality, static (live, value) => live is OutputTarget.GainMap held ? held with { Quality = value } : live)],
+            OutputTarget.Targa targa => [Toggle("Files.RunLength", targa.RunLength, static (live, enabled) => live is OutputTarget.Targa held
+                ? held with { RunLength = enabled } : live)],
+            OutputTarget.Png or OutputTarget.Tiff or OutputTarget.Dng or OutputTarget.Bmp => [],
         };
         bool multiple = room.Queue.Output.Targets.Count > 1;
         View remove = ViewRows.Button(Word("Files.RemoveFormat"), Conversions.Present(!busy, UpdateTarget(room, "Files.RemoveFormat", index, target,
             static _ => Option<OutputTarget>.None)));
         return new View.Flex(PhysicalAxis.Vertical, [.. multiple ? Seq(ViewRows.Line(ordinal, remove, TypeRole.Note)) : [],
             Clause("Files.Format", target.Format(), OutputTarget.Offered, Title, static (live, format) => live.Retyped(format)),
-            .. target.OfferedDepths.Count > 1 ? Seq(Clause("Files.Depth", target.BitDepth, target.OfferedDepths,
+            Clause("Files.Depth", target.BitDepth, target.OfferedDepths,
                 depth => DarkroomWords.Write(state.Format.Culture, depth.Levels.IsSome ? "Files.Depth.Integer" : "Files.Depth.Float", ("bits", depth.Bits)),
-                static (live, depth) => live.WithDepth(depth))) : [],
+                static (live, depth) => live.WithDepth(depth)),
+            ViewRows.Line(Word("Files.Color"), new View.Text(Word(target switch {
+                OutputTarget.Dng => "Files.Color.Raw",
+                OutputTarget.Heic heic when heic.Depth == OutputDepth.UInt10 => "Files.Color.Hdr",
+                OutputTarget.GainMap => "Files.Color.GainMap",
+                OutputTarget.Layered layered when layered.Depth.Levels.IsNone => "Files.Color.LinearLayers",
+                _ => target.BitDepth.Levels.IsNone ? "Files.Color.Linear" : "Files.Color.Display",
+            })) { Role = TypeRole.Note }),
+            .. target.AlphaChannel.Map(alpha => Toggle("Files.Alpha", alpha, static (live, next) => live.WithAlpha(next))).ToSeq(),
             .. specific]) {
             Key = new Key.Ordinal((uint)index),
             Gap = Gap.Row,
@@ -252,7 +289,10 @@ internal static class FileRows {
     };
 
     private static IO<Unit> Browse(DarkroomState room)
-        => new ValueDialog<FilePath>(LocalText.Of(DarkroomWords.Write(LocalText.Culture, "Files.Folder")), ValueKind.File(new FileRules(FileChoice.Folder)))
+        => new ValueDialog<FilePath>(LocalText.Of(DarkroomWords.Write(LocalText.Culture, "Files.Folder")),
+            new ValueKind<FilePath>.File(new FileRules(FileChoice.Folder), static path => Some(path), static picked => picked.Head.ToFin(Errors.Cancelled)) {
+                InitialFolder = room.Delivery.Folder || Optional(room.Queue.Output.Folder as OutputFolder.Absolute).Map(static absolute => absolute.Folder),
+            })
             .Ask(Some(room.Document))
             .Bind(path => Moved(room, path.To()));
 
@@ -308,27 +348,35 @@ internal static class FileRows {
         return new CollectionView<PlannedFile>(new Bound<Seq<PlannedFile>>(key, label, Some(rows), static _ => unitIO), first => {
             Seq<PlannedFile> files = series.Find(first.Destination).IfNone([first]);
             Seq<PlannedFile> written = files.Filter(file => delivery.Written.ContainsKey(file.Destination)).Strict();
-            Option<Error> failure = files.Choose(file => delivery.Refused.Find(file.Destination)).Head;
+            Seq<(FilePath Path, Error Error)> failures = files.Choose(file => delivery.Refused.Find(file.Destination).Map(error => (file.Destination, error))).Strict();
+            Option<(FilePath Path, Error Error)> failure = failures.Head;
             bool writing = files.Exists(file => delivery.Writing == Some(file.Destination));
             int layers = (from id in first.Entry
                           from target in first.Target.Bind(index => plan.Capture.Targets.At(index))
                           from stack in plan.Grades.Find(id)
-                          select target.Layers(stack, (first as PlannedFile.Print)?.Channels ?? None)
-                              .Count(layer => !target.SupportsLayers || !target.Omissions.Contains(layer))).IfNone(0);
-            string size = files.Count is 1 ? Bytes(delivery.Written.Find(first.Destination).IfNone(first.EstimatedBytes))
-                : DarkroomWords.Write(LocalText.Culture, "Files.SeriesSize", ("count", files.Count), ("each", Bytes(first.EstimatedBytes)));
+                          select target.IncludedLayers(stack, (first as PlannedFile.Print)?.Channels ?? None).Count).IfNone(0);
+            long total = long.CreateSaturating(files.Map(file => (Int128)delivery.Written.Find(file.Destination).IfNone(file.EstimatedBytes)).Sum());
+            string size = SizeText(total, written.Count != files.Count);
             Option<string> status = writing ? Some(DarkroomWords.Write(LocalText.Culture, "Files.Active"))
-                : Conversions.Present(written.Count == files.Count, DarkroomWords.Write(LocalText.Culture, "Files.Written"));
-            string detail = failure.Map(static error => error.Message).IfNone(() => string.Join(" · ",
-                status.ToSeq().Add(size) + Conversions.Present(layers > 1, DarkroomWords.Write(LocalText.Culture, "Files.LayerCount", ("count", layers))).ToSeq()));
+                : written.IsEmpty ? None : Some(written.Count == files.Count ? DarkroomWords.Write(LocalText.Culture, "Files.Written")
+                    : DarkroomWords.Write(LocalText.Culture, "Files.Progress", ("done", written.Count), ("total", files.Count)));
+            string detail = string.Join(" · ", status.ToSeq().Add(size)
+                + Conversions.Present(files.Count > 1, DarkroomWords.Write(LocalText.Culture, "Files.FrameCount", ("count", files.Count))).ToSeq()
+                + Conversions.Present(layers > 1, DarkroomWords.Write(LocalText.Culture, "Files.LayerCount", ("count", layers))).ToSeq()
+                + Optional(first as PlannedFile.Print).Bind(PrintDescription).ToSeq()
+                + failure.Map(held => files.Count > 1
+                    ? DarkroomWords.Write(LocalText.Culture, "Files.FrameFailed", ("name", Path.GetFileName(held.Path.To())), ("reason", held.Error.Message))
+                    : held.Error.Message).ToSeq());
             return new Item<PlannedFile>(first.DisplayName) {
                 Picture = first.Entry.Bind(entries.Find).Map<ItemPicture>(entry => ViewRows.Picture(room, entry)),
                 Note = Some(detail),
-                Progress = failure.Map<Progress>(static error => new Progress.Failed(error))
+                Progress = failure.Map<Progress>(static held => new Progress.Failed(held.Error))
                     || Conversions.Present<Progress>(writing, new Progress.Running(Some((Done: (long)written.Count, Total: (long)files.Count)))),
                 Actions = failure.Map(_ => Refolder<PlannedFile>(room)).ToSeq()
                     + written.Find(file => Inspectable(room, file)).Map(file => (Command<PlannedFile>)Row.Run<PlannedFile>(
-                        DarkroomWords.Write(LocalText.Culture, "Files.Open"), _ => Inspect(room, file.Destination))).ToSeq(),
+                        DarkroomWords.Write(LocalText.Culture, "Files.Open"), _ => Inspect(room, file.Destination))).ToSeq()
+                    + Conversions.Present(!written.IsEmpty, (Command<PlannedFile>)Row.Run<PlannedFile>(DarkroomWords.Write(LocalText.Culture, "Files.ShowInFinder"),
+                        _ => FileViewer.Reveal(written.Map(static file => file.Destination)))).ToSeq(),
             };
         }, static file => FileKey(file.Destination)) {
             Arrangement = ViewRows.Thumbnails(54f, 36f),
@@ -348,8 +396,7 @@ internal static class FileRows {
     private static bool Inspectable(DarkroomState room, PlannedFile file) => room.Delivery.Written.ContainsKey(file.Destination) && file is not PlannedFile.Auxiliary { Export: OutputExport.Lut };
 
     private static IO<Unit> Pin(DarkroomState room, FilePath path)
-        => Slot(room.Document).SwapIO(static _ => (None, None)).Bind(_ => DarkroomState.Write(room.Document,
-            view => view with { OutputProof = Some<OutputProof>(new OutputProof.Planned(path)) }));
+        => DarkroomState.Write(room.Document, view => view with { OutputProof = Some<OutputProof>(new OutputProof.Planned(path)) });
 
     // --- [SHEETS]
 
@@ -370,9 +417,10 @@ internal static class FileRows {
 
     private static Option<PlannedFile.Print> Preview(DarkroomState room, Option<Key> hovered)
         => from plan in room.Delivery.Plan
-           from key in room.View.OutputProof.Bind(proof => proof is OutputProof.Planned planned ? Some(FileKey(planned.Path)) : None) || hovered
-           from print in plan.Files.Choose(static file => Optional(file as PlannedFile.Print)).Find(file => FileKey(file.Destination) == key)
-           where room.Queue.Output.Targets.At(print.Index).IsSome
+           let prints = plan.Files.Choose(static file => Optional(file as PlannedFile.Print))
+           let pinned = room.View.OutputProof.Bind(proof => proof is OutputProof.Planned planned ? Some(FileKey(planned.Path)) : None)
+           from print in (pinned || hovered).Bind(key => prints.Find(file => FileKey(file.Destination) == key)) || prints.Head
+           where plan.Capture.Targets.At(print.Index).IsSome
            select print;
 
     public static Group<DarkroomState> Exploded { get; } = new() {
@@ -391,7 +439,8 @@ internal static class FileRows {
             from target in plan.Capture.Targets.At(print.Index)
             select (Plan: plan, Print: print, Target: target)).Map(proof => {
             CultureInfo culture = snapshot.Format.Culture;
-            string detail = DarkroomWords.Write(culture, proof.Target.SupportsLayers ? "Files.WhatOneFileHolds" : "Files.OnePictureAlone");
+            string detail = string.Join(" · ", Seq(DarkroomWords.Write(culture,
+                proof.Target.SupportsLayers ? "Files.WhatOneFileHolds" : "Files.OnePictureAlone")) + PrintDescription(proof.Print).ToSeq());
             EffectChain stack = proof.Plan.Grades.Find(proof.Print.View).IfNone(proof.Plan.Stack);
             return Header(room, proof.Print.Destination, detail,
                 Conversions.Present(room.View.OutputProof.IsSome && Inspectable(room, proof.Print), Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.Open"),
@@ -419,18 +468,23 @@ internal static class FileRows {
 
     private static Option<View> SeriesControls(DarkroomState room, FilePath path)
         => from plan in room.Delivery.Plan
-           from picked in plan.Files.Find(file => file.Destination == path).Bind(static file => Optional(file as PlannedFile.Print))
-           where picked.Count > 1
+           from picked in plan.Files.Find(file => file.Destination == path)
            let written = room.View.OutputProof.Exists(static proof => proof is OutputProof.Read or OutputProof.Reading)
-           let files = plan.Files.Filter(file => file.Entry == Some(picked.View) && file.Target == Some(picked.Index)
-               && (!written || room.Delivery.Written.ContainsKey(file.Destination))).Strict()
+           let files = plan.Files.Filter(file => SameSeries(picked, file) && (!written || room.Delivery.Written.ContainsKey(file.Destination))).Strict()
            let frame = files.FindIndex(file => file.Destination == path)
-           where frame >= 0
+           where frame >= 0 && files.Count > 1
            select (View)new View.Flex(PhysicalAxis.Horizontal, [
                ViewRows.Button(DarkroomWords.Write(LocalText.Culture, "Files.PreviousFrame"), frame > 0 ? Some(MoveProof(room, files[frame - 1].Destination)) : None),
                new View.Text(DarkroomWords.Write(LocalText.Culture, "Files.FrameOf", ("frame", frame + 1), ("total", files.Count))) { Role = TypeRole.Note },
                ViewRows.Button(DarkroomWords.Write(LocalText.Culture, "Files.NextFrame"), files.At(frame + 1).Map(file => MoveProof(room, file.Destination))),
            ]) { Gap = Gap.Inner };
+
+    private static bool SameSeries(PlannedFile selected, PlannedFile candidate)
+        => (selected, candidate) switch {
+            (PlannedFile.Print first, PlannedFile.Print next) => first.View == next.View && first.Index == next.Index,
+            (PlannedFile.Auxiliary { Export: OutputExport.StMap }, PlannedFile.Auxiliary { Export: OutputExport.StMap }) => true,
+            _ => false,
+        };
 
     private static IO<Unit> MoveProof(DarkroomState room, FilePath path)
         => room.View.OutputProof.Exists(static proof => proof is OutputProof.Read or OutputProof.Reading) ? Inspect(room, path) : Pin(room, path);
@@ -453,97 +507,63 @@ internal static class FileRows {
                 LayerKey.Raw => Some(DarkroomWords.Write(LocalText.Culture, "Files.Layer.AsRendered")),
                 LayerKey.Channel { Source: RenderChannel.Standard { Channel: Rhino.Render.RenderWindow.StandardChannels.DistanceFromCamera } } =>
                     Some(DarkroomWords.Write(LocalText.Culture, "Files.Layer.InMeters")),
+                LayerKey.InverseDepth => Some(DarkroomWords.Write(LocalText.Culture, "Files.Layer.InverseMeters")),
+                LayerKey.Position => Some(DarkroomWords.Write(LocalText.Culture, "Files.Layer.WorldMeters")),
                 LayerKey.Beauty when target.SupportsLayers => Some(DarkroomWords.Write(LocalText.Culture, "Files.Layer.AsLeaves")),
                 LayerKey.Beauty or LayerKey.Effect or LayerKey.Stage or LayerKey.Channel => None,
             },
-            Picture = Some<ItemPicture>(new ItemPicture.Live((print.View, print.Moment, print.SavedAt, stack, target, key),
-                size => Previewed(room, print, stack, key, size))),
+            Picture = Some<ItemPicture>(new ItemPicture.Live((print.Source, stack, target, key),
+                size => Previewed(room, print, target, stack, key, size))),
             Actions = target.SupportsLayers && room.Delivery.Active.IsNone && room.View.OutputProof.IsSome ? [Row.Run<LayerKey>(
                 DarkroomWords.Write(LocalText.Culture, omitted ? "Undo.Files.IncludeLayer" : "Undo.Files.OmitLayer", ("layer", label)),
                 layer => UpdateTarget(room, "Files.Layers", print.Index, target, live => Toggled(live, stack, print.Channels, layer)))] : [],
         };
     }
 
-    private static IO<Rasm.UI.Media.ImageSource> Previewed(DarkroomState room, PlannedFile.Print print, EffectChain stack, LayerKey key, SKSizeI size)
-        => from proxy in KeptFrames.ProxyOf(print.View, print.Moment, print.SavedAt)
-           from at in IO.lift(proxy.ToFin(Fault.Of(DarkroomReason.Missing, print.Destination)))
-           from image in PictureCache.Of(room.Document).KeptProxy(room.Document, print.View, print.Moment.To(), saved =>
-               from frame in IO.lift(saved.ToFin(Fault.Of(DarkroomReason.Missing, print.Destination)))
-               from picture in Previewed(room with { Picture = room.Picture with {
-                   Frame = Some(frame), SourceId = print.View, Revision = at.Ticks,
-               } }, frame, stack, key, size)
-               select picture, at)
-           select image;
-
-    private static IO<Rasm.UI.Media.ImageSource> Previewed(DarkroomState room, GradedFrame frame, EffectChain stack, LayerKey key, SKSizeI size)
-        => key switch {
-            LayerKey.Effect { Id: var id } => RenderPicture.Frame(PictureCache.Of(room.Document), room, stack.Through(id), None, size),
-            LayerKey.Channel { Source: var channel } => Channel(frame, channel, size),
-            LayerKey.Matte { Kind.Channel: var channel } => Channel(frame, new RenderChannel.Standard(channel), size),
-            LayerKey.Raw => RenderPicture.Frame(PictureCache.Of(room.Document), room, EffectChain.Empty, None, size),
-            LayerKey.Stage { Value: var stage } => RenderPicture.Frame(PictureCache.Of(room.Document), room, stack.Through(stage), None, size),
-            LayerKey.Beauty => RenderPicture.Frame(PictureCache.Of(room.Document), room, stack, None, size),
-        };
-
-    private static IO<Rasm.UI.Media.ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
-        => (from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-            from pixels in use(frame.Shown(channel, extent))
-            from image in IO.lift(MetalImages.Backed(pixels, s_srgb))
-            select image).Bracket();
+    private static IO<Rasm.UI.Media.ImageSource> Previewed(DarkroomState room, PlannedFile.Print print, OutputTarget target, EffectChain stack, LayerKey key, SKSizeI size)
+        => PictureCache.Of(room.Document).KeptProxy(room.Document, print.Source, frame =>
+            from output in IO.lift(frame.Print)
+            from picture in SheetImage(target.Proof(output with { Time = output.Time || print.LegacyTime }, stack, key), size)
+            select picture);
 
     // --- [INSPECTION]
 
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
-    private static readonly FileExtension s_exr = FileExtension.Create(".exr");
     private static readonly FileExtension s_tif = FileExtension.Create(".tif");
     private static readonly FileExtension s_tiff = FileExtension.Create(".tiff");
     private static readonly StoreCodec<CameraView> s_camera = DictionaryCodec.Info<CameraView>();
-    private sealed record Sheet(string Label, IO<PixelFrame> Image, Option<ChannelSource> Field = default);
-    private sealed record Inspection(Option<CameraView> Camera, Seq<Sheet> Sheets);
-
-    private static readonly ConditionalWeakTable<RhinoDoc, Atom<(Option<Guid> Request, Option<Fin<Inspection>> Result)>> s_inspections = [];
-
-    private static Atom<(Option<Guid> Request, Option<Fin<Inspection>> Result)> Slot(RhinoDoc doc)
-        => s_inspections.GetValue(doc, static _ => Atom((Option<Guid>.None, Option<Fin<Inspection>>.None)));
-
     internal static IO<Unit> Inspect(DarkroomState room, FilePath path)
         => from request in IO.lift(Guid.CreateVersion7)
-           from scheduled in Slot(room.Document).SwapIO(_ => (Some(request), None))
-           from banner in DarkroomState.Write(room.Document, view => view with { OutputProof = Some<OutputProof>(new OutputProof.Reading(path, request)) })
-           from started in IO.lift(() => ignore(Session.StartAsync(Inspecting(room.Document, path, request), nameof(Inspect))))
+           let pending = new OutputProof.Reading(path, request)
+           from banner in DarkroomState.Write(room.Document, view => view with { OutputProof = Some<OutputProof>(pending) })
+           from started in Session.Detached(ReadInspection(path))
+           from result in IO.liftAsync(environment => started.WaitAsync(environment.Token))
+           from adopted in DarkroomState.Write(room.Document, view => view.OutputProof == Some<OutputProof>(pending)
+               ? view with { OutputProof = Some<OutputProof>(new OutputProof.Read(path, request, result)) } : view)
            select unit;
 
-    private static IO<Unit> Inspecting(RhinoDoc doc, FilePath path, Guid request)
-        => from result in ReadInspection(path).Map(Fin.Succ) | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<Inspection>(error)))
-           from stored in Slot(doc).SwapIO(active => active.Request == Some(request) ? (active.Request, Some(result)) : active)
-           from notified in when(stored.Request == Some(request), DarkroomState.Write(doc, view =>
-               view.OutputProof == Some<OutputProof>(new OutputProof.Reading(path, request))
-                   ? view with { OutputProof = Some<OutputProof>(new OutputProof.Read(path, request)) }
-                   : view))
-           select unit;
-
-    private static IO<Inspection> ReadInspection(FilePath path)
+    private static IO<OutputProof.Inspection> ReadInspection(FilePath path)
         => from metadata in ImageDecoding.Metadata(path.To())
-           from camera in IO.lift(metadata.Fields.Find(nameof(CameraView)).Traverse(text =>
-               s_camera.Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)))).As())
+           let camera = metadata.Fields.Find(nameof(CameraView)).Bind(text =>
+               s_camera.Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))).ToOption())
            from sheets in ReadSheets(path)
-           select new Inspection(camera, sheets);
+           select new OutputProof.Inspection(camera, metadata.Density, sheets);
 
-    internal static IO<Unit> Close(RhinoDoc doc, Func<Func<DarkroomView, DarkroomView>, IO<Unit>> write)
-        => Slot(doc).SwapIO(static _ => (None, None)).Bind(_ => write(static view => view with { OutputProof = None }));
+    internal static IO<Unit> Close(RhinoDoc _, Func<Func<DarkroomView, DarkroomView>, IO<Unit>> write)
+        => write(static view => view with { OutputProof = None });
 
-    private static Seq<Row<DarkroomState>> Reading(DarkroomState room, OutputProof.Read proof, CultureInfo culture) {
-        Option<Fin<Inspection>> loaded = Some(Slot(room.Document).Value)
-            .Filter(held => held.Request == Some(proof.Request)).Bind(static held => held.Result);
-        return loaded.Map(result => result.Match(
-            Succ: file => Header(room, proof.Path, DarkroomWords.Write(culture, "Files.FromFolder", ("folder", proof.Path.Folder.To())),
+    private static Seq<Row<DarkroomState>> Reading(DarkroomState room, OutputProof.Read proof, CultureInfo culture)
+        => proof.Result.Match(
+            Succ: file => Header(room, proof.Path, string.Join(" · ",
+                Seq(DarkroomWords.Write(culture, "Files.FromFolder", ("folder", proof.Path.Folder.To())))
+                + file.Camera.Map(camera => PrintDescription(camera.Pixels.Width, camera.Pixels.Height, file.Density, UnitSystem.Inches, culture)).ToSeq()),
                 file.Camera.Map(camera => Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.RestoreCamera"), held => ViewRows.Stand(held.Document, camera))))
-                .Cons(Seq<Row<DarkroomState>>(new Items<DarkroomState, int>(new Property<DarkroomState, Seq<int>>(new Key.Named(nameof(Inspection.Sheets)),
-                    nameof(Inspection.Sheets), _ => toSeq(Range(0, file.Sheets.Count)))) {
+                .Cons(Seq<Row<DarkroomState>>(new Items<DarkroomState, int>(new Property<DarkroomState, Seq<int>>(new Key.Named(nameof(OutputProof.Inspection.Sheets)),
+                    nameof(OutputProof.Inspection.Sheets), _ => toSeq(Range(0, file.Sheets.Count)))) {
                     Arrangement = DarkroomInterface.Sheets,
                     Identity = Some<Func<int, Key>>(static index => new Key.Ordinal((uint)index)),
                     Face = (_, index) => {
-                        Sheet sheet = file.Sheets[index];
+                        OutputProof.Sheet sheet = file.Sheets[index];
                         return new Item<int>(sheet.Label) {
                             Picture = Some<ItemPicture>(new ItemPicture.Live((proof.Request, index), size => SheetImage(sheet.Image, size, sheet.Field))),
                         };
@@ -552,24 +572,24 @@ internal static class FileRows {
                     Ordered = false,
                 })),
             Fail: error => Seq(Header(room, proof.Path, error.Message,
-                Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.Retry"), held => Inspect(held, proof.Path)))))).IfNone([]);
-    }
+                Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.Retry"), held => Inspect(held, proof.Path)))));
 
-    private static IO<Seq<Sheet>> ReadSheets(FilePath path)
+    private static IO<Seq<OutputProof.Sheet>> ReadSheets(FilePath path)
         => path.Extension switch {
-            var format when format == Some(s_exr) => ImageFile.Layers(path.To()).Map(names => names.IsEmpty
-                ? Flat(path) : names.Map(name => new Sheet(name, ImageFile.Read(path.To(), Some(name)))).Strict()),
+            var format when format == Some(OutputTarget.Exr.Suffix) => ImageFile.Layers(path.To()).Map(names => names.IsEmpty
+                ? Flat(path) : names.Map(name => new OutputProof.Sheet(name, ImageFile.Read(path.To(), Some(name)))).Strict()),
             var format when format == Some(s_tif) || format == Some(s_tiff) => ImageFile.Document.Sources(path).Map(layers => layers.IsEmpty
                 ? Flat(path)
-                : new Sheet(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Composite"), ImageFile.Read(path.To())).Cons(layers.Bind(static source => {
+                : new OutputProof.Sheet(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Composite"), ImageFile.Read(path.To())).Cons(layers.Bind(static source => {
                     string label = string.Join(" / ", source.Path);
-                    return Seq(new Sheet(label, source.Pixels)) + source.Mask.Map(mask =>
-                        new Sheet(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Mask", ("layer", label)), mask, Some(ChannelSource.InputAlpha))).ToSeq();
+                    return Seq(new OutputProof.Sheet(label, source.Pixels)) + source.Mask.Map(mask =>
+                        new OutputProof.Sheet(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Mask", ("layer", label)), mask, Some(ChannelSource.InputAlpha))).ToSeq();
                 })).Strict()),
             _ => IO.pure(Flat(path)),
         };
 
-    private static Seq<Sheet> Flat(FilePath path) => Seq(new Sheet(DarkroomWords.Write(LocalText.Culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
+    private static Seq<OutputProof.Sheet> Flat(FilePath path) => Seq(new OutputProof.Sheet(DarkroomWords.Write(LocalText.Culture,
+        "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
 
     private static IO<PixelFrame> Reduced(PixelFrame frame, SKSizeI size, Option<ChannelSource> field)
         => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
@@ -590,4 +610,19 @@ internal static class FileRows {
             select source).Bracket();
 
     private static string Bytes(long bytes) => DarkroomWords.FormatBytes(bytes, LocalText.Culture);
+
+    private static string SizeText(long bytes, bool estimated)
+        => estimated ? DarkroomWords.Write(LocalText.Culture, "Files.Estimated", ("size", Bytes(bytes))) : Bytes(bytes);
+
+    private static Option<string> PrintDescription(PlannedFile.Print print)
+        => print.Extent.Map(size => PrintDescription(size.Width, size.Height, print.PrintDensity, print.PrintUnit, LocalText.Culture));
+
+    private static string PrintDescription(int width, int height, Option<double> density, UnitSystem unit, CultureInfo culture) {
+        double scale = unit is UnitSystem.None or UnitSystem.Unset or UnitSystem.CustomUnits ? 0d : RhinoMath.UnitScale(UnitSystem.Inches, unit);
+        return density.Filter(static dpi => dpi is > 0d and < double.PositiveInfinity).Filter(_ => scale is > 0d and < double.PositiveInfinity)
+            .Map(dpi => DarkroomWords.Write(culture, "Frame.PrintTag", ("w", width), ("h", height),
+                ("printW", (width * scale / dpi).ToString("0.0##", culture)), ("printH", (height * scale / dpi).ToString("0.0##", culture)),
+                ("unit", Localization.UnitSystemName(unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", dpi)))
+            .IfNone(() => DarkroomWords.Write(culture, "Frame.Pixels", ("w", width), ("h", height)));
+    }
 }

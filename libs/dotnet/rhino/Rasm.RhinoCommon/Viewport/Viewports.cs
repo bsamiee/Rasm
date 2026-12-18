@@ -247,8 +247,8 @@ public static class Viewports {
             || (doc.Views.GetPageViews().Select(page => (Page: page, Detail: page.GetDetailViews()?.FirstOrDefault(candidate => candidate.DetailGeometry?.Viewport.Id == id)))
                 .FirstOrDefault(static row => row.Detail is not null) switch {
                 { Detail: { } candidate, Page: { } page } => Some(Detailed(page, candidate)),
-                _ => Option<ViewportRef>.None,
-            });
+                    _ => Option<ViewportRef>.None,
+                });
     }
 
     // --- [EDITS]

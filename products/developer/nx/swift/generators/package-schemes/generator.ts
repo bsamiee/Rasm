@@ -124,7 +124,12 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
                       ...tests.map(({ id, name, container }) => {
                           const kept = Record.remove(stated.get(id) ?? { target: { containerPath: container, identifier: name, name } }, 'skippedTags');
                           const shaped = Option.match(Record.get(skipped, id), { onNone: () => kept, onSome: (tags) => ({ ...kept, skippedTags: { tags } }) });
-                          return Record.fromEntries(Array.sort(Record.toEntries(shaped), Order.mapInput(Order.String, ([key]: readonly [string, unknown]) => key)));
+                          return Record.fromEntries(
+                              Array.sort(
+                                  Record.toEntries(shaped),
+                                  Order.mapInput(Order.String, ([key]: readonly [string, unknown]) => key),
+                              ),
+                          );
                       }),
                       ...foreign,
                   ];

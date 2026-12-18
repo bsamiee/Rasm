@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.CompilerServices;
 using Arches.Commands;
 using Arches.Masonry;
@@ -26,8 +27,6 @@ namespace Arches;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
-    internal static TimeProvider Clock { get; } = TimeProvider.System;
-
     // --- [WIDGET]
 
     private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashMap<Guid, Seq<Guid>>>> s_drafted = [];
@@ -47,9 +46,10 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Atom<HashMap<Guid, Seq<Guid>>> drafted = s_drafted.GetValue(doc, static _ => Atom(HashMap<Guid, Seq<Guid>>()));
         Atom<HashSet<Guid>> pinned = ArchState.Pinned(doc);
         return from looks in atomIO(Seq<ObjectLook>())
-               let read = IO.lift(() => ReadLooks(toHashSet(toSeq(drafted.Value.Values).Flatten()), pinned.Value)).Bind(next =>
+               let read = IO.lift(() => ReadLooks(doc, toHashSet(toSeq(drafted.Value.Values).Flatten()), pinned.Value)).Bind(next =>
                    looks.SwapMaybeIO(prior => prior == next ? None : Some(next))).Map(unit)
-               from watched in (HostEvent.Of(drafted).Signal() + HostEvent.Of(pinned).Signal() + RhinoAppearance.Changed)
+               from watched in (HostEvent.Of(drafted).Signal() + HostEvent.Of(pinned).Signal() + RhinoAppearance.Changed
+                   + DocumentEvents.ObjectReplaced.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal())
                    .PerTurn().Within(_ => read)
                from readied in read
                from enabled in new ViewConduit {
@@ -59,12 +59,19 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                select unit;
     }
 
-    private static Seq<ObjectLook> ReadLooks(HashSet<Guid> draft, HashSet<Guid> thrust)
-        => Styled(toSeq(draft), new LookEffect.Hidden()) + Styled(toSeq(thrust.Filter(id => !draft.Contains(id))),
-            new LookEffect.Wireframe(AppearanceSettings.GridThickLineColor) {
+    private static Seq<ObjectLook> ReadLooks(RhinoDoc doc, HashSet<Guid> draft, HashSet<Guid> thrust) {
+        Color ground = AppearanceSettings.ViewportBackgroundColor;
+        return Styled(toSeq(draft), new LookEffect.Hidden()) + toSeq(thrust.Filter(id => !draft.Contains(id))
+            .Where(id => doc.Objects.FindId(id) is { } owner && owner.IsSelected(checkSubObjects: true) != 0)
+            .GroupBy(ColorOf)).Bind(group => Styled(toSeq(group), new LookEffect.Wireframe(group.Key) {
                 FaceOpacity = Fraction.Create(0.10f),
                 Lines = WireframeLines.Edges | WireframeLines.Boundary | WireframeLines.NonManifold,
-            });
+            })).Strict();
+
+        Color ColorOf(Guid id) => Optional(doc.Objects.FindId(id)).Bind(owner => Arch.Definition.State(owner).ToOption())
+            .Bind(arch => toSeq(arch.Stood.Choose(Standing.Of).Map(static bay => bay.Limiting).OrderDescending()).Head)
+            .Map(pressure => ThrustDrawing.WireColor(pressure, ground)).IfNone(AppearanceSettings.GridThickLineColor);
+    }
 
     private static Seq<ObjectLook> Styled(Seq<Guid> owners, LookEffect effect)
         => owners.IsEmpty ? [] : [new ObjectLook(new ObjectScope { Objects = owners, Selection = SelectionFilter.SelectedIncludingSubobjects }, [effect])];
@@ -91,8 +98,9 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
-        Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + s_actions,
+        Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + s_actions.Cons(ArchIncrements.Definition),
         Load = [
+            ArchIncrements.Load,
             ArchParts.Definition.Show(new WidgetSource<ArchState>.Following(
                 static owner => Arch.Definition.State(owner).IsSucc,
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
@@ -105,7 +113,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Toolbars = new RuiFile {
             Toolbars = [new ToolbarDefinition(s_title, [
                 .. ArchFamily.Items.GroupBy(static family => family.Group).OrderBy(static group => group.Key).Select(static group => toSeq(group).Bind(Items).Strict()),
-                s_actions.Map<CommandItem<Macro>>(static action => action.Item),
+                s_actions.Map<CommandItem<Macro>>(static action => action.Item).Cons(ArchIncrements.Item),
             ])],
         },
     };

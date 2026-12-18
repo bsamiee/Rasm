@@ -107,7 +107,7 @@ internal sealed partial class ArchType {
 
     private static readonly Func<double, Complex> s_skewback = static slope => new(0d, -double.Tan(slope) / 2d);
 
-    private static readonly Func<ArchProfile, Option<Complex>> s_crowning = static profile => profile.Arcs.At(1).Map(static arc => arc.Center);
+    private static readonly Func<double, Func<ArchProfile>, Option<Complex>> s_crowning = static (_, profile) => profile().Arcs.At(1).Map(static arc => arc.Center);
 
     private static double Segment(double degrees) => double.Tan(double.DegreesToRadians(degrees) / 4d) / 2d;
 
@@ -203,7 +203,7 @@ internal sealed partial class ArchType {
         Form = "reverse",
         Rises = Range(Limit.Of(0.04, ArchReason.Sunk), Limit.Of(0.5, ArchReason.HaunchFolds), s_fourth, s_third, new(0.5, "Two quarter circles")),
         Start = 1d / 3d,
-        Pin = static profile => Some(new Complex(Strokes.Foot.Real / 2d, profile.Rise / 2d)),
+        Pin = static (rise, _) => Some(new Complex(Strokes.Foot.Real / 2d, rise / 2d)),
         Construction = static profile => [
             new Mark.Trace(Strokes.Foot, new(0d, profile.Rise)) { Dash = Mark.Drawn },
             new Mark.Point(new(Strokes.Foot.Real / 2d, profile.Rise / 2d)) { Caption = "Turns halfway" },
@@ -307,15 +307,15 @@ internal sealed partial class ArchType {
 
     public static readonly ArchType Catenary = new(nameof(Catenary), ArchFamily.Catenary, "Curve of a hanging chain, turned over", static (_, _, rise) => Strokes.Catenary(rise)) {
         Rises = Range(s_chained, double.PositiveInfinity, new(Strokes.LightestChain, "Least force at the foot"), s_half, s_whole),
-        Start = 0.5, Construction = SettingOut.Chain, Pin = static profile => Some(new Complex(0d, -profile.Rise)),
+        Start = 0.5, Construction = SettingOut.Chain, Pin = static (rise, _) => Some(new Complex(0d, -rise)),
     };
     public static readonly ArchType Parabolic = new(nameof(Parabolic), ArchFamily.Catenary, "Parabola at a chosen rise", static (_, _, rise) => Strokes.Parabola(rise)) {
         Rises = Range(s_chained, double.PositiveInfinity, new(0.25, "Focus on the springing line"), s_half, s_whole),
-        Start = 0.5, Construction = SettingOut.Strings, Pin = static profile => Some(SettingOut.Focus(profile.Rise)),
+        Start = 0.5, Construction = SettingOut.Strings, Pin = static (rise, _) => Some(SettingOut.Focus(rise)),
     };
     public static readonly ArchType Elliptical = new(nameof(Elliptical), ArchFamily.Catenary, "Half ellipse at a chosen rise", static (_, _, rise) => Strokes.Ellipse(rise)) {
         Rises = Range(s_chained, double.PositiveInfinity, s_fourth, s_third, new(0.5, "Half circle"), s_whole),
-        Start = 1d / 3d, Construction = SettingOut.Pins, Pin = static profile => Some(SettingOut.Pin(profile.Rise)),
+        Start = 1d / 3d, Construction = SettingOut.Pins, Pin = static (rise, _) => Some(SettingOut.Pin(rise)),
     };
 
     // --- [FLAT]
@@ -350,7 +350,7 @@ internal sealed partial class ArchType {
     [IgnoreMember]
     public Func<ArchProfile, Seq<Mark>> Construction { get; private init; } = static _ => [];
     [IgnoreMember]
-    public Func<ArchProfile, Option<Complex>> Pin { get; private init; } = static profile => profile.Arcs.Head.Map(static arc => arc.Center);
+    public Func<double, Func<ArchProfile>, Option<Complex>> Pin { get; private init; } = static (_, profile) => profile().Arcs.Head.Map(static arc => arc.Center);
 
     [UseDelegateFromConstructor]
     public partial ArchProfile Struck(ArchCrown crown, int lobes, double rise);
@@ -362,10 +362,11 @@ internal sealed partial class ArchType {
     public Option<Scale> Reach => Family.Range | Own;
 
     public ArchType At(double rise)
-        => Family.Range.IsSome
-            ? Family.Types.Find(type => type.Rises.Exists(scale => scale.Low.At == rise && scale.High.At == rise))
-                .IfNone(() => Family.Types.Find(type => type.Rises.Exists(scale => scale.Low.At <= rise && rise <= scale.High.At)).IfNone(this))
-            : this;
+        => Family.Range.Map(range => {
+            double held = range.Nearest(rise).At;
+            return (Family.Types.Find(type => type.Rises.Exists(scale => scale.Low.At == held && scale.High.At == held)) ||
+                Family.Types.Find(type => type.Rises.Exists(scale => scale.Low.At <= held && held <= scale.High.At))).IfNone(this);
+        }).IfNone(this);
 }
 
 internal sealed record ArchShape {

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { runBench } from '@rasm/nx-cpp/executors/bench/executor';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Formatter, Predicate } from 'effect';
+import { Formatter, Predicate, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/configured-tree';
 
@@ -11,10 +11,7 @@ import { test } from '#/configured-tree';
 
 const report = (counted: boolean, ...rows: readonly object[]) => ({
     [counted ? 'counted.json' : 'report.json']: Formatter.formatJson({
-        context: {
-            'metrics/measurement': '{"alloc_count":{"budget":"zero-tolerance"},"instructions":{"budget":"instructions"}}',
-            ...(counted ? { counting: 'true' } : { counting_environment: '{"BENCH_FIXTURE_COUNTING":"1"}' }),
-        },
+        context: { 'metrics/measurement': '{"alloc_count":{"budget":"zero-tolerance"},"instructions":{"budget":"instructions"}}', ...(counted ? { counting: 'true' } : { counting_environment: '{"BENCH_FIXTURE_COUNTING":"1"}' }) },
         benchmarks: rows.map((row) => ({ name: 'BM_Kernel', run_name: 'BM_Kernel', run_type: 'iteration', real_time: 1000, cpu_time: 1000, time_unit: 'ns', ...(counted ? { alloc_count: 0 } : { instructions: 10_000 }), ...row })),
     }),
 });
@@ -41,8 +38,11 @@ const it = test.extend('measured', async ({ workspace, configured }) => {
     const { outputDir } = await workspace.targetOptions(runBench.options, { graph, project: 'kernels', target: 'bench', configuration: 'release' });
     return {
         run: (configuration: string) => workspace.execute(runBench, { graph, project: 'kernels', target: 'bench', configuration }),
-        restored: () => readFileSync(restored, 'utf-8').split('\n').filter((line) => line !== ''),
-        published: (): unknown => JSON.parse(readFileSync(join(workspace.root, outputDir, 'kernels.suite.json'), 'utf-8')),
+        restored: () =>
+            readFileSync(restored, 'utf-8')
+                .split('\n')
+                .filter((line) => line !== ''),
+        published: () => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(join(workspace.root, outputDir, 'kernels.suite.json'), 'utf-8')),
     };
 });
 

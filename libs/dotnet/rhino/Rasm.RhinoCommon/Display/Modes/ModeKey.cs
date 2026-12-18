@@ -11,6 +11,7 @@ using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Display.Modes;
@@ -48,13 +49,18 @@ public sealed record TechnicalStyle(TechnicalLine Line, Option<Color> Fixed, int
 
     public static (Seq<Step<DisplayModeDescription>> Steps, HashMap<ModeKey, ModeValue> Keys) Edits(Seq<TechnicalStyle> styles) {
         HashMap<TechnicalLine, TechnicalStyle> selected = HashMap<TechnicalLine, TechnicalStyle>().AddOrUpdateRange(styles.Map(static style => (style.Line, style)));
-        Seq<TechnicalStyle> lines = toSeq(selected.Values);
-        int mask = lines.Filter(static style => style.Fixed.IsSome).Fold(0, static (bits, style) => bits | style.Line.Bit);
+        Seq<TechnicalStyle> lines = toSeq(selected.Values).Strict();
+        int mask = lines.Filter(static style => style.Fixed.IsSome).Sum(static style => style.Line.Bit);
         Seq<(TechnicalLine Line, bool Visible)> visibility = toSeq(TechnicalLine.Items).Map(line => (line, selected.ContainsKey(line))).Strict();
-        Step<DisplayModeDescription> visible = DisplayModes.Attributes(attributes => visibility.Iter(held => held.Line.Show(attributes, held.Visible))) with {
+        bool valid = lines.ForAll(static style => style.Thickness > 0 && style.Fixed.ForAll(static color => color is { IsEmpty: false, A: byte.MaxValue }));
+        Step<DisplayModeDescription> visible = Step.Write<DisplayModeDescription>(mode =>
+            IO.lift(Fault.Unless(valid, RhinoReason.OutOfRange, lines)).Bind(_ => IO.lift(() => {
+                DisplayPipelineAttributes attributes = mode.DisplayAttributes;
+                visibility.Iter(held => held.Line.Show(attributes, held.Visible));
+            }))) with {
             Holds = Some<Func<DisplayModeDescription, bool>>(mode => {
                 DisplayPipelineAttributes attributes = mode.DisplayAttributes;
-                return visibility.ForAll(held => held.Line.Shown(attributes) == held.Visible);
+                return valid && visibility.ForAll(held => held.Line.Shown(attributes) == held.Visible);
             }),
         };
         return ([visible],
@@ -150,7 +156,8 @@ public closed record ModeValue {
             Colour { Value.IsEmpty: true } => host is NoColor,
             Colour colour => Triple<byte, Color>(host, static (r, g, b) => Color.FromArgb(r, g, b)) == Some(colour.Value),
             Id id => parseGuid(host) == Some(id.Value),
-            Vector vector => Triple<double, Vector3d>(host, static (x, y, z) => new Vector3d(x, y, z)) == Some(vector.Value),
+            Vector vector => Triple<double, Vector3d>(host, static (x, y, z) => new Vector3d(x, y, z))
+                .Exists(held => held.EpsilonEquals(vector.Value, Rhino.RhinoMath.ZeroTolerance)),
             Text or Packaged => string.Equals(host, formatted, StringComparison.Ordinal),
         };
 

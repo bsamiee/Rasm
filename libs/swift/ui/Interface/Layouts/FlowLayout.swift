@@ -162,10 +162,7 @@ public struct FlowLayout: Layout, Equatable {
     private func arrange(in proposal: ProposedViewSize, subviews: Subviews, cache: inout CacheData) -> FlowArrangement {
         let normalized = ProposedViewSize(
             width: proposal.width.flatMap { value in value.isFinite ? max(0, value) : nil }, height: proposal.height.flatMap { value in value.isFinite ? max(0, value) : nil })
-        switch (cache.layout == self, cache.ideal.count == subviews.count) {
-        case (true, true): break
-        default: cache = makeCache(subviews: subviews)
-        }
+        cache = cache.layout == self && cache.ideal.count == subviews.count ? cache : makeCache(subviews: subviews)
         let arrangement = cache.arrangement.flatMap { previous in previous.proposal == normalized ? previous : nil } ?? flow(in: normalized, subviews: subviews, cache: cache)
         cache.arrangement = arrangement
         return arrangement

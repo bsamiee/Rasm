@@ -61,7 +61,6 @@ constexpr std::array ranked_families{
 constexpr NSUInteger buffer_slots = 31U;
 constexpr NSUInteger texture_slots = 128U;
 constexpr NSUInteger threadgroup_memory_slots = 31U;
-constexpr NSUInteger threadgroup_memory_granule = 16U;
 constexpr NSUInteger texture_array_limit = 2048U;
 constexpr std::size_t ring_depth = 3U;
 constexpr std::chrono::seconds completion_timeout{30};
@@ -185,12 +184,10 @@ auto disjoint_copy(id<MTLBuffer> _Nonnull source, id<MTLBuffer> _Nonnull destina
                || disjoint(reinterpret_cast<std::uintptr_t>(source.contents), reinterpret_cast<std::uintptr_t>(destination.contents)));
 }
 
-auto threadgroup_blocks(NSUInteger length) -> NSUInteger { return length / threadgroup_memory_granule + (length % threadgroup_memory_granule != 0U); }
-
 auto memory_fits(std::span<const Threadgroup_memory> memory, NSUInteger static_bytes, NSUInteger limit) -> bool {
-    const auto available = static_bytes <= limit ? std::optional{(limit - static_bytes) / threadgroup_memory_granule} : std::nullopt;
+    const auto available = static_bytes <= limit ? std::optional{(limit - static_bytes) / Threadgroup_memory::alignment} : std::nullopt;
     return std::ranges::fold_left(memory, available, [](std::optional<NSUInteger> remaining, const Threadgroup_memory& binding) {
-        const auto blocks = threadgroup_blocks(binding.length);
+        const auto blocks = binding.blocks();
         return remaining && blocks <= *remaining ? std::optional{*remaining - blocks} : std::nullopt;
     }).has_value();
 }
@@ -389,7 +386,7 @@ template <typename Encoder>
 auto launch(Encoder _Nonnull encoder, const Kernel& kernel) -> void {
     [encoder setComputePipelineState:kernel.pipeline];
     std::ranges::for_each(kernel.dispatch.threadgroup_memory,
-        [encoder](const Threadgroup_memory& memory) { [encoder setThreadgroupMemoryLength:threadgroup_blocks(memory.length) * threadgroup_memory_granule atIndex:memory.index]; });
+        [encoder](const Threadgroup_memory& memory) { [encoder setThreadgroupMemoryLength:memory.blocks() * Threadgroup_memory::alignment atIndex:memory.index]; });
     kernel.dispatch.threadgroups ? [encoder dispatchThreadgroups:*kernel.dispatch.threadgroups threadsPerThreadgroup:kernel.group]
                                  : [encoder dispatchThreads:kernel.dispatch.grid threadsPerThreadgroup:kernel.group];
 }

@@ -593,7 +593,9 @@ internal sealed unsafe class DisplayList {
             previews = _objects.Add(drag.Previews.AsSpan()),
             pressure = Indexed(drag.Pressure, First),
             elevator = (int)drag.Guide.Elevator,
-            flags = drag.Guide.Flags | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none) | (drag.GridSnap ? rhino_drag_flags.grid_snap : rhino_drag_flags.none),
+            flags = drag.Guide.Flags | (drag.Scrub.IsSome ? rhino_drag_flags.scrub : rhino_drag_flags.none)
+                | (drag.GridSnap ? rhino_drag_flags.grid_snap : rhino_drag_flags.none)
+                | drag.Ruling.Map(static ruling => ruling.Enabled ? rhino_drag_flags.ruler_snap : rhino_drag_flags.free_ruler).IfNone(rhino_drag_flags.none),
             excluded = drag.Guide.ExcludedObject,
         };
 

@@ -84,6 +84,24 @@ public sealed class LayoutTests(RasterFixture ui) {
         Assert.Equal([(0f, 0f), (0f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MaxValue]).Spans);
     }
 
+    [Fact]
+    public void AnimatedSlicesShareEveryPixelBoundary()
+        => Gen.Int[2, 32].Select(Gen.Int[1, 4096], Gen.Int[0, 1000]).Sample((count, pixels, time) => {
+            const float Origin = 0.25f;
+            TrackPartition open = TrackPartition.Focused(count, count - 1, Fraction.MaxValue);
+            TrackPartition position = TrackPartition.Equal(count).Toward(open, time / 1000f).IfNone(open);
+            Seq<(float Start, float End)> spans = position.PixelSpans(Origin, pixels);
+            Assert.Equal(count, spans.Count);
+            Assert.Equal(0f, spans[0].Start);
+            Assert.Equal(1f, spans[^1].End);
+            Assert.All(spans, span => Assert.InRange(span.End, span.Start, 1f));
+            Assert.All(spans.Zip(spans.Tail), pair => {
+                Assert.Equal(pair.Item1.End, pair.Item2.Start);
+                float edge = pair.Item1.End * pixels + Origin;
+                if (pair.Item1.End is > 0f and < 1f) Assert.Equal(float.Round(edge), edge, 3);
+            });
+        });
+
     // --- [FLOW]
 
     [Fact]

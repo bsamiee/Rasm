@@ -104,7 +104,7 @@ const runCmake = executor.batch(
                 const [runnable, blocked] = Array.partition(group, (unit) => (required(unit.task).some(({ id }) => Option.exists(Record.get(settled, id), ({ causes, skipped }) => skipped || causes.length > 0)) ? Result.fail(unit) : Result.succeed(unit)));
                 const ran = Array.isReadonlyArrayNonEmpty(runnable)
                     ? yield* perform(runnable).pipe(
-                          Effect.map(Array.map(([id, exit]) => ({ id, causes: Option.toArray(Exit.getCause(exit)) }))),
+                          Effect.map(Array.map(([id, exit]) => ({ id, causes: exit.pipe(Exit.getCause, Option.toArray) }))),
                           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, Array.headNonEmpty(runnable).task.launch.spawner),
                           Effect.catch((error) => Effect.succeed(runnable.map(({ task }) => ({ id: task.id, causes: [Cause.fail(error)] })))),
                       )

@@ -29,26 +29,35 @@ namespace Darkroom.Tests;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class KeptFrameTests(Studio studio) {
     [Fact]
-    public async Task RemovingOneOfTwoShotsOfTheSameCameraDropsEveryMomentAndGenerationOfOnlyThatShot() {
+    public async Task UndoingShotRemovalRestoresItsMomentsAndPinnedPrints() {
         QueuedRender keep = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Day") };
         QueuedRender remove = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Dusk") };
         (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(keep, remove);
         StateSource<RenderQueue> queue = RenderQueue.Of(doc);
-        (Seq<Guid> remaining, Seq<CameraPose> survivors) = await RhinoHost.RunAsync((
+        (Seq<Guid> remaining, Seq<Guid> restored, Seq<int> moments, Seq<CameraPose> survivors) = await RhinoHost.RunAsync((
+            from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
             from scheduled in queue.Write(new Commit<RenderQueue>("Queue both", current => current.Added(keep, remove)))
-            from found in KeptFrames.Find(doc, remove.Id, 0, KeptSize.Print)
+            from pinned in KeptFrames.At(remove.Id, 0).Map(static found => Assert.Single(found.ToSeq()))
+            from found in KeptFrames.Find(doc, pinned, KeptSize.Print)
             from print in use(IO.lift(found.ToFin(Error.New("No dusk print"))))
             from later in KeptFrames.Keep(remove.Id, 1, print, 32)
             from replaced in KeptFrames.Keep(remove.Id, 0, print, 32)
+            from replacedAgain in KeptFrames.Keep(remove.Id, 0, print, 32)
             from removed in queue.Write(new Commit<RenderQueue>("Remove Dusk", current => current.Removed(remove.Id)))
-            from kept in KeptFrames.Held([remove.Id, keep.Id])
+            from remaining in RenderQueue.Read(doc)
+            from undone in IO.lift(doc.Undo)
+            from restored in RenderQueue.Read(doc)
+            from index in KeptFrames.Index(remove.Id)
             from poses in toSeq(KeptSize.Items).MapM(size =>
-                from saved in KeptFrames.Find(doc, keep.Id, 0, size)
+                from saved in KeptFrames.Find(doc, pinned, size)
                 from frame in use(IO.lift(saved.ToFin(Error.New($"Missing day {size}"))))
                 select frame.Camera.Pose)
-            select (kept, poses)).OnMainThread);
+            select (remaining.Entries.Map(static entry => entry.Id), restored.Entries.Map(static entry => entry.Id),
+                index.Map(static image => image.Moment.To()), poses)).OnMainThread);
 
         Assert.Equal(Seq(keep.Id), remaining);
+        Assert.Equal(Seq(keep.Id, remove.Id), restored);
+        Assert.Equal(Seq(0, 1), moments);
         Assert.Equal(Seq(camera.Pose, camera.Pose), survivors);
     }
 

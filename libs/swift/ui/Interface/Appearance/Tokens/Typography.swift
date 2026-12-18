@@ -151,6 +151,8 @@ public struct Typography: Codable, Hashable, Sendable {
 
     private static let validatedFontCache = Mutex(BoundedCache<String, (matches: Bool, fixedPitch: Bool)>(capacity: 256))
     private static let measuredFontCache = Mutex(BoundedCache<Measured, (capHeight: CGFloat, lineHeight: CGFloat)>(capacity: 64))
+    private static let resolvedFontCache = Mutex(BoundedCache<Typography, [Role: Font]>(capacity: 32))
+    private static let rolePointSizes: [Role: CGFloat] = Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, role.defaultPointSize) })
 
     public var largeTitle: Font { font(for: .largeTitle) }
     public var title: Font { font(for: .title) }
@@ -169,12 +171,30 @@ public struct Typography: Codable, Hashable, Sendable {
     public func reading(in inherited: Font?) -> Font? { faces[.reading] == nil && (scale?.rawValue ?? 1.0) == 1.0 ? inherited : font(for: .reading, inheriting: inherited) }
 
     public func font(for role: Role, inheriting inherited: Font? = nil) -> Font {
+        switch inherited {
+        case nil: resolvedRoleFonts()[role] ?? buildFont(for: role, inheriting: nil)
+        case let base?: buildFont(for: role, inheriting: base)
+        }
+    }
+
+    private func resolvedRoleFonts() -> [Role: Font] {
+        Self.resolvedFontCache.withLock { cache in
+            cache.touch(self)
+                ?? {
+                    let resolved = Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, buildFont(for: role, inheriting: nil)) })
+                    cache[self] = resolved
+                    return resolved
+                }()
+        }
+    }
+
+    private func buildFont(for role: Role, inheriting inherited: Font?) -> Font {
         let style = role.textStyle
         let semantic = Font.system(style, design: role.design)
         let choice = faces[role]
         let selected: Font =
             switch choice {
-            case .custom(let name): Self.validatedFont(named: name, for: role).map { validated in Font.custom(validated, size: role.defaultPointSize, relativeTo: style) } ?? semantic
+            case .custom(let name): Self.validatedFont(named: name, for: role).map { validated in Font.custom(validated, size: Self.rolePointSizes[role] ?? role.defaultPointSize, relativeTo: style) } ?? semantic
             case .system: semantic
             case nil: inherited ?? semantic
             }
@@ -185,6 +205,8 @@ public struct Typography: Codable, Hashable, Sendable {
     }
 
     public func opticalCapHeight(for role: Role, in context: Font.Context) -> CGFloat { Self.measured(font(for: role), in: context).capHeight }
+
+    static func capHeight(of font: Font, in context: Font.Context) -> CGFloat { measured(font, in: context).capHeight }
 
     static func lineHeight(of font: Font, in context: Font.Context) -> CGFloat { measured(font, in: context).lineHeight }
 

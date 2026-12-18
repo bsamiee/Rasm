@@ -59,6 +59,7 @@ internal sealed record DarkroomView {
     public Seq<Guid> Open { get; init; }
     public bool ViewsStrip { get; init; }
     public bool ShowViewport { get; init; }
+    public Option<Guid> ModelReference { get; init; }
     public Option<ViewportComparison> ViewportComparison { get; init; }
     public Option<PictureTool> Tool { get; init; }
     public UnitPoint Spot { get; init; } = UnitPoint.Center;
@@ -133,6 +134,7 @@ internal sealed record DarkroomState(
     }
 
     public bool Walking => Picture.Tolerance.Exists(Picture.Walking);
+    public bool ShowingModel => Picture.Frame.IsSome && !RenderingPreview && !View.Plain && View.ModelReference == Some(Picture.SourceId);
     public bool RenderingPreview => !Run.Running && !Run.Paused && Picture.Active.IsSome;
     public bool CanRender => !Run.Running && Picture.Active.IsNone;
     public bool CanPreview => Picture.Frame.IsSome && Picture.Active.IsNone && !Walking && !Walled
@@ -254,6 +256,7 @@ internal sealed record DarkroomState(
                 Tool = view.Held<PictureTool.Layers>().Map<PictureTool>(static tool => tool with { Channel = None }),
             })),
             { Tool.IsSome: true } => Some(writeView(static view => view with { Tool = None, Preview = None, ScopeColumn = None })),
+            _ when ShowingModel && session.Tool == DarkroomInterface.Picture => Some(writeView(static view => view with { ModelReference = None })),
             _ when Walking => Some(Picture.Approach(Document)),
             _ when Walled => Some(writeView(view => (this with { View = view }).ShutWall().View)),
             { Open.IsEmpty: false } => Some(writeView(static view => view with { Open = view.Open.Take(view.Open.Count - 1) })),

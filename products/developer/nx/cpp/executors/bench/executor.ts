@@ -86,19 +86,22 @@ const runBench = executor(
                     : gate
                           .paired({
                               base: (index) => Effect.map(round(checkout.tree, `base.${index}`), Struct.get('suite')),
-                              head: (index) => round(root, `head.${index}`).pipe(
-                                  Effect.tap((report) => Ref.set(latest, [report])),
-                                  Effect.map(Struct.get('suite')),
-                              ),
+                              head: (index) =>
+                                  round(root, `head.${index}`).pipe(
+                                      Effect.tap((report) => Ref.set(latest, [report])),
+                                      Effect.map(Struct.get('suite')),
+                                  ),
                               baseCommit: checkout.sha,
                           })
                           .pipe(
                               Effect.tapError(() =>
-                                  Effect.flatMap(Ref.get(latest), (reports) =>
-                                      Effect.forEach(
-                                          reports.flatMap((report) => report.suite.benchmarks.map(({ name }) => [name, ...report.causes(name)])).filter((lines) => lines.length > 1),
-                                          (lines) => Console.log(lines.join('\n    ')),
-                                          { discard: true },
+                                  Ref.get(latest).pipe(
+                                      Effect.flatMap((reports) =>
+                                          Effect.forEach(
+                                              reports.flatMap((report) => report.suite.benchmarks.map(({ name }) => [name, ...report.causes(name)])).filter((lines) => lines.length > 1),
+                                              (lines) => Console.log(lines.join('\n    ')),
+                                              { discard: true },
+                                          ),
                                       ),
                                   ),
                               ),

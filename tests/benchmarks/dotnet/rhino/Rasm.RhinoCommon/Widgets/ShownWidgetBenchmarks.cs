@@ -19,12 +19,16 @@ internal sealed record ControlBay(double Span);
 [BenchmarkCategory("Widgets", "Interface", "macOS")]
 [SupportedOSPlatform("macos")]
 public class ShownWidgetBenchmarks {
-    private EnvIO? _scope;
+    private static readonly TimeSpan s_frameTimeout = TimeSpan.FromSeconds(2d);
+    private RhinoBenchHost.Scope? _scope;
     private IO<Unit>? _redraw;
     private IO<Unit>? _verify;
 
     [Params(4, 16, 64, 256)]
     public int Widgets { get; init; }
+
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
 
     [GlobalSetup]
     public void Prepare()
@@ -33,36 +37,40 @@ public class ShownWidgetBenchmarks {
                 from scene in IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 128, BrepCount: 16, MeshResolution: 32)))
                 from ready in DisplayBenchHarness.InViewport(document, nameof(ShownWidgetBenchmarks), new Size(1_280, 720),
                     view => Prepared(document, view, scene.Bounds), DisplayModeDescription.ShadedId, Some(scene.Bounds))
-                select ready));
+                select ready), cancellationToken: Cancellation);
 
     [Benchmark]
-    public Unit RedrawToForeground() => RhinoBenchHost.Run(DigestValidator.Required(_redraw));
+    public Unit RedrawToOverlay() => RhinoBenchHost.Run(DigestValidator.Required(_redraw), Cancellation);
 
     [GlobalCleanup]
-    public void Verify() => DisplayBenchHarness.Verify(ref _scope, _verify);
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
     private IO<(IO<Unit> Redraw, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view, BoundingBox scene)
         => from warmed in DisplayBenchHarness.WarmUp(view)
-           from bare in Captured(view)
-           from shown in Shown(document, view, scene)
-           from served in IO.lift(() => DigestValidator.Require(nameof(RedrawToForeground),
-               shown.Count == Widgets && shown.ForAll(static widget => widget.Unserved is WidgetNeeds.None)))
+           from camera in IO.lift(() => Cameras(view.MainViewport)).OnMainThread
+           from frames in DisplayBenchHarness.OverlayFrames.Observe(view)
+           let capture = frames.Redrawn(camera.Target, _ => camera.Opening, s_frameTimeout) >> Captured(view)
+           from bare in capture
+           from shown in IO.lift(() => Shown(document, view, scene)).Flatten().OnMainThread
+           from served in IO.lift(() => DigestValidator.Require(nameof(RedrawToOverlay),
+               shown.Count == Widgets && shown.ForAll(static widget => widget.Unserved is WidgetNeeds.None && widget.IsPresented)))
            let bounds = shown.MapM(static widget => widget.Bounds).OnMainThread.Map(BoundsDigest)
-           from overlaid in IO.lift(view.RedrawOverlays)
-           from capture in Captured(view)
-           from changed in IO.lift(() => {
-               DigestValidator.RequireEqual(nameof(RedrawToForeground), bare.Size, capture.Size);
-               DigestValidator.Require(nameof(RedrawToForeground), bare.Digest != capture.Digest);
-           })
            from expected in bounds
-           from painted in IO.lift(view.Redraw)
-           let verify = bounds.Bind(digest => IO.lift(() => DigestValidator.RequireEqual(nameof(ShownWidget.Bounds), expected, digest)))
+           let verify = from held in bounds
+                        from laidOut in IO.lift(() => DigestValidator.RequireEqual(nameof(ShownWidget.Bounds), expected, held))
+                        from painted in capture
+                        from different in IO.lift(() => {
+                            DigestValidator.RequireEqual(nameof(RedrawToOverlay), bare.Size, painted.Size);
+                            DigestValidator.Require("Live widget pixels changed", bare.Digest != painted.Digest);
+                        })
+                        select unit
            from retained in verify
-           select (CameraRedraw(view), DisplayBenchHarness.Audited(document, nameof(RedrawToForeground), verify));
+           let redraw = frames.Redrawn(camera.Target,
+               location => location.EpsilonEquals(camera.Opening, RhinoMath.ZeroTolerance) ? camera.Shifted : camera.Opening, s_frameTimeout)
+           select (redraw, DisplayBenchHarness.Audited(document, nameof(RedrawToOverlay), verify));
 
     private IO<Seq<ShownWidget>> Shown(RhinoDoc doc, RhinoView view, BoundingBox scene) {
-        using RhinoViewport viewport = view.MainViewport;
-        WidgetHost.Overlay host = new() { Document = Some(doc), View = new ViewScope.One(new ViewportTarget.Id(viewport.Id)) };
+        WidgetHost.Overlay host = new() { Document = Some(doc), View = new ViewScope.One(new ViewportTarget.Id(view.MainViewport.Id)) };
         int columns = (int)double.Ceiling(double.Sqrt(Widgets));
         Vector3d cell = scene.Diagonal / columns;
         return toSeq(Range(0, Widgets)).MapM(index => {
@@ -70,8 +78,8 @@ public class ShownWidgetBenchmarks {
                 scene.Min.X + (index % columns + 0.5d) * cell.X,
                 scene.Min.Y + (index / columns + 0.5d) * cell.Y,
                 scene.Max.Z);
-            return new WidgetDefinition<ControlBay>(state => ((Widget)Handles.Along(
-                    state.Of(static bay => bay.Span).Within(0d, 10d), new Ray3d(origin, Vector3d.ZAxis))) with { Output = true })
+            return new WidgetDefinition<ControlBay>(state => Handles.Along(
+                    state.Of(static bay => bay.Span).Within(0d, 10d), new Ray3d(origin, Vector3d.ZAxis)))
                 .Show(new WidgetSource<ControlBay>.State(StateSource.Held(new ControlBay(1d + index % 5)), host));
         });
     }
@@ -81,27 +89,26 @@ public class ShownWidgetBenchmarks {
         return DigestValidator.RequireNonZeroDigest(nameof(ShownWidget.Bounds), DigestValidator.HashSpan(boxes.AsSpan()));
     }
 
-    private static IO<Unit> CameraRedraw(RhinoView view) {
-        using RhinoViewport viewport = view.MainViewport;
+    private static (Point3d Target, Point3d Opening, Point3d Shifted) Cameras(RhinoViewport viewport) {
         Point3d target = viewport.CameraTarget;
         Point3d opening = viewport.CameraLocation;
         Point3d shifted = Transform.Rotation(RhinoMath.ToRadians(1d), viewport.CameraUp, target) * opening;
-        DigestValidator.Require(nameof(RedrawToForeground), !opening.EpsilonEquals(shifted, RhinoMath.ZeroTolerance));
-        return DisplayBenchHarness.Redrawn(view, port => {
-            Point3d location = port.CameraLocation.EpsilonEquals(opening, RhinoMath.ZeroTolerance) ? shifted : opening;
-            port.SetCameraLocations(target, location);
-            return actual => actual.CameraLocation.EpsilonEquals(location, RhinoMath.ZeroTolerance);
-        }, TimeSpan.FromSeconds(2d));
+        DigestValidator.Require(nameof(RedrawToOverlay), !opening.EpsilonEquals(shifted, RhinoMath.ZeroTolerance));
+        return (target, opening, shifted);
     }
 
     private static IO<(Size Size, ulong Digest)> Captured(RhinoView view)
-        => (from bitmap in use(IO.lift(() => view.CaptureToBitmap() ?? throw new InvalidDataException("The viewport capture is empty.")))
+        => (from bitmap in use(IO.lift(() => view.DisplayPipeline.FrameBuffer ?? throw new InvalidDataException("The live viewport framebuffer is empty.")))
             let size = bitmap.Size
             from rows in use(() => bitmap.LockBits(new Rectangle(default, size), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb), bitmap.UnlockBits)
             select (size, CaptureDigest(rows, size))).Bracket().OnMainThread;
 
-    private static ulong CaptureDigest(BitmapData rows, Size size) {
-        int[] actual = GC.AllocateUninitializedArray<int>(checked(size.Width * size.Height));
+    private static unsafe ulong CaptureDigest(BitmapData rows, Size size) {
+        int count = checked(size.Width * size.Height);
+        if (rows.Stride == checked(size.Width * sizeof(int)))
+            return DigestValidator.HashSpan(new ReadOnlySpan<int>((void*)rows.Scan0, count));
+
+        int[] actual = GC.AllocateUninitializedArray<int>(count);
         toSeq(Range(0, size.Height)).Iter(y => Marshal.Copy(rows.Scan0 + checked(y * rows.Stride), actual, y * size.Width, size.Width));
         return DigestValidator.HashSpan(actual);
     }

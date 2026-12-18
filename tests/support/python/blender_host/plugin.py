@@ -12,13 +12,12 @@ import re
 import sys
 from tempfile import mkdtemp
 from time import monotonic
-from types import MappingProxyType, ModuleType, TracebackType
+from types import MappingProxyType, ModuleType
 from typing import Literal, Protocol
 
 import bpy
 from expression import Option
 from expression.collections import seq
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -27,7 +26,7 @@ import pytest
 
 from rasm.blender.commands.operators import called, Setting
 from rasm.blender.data import Declarations, Identity, Registration, Snapshot
-from rasm.blender.render import CompositorEffect, CompositorRecord, Entry, Mix, PreviewScene
+from rasm.blender.render import CameraPose, CompositorEffect, CompositorRecord, Entry, Mix, PreviewScene
 from rasm.blender_host.archive import read_manifest
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.runner import GpuBackend, RunMode
@@ -142,7 +141,7 @@ class PreviewSampler:
 
     # --- [SAMPLE]
 
-    def _render_stack(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], viewpoint: object | None, /) -> NDArray[numpy.float32]:
+    def _render_stack(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], viewpoint: CameraPose | bpy.types.Object | None, /) -> NDArray[numpy.float32]:
         match viewpoint:
             case None:
                 return settled(self.preview.sampled(self.identity, self.scene, entries, plane))
@@ -155,46 +154,50 @@ class PreviewSampler:
         staging = render.Staging(source=self.scene, input=plane, world=prepared[0], sun=lighting.sun, stack=stack, viewpoint=viewpoint)
         return settled(self.preview.rendered(self.identity, staging)).plane[..., : plane.shape[2]]
 
-    def __call__(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], /, *, alpha: bool = False, viewpoint: object | None = None) -> NDArray[numpy.float32]:
-        """Samples production compositor entries with optional viewpoint and true alpha readback."""
+    def __call__(
+        self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], /, *, alpha: bool = False, viewpoint: CameraPose | bpy.types.Object | None = None
+    ) -> NDArray[numpy.float32]:
+        """Samples compositor entries, reading alpha through an opaque RGB probe on request."""
         contiguous = numpy.ascontiguousarray(plane, dtype=numpy.float32)
+        if contiguous.ndim != 3 or any(size == 0 for size in contiguous.shape) or contiguous.shape[-1] > 4:
+            raise ValueError(f"Preview plane must have shape (height, width, 1–4 channels), received {contiguous.shape}")
         result = self._render_stack(entries, contiguous, viewpoint)
-        match alpha and contiguous.shape[2] >= 4:
-            case True:
-                pass
+        match alpha, contiguous.shape[2]:
+            case True, 4:
+                with ExitStack() as cleanup:
+                    probe = _alpha_probe(cleanup, self.scene)
+                    alpha_plane = self._render_stack((*entries, probe), contiguous, viewpoint)
+                return numpy.concatenate((result[..., :3], alpha_plane[..., :1]), axis=-1)
             case _:
                 return result
-        result = result.copy()
-        probe_tree = bpy.data.node_groups.new("Alpha Probe", "CompositorNodeTree")
-        assert probe_tree is not None
-        sockets = (probe_tree.interface.new_socket(name="Image", in_out=direction) for direction in ("INPUT", "OUTPUT"))
-
-        def color(socket: bpy.types.NodeTreeInterfaceSocket, /) -> None:
-            settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
-
-        seq.iter(color)(sockets)
-        src = probe_tree.nodes.new("NodeGroupInput")
-        sep = probe_tree.nodes.new("CompositorNodeSeparateColor")
-        comb = probe_tree.nodes.new("CompositorNodeCombineColor")
-        dst = probe_tree.nodes.new("NodeGroupOutput")
-        probe_tree.links.new(src.outputs["Image"], sep.inputs["Image"])
-
-        def channel_link(channel: str, /) -> None:
-            probe_tree.links.new(sep.outputs["Alpha"], comb.inputs[channel])
-
-        seq.iter(channel_link)(("Red", "Green", "Blue"))
-        probe_tree.links.new(comb.outputs["Image"], dst.inputs["Image"])
-        probe_entry = self.scene.compositor_effects.new(probe_tree.name)
-        probe_entry.node_group = probe_tree
-        with ExitStack() as cleanup:
-            cleanup.callback(bpy.data.node_groups.remove, probe_tree)
-            cleanup.callback(self.scene.compositor_effects.remove, probe_entry)
-            alpha_plane = self._render_stack((*entries, probe_entry), contiguous, viewpoint)
-            result[..., 3] = alpha_plane[..., 0]
-            return result
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _alpha_probe(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.SceneCompositorEffect:
+    tree = bpy.data.node_groups.new("Alpha Probe", "CompositorNodeTree")
+    assert tree is not None
+    scope.callback(bpy.data.node_groups.remove, tree)
+
+    def colored(direction: Literal["INPUT", "OUTPUT"], /) -> None:
+        socket = tree.interface.new_socket(name="Image", in_out=direction)
+        settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
+
+    seq.iter(colored)(("INPUT", "OUTPUT"))
+    source = tree.nodes.new(bpy.types.NodeGroupInput.__name__)
+    separate = tree.nodes.new(bpy.types.CompositorNodeSeparateColor.__name__)
+    combine = tree.nodes.new(bpy.types.CompositorNodeCombineColor.__name__)
+    target = tree.nodes.new(bpy.types.NodeGroupOutput.__name__)
+    opacity = separate.outputs["Alpha"]
+    tree.links.new(source.outputs["Image"], separate.inputs["Image"])
+    seq.iter(lambda channel: tree.links.new(opacity, combine.inputs[channel]))(("Red", "Green", "Blue"))
+    tree.links.new(combine.outputs["Image"], target.inputs["Image"])
+
+    entry = scene.compositor_effects.new(tree.name)
+    scope.callback(scene.compositor_effects.remove, entry)
+    entry.node_group = tree
+    return entry
 
 
 def peak_rss_bytes() -> int:
@@ -243,41 +246,34 @@ def assert_no_datablock_leaks(before: Mapping[str, int], after: Mapping[str, int
 def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ()) -> Generator[None]:
     """Opens a scope asserting that no net non-excluded Blender IDs remain on normal exit."""
     before = datablock_counts()
-
-    def exited(kind: type[BaseException] | None, _error: BaseException | None, _trace: TracebackType | None, /) -> None:
-        match kind:
-            case None:
-                assert_no_datablock_leaks(before, datablock_counts(), label=label, ignore=ignore)
-            case _:
-                pass
-
-    with ExitStack() as scope:
-        scope.push(exited)
-        yield
+    yield
+    assert_no_datablock_leaks(before, datablock_counts(), label=label, ignore=ignore)
 
 
 @contextmanager
 def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_module: ModuleType | None = None, preview: PreviewScene | None = None) -> Generator[PreviewSampler]:
-    """Opens a sampler over `preview`, a production preview scene such as an extension's staged render, or a fresh one of `render_module`, releasing its runtime scenes on teardown."""
+    """Samples through the supplied or a fresh preview service and releases runtime scenes created in scope."""
     render = import_module("rasm.blender.render") if render_module is None else render_module
     preview = render.PreviewScene() if preview is None else preview
+    scene_owner = preview.scene
+    baseline = frozenset(block.session_uid for block, _ in scene_owner.held(identity))
+
+    def release() -> None:
+        if created := tuple(block for block, _ in scene_owner.held(identity) if block.session_uid not in baseline):
+            bpy.data.batch_remove(ids=created)
+
     with ExitStack() as cleanup:
-        cleanup.callback(_release_preview, preview, identity)
+        cleanup.callback(release)
         cleanup.callback(record_pre_teardown_peak)
         yield PreviewSampler(identity=identity, scene=scene, preview=preview, render_module=render)
 
 
-def _release_preview(preview: PreviewScene, identity: Identity, /) -> None:
-    bpy.data.batch_remove(ids=tuple(block for block, _ in preview.scene.held(identity)))
-
-
 def _reset_scene() -> None:
-    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
-    match bpy.context.scene:
-        case None:
-            pass
-        case scene:
+    match bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True), bpy.context.scene:
+        case status, bpy.types.Scene() as scene if status == {"FINISHED"}:
             scene.frame_set(1)
+        case status, _:
+            pytest.fail(f"Could not load an empty Blender scene ({status!r})", pytrace=False)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -318,18 +314,17 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.hookimpl(tryfirst=True)
 def pytest_pycollect_makeitem(collector: pytest.Module | pytest.Class, name: str, obj: object) -> list[pytest.Function] | None:
     """Collects marked generator tests for the timer-driven host rather than pytest's synchronous call protocol."""
-    match obj:
-        case _ if name.startswith("test_") and inspect.isgeneratorfunction(obj):
-            item = pytest.Function.from_parent(collector, name=name, callobj=obj)
-            match item.get_closest_marker("blender_ui"), item.get_closest_marker("parametrize"):
-                case None, _:
-                    return None
-                case _, None:
-                    return [item]
-                case _:
-                    pytest.fail(f"Timer-driven test {item.nodeid} must declare each regime separately, not parametrize a generator", pytrace=False)
-        case _:
+    function = obj.__func__ if isinstance(obj, staticmethod | classmethod) else obj
+    if not (inspect.isgeneratorfunction(function) and collector.istestfunction(obj, name) and getattr(function, "__test__", True)):
+        return None
+    item = pytest.Function.from_parent(collector, name=name)
+    match item.get_closest_marker("blender_ui"), collector.config.getoption("--blender-mode"), item.get_closest_marker("parametrize"):
+        case None, _, _:
             return None
+        case _, RunMode(windowed=True), pytest.Mark():
+            pytest.fail(f"Timer-driven test {item.nodeid} must declare each regime separately, not parametrize a generator", pytrace=False)
+        case _:
+            return [item]
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -389,14 +384,16 @@ def blender_archive(request: pytest.FixtureRequest) -> Path:
 
 
 @pytest.fixture
-def blender_artifacts(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
+def blender_artifacts(request: pytest.FixtureRequest) -> Path:
     """Returns a per-test artifact directory under `--blender-artifacts` or `tmp_path`."""
     match request.config.getoption("--blender-artifacts", default=None):
         case str(raw) if raw:
             label = _SAFE_NODE.sub("_", request.node.name).strip("_")[:64] or "test"
             return Path(mkdtemp(prefix=f"{label}-", dir=Path(raw).resolve()))
         case _:
-            return tmp_path
+            temporary = request.getfixturevalue("tmp_path")
+            assert isinstance(temporary, Path)
+            return temporary
 
 
 @pytest.fixture(scope="session")
@@ -447,7 +444,14 @@ def installed(addon: ModuleType) -> Callable[[str], ModuleType]:
 @pytest.fixture(scope="session")
 def render(addon: ModuleType) -> ModuleType:
     """Returns the `rasm.blender.render` the extension registered through, its vendored copy where it vendors one."""
-    return catch(import_module, exception=ModuleNotFoundError)(f"{addon.__name__}.rasm.blender.render").default_with(lambda _: import_module("rasm.blender.render"))
+    package = f"{addon.__name__}.rasm.blender.render"
+    try:
+        return import_module(package)
+    except ModuleNotFoundError as error:
+        missing = error.name
+        if missing is None or (missing != package and not package.startswith(f"{missing}.")):
+            raise
+    return import_module("rasm.blender.render")
 
 
 @pytest.fixture
@@ -459,44 +463,44 @@ def sampler(identity: Identity, camera_scene: bpy.types.Scene, render: ModuleTyp
 
 @pytest.fixture(autouse=True)
 def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Resets Blender to a clean empty startup file before and after each test and asserts zero leaked handlers, runtime scenes, or datablocks, a measured case's datablocks of names its baseline lacks released before the count is read, as undo and file loads reissue session ids."""
-    match request.node.get_closest_marker("blender_subprocess"):
-        case None:
-            pass
-        case _:
-            yield
-            return
+    """Reloads the empty startup file around each in-process case and reports leaked host state."""
+    if request.node.get_closest_marker("blender_subprocess") is not None:
+        yield
+        return
     _reset_scene()
-    baseline_handlers = {name: tuple(entries) for name, entries in _handler_lists().items()}
+    handlers = tuple((name, entries, tuple(entries)) for name, entries in _handler_lists().items())
     baseline_runtime_scenes = frozenset(scene.session_uid for scene in bpy.data.scenes if scene.is_runtime_data)
-    baseline_blocks = frozenset((type(block), block.name_full) for block in bpy.data.all_ids)
     baseline_datablocks = datablock_counts()
     measured = request.config.getoption("--blender-mode").measured
+    baseline_names = frozenset((type(block), block.name_full) for block in bpy.data.all_ids) if measured else frozenset()
 
-    def _drain_handler(name: str, entries: list[object]) -> str | None:
-        prior = baseline_handlers.get(name, ())
-        match tuple(map(id, entries)) == tuple(map(id, prior)):
-            case True:
-                return None
-            case False:
-                pass
-        before, after = (Counter(map(id, handlers)) for handlers in (prior, entries))
-        leaked = sum((after - before).values())
-        removed = sum((before - after).values())
-        entries[:] = prior
-        return f"handlers.{name}: +{leaked} leaked, -{removed} removed" if leaked or removed else f"handlers.{name}: reordered"
+    def restore_handlers() -> None:
+        def restored(row: tuple[str, list[object], tuple[object, ...]], /) -> None:
+            _, entries, before = row
+            entries[:] = before
+
+        seq.iter(restored)(handlers)
 
     def restore() -> None:
-        bpy.data.batch_remove(ids=tuple(block for block in bpy.data.all_ids if (type(block), block.name_full) not in baseline_blocks) if measured else ())
-        handler_leaks = tuple(message for name, entries in _handler_lists().items() if (message := _drain_handler(name, entries)) is not None)
-        runtime_scenes = tuple(scene.name for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes)
-        released = datablock_counts()
-        benchmark_leaks = ", ".join(
-            f"{kind}={released.get(kind, 0) - baseline_datablocks.get(kind, 0):+d}"
-            for kind in sorted(released.keys() | baseline_datablocks.keys())
-            if measured and released.get(kind, 0) != baseline_datablocks.get(kind, 0)
-        )
-        _reset_scene()
+        with ExitStack() as reset:
+            reset.callback(restore_handlers)
+            reset.callback(_reset_scene)
+            handler_leaks = tuple(
+                _handler_changes(name, before_ids, after_ids)
+                for name, entries, before in handlers
+                if (before_ids := tuple(map(id, before))) != (after_ids := tuple(map(id, entries)))
+            )
+            restore_handlers()
+            runtime_scenes = tuple(sorted(scene.name_full for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes))
+            benchmark_leaks = ""
+            if measured:
+                created = tuple(block for block in bpy.data.all_ids if (type(block), block.name_full) not in baseline_names)
+                if created:
+                    bpy.data.batch_remove(ids=created)
+                released = datablock_counts()
+                benchmark_leaks = ", ".join(
+                    f"{kind}={delta:+d}" for kind in sorted(released.keys() | baseline_datablocks.keys()) if (delta := released.get(kind, 0) - baseline_datablocks.get(kind, 0)) != 0
+                )
         reset_leaks = _datablock_leaks(baseline_datablocks, datablock_counts())
         leaks = (
             *handler_leaks,
@@ -504,11 +508,8 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
             *((f"bpy.data datablocks changed after releasing the measured case's own: {benchmark_leaks}",) if benchmark_leaks else ()),
             *((f"bpy.data datablocks leaked across reset: {reset_leaks}",) if reset_leaks else ()),
         )
-        match leaks:
-            case ():
-                pass
-            case _:
-                pytest.fail("Blender host state leaked after test:\n" + "\n".join(f"  - {item}" for item in leaks), pytrace=False)
+        if leaks:
+            pytest.fail("Blender host state leaked after test:\n" + "\n".join(f"  - {item}" for item in leaks), pytrace=False)
 
     with ExitStack() as cleanup:
         cleanup.callback(restore)
@@ -524,10 +525,8 @@ def scene() -> bpy.types.Scene:
 
 
 @pytest.fixture
-def camera_scene() -> bpy.types.Scene:
+def camera_scene(scene: bpy.types.Scene) -> bpy.types.Scene:
     """Returns the active scene with a perspective camera and compositing enabled."""
-    scene = bpy.context.scene
-    assert scene is not None
     match scene.camera:
         case None:
             camera = bpy.data.objects.new("TestCamera", bpy.data.cameras.new("TestCamera"))
@@ -571,12 +570,12 @@ def eval_effect(addon: ModuleType, scene: bpy.types.Scene) -> Callable[[Composit
 
     def run(record: CompositorRecord, pixels: NDArray[numpy.float32], mix: Mix = Mix.REPLACE) -> NDArray[numpy.float32]:
         effect = CompositorEffect(record=type(record), mix=mix)
-        with Registration(addon.__name__, (preview, effect)).opened() as entered:
+        with Registration(addon.__name__, (preview, effect)).opened() as entered, ExitStack() as scope:
             active = settled(entered)
-            with ExitStack() as cleanup:
-                cleanup.callback(_release_preview, preview, active)
-                entry = settled(effect.appended(active, scene, Entry(record=record)))
-                return settled(preview.sampled(active, scene, (entry,), numpy.ascontiguousarray(pixels, dtype=numpy.float32)))
+            sample = scope.enter_context(preview_sampler(active, scene, preview=preview))
+            entry = settled(effect.appended(active, scene, Entry(record=record)))
+            scope.callback(scene.compositor_effects.remove, entry)
+            return sample((entry,), pixels)
 
     return run
 

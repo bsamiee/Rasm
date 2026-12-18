@@ -314,10 +314,13 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    : unitIO))
                : unitIO
            from pressed in Answered(document, source.Source, store)
-           select hosted.Shown with { Pictures = sampled, Defined = defined.Map(static held => held.Widget),
+           select hosted.Shown with {
+               Pictures = sampled,
+               Defined = defined.Map(static held => held.Widget),
                Refreshed = store.Refresh() >> hosted.Refreshed,
                IsAdopting = () => hosted.Shown.IsAdopting() || running.Value.Keys.Any(identity => !made.Value.ContainsKey(identity)),
-               Together = store.Together };
+               Together = store.Together
+           };
 
     private IO<(Widget Widget, WidgetState<TState> State)> Defined(
         WidgetSource<TState>.State source,

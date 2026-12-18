@@ -23,6 +23,15 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
 
     public Seq<(float Start, float End)> Spans => _edges.Zip(_edges.Tail);
 
+    public Seq<(float Start, float End)> PixelSpans(float origin, float extent) {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(extent);
+        if (!float.IsFinite(origin)) throw new ArgumentOutOfRangeException(nameof(origin));
+        if (!float.IsFinite(extent)) throw new ArgumentOutOfRangeException(nameof(extent));
+        Seq<float> edges = _edges.Map(edge => edge is 0f or 1f ? edge
+            : float.Clamp((float.Round(float.FusedMultiplyAdd(edge, extent, origin)) - origin) / extent, 0f, 1f)).Strict();
+        return edges.Zip(edges.Tail);
+    }
+
     public static TrackPartition Equal(int count)
         => new(Fraction.Partition(int.Max(count, 0) + 1).Map(static edge => (float)edge).Strict());
 

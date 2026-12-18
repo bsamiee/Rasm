@@ -9,11 +9,11 @@ import { format, promisify } from 'node:util';
 import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/benchmark/suite';
 import { executor } from '@rasm/nx/executor';
-import { Array, Cause, Clock, Effect, Logger, Match, Number, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Effect, Logger, Match, Number, Option, type Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { readParallelFromArgsAndEnv } from 'nx/src/command-line/yargs-utils/shared-options';
 import type { SerializedError } from 'vitest';
-import type { createVitest, parseCLI } from 'vitest/node';
+import type { CliOptions, parseCLI, Vitest } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ const Options = Schema.Struct({
     config: Schema.String.annotate({ description: 'Vitest configuration relative to the workspace root, its folder the working directory' }),
     projects: Schema.Array(Schema.String).annotate({ description: 'Names of Vitest projects to run' }),
     attachmentsDir: Schema.optionalKey(Schema.String).annotate({ description: 'Folder of test attachments, relative to the workspace root' }),
-    benchmark: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Runs matching benchmark files instead of test files' }),
+    benchmark: executor.defaulted(Schema.Boolean, false, 'Runs matching benchmark files instead of test files'),
 });
 const Entry = Suite.fields.benchmarks.value;
 const Request = Schema.Struct({ ...Options.fields, root: Schema.String, words: Schema.Array(Schema.String), maxWorkers: Schema.Int.check(Schema.isGreaterThan(0)) });
@@ -38,7 +38,7 @@ const failure = (cause: Cause.Cause<unknown>) => Effect.succeed({ success: false
 const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, attachmentsDir, projects, benchmark }: typeof Request.Type) {
     const mode = benchmark ? 'bench' : 'run';
     const entry = resolve(root, config);
-    const require: (specifier: 'vitest/node') => { readonly createVitest: typeof createVitest; readonly parseCLI: typeof parseCLI; readonly version: string } = createRequire(entry);
+    const require: (specifier: 'vitest/node') => { readonly createVitest: (options: CliOptions) => Promise<Vitest>; readonly parseCLI: typeof parseCLI; readonly version: string } = createRequire(entry);
     const { node, filter, options } = yield* Effect.try({
         try: () => {
             const loaded = require('vitest/node');
@@ -72,10 +72,15 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
         .map(Struct.get('name'))
         .toSorted();
     // Vitest resolves percentage limits, browser instances and VITEST_MAX_WORKERS before scheduling pools.
-    [vitest, ...vitest.projects].forEach(({ config: resolved }) => {
-        resolved.maxWorkers = Number.min(resolved.maxWorkers, maxWorkers);
-        if (benchmark) resolved.benchmark.retainSamples = true;
-    });
+    yield* Effect.forEach(
+        [vitest, ...vitest.projects],
+        ({ config: resolved }) =>
+            Effect.sync(() => {
+                Object.assign(resolved, { maxWorkers: Number.min(resolved.maxWorkers, maxWorkers) });
+                Object.assign(resolved.benchmark, benchmark && { retainSamples: true });
+            }),
+        { discard: true },
+    );
     const { testModules, unhandledErrors } = yield* (
         unowned.length === 0 ? Effect.tryPromise({ try: () => vitest.start(filter), catch: (cause) => new Cause.UnknownError(cause, `vitest ${mode} over ${config} stops before it reports`) }) : Effect.fail(new Cause.UnknownError(unowned, `no Nx task owns Vitest projects ${unowned.join(', ')}`))
     ).pipe(Effect.onExit(() => Effect.tryPromise({ try: () => vitest.close(), catch: (cause) => new Cause.UnknownError(cause, `vitest close over ${config} fails`) })));
@@ -94,7 +99,7 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
                 Match.when({ state: 'skipped' }, ({ note }) => [[title, note ?? 'Test skipped'].join('\n')]),
                 Match.when({ state: 'pending' }, () => [`${title}\nTest did not finish`]),
                 Match.when({ state: 'failed' }, ({ errors }) => [[title, ...errors.flatMap(causes).map(({ stack, message }) => stack ?? message)].join('\n')]),
-                Match.orElse(() => (testCase.diagnostic()?.flaky ? [`${title}\nTest passed after a retry`] : [])),
+                Match.orElse(() => (testCase.diagnostic()?.flaky === true ? [`${title}\nTest passed after a retry`] : [])),
             );
         }),
         ...(vitest.config.dangerouslyIgnoreUnhandledErrors ? [] : unhandledErrors).map((error) => `unhandled error: ${format(error)}`),
@@ -182,7 +187,7 @@ if (import.meta.main) {
         Effect.flatMap(execute),
         Effect.catchCause(failure),
         Effect.flatMap((outcome) => Effect.promise(() => promisify(writeFile)(3, serialize(outcome)))),
-        Effect.tapErrorCause(Effect.logError),
+        Effect.tapCause(Effect.logError),
         Effect.provideService(Logger.LogToStderr, true),
         Effect.runFork,
     );

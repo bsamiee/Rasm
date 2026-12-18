@@ -113,10 +113,10 @@ public closed record CameraFit {
         => this switch {
             Dolly { Border: not (>= 0d and < double.PositiveInfinity) and var border } => Fault.Of(RhinoReason.OutOfRange, border),
             Dolly dolly => Fault.Unless(dolly.Shown switch {
-                    Seq<GeometryBase> geometry => camera.DollyExtents(geometry, dolly.Border),
-                    BoundingBox box => box.IsValid && box.Transform(camera.GetXform(CoordinateSystem.World, CoordinateSystem.Camera))
-                        && camera.DollyExtents(box, dolly.Border),
-                }, RhinoReason.Declined, dolly),
+                Seq<GeometryBase> geometry => camera.DollyExtents(geometry, dolly.Border),
+                BoundingBox box => box.IsValid && box.Transform(camera.GetXform(CoordinateSystem.World, CoordinateSystem.Camera))
+                    && camera.DollyExtents(box, dolly.Border),
+            }, RhinoReason.Declined, dolly),
             Extents { HalfAngle: var angle } when angle.Exists(static value => value is not (> 0d and < Math.PI / 2d)) =>
                 Fault.Of(RhinoReason.OutOfRange, angle),
             Extents fit => Fault.Unless(fit.Bounds switch {

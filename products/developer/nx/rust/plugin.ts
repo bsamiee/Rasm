@@ -395,7 +395,9 @@ const plugin = Plugin({
                     env: { NEXTEST_EXPERIMENTAL_LIBTEST_JSON: '1', NEXTEST_FAILURE_OUTPUT: 'never' },
                     expectTestSuites: true,
                 };
-                const testCommands = nextested ? Array.make(nextestCmd, ...(doctested ? [{ args: Array.make('test', '--doc', '--locked', '--no-fail-fast', ...FEATURES) }] : [])) : Array.make({ args: nextest.length > 0 ? Array.make('test', '--doc', '--locked', '--no-fail-fast', ...FEATURES) : Array.make('test', '--locked', '--no-fail-fast', ...FEATURES) });
+                const testCommands = nextested
+                    ? Array.make(nextestCmd, ...(doctested ? [{ args: Array.make('test', '--doc', '--locked', '--no-fail-fast', ...FEATURES) }] : []))
+                    : Array.make({ args: nextest.length > 0 ? Array.make('test', '--doc', '--locked', '--no-fail-fast', ...FEATURES) : Array.make('test', '--locked', '--no-fail-fast', ...FEATURES) });
                 const mutantsConfig = Option.match(mutation, {
                     onNone: () => ({}),
                     onSome: ({ folder }) => {
@@ -422,7 +424,15 @@ const plugin = Plugin({
                 const rows: readonly Plugin['TargetRow'][] = [
                     ...benchRows,
                     ...(built.length > 0 ? [{ verb: 'build', target: cargoTarget('build', { ...selected, commands: [{ args: Array.make('build', ...FEATURES, ...COMPILER_FLAGS) }], outputs: outputs(products, 'debug') }, { ...(artifacts.length > 0 && { cache: true }), configurations: buildConfigs }) }] : []),
-                    ...(tested || doctested ? [{ verb: 'test', ...(crate.dependencies.some((dependency) => dependency.name === 'proptest') && { sampling: { environment: 'PROPTEST_RNG_SEED' } }), target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { cache: true, inputs: testInputs, configurations: testConfigs }) }] : []),
+                    ...(tested || doctested
+                        ? [
+                              {
+                                  verb: 'test',
+                                  ...(crate.dependencies.some((dependency) => dependency.name === 'proptest') && { sampling: { environment: 'PROPTEST_RNG_SEED' } }),
+                                  target: cargoTarget(nextested ? 'nextest run' : 'test', { ...selected, commands: testCommands }, { cache: true, inputs: testInputs, configurations: testConfigs }),
+                              },
+                          ]
+                        : []),
                     { verb: 'check', target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', ...FEATURES, ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }) },
                     { verb: 'fix', target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs: checkInputs }) },
                     ...(installable ? [{ verb: 'install', target: cargoTarget('install', { cwd, commands: [{ args: Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile) }] }) }] : []),

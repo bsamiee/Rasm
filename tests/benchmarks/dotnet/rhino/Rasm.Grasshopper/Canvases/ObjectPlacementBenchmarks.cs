@@ -38,7 +38,7 @@ internal sealed class SumStage : IDefined<ObjectDefinition> {
 [BenchmarkCategory("Canvases")]
 public class ObjectPlacementBenchmarks {
     private const int Rows = 10;
-    private EnvIO? _scope;
+    private RhinoBenchHost.Scope? _scope;
     private IO<Seq<(IDocumentObject Object, PointF Pivot)>>? _arrange;
     private HashMap<Guid, (PointF Pivot, RectangleF Bounds)> _initial;
     private Seq<(Guid Source, Guid Target)> _edges;
@@ -98,7 +98,10 @@ public class ObjectPlacementBenchmarks {
 
     [GlobalCleanup]
     public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.RequireEqual(nameof(Arranged), _expected, Digest(Cancellation))));
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(environment => {
+            DigestValidator.RequireEqual(nameof(Arranged), _expected, Digest(environment.Token));
+            return unit;
+        }));
 
     private static (Component Source, Component Target, int Input) Link(Component source, Component target, int input) => (source, target, input);
 

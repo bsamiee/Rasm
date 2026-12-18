@@ -131,13 +131,28 @@ auto as(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<st
     return present(static_cast<const ON_Object*>(lent), Rhino_error::invalid).and_then([](const ON_Object& object) { return as<Derived>(object); });
 }
 
-inline auto adopt(std::unique_ptr<ON_Geometry> geometry) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
-    return geometry == nullptr ? std::unexpected{Rhino_error::declined} : std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)};
+template <std::derived_from<ON_Geometry> Geometry>
+auto adopt(std::unique_ptr<Geometry> geometry, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
+    return geometry == nullptr ? std::unexpected{refusal} : std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)};
+}
+
+template <std::derived_from<ON_Geometry> Geometry>
+auto adopt(Geometry* _Nullable geometry, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
+    return adopt(std::unique_ptr<Geometry>{geometry}, refusal);
 }
 
 template <std::derived_from<ON_Geometry> Geometry, std::predicate<Geometry&> Modify>
+    requires(!Outcome<std::invoke_result_t<Modify&, Geometry&>>)
+auto modify(std::unique_ptr<Geometry> geometry, Modify modification, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
+    return geometry != nullptr && std::invoke(modification, *geometry) ? std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)} : std::unexpected{refusal};
+}
+
+template <std::derived_from<ON_Geometry> Geometry, std::invocable<Geometry&> Modify>
+    requires std::same_as<std::invoke_result_t<Modify&, Geometry&>, std::expected<void, Rhino_error>>
 auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
-    return geometry != nullptr && std::invoke(modification, *geometry) ? std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)} : std::unexpected{Rhino_error::declined};
+    return present(geometry.get(), Rhino_error::out_of_memory).and_then([&](Geometry& held) { return std::invoke(modification, held); }).transform([&geometry] {
+        return std::unique_ptr<ON_Geometry>{std::move(geometry)};
+    });
 }
 
 inline auto point_of(const rhino_point& point) -> std::expected<ON_3dPoint, Rhino_error> { return check(std::bit_cast<ON_3dPoint>(point)); }
@@ -245,7 +260,7 @@ inline auto mesh_parameters_of(std::optional<const rhino_mesh_parameters&> param
 
 template <std::derived_from<ON_Object> Object>
 auto archived(const rhino_archive& archive) -> std::expected<std::unique_ptr<Object>, Rhino_error> {
-    return elements_of(archive.data, archive.count).and_then([&archive](std::span<const std::uint8_t> bytes) {
+    return require(archive.version >= 0, Rhino_error::invalid).and_then([&archive] { return elements_of(archive.data, archive.count); }).and_then([&archive](std::span<const std::uint8_t> bytes) {
         ON_Read3dmBufferArchive reader{bytes.size(), bytes.data(), false, archive.version, archive.opennurbs};
         ON_Object* read{};
         const int outcome = reader.ReadObject(&read);
@@ -257,12 +272,14 @@ auto archived(const rhino_archive& archive) -> std::expected<std::unique_ptr<Obj
 }
 
 auto written(const ON_Object& object, const rhino_archive& like, std::invocable<const rhino_archive&> auto deliver) -> std::expected<void, Rhino_error> {
-    ON_Write3dmBufferArchive writer{0U, 0U, like.version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(like.version), ON::Version())};
-    return require(writer.WriteObject(object), Rhino_error::failed).transform([&] {
-        std::invoke(deliver,
-            rhino_archive{
-                .data = static_cast<const std::uint8_t*>(writer.Buffer()), .count = writer.SizeOfArchive(), .version = writer.Archive3dmVersion(), .opennurbs = writer.ArchiveOpenNURBSVersion()
-            });
+    return require(like.version >= 0, Rhino_error::invalid).and_then([&] {
+        ON_Write3dmBufferArchive writer{0U, 0U, like.version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(like.version), ON::Version())};
+        return require(writer.WriteObject(object), Rhino_error::failed).transform([&] {
+            std::invoke(deliver,
+                rhino_archive{
+                    .data = static_cast<const std::uint8_t*>(writer.Buffer()), .count = writer.SizeOfArchive(), .version = writer.Archive3dmVersion(), .opennurbs = writer.ArchiveOpenNURBSVersion()
+                });
+        });
     });
 }
 

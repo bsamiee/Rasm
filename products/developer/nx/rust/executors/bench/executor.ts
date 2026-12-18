@@ -39,15 +39,7 @@ const COUNTER_RULES = [
     ['cache_misses', 'latency'],
     ['branch_misses', 'latency'],
 ] as const satisfies readonly (readonly [string, Metric['budget'], string?])[];
-const NativeRows = Schema.Struct({
-    name: Schema.NonEmptyString,
-    digest: Schema.NonEmptyString,
-    threads: Schema.Literals(['one', 'pool']),
-    ...Struct.Record(
-        [...COUNTER_RULES.map(([key]) => key), 'wall_ns'],
-        Schema.optionalKey(Samples),
-    ),
-}).pipe(Schema.NonEmptyArray, Schema.fromJsonString);
+const NativeRows = Schema.Struct({ name: Schema.NonEmptyString, digest: Schema.NonEmptyString, threads: Schema.Literals(['one', 'pool']), ...Struct.Record([...COUNTER_RULES.map(([key]) => key), 'wall_ns'], Schema.optionalKey(Samples)) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString);
 const decodeArtifact = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), target: Schema.Struct({ kind: Schema.Array(Schema.String) }), executable: Schema.NonEmptyString })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -124,18 +116,22 @@ const bench = Object.assign(
 
                 const runCriterion = Effect.fnUntraced(function* () {
                     const { sha, base: prior, head } = yield* sides();
-                    const round = ({ binary, cwd: at, label }: typeof head) => (index: number) => {
-                        const home = join(folder, `${label}-${index}`);
-                        return run([binary, '--bench', ...__unparsed__], { cwd: at, env: { CRITERION_HOME: home }, stdout: 'inherit', stderr: 'inherit' }).pipe(
-                            Effect.andThen(globFiles('**/new/sample.json', home)),
-                            Effect.flatMap(
-                                Effect.forEach((file) =>
-                                    Effect.all([readJson(CriterionSample, file), readJson(CriterionId, join(dirname(file), 'benchmark.json'))]).pipe(Effect.flatMap(([{ iters, times }, { full_id }]) => BenchmarkError.decode(Samples, file)(Array.zipWith(times, iters, (t, n) => t / n)).pipe(Effect.map((s) => wallEntry(full_id, s))))),
+                    const round =
+                        ({ binary, cwd: at, label }: typeof head) =>
+                        (index: number) => {
+                            const home = join(folder, `${label}-${index}`);
+                            return run([binary, '--bench', ...__unparsed__], { cwd: at, env: { CRITERION_HOME: home }, stdout: 'inherit', stderr: 'inherit' }).pipe(
+                                Effect.andThen(globFiles('**/new/sample.json', home)),
+                                Effect.flatMap(
+                                    Effect.forEach((file) =>
+                                        Effect.all([readJson(CriterionSample, file), readJson(CriterionId, join(dirname(file), 'benchmark.json'))]).pipe(
+                                            Effect.flatMap(([{ iters, times }, { full_id }]) => BenchmarkError.decode(Samples, file)(Array.zipWith(times, iters, (t, n) => t / n)).pipe(Effect.map((s) => wallEntry(full_id, s)))),
+                                        ),
+                                    ),
                                 ),
-                            ),
-                            Effect.flatMap(measured),
-                        );
-                    };
+                                Effect.flatMap(measured),
+                            );
+                        };
                     yield* gate.paired({ baseCommit: sha, base: round(prior), head: round(head) });
                 });
 
@@ -143,7 +139,9 @@ const bench = Object.assign(
                     const held = yield* mergeBase;
                     const measure = Effect.fnUntraced(function* (at: string, label: string, env?: Record.ReadonlyRecord<string, string>, commit?: string) {
                         const home = join(folder, label);
-                        const ids = yield* run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', 'timing', '--', '--list'], { cwd: at, stderr: 'inherit', ...(env !== undefined && { env }) }).pipe(Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined))));
+                        const ids = yield* run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', 'timing', '--', '--list'], { cwd: at, stderr: 'inherit', ...(env !== undefined && { env }) }).pipe(
+                            Effect.map(({ stdout }) => Array.filterMap(stdout.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined))),
+                        );
                         yield* run([...command, '--', ...__unparsed__], { cwd: at, stdout: 'inherit', stderr: 'inherit', env: { ...env, GUNGRAUN_HOME: home, GUNGRAUN_SAVE_SUMMARY: 'json' } });
                         const decodeSummary = Effect.fnUntraced(function* (file: string) {
                             const { id, profiles } = yield* readJson(CallgrindSummary, file);
@@ -197,22 +195,11 @@ const bench = Object.assign(
 
                 const runSmoke = Effect.fnUntraced(function* () {
                     const rows = yield* native(yield* buildBinary(directory), directory, join(folder, 'smoke.json'));
-                    const entries = yield* Effect.forEach(rows, ({ name: entry, digest, wall_ns }) =>
-                        Effect.mapBoth(Effect.fromNullishOr(wall_ns), {
-                            onFailure: () => BenchmarkError.of({ _tag: 'Missing', expected: `wall_ns of ${entry}` }, folder),
-                            onSuccess: (samples) => ({ ...wallEntry(entry, samples), digest }),
-                        }),
-                    );
+                    const entries = yield* Effect.forEach(rows, ({ name: entry, digest, wall_ns }) => Effect.mapBoth(Effect.fromNullishOr(wall_ns), { onFailure: () => BenchmarkError.of({ _tag: 'Missing', expected: `wall_ns of ${entry}` }, folder), onSuccess: (samples) => ({ ...wallEntry(entry, samples), digest }) }));
                     yield* gate.smoke(yield* measured(entries));
                 });
 
-                yield* Match.value(targetProfile).pipe(
-                    Match.when('timing', runCriterion),
-                    Match.when('instructions', runInstructions),
-                    Match.when('counters', runCounters),
-                    Match.when('smoke', runSmoke),
-                    Match.exhaustive,
-                );
+                yield* Match.value(targetProfile).pipe(Match.when('timing', runCriterion), Match.when('instructions', runInstructions), Match.when('counters', runCounters), Match.when('smoke', runSmoke), Match.exhaustive);
             });
             yield* Effect.validate(suites, runSuite, { discard: true });
         },

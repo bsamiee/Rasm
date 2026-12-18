@@ -12,6 +12,8 @@ public closed record ColorRamp {
 
     // --- [STOPS]
 
+    private const int MaxSubdivisionDepth = 8;
+
     private ColorRamp(Seq<Stop> stops) => Stops = toSeq(stops.OrderBy(static stop => stop.At)).Strict();
 
     public Seq<Stop> Stops {
@@ -23,13 +25,11 @@ public closed record ColorRamp {
 
     private protected Option<ColorValue> Last => Stops.Last.Map(static stop => stop.Color);
 
-    private const ColourSpace TableSpace = ColourSpace.Rgb;
-
     public ColorRamp WithStops(Seq<Stop> stops)
         => this switch {
             Smooth smooth => new Smooth(stops) { Space = smooth.Space, Turn = smooth.Turn, Easing = smooth.Easing },
             Stepped => new Stepped(stops),
-            Mapped => new Smooth(stops) { Space = TableSpace },
+            Mapped => new Smooth(stops) { Space = ColourSpace.Oklab },
         };
 
     public ColorRamp Banded(uint count)
@@ -47,27 +47,34 @@ public closed record ColorRamp {
     internal virtual Option<Seq<(Fraction At, SKColorF Color)>> Dense(Func<ColorValue, Option<SKColorF>> resolve, ColourSpace blend)
         => Subdivided(Stops.Map(static stop => stop.At), at => At(at).Bind(resolve), static color => color.ToUnicolour(), blend);
 
+    internal virtual Option<Seq<(Fraction At, SKColorF Color)>> Dense(Func<ColorValue, Option<SKColorF>> resolve, ColorBoundary boundary)
+        => Subdivided(Stops.Map(static stop => stop.At), at => At(at).Bind(resolve), color => color.ToUnicolour(boundary.Configuration),
+                boundary.IsLinear ? ColourSpace.RgbLinear : ColourSpace.Rgb)
+            .Map(samples => samples.Map(sample => (sample.At, boundary.ToWorking(sample.Color))).Strict());
+
     private static Option<Seq<(Fraction At, TColor Color)>> Subdivided<TColor>(
         Seq<Fraction> knots, Func<Fraction, Option<TColor>> color, Func<TColor, Unicolour> perceived, ColourSpace blend)
         => from resolved in knots.Traverse(at => color(at).Map(held => (At: at, Color: held, Perceived: perceived(held)))).As()
            from segments in resolved.Zip(resolved.Tail, static (low, high) => (Low: low, High: high))
-               .Traverse(pair => Split(color, perceived, blend, pair.Low, pair.High).Map(inner => inner.Add(pair.High))).As()
+               .Traverse(pair => Split(color, perceived, blend, pair.Low, pair.High, 0).Map(inner => inner.Add(pair.High))).As()
            select (resolved.Take(1) + segments.Flatten()).Map(static sample => (sample.At, sample.Color));
 
     private static Option<Seq<(Fraction At, TColor Color, Unicolour Perceived)>> Split<TColor>(
         Func<Fraction, Option<TColor>> color, Func<TColor, Unicolour> perceived, ColourSpace blend,
-        (Fraction At, TColor Color, Unicolour Perceived) low, (Fraction At, TColor Color, Unicolour Perceived) high)
-        => low.At.Midpoint(high.At) switch {
-            var at when at == low.At || at == high.At => Some(Seq<(Fraction At, TColor Color, Unicolour Perceived)>()),
-            var at => from held in color(at)
-                      let middle = (At: at, Color: held, Perceived: perceived(held))
-                      from inner in low.Perceived.Mix(high.Perceived, blend, premultiplyAlpha: false).Difference(middle.Perceived, DeltaE.Ok) <= 0.02d
-                          ? Some(Seq<(Fraction At, TColor Color, Unicolour Perceived)>())
-                          : from left in Split(color, perceived, blend, low, middle)
-                            from right in Split(color, perceived, blend, middle, high)
-                            select left.Add(middle) + right
-                      select inner,
-        };
+        (Fraction At, TColor Color, Unicolour Perceived) low, (Fraction At, TColor Color, Unicolour Perceived) high, int depth)
+        => depth >= MaxSubdivisionDepth
+            ? Some(Seq<(Fraction At, TColor Color, Unicolour Perceived)>())
+            : low.At.Midpoint(high.At) switch {
+                var at when at == low.At || at == high.At => Some(Seq<(Fraction At, TColor Color, Unicolour Perceived)>()),
+                var at => from held in color(at)
+                          let middle = (At: at, Color: held, Perceived: perceived(held))
+                          from inner in low.Perceived.Mix(high.Perceived, blend, premultiplyAlpha: false).Difference(middle.Perceived, DeltaE.Ok) <= 0.02d
+                              ? Some(Seq<(Fraction At, TColor Color, Unicolour Perceived)>())
+                              : from left in Split(color, perceived, blend, low, middle, depth + 1)
+                                from right in Split(color, perceived, blend, middle, high, depth + 1)
+                                select left.Add(middle) + right
+                          select inner,
+            };
 
     // --- [CASES]
 
@@ -93,11 +100,16 @@ public closed record ColorRamp {
             => Stops.Traverse(stop => resolve(stop.Color).Map(color => (From: stop.At, Color: color))).As()
                 .Map(static resolved => resolved.Zip(resolved.Tail.Map(static held => held.From).Add(Fraction.MaxValue),
                     static (held, until) => Seq((held.From, held.Color), (until, held.Color))).Flatten());
+
+        internal override Option<Seq<(Fraction At, SKColorF Color)>> Dense(Func<ColorValue, Option<SKColorF>> resolve, ColorBoundary boundary)
+            => Stops.Traverse(stop => resolve(stop.Color).Map(color => (From: stop.At, Color: boundary.ToWorking(color)))).As()
+                .Map(static resolved => resolved.Zip(resolved.Tail.Map(static held => held.From).Add(Fraction.MaxValue),
+                    static (held, until) => Seq((held.From, held.Color), (until, held.Color))).Flatten());
     }
 
     public sealed record Mapped(Colourmap Map) : ColorRamp(s_sampled(Map)) {
         private static readonly Func<Colourmap, Seq<Stop>> s_sampled = memoUnsafe<Colourmap, Seq<Stop>>(static map =>
-            Subdivided([Fraction.MinValue, Fraction.MaxValue], at => Some(map.Map((float)at)), identity, TableSpace)
+            Subdivided([Fraction.MinValue, Fraction.MaxValue], at => Some(map.Map((float)at)), identity, ColourSpace.Oklab)
                 .ToSeq().Flatten()
                 .Map(static stop => new Stop(new ColorValue.Fixed(stop.Color), stop.At)).Strict());
 

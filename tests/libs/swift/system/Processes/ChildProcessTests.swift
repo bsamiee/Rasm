@@ -19,23 +19,28 @@ internal import Testing
         expectNoDifference(exit.standardError, "first\nlast\n \n")
     }
 
-    @Test func reportsCancellationInPlaceOfTheSignalItsTeardownSent() async {
+    @Test(arguments: [nil, Duration.seconds(1)]) func reportsCancellationInPlaceOfTheSignalItsTeardownSent(timeout: Duration?) async throws {
         let (started, markStarted) = AsyncStream<Void>.makeStream()
-        let task = Task { () async -> Bool? in
-            do throws(ProcessError) {
-                try await Configuration.execute(executable: .name("sleep")) { () async throws(ProcessError) in
-                    markStarted.yield()
-                    markStarted.finish()
-                    try await ProcessError.catching(as: { _ in .cancelled }, Task.waitForCancellation)
-                    return (.exited(0), "", ())
+        let clock = ScheduledClock { _ in try await Task.waitForCancellation() }
+        let start = clock.now
+        let outcome = await withTaskGroup(of: Result<Void, ProcessError>.self) { group in
+            group.addTask {
+                await Result { () async throws(ProcessError) in
+                    try await Configuration.execute(executable: .name("sleep"), within: timeout, clock: clock) { () async throws(ProcessError) in
+                        markStarted.yield()
+                        markStarted.finish()
+                        _ = await Result(catching: Task.waitForCancellation)
+                        return (.signaled(SIGTERM), "", ())
+                    }
                 }
-                return nil
-            } catch { return error.reason.is(\.cancelled) }
+            }
+            _ = await started.first { _ in true }
+            group.cancelAll()
+            return await group.next(isolation: #isolation)
         }
-        _ = await started.first { _ in true }
-        task.cancel()
-        let cancelled = await task.value
-        expectNoDifference(cancelled, true)
+        let failure = try #require(outcome?[case: \.failure])
+        #expect(failure.reason.is(\.cancelled))
+        #expect(clock.now == start)
     }
 
     @Test func expiresAtTheConfiguredTimeoutAndCancelsTheExecution() async {
@@ -43,14 +48,13 @@ internal import Testing
         let clock = ScheduledClock { _ in _ = await started.first { _ in true } }
         let (interruptions, interrupted) = AsyncStream<Void>.makeStream()
         let failure = await #expect(throws: ProcessError.self) {
-            try await Configuration.execute(executable: .name("slow-command"), within: .seconds(1), clock: clock) { () async throws(ProcessError) in
+            try await Configuration.execute(executable: .name("slow-command"), within: .seconds(1), clock: clock) { () async throws(ProcessError) -> (TerminationStatus, String, Void) in
                 ready.yield()
                 ready.finish()
                 do throws(CancellationError) { try await Task.waitForCancellation() } catch {
                     interrupted.yield()
                     throw ProcessError(.cancelled)
                 }
-                return (.exited(0), "", ())
             }
         }
         interrupted.finish()

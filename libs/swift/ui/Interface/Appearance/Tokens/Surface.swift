@@ -177,7 +177,7 @@ private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @Environment(\.pixelLength) private var pixelLength
 
     let tier: SurfaceTier

@@ -53,19 +53,26 @@ internal sealed class CutLength : IDefined<ObjectDefinition> {
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class ComponentTests {
     [Fact]
-    public Task ACancelledReadLeavesThePublishedOutputAvailableToTheNextReader()
+    public Task ACancelledReadLeavesTheOriginalTypedTreeAvailableToTheNextReader()
         => RhinoHost.RunAsync((
-            from graph in Definition.With<Subtraction>(Garden.TreeFromList([19d]), Garden.TreeFromList([2d]))
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from document in GrasshopperHost.Inert
+            from output in IO.lift(() => {
+                NumberParameter parameter = new() { PersistentData = Garden.TreeFromList([17d]) };
+                Assert.True(document.Objects.Add(parameter));
+                return parameter;
+            }).OnMainThread
+            from solved in Solutions.Solve(document, SolutionMode.Headless)
             from observed in IO.lift(() => {
-                IParameter output = graph.Component.Parameters.Output(0);
+                Tree<double> published = Assert.IsType<Tree<double>>(output.State.Data.Tree(), exactMatch: false);
                 Assert.True(GrasshopperHost.Output<double>(output, new CancellationToken(canceled: true)).RequireFailure().Is(Errors.Cancelled));
-                Assert.Equal(17d, Assert.Single(Definition.Output<double>(graph.Component).NonNullItems));
+                Tree<double> read = GrasshopperHost.Output<double>(output, TestContext.Current.CancellationToken).ThrowIfFail();
+                Assert.Same(published, read);
+                Assert.Equal(17d, Assert.Single(read.NonNullItems));
             })
             select unit).Bracket());
 
     [Fact]
-    public Task ReadingAnUntypedOutputRetainsItsSitesAndRejectsNumericCoercionAtTheSourceSite()
+    public Task ReadingAnUntypedOutputRetainsItsSitesAndReportsEachIncompatibleValue()
         => RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
             let paths = Paths.CreateConsecutive(2, new Grasshopper2.Data.Path(7, 4), 1)
@@ -90,8 +97,13 @@ public sealed class ComponentTests {
                 Assert.Equal([19d, 7d], read.NonNullItems);
                 Assert.Equal(marker, read.Twigs[0].MetaAt(0));
 
-                Fault<RhinoReason> refusal = Expect.FailedReason(GrasshopperHost.Output<int>(output, token), RhinoReason.Mismatched);
-                Assert.Equal((output.InstanceId, new Site(paths[0], 0), typeof(double), typeof(int)), refusal.Subject);
+                Seq<Fault<RhinoReason>> refusals = GrasshopperHost.Output<int>(output, token).RequireFailure().Failures<Fault<RhinoReason>>();
+                Assert.All(refusals, static refusal => Assert.Equal(Some(RhinoReason.Mismatched), refusal.Reason));
+                Assert.Equal([
+                    (output.InstanceId, new Site(paths[0], 0), typeof(double), typeof(int)),
+                    (output.InstanceId, new Site(paths[0], 2), typeof(double), typeof(int)),
+                ], refusals.Map(static refusal => Assert.IsType<(Guid Parameter, Site Site, Type Source, Type Target)>(refusal.Subject))
+                    .OrderBy(static refusal => refusal.Site.Item));
             })
             select unit).Bracket());
 

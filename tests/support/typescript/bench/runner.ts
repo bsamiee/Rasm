@@ -53,17 +53,18 @@ const runBenchmarks = <const Name extends string, const Modes extends readonly [
                       BenchGate.base({
                           root,
                           ref: Option.getOrElse(base, () => getBaseRef(readNxJsonFromDisk(root))),
-                          prepare: (tree: string) => Effect.andThen(Effect.flatMap(restore(root), (installed) => installed(tree)), UndefinedOr.match(prepare, { onUndefined: () => Effect.void, onDefined: (step) => step(tree) })),
+                          prepare: (tree: string) =>
+                              restore(root).pipe(
+                                  Effect.flatMap((installed) => installed(tree)),
+                                  Effect.andThen(UndefinedOr.match(prepare, { onUndefined: () => Effect.void, onDefined: (step) => step(tree) })),
+                              ),
                       }),
                   )
                 : Effect.succeedNone;
             yield* Effect.validate(
                 suite === 'all' ? names : [suite],
                 Effect.fnUntraced(function* (selected) {
-                    const round = (workspace: string) =>
-                        Effect.flatMap(suites[selected]({ workspace, profiles: join(artifacts, 'profiles'), mode }), (benchmarks) =>
-                            Schema.decodeEffect(Suite)({ ecosystem, suite: selected, host: { platform, arch, nodeVersion: versions.node, v8Version: versions.v8 }, benchmarks }),
-                        );
+                    const round = (workspace: string) => Effect.flatMap(suites[selected]({ workspace, profiles: join(artifacts, 'profiles'), mode }), (benchmarks) => Schema.decodeEffect(Suite)({ ecosystem, suite: selected, host: { platform, arch, nodeVersion: versions.node, v8Version: versions.v8 }, benchmarks }));
                     const gate = yield* BenchGate.open({ ecosystem, suite: selected, artifact: join(artifacts, `${selected}.json`), ...Policy.defaults });
                     yield* Option.match(staged, { onNone: () => Effect.flatMap(round(root), gate.smoke), onSome: ({ sha, tree }) => gate.paired({ base: () => round(tree), head: () => round(root), baseCommit: sha }) });
                 }),

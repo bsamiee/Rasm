@@ -261,8 +261,7 @@ impl Proxy {
     pub(crate) async fn new(command: Command, timeouts: Timeouts, bound: SocketAddr, stopping: CancellationToken) -> Arc<Self> {
         let now = Instant::now();
         let state = State { touched: now, heard: now, .. };
-        let build =
-            async |notifier| Ok::<_, !>(Relay { command, launch: Mutex::default(), state: watch::Sender::new(state), demand: Notify::new(), progress: ProgressDispatcher::new(), notifier });
+        let build = async |notifier| Ok::<_, !>(Relay { command, launch: Mutex::default(), state: watch::Sender::new(state), demand: Notify::new(), progress: ProgressDispatcher::new(), notifier });
         let hub = Hub::new(build).await.into_ok();
         let http = hub.http(bound, Arc::default(), StreamableHttpServerConfig::default());
         Arc::new(Self { hub, timeouts, http, stopping })

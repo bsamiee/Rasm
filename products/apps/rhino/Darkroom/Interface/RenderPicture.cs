@@ -38,11 +38,12 @@ namespace Darkroom.Interface;
 internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKind Kind, UnitRect Crop, PixelExtent Extent) {
     public EffectScale Scale { get; init; } = EffectScale.Broad;
     public int Moment { get; init; }
-    internal Option<object> Comparison { get; init; }
+    internal Option<KeptGeneration> Kept { get; init; }
+    internal Option<ComparisonPage> Comparison { get; init; }
     public Option<DocumentStamp> Scene { get; init; }
 }
 
-internal sealed record ViewportStyleKey(Option<Guid> Session, Guid Viewport, CameraView Camera, Guid Mode, DocumentStamp Scene, long Appearance);
+internal sealed record ViewportStyleKey(Option<ComparisonPage> Comparison, Guid Viewport, CameraView Camera, Guid Mode, DocumentStamp Scene, long Appearance);
 
 // --- [CACHE] ---------------------------------------------------------------------------
 
@@ -53,8 +54,8 @@ internal sealed class PictureCache : IDisposable {
     private readonly IScopedAsyncCache<PictureKey, Rendered> _pictures =
         new ConcurrentLruBuilder<PictureKey, Rendered>().WithCapacity(256).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
-    private readonly IScopedAsyncCache<(Guid Entry, int Moment, DateTime Written), GradedFrame> _kept =
-        new ConcurrentLruBuilder<(Guid, int, DateTime), GradedFrame>().WithCapacity(24).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+    private readonly IScopedAsyncCache<KeptGeneration, GradedFrame> _kept =
+        new ConcurrentLruBuilder<KeptGeneration, GradedFrame>().WithCapacity(24).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
     private readonly IScopedAsyncCache<ViewportStyleKey, TextureLease> _styles =
         new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
@@ -65,9 +66,8 @@ internal sealed class PictureCache : IDisposable {
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
     private readonly Atom<(Seq<Guid> Entries, Option<NodaTime.Instant> Updated, long Revision, HashMap<Guid, CameraView> Cameras)> _prints =
         Atom((Seq<Guid>(), Option<NodaTime.Instant>.None, 0L, HashMap<Guid, CameraView>()));
-    private Option<object> _comparison;
-    private Option<Guid> _display;
-    private readonly System.Threading.Lock _sessions = new();
+    private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
+        Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
     private int _disposed;
 
     static PictureCache()
@@ -93,7 +93,7 @@ internal sealed class PictureCache : IDisposable {
         => use(Lease(_styles, key, () => capture().Map(texture => {
             Trim(_styles, texture);
             return texture;
-        })))
+        }), key.Comparison))
             .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
     internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, MeasuredValue.Reach Reach)>> render, Func<TextureLease, MeasuredValue.Reach, IO<T>> read)
@@ -101,28 +101,30 @@ internal sealed class PictureCache : IDisposable {
             picture => IO.lift(picture.Reach.ToFin(Fault.Of(RhinoReason.Missing, key))).Bind(reach => read(picture.Texture, reach)));
 
     public IO<T> KeptProxy<T>(RhinoDoc doc, Guid entryId, int moment, Func<Option<GradedFrame>, IO<T>> read, DateTime? written = null)
-        => (written is { } known ? IO.pure(Some(known)) : KeptFrames.Written(entryId, moment, KeptSize.Picture)).Bind(found => found.Match(
-            Some: at => use(Lease(_kept, (entryId, moment, at), () => KeptFrames.Find(doc, entryId, moment, KeptSize.Picture, written: Some(at))
-                    .Bind(frame => IO.lift(frame.ToFin(Fault.Of(DarkroomReason.Missing, (entryId, moment, at)))))))
-                .Bind(held => read(Some(held.Value))).Bracket(),
-            None: () => read(None)));
+        => (written is { } known ? KeptFrames.AtWritten(entryId, moment, KeptSize.Picture, known) : KeptFrames.At(entryId, moment))
+            .Bind(found => found.Match(
+                Some: kept => KeptProxy(doc, kept, frame => read(Some(frame))),
+                None: () => read(None)));
+
+    internal IO<T> KeptProxy<T>(RhinoDoc doc, KeptGeneration kept, Func<GradedFrame, IO<T>> read)
+        => use(Lease(_kept, kept, () => KeptFrames.Find(doc, kept, KeptSize.Picture)
+                .Bind(frame => IO.lift(frame.ToFin(Fault.Of(DarkroomReason.Missing, kept))))))
+            .Bind(held => read(held.Value)).Bracket();
+
+    private IO<Unit> Displaying(Option<ComparisonPage> page)
+        => IO.lift(() => _active.Value.Map(static held => held.Value.Page)).Bind(prior => prior == page ? unitIO
+            : (page.Match(
+                Some: next => Scopes.Replace(_active, Scopes.Acquired(
+                    IO.lift(() => CancellationTokenSource.CreateLinkedTokenSource(Lifetime.Token)),
+                    static source => IO.lift(source.Cancel).Ensuring(IO.lift(source.Dispose))).Map(source => (next, source.Token))).Map(unit),
+                None: () => Scopes.Clear(_active)) >> IO.lift(() => {
+                    toSeq(_pictures.Keys).Filter(key => key.Comparison.IsSome && key.Comparison != page).Strict().Iter(key => ignore(_pictures.TryRemove(key)));
+                    toSeq(_styles.Keys).Filter(key => key.Comparison.IsSome && key.Comparison != page).Strict().Iter(key => ignore(_styles.TryRemove(key)));
+                })).Scoped(Some(Lifetime)));
 
     internal IO<DarkroomState> Standing(DarkroomState room)
-        => IO.lift(() => {
-            Option<object> comparison = room.View.Held<PictureTool.Strip>().Map(static strip => strip.Bands.Session);
-            Option<Guid> display = room.View.ViewportComparison.Bind(static mode => mode.Session);
-            lock (_sessions) {
-                if (_comparison != comparison) {
-                    _comparison = comparison;
-                    toSeq(_pictures.Keys).Filter(key => key.Comparison.IsSome && key.Comparison != comparison).Strict().Iter(key => ignore(_pictures.TryRemove(key)));
-                }
-
-                if (_display != display) {
-                    _display = display;
-                    toSeq(_styles.Keys).Filter(key => key.Session.IsSome && key.Session != display).Strict().Iter(key => ignore(_styles.TryRemove(key)));
-                }
-            }
-        }) >> ((!room.Walking && !room.MorningWall) || room.Run.Kept.IsEmpty
+        => Displaying(room.View.ViewportComparison.Bind(static mode => mode.Comparison)
+            || room.View.Held<PictureTool.Strip>().Map(static strip => strip.Bands.Comparison)) >> ((!room.Walking && !room.MorningWall) || room.Run.Kept.IsEmpty
             ? IO.pure(room)
             : from prior in _prints.ValueIO
               let updated = room.Run.Work.Map(static work => work.UpdatedAt)
@@ -162,7 +164,7 @@ internal sealed class PictureCache : IDisposable {
     }
 
     private IO<T> Used<T>(PictureKey key, Func<IO<Rendered>> create, Func<Rendered, IO<T>> read)
-        => (from held in use(Lease(_pictures, key, create))
+        => (from held in use(Lease(_pictures, key, create, key.Comparison))
             let picture = held.Value
             from first in IO.lift(picture.First)
             from trimmed in when(first, IO.lift(() => Trim(_pictures, picture.Texture))).As()
@@ -180,12 +182,18 @@ internal sealed class PictureCache : IDisposable {
             eviction.Trim(int.Min(count, int.CreateSaturating((allocated - budget - 1) / bytes + 1)));
     }
 
-    private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create) where TKey : notnull where T : class, IDisposable
-        => IO.liftVAsync(async () => {
+    private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create, Option<ComparisonPage> page = default) where TKey : notnull where T : class, IDisposable
+        => IO.liftVAsync(async caller => {
+            caller.Token.ThrowIfCancellationRequested();
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
             Lifetime<T> held = await cache.ScopedGetOrAddAsync(key, async _ => {
                 ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
-                using EnvIO scope = EnvIO.New(token: Lifetime.Token);
+                CancellationToken token = page.Match(
+                    Some: requested => _active.Value.Filter(held => held.Value.Page == requested).Map(static held => held.Value.Token)
+                        .IfNone(static () => new CancellationToken(canceled: true)),
+                    None: () => Lifetime.Token);
+                token.ThrowIfCancellationRequested();
+                using EnvIO scope = EnvIO.New(token: token);
                 return new Scoped<T>(await create().RunAsync(scope).ConfigureAwait(false));
             }).ConfigureAwait(false);
             if (Volatile.Read(ref _disposed) is 0)
@@ -226,7 +234,7 @@ internal static class RenderPicture {
                 PictureKind.Graded graded => Displayed(frame, graded.Stack, extent),
                 PictureKind.Plain => Displayed(frame, EffectChain.Empty, extent),
                 PictureKind.Stops stops => IO.lift(AvailableGrade(frame, stops.Stack)).Bind(grade => frame.Run(graph => Contours(graph, stops),
-                    grade, extent, MTLPixelFormat.RGBA32Float))
+                    grade, extent))
                     .Map(static ran => new CameraFrame(ran.Picture)),
                 PictureKind.Keyed keyed => IO.lift(AvailableGrade(frame, keyed.Stack)).Bind(grade => frame.Run(grade, extent, keyed.Key, keyed.Against switch {
                     CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
@@ -235,7 +243,7 @@ internal static class RenderPicture {
                     CompareSide.Model => None,
                 }, output: Some(ColorEncoding.Srgb))).Map(static ran => new CameraFrame(ran.Picture)),
                 PictureKind.Isolated isolated => IO.lift(AvailableGrade(frame, isolated.Stack)).Bind(grade => frame.Run(graph => Isolated(graph, isolated),
-                    grade, extent, MTLPixelFormat.RGBA32Float, needs: isolated.Mask.Needs)).Map(static ran => new CameraFrame(ran.Picture)),
+                    grade, extent, needs: isolated.Mask.Needs)).Map(static ran => new CameraFrame(ran.Picture)),
                 PictureKind.Film film => Differenced(cache, room.Picture, frame, film, extent,
                     static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))).Map(static texture => new CameraFrame(texture)),
                 PictureKind.Channel channel => frame.Shown(channel.Source, extent, output: Some(ColorEncoding.Srgb)).Map(static texture => new CameraFrame(texture)),
@@ -264,10 +272,10 @@ internal static class RenderPicture {
                 select new CameraFrame(texture) { ColorSpace = Some(s_srgb) },
         };
 
-    internal static IO<CameraFrame> Slice(DarkroomState room, GradedFrame frame, EffectChain stack, object session, Size size)
+    internal static IO<CameraFrame> Slice(DarkroomState room, GradedFrame frame, EffectChain stack, ComparisonPage page, Size size)
         => from bound in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            let extent = frame.Extent.Fitted(bound)
-           let key = new PictureKey(room.Picture.SourceId, room.Picture.Revision, new PictureKind.Graded(stack), s_whole, extent) { Comparison = Some(session) }
+           let key = new PictureKey(room.Picture.SourceId, room.Picture.Revision, new PictureKind.Graded(stack), s_whole, extent) { Comparison = Some(page) }
            from texture in PictureCache.Of(room.Document).GetOrRender(key, () =>
                from grade in IO.lift(AvailableGrade(frame, stack))
                from ran in frame.Run(grade, extent, output: Some(ColorEncoding.Srgb))
@@ -275,7 +283,7 @@ internal static class RenderPicture {
            select new CameraFrame(texture) { Tones = room.Picture.Tones, ColorSpace = Some(s_srgb) };
 
     private static IO<CameraFrame> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent)
-        => IO.lift(AvailableGrade(frame, stack)).Bind(grade => frame.Run(grade, extent, format: MTLPixelFormat.RGBA32Float,
+        => IO.lift(AvailableGrade(frame, stack)).Bind(grade => frame.Run(grade, extent,
             output: Some(ColorEncoding.Srgb))).Map(static ran => new CameraFrame(ran.Picture));
 
     internal static IO<CameraFrame> Styled(DarkroomState room, CameraView camera, ViewportComparison comparison, ViewportStyleChoice choice, Size size) {
@@ -287,7 +295,7 @@ internal static class RenderPicture {
                from stable in cache.StyleCamera(comparison, camera)
                let framed = stable with { Pixels = new Size(extent.Width, extent.Height) }
                from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
-               let key = new ViewportStyleKey(comparison.Session, comparison.ViewportId, framed, choice.Id, scene, comparison.Appearance(choice))
+               let key = new ViewportStyleKey(comparison.Comparison, comparison.ViewportId, framed, choice.Id, scene, comparison.Appearance(choice))
                let capture = new ViewportCapture(comparison.Target, framed, choice.Id)
                from texture in cache.GetOrCapture(key, () =>
                    from encoder in PassEncoder.Default
@@ -344,17 +352,17 @@ internal static class RenderPicture {
     internal static IO<Rasm.UI.Media.ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
         => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Backed(frame.Shown(channel, extent, output: Some(ColorEncoding.Srgb))));
 
-    public static IO<Rasm.UI.Media.ImageSource> Entry(PictureCache cache, DarkroomState room, QueuedRender entry, Option<EffectChain> overrideStack, SKSizeI size)
+    public static IO<Rasm.UI.Media.ImageSource> Entry(PictureCache cache, DarkroomState room, QueuedRender entry, Option<EffectChain> overrideStack, SKSizeI size,
+        bool allowKept = true)
         => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            let moment = room.View.Entry.Filter(id => id == entry.Id).Map(_ => room.View.Moment).IfNone(0)
-           from written in KeptFrames.Written(entry.Id, moment, KeptSize.Picture)
-           from picture in written.Match(
-               Some: at => {
+           from saved in allowKept ? KeptFrames.At(entry.Id, moment) : IO.pure(Option<KeptGeneration>.None)
+           from picture in saved.Match(
+               Some: kept => {
                    EffectChain chain = overrideStack.IfNone(() => entry.Stack(room.Looks, room.Stack));
-                   return Backed(cache.GetOrRender(new PictureKey(entry.Id, at.Ticks, new PictureKind.Graded(chain), s_whole, extent) { Moment = moment },
-                       () => cache.KeptProxy(room.Document, entry.Id, moment, saved => saved.Match(
-                           Some: kept => Proxy(kept, chain, None, extent),
-                           None: () => IO.fail<TextureLease>(Fault.Of(DarkroomReason.Missing, (entry.Id, moment)))), at)));
+                   return Backed(cache.GetOrRender(new PictureKey(entry.Id, kept.Generation, new PictureKind.Graded(chain), s_whole, extent) {
+                       Moment = moment, Kept = Some(kept),
+                   }, () => cache.KeptProxy(room.Document, kept, proxy => Proxy(proxy, chain, None, extent))));
                },
                None: () => entry.Camera(room.Document, moment)
                    .Bind(camera => Backed(Model(cache, room, entry.Id, new PictureKind.ModelCapture(camera, DisplayModeDescription.WireframeId), extent))))

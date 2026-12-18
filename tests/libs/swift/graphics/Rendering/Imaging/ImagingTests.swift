@@ -225,6 +225,7 @@ struct ImagingUnitTests {
 
         let decodedPNG = try await ImageThumbnail.file(pngURL).decode(maximumPixelDimension: height)
         let pixels = try decodedPNG.premultipliedRGBA8(in: CGColorSpace.displayP3)
+        try #require(pixels.width == width && pixels.height == height)
         let preview = try await revision.preview(maximumPixelDimension: height)
         let previewPixels = try preview.premultipliedRGBA8(in: CGColorSpace.displayP3)
         let top = pixels[10, 10]

@@ -59,9 +59,7 @@ const normalizeError = (error: unknown): Error =>
     );
 
 // Effect aborts each pending Node subscription when the run or another signal wins.
-const cancellation = Effect.raceAllFirst(
-    SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.andThen(Effect.fail(NxError.of({ _tag: 'Refused', detail: 'task cancelled' }, name))))),
-);
+const cancellation = Effect.raceAllFirst(SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.andThen(Effect.fail(NxError.of({ _tag: 'Refused', detail: 'task cancelled' }, name))))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -76,10 +74,7 @@ const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>
             Stream.interruptWhen(cancellation),
         ),
     );
-const Runtime = Object.assign(
-    <A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => provide(effect).pipe(Effect.raceFirst(cancellation), Effect.runPromise),
-    { layer: services, provide, batch, normalizeError },
-);
+const Runtime = Object.assign(<A, E>(effect: Effect.Effect<A, E, Runtime['Services']>) => provide(effect).pipe(Effect.raceFirst(cancellation), Effect.runPromise), { layer: services, provide, batch, normalizeError });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
