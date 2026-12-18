@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using Rasm.UI.Media;
+using Rasm.UI.Plotting;
 using SkiaSharp;
 
 namespace Rasm.UI.Rendering;
@@ -49,7 +51,12 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
             SKRect bounds = SKRect.Create(Size);
             using SKCanvas canvas = SKSvgCanvas.Create(bounds, stream);
             SKImageInfo info = Format(s_document, scale);
-            return Composed(info, (cache, pane) => cache.Opacity(pane.Opacity, None).IsSome || cache.Isolation(pane.Painting).IsSome
+            return Composed(info, (cache, pane) => pane.Opacity < 1f || pane.Painting.Blends || !pane.Painting.Backed.IsEmpty
+                || pane.Painting.Roots.Exists(static root => root.Preorder.Exists(static node =>
+                    node.Alpha < 1f || (node.View.Style.Role.IsSome && !node.Style.Filters.IsEmpty)
+                    || node.View is View.Mark { Figure: Figure.Field } or View.Image { Rules.Scale.IsSome: true }
+                    || ((node.HasBackground || node.View is View.Mark) && node.Style.Fills.Exists(static fill =>
+                        fill is Material.Drawn or Material.Noise or Material.Art or Material.Gradient { Shape: GradientShape.Sweep }))))
                 ? (this with { Panes = [pane] }).Imaged(info, scale).Map(flat => flat.Using(held => fun(() => canvas.DrawImage(held, bounds, s_sampling))()))
                 : Placed(canvas, cache, pane));
         });
