@@ -15,6 +15,7 @@ import { SyntheticApplication } from '#/synthetic-application';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { container, control, entry, frame, installation, instance, open, remembered, target, window } = SyntheticApplication;
+const canvasRefusal = AutomationError.of({ _tag: 'NotOpen' }, 'canvas');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -135,9 +136,9 @@ it.effect('opens what hides a remembered control first, names the step that bloc
 );
 
 it.effect.each([
-    { reply: 'draws', answer: Effect.succeed({ member: 'canvas', approximated: [] }), sent: [] as const, expected: Action.StepOutcome.make({ proof: 'accepted', route: Action.Route.cases.source.make({ member: 'canvas', approximated: [] }) }) },
-    { reply: 'refuses', answer: Effect.fail(AutomationError.of({ _tag: 'NotOpen' }, 'canvas')), sent: [[{ _tag: 'pointer', pointer: [150, 320], path: [], modifiers: [], windows: [window.number] }]] as const, expected: Action.StepOutcome.make({ proof: 'delivered' }) },
-])('hands a pointer on a linked canvas to its source, and presses the screen itself only where the source refuses: $reply', ({ answer, sent, expected }) =>
+    { reply: 'draws', answer: Effect.succeed({ member: 'canvas', approximated: [] }), expected: Result.succeed(Action.StepOutcome.make({ proof: 'accepted', route: Action.Route.cases.source.make({ member: 'canvas', approximated: [] }) })) },
+    { reply: 'refuses', answer: Effect.fail(canvasRefusal), expected: Result.fail(AutomationError.normalize(canvasRefusal)) },
+])('delivers a canvas pointer only once and returns the linked source’s outcome: $reply', ({ answer, expected }) =>
     Effect.gen(function* () {
         const [operated, acted] = yield* Effect.all([Ref.make(0), Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([])]);
         const toolbar = InterfaceDescription.fromToolbar({
@@ -156,10 +157,10 @@ it.effect.each([
         yield* run(linked(InterfaceIndex.read(target)));
         const { value } = yield* run(linked(Act.run(yield* decodeAct({ steps: [{ pointer: [25, 60] }] }))));
         assert.strictEqual(yield* Ref.get(operated), 1);
-        assert.deepStrictEqual(yield* Ref.get(acted), sent);
+        assert.deepStrictEqual(yield* Ref.get(acted), []);
         assert.deepStrictEqual(
             value.steps.map(({ outcome }) => outcome),
-            [Result.succeed(expected)],
+            [expected],
         );
     }),
 );

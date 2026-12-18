@@ -46,7 +46,7 @@ const input = <Position extends Schema.Top>(position: Position) =>
     }).check(pointed, paced);
 const Kind = Schema.Literals(['source', 'accessibility', 'window', 'focused']);
 const Route = Object.assign(Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber } }), { Kind });
-const from = Schema.optionalKey(Kind.pick(['accessibility', 'window', 'focused']));
+const NativeRoute = Schema.optionalKey(Kind.pick(['accessibility', 'window', 'focused']));
 
 class StepOutcome extends Schema.Opaque<StepOutcome>()(
     Schema.Struct({
@@ -91,11 +91,11 @@ const Action = {
     Route,
     Policy: Schema.Struct({
         observe: Schema.Literals(['diagnostics', 'files', 'foreground', 'pixels', 'pasteboard', 'pasteboardText']).pipe(Schema.Array, Schema.optionalKey),
-        through: Schema.optionalKey(Kind.pick(['accessibility', 'window', 'focused'])),
+        through: NativeRoute,
         batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])),
     }),
     Step: Schema.Union([
-        Schema.TaggedStruct('key', { key: Schema.optionalKey(Element.Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Element.Ref), ...Timing, from }).check(
+        Schema.TaggedStruct('key', { key: Schema.optionalKey(Element.Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Element.Ref), ...Timing, from: NativeRoute }).check(
             paced,
             Schema.makeFilter(
                 ({ key, text, modifiers: held = [], hold = Duration.zero, edge }: { readonly key?: unknown; readonly text?: string; readonly modifiers?: readonly (typeof Element.Modifier.Type)[]; readonly hold?: Duration.Duration; readonly edge?: string }) =>
@@ -103,8 +103,8 @@ const Action = {
                 { expected: 'key or text; multi-character text cannot use hold, edge, command, or control' },
             ),
         ),
-        input(Schema.Union([Element.Ref, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
-        Schema.TaggedStruct('press', { at: Element.Ref, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])), range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])), from }).check(
+        input(Schema.Union([Element.Ref, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: Element.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from: NativeRoute }), { unsafePreserveChecks: true }),
+        Schema.TaggedStruct('press', { at: Element.Ref, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Schema.Union([Element.Value, Element.Frame])), range: Schema.optionalKey(Schema.Union([Element.TextRange, Schema.String])), from: NativeRoute }).check(
             Schema.makeFilter(({ action, to, range }) => action !== 'AXRaise' && (range === undefined || to === undefined || Predicate.isString(to)), { expected: 'action other than AXRaise, and to as text beside range' }),
         ),
         Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Element.Modifier), hold: Span }),

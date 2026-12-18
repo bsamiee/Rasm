@@ -45,7 +45,14 @@ const point = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.
     const wanted = yield* Option.map(Option.fromUndefinedOr(within), (at) =>
         Option.match(
             Array.findFirst(windows(state), ({ number }) => number === at),
-            { onSome: ({ number }) => Effect.succeed<number | undefined>(number), onNone: () => Effect.map(InterfaceIndex.reach(target, at), (node) => (node.live ? Array.lastNonEmpty(node.containers).window : undefined)) },
+            {
+                onSome: ({ number }) => Effect.succeed(number),
+                onNone: () =>
+                    InterfaceIndex.reach(target, at).pipe(
+                        Effect.map((node) => (node.live ? Array.lastNonEmpty(node.containers).window : undefined)),
+                        Effect.filterOrFail(Predicate.isNumber, () => McpSchema.InvalidParams.make({ message: `No live window for ${at}` })),
+                    ),
+            },
         ),
     ).pipe(Effect.transposeOption);
     const held = windows(state).flatMap(({ number, onScreen }) => viewed.pipe(HashMap.get(number), Option.toArray).filter((image) => onScreen && image.instance === instance && Option.getOrElse(wanted, () => number) === number));
@@ -61,9 +68,9 @@ const point = Effect.fnUntraced(function* (target: Effect.Success<typeof Target.
     return ([x, y]: readonly [x: number, y: number], inside: typeof Number.isLessThan = Number.isLessThan) =>
         Result.flatMap(current, (image) =>
             Option.match(image, {
-                onNone: () => Result.succeed({ at: Tuple.make(x, y), windows: Array.empty<number>() }),
+                onNone: () => Result.succeed({ at: Tuple.make(x, y), windows: Option.toArray(wanted) }),
                 onSome: ({ frame: [[left, top], [across, down]], width, height, windows: shown }) =>
-                    Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: [...shown] }).pipe(
+                    Result.succeed({ at: Tuple.make(left + (x * across) / width, top + (y * down) / height), windows: Option.match(wanted, { onNone: () => [...shown], onSome: (number) => [number] }) }).pipe(
                         Result.filterOrFail(
                             () => x >= 0 && y >= 0 && inside(x, width) && inside(y, height),
                             () => McpSchema.InvalidParams.make({ message: `point ${x},${y} outside image of ${width} by ${height} pixels` }),
