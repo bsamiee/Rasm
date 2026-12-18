@@ -116,8 +116,9 @@ const readPreset = Effect.fnUntraced(function* (preset: string, record: string, 
         memberInputs: inputs.filter((at) => selectedTriplets.has(at) || posix.extname(at) !== '.cmake' || !overlayRoots.has(posix.dirname(at))),
         failed: reply.failed,
         recorded: reply.recorded,
+        graphInputs: [...reply.graphInputs, ...triplets],
         listed: reply.globbed.map(Struct.get('glob')).filter(NxWorkspace.isContained),
-        staleInputs: reply.failed === undefined ? yield* reply.staleInputs(context.glob) : [],
+        staleInputs: reply.failed === undefined ? yield* reply.staleInputs(context.glob, reply.graphInputs) : [],
         tidy: reply.tidy,
         cachePatterns: reply.cachePatterns,
         vcpkg: manifest,
@@ -361,6 +362,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const graphed = Record.getSomes(projects);
     const refresh = `nx run ${graphed[tree]?.name ?? named}:${configureTarget}`;
     const recorded = Array.dedupe(readings.flatMap(Struct.get('recorded')));
+    const graphInputs = Array.dedupe(readings.flatMap(Struct.get('graphInputs')));
     const staleReadings = readings.filter(({ staleInputs }) => Array.isReadonlyArrayNonEmpty(staleInputs));
     const allEdges = readings.flatMap(Struct.get('edges')).toSorted((l, r) => Number(l.type !== DependencyType.static) - Number(r.type !== DependencyType.static));
     return {
@@ -374,8 +376,8 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 return `${file}: File API replies of configure presets ${held.map(Struct.get('preset')).join(', ')} predate their CMake inputs (${Record.collect(drifted, (c, rows) => `${c} ${rows.map(Struct.get('at')).join(', ')}`).join('; ')}), so the graph holds the projects and edges of an earlier configure, ${refresh} refreshes them`;
             }),
         ],
-        sources: Array.dedupe([...presets.tracked, listFile, '.gitignore', ...readings.flatMap(({ inputs, members }) => [...inputs, ...members.map(Struct.get('manifest'))]), ...recorded.filter(NxWorkspace.isContained)]),
-        listings: Array.dedupe(readings.flatMap(Struct.get('listed'))),
+        sources: Array.dedupe([...presets.tracked, listFile, '.gitignore', ...readings.flatMap(({ members }) => members.map(Struct.get('manifest'))), ...graphInputs.filter(NxWorkspace.isContained)]),
+        listings: Array.dedupe([...readings.flatMap(Struct.get('listed')), ...Array.difference(recorded, graphInputs).filter(NxWorkspace.isContained).map(escapeGlob)]),
         installed: Array.dedupe([
             ...Array.difference(Array.dedupe([presets.user, ...presetFiles]), presets.tracked).map((at) => join(workspaceRoot, at)),
             ...configures.map((preset) => presets.record(preset)),

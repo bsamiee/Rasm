@@ -80,7 +80,7 @@ const Presets = Schema.fromJsonString(
     }),
 );
 
-const RecordFile = Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['preset', 'folder'], Schema.String), ...Struct.Record(['index', 'failed', 'stamp'], optStr), rejected: optBool }));
+const RecordFile = Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['preset', 'folder'], Schema.String), stamp: optStr, rejected: optBool }));
 const encodeRecord = Schema.encodeEffect(RecordFile);
 const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.Struct(Struct.Record(KINDS, Schema.Struct({ jsonFile: Schema.String }))).pipe(Schema.optionalKey) }) }));
 const TargetRef = Schema.Struct({ jsonFile: Schema.String, projectIndex: Schema.Int });
@@ -108,7 +108,7 @@ const Target = Schema.fromJsonString(
         artifacts: Paths,
         compileGroups: Schema.Struct({ language: Schema.String, includes: Paths }).pipe(Schema.Array, Schema.optionalKey),
         interfaceIncludes: Paths,
-        fileSets: Schema.Struct({ name: Schema.String, visibility: Schema.Literals(['PRIVATE', 'PUBLIC', 'INTERFACE']), sources: SourceFiles }).pipe(Schema.Array, Schema.optionalKey),
+        fileSets: Schema.Struct({ name: Schema.String, type: optStr, visibility: Schema.Literals(['PRIVATE', 'PUBLIC', 'INTERFACE']), sources: SourceFiles }).pipe(Schema.Array, Schema.optionalKey),
         link: Schema.optionalKey(Schema.Struct({ commandFragments: Schema.Struct(Struct.Record(['fragment', 'role'], Schema.String)).pipe(Schema.Array, Schema.optionalKey) })),
         ...Struct.Record(['linkLibraries', 'interfaceLinkLibraries', 'compileDependencies', 'interfaceCompileDependencies', 'objectDependencies', 'orderDependencies', 'dependencies'], DepRef),
         ...Struct.Record(['sources', 'interfaceSources'], SourceFiles),
@@ -412,7 +412,6 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
 const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: string, located: Effect.Success<ReturnType<typeof locate>>) {
     const fs = yield* FileSystem.FileSystem;
     const read = <S extends Schema.Top>(schema: S, { jsonFile }: { readonly jsonFile: string }) => NxWorkspace.decodeFile(schema, join(located.reply, jsonFile));
-    const configured = yield* fs.stat(join(located.reply, located.index));
     const kinds = yield* Effect.flatMap(read(Index, { jsonFile: located.index }), ({ reply }) => Effect.fromNullishOr(reply[CLIENT]));
     const [{ paths, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeFiles, kinds['cmakeFiles-v1']), read(Toolchains, kinds['toolchains-v1']), read(Cache, kinds['cache-v2'])], UNBOUNDED);
     const source = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(paths.source, at));
@@ -446,6 +445,10 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
                     ...target,
                     root,
                     files: sourceFiles([...sources, ...interfaceSources, ...fileSets.flatMap((s) => s.sources ?? [])], source),
+                    headers: sourceFiles([
+                        ...fileSets.filter(({ type }) => type === 'HEADERS').flatMap(({ sources = [] }) => sources),
+                        ...[...sources, ...interfaceSources].filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((i) => fileSets[i]?.type === 'HEADERS')),
+                    ], source),
                     interfaceFiles: sourceFiles([...interfaceSources, ...sources.filter(({ fileSetIndexes = [] }) => fileSetIndexes.some((i) => exposed[i] === true)), ...fileSets.flatMap((s, i) => (exposed[i] === true ? (s.sources ?? []) : []))], source),
                     generatedArtifacts: Array.dedupe(generated.filter(({ isGenerated }) => isGenerated === true).map(({ path }) => source(path))).filter(NxWorkspace.isContained),
                     linkFiles: linkPaths.map(source),
@@ -463,6 +466,9 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
     const defined = targets.filter((t) => t.imported !== true && t.backtraceGraph.nodes[t.backtrace ?? -1]?.command !== undefined);
     const imported = targets.filter((t) => t.imported === true);
     const byId = new Map([...defined, ...imported].map((t) => [t.id, t] as const));
+    const headers = new Set(defined.flatMap(Struct.get('headers')));
+    const scripts = new Set(targets.flatMap(({ backtraceGraph }) => backtraceGraph.files.map(source)));
+    const graphInputs = recorded.filter((at) => scripts.has(at) || !headers.has(at));
     return {
         ...located,
         buildType: Option.getOrUndefined(variable('CMAKE_BUILD_TYPE')),
@@ -475,12 +481,14 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
         built,
         projects,
         recorded,
+        graphInputs,
         globbed,
         targets: defined,
         imported,
         byId,
-        staleInputs: Effect.fnUntraced(function* <E>(list: (globs: readonly string[]) => Effect.Effect<readonly (readonly string[])[], E>) {
-            const inputs = new Set(recorded);
+        staleInputs: Effect.fnUntraced(function* <E>(list: (globs: readonly string[]) => Effect.Effect<readonly (readonly string[])[], E>, contentInputs: readonly string[] = recorded) {
+            const configured = yield* fs.stat(join(located.reply, located.index));
+            const inputs = new Set(contentInputs);
             const listed = globbed.filter(({ glob }) => NxWorkspace.isContained(glob));
             const [held, found] = yield* Effect.all(
                 [
@@ -643,7 +651,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 ? Effect.succeedNone
                 : NxWorkspace.decodeFile(RecordFile, record).pipe(
                       Effect.filterOrFail((e) => e.stamp === stamp && e.rejected !== true),
-                      Effect.flatMap(({ index }) => this.reply(record).pipe(Effect.filterOrFail((latest) => latest.failed === undefined && index === latest.index))),
+                      Effect.flatMap(() => this.reply(record).pipe(Effect.filterOrFail((latest) => latest.failed === undefined))),
                       Effect.tap(({ staleInputs }) =>
                           Effect.filterOrFail(
                               staleInputs((patterns) => Effect.forEach(patterns, (q) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [q])))),
@@ -669,7 +677,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     yield* run(['cmake', '--preset', preset, ...words], { cwd, stdout: 'inherit', stderr: 'inherit' }).pipe(
                         Effect.onExit((exit) =>
                             locate(record).pipe(
-                                Effect.flatMap((located) => writeRecord({ preset, ...located, ...(stamp !== undefined && { stamp, rejected: Exit.isFailure(exit) }) })),
+                                Effect.flatMap(({ folder }) => writeRecord({ preset, folder, ...(stamp !== undefined && { stamp, rejected: Exit.isFailure(exit) }) })),
                                 Effect.ignore,
                             ),
                         ),
