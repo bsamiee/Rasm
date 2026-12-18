@@ -119,7 +119,7 @@ public static class Solutions {
                             : [];
                     }
                 }).Bind(static held => Calls.Each(held.Filter(static document => document.State is not (DocumentState.Closing or DocumentState.Closed))
-                    .Map(static document => IO.lift(() => ignore(document.Solution.Start())))).Map(unit)))
+                    .Map(static document => IO.lift(() => Optional(document.Solution.Start())))).Map(unit)))
             from stopped in IO.lift(() => tracked.Iter(static document => document.Solution.Stop()))
             from value in body
             select value).Bracket();

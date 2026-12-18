@@ -35,8 +35,9 @@ public sealed class RouteTests {
             Assert.Equal(new Point3d(0, rise, 0), path.Last);
             Assert.True(path.BoundingBox.Max.X >= width + stub);
             Assert.True(path.BoundingBox.Min.X <= -stub);
-            Assert.All(path.GetSegments(), static line => Assert.True(line.FromX == line.ToX != (line.FromY == line.ToY)));
-            Assert.All(path.GetSegments().Zip(path.GetSegments().Skip(1)), static corner =>
+            Line[] segments = Assert.IsType<Line[]>(path.GetSegments());
+            Assert.All(segments, static line => Assert.True(line.FromX == line.ToX != (line.FromY == line.ToY)));
+            Assert.All(segments.Zip(segments.Skip(1)), static corner =>
                 Assert.Equal(0d, corner.First.Direction * corner.Second.Direction));
         });
 

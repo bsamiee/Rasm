@@ -113,14 +113,14 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                         .Bind(replaced => IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(replaced, styled, quiet: true), RhinoReason.Declined, key).Map(_ => replaced))),
                     None: () => ObjectEdits.Add(document, [new GeometryPair(shape, Some(styled))]).Bind(added => IO.lift(added.Head.ToFin(Fault.Of(RhinoReason.Declined, key)))))
                 from found in IO.lift(() => Conversions.Required(document.Objects.FindId(written), subject: key))
-                from keyed in IO.lift(fun(() => key.AssignToObject(found)))
+                from keyed in IO.lift(() => key.AssignToObject(found))
                 select written,
             File3dm file =>
                 from written in Scopes.Acquired(
                     IO.lift(() => Conversions.Present(file.Objects.Add(shape, styled)).ToFin(Fault.Of(RhinoReason.Declined, key))),
                     id => IO.lift(() => Fault.Unless(file.Objects.Delete(id), RhinoReason.Declined, id))).Scoped(Some(staging))
                 from found in IO.lift(() => Conversions.Required(file.Objects.FindId(written), subject: key))
-                from keyed in IO.lift(fun(() => key.AssignToObject(found)))
+                from keyed in IO.lift(() => key.AssignToObject(found))
                 select written,
         });
 

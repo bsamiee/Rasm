@@ -164,10 +164,10 @@ public static class InterfaceBody {
     private static Source<Unit> Changes(IDocumentObject owner)
         => Optional(owner.Document)
             .Map(static document => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler,
-                handler => document.Solution.SolutionStopped -= handler).Signal)
+                handler => document.Solution.SolutionStopped -= handler).Signal())
             .Fold(
-                HostEvent.Of<ObjectEventArgs>(handler => owner.Expired += handler, handler => owner.Expired -= handler).Signal
-                    + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal,
+                HostEvent.Of<ObjectEventArgs>(handler => owner.Expired += handler, handler => owner.Expired -= handler).Signal()
+                    + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal(),
                 static (signals, stopped) => signals + stopped)
             .Feed;
 

@@ -15,8 +15,6 @@ namespace Rasm.Grasshopper.Styling;
 
 public static class CanvasAppearance {
 
-    // --- [APPEARANCE]
-
     public static HostAppearance Of(HostAppearance platform, Skin skin) {
         Shade normal = skin.Shades[ShadeKind.Normal];
         Font word = skin.Shape.FontWord;
@@ -42,7 +40,7 @@ public static class CanvasAppearance {
             };
     }
 
-    public static HostEvent<Unit> Changed { get; } = GrasshopperTheme.Changed.Signal;
+    public static HostEvent<Unit> Changed { get; } = GrasshopperTheme.Changed.Signal();
 
     public static Option<ToneField> Beneath(Skin skin) {
         float background = (float)EtoAppearance.Tone(skin.Canvas.Background).RelativeLuminance;

@@ -32,7 +32,7 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
         => Tagged.Fields<TMeta>.All
             .FoldM(Kept, (meta, field) => ShapeArchive.Held(field.Member, Meta).Match(
                 Some: value => field.Field.Write(meta, value),
-                None: Fin<MetaData> () => meta.Remove([field.Field.Name])))
+                None: Fin<MetaData> () => meta.Remove([field.Field.Name]) ?? MetaData.Empty))
             .As()
             .Map(meta => Garden.Pear(Value, meta));
 }

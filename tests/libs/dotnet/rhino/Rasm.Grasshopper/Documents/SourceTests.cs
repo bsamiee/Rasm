@@ -53,8 +53,8 @@ public sealed class SourceTests(Fixtures fixtures) {
             from second in Solutions.Solve(newer, SolutionMode.Headless)
             let id = graph.Component.InstanceId
             select new[] {
-                Assert.Single(Definition.Output<double>(older.Objects.FindComponent(id)).AllItems),
-                Assert.Single(Definition.Output<double>(newer.Objects.FindComponent(id)).AllItems),
+                Assert.Single(Definition.Output<double>(Assert.IsType<Component>(older.Objects.FindComponent(id), exactMatch: false)).AllItems),
+                Assert.Single(Definition.Output<double>(Assert.IsType<Component>(newer.Objects.FindComponent(id), exactMatch: false)).AllItems),
             }).Bracket());
         Assert.Equal([4d, 16d], differences);
     }
@@ -77,7 +77,7 @@ public sealed class SourceTests(Fixtures fixtures) {
             from recovered in new GrasshopperSource.Recovered(entry).Open(new Opening())
             let state = recovered.Modified
             from report in Solutions.Solve(recovered, SolutionMode.Headless)
-            select (Assert.Single(Definition.Output<double>(recovered.Objects.FindComponent(graph.Component.InstanceId)).AllItems),
+            select (Assert.Single(Definition.Output<double>(Assert.IsType<Component>(recovered.Objects.FindComponent(graph.Component.InstanceId), exactMatch: false)).AllItems),
                 state, recovered.File.Path)).Bracket());
         Assert.Equal((expected, modified, original), (value, changed, path));
     }

@@ -84,7 +84,7 @@ internal sealed class WidgetInstances<TState>(
     }
 
     public StateSource<TState> State
-        => new(IO.lift(() => Cells.Map(static cell => cell.Value.State).Strict()), HostEvent.Of(_version).Signal.Feed, commit => Committed(Cells, commit)) { Locked = Locked };
+        => new(IO.lift(() => Cells.Map(static cell => cell.Value.State).Strict()), HostEvent.Of(_version).Signal().Feed, commit => Committed(Cells, commit)) { Locked = Locked };
 
     private IO<HashSet<Key>> Locked => IO.lift(() => toHashSet(links.Filter(static link => Driven(link.Parameter)).Map(static link => link.Link.Key)));
 
@@ -132,7 +132,7 @@ internal sealed class WidgetInstances<TState>(
     private IO<(Ref<Instance<TState>> Cell, ShownWidget Widget)> Shown(Instance<TState> row)
         => from cell in IO.lift(() => Ref(row))
            from shown in widget.Widget.Show(new WidgetSource<TState>.State(
-               new StateSource<TState>(IO.lift(() => Seq(cell.Value.State)), HostEvent.Of(cell).Signal.Feed, commit => Committed(Seq(cell), commit)) { Locked = Locked },
+               new StateSource<TState>(IO.lift(() => Seq(cell.Value.State)), HostEvent.Of(cell).Signal().Feed, commit => Committed(Seq(cell), commit)) { Locked = Locked },
                new WidgetHost.Overlay { Owner = Some(owner.InstanceId) }) {
                Presence = IO.lift(() => cell.Value.Presence),
                Follows = true,
@@ -282,11 +282,11 @@ internal sealed class WidgetInstances<TState>(
            from reset in Scopes.Released(_gesture.Exchange(static _ => None).Map(unit))
            let display = document.Display
            let changes = MainLoop.Idle.Choose(_ => Some((display.Enabled, display.OnlySelected, display.DrawWires, display.DrawMeshes, display.Guises, Defaults.UserDefault)))
-               .Distinct(static _ => unit, static settings => settings).Signal
-           from dressed in (HostEvent.Of<ObjectEventArgs>(handler => owner.SelectedChanged += handler, handler => owner.SelectedChanged -= handler).Signal
-                   + HostEvent.Of<ObjectEventArgs>(handler => owner.ActivityChanged += handler, handler => owner.ActivityChanged -= handler).Signal
-                   + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal
-                   + HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler).Signal
+               .Distinct(static _ => unit, static settings => settings).Signal()
+           from dressed in (HostEvent.Of<ObjectEventArgs>(handler => owner.SelectedChanged += handler, handler => owner.SelectedChanged -= handler).Signal()
+                   + HostEvent.Of<ObjectEventArgs>(handler => owner.ActivityChanged += handler, handler => owner.ActivityChanged -= handler).Signal()
+                   + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal()
+                   + HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler).Signal()
                    + changes)
                .Within(_ => Dressed)
            select unit;

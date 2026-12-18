@@ -193,10 +193,11 @@ public sealed record GrasshopperTheme(string Name) {
                 + Signal(static handler => Layout.LayoutConstantsChanged += handler, static handler => Layout.LayoutConstantsChanged -= handler)
                 + Signal(static handler => Settings.DarkModeChanged += handler, static handler => Settings.DarkModeChanged -= handler)
                 + Monoid.combine(Seq<Settings.Setting>(Settings.Animations, Settings.TypefaceSans, Settings.TypefaceSerif, Settings.TypefaceMono, Settings.TypefaceScript)
-                    .Map(static setting => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal));
+                    .Map(static setting => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal()));
             return IO.lift(() => deliver(SkinServer.CurrentSkin)).Bind(_ => changes.Subscribe(_ => deliver(SkinServer.CurrentSkin)));
 
-            static HostEvent<Unit> Signal(Action<EventHandler> add, Action<EventHandler> remove) => HostEvent.Of<EventHandler, EventArgs>(add, remove, static react => (_, args) => react(args)).Signal;
+            static HostEvent<Unit> Signal(Action<EventHandler> add, Action<EventHandler> remove)
+                => HostEvent.Of<EventHandler, EventArgs>(add, remove, static react => (_, args) => react(args)).Signal();
         });
 }
 

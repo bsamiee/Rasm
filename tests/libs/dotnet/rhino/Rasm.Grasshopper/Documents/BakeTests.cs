@@ -69,7 +69,7 @@ public sealed class BakeTests(Fixtures fixtures) {
             let id = Assert.Single(original)
             from moved in IO.lift(() => {
                 Assert.True(target.Objects.Replace(id, new Point3d(13, 0, 0)));
-                Assert.Equal(BakeDataState.Expired, BakeTarget.Harvest(target.Objects.FindId(id)).State);
+                Assert.Equal(BakeDataState.Expired, BakeTarget.Harvest(Assert.IsType<PointObject>(target.Objects.FindId(id))).State);
             })
             from written in new Bake("span", process, Points(31)) { Edited = mode }.Into(target)
             from observed in IO.lift(() => {

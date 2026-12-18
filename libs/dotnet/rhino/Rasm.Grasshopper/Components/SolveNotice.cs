@@ -27,18 +27,18 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
 
     public static SolveNotice Warning(string text, Option<string> details = default) => new(MessageLevel.Warning, text) { Details = details };
 
-    public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error) => toSeq(error.AsIterable()).Choose(leaf => Notice(leaf, absent)).Strict();
+    public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error) => error.FoldM(leaf => Notice(leaf, absent).ToSeq()).As();
 
     private static Option<SolveNotice> Notice(Error leaf, MessageLevel absent)
         => leaf.Is(Errors.Cancelled) ? None : Some(new SolveNotice(
-            leaf.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing) ? absent : MessageLevel.Error,
+            leaf.Only(RhinoReason.Missing) ? absent : MessageLevel.Error,
             leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) });
 
     internal static Unit Reported(IDataAccess access, Error error, MessageLevel absent = MessageLevel.Error)
-        => toSeq(error.AsIterable()).Iter(leaf => Notice(leaf, absent).Iter(notice => {
-            _ = leaf.IsExceptional ? Session.Failed(leaf) : unit;
-            _ = notice.Sent(access);
-        }));
+        => error.FoldM(leaf => Notice(leaf, absent).Map(notice => (Leaf: leaf, Notice: notice)).ToSeq()).As()
+            .Iter(row => when(row.Leaf.IsExceptional, IO.lift(() => Session.Failed(row.Leaf))).As() >> IO.lift(() => row.Notice.Sent(access)))
+            .As()
+            .Run();
 
     internal Unit Sent(IDataAccess access) {
         MessageAction[] actions = [.. Remedies.Map(static remedy => remedy.Action)];

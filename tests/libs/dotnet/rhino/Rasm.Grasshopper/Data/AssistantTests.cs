@@ -115,7 +115,7 @@ public sealed class AssistantTests {
                 Seq<(int Part, int Group, double Length)> parts = ids.Map(id => {
                     File3dmObject row = Assert.IsType<File3dmObject>(read.Objects.FindId(id));
                     Assert.Equal(BakeDataState.Valid, BakeKey.HarvestFromObject(row, out BakeKey key));
-                    return (key.PartIndex, Assert.Single(row.Attributes.GetGroupList()), Assert.IsType<Curve>(row.Geometry, exactMatch: false).GetLength());
+                    return (key.PartIndex, Assert.Single(Assert.IsType<int[]>(row.Attributes.GetGroupList())), Assert.IsType<Curve>(row.Geometry, exactMatch: false).GetLength());
                 }).Strict();
                 Assert.Equal([(0, 3d), (1, 4d)], parts.Map(static part => (part.Part, part.Length)));
                 Assert.Single(parts.Map(static part => part.Group).Distinct());

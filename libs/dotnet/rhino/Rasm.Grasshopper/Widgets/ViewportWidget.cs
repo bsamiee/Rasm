@@ -132,22 +132,17 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
 
     internal static Tree<T> Written(Tree<T> prior, HashMap<WidgetAddress, T> values) {
         ILookup<int, int> edits = values.Keys.ToLookup(static at => at.Twig, static at => at.Item);
-        int count = int.Max(prior.PathCount, edits.Select(static twig => twig.Key + 1).DefaultIfEmpty().Max());
-        int added = count - prior.PathCount;
-        Paths paths = (prior.PathCount, added) switch {
+        int count = values.Keys.Fold(static (held, at) => int.Max(held, at.Twig + 1), prior.PathCount);
+        return values.IsEmpty ? prior : Garden.TreeFromTwigs((prior.Paths.Last, count - prior.PathCount) switch {
             (_, 0) => prior.Paths,
-            (0, _) => Paths.CreateConsecutive(count, Paths.Zero.First, 0),
-            _ => new Paths(prior.Paths.Concat(Next(prior.Paths.Last, added))),
-        };
-        return values.IsEmpty ? prior : Garden.TreeFromTwigs(paths, prior.AllTwigs.Pad(count, Garden.TwigEmpty<T>()).Select((twig, index) =>
+            (null, _) => Paths.CreateConsecutive(count, Paths.Zero.First, 0),
+            ( { Length: > 0 } last, var added) when last.LastElement <= int.MaxValue - added
+                => new Paths(prior.Paths.Concat(Paths.CreateConsecutive(added, last.Offset(last.Length - 1, 1), last.Length - 1))),
+            ( { } last, var added) => new Paths(prior.Paths.Concat(Paths.CreateConsecutive(added, last + 0, last.Length))),
+        }, prior.AllTwigs.Pad(count, Garden.TwigEmpty<T>()).Select((twig, index) =>
             edits.Contains(index)
                 ? Garden.TwigFromPears(twig.Pears.Pad(edits[index].Max() + 1).Select((pear, item) =>
                     values.Find(new WidgetAddress(index, item)).Match(Some: value => Garden.Pear(value, pear?.Meta), None: () => pear)))
                 : twig));
     }
-
-    private static Paths Next(Grasshopper2.Data.Path last, int added)
-        => last.Length > 0 && last.LastElement <= int.MaxValue - added
-            ? Paths.CreateConsecutive(added, last.Offset(last.Length - 1, 1), last.Length - 1)
-            : Paths.CreateConsecutive(added, last + 0, last.Length);
 }
