@@ -6,10 +6,10 @@ import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { ReconciliationError } from '@rasm/database/errors';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Cause, Deferred, Effect, Fiber, FileSystem, Function, Layer, Predicate, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, FileSystem, Function, Layer, Predicate, Schema, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { reconciliationCases } from '#/reconciliation-cases';
-import { relationalCases } from '#/relational-cases';
+import { relationalCases, watchCommit } from '#/relational-cases';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,7 +38,6 @@ const domains = [
     { field: 'flag', refused: 2 },
     { field: 'body', refused: 'not JSON' },
 ] as const;
-const watched = Table.make('watched', { id: Schema.String, title: Schema.String });
 
 const records = Table.make('_cf_records', { id: Schema.String });
 const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
@@ -245,22 +244,5 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         }, Effect.provide(layer)),
     );
 
-    node.effect(
-        'invalidates a watch on commit alone, never for a transaction it rolls back',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Catalog.make({ tables: [watched] }));
-            const seen = yield* Deferred.make<void>();
-            const watcher = yield* Table.watch(watched, {}, { order: ['id'] }).pipe(
-                Stream.tap(() => Deferred.succeed(seen, undefined)),
-                Stream.take(2),
-                Stream.runCollect,
-                Effect.forkChild,
-            );
-            yield* Deferred.await(seen);
-            const aborted = yield* sql.withTransaction(Table.insert(watched, [{ id: 'rolled', title: 'Aborted' }]).pipe(Effect.andThen(Effect.fail(new Cause.IllegalArgumentError('abort'))))).pipe(Effect.flip);
-            yield* sql.withTransaction(Table.insert(watched, [{ id: 'kept', title: 'Committed' }]));
-            assert.deepStrictEqual({ aborted: aborted._tag, snapshots: yield* Fiber.join(watcher) }, { aborted: 'IllegalArgumentError', snapshots: [[], [{ id: 'kept', title: 'Committed' }]] });
-        }),
-    );
+    node.effect('invalidates a watch on commit alone, never for a transaction it rolls back', () => watchCommit);
 });

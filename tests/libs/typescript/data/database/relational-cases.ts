@@ -5,7 +5,7 @@ import { Engine } from '@rasm/database/engine';
 import { ReconciliationError } from '@rasm/database/errors';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
-import { Array, BigDecimal, DateTime, Effect, Option, Order, Result, Schema, Stream, Struct } from 'effect';
+import { Array, BigDecimal, Cause, DateTime, Deferred, Effect, Fiber, Option, Order, Result, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlResolver } from 'effect/sql';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -424,6 +424,24 @@ const relationalCases = (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient 
     );
 };
 
+const watchCommit = Effect.gen(function* () {
+    const watched = Table.make('watched', { id: Schema.String, title: Schema.String });
+    const sql = yield* SqlClient.SqlClient;
+    yield* Catalog.reconcile(Catalog.make({ tables: [watched] }));
+    const seen = yield* Deferred.make<void>();
+    const watcher = yield* Table.watch(watched, {}, { order: ['id'] }).pipe(
+        Stream.tap(() => Deferred.succeed(seen, undefined)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+    );
+    yield* Deferred.await(seen);
+    const aborted = yield* sql.withTransaction(Table.insert(watched, [{ id: 'rolled', title: 'Aborted' }]).pipe(Effect.andThen(Effect.fail(new Cause.IllegalArgumentError('abort'))))).pipe(Effect.flip);
+    const committed = { id: 'kept', title: 'Committed' };
+    yield* sql.withTransaction(Table.insert(watched, [committed]));
+    assert.deepStrictEqual({ aborted: aborted._tag, snapshots: yield* Fiber.join(watcher) }, { aborted: 'IllegalArgumentError', snapshots: [[], [committed]] });
+});
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { relationalCases };
+export { relationalCases, watchCommit };

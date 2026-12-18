@@ -2,6 +2,10 @@ import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
+import { Act } from '@rasm/automation-tools/handlers/act';
+import { Inspect } from '@rasm/automation-tools/handlers/inspect';
+import { Target } from '@rasm/automation-tools/target';
+import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
@@ -11,7 +15,7 @@ import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { container, control, entry, instance, open, remembered, target } = SyntheticApplication;
+const { container, control, entry, installation, instance, open, remembered, target } = SyntheticApplication;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,6 +26,33 @@ const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ app
 const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: remembered('Past') }) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+it.effect.each(['Inspect', 'Act refresh'] as const)('%s reads only the known container', (operation) =>
+    Effect.gen(function* () {
+        const scopes = yield* Ref.make<readonly (typeof Element.ReadScope.Type)[]>([]);
+        const main = container(1, 'main', { title: 'Inbox', children: [] });
+        const subject = control(3, 'subject', { text: 'Subject', kind: 'text' });
+        const draft = container(2, 'draft', { title: 'New Message', children: [subject] });
+        const { run } = yield* open({
+            read: (scope) =>
+                Ref.update(scopes, Array.append(scope)).pipe(
+                    Effect.as(
+                        Match.value(scope).pipe(
+                            Match.when({ _tag: 'container', ref: draft.ref }, () => ({ sequence: 2, elements: [draft] })),
+                            Match.tag('application', () => ({ sequence: 1, elements: [main, draft] })),
+                            Match.orElse(() => ({ sequence: 1, elements: [] })),
+                        ),
+                    ),
+                ),
+            client: { act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'value' }))], state: instance.state, released: [] }) },
+        });
+        yield* run(Target.set({ row: installation, instance: instance.instance }));
+        yield* run(InterfaceIndex.read(target));
+        yield* Ref.set(scopes, []);
+        yield* operation === 'Inspect' ? run(Inspect.run({ in: draft.ref })) : run(Act.run({ steps: [{ _tag: 'press', at: subject.ref, to: 'Hello' }] }));
+        assert.deepStrictEqual(yield* Ref.get(scopes), [{ _tag: 'container', ref: draft.ref }]);
+    }),
+);
 
 it.effect('resolves a path by ordered ancestry and rejects the same leaf without its disambiguating parent', () =>
     Effect.gen(function* () {

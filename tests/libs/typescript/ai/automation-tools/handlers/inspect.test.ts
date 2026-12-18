@@ -226,27 +226,3 @@ it.effect('names the other tools seen with the cursor shown, the active tool lef
     }),
 );
 
-it.effect('scopes inspect in a known container without re-reading the full application', () =>
-    Effect.gen(function* () {
-        const scopes = yield* Ref.make<readonly (typeof Element.ReadScope.Type)[]>([]);
-        const main = container(1, 'main', { title: 'Inbox', children: [] });
-        const draft = container(2, 'draft', { title: 'New Message', children: [control(3, 'subject', { text: 'Subject', kind: 'text' })] });
-        const { run } = yield* open({
-            read: (scope) =>
-                Ref.update(scopes, (held) => [...held, scope]).pipe(
-                    Effect.as(
-                        Match.value(scope).pipe(
-                            Match.when({ _tag: 'container', ref: 2 }, () => ({ sequence: 2, elements: [draft] })),
-                            Match.when({ _tag: 'application' }, () => ({ sequence: 1, elements: [main, draft] })),
-                            Match.orElse(() => ({ sequence: 1, elements: [] })),
-                        ),
-                    ),
-                ),
-        });
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(InterfaceIndex.read(target));
-        yield* Ref.set(scopes, []);
-        yield* run(Inspect.run({ in: 2 }));
-        assert.deepStrictEqual(yield* Ref.get(scopes), [{ _tag: 'container', ref: 2 }]);
-    }),
-);

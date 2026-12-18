@@ -8,9 +8,8 @@ import { Tools } from '@rasm/automation-tools/tools';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import type { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { Array, DateTime, Effect, Match, Number, Option, Ref, Result, Schema, Struct } from 'effect';
+import { Array, DateTime, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -78,32 +77,6 @@ it.effect('forwards unseen numeric refs directly to act', () =>
         const acted = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 59, to: 'Hello' }] })));
         assert.strictEqual(acted.value.steps.length, 1);
         assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 59, to: 'Hello' }]]);
-    }),
-);
-
-it.effect('scopes post-act refreshes without re-reading the full application', () =>
-    Effect.gen(function* () {
-        const scopes = yield* Ref.make<readonly (typeof Element.ReadScope.Type)[]>([]);
-        const main = container(1, 'main', { title: 'Inbox', children: [] });
-        const draft = container(2, 'draft', { title: 'New Message', children: [control(3, 'subject', { text: 'Subject', kind: 'text' })] });
-        const { run } = yield* open({
-            read: (scope) =>
-                Ref.update(scopes, (held) => [...held, scope]).pipe(
-                    Effect.as(
-                        Match.value(scope).pipe(
-                            Match.when({ _tag: 'container', ref: 2 }, () => ({ sequence: 2, elements: [draft] })),
-                            Match.when({ _tag: 'application' }, () => ({ sequence: 1, elements: [main, draft] })),
-                            Match.orElse(() => ({ sequence: 1, elements: [] })),
-                        ),
-                    ),
-                ),
-            client: { act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'value' }))], state: instance.state, released: [] }) },
-        });
-        yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(InterfaceIndex.read(target));
-        yield* Ref.set(scopes, []);
-        yield* run(Act.run(yield* decodeAct({ steps: [{ at: 3, to: 'Hello' }] })));
-        assert.deepStrictEqual(yield* Ref.get(scopes), [{ _tag: 'container', ref: 2 }]);
     }),
 );
 
