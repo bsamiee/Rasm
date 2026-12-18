@@ -10,6 +10,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -110,6 +111,14 @@ auto loft_curve_of(const rhino_loft_section& section) -> std::expected<std::uniq
         values::decode_optional(section.planar ? std::optional<const rhino_plane&>{section.plane} : std::nullopt, values::plane_of));
 }
 
+auto refitting(double accuracy) -> CArgsRhinoLoftEx {
+    CArgsRhinoLoft stated;
+    stated.m_refit_tolerance = accuracy;
+    CArgsRhinoLoftEx arguments;
+    arguments = stated;
+    return arguments;
+}
+
 auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, values::Rhino_error> {
     CArgsRhinoLoftEx arguments;
     const auto set_end = [&](const rhino_loft_end& end, auto condition, auto direction, auto match, auto use, auto point) {
@@ -126,28 +135,22 @@ auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, val
             values::decode_optional(end.has_point ? std::optional<const rhino_point&>{end.point} : std::nullopt, values::point_of));
     };
     return values::build_from(
-        [&](double tolerance, double angle_tolerance, double refit_tolerance, enum CArgsRhinoLoftEx::LoftType kind, CArgsRhinoLoftEx::LoftSimplify simplification) {
-            arguments.SetTolerance(tolerance);
-            arguments.SetAngleToleranceRadians(angle_tolerance);
-            arguments.SetLoftType(kind);
-            arguments.SetSimplifyMethod(simplification);
-            arguments.SetClosed(loft.closed);
-            arguments.SetSolid(loft.solid);
-            arguments.SetSplitAtTangents(loft.splits_at_tangents);
-            switch (simplification) {
-            case CArgsRhinoLoftEx::LoftSimplify::None:
-                return std::expected<void, values::Rhino_error>{};
-            case CArgsRhinoLoftEx::LoftSimplify::Rebuild:
-                arguments.SetRebuildPointCount(loft.rebuild_points);
-                return std::expected<void, values::Rhino_error>{};
-            case CArgsRhinoLoftEx::LoftSimplify::Refit:
-                return values::require(RhinoApp().ActiveDoc() != nullptr, values::Rhino_error::missing).transform([&] { arguments.SetRefitTolerance(refit_tolerance); });
-            }
-            std::unreachable();
+        [&](double tolerance, double angle_tolerance, enum CArgsRhinoLoftEx::LoftType kind, CArgsRhinoLoftEx::LoftSimplify simplification) {
+            return (simplification == CArgsRhinoLoftEx::LoftSimplify::Refit ? values::positive(loft.refit_tolerance).transform(refitting) : std::expected<CArgsRhinoLoftEx, values::Rhino_error>{})
+                .transform([&](const CArgsRhinoLoftEx& base) {
+                    arguments = base;
+                    arguments.SetTolerance(tolerance);
+                    arguments.SetAngleToleranceRadians(angle_tolerance);
+                    arguments.SetLoftType(kind);
+                    arguments.SetSimplifyMethod(simplification);
+                    arguments.SetClosed(loft.closed);
+                    arguments.SetSolid(loft.solid);
+                    arguments.SetSplitAtTangents(loft.splits_at_tangents);
+                    arguments.SetRebuildPointCount(loft.rebuild_points);
+                });
         },
         values::positive(loft.tolerance),
         values::positive(loft.angle_tolerance),
-        values::positive(loft.refit_tolerance),
         loft_kinds.decode(loft.kind),
         loft_simplifications.decode(loft.simplification))
         .and_then([&] {
@@ -301,15 +304,12 @@ auto intersection(const ON_Surface& first, const ON_Surface& second, const rhino
                 .and_then([&] { return values::require(curve_count <= static_cast<std::size_t>(std::numeric_limits<int>::max()) / components.size(), values::Rhino_error::out_of_range); })
                 .and_then([&] { return values::require(curve_count == 0U || output.Reserve(curve_count * components.size()) != nullptr, values::Rhino_error::out_of_memory); })
                 .transform([&] {
-                    std::vector<rhino_surface_crossing> rows;
-                    rows.reserve(crossings.UnsignedCount());
-                    const auto append_curves = [&](const ON_SSX_EVENT& event) { std::ranges::for_each(components, [&](auto curve) { output.Append(event.*curve); }); };
-                    constexpr auto skip = [](const ON_SSX_EVENT&) static noexcept {};
-                    std::ranges::for_each(crossings, [&](const ON_SSX_EVENT& event) {
-                        rows.push_back(crossing_of(event, output.Count()));
-                        event.IsCurveEvent() ? append_curves(event) : skip(event);
+                    std::vector<int> starts(crossings.UnsignedCount());
+                    std::transform_exclusive_scan(crossings.cbegin(), crossings.cend(), starts.begin(), 0, std::plus{}, [width = static_cast<int>(components.size())](const ON_SSX_EVENT& event) {
+                        return event.IsCurveEvent() ? width : 0;
                     });
-                    values::deliver(receiver, rows);
+                    std::ranges::for_each(curve_events, [&](const ON_SSX_EVENT& event) { std::ranges::for_each(components, [&](auto curve) { output.Append(event.*curve); }); });
+                    values::deliver(receiver, std::views::zip_transform(crossing_of, crossings, starts) | std::ranges::to<std::vector>());
                     std::ranges::for_each(curve_events, [&](ON_SSX_EVENT& event) { std::ranges::for_each(components, [&](auto curve) { event.*curve = nullptr; }); });
                     curves = std::move(output);
                 });

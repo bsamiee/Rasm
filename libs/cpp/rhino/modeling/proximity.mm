@@ -52,19 +52,11 @@ auto mesh_location(const ON_Mesh& mesh, const rhino_mesh_location& location) -> 
             return values::require(facet.IsValid(mesh.VertexCount()) && minimum >= -ON_SQRT_EPSILON && maximum <= 1.0 + ON_SQRT_EPSILON && sum_error <= ON_SQRT_EPSILON
                                        && (!triangle || std::abs(weights.back()) <= ON_SQRT_EPSILON),
                 values::Rhino_error::failed)
-                .and_then([&] {
-                    const bool sdk_weights = minimum >= 0.0 && maximum <= 1.0 && sum_error <= ON_ZERO_TOLERANCE && (!triangle || std::fpclassify(weights.back()) == FP_ZERO);
-                    const auto evaluated = [&] {
-                        ON_MESH_POINT point;
-                        return values::require(point.SetFacePoint(&mesh, location.face, weights.data()), values::Rhino_error::failed).transform([&point] { return point.m_P; });
-                    };
-                    const auto interpolated = [&] -> std::expected<ON_3dPoint, values::Rhino_error> {
-                        return ON_3dPoint{std::ranges::fold_left(std::views::zip(weights, facet.vi), ON_3dVector::ZeroVector, [&mesh](ON_3dVector sum, const auto& corner) {
-                            const auto& [weight, vertex] = corner;
-                            return sum + weight * ON_3dVector{mesh.Vertex(vertex)};
-                        })};
-                    };
-                    return sdk_weights && !mesh.HasDoublePrecisionVertices() ? evaluated() : interpolated();
+                .transform([&] {
+                    return ON_3dPoint{std::ranges::fold_left(std::views::zip(weights, facet.vi), ON_3dVector::ZeroVector, [&mesh](ON_3dVector sum, const auto& corner) {
+                        const auto& [weight, vertex] = corner;
+                        return sum + weight * ON_3dVector{mesh.Vertex(vertex)};
+                    })};
                 });
         })
         .and_then([](const ON_3dPoint& point) static { return values::require(point.IsValid(), values::Rhino_error::failed).transform([&point] { return std::bit_cast<rhino_point>(point); }); });

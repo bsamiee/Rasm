@@ -1,18 +1,35 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstddef>
-#include <thread>
+#include <cstdint>
 
 #include "rhino/document/files.h"
 #include "rhino/headless_document.hpp"
+#include "rhino/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on Rhino's main thread", "[rhino][document]") {
     REQUIRE(ready());
-    const rhino_rows ignored{.context = nullptr, .receive = [](void*, const void*, std::size_t) static {}};
-    rhino_status worker{};
-    std::jthread{[&] { worker = rhino_document_write_read(ownership.get(), ignored); }}.join();
-    CHECK(worker == rhino_status_declined);
-    CHECK(rhino_document_write_read(ownership.get(), ignored) == rhino_status_missing);
+    unsigned deliveries{};
+    const rhino_rows rows{.context = &deliveries, .receive = [](void* context, const void*, std::size_t) static { ++*static_cast<unsigned*>(context); }};
+    CHECK(test::off_main_thread(rhino_document_write_read, ownership.get(), rows) == rhino_status_declined);
+    CHECK(rhino_document_write_read(ownership.get(), rows) == rhino_status_missing);
+    CHECK(deliveries == 0U);
+}
+
+TEST_CASE("A terminated file target cannot silently select a prefix of the requested path", "[rhino][document]") {
+    ON::Begin();
+    constexpr std::array<std::uint16_t, 3> units{u'a', 0U, u'b'};
+    const CRhinoFileWriteOptions options;
+    const rhino_write_request request{
+        .options = &options,
+        .target = {.units = units.data(), .count = units.size()},
+        .stated = rhino_write_flags_none,
+        .values = rhino_write_flags_none,
+        .document = CRhinoDoc::NullRuntimeSerialNumber,
+        .reserved = 0U
+    };
+    CHECK(rhino_document_file_write(&request, {.context = nullptr, .receive = [](void*, const void*, std::size_t) static {}}) == rhino_status_invalid);
 }

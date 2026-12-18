@@ -9,7 +9,7 @@ project(rasm-rhino-viewport-tests LANGUAGES CXX OBJCXX)
 add_executable(rasm-rhino-viewport-tests depth_test.mm frames_test.mm views_test.mm)
 target_link_libraries(
     rasm-rhino-viewport-tests
-    PRIVATE rasm-rhino magic_enum::magic_enum Boost::scope rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenImageIO
+    PRIVATE rasm-rhino-suite rasm-rhino magic_enum::magic_enum Boost::scope rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenImageIO
 )
 set_target_properties(rasm-rhino-viewport-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
 reuse_rhino_headers(rasm-rhino-viewport-tests)

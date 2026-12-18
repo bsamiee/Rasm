@@ -51,23 +51,7 @@ public:
     }
 };
 
-struct Decoded_constraint {
-    ON_BendFaceConstraint constraint;
-    std::optional<int> trim{};
-    std::array<std::optional<int>, 2> sides{};
-    std::optional<int> pin{};
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename State, typename Step>
-auto converge(State seed, Step step) -> std::expected<void, values::Rhino_error> {
-    auto current = std::expected<std::optional<State>, values::Rhino_error>{std::move(seed)};
-    while (current.has_value() && current->has_value()) {
-        current = std::invoke(step, std::move(**current));
-    }
-    return current.transform([](const std::optional<State>&) static noexcept {});
-}
 
 // --- [EDGE_CHAINS]
 
@@ -200,96 +184,6 @@ auto combine_topology(const ON_Brep& brep, std::span<const std::int32_t> vertex_
 
 // --- [BENDING]
 
-auto side_of(const rhino_bend_constraint& row) -> std::expected<ON_Surface::ISO, values::Rhino_error> {
-    constexpr std::array sides{ON_Surface::W_iso, ON_Surface::S_iso, ON_Surface::E_iso, ON_Surface::N_iso};
-    const auto found = std::ranges::find(sides, row.trim_or_side, [](ON_Surface::ISO side) static { return static_cast<int>(side); });
-    return found == sides.end() ? std::unexpected{values::Rhino_error::invalid} : std::expected<ON_Surface::ISO, values::Rhino_error>{*found};
-}
-
-auto trim_of(const ON_BrepFace& face, const rhino_bend_constraint& row) -> std::expected<std::reference_wrapper<const ON_BrepTrim>, values::Rhino_error> {
-    const auto* const attached = face.Brep()->Trim({ON_COMPONENT_INDEX::brep_trim, row.trim_or_side});
-    return values::present(attached != nullptr && attached->Face() == &face ? attached : nullptr, values::Rhino_error::out_of_range);
-}
-
-auto paired_sides(ON_Surface::ISO side) -> std::array<std::optional<int>, 2> {
-    const bool along_u = side == ON_Surface::W_iso || side == ON_Surface::E_iso;
-    return {along_u ? static_cast<int>(ON_Surface::W_iso) : static_cast<int>(ON_Surface::S_iso), along_u ? static_cast<int>(ON_Surface::E_iso) : static_cast<int>(ON_Surface::N_iso)};
-}
-
-auto constraint_of(const ON_BrepFace& face, double tolerance, const rhino_bend_constraint& row, int position) -> std::expected<Decoded_constraint, values::Rhino_error> {
-    const auto accepted = [](bool set, Decoded_constraint decoded) static -> std::expected<Decoded_constraint, values::Rhino_error> {
-        return values::require(set, values::Rhino_error::invalid).transform([&] { return decoded; });
-    };
-    return values::visit_enumerator(row.kind,
-        values::Overloaded{
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_curve>) {
-                return values::build_from(
-                    [&](const ON_BrepTrim& trim, const ON_Curve& curve) {
-                        ON_BendFaceConstraint held;
-                        return accepted(held.SetCurveConstraint(&trim, &curve, tolerance), {.constraint = held, .trim = row.trim_or_side});
-                    },
-                    trim_of(face, row),
-                    values::as<ON_Curve>(row.geometry));
-            },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_surface>) {
-                return values::build_from(
-                    [&](const ON_BrepTrim& trim, const ON_Surface& surface) {
-                        ON_BendFaceConstraint held;
-                        return accepted(held.SetSurfaceConstraint(&trim, &surface, tolerance), {.constraint = held, .trim = row.trim_or_side});
-                    },
-                    trim_of(face, row),
-                    values::as<ON_Surface>(row.geometry));
-            },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_curve>) {
-                return values::build_from(
-                    [&](ON_Surface::ISO side, const ON_Curve& curve) {
-                        ON_BendFaceConstraint held;
-                        return accepted(held.SetSurfaceSideConstraint(side, &curve, tolerance), {.constraint = held, .sides = {static_cast<int>(side), std::nullopt}});
-                    },
-                    side_of(row),
-                    values::as<ON_Curve>(row.geometry));
-            },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_surface>) {
-                return values::build_from(
-                    [&](ON_Surface::ISO side, const ON_Surface& surface) {
-                        ON_BendFaceConstraint held;
-                        return accepted(held.SetSurfaceSideConstraint(side, &surface, tolerance), {.constraint = held, .sides = {static_cast<int>(side), std::nullopt}});
-                    },
-                    side_of(row),
-                    values::as<ON_Surface>(row.geometry));
-            },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_point>) {
-                return values::require(face.Domain(0).Includes(row.uv.x) && face.Domain(1).Includes(row.uv.y), values::Rhino_error::out_of_range)
-                    .and_then([&] { return values::point_of(row.point); })
-                    .and_then([&](ON_3dPoint point) {
-                        ON_BendFaceConstraint held;
-                        return accepted(held.SetPointConstraint(row.uv.x, row.uv.y, point), {.constraint = held, .pin = position});
-                    });
-            },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_singular_side>) {
-                return values::build_from(
-                    [&](ON_Surface::ISO side, ON_3dPoint point) {
-                        ON_BendFaceConstraint held;
-                        return accepted(held.SetSingularConstraint(side, point), {.constraint = held, .sides = {static_cast<int>(side), std::nullopt}});
-                    },
-                    side_of(row),
-                    values::point_of(row.point));
-            },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_closed_side>) {
-                return side_of(row).and_then([&](ON_Surface::ISO side) {
-                    ON_BendFaceConstraint held;
-                    return accepted(held.SetClosedSurfaceConstraint(side), {.constraint = held, .sides = paired_sides(side)});
-                });
-            },
-            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_seam>) {
-                return side_of(row).and_then([&](ON_Surface::ISO side) {
-                    ON_BendFaceConstraint held;
-                    return accepted(held.SetSurfaceSeamFromEndsConstraint(side), {.constraint = held, .sides = paired_sides(side)});
-                });
-            }
-        });
-}
-
 auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> rows, double tolerance, double time_limit, std::invocable auto now)
     -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     ON_Brep staged{*face.Brep()};
@@ -304,19 +198,53 @@ auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> r
     ON_SimpleArray<ON_BendFaceConstraint> constraints;
     std::vector<int> pins;
     std::set<int> trims;
-    std::set<int> sides;
+    std::set<ON_Surface::ISO> sides;
     const auto append = [&](const rhino_bend_constraint& row) {
-        return constraint_of(bent, tolerance, row, constraints.Count()).transform([&](const Decoded_constraint& decoded) {
-            std::ranges::for_each(decoded.trim, [&](int trim) { trims.insert(trim); });
-            std::ranges::for_each(decoded.sides | std::views::join, [&](int side) { sides.insert(side); });
-            std::ranges::for_each(decoded.pin, [&](int pin) { pins.push_back(pin); });
-            constraints.Append(decoded.constraint);
-        });
+        ON_BendFaceConstraint held;
+        const auto on_trim = [&](auto target, auto set) {
+            const auto* const trim = bent.Brep()->Trim({ON_COMPONENT_INDEX::brep_trim, row.trim_or_side});
+            return values::build_from(
+                [&](const ON_BrepTrim& attached, const auto& geometry) {
+                    return values::require(std::invoke(set, held, &attached, &geometry.get(), tolerance), values::Rhino_error::invalid).transform([&] { trims.insert(attached.m_trim_index); });
+                },
+                values::present(trim != nullptr && trim->Face() == &bent ? trim : nullptr, values::Rhino_error::out_of_range),
+                std::move(target));
+        };
+        const auto on_side = [&](auto set, bool paired = false) {
+            constexpr std::array boundaries{ON_Surface::W_iso, ON_Surface::E_iso, ON_Surface::S_iso, ON_Surface::N_iso};
+            const auto found = std::ranges::find(boundaries, row.trim_or_side, [](ON_Surface::ISO side) static { return static_cast<int>(side); });
+            return values::require(found != boundaries.end() && set(*found), values::Rhino_error::invalid).transform([&] {
+                const auto west_east = std::span{boundaries}.first(2);
+                const auto pair = std::ranges::contains(west_east, *found) ? west_east : std::span{boundaries}.last(2);
+                sides.insert_range(pair | std::views::filter([&](ON_Surface::ISO side) { return paired || side == *found; }));
+            });
+        };
+        const auto match = [&](auto target) {
+            return target.and_then([&](const auto& geometry) { return on_side([&](ON_Surface::ISO side) { return held.SetSurfaceSideConstraint(side, &geometry.get(), tolerance); }); });
+        };
+        return values::visit_enumerator(row.kind,
+            values::Overloaded{
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_curve>) { return on_trim(values::as<ON_Curve>(row.geometry), &ON_BendFaceConstraint::SetCurveConstraint); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_surface>) { return on_trim(values::as<ON_Surface>(row.geometry), &ON_BendFaceConstraint::SetSurfaceConstraint); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_curve>) { return match(values::as<ON_Curve>(row.geometry)); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_surface>) { return match(values::as<ON_Surface>(row.geometry)); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_point>) {
+                    return values::require(bent.Domain(0).Includes(row.uv.x) && bent.Domain(1).Includes(row.uv.y), values::Rhino_error::out_of_range)
+                        .and_then([&] { return values::point_of(row.point); })
+                        .and_then([&](ON_3dPoint point) { return values::require(held.SetPointConstraint(row.uv.x, row.uv.y, point), values::Rhino_error::invalid); })
+                        .transform([&] { pins.push_back(constraints.Count()); });
+                },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_singular_side>) {
+                    return values::point_of(row.point).and_then([&](ON_3dPoint point) { return on_side([&](ON_Surface::ISO side) { return held.SetSingularConstraint(side, point); }); });
+                },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_closed_side>) { return on_side([&](ON_Surface::ISO side) { return held.SetClosedSurfaceConstraint(side); }, true); },
+                [&](magic_enum::enum_constant<rhino_bend_constraint_kind_seam>) { return on_side([&](ON_Surface::ISO side) { return held.SetSurfaceSeamFromEndsConstraint(side); }, true); }
+            })
+            .transform([&] { constraints.Append(held); });
     };
     const auto hold_boundary = [&] {
         auto boundary = staged.m_T | std::views::filter([&](const ON_BrepTrim& trim) {
-            return trim.Face() == &bent && (trim.m_type == ON_BrepTrim::boundary || trim.m_type == ON_BrepTrim::mated) && !trims.contains(trim.m_trim_index)
-                   && !sides.contains(static_cast<int>(trim.m_iso));
+            return trim.Face() == &bent && (trim.m_type == ON_BrepTrim::boundary || trim.m_type == ON_BrepTrim::mated) && !trims.contains(trim.m_trim_index) && !sides.contains(trim.m_iso);
         });
         return values::each(boundary, [&](const ON_BrepTrim& trim) {
             ON_BendFaceConstraint held{};
@@ -349,31 +277,38 @@ auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> r
     };
     const auto solve = [&](const std::vector<ON_2dPoint>& parameters) -> std::expected<void, values::Rhino_error> {
         const auto began = now();
-        return converge(ON_UNSET_POSITIVE_VALUE, [&](double previous) -> std::expected<std::optional<double>, values::Rhino_error> {
+        std::vector<ON_3dVector> misses(pins.size());
+        const auto miss_at = [&](int index, const ON_2dPoint& uv) { return std::bit_cast<ON_3dPoint>(rows[static_cast<std::size_t>(index)].point) - start->PointAt(uv.x, uv.y); };
+        const auto step = [&](double previous) {
             const auto remaining = time_limit > 0.0 ? time_limit - std::chrono::duration<double>(now() - began).count() : 0.0;
             return values::require(
                 (time_limit <= 0.0 || remaining > 0.0) && ON_BendBrepFace(bent, constraints, tolerance, remaining, start.get()) == start.get() && start->IsValid(), values::Rhino_error::declined)
                 .and_then([&] {
-                    const auto misses =
-                        std::views::zip_transform(
-                            [&](int index, const ON_2dPoint& uv) { return std::bit_cast<ON_3dPoint>(rows[static_cast<std::size_t>(index)].point) - start->PointAt(uv.x, uv.y); }, pins, parameters)
-                        | std::ranges::to<std::vector>();
-                    return values::require(std::ranges::all_of(misses, &ON_3dVector::IsValid), values::Rhino_error::failed).and_then([&] -> std::expected<std::optional<double>, values::Rhino_error> {
-                        const auto maximum = std::ranges::fold_left(misses | std::views::transform(&ON_3dVector::Length), 0.0, std::ranges::max);
-                        const auto advance = [&] {
+                    std::ranges::transform(pins, parameters, misses.begin(), miss_at);
+                    return values::require(std::ranges::all_of(misses, &ON_3dVector::IsValid), values::Rhino_error::failed);
+                })
+                .and_then([&] {
+                    const auto maximum = std::ranges::fold_left(misses | std::views::transform(&ON_3dVector::Length), 0.0, std::ranges::max);
+                    return values::decode_optional(maximum > tolerance ? std::optional<const double&>{maximum} : std::nullopt, [&](double distance) {
+                        return values::require(distance + tolerance < previous, values::Rhino_error::declined).transform([&] {
                             std::ranges::for_each(std::views::zip(pins, misses), [&](const auto& pin) {
                                 const auto& [index, miss] = pin;
-                                auto& constraint = constraints[index];
-                                constraint.m_point = constraint.m_point + miss;
+                                auto& point = constraints[index].m_point;
+                                point = point + miss;
                             });
-                            return std::expected<std::optional<double>, values::Rhino_error>{std::optional{maximum}};
-                        };
-                        return maximum <= tolerance              ? std::expected<std::optional<double>, values::Rhino_error>{std::nullopt}
-                               : maximum + tolerance >= previous ? std::unexpected{values::Rhino_error::declined}
-                                                                 : advance();
+                            return distance;
+                        });
                     });
                 });
-        });
+        };
+        const auto converge = [](this const auto& again, const auto& next, double previous) -> std::expected<void, values::Rhino_error> {
+            const auto pending = next(previous);
+            if (!pending || !*pending) {
+                return pending.transform([](const auto&) static noexcept {});
+            }
+            [[clang::musttail]] return again(next, **pending);
+        };
+        return converge(step, ON_UNSET_POSITIVE_VALUE);
     };
 
     const auto upper = rows.size() + staged.m_T.UnsignedCount();

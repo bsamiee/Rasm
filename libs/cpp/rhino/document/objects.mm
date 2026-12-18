@@ -436,6 +436,7 @@ extern "C" rhino_status rhino_captives_read(rhino_object object, rhino_uuid* con
                 const auto holder = values::borrowed(CRhinoMorphControl::Cast(&found)).or_else([&found] { return values::borrowed<const CRhinoMorphControl>(RhinoControlObject(&found)); });
                 return values::present(holder, values::Rhino_error::declined).and_then([&receiver](const CRhinoMorphControl& owner) {
                     return values::present(owner.Control(), values::Rhino_error::declined).transform([&receiver, &owner](const ON_MorphControl&) {
+                        const auto id = std::bit_cast<rhino_uuid>(owner.ModelObjectId());
                         ON_SimpleArray<const CRhinoObject*> active;
                         RhinoGetCaptiveObjects(&owner, active);
                         const auto ids = active
@@ -443,7 +444,7 @@ extern "C" rhino_status rhino_captives_read(rhino_object object, rhino_uuid* con
                                          | std::views::join
                                          | std::ranges::to<std::vector>();
                         values::deliver(receiver, ids);
-                        return std::bit_cast<rhino_uuid>(owner.ModelObjectId());
+                        return id;
                     });
                 });
             });

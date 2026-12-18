@@ -4,6 +4,7 @@
 #include <RhRdkPlugIn.h>
 #include <RhRdkSdkRender.h>
 #include <RhinoSdkRenderOverlays.h>
+#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
@@ -17,7 +18,6 @@
 #include <memory>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -25,6 +25,7 @@
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
+#include "rhino/values/callbacks.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
@@ -116,7 +117,7 @@ static_assert(mirrors(std::array{
 // --- [WINDOWS]
 
 auto window_of(rhino_uuid session) -> std::expected<std::reference_wrapper<IRhRdkRenderWindow>, values::Rhino_error> {
-    return values::present(RhRdkIsAvailable() ? RhRdkFindRenderWindow(std::bit_cast<ON_UUID>(session)) : nullptr, values::Rhino_error::missing);
+    return require_rdk(values::Rhino_error::missing).and_then([session] { return values::present(RhRdkFindRenderWindow(std::bit_cast<ON_UUID>(session)), values::Rhino_error::missing); });
 }
 
 // --- [VIEWS]
@@ -140,10 +141,9 @@ auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values
 // --- [FILES]
 
 template <auto Write>
-auto write_file(const IRhRdkRenderWindow& window, const rhino_text& filename, const auto&... settings) -> std::expected<rhino_render_file_result, values::Rhino_error> {
-    return values::wide_text(filename).and_then([&](const ON_wString& path) {
-        const std::wstring_view named{path.Array(), path.UnsignedLength()};
-        return values::require(!named.empty() && !named.contains(L'\0'), values::Rhino_error::invalid).and_then([&] {
+auto write_file(rhino_uuid session, const rhino_text& filename, const auto&... settings) -> std::expected<rhino_render_file_result, values::Rhino_error> {
+    return values::terminated_text(filename).and_then([&](const ON_wString& path) {
+        return values::require(!path.IsEmpty(), values::Rhino_error::invalid).and_then([session] { return window_of(session); }).and_then([&](const IRhRdkRenderWindow& window) {
             return values::present(file_results.encode(std::invoke(Write, window, path.Array(), settings...)), values::Rhino_error::unsupported);
         });
     });
@@ -342,7 +342,7 @@ auto start(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_out
 }
 
 auto session_of(const ON_UUID& id, std::optional<unsigned int> renderer = {}) -> std::expected<std::reference_wrapper<IRhRdkRenderSession>, values::Rhino_error> {
-    return values::require_main_thread().and_then([] { return values::require(RhRdkIsAvailable(), values::Rhino_error::missing); }).and_then([&] {
+    return values::require_main_thread().and_then([] { return require_rdk(values::Rhino_error::missing); }).and_then([&] {
         return values::present(renderer ? RhRdkFindRenderSession(id, *renderer) : RhRdkFindRenderSession(id), values::Rhino_error::missing);
     });
 }
@@ -364,19 +364,21 @@ extern "C" rhino_status rhino_render_window_create(uint32_t document, const rhin
     return values::boundary(
         values::borrowed(session),
         [=](const rhino_render_view& given) {
-            return values::require(width > 0 && height > 0, values::Rhino_error::out_of_range).and_then([&] {
+            return values::all(values::require_main_thread(), values::require(width > 0 && height > 0, values::Rhino_error::out_of_range)).and_then([&] {
                 return values::build_from(
                     [&](const CRhinoDoc& doc, const ON_3dmView& camera) {
-                        return values::present(RhRdkIsAvailable() ? RhRdkNewRenderSession(doc, ON_nil_uuid) : nullptr, values::Rhino_error::declined).and_then([&](IRhRdkRenderSession& opened) {
-                            IRhRdkRenderWindow& window = opened.RenderWindow();
-                            window.SetView(camera);
-                            return values::require(window.SetSize(ON_2iSize{width, height}), values::Rhino_error::declined)
-                                .transform([&opened] { return std::bit_cast<rhino_uuid>(opened.RenderSessionId()); })
-                                .or_else([&opened](values::Rhino_error reason) -> std::expected<rhino_uuid, values::Rhino_error> {
-                                    opened.Dispose();
-                                    return std::unexpected{reason};
+                        return require_rdk(values::Rhino_error::declined)
+                            .and_then([&doc] { return values::present(RhRdkNewRenderSession(doc, ON_nil_uuid), values::Rhino_error::declined); })
+                            .and_then([&](IRhRdkRenderSession& opened) {
+                                auto rollback = boost::scope::make_scope_exit([&opened] noexcept { values::contain([&opened] { opened.Dispose(); }); });
+                                IRhRdkRenderWindow& window = opened.RenderWindow();
+                                window.SetView(camera);
+                                return values::require(window.SetSize(ON_2iSize{width, height}), values::Rhino_error::declined).transform([&] {
+                                    const auto id = std::bit_cast<rhino_uuid>(opened.RenderSessionId());
+                                    rollback.set_active(false);
+                                    return id;
                                 });
-                        });
+                            });
                     },
                     values::document_of(document),
                     view_of(given));
@@ -386,10 +388,14 @@ extern "C" rhino_status rhino_render_window_create(uint32_t document, const rhin
 }
 
 extern "C" void rhino_render_window_destroy(rhino_uuid session) noexcept {
-    values::contain([session] {
-        const auto held = values::borrowed(RhRdkIsAvailable() ? RhRdkFindRenderSession(std::bit_cast<ON_UUID>(session)) : nullptr);
-        std::ranges::for_each(held, &IRhRdkRenderSession::Dispose);
-    });
+    const auto dispose = [id = std::bit_cast<ON_UUID>(session)] {
+        values::contain([id] {
+            return require_rdk(values::Rhino_error::missing)
+                .and_then([id] { return values::present(RhRdkFindRenderSession(id), values::Rhino_error::missing); })
+                .transform([](IRhRdkRenderSession& found) { found.Dispose(); });
+        });
+    };
+    values::contain([&] { values::on_main_thread() ? dispose() : values::post(dispose); });
 }
 
 extern "C" rhino_status rhino_render_window_channel_add(rhino_uuid session, rhino_uuid channel, uint32_t pixel_size) noexcept {
@@ -412,15 +418,11 @@ extern "C" rhino_status rhino_render_window_channel_show(rhino_uuid session, rhi
 }
 
 extern "C" rhino_status rhino_render_window_save(rhino_uuid session, rhino_text filename, rhino_uuid renderer, bool saves_alpha, rhino_render_file_result* result) noexcept {
-    return values::boundary(values::borrowed(result), [&] {
-        return window_of(session).and_then(
-            [&](const IRhRdkRenderWindow& target) { return write_file<&IRhRdkRenderWindow::SaveRenderImageAs>(target, filename, std::bit_cast<ON_UUID>(renderer), saves_alpha); });
-    });
+    return values::boundary(values::borrowed(result), [&] { return write_file<&IRhRdkRenderWindow::SaveRenderImageAs>(session, filename, std::bit_cast<ON_UUID>(renderer), saves_alpha); });
 }
 
 extern "C" rhino_status rhino_render_frame_write(rhino_uuid session, rhino_text filename, rhino_render_file_result* result) noexcept {
-    return values::boundary(values::borrowed(result),
-        [&] { return window_of(session).and_then([&](const IRhRdkRenderWindow& target) { return write_file<&IRhRdkRenderWindow::WriteFrameBufferFile>(target, filename); }); });
+    return values::boundary(values::borrowed(result), [&] { return write_file<&IRhRdkRenderWindow::WriteFrameBufferFile>(session, filename); });
 }
 
 // --- [CHANNELS]
@@ -452,7 +454,9 @@ extern "C" rhino_status rhino_post_effect_report(void* pipeline, int32_t rows, b
 // --- [OVERLAYS]
 
 extern "C" rhino_status rhino_render_overlay_read(const rhino_render_overlay* overlay, const rhino_pixels* pixels) noexcept {
-    return values::boundary(render::overlay, values::borrowed(overlay), values::borrowed(pixels));
+    return values::boundary([](const rhino_render_overlay& spec, const rhino_pixels& output) static { return values::require_main_thread().and_then([&] { return render::overlay(spec, output); }); },
+        values::borrowed(overlay),
+        values::borrowed(pixels));
 }
 
 // --- [STARTS]

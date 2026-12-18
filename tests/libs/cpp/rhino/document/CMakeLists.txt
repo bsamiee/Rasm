@@ -6,8 +6,15 @@ project(rasm-rhino-document-tests LANGUAGES CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_executable(rasm-rhino-document-tests annotation_test.mm files_test.mm history_test.mm objects_test.mm)
-target_link_libraries(rasm-rhino-document-tests PRIVATE rasm-rhino-document-fixture rasm-rhino rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenImageIO)
+add_executable(
+    rasm-rhino-document-tests
+    annotation_test.mm
+    files_test.mm
+    history_test.mm
+    objects_test.mm
+    snapshots_test.mm
+)
+target_link_libraries(rasm-rhino-document-tests PRIVATE rasm-rhino-suite rasm-rhino rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenImageIO)
 set_target_properties(rasm-rhino-document-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
 reuse_rhino_headers(rasm-rhino-document-tests)
 catch2_suite(rasm-rhino-document-tests TIMEOUT 30)

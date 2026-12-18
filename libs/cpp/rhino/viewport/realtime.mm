@@ -474,32 +474,36 @@ auto register_mode(Displays& displays, const rhino_realtime_mode& mode, rhino_re
     return values::build_from(
         [&](const ON_wString& name, rhino_realtime_hud_flags hud) {
             const std::shared_ptr<Mode_class> named = values::Process_slots<Mode_class>::slot_for(id);
-            return values::require(named->gate.run([&named] { return named->live.expired(); }), values::Rhino_error::declined).and_then([&] {
-                return displays.modes.add([&](rhino_handle) {
-                    auto held = std::make_shared<Realtime_mode>(values::Registration{callbacks}, hud, mode.fast_draw, mode.capture_progress);
-                    named->gate.run([&] { named->name = name; });
-                    std::call_once(named->registered, [&] { RhRdk::Realtime::DisplayMode::Factory::Register(std::make_unique<Mode_factory>(id, named)); });
-                    held->callbacks.adopt();
-                    named->gate.run([&] { named->live = held; });
-                    return held;
+            return render::require_rdk(values::Rhino_error::declined)
+                .and_then([&named] { return values::require(named->gate.run([&named] { return named->live.expired(); }), values::Rhino_error::declined); })
+                .and_then([&] {
+                    return displays.modes.add([&](rhino_handle) {
+                        auto held = std::make_shared<Realtime_mode>(values::Registration{callbacks}, hud, mode.fast_draw, mode.capture_progress);
+                        named->gate.run([&] { named->name = name; });
+                        std::call_once(named->registered, [&] { RhRdk::Realtime::DisplayMode::Factory::Register(std::make_unique<Mode_factory>(id, named)); });
+                        held->callbacks.adopt();
+                        named->gate.run([&] { named->live = held; });
+                        return held;
+                    });
                 });
-            });
         },
-        values::require_callbacks(callbacks).and_then([&id] { return values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid); }).and_then([&mode] { return values::wide_text(mode.name); }),
+        values::require_callbacks(callbacks).and_then([&id] { return values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid); }).and_then([&mode] {
+            return values::terminated_text(mode.name);
+        }),
         values::flag_set_of(mode.hud));
 }
 
 auto set_mode_state(Displays& displays, rhino_handle mode, std::uint32_t instance, const rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error> {
     return values::build_from(
-        [&](const std::shared_ptr<Realtime_mode>& held, ON_wString status) {
+        [&](ON_wString status, const std::shared_ptr<Realtime_mode>& held) {
             const std::shared_ptr<Realtime_engine> engine = held->gate.run([&] -> std::shared_ptr<Realtime_engine> {
                 const auto found = held->engines.find(instance);
                 return found == held->engines.end() ? nullptr : found->second.lock();
             });
             return values::present(engine.get(), values::Rhino_error::missing).and_then([&](Realtime_engine& shown) { return shown.show(stated, std::move(status)); });
         },
-        displays.modes.find(mode),
-        values::wide_text(stated.status));
+        values::terminated_text(stated.status),
+        displays.modes.find(mode));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

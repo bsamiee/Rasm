@@ -42,7 +42,7 @@ constexpr auto callback_kinds = bit_for(rhino_event_kind_before_post_read_view_u
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto origin_of(std::uint32_t document) -> rhino_headless_flags {
-    const bool headless = values::document_of(document).transform(&CRhinoDoc::IsHeadless).value_or(false);
+    const bool headless = document != CRhinoDoc::NullRuntimeSerialNumber && values::document_of(document).transform(&CRhinoDoc::IsHeadless).value_or(true);
     return static_cast<rhino_headless_flags>(
         (RhinoApp().IsHeadless() ? rhino_headless_flags_application : rhino_headless_flags_none) | (headless ? rhino_headless_flags_documents : rhino_headless_flags_none));
 }
@@ -76,13 +76,9 @@ public:
 
     auto inline_delivery() const noexcept -> bool { return inline_; }
 
-    auto notify(const rhino_event& event) const noexcept -> void {
-        values::unpooled_catch([](rhino_status) static noexcept {}, [&] { registration_->notify(event); });
-    }
+    auto notify(const rhino_event& event) const noexcept -> void { registration_->notify(event); }
 
-    auto answer(const rhino_event& event) const noexcept -> bool {
-        return values::contain(false, [&] { return registration_->ask(event).has_value() && active(); });
-    }
+    auto answer(const rhino_event& event) const noexcept -> bool { return registration_->ask(event).has_value() && active(); }
 
 private:
     std::uint64_t kinds_;
@@ -143,7 +139,7 @@ struct Watcher::Notice {
     std::shared_ptr<const Listeners> listeners;
     Event event;
     rhino_event_kind kind;
-    rhino_headless_flags origin;
+    std::optional<rhino_headless_flags> origin;
     Delivery delivery;
 
     static auto send(const Listeners& listeners, const rhino_event& event, rhino_headless_flags origin, Delivery delivery) noexcept -> void {
@@ -170,12 +166,10 @@ public:
         return std::invoke(work);
     }
 
-    static auto post(const std::shared_ptr<const Notice>& notice) noexcept -> void {
-        values::contain([&] {
-            queue.gate_.run([&] {
-                queue.pending_.push_back(notice);
-                queue.schedule();
-            });
+    static auto post(Notice notice) -> void {
+        queue.gate_.run([&] {
+            queue.pending_.push_back(std::move(notice));
+            queue.schedule();
         });
     }
 
@@ -190,11 +184,12 @@ private:
 
     auto drain() noexcept -> void {
         const values::Protected_region region;
-        const auto batch = gate_.run([this] noexcept { return inline_ ? std::vector<std::shared_ptr<const Notice>>{} : std::exchange(pending_, {}); });
-        std::ranges::for_each(batch, [](const auto& notice) static {
-            @autoreleasepool {
-                Notice::send(*notice->listeners, notice->event.encode(notice->kind), notice->origin, notice->delivery);
-            }
+        const auto batch = gate_.run([this] noexcept { return inline_ ? std::vector<Notice>{} : std::exchange(pending_, {}); });
+        std::ranges::for_each(batch, [](const Notice& notice) static {
+            values::contain([&notice] {
+                const auto origin = notice.origin ? *notice.origin : origin_of(notice.event.document);
+                Notice::send(*notice.listeners, notice.event.encode(notice.kind), origin, notice.delivery);
+            });
         });
         gate_.run([this] noexcept {
             scheduled_ = false;
@@ -202,7 +197,7 @@ private:
         });
     }
 
-    std::vector<std::shared_ptr<const Notice>> pending_{};
+    std::vector<Notice> pending_{};
     values::Unfair_lock gate_;
     bool scheduled_{};
     bool inline_{};
@@ -213,22 +208,14 @@ private:
 constinit Watcher::Queue Watcher::Queue::queue{};
 
 auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhino_event_kind kind, Event event) -> void {
-    const auto origin = origin_of(event.document);
-    const auto enqueue = [&](Delivery delivery, std::invocable auto payload) {
-        const auto post_notice = [&] {
-            const auto notice = values::contain(std::shared_ptr<const Notice>{}, [&] { return std::make_shared<const Notice>(listeners, payload(), kind, origin, delivery); });
-            constexpr auto skip = [](const std::shared_ptr<const Notice>&) static noexcept {};
-            (notice != nullptr ? Queue::post : skip)(notice);
-        };
-        constexpr auto quiet = [] static noexcept {};
-        recipients(*listeners, kind, origin, delivery).empty() ? quiet() : post_notice();
-    };
-    const auto deliver_inline = [&] {
-        enqueue(Delivery::posted_only, [&event] { return event; });
-        Queue::synchronous([&] { Notice::send(*listeners, event.encode(kind), origin, Delivery::inline_only); });
-    };
-    const auto deliver_posted = [&] { enqueue(Delivery::all, [&event] { return std::move(event); }); };
-    (callback_kinds & bit_for(kind)) != 0U && values::on_main_thread() ? deliver_inline() : deliver_posted();
+    const auto origin = values::on_main_thread() ? std::optional{origin_of(event.document)} : std::nullopt;
+    const bool synchronous = origin && (callback_kinds & bit_for(kind)) != 0U;
+    const auto delivery = synchronous ? Delivery::posted_only : Delivery::all;
+    const auto post = [&] { values::contain([&] { Queue::post({.listeners = listeners, .event = synchronous ? event : std::move(event), .kind = kind, .origin = origin, .delivery = delivery}); }); };
+    const auto send = [&] { Queue::synchronous([&] { Notice::send(*listeners, event.encode(kind), *origin, Delivery::inline_only); }); };
+    constexpr auto skip = [] static noexcept {};
+    !origin || !recipients(*listeners, kind, *origin, delivery).empty() ? post() : skip();
+    synchronous ? send() : skip();
 }
 
 auto Watcher::vote(std::span<const std::int32_t> layers, const Event& event) -> std::optional<std::vector<std::int32_t>> {

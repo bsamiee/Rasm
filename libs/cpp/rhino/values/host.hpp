@@ -197,11 +197,14 @@ inline auto wide_text(const rhino_text& text) -> std::expected<ON_wString, Rhino
             wide.SetLength(static_cast<std::size_t>(length));
             return wide;
         };
-        return require(!std::ranges::contains(units, std::uint16_t{}), Rhino_error::invalid).and_then([&] {
-            return units.empty() ? std::expected<ON_wString, Rhino_error>{} : present(wide.ReserveArray(units.size()), Rhino_error::out_of_memory).transform(convert);
-        });
+        return units.empty() ? std::expected<ON_wString, Rhino_error>{} : present(wide.ReserveArray(units.size()), Rhino_error::out_of_memory).transform(convert);
     };
     return require(std::in_range<int>(text.count), Rhino_error::invalid).and_then([&text] { return elements_of(text.units, text.count); }).and_then(decode);
+}
+
+inline auto terminated_text(const rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
+    return wide_text(text).and_then(
+        [](ON_wString decoded) static { return filled(std::move(decoded), Rhino_error::invalid, [](const ON_wString& value) static { return !view_of(value).contains(L'\0'); }); });
 }
 
 // --- [COLORS]

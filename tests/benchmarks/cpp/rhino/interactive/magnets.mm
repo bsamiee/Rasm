@@ -81,16 +81,14 @@ auto magnet_fixture_of(std::uint32_t count, Drag_coupling coupling, Deterministi
     return fixture;
 }
 
-auto probes_of(std::uint32_t count, Deterministic_lcg& lcg) -> std::array<Attract_probe, attract_probes> {
-    std::array<Attract_probe, attract_probes> probes{};
-    std::ranges::for_each(std::views::indices(attract_probes), [&](std::size_t index) {
+auto probes_of(std::uint32_t count, Deterministic_lcg& lcg) -> std::vector<Attract_probe> {
+    return std::views::indices(attract_probes) | std::views::transform([&](std::size_t index) {
         const auto target = static_cast<std::uint32_t>(lcg.next_index(count));
         const bool snaps = (index % 2UZ) == 0UZ;
-        probes[index] = {
+        return Attract_probe{
             .other = 0.5 * static_cast<double>(index), .asked = (landmark_step * static_cast<double>(target)) + (snaps ? snap_offset : miss_offset), .expected_landmark = snaps ? target : no_landmark
         };
-    });
-    return probes;
+    }) | std::ranges::to<std::vector>();
 }
 
 }
@@ -136,7 +134,7 @@ auto probes_of(std::uint32_t count, Deterministic_lcg& lcg) -> std::array<Attrac
         std::array<double, 2> warm_trial = coupling == Drag_coupling::steady ? std::array{snap_offset, 0.0} : std::array{-1.0, snap_offset};
         const auto warmed = rhino::interactive::gestures::attract(reader, base_reader, drag, snapped_component, warm_trial, limit);
         verify_oracle(state, warmed.has_value() && warmed->landmark == 0U, "warmup magnet attract failed to capture landmark 0");
-        std::array<std::uint32_t, attract_probes> snapped{};
+        std::vector<std::uint32_t> snapped(attract_probes);
         const auto last = measure_batch(state, static_cast<benchmark::IterationCount>(attract_probes), [&] {
             std::ranges::transform(probes, snapped.begin(), [&](Attract_probe probe) {
                 std::array<double, 2> trial = coupling == Drag_coupling::steady ? std::array{probe.asked, 0.0} : std::array{probe.other, probe.asked};

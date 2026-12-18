@@ -53,6 +53,7 @@ typedef enum __attribute__((flag_enum)) rhino_effect_histogram_flags : uint32_t 
 } rhino_effect_histogram_flags;
 
 typedef enum __attribute__((flag_enum)) rhino_overlay_features_flags : uint32_t {
+    rhino_overlay_features_flags_none = 0U,
     rhino_overlay_features_flags_points = 1U << 0U,
     rhino_overlay_features_flags_lights = 1U << 1U,
     rhino_overlay_features_flags_mesh_wires = 1U << 2U,
@@ -160,11 +161,15 @@ typedef struct rhino_render_session {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [WINDOWS]
+// --- [MAIN_THREAD_CREATION]
 
 [[gnu::nothrow]] rhino_status rhino_render_window_create(uint32_t document, const rhino_render_view* view, int32_t width, int32_t height, rhino_uuid* session);
 
+// --- [MAIN_THREAD_DISPOSAL]
+
 [[gnu::nothrow]] void rhino_render_window_destroy(rhino_uuid session);
+
+// --- [WINDOWS]
 
 [[gnu::nothrow]] rhino_status rhino_render_window_channel_add(rhino_uuid session, rhino_uuid channel, uint32_t pixel_size);
 
@@ -174,7 +179,7 @@ typedef struct rhino_render_session {
 
 [[gnu::nothrow]] rhino_status rhino_render_frame_write(rhino_uuid session, rhino_text filename, rhino_render_file_result* result);
 
-// --- [CHANNELS]
+// --- [RENDER_THREAD_TRANSFERS]
 
 [[gnu::nothrow]] rhino_status rhino_channel_read(const rhino_channel_source* source, const rhino_pixels* pixels);
 

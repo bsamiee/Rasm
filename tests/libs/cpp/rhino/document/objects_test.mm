@@ -2,6 +2,9 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <ranges>
@@ -10,9 +13,34 @@
 #include <vector>
 
 #include "rhino/document/objects.h"
+#include "rhino/headless_document.hpp"
 #include "rhino/values/arguments.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the original control id even when the receiver purges it", "[rhino][document]") {
+    REQUIRE(ready());
+    ON_MorphControl shape;
+    shape.m_varient = 1;
+    const ON_LineCurve line{ON_3dPoint::Origin, ON_3dPoint{1.0, 0.0, 0.0}};
+    REQUIRE(line.GetNurbForm(shape.m_nurbs_curve0) != 0);
+    shape.m_nurbs_curve = shape.m_nurbs_curve0;
+    shape.m_nurbs_curve_domain = shape.m_nurbs_curve0.Domain();
+    auto control = std::make_unique<CRhinoMorphControl>();
+    REQUIRE(control->SetControl(shape));
+    REQUIRE(document->AddObject(control.get()));
+    CRhinoObject* placed = control.release();
+    const auto id = placed->ModelObjectId();
+    const rhino_object object{.document = ownership.get(), .id = std::bit_cast<rhino_uuid>(id)};
+    const rhino_rows receiver{.context = static_cast<void*>(&placed), .receive = [](void* context, const void*, std::size_t) static {
+                                  auto*& owner = *static_cast<CRhinoObject**>(context);
+                                  owner->Document()->PurgeObject(owner);
+                              }};
+    rhino_uuid reported{};
+    CHECK(rhino_captives_read(object, &reported, receiver) == rhino_status_done);
+    CHECK(placed == nullptr);
+    CHECK(std::bit_cast<ON_UUID>(reported) == id);
+}
 
 TEST_CASE("An unreadable archive and a different object type have distinct refusals and publish no edited bytes", "[rhino][document]") {
     ON::Begin();
@@ -32,20 +60,19 @@ TEST_CASE("An unreadable archive and a different object type have distinct refus
     CHECK(publications == 0U);
 }
 
-TEST_CASE("Removing a default display override preserves viewport materials in the reopened attributes", "[rhino][document]") {
+TEST_CASE("Removing default display overrides keeps every viewport material in its order in the reopened attributes", "[rhino][document]") {
     ON::Begin();
     ON_3dmObjectAttributes attributes;
     attributes.m_uuid = ON_CreateId();
-    ON_DisplayMaterialRef fallback;
-    fallback.m_viewport_id = ON_nil_uuid;
-    fallback.m_display_material_id = ON_CreateId();
-    attributes.m_dmref.Append(fallback);
-    REQUIRE(attributes.m_dmref.Count() == 1);
-    ON_DisplayMaterialRef local;
-    local.m_viewport_id = ON_CreateId();
-    local.m_display_material_id = ON_CreateId();
-    attributes.m_dmref.Append(local);
-    REQUIRE(attributes.m_dmref.Count() == 2);
+    const auto reference = [](const ON_UUID& viewport) static {
+        ON_DisplayMaterialRef held;
+        held.m_viewport_id = viewport;
+        held.m_display_material_id = ON_CreateId();
+        return held;
+    };
+    const std::array stated{reference(ON_CreateId()), reference(ON_nil_uuid), reference(ON_CreateId()), reference(ON_nil_uuid)};
+    std::ranges::for_each(stated, [&attributes](const ON_DisplayMaterialRef& held) { attributes.m_dmref.Append(held); });
+    REQUIRE(attributes.m_dmref.Count() == static_cast<int>(stated.size()));
     const auto version = ON_BinaryArchive::CurrentArchiveVersion();
     ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
     REQUIRE(archive.WriteObject(attributes));
@@ -68,9 +95,9 @@ TEST_CASE("Removing a default display override preserves viewport materials in t
     REQUIRE(decoded.size() == 1U);
     const auto* reopened = ON_3dmObjectAttributes::Cast(decoded.front().get());
     REQUIRE(reopened != nullptr);
+    const auto pairs_of = [](const auto& refs) static {
+        return refs | std::views::transform([](const ON_DisplayMaterialRef& held) static { return std::pair{held.m_viewport_id, held.m_display_material_id}; }) | std::ranges::to<std::vector>();
+    };
     CHECK(reopened->m_uuid == attributes.m_uuid);
-    CHECK_FALSE(reopened->FindDisplayMaterialId(ON_nil_uuid));
-    ON_UUID material{};
-    REQUIRE(reopened->FindDisplayMaterialId(local.m_viewport_id, &material));
-    CHECK(material == local.m_display_material_id);
+    CHECK(pairs_of(reopened->m_dmref) == pairs_of(std::array{stated[0], stated[2]}));
 }

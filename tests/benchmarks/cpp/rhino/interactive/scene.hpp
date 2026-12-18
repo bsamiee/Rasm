@@ -196,16 +196,16 @@ inline auto with_list(benchmark::State& state, const Display_list& fixture, auto
         .on = [](void*, const rhino_display_event*) { return rhino_status_done; }, .released = [](void* context) { ++*static_cast<std::size_t*>(context); }, .context = &releases
     };
     rhino_handle handle{};
-    const bool registered = session != nullptr && rhino_display_list_add(session.get(), &spec, callbacks, &handle) == rhino_status_done;
-    auto* const held =
-        registered
-            ? session->interactive->scene->lists.find(handle).transform([](const std::shared_ptr<rhino::interactive::scene::List>& found) static noexcept { return found.get(); }).value_or(nullptr)
-            : nullptr;
+    const bool registered = session.has_value() && rhino_display_list_add(session->held.get(), &spec, callbacks, &handle) == rhino_status_done;
+    auto* const held = registered ? session->held->interactive->scene->lists.find(handle)
+                                        .transform([](const std::shared_ptr<rhino::interactive::scene::List>& found) static noexcept { return found.get(); })
+                                        .value_or(nullptr)
+                                  : nullptr;
     const auto ready = held != nullptr ? std::optional<std::reference_wrapper<rhino::interactive::scene::List>>{*held} : std::nullopt;
     verify_oracle(state, ready.has_value(), "Rhino refused the display list");
     std::ranges::for_each(ready, [&](rhino::interactive::scene::List& list) {
-        work(*session, handle, list);
-        verify_oracle(state, rhino_release(session.get(), handle) == rhino_status_done && releases == 1U, "display-list callback ownership was not released exactly once");
+        work(*session->held, handle, list);
+        verify_oracle(state, rhino_release(session->held.get(), handle) == rhino_status_done && releases == 1U, "display-list callback ownership was not released exactly once");
     });
 }
 

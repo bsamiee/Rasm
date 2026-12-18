@@ -1,5 +1,7 @@
 #pragma once
 
+#include <RhRdkPlugIn.h>
+
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -10,7 +12,6 @@
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 
 namespace rhino::render {
@@ -30,6 +31,10 @@ inline constexpr auto focal_blurs = values::Correspondence{
     values::Row{.encoded = rhino_focal_blur_manual, .decoded = ON_FocalBlurModes::Manual}
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto require_rdk(values::Rhino_error refusal) noexcept -> std::expected<void, values::Rhino_error> { return values::require(RhRdkIsAvailable(), refusal); }
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Holds {
@@ -40,14 +45,12 @@ public:
         : pauses_{first_pool} {}
 
     auto pause(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error> {
-        return values::all(values::require_main_thread(), values::require(expected_changes >= -1, values::Rhino_error::out_of_range)).and_then([&] {
-            return pauses_.add([&](rhino_handle) { return std::make_unique<CRhRdkDisplayUpdate>(expected_changes, wait_cursor); });
+        return values::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
+            return pauses_.add([&] { return std::make_unique<CRhRdkDisplayUpdate>(expected_changes, wait_cursor); });
         });
     }
 
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-        return values::all(values::require(handle.pool == pauses_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] { return pauses_.remove(handle); });
-    }
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return pauses_.remove(handle); }
 
 private:
     data::handles::Slot_map<std::unique_ptr<CRhRdkDisplayUpdate>, rhino_handle, values::Rhino_error> pauses_;

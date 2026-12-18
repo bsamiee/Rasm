@@ -1,20 +1,20 @@
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
+#include <rhinoSdkMeshObject.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <vector>
 
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
+#include "rhino/geometry_kernel.hpp"
 #include "rhino/runtime.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/viewport/depth.h"
@@ -39,7 +39,7 @@ constexpr double tile_stride = 0.45;
 constexpr double tile_size = 0.25;
 constexpr double depth_tolerance = 1.0e-3;
 constexpr std::uint32_t ramp_id = 1U;
-constexpr std::uint32_t first_marker_id = 2U;
+constexpr std::uint32_t first_marker_id = ramp_id + 1U;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -65,29 +65,12 @@ struct Pixel_truth {
     bool edge{};
 };
 
-struct Frame_verdict {
-    std::optional<std::size_t> refused;
-    std::optional<std::size_t> last;
-    std::size_t count;
-    std::uint64_t expected_digest;
-    std::uint64_t actual_digest;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto grid_of(int cells, ON_2dPoint from, ON_2dPoint to, double slope, double lift) -> ON_Mesh {
-    const int side = cells + 1;
-    const auto at = [&](int step, double low, double high) { return low + ((high - low) * static_cast<double>(step) / cells); };
-    ON_Mesh mesh{cells * cells, side * side, false, false};
-    const bool placed = std::ranges::all_of(std::views::indices(side * side), [&](int index) {
-        const double ordinate = at(index / side, from.y, to.y);
-        return mesh.SetVertex(index, ON_3dPoint{at(index % side, from.x, to.x), ordinate, (slope * ordinate) + lift});
-    });
-    const bool faced = placed && std::ranges::all_of(std::views::indices(cells * cells), [&](int face) {
-        const int corner = (face / cells * side) + (face % cells);
-        return mesh.SetQuad(face, corner, corner + 1, corner + side + 1, corner + side);
-    });
-    return faced ? mesh : ON_Mesh{};
+auto grid_of(int cells, ON_2dPoint from, ON_2dPoint to, double slope, double lift) -> std::unique_ptr<ON_Mesh> {
+    const ON_3dVector rise{0.0, 1.0, slope};
+    const ON_Plane plane{ON_3dPoint{0.0, 0.0, lift}, ON_3dVector::XAxis, rise};
+    return std::unique_ptr<ON_Mesh>{RhinoMeshPlane(plane, ON_Interval{from.x, to.x}, ON_Interval{from.y * rise.Length(), to.y * rise.Length()}, cells, cells)};
 }
 
 auto projection_of(const Frame& frame) -> ON_Viewport {
@@ -101,7 +84,9 @@ auto projection_of(const Frame& frame) -> ON_Viewport {
 auto expected_at(const Frame& frame, std::size_t pixel) -> Pixel_truth {
     const auto width = static_cast<double>(frame.width);
     const auto height = static_cast<double>(frame.height);
-    const auto tile_of = [](double normalized) static { return std::clamp(static_cast<int>(std::floor((normalized - tile_origin + 0.10) / tile_stride)), 0, tile_grid - 1); };
+    const auto tile_of = [](double normalized) static {
+        return std::clamp(static_cast<int>(std::floor((normalized - tile_origin + (tile_stride - tile_size) / 2.0) / tile_stride)), 0, tile_grid - 1);
+    };
     const double column = static_cast<double>(pixel % frame.width) + 0.5;
     const double row = std::floor(static_cast<double>(pixel) / width) + 0.5;
     const double normalized_x = ((2.0 * column) / width) - 1.0;
@@ -123,40 +108,14 @@ auto expected_at(const Frame& frame, std::size_t pixel) -> Pixel_truth {
     };
 }
 
-auto check_frame(const Frame& frame) -> Frame_verdict {
-    const auto pixels = std::views::indices(std::size_t{frame.width} * frame.height);
-    const auto sample_at = [&frame](std::size_t pixel) { return Hit{.id = frame.ids[pixel], .depth = frame.depths[pixel]}; };
-    const auto matches = [](Hit actual, Hit expected) static { return actual.id == expected.id && std::fabs(actual.depth - expected.depth) <= expected.spread + depth_tolerance; };
-    const auto wrong = [&](std::size_t pixel) {
-        const Pixel_truth truth = expected_at(frame, pixel);
-        const Hit actual = sample_at(pixel);
-        return !std::isfinite(actual.depth)
-               || !(truth.inside ? matches(actual, truth.marker)
-                    : truth.edge ? matches(actual, truth.marker) || matches(actual, truth.ramp)
-                                 : matches(actual, truth.ramp));
-    };
-    const auto refused = std::ranges::find_if(pixels, wrong);
-    const auto last = std::ranges::find_last_if(pixels, wrong);
-    const auto masked = [](const Pixel_truth& truth, std::uint32_t id) static { return truth.edge && !truth.inside ? 0U : id; };
-    return {
-        .refused = refused == pixels.end() ? std::nullopt : std::optional{*refused},
-        .last = last.empty() ? std::nullopt : std::optional{last.front()},
-        .count = static_cast<std::size_t>(std::ranges::count_if(pixels, wrong)),
-        .expected_digest = digest(pixels | std::views::transform([&frame, masked](std::size_t pixel) {
-            const Pixel_truth truth = expected_at(frame, pixel);
-            return masked(truth, truth.inside ? truth.marker.id : truth.ramp.id);
-        }) | std::ranges::to<std::vector>()),
-        .actual_digest = digest(pixels | std::views::transform([&frame, masked](std::size_t pixel) { return masked(expected_at(frame, pixel), frame.ids[pixel]); }) | std::ranges::to<std::vector>())
-    };
-}
-
 [[gnu::aligned(128)]] auto depth_scene_render(benchmark::State& state) -> void {
-    Frame frame{.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1)), .depths = {}, .ids = {}};
+    const test::Geometry_kernel kernel;
+    const auto width = static_cast<std::uint32_t>(state.range(0));
+    const auto height = static_cast<std::uint32_t>(state.range(1));
     const auto bands = static_cast<std::uint32_t>(state.range(2));
-    const std::size_t pixels = std::size_t{frame.width} * frame.height;
-    frame.depths.resize(pixels);
-    frame.ids.resize(pixels);
-    const ON_Mesh ramp = grid_of(ramp_cells, ON_2dPoint{-ramp_extent, -ramp_extent}, ON_2dPoint{ramp_extent, ramp_extent}, ramp_slope, 0.0);
+    const std::size_t pixels = std::size_t{width} * height;
+    Frame frame{.width = width, .height = height, .depths = std::vector<double>(pixels), .ids = std::vector<std::uint32_t>(pixels)};
+    const auto ramp = grid_of(ramp_cells, ON_2dPoint{-ramp_extent, -ramp_extent}, ON_2dPoint{ramp_extent, ramp_extent}, ramp_slope, 0.0);
     const double half_height = frame.half_height();
     const auto markers = std::views::indices(marker_count) | std::views::transform([half_height](std::size_t tile) {
         const auto col_tile = static_cast<int>(tile % static_cast<std::size_t>(tile_grid));
@@ -169,12 +128,11 @@ auto check_frame(const Frame& frame) -> Frame_verdict {
             0.0,
             marker_lift + static_cast<double>(tile));
     }) | std::ranges::to<std::vector>();
-    std::vector<rhino_depth_object> objects;
-    objects.reserve(1UZ + marker_count);
-    objects.push_back(rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&ramp), .mesh_parameters = nullptr, .id = ramp_id, .reserved = 0U});
-    objects.append_range(std::views::indices(marker_count) | std::views::transform([&markers](std::size_t tile) {
-        return rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(&markers[tile]), .mesh_parameters = nullptr, .id = first_marker_id + static_cast<std::uint32_t>(tile), .reserved = 0U};
-    }));
+    const auto meshes = std::views::concat(std::views::single(ramp.get()), markers | std::views::transform(&std::unique_ptr<ON_Mesh>::get));
+    const auto objects = meshes | std::views::enumerate | std::views::transform([](const auto& entry) static {
+        const auto& [index, mesh] = entry;
+        return rhino_depth_object{.geometry = static_cast<const ON_Geometry*>(mesh), .mesh_parameters = nullptr, .id = ramp_id + static_cast<std::uint32_t>(index), .reserved = 0U};
+    }) | std::ranges::to<std::vector>();
     const ON_Viewport projection = projection_of(frame);
     std::unique_ptr<rhino_depth_scene, Releases<rhino_depth_scene_destroy>> scene;
     const auto created = rhino_depth_scene_create(&projection, frame.width, frame.height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene));
@@ -189,27 +147,31 @@ auto check_frame(const Frame& frame) -> Frame_verdict {
                    == rhino_status_done;
         });
     });
-    const Frame_verdict verdict = check_frame(frame);
     verify_oracle(state, rendered, "rhino_depth_scene_render refused a band of the scene");
-    std::ranges::for_each(verdict.refused, [&](std::size_t pixel) {
+    const auto indices = std::views::indices(pixels);
+    const auto wrong = [&](std::size_t pixel) {
         const Pixel_truth truth = expected_at(frame, pixel);
-        const Hit want = truth.inside ? truth.marker : truth.ramp;
-        verify_oracle(state,
-            false,
-            std::format("{} pixels, from ({}, {}) to ({}, {}): pixel ({}, {}) holds id {} at depth {}, where the scene places id {} at depth {}",
-                verdict.count,
-                pixel % frame.width,
-                pixel / frame.width,
-                *verdict.last % frame.width,
-                *verdict.last / frame.width,
-                pixel % frame.width,
-                pixel / frame.width,
-                frame.ids[pixel],
-                frame.depths[pixel],
-                want.id,
-                want.depth));
-    });
-    verify_oracle(state, verdict.expected_digest, verdict.actual_digest);
+        const auto matches = [&](Hit hit) { return frame.ids[pixel] == hit.id && std::abs(frame.depths[pixel] - hit.depth) <= hit.spread + depth_tolerance; };
+        return (!truth.edge || !matches(truth.marker)) && (truth.inside || !matches(truth.ramp));
+    };
+    const auto refused = std::ranges::find_if(indices, wrong);
+    const auto diagnosis = [&] {
+        const auto pixel = *refused;
+        const auto last = std::ranges::find_last_if(indices, wrong).front();
+        const Pixel_truth truth = expected_at(frame, pixel);
+        const Hit want = truth.inside || (truth.edge && frame.ids[pixel] == truth.marker.id) ? truth.marker : truth.ramp;
+        return std::format("{} mismatches from ({}, {}) to ({}, {}). First pixel holds id {} at depth {}, expected id {} at depth {}",
+            std::ranges::count_if(indices, wrong),
+            pixel % width,
+            pixel / width,
+            last % width,
+            last / width,
+            frame.ids[pixel],
+            frame.depths[pixel],
+            want.id,
+            want.depth);
+    };
+    verify_oracle(state, refused == indices.end(), digest(frame.ids), refused == indices.end() ? "" : diagnosis());
     processed(state, static_cast<std::int64_t>(pixels), pixels * (sizeof(double) + sizeof(std::uint32_t)));
 }
 
@@ -220,19 +182,11 @@ auto check_frame(const Frame& frame) -> Frame_verdict {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto bench::register_benchmarks() -> void {
-    struct Render_target {
-        std::int64_t width;
-        std::int64_t height;
-        std::int64_t bands;
-    };
-
-    constexpr std::array targets{
-        Render_target{.width = 1920, .height = 1080, .bands = 1},
-        Render_target{.width = 1920, .height = 1080, .bands = 32},
-        Render_target{.width = 3840, .height = 2160, .bands = 1},
-        Render_target{.width = 3840, .height = 2160, .bands = 32}
-    };
     ON::Begin();
-    auto* const depth = benchmark::RegisterBenchmark("viewport/depth_scene_render", viewport::depth_scene_render)->ArgNames({"width", "height", "bands"});
-    std::ranges::for_each(targets, [depth](Render_target target) { depth->Args({target.width, target.height, target.bands}); });
+    benchmark::RegisterBenchmark("viewport/depth_scene_render", viewport::depth_scene_render)
+        ->ArgNames({"width", "height", "bands"})
+        ->Args({1920, 1080, 1})
+        ->Args({1920, 1080, 32})
+        ->Args({3840, 2160, 1})
+        ->Args({3840, 2160, 32});
 }

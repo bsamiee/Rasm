@@ -217,7 +217,6 @@ auto solve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes,
                                && std::ranges::all_of(tolerances, [](double tolerance) static { return ON_IsValid(tolerance); })
                                && std::ranges::adjacent_find(nodes, std::ranges::greater_equal{}, &rhino_surface_node::parameter) == nodes.end(),
         values::Rhino_error::invalid)
-        .and_then([&] { return values::require(levels >= 1 && levels < std::numeric_limits<int>::digits, values::Rhino_error::out_of_range); })
         .and_then([&] { return values::product_of(std::views::repeat(2UZ, levels - 1), nodes.size() - 1U); })
         .and_then([](std::size_t segments) {
             return values::require(std::cmp_less(segments, std::numeric_limits<int>::max()), values::Rhino_error::out_of_range).transform([segments] { return segments + 1U; });
@@ -301,7 +300,9 @@ extern "C" rhino_status rhino_surface_curve_solve(
                 },
                 values::as<ON_Surface>(surface),
                 values::elements_of(nodes, count),
-                values::elements_of(tolerances, tolerances == nullptr ? std::size_t{} : static_cast<std::size_t>(levels)));
+                values::require(levels >= 1 && levels < std::numeric_limits<int>::digits, values::Rhino_error::out_of_range).and_then([&] {
+                    return values::elements_of(tolerances, tolerances == nullptr ? 0UZ : static_cast<std::size_t>(levels));
+                }));
         },
         values::receiver_of(solved));
 }

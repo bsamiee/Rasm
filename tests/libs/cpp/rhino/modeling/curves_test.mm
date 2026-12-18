@@ -11,6 +11,7 @@
 #include <ranges>
 #include <vector>
 
+#include "catch2/string_makers.hpp"
 #include "rhino/modeling/curves.h"
 
 namespace {
@@ -24,8 +25,7 @@ constexpr double tolerance = 1.0e-6;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("A signed height ramp follows the surface normal and has the hypotenuse length", "[modeling][curve]") {
-    const auto first = GENERATE(-2.0, 0.5);
-    const auto last = GENERATE(-0.5, 1.0);
+    const auto [first, last] = GENERATE(table<double, double>({{-2.0, 1.0}, {0.5, -0.5}}));
     const auto plane = GENERATE(ON_Plane::World_yz, ON_Plane::World_zx, ON_Plane::World_xy);
     ON_PlaneSurface surface{plane};
     REQUIRE(surface.SetExtents(0, ON_Interval{0.0, 4.0}, true));
@@ -48,6 +48,27 @@ TEST_CASE("A signed height ramp follows the surface normal and has the hypotenus
     CHECK_THAT(length, Catch::Matchers::WithinAbs(std::hypot(from.DistanceTo(to), last - first), tolerance));
     CHECK_THAT(lifted->PointAtStart().DistanceTo(from + first * plane.zaxis), Catch::Matchers::WithinAbs(0.0, tolerance));
     CHECK_THAT(lifted->PointAtEnd().DistanceTo(to + last * plane.zaxis), Catch::Matchers::WithinAbs(0.0, tolerance));
+}
+
+TEST_CASE("A height table that is empty, unordered, unset, or past the path ends refuses without an offset", "[modeling][curve]") {
+    const auto [stations, reason] = GENERATE(table<std::vector<rhino_height>, rhino_status>(
+        {{std::vector<rhino_height>{}, rhino_status_out_of_range},
+            {std::vector{rhino_height{.parameter = 0.5, .distance = 1.0}, rhino_height{.parameter = 0.5, .distance = 2.0}}, rhino_status_invalid},
+            {std::vector{rhino_height{.parameter = 0.0, .distance = ON_DBL_QNAN}, rhino_height{.parameter = 1.0, .distance = 2.0}}, rhino_status_invalid},
+            {std::vector{rhino_height{.parameter = 0.0, .distance = 1.0}, rhino_height{.parameter = 1.5, .distance = 2.0}}, rhino_status_mismatched}}));
+    CAPTURE(stations.size(), reason);
+    ON_PlaneSurface surface{ON_Plane::World_xy};
+    REQUIRE(surface.SetExtents(0, ON_Interval{0.0, 4.0}, true));
+    REQUIRE(surface.SetExtents(1, ON_Interval{0.0, 10.0}, true));
+    ON_NurbsCurve path;
+    REQUIRE(ON_LineCurve{surface.PointAt(2.0, 2.0), surface.PointAt(2.0, 8.0)}.GetNurbForm(path) != 0);
+    REQUIRE(path.SetDomain(0.0, 1.0));
+    const rhino_curve_edit edit{
+        .kind = rhino_curve_edit_kind_offset_normal, .reserved = 0U, .data = {.offset = {.surface = &surface, .heights = stations.data(), .height_count = stations.size(), .tolerance = tolerance}}
+    };
+    void* output = &surface;
+    CHECK(rhino_curve_edit_apply(&path, &edit, &output) == reason);
+    CHECK(output == nullptr);
 }
 
 TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in world space and traversal order", "[modeling][curve]") {
@@ -81,17 +102,27 @@ TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in w
     }));
 }
 
-TEST_CASE("A surface solve cannot publish partial rows for a folded parameter interval or an uncountable subdivision", "[modeling][curve]") {
-    const auto [middle, levels, reason] =
-        GENERATE(table<double, int, rhino_status>({{0.0, 2, rhino_status_invalid}, {1.5, 2, rhino_status_invalid}, {0.5, std::numeric_limits<int>::digits, rhino_status_out_of_range}}));
+TEST_CASE("A surface solve refuses an unordered parameter, an unset tolerance, a level count past its limits, or an uncountable refinement without publishing", "[modeling][curve]") {
+    const auto [middle, levels, accuracy, reason] = GENERATE(table<double, int, double, rhino_status>(
+        {{1.0, 2, 0.0, rhino_status_invalid},
+            {3.5, 2, 0.0, rhino_status_invalid},
+            {2.0, 2, ON_UNSET_VALUE, rhino_status_invalid},
+            {2.0, 0, 0.0, rhino_status_out_of_range},
+            {2.0, std::numeric_limits<int>::digits, 0.0, rhino_status_out_of_range},
+            {2.0, std::numeric_limits<int>::digits - 1, 0.0, rhino_status_out_of_range}}));
+    CAPTURE(middle, levels, accuracy);
     ON_PlaneSurface surface{ON_Plane::World_xy};
     const std::array nodes{
         rhino_surface_node{.uv = {.x = 0.0, .y = 0.0}, .parameter = 0.0, .fixed = true, .reserved = {}},
+        rhino_surface_node{.uv = {.x = 0.25, .y = 0.25}, .parameter = 1.0, .fixed = false, .reserved = {}},
         rhino_surface_node{.uv = {.x = 0.5, .y = 0.5}, .parameter = middle, .fixed = false, .reserved = {}},
-        rhino_surface_node{.uv = {.x = 1.0, .y = 1.0}, .parameter = 1.0, .fixed = true, .reserved = {}}
+        rhino_surface_node{.uv = {.x = 0.75, .y = 0.75}, .parameter = 3.0, .fixed = false, .reserved = {}},
+        rhino_surface_node{.uv = {.x = 1.0, .y = 1.0}, .parameter = 4.0, .fixed = true, .reserved = {}}
     };
     unsigned publications{};
     const rhino_rows receive{.context = &publications, .receive = [](void* context, const void*, std::size_t) { ++*static_cast<unsigned*>(context); }};
-    CHECK(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), nullptr, levels, false, receive) == reason);
+    std::array<double, std::numeric_limits<int>::digits> tolerances{};
+    tolerances.front() = accuracy;
+    CHECK(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), tolerances.data(), levels, false, receive) == reason);
     CHECK(publications == 0U);
 }

@@ -198,9 +198,9 @@ public:
     auto write(std::span<const rhino_mode_row> rows) -> std::expected<void, values::Rhino_error> {
         return values::each(rows, [this](const rhino_mode_row& row) {
             return values::build_from([this](const ON_wString& section, const ON_wString& key, ON_wString value) { insert(values::view_of(section), values::view_of(key), std::move(value)); },
-                values::wide_text(row.section),
-                values::wide_text(row.key),
-                values::wide_text(row.value));
+                values::terminated_text(row.section),
+                values::terminated_text(row.key),
+                values::terminated_text(row.value));
         });
     }
 
@@ -379,7 +379,7 @@ constexpr std::array fields{
 // --- [MODES]
 
 auto mode_of(rhino_uuid mode) -> std::expected<std::reference_wrapper<DisplayAttrsMgrListDesc>, values::Rhino_error> {
-    return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing);
+    return values::require_main_thread().and_then([mode] { return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing); });
 }
 
 }
@@ -389,7 +389,9 @@ auto mode_of(rhino_uuid mode) -> std::expected<std::reference_wrapper<DisplayAtt
 Frame_start::Frame_start(rhino_frame_start_callbacks callbacks)
     : CRhinoDisplayConduit{CSupportChannels::SC_INITFRAMEBUFFER}, registration{callbacks} {}
 
-Frame_start::~Frame_start() { values::contain([this] { Disable(); }); }
+Frame_start::~Frame_start() {
+    values::contain([this] { Disable(); });
+}
 
 auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> bool {
     const values::Protected_region region;
@@ -465,7 +467,7 @@ auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino
             .and_then([&] { return values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid); })
             .and_then([&] { return values::require(slot != Slot::table.end(), existing == nullptr ? values::Rhino_error::out_of_memory : values::Rhino_error::declined); })
             .and_then([&] { return values::require(vacant(), values::Rhino_error::declined); })
-            .and_then([&] { return values::wide_text(pipeline.name); }),
+            .and_then([&] { return values::terminated_text(pipeline.name); }),
         values::flag_set_of(pipeline.replaced),
         values::flag_set_of(pipeline.observed));
 }
@@ -542,14 +544,14 @@ extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhi
 
 extern "C" rhino_status rhino_display_mode_identity_set(rhino_uuid mode, rhino_uuid id, bool persistent) noexcept {
     return values::boundary([=] {
-        return values::require(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(id)) == nullptr, values::Rhino_error::declined)
-            .and_then([mode] { return mode_of(mode); })
-            .and_then([&](DisplayAttrsMgrListDesc& live) {
-                return values::present(live.m_pAttrs, values::Rhino_error::missing).transform([&](CDisplayPipelineAttributes& attributes) {
-                    attributes.SetUuid(std::bit_cast<ON_UUID>(id));
+        return mode_of(mode).and_then([uuid = std::bit_cast<ON_UUID>(id), persistent](DisplayAttrsMgrListDesc& live) {
+            return values::require(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(uuid) == nullptr, values::Rhino_error::declined)
+                .and_then([&live] { return values::present(live.m_pAttrs, values::Rhino_error::missing); })
+                .transform([&](CDisplayPipelineAttributes& attributes) {
+                    attributes.SetUuid(uuid);
                     live.m_bProfilePersistent = persistent;
                 });
-            });
+        });
     });
 }
 
@@ -564,7 +566,7 @@ extern "C" rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_
 }
 
 extern "C" rhino_status rhino_display_pipelines_reset(uint32_t document) noexcept {
-    return values::boundary([document] { return values::document_of(document).transform(reset_views); });
+    return values::boundary([document] { return values::require_main_thread().and_then([document] { return values::document_of(document); }).transform(reset_views); });
 }
 
 extern "C" rhino_status rhino_viewport_frame_rate_read(rhino_uuid viewport, uint32_t* frames_per_second) noexcept {

@@ -175,7 +175,13 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
                     .and_then([&] { return values::require(subd.MergeColinearEdges(boundaries, crease, smooth, distance, aspect, std::sin(angle)) > 0, values::Rhino_error::declined); });
             },
             [&](magic_enum::enum_constant<rhino_subd_edit_kind_split_edge>) -> std::expected<void, values::Rhino_error> {
-                return values::build_from([&](ON_3dPoint at, ON_SubDEdgePtr edge) { return values::require(subd.SplitEdge(edge, at, 1U).IsNotNull(), values::Rhino_error::declined); },
+                return values::build_from(
+                    [&](ON_3dPoint at, ON_SubDEdgePtr edge) {
+                        return values::require(subd.SplitEdge(edge, at, 1U).IsNotNull(), values::Rhino_error::declined).transform([&] {
+                            subd.ClearEvaluationCache();
+                            subd.UpdateEdgeSectorCoefficients(true);
+                        });
+                    },
                     placed(params.point),
                     single_edge(rows));
             },
@@ -227,27 +233,27 @@ auto perform_edit(ON_SubD& subd, const rhino_subd_edit& edit, std::span<const ON
 
 auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<const rhino_subd_component> rows) -> std::expected<std::vector<rhino_component_index>, values::Rhino_error> {
     return values::traverse(rows, [&](rhino_subd_component row) { return component_of(subd, row); }).and_then([&](const std::vector<ON_SubDComponentPtr>& selected) {
-        const auto visit = [&subd](std::invocable<ON_SubDComponentPtr> auto step) {
+        const auto count = [&] { return std::size_t{subd.VertexCount()} + subd.EdgeCount() + subd.FaceCount(); };
+        const auto visit = [&](std::invocable<ON_SubDComponentPtr> auto step) {
             ON_SubDComponentIterator cursor{subd};
-            for (auto component = cursor.FirstComponent(); component.IsNotNull(); component = cursor.NextComponent()) {
-                std::invoke(step, component);
-            }
+            std::ranges::for_each(std::views::indices(count()), [&](auto) { std::invoke(step, ++cursor); });
         };
         ankerl::unordered_dense::map<std::uint64_t, bool> before;
-        const auto key = [](ON_SubDComponentPtr component) static { return std::bit_cast<std::uint64_t>(component.ComponentIndex()); };
-        visit([&](ON_SubDComponentPtr component) { before.emplace(key(component), component.Mark()); });
-        std::vector<rhino_component_index> added;
-        const auto settle = [&](ON_SubDComponentPtr component) {
-            const auto existing = before.find(key(component));
+        before.reserve(count());
+        visit([&](ON_SubDComponentPtr component) { before.emplace(std::bit_cast<std::uint64_t>(component.ComponentIndex()), component.Mark()); });
+        const auto restore_mark = [&](ON_SubDComponentPtr component) -> std::optional<rhino_component_index> {
+            const auto id = component.ComponentIndex();
+            const auto existing = before.find(std::bit_cast<std::uint64_t>(id));
             const bool known = existing != before.end();
             component.SetMark(known && existing->second);
-            added.append_range(known ? std::optional<rhino_component_index>{} : std::optional{std::bit_cast<rhino_component_index>(component.ComponentIndex())});
+            return known ? std::nullopt : std::optional{std::bit_cast<rhino_component_index>(id)};
         };
-        auto restore = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { visit(settle); }); });
+        auto restore = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { visit(restore_mark); }); });
         return perform_edit(subd, request, selected).transform([&] {
-            visit(settle);
+            std::vector<rhino_component_index> added;
+            visit([&](ON_SubDComponentPtr component) { added.append_range(restore_mark(component)); });
             restore.set_active(false);
-            return std::move(added);
+            return added;
         });
     });
 }

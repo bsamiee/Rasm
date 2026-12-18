@@ -268,8 +268,10 @@ private:
     };
 
     auto attach() -> std::expected<void, values::Rhino_error> override {
-        Enable(true);
-        return values::require(IsEnabled(), values::Rhino_error::declined);
+        return render::require_rdk(values::Rhino_error::declined).and_then([this] {
+            Enable(true);
+            return values::require(IsEnabled(), values::Rhino_error::declined);
+        });
     }
 
     auto remember_text(const CRhRdkContent& content, rhino_content_text field, ON_wString (CRhRdkContent::*read)() const) -> void {
@@ -346,10 +348,12 @@ public:
 
 private:
     auto attach() -> std::expected<void, values::Rhino_error> override {
-        return values::present(::RhRdkFindRenderWindow(subject()), values::Rhino_error::missing).transform([this](IRhRdkRenderWindow& window) {
-            document_.store(values::borrowed(window.RenderSession()).transform(&IRhRdkRenderSession::RhinoDocSerialNumber).value_or(0U), std::memory_order_relaxed);
-            window.RegisterEventWatcher(*this);
-        });
+        return render::require_rdk(values::Rhino_error::missing)
+            .and_then([this] { return values::present(::RhRdkFindRenderWindow(subject()), values::Rhino_error::missing); })
+            .transform([this](IRhRdkRenderWindow& window) {
+                document_.store(values::borrowed(window.RenderSession()).transform(&IRhRdkRenderSession::RhinoDocSerialNumber).value_or(0U), std::memory_order_relaxed);
+                window.RegisterEventWatcher(*this);
+            });
     }
 
     std::atomic<std::optional<std::uint32_t>> document_{};

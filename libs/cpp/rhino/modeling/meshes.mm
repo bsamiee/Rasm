@@ -218,7 +218,6 @@ auto laplacian(const ON_Mesh& mesh, std::span<const double> field) -> std::expec
 
 auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double>& result) -> std::expected<double, values::Rhino_error> {
     ON_SimpleArray<double> samples;
-    double angle_defect{};
     const auto accepted = [](bool answered) static { return values::require(answered, values::Rhino_error::declined); };
     const auto voronoi = [&](bool by_topology) {
         return values::require(mesh.QuadCount() == 0, values::Rhino_error::mismatched).and_then([&] { return accepted(MeshVoronoiAreas(mesh, samples, by_topology)); });
@@ -227,12 +226,7 @@ auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double
         values::Overloaded{
             [&](magic_enum::enum_constant<rhino_mesh_field_voronoi>) { return voronoi(false); },
             [&](magic_enum::enum_constant<rhino_mesh_field_topology_voronoi>) { return voronoi(true); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) {
-                ON_Mesh welded{mesh};
-                ON_SimpleArray<double> welded_samples;
-                welded.CombineIdenticalVertices(true, true);
-                return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, samples) && RhinoDiscreteGaussianMeshCurvature(welded, welded_samples, &angle_defect));
-            },
+            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) { return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, samples)); },
             [&](magic_enum::enum_constant<rhino_mesh_field_gaussian_boundary>) { return accepted(RhinoDiscreteGaussianMeshCurvatureIncludingNaked(mesh, samples)); },
             [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean>) { return accepted(RhinoDihedralMeanMeshCurvature(mesh, samples)); },
             [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean_boundary>) { return accepted(RhinoDihedralMeanMeshCurvatureIncludingNaked(mesh, samples)); },
@@ -244,7 +238,7 @@ auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double
         })
         .transform([&] {
             result = std::move(samples);
-            return angle_defect;
+            return field == rhino_mesh_field_gaussian ? ON_PI * (2.0 * mesh.Topology().TopVertexCount() - mesh.TriangleCount() - 2.0 * mesh.QuadCount()) : 0.0;
         });
 }
 

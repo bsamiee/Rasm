@@ -77,13 +77,9 @@ auto lifted(Display_list list) -> Display_list {
 }
 
 auto valid_topological_order(std::span<const std::uint32_t> order, std::uint32_t count) -> bool {
-    const auto placed = [&] {
-        std::vector<std::uint32_t> positions(count, count);
-        std::ranges::for_each(std::views::indices(count), [&](std::uint32_t index) { positions[order[index]] = index; });
-        return std::ranges::all_of(positions, [count](std::uint32_t position) { return position < count; })
-               && std::ranges::all_of(std::views::indices(count - 1U), [&](std::uint32_t part) { return positions[reverse_parent_of(part, count)] < positions[part]; });
-    };
-    return order.size() == count && std::ranges::all_of(order, [count](std::uint32_t part) { return part < count; }) && placed();
+    const auto position = [order](std::uint32_t part) { return std::ranges::find(order, part) - order.begin(); };
+    return std::ranges::is_permutation(order, std::views::indices(count))
+           && std::ranges::all_of(std::views::indices(count - 1U), [&](std::uint32_t part) { return position(reverse_parent_of(part, count)) < position(part); });
 }
 
 auto shared_scale(std::uint32_t slot) noexcept -> double { return 0.45 + (0.02 * static_cast<double>(slot)); }
@@ -103,10 +99,11 @@ auto expected_shared_x(std::span<const double> values, std::span<const Shared_sl
 }
 
 auto expected_chained_x(std::span<const double> values, std::span<const std::uint32_t> components) -> Extent_x {
-    std::vector<double> coords(components.size());
-    coords.front() = 1.0;
-    std::ranges::for_each(
-        std::views::indices(components.size()) | std::views::drop(1), [&](std::size_t part) { coords[part] = (coords[parent_of(static_cast<std::uint32_t>(part))] + values[components[part]]) * 0.5; });
+    const auto coords = std::ranges::fold_left(std::views::indices(components.size()) | std::views::drop(1), std::vector{1.0}, [&](std::vector<double> held, std::size_t part) {
+        const double placed = (held[parent_of(static_cast<std::uint32_t>(part))] + values[components[part]]) * 0.5;
+        held.push_back(placed);
+        return held;
+    });
     const auto [low, high] = std::ranges::minmax(coords);
     return {.min = low, .max = high};
 }

@@ -96,10 +96,10 @@ auto bitmap_of(const rhino_pixels& pixels) -> std::expected<Drawing, values::Rhi
     return values::build_from(
         [&pixels](std::span<const std::byte> bytes, CRhinoDisplayEngine::PixelFormat format) -> std::expected<Drawing, values::Rhino_error> {
             const std::size_t bpp = bytes_per_pixel(format);
-            const std::size_t rows = pixels.region.height > 0 ? static_cast<std::size_t>(pixels.region.height) : 0U;
-            const std::size_t stride = pixels.stride;
-            const bool laid = pixels.region.width > 0 && rows != 0U && std::in_range<int>(stride) && stride % bpp == 0U && stride / bpp >= static_cast<std::size_t>(pixels.region.width)
-                              && bytes.size() / rows == stride && bytes.size() % rows == 0U;
+            const auto row = static_cast<std::size_t>(pixels.region.width) * bpp;
+            const auto stride = pixels.stride == 0U ? row : pixels.stride;
+            const bool laid = pixels.region.width > 0 && pixels.region.height > 0 && std::in_range<int>(stride) && stride >= row && stride % bpp == 0U
+                              && bytes.size() == stride * static_cast<std::size_t>(pixels.region.height);
             return values::require(pixels.pixel_size == bpp, values::Rhino_error::mismatched).and_then([laid] { return values::require(laid, values::Rhino_error::invalid); }).transform([&] {
                 return Drawing{Bitmap{
                     .pixels = bytes | std::ranges::to<std::vector>(),
@@ -357,7 +357,9 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, c
 }
 
 auto outlined(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
-    return values::require(!ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)), values::Rhino_error::invalid).and_then([&object] { return values::object_of(object); });
+    return values::all(values::require_main_thread(), values::require(!ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)), values::Rhino_error::invalid)).and_then([&object] {
+        return values::object_of(object);
+    });
 }
 
 }
@@ -416,12 +418,11 @@ extern "C" rhino_status rhino_preview_draw(void* pipeline, const rhino_preview* 
                     },
                     [&](magic_enum::enum_constant<rhino_preview_kind_technical_wires>) -> std::expected<void, values::Rhino_error> {
                         const rhino_technical_preview& settings = described.data.technical_wires;
-                        return values::build_from(
-                            [&](const CRhinoObject& object, CRhinoDisplayEngine& engine) {
+                        return outlined(described.object).and_then([&](const CRhinoObject& object) {
+                            return values::present(target.Engine(), values::Rhino_error::declined).transform([&](CRhinoDisplayEngine& engine) {
                                 engine.DrawTechnicalWires(object, values::color_of(described.color), settings.border, settings.silhouette, settings.crease);
-                            },
-                            outlined(described.object),
-                            values::present(target.Engine(), values::Rhino_error::declined));
+                            });
+                        });
                     }
                 });
         },

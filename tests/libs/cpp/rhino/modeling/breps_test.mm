@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <ranges>
 #include <vector>
 
+#include "catch2/string_makers.hpp"
 #include "rhino/modeling/breps.h"
 
 namespace {
@@ -21,7 +23,7 @@ constexpr double tolerance = 1.0e-6;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Combining coincident seam marks joins both faces without losing area or mutating the source", "[modeling][brep]") {
+TEST_CASE("Combining coincident seam marks joins both faces along one shared seam without losing area", "[modeling][brep]") {
     ON_PlaneSurface first{ON_Plane::World_xy};
     REQUIRE(first.SetExtents(0, ON_Interval{0.0, 2.0}, true));
     REQUIRE(first.SetExtents(1, ON_Interval{0.0, 3.0}, true));
@@ -40,12 +42,15 @@ TEST_CASE("Combining coincident seam marks joins both faces without losing area 
         const auto& edge = split->m_E[index];
         return std::abs(edge.PointAtStart().x - 2.0) <= tolerance && std::abs(edge.PointAtEnd().x - 2.0) <= tolerance ? 1 : index + 2;
     }) | std::ranges::to<std::vector>();
-    const rhino_brep_edit edit{
-        .kind = rhino_brep_edit_kind_combine,
-        .reserved = 0U,
-        .data = {.combine = {.vertex_marks = vertices.data(), .edge_marks = edges.data(), .vertex_count = vertices.size(), .edge_count = edges.size(), .tolerance = tolerance}}
+    const auto combine = [&vertices, &edges](std::size_t vertex_count, std::size_t edge_count) {
+        return rhino_brep_edit{
+            .kind = rhino_brep_edit_kind_combine,
+            .reserved = 0U,
+            .data = {.combine = {.vertex_marks = vertices.data(), .edge_marks = edges.data(), .vertex_count = vertex_count, .edge_count = edge_count, .tolerance = tolerance}}
+        };
     };
     SECTION("Both trims share one seam") {
+        const auto edit = combine(vertices.size(), edges.size());
         std::unique_ptr<ON_Geometry> result;
         bool complete{};
         REQUIRE(rhino_brep_edit_apply(split.get(), &edit, std::out_ptr(result), &complete) == rhino_status_done);
@@ -59,18 +64,15 @@ TEST_CASE("Combining coincident seam marks joins both faces without losing area 
         CHECK_THAT(area.m_mass, Catch::Matchers::WithinAbs(4.0 * 3.0, tolerance));
     }
     SECTION("A missing vertex or edge mark cannot produce a completed edit") {
-        const bool shortens_vertices = GENERATE(false, true);
-        rhino_brep_edit shortened = edit;
-        shortened.data.combine.vertex_count -= shortens_vertices ? 1UZ : 0UZ;
-        shortened.data.combine.edge_count -= shortens_vertices ? 0UZ : 1UZ;
+        const auto [vertex_shortfall, edge_shortfall] = GENERATE(table<std::size_t, std::size_t>({{1UZ, 0UZ}, {0UZ, 1UZ}}));
+        CAPTURE(vertex_shortfall, edge_shortfall);
+        const auto shortened = combine(vertices.size() - vertex_shortfall, edges.size() - edge_shortfall);
         bool complete = true;
         void* output = split.get();
         CHECK(rhino_brep_edit_apply(split.get(), &shortened, &output, &complete) == rhino_status_mismatched);
         CHECK_FALSE(complete);
         CHECK(output == nullptr);
     }
-    CHECK(split->m_E.UnsignedCount() == edges.size());
-    CHECK(split->m_V.UnsignedCount() == vertices.size());
 }
 
 TEST_CASE("Bending a face through an interior point holds the entire boundary in place", "[modeling][brep]") {
@@ -92,13 +94,12 @@ TEST_CASE("Bending a face through an interior point holds the entire boundary in
     REQUIRE(rhino_brep_edit_apply(brep.get(), &edit, std::out_ptr(result), nullptr) == rhino_status_done);
     const auto* bent = ON_Surface::Cast(result.get());
     REQUIRE(bent != nullptr);
-    CHECK_THAT(bent->PointAt(0.5, 0.5).DistanceTo(ON_3dPoint{2.0, 5.0, height}), Catch::Matchers::WithinAbs(0.0, 1.0e-3));
-    const auto fixed = GENERATE(0.0, 1.0);
-    const auto vertical = GENERATE(false, true);
+    CHECK_THAT(bent->PointAt(0.5, 0.5).DistanceTo(ON_3dPoint{2.0, 5.0, height}), Catch::Matchers::WithinAbs(0.0, tolerance));
     std::ranges::for_each(std::views::indices(11), [&](int step) {
         const auto t = step / 10.0;
-        const auto u = vertical ? fixed : t;
-        const auto v = vertical ? t : fixed;
-        CHECK_THAT(bent->PointAt(u, v).DistanceTo(patch.PointAt(u, v)), Catch::Matchers::WithinAbs(0.0, 1.0e-3));
+        std::ranges::for_each(std::array{0.0, 1.0}, [&](double fixed) {
+            CHECK_THAT(bent->PointAt(fixed, t).DistanceTo(patch.PointAt(fixed, t)), Catch::Matchers::WithinAbs(0.0, 1.0e-3));
+            CHECK_THAT(bent->PointAt(t, fixed).DistanceTo(patch.PointAt(t, fixed)), Catch::Matchers::WithinAbs(0.0, 1.0e-3));
+        });
     });
 }

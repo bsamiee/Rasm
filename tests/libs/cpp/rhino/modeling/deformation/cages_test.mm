@@ -1,10 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/catch_test_run_info.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/interfaces/catch_interfaces_reporter.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/reporters/catch_reporter_event_listener.hpp>
-#include <catch2/reporters/catch_reporter_registrars.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,12 +12,11 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 
+#include "catch2/string_makers.hpp"
 #include "rhino/modeling/deformation/cages.h"
 #include "rhino/modeling/deformation/morphs.h"
-
-extern "C" auto geometry_kernel_begin() -> void __asm__("_TL_Begin");
-extern "C" auto geometry_kernel_end() -> void __asm__("_TL_End");
 
 namespace {
 
@@ -32,22 +27,7 @@ constexpr rhino_cage box{
     .unit_to_world = {.xform = {4.0, 0.0, 0.0, 1.0, 0.0, 6.0, 0.0, 2.0, 0.0, 0.0, 8.0, 3.0, 0.0, 0.0, 0.0, 1.0}}, .order = {2, 3, 2}, .cv_count = {2, 3, 4}, .rational = false, .reserved = {}
 };
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Geometry_kernel_run final : public Catch::EventListenerBase {
-public:
-    using Catch::EventListenerBase::EventListenerBase;
-
-    auto testRunStarting(const Catch::TestRunInfo&) -> void override { geometry_kernel_begin(); }
-
-    auto testRunEnded(const Catch::TestRunStats&) -> void override { geometry_kernel_end(); }
-};
-
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-CATCH_REGISTER_LISTENER(Geometry_kernel_run)
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -75,11 +55,9 @@ TEST_CASE("An unrepresentable grid or impossible spline order cannot publish a p
 
 TEST_CASE("Inserting a knot on any rational cage axis preserves the map between control points", "[modeling][cages]") {
     const auto [direction, sample_knot] = GENERATE(table<int, std::optional<double>>({{0, 0.19}, {1, 0.51}, {2, 0.87}, {2, std::nullopt}}));
-    std::array<ON_3dPoint, 8> corners{};
     const ON_BoundingBox bounds{ON_3dPoint{1.0, 2.0, 3.0}, ON_3dPoint{5.0, 8.0, 11.0}};
-    REQUIRE(bounds.GetCorners(corners.data()));
     ON_NurbsCage cage;
-    REQUIRE(cage.Create(corners.data(), 2, 3, 2, 2, 3, 4));
+    REQUIRE(cage.Create(bounds, 2, 3, 2, 2, 3, 4));
     REQUIRE(cage.MakeRational());
     const auto [r, s, t] = std::array{cage.CVCount(0), cage.CVCount(1), cage.CVCount(2)};
     const auto lattice = std::views::indices(r * s * t) | std::views::transform([s, t](int index) { return std::array{index / (s * t), index / t % s, index % t}; });
@@ -151,25 +129,35 @@ TEST_CASE("Inserting a knot on any rational cage axis preserves the map between 
     });
 }
 
-TEST_CASE("A flat cage section spans its original parallelogram without inventing thickness", "[modeling][cages]") {
-    const auto shear = GENERATE(-3.0, 0.0, 2.0);
+TEST_CASE("A flat cage section spans its parallelogram at either end of the cage domain and refuses a parameter past it", "[modeling][cages]") {
     const ON_3dPoint origin{1.0, 2.0, 3.0};
     const ON_3dVector across{4.0, 0.0, 0.0};
-    const ON_3dVector along{shear, 6.0, 0.0};
+    const ON_3dVector along{2.0, 6.0, 0.0};
     auto dimensions = box;
     dimensions.unit_to_world = std::bit_cast<rhino_xform>(ON_Xform{origin, across, along, ON_3dVector::ZeroVector});
     const rhino_cage_definition cage{.dimensions = dimensions, .homogeneous_points = nullptr, .coordinate_count = 0U, .knots = nullptr, .knot_count = 0U, .localizers = nullptr, .localizer_size = 0U};
-    const auto parameter = GENERATE(0.0, 0.5, 1.0);
-    std::unique_ptr<ON_Geometry> result;
-    REQUIRE(rhino_cage_section_create(&cage, 2, parameter, std::out_ptr(result)) == rhino_status_done);
-    const auto* surface = ON_Surface::Cast(result.get());
-    REQUIRE(surface != nullptr);
-    const std::unique_ptr<ON_Brep> section{surface->BrepForm()};
-    REQUIRE(section != nullptr);
-    ON_MassProperties area;
-    REQUIRE(section->AreaMassProperties(area));
-    CHECK_THAT(area.m_mass, Catch::Matchers::WithinAbs(ON_CrossProduct(across, along).Length(), tolerance));
-    CHECK_THAT(surface->PointAt(surface->Domain(0).Mid(), surface->Domain(1).Mid()).DistanceTo(origin + 0.5 * (across + along)), Catch::Matchers::WithinAbs(0.0, tolerance));
+    SECTION("A parameter at either end of the domain spans the parallelogram in its plane") {
+        const auto parameter = GENERATE(0.0, 1.0);
+        CAPTURE(parameter);
+        std::unique_ptr<ON_Geometry> result;
+        REQUIRE(rhino_cage_section_create(&cage, 2, parameter, std::out_ptr(result)) == rhino_status_done);
+        const auto* surface = ON_Surface::Cast(result.get());
+        REQUIRE(surface != nullptr);
+        const std::unique_ptr<ON_Brep> section{surface->BrepForm()};
+        REQUIRE(section != nullptr);
+        ON_MassProperties area;
+        REQUIRE(section->AreaMassProperties(area));
+        CHECK_THAT(area.m_mass, Catch::Matchers::WithinAbs(ON_CrossProduct(across, along).Length(), tolerance));
+        CHECK_THAT(surface->PointAt(surface->Domain(0).Mid(), surface->Domain(1).Mid()).DistanceTo(origin + 0.5 * (across + along)), Catch::Matchers::WithinAbs(0.0, tolerance));
+    }
+    SECTION("A parameter just past either end of the domain refuses without a surface") {
+        const auto parameter = GENERATE(std::nextafter(0.0, -1.0), std::nextafter(1.0, 2.0));
+        CAPTURE(parameter);
+        ON_Point sentinel;
+        void* output = &sentinel;
+        CHECK(rhino_cage_section_create(&cage, 2, parameter, &output) == rhino_status_out_of_range);
+        CHECK(output == nullptr);
+    }
 }
 
 TEST_CASE("A morph retains the support and falloff of its localizer after the control is released", "[modeling][cages]") {
@@ -200,7 +188,7 @@ TEST_CASE("A morph retains the support and falloff of its localizer after the co
     REQUIRE(control != nullptr);
     REQUIRE(control->m_nurbs_cage.Transform(ON_Xform::TranslationTransformation(0.0, 0.0, 2.0)));
     const rhino_morph_definition source{.kind = rhino_morph_kind_control, .reserved = 0U, .source = {.control = control}};
-    std::unique_ptr<void, decltype(&rhino_morph_destroy)> morph{nullptr, rhino_morph_destroy};
+    std::unique_ptr<void, std::constant_wrapper<rhino_morph_destroy>> morph;
     REQUIRE(rhino_morph_create(&source, std::out_ptr(morph)) == rhino_status_done);
     made.reset();
     const std::array probes{

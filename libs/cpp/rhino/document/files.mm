@@ -1,5 +1,6 @@
 #include "rhino/document/files.h"
 
+#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -79,19 +80,21 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
 
 auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target, rhino_write_flags stated, rhino_write_flags chosen, CRhinoDoc& found, values::Text_rows& texts)
     -> std::expected<rhino_file_write, values::Rhino_error> {
+    CRhinoDocProperties& properties = found.Properties();
     CRhinoFileWriteOptions staged{options};
+    properties.UpdateFileWriteOptionsFromIOSettings(staged);
+    const CRhinoFileWriteOptions prior{staged};
     return values::each(write_setters | std::views::filter([stated](const auto& setter) { return magic_enum::enum_flags_test(stated, setter.encoded); }),
         [&](const auto& setter) { return values::require(std::invoke(setter.decoded, staged, magic_enum::enum_flags_test(chosen, setter.encoded)), values::Rhino_error::invalid); })
         .and_then([&] {
             ON_UUID format = ON_nil_uuid;
             unsigned int index = 0U;
             const bool has_exporter = CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target, format, index) && !ON_UuidIsNil(format);
-            const bool selected = staged.SelectedObjectFilter() || staged.SelectedSubobjectFilter();
-            return values::require(
-                (!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target) && (!selected || !staged.UpdateDocumentPath() || staged.SetUpdateDocumentPath(false)),
-                values::Rhino_error::invalid);
+            return values::require((!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target), values::Rhino_error::invalid);
         })
         .and_then([&] {
+            const auto restore = boost::scope::make_scope_exit([&properties, &prior] noexcept { properties.UpdateIOSettingsFromFileWriteOptions(prior); });
+            properties.UpdateIOSettingsFromFileWriteOptions(staged);
             CRhinoFileWriteOptions actual;
             const bool accepted = found.WriteFile(std::move(staged), actual);
             return write_facts(actual, texts).transform([accepted](const rhino_document_write& facts) { return rhino_file_write{.facts = facts, .accepted = accepted, .reserved = {}}; });
@@ -163,7 +166,7 @@ extern "C" rhino_status rhino_document_file_write(const rhino_write_request* req
             values::Text_rows texts;
             return values::build_from(std::bind_back(write_file, std::ref(texts)),
                 values::present(static_cast<const CRhinoFileWriteOptions*>(asked.options), values::Rhino_error::invalid),
-                values::wide_text(asked.target),
+                values::terminated_text(asked.target),
                 values::flag_set_of(asked.stated),
                 values::flag_set_of(asked.values),
                 document_at(asked.document))
@@ -193,7 +196,7 @@ extern "C" rhino_status rhino_block_keep(uint32_t document, rhino_uuid definitio
                 });
             },
             document_at(document),
-            values::decode_optional(values::borrowed(name), values::wide_text));
+            values::decode_optional(values::borrowed(name), values::terminated_text));
     });
 }
 

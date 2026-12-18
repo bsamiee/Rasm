@@ -64,6 +64,11 @@ struct Cluster_origin {
     double coord_y;
 };
 
+struct Board {
+    std::vector<ON_BoundingBox> taken;
+    std::vector<Decision> decisions;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto box_at(double left, double top, double width, double height) -> rhino::interactive::scene::Anchor {
@@ -169,10 +174,6 @@ auto reference_resolve(std::span<const rhino::interactive::scene::Candidate> ini
     const ON_BoundingBox room{ON_3dPoint{view.port.left + beside, view.port.top + above, 0.0}, ON_3dPoint{view.port.right - beside, view.port.bottom - above, 0.0}};
     auto order = std::views::indices(initial.size()) | std::ranges::to<std::vector>();
     std::ranges::stable_sort(order, {}, [&](std::size_t index) { return rank_of(initial[index]); });
-    std::vector<ON_BoundingBox> taken;
-    taken.reserve(initial.size());
-    std::vector<Decision> decisions(initial.size());
-    const auto clear = [&taken](const ON_BoundingBox& box) { return std::ranges::none_of(taken, [&box](const ON_BoundingBox& held) { return !held.IsDisjoint(box); }); };
     const auto covered = [&](const ON_BoundingBox& box) {
         return std::ranges::fold_left(covers, 0.0, [&box](double sum, const rhino::interactive::scene::Cover& cover) {
             double from = 0.0;
@@ -181,27 +182,33 @@ auto reference_resolve(std::span<const rhino::interactive::scene::Candidate> ini
             return sum + (met ? cover.weight * cover.line.Length() * std::fabs(std::clamp(to, 0.0, 1.0) - std::clamp(from, 0.0, 1.0)) : 0.0);
         }) / view.dpi;
     };
-    const auto price = [&](const ON_BoundingBox& box) { return (clear(box) && room.Includes(box) ? 0.0 : barred_cost) + covered(box); };
-    std::ranges::for_each(order, [&](std::size_t index) {
+    const auto price = [&](std::span<const ON_BoundingBox> taken, const ON_BoundingBox& box) {
+        const bool clear = std::ranges::none_of(taken, [&box](const ON_BoundingBox& held) { return !held.IsDisjoint(box); });
+        return (clear && room.Includes(box) ? 0.0 : barred_cost) + covered(box);
+    };
+    const auto place = [&](Board board, std::size_t index) {
         const rhino::interactive::scene::Candidate& candidate = initial[index];
         const auto cheapest = [&] {
             return std::ranges::min(std::views::indices(static_cast<std::uint32_t>(candidate.options.size())) | std::views::transform([&](std::uint32_t option) {
-                return Priced_option{.cost = candidate.options[option].cost + price(candidate.options[option].anchor.box) - (candidate.chosen == option ? settled_bonus : 0.0), .option = option};
+                return Priced_option{
+                    .cost = candidate.options[option].cost + price(board.taken, candidate.options[option].anchor.box) - (candidate.chosen == option ? settled_bonus : 0.0), .option = option
+                };
             }),
                 {},
                 &Priced_option::cost);
         };
-        const Priced_option picked = candidate.options.empty() ? Priced_option{.cost = candidate.stands ? 0.0 : price(candidate.anchor.box), .option = no_option} : cheapest();
+        const Priced_option picked = candidate.options.empty() ? Priced_option{.cost = candidate.stands ? 0.0 : price(board.taken, candidate.anchor.box), .option = no_option} : cheapest();
         const ON_BoundingBox box = candidate.options.empty() ? candidate.anchor.box : candidate.options[picked.option].anchor.box;
         const bool takes = candidate.stands || picked.cost <= std::min(candidate.most, 0.5 * barred_cost);
         const std::array next_box{box};
-        taken.append_range(std::span{next_box}.first(takes ? 1UZ : 0UZ));
-        decisions[index] = {
+        board.taken.append_range(std::span{next_box}.first(takes ? 1UZ : 0UZ));
+        board.decisions[index] = {
             .verdict = std::to_underlying(takes ? rhino::interactive::scene::Verdict::accepted : rhino::interactive::scene::Verdict::refused),
             .chosen = candidate.options.empty() ? candidate.chosen.value_or(no_option) : picked.option
         };
-    });
-    return decisions;
+        return board;
+    };
+    return std::ranges::fold_left(order, Board{.taken = {}, .decisions = std::vector<Decision>(initial.size())}, place).decisions;
 }
 
 }

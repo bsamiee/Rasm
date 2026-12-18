@@ -245,8 +245,8 @@ extern "C" rhino_status rhino_text_mesh_create(const rhino_typeface* font, rhino
         values::borrowed(metrics),
         [=](const rhino_typeface& stated, ON_Mesh& out) {
             return values::all(values::positive(height), values::positive(tolerance))
-                .and_then([&] { return values::build_from(std::bind_back(managed_font, std::cref(stated)), values::wide_text(stated.family)); })
-                .and_then([&](const ON_Font& face) { return values::wide_text(text).and_then([&](const ON_wString& source) { return text_mesh(face, source, height, tolerance, out); }); });
+                .and_then([&] { return values::build_from(std::bind_back(managed_font, std::cref(stated)), values::terminated_text(stated.family)); })
+                .and_then([&](const ON_Font& face) { return values::terminated_text(text).and_then([&](const ON_wString& source) { return text_mesh(face, source, height, tolerance, out); }); });
         },
         values::borrowed(font),
         values::borrowed(static_cast<ON_Mesh*>(mesh)));

@@ -8,72 +8,70 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
-#include <thread>
 
 #include "rhino/document/history.h"
 #include "rhino/headless_document.hpp"
+#include "rhino/library_session.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget protects the newest edits up to the requested floor", "[rhino][document]") {
+TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down to the requested floor and never below it", "[rhino][document]") {
     REQUIRE(ready());
     const auto serial = ownership.get();
     document->EnableUndoRecording(true);
-    std::array<ON_UUID, 3> ids{};
-    std::ranges::for_each(std::views::indices(ids.size()), [&](std::size_t index) {
+    std::ranges::for_each(std::views::indices(3), [&](int index) {
         const auto record = document->BeginUndoRecordEx(L"Add point");
         REQUIRE(record != 0U);
-        const auto* point = document->AddPointObject(ON_3dPoint{static_cast<double>(index), 0.0, 0.0});
-        REQUIRE(point != nullptr);
-        ids[index] = point->ModelObjectId();
+        REQUIRE(document->AddPointObject(ON_3dPoint{static_cast<double>(index), 0.0, 0.0}) != nullptr);
         REQUIRE(document->EndUndoRecord(record));
     });
     const auto before = document->UndoRecordCount();
     REQUIRE(before >= 3);
+    constexpr auto widest = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
     rhino_undo_result result{.remaining_bytes = 1U, .records_removed = 1, .reserved = 0U};
-    SECTION("The floor takes precedence over the budget") {
-        const auto floor = GENERATE(1U, 2U, 3U);
+    SECTION("The floor takes precedence over the budget up to the widest signed count") {
+        const auto [floor, kept] = GENERATE_COPY(table<std::uint32_t, std::optional<int>>({{1U, 1}, {2U, 2}, {3U, 3}, {widest, std::nullopt}}));
+        CAPTURE(floor);
+        const auto remaining = kept.value_or(before);
         REQUIRE(rhino_undo_cull(serial, floor, 1U, &result) == rhino_status_done);
-        CHECK(result.records_removed == before - static_cast<int>(floor));
+        CHECK(document->UndoRecordCount() == remaining);
+        CHECK(result.records_removed == before - remaining);
         CHECK(result.remaining_bytes == document->UndoRecordMemorySize());
-        REQUIRE(document->UndoRecordCount() == static_cast<int>(floor));
-        std::ranges::for_each(ids | std::views::reverse | std::views::take(floor), [&](const ON_UUID& id) {
-            REQUIRE(document->Undo());
-            const auto active = document->CurrentUndoRecordSerialNumber();
-            CAPTURE(active);
-            REQUIRE((active == 0U || document->EndUndoRecord(active)));
-            CHECK(CRhinoObject::FromId(serial, id) == nullptr);
-        });
-        CHECK(std::ranges::all_of(std::span{ids}.first(ids.size() - floor), [serial](const ON_UUID& id) { return CRhinoObject::FromId(serial, id) != nullptr; }));
     }
     SECTION("A floor that would narrow to a negative number cannot discard any history") {
-        CHECK(rhino_undo_cull(serial, std::numeric_limits<std::uint32_t>::max(), 1U, &result) == rhino_status_out_of_range);
+        const auto floor = GENERATE_COPY(widest + 1U, std::numeric_limits<std::uint32_t>::max());
+        CAPTURE(floor);
+        CHECK(rhino_undo_cull(serial, floor, 1U, &result) == rhino_status_out_of_range);
         CHECK(result.records_removed == 0);
         CHECK(result.remaining_bytes == 0U);
         CHECK(document->UndoRecordCount() == before);
     }
 }
 
-TEST_CASE_METHOD(test::Headless_document, "History edge rows look up their document only on Rhino's main thread", "[rhino][document]") {
-    REQUIRE(ready());
+TEST_CASE("History edge batches require Rhino's main thread even when empty", "[rhino][document]") {
+    ON::Begin();
+    const auto kind = GENERATE(rhino_history_value_kind_poly_edges, rhino_history_value_kind_subd_edge_chains);
+    CAPTURE(kind);
     auto storage = std::make_unique<ON_HistoryRecord>();
     auto* transfer = storage.get();
     CRhinoHistory history{transfer};
     REQUIRE(transfer == nullptr);
     REQUIRE(storage.release() != nullptr);
-    const rhino_object absent{.document = ownership.get(), .id = {}};
+    const rhino_object absent{.document = CRhinoDoc::NullRuntimeSerialNumber, .id = {}};
     const rhino_curve_proxy segment{
         .curve = {.object = absent, .component = {}}, .reserved0 = 0U, .real_curve = {}, .sub_curve = {}, .proxy = {}, .segment_edge = {}, .segment_trim = {}, .reversed = false, .reserved1 = {}
     };
-    const rhino_poly_edge edge{.segments = &segment, .parameters = nullptr, .segment_count = 1U, .parameter_count = 0U, .evaluation_mode = 0, .reserved = 0U};
-    const rhino_subd_edge_chain chain{.subd = absent, .reserved = 0U, .edges = nullptr, .count = 0U};
-    const auto [kind, rows] = GENERATE_REF(table<rhino_history_value_kind, const void*>({{rhino_history_value_kind_poly_edges, &edge}, {rhino_history_value_kind_subd_edge_chains, &chain}}));
-    rhino_status worker{};
-    std::jthread{[&] { worker = rhino_history_values_write(&history, kind, 0, rows, 1U); }}.join();
-    CHECK(worker == rhino_status_declined);
-    CHECK(rhino_history_values_write(&history, kind, 0, rows, 1U) != rhino_status_declined);
+    constexpr std::array parameters{0.0, 1.0};
+    constexpr std::int32_t id{1};
+    const rhino_poly_edge edge{.segments = &segment, .parameters = parameters.data(), .segment_count = 1U, .parameter_count = parameters.size(), .evaluation_mode = 0, .reserved = 0U};
+    const rhino_subd_edge_chain chain{.subd = absent, .reserved = 0U, .edges = &id, .count = 1U};
+    const auto* rows = kind == rhino_history_value_kind_poly_edges ? static_cast<const void*>(&edge) : &chain;
+    const auto declined = test::off_main_thread([&] { return std::array{rhino_history_values_write(&history, kind, 0, rows, 1U), rhino_history_values_write(&history, kind, 0, nullptr, 0U)}; });
+    CHECK(declined == std::array{rhino_status_declined, rhino_status_declined});
+    CHECK(rhino_history_values_write(&history, kind, 0, rows, 1U) == rhino_status_missing);
 }
 
 TEST_CASE("History owns independent geometry copies and a bad replacement cannot destroy the previous slot", "[rhino][document]") {

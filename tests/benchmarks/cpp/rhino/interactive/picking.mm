@@ -109,14 +109,10 @@ auto pick_fixture_of(std::uint32_t count, Deterministic_lcg& lcg) -> Display_lis
         std::ranges::for_each(view, [&](const rhino::interactive::scene::View& active) {
             const auto& evaluation = rhino::interactive::scene::prepare(held, active, rhino::interactive::scene::Clock::time_point{});
             verify_oracle(state, evaluation.placements.size() == count, "display-list preparation missed parts before picking");
-            std::array<std::uint32_t, pick_queries> expected_parts{};
-            std::array<ON_2dPoint, pick_queries> pointers{};
-            std::ranges::for_each(std::views::indices(pick_queries), [&](std::size_t query) {
-                const auto target = static_cast<std::uint32_t>(lcg.next_index(count));
-                expected_parts[query] = target;
-                pointers[query] = ON_2dPoint{active.device * pick_target(target)};
-            });
-            std::array<std::uint32_t, pick_queries> picked{};
+            const auto expected_parts =
+                std::views::indices(pick_queries) | std::views::transform([&](std::size_t) { return static_cast<std::uint32_t>(lcg.next_index(count)); }) | std::ranges::to<std::vector>();
+            const auto pointers = expected_parts | std::views::transform([&active](std::uint32_t target) { return ON_2dPoint{active.device * pick_target(target)}; }) | std::ranges::to<std::vector>();
+            std::vector<std::uint32_t> picked(pick_queries);
             const rhino::interactive::scene::Selection selection{};
             const auto last = measure_batch(state, static_cast<benchmark::IterationCount>(pick_queries), [&] {
                 std::ranges::transform(pointers, picked.begin(), [&](const ON_2dPoint& pointer) {

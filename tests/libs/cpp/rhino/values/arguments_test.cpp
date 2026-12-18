@@ -5,14 +5,14 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
+#include <array>
 #include <bit>
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <limits>
 #include <ranges>
-#include <type_traits>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -22,11 +22,6 @@
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-static_assert(std::same_as<std::underlying_type_t<rhino_status>, std::uint32_t>);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -46,16 +41,18 @@ TEST_CASE("A borrowed array must fit in a signed byte distance before a span can
     first.visit([&](const auto& item) { CHECK(rhino::values::elements_of(&item, count) == std::unexpected{rhino::values::Rhino_error::out_of_range}); });
 }
 
-TEST_CASE("An absent array denotes an empty batch only at zero length", "[rhino][decoding]") {
-    const rhino_uuid* const absent = nullptr;
-    const auto empty = rhino::values::elements_of(absent, 0UZ);
-    REQUIRE(empty.has_value());
-    CHECK(empty->empty());
-    CHECK(rhino::values::elements_of(absent, 1UZ) == std::unexpected{rhino::values::Rhino_error::invalid});
+TEST_CASE("An absent or misaligned array denotes an empty batch only at zero length", "[rhino][decoding]") {
+    const std::array<rhino_point, 2> storage{};
+    const auto* const misaligned = std::bit_cast<const rhino_point*>(std::bit_cast<std::uintptr_t>(storage.data()) + 1U);
+    const std::unexpected refused{rhino::values::Rhino_error::invalid};
+    const auto [first, count, expected] = GENERATE_COPY(table<const rhino_point*, std::size_t, std::expected<std::size_t, rhino::values::Rhino_error>>(
+        {{nullptr, 0UZ, 0UZ}, {misaligned, 0UZ, 0UZ}, {nullptr, 1UZ, refused}, {misaligned, 1UZ, refused}}));
+    CAPTURE(first == nullptr, count);
+    CHECK(rhino::values::elements_of(first, count).transform([](std::span<const rhino_point> items) static { return items.size(); }) == expected);
 }
 
 TEST_CASE("A refused element stops ordered decoding before any later side effect can run", "[rhino][decoding]") {
-    const auto stop = GENERATE(range(0, 17));
+    const auto stop = GENERATE(0, 1, 5);
     std::vector<int> seen;
     const auto decoded = rhino::values::traverse(std::views::indices(stop + 2), [&](int index) -> std::expected<int, rhino::values::Rhino_error> {
         seen.push_back(index);

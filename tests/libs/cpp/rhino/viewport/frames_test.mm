@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -21,9 +22,16 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/library_session.hpp"
+#include "rhino/session/display.h"
+#include "rhino/session/library.h"
+#include "rhino/top_view.hpp"
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
+#include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
 #include "rhino/viewport/depth.h"
+#include "rhino/viewport/drawings.h"
 #include "rhino/viewport/frames.h"
 
 namespace {
@@ -68,7 +76,7 @@ class Frame_engine final : public CRhinoDisplayEngine_GDI {
 public:
     auto state() -> Frame_state& { return state_; }
 
-    auto balanced() const -> bool { return saved_back_.empty() && saved_depth_.empty() && saved_color_.empty(); }
+    auto balanced() const -> bool { return !underflow_ && saved_back_.empty() && saved_depth_.empty() && saved_color_.empty(); }
 
     auto AddLight(const ON_Light& light) -> void override { lights_.push_back(light); }
 
@@ -167,7 +175,8 @@ private:
     }
 
     template <typename Value>
-    static auto restore(std::vector<Value>& stack, Value& destination) -> bool {
+    auto restore(std::vector<Value>& stack, Value& destination) -> bool {
+        underflow_ = underflow_ || stack.empty();
         const auto top = stack.empty() ? std::nullopt : std::optional<Value>{stack.back()};
         std::ranges::for_each(top, [&](const Value& prior) {
             destination = prior;
@@ -176,6 +185,7 @@ private:
         return top.has_value();
     }
 
+    bool underflow_{};
     Frame_state state_{};
     std::vector<ON_Light> lights_{};
     std::vector<decltype(Frame_state::depth)> saved_depth_{};
@@ -213,18 +223,14 @@ struct Frame {
         return CRhinoViewport{};
     }();
     std::optional<Frame_pipeline> attached;
+    rhino_frame_scope scope{};
 
     Frame() {
-        ON_Viewport projection;
-        REQUIRE(projection.SetProjection(ON::parallel_view));
-        REQUIRE(projection.SetCameraLocation(ON_3dPoint{0.0, 0.0, 20.0}));
-        REQUIRE(projection.SetCameraDirection(ON_3dVector{0.0, 0.0, -1.0}));
-        REQUIRE(projection.SetCameraUp(ON_3dVector{0.0, 1.0, 0.0}));
-        REQUIRE(projection.SetFrustum(-10.0, 10.0, -10.0, 10.0, 1.0, 40.0));
-        REQUIRE(projection.SetScreenPort(0, 200, 200, 0, 0, 1));
-        REQUIRE(viewport.SetVP(projection, false, false));
-        viewport.SetScreenSize(200, 200, true);
+        REQUIRE(test::Top_view{.port = {200, 200}, .pixels_per_unit = 10.0, .eye = 20.0, .depth = {1.0, 40.0}}.bind(viewport));
         attached.emplace(viewport);
+        using magic_enum::bitwise_operators::operator|;
+        scope.kind = rhino_frame_scope_kind_projection;
+        scope.data.projection.flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write;
     }
 };
 
@@ -297,20 +303,6 @@ TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already a
     const auto initial_back = state.back;
     state.saves_back = saves_back;
     state.saves_depth = saves_depth;
-    using magic_enum::bitwise_operators::operator|;
-    const rhino_frame_scope scope{
-        .kind = rhino_frame_scope_kind_projection,
-        .reserved = 0U,
-        .data = {
-            .projection = {
-                .projection = nullptr,
-                .lights = nullptr,
-                .clipping = nullptr,
-                .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
-                .reserved = 0U
-            }
-        }
-    };
     rhino_prior_frame* prior{};
     CHECK(rhino_frame_push(&pipeline, &scope, &prior) == rhino_status_unsupported);
     CHECK(prior == nullptr);
@@ -322,28 +314,14 @@ TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already a
 
 TEST_CASE_METHOD(Frame, "A nested frame returns to its owner and restores the enclosing buffers even after a depth restore failure", "[rhino][viewport]") {
     auto& pipeline = *attached;
-    using magic_enum::bitwise_operators::operator|;
     Frame_engine& driver = pipeline.driver();
     Frame_state& state = driver.state();
     const auto initial_depth = state.depth;
     const auto initial_back = state.back;
-    const rhino_frame_scope scope{
-        .kind = rhino_frame_scope_kind_projection,
-        .reserved = 0U,
-        .data = {
-            .projection = {
-                .projection = nullptr,
-                .lights = nullptr,
-                .clipping = nullptr,
-                .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
-                .reserved = 0U
-            }
-        }
-    };
     rhino_prior_frame* outer = nullptr;
     REQUIRE(rhino_frame_push(&pipeline, &scope, &outer) == rhino_status_done);
     REQUIRE(outer != nullptr);
-    auto pop_outer = boost::scope::make_scope_exit([&] noexcept { const auto _ = rhino_frame_pop(&pipeline, outer); });
+    auto pop_outer = boost::scope::make_scope_exit([&] noexcept { CHECK(rhino_frame_pop(&pipeline, outer) == rhino_status_done); });
     CHECK(std::ranges::equal(state.depth, std::views::repeat(1.0F, state.depth.size())));
     CHECK_FALSE(state.color);
     state.depth.fill(0.25F);
@@ -351,7 +329,7 @@ TEST_CASE_METHOD(Frame, "A nested frame returns to its owner and restores the en
     rhino_prior_frame* inner = nullptr;
     REQUIRE(rhino_frame_push(&pipeline, &scope, &inner) == rhino_status_done);
     REQUIRE(inner != nullptr);
-    auto pop_inner = boost::scope::make_scope_exit([&] noexcept { const auto _ = rhino_frame_pop(&pipeline, inner); });
+    auto pop_inner = boost::scope::make_scope_exit([&] noexcept { CHECK(rhino_frame_pop(&pipeline, inner) == rhino_status_done); });
     state.depth.fill(0.5F);
     state.back = 38;
 
@@ -379,11 +357,7 @@ TEST_CASE_METHOD(Frame, "Invalid frame flags are refused before touching the dri
     const auto raw = GENERATE(std::to_underlying(rhino_frame_push_flags_clears_depth_in_place) << 1U,
         std::to_underlying(rhino_frame_push_flags_clears_depth) | std::to_underlying(rhino_frame_push_flags_clears_depth_in_place));
     CAPTURE(raw);
-    const rhino_frame_scope scope{
-        .kind = rhino_frame_scope_kind_projection,
-        .reserved = 0U,
-        .data = {.projection = {.projection = nullptr, .lights = nullptr, .clipping = nullptr, .flags = static_cast<rhino_frame_push_flags>(raw), .reserved = 0U}}
-    };
+    scope.data.projection.flags = static_cast<rhino_frame_push_flags>(raw);
     rhino_prior_frame* prior = nullptr;
     CHECK(rhino_frame_push(&pipeline, &scope, &prior) == rhino_status_invalid);
     CHECK(prior == nullptr);
@@ -392,7 +366,6 @@ TEST_CASE_METHOD(Frame, "Invalid frame flags are refused before touching the dri
 
 TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the complete previous frame", "[rhino][viewport]") {
     auto& pipeline = *attached;
-    using magic_enum::bitwise_operators::operator|;
     auto& driver = pipeline.driver();
     Frame_state& state = driver.state();
     const auto depth = state.depth;
@@ -408,19 +381,8 @@ TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the
     ON_SimpleArray<ON_Geometry*> lights;
     lights.Append(&replacement);
     state.clear_failure = std::make_exception_ptr(std::runtime_error{"frame driver failed during depth clear"});
-    const rhino_frame_scope scope{
-        .kind = rhino_frame_scope_kind_projection,
-        .reserved = 0U,
-        .data = {
-            .projection = {
-                .projection = &changed,
-                .lights = &lights,
-                .clipping = nullptr,
-                .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
-                .reserved = 0U
-            }
-        }
-    };
+    scope.data.projection.projection = &changed;
+    scope.data.projection.lights = &lights;
     rhino_prior_frame* prior = nullptr;
     CHECK(rhino_frame_push(&pipeline, &scope, &prior) == rhino_status_failed);
     CHECK(prior == nullptr);
@@ -436,4 +398,70 @@ TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the
     REQUIRE(driver.LightCount() == 1);
     REQUIRE(driver.GetLight(0) != nullptr);
     CHECK_THAT(driver.GetLight(0)->Location().DistanceTo(original_light.Location()), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
+}
+
+TEST_CASE("Bitmap capture accepts the engine's packed and padded rows and rejects incomplete rows", "[rhino][viewport]") {
+    ON::Begin();
+    const test::Library_session library;
+    REQUIRE(library.opened == rhino_status_done);
+    const auto [stride, bytes, expected] = GENERATE(Catch::Generators::table<std::size_t, std::size_t, rhino_status>(
+        {{0U, 16U, rhino_status_done},
+            {8U, 16U, rhino_status_done},
+            {12U, 24U, rhino_status_done},
+            {0U, 15U, rhino_status_invalid},
+            {7U, 14U, rhino_status_invalid},
+            {9U, 18U, rhino_status_invalid}}));
+    CAPTURE(stride, bytes);
+    std::array<std::uint8_t, 24> pixels{};
+    rhino_drawing drawing{};
+    drawing.kind = rhino_drawing_kind_bitmap;
+    drawing.data.bitmap = {
+        .data = pixels.data(),
+        .length = bytes,
+        .stride = stride,
+        .region = {.x = 0, .y = 0, .width = 2, .height = 2},
+        .format = std::to_underlying(CRhinoDisplayEngine::PixelFormat::BGRA8),
+        .pixel_size = sizeof(std::uint32_t),
+        .bottom_up = false,
+        .reserved = {}
+    };
+    rhino_handle handle{};
+    CHECK(rhino_drawing_add(library.ownership.get(), &drawing, &handle) == expected);
+    CHECK((handle.pool != 0U) == (expected == rhino_status_done));
+}
+
+TEST_CASE_METHOD(Frame, "Object previews require the main thread before looking up the outlined object", "[rhino][viewport]") {
+    rhino_preview preview{};
+    preview.kind = GENERATE(rhino_preview_kind_silhouette, rhino_preview_kind_technical_wires);
+    preview.object.id = std::bit_cast<rhino_uuid>(ON_CreateId());
+    CHECK(test::off_main_thread(rhino_preview_draw, &*attached, &preview) == rhino_status_declined);
+    CHECK(rhino_preview_draw(&*attached, &preview) == rhino_status_missing);
+}
+
+TEST_CASE_METHOD(Frame, "Frame metadata and explicit display modes cannot access global state on a worker", "[rhino][viewport]") {
+    const auto mode = std::bit_cast<rhino_uuid>(ON_CreateId());
+    rhino_frame frame{};
+    frame.serial = 1U;
+    CHECK(test::off_main_thread(rhino_frame_read, &*attached, ON_ZERO_TOLERANCE, &frame) == rhino_status_declined);
+    CHECK(frame.serial == 0U);
+
+    rhino_frame_image image{};
+    image.kind = rhino_frame_image_kind_wires;
+    image.mode = &mode;
+    image.width = Frame_state::width;
+    image.height = Frame_state::height;
+    image.scale = 1;
+    bool received{};
+    const rhino_rows rows{.context = &received, .receive = [](void* context, const void*, std::size_t) static { *static_cast<bool*>(context) = true; }};
+    CHECK(test::off_main_thread(rhino_frame_image_read, &*attached, &image, rows) == rhino_status_declined);
+    CHECK(rhino_frame_image_read(&*attached, &image, rows) == rhino_status_missing);
+    CHECK_FALSE(received);
+
+    scope.kind = rhino_frame_scope_kind_nested;
+    scope.data.nested = {};
+    scope.data.nested.mode = &mode;
+    rhino_prior_frame* prior{};
+    CHECK(test::off_main_thread(rhino_frame_push, &*attached, &scope, &prior) == rhino_status_declined);
+    CHECK(rhino_frame_push(&*attached, &scope, &prior) == rhino_status_missing);
+    CHECK(prior == nullptr);
 }
