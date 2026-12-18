@@ -38,7 +38,6 @@ import {
     globWithWorkspaceContext,
     hashFile,
     hashObject,
-    hashWithWorkspaceContext,
     interpolate,
     mergeTargetConfigurations,
     type PackageJson,
@@ -49,6 +48,7 @@ import {
 import type { RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
 import { Array, Cause, Effect, Filter, Formatter, Function, Match, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { findImports } from 'nx/src/native';
+import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import { evaluate } from '#/evaluate';
 import type { clean } from '#/executors/clean/executor';
 import type { releasePublish } from '#/executors/release-publish/executor';
@@ -116,7 +116,6 @@ const decodeTsconfig = Schema.decodeUnknownOption(
 const createGraphMemory = () => ({
     hashes: new Map<string, string | null>(),
     realpaths: new Map<string, string>(),
-    sources: new Map<string, Promise<string>>(),
     listings: new Map<string, Promise<readonly string[]>>(),
     installed: new Map<string, string>(),
     bins: new Map<string, string | null>(),
@@ -280,7 +279,10 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
 
 const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly StampTrackers[]) {
     const mem = memory();
-    const sources = Effect.forEach(entries, ({ sources: s }) => Effect.promise(() => mem.sources.getOrInsertComputed(hashArray([...s]), () => hashWithWorkspaceContext(workspaceRoot, [...s]))), { concurrency: 'unbounded' });
+    const sources = Array.match(entries, {
+        onEmpty: () => Effect.succeed(Array.empty<string>()),
+        onNonEmpty: (matched) => Effect.promise(() => hashMultiGlobWithWorkspaceContext(workspaceRoot, matched.map((entry) => [...entry.sources]))),
+    });
     const listings = Effect.forEach(entries, ({ listings: l }) => Effect.forEach(l, (p) => Effect.promise(() => mem.listings.getOrInsertComputed(p, () => globWithWorkspaceContext(workspaceRoot, [p]))), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
     const [sourceHashes, listed, whichMod] = yield* Effect.all([sources, listings, entries.some((e) => (e.executables?.length ?? 0) > 0) ? Effect.promise(() => import('which')) : Effect.undefined], { concurrency: 'unbounded' });
     const env = Array.sortWith(Record.toEntries(Record.filter(process.env, Predicate.isString)), ([name]) => name, Order.String);
