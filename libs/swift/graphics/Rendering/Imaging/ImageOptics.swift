@@ -122,14 +122,15 @@ public struct ImageLocalTone: Sendable {
 
 public enum ImageOptics: Sendable {
     public static func bloom(
-        _ source: any MTLTexture, into target: any MTLTexture, levels: Int, core: Float = 1, falloff: Float = 0.25, tint: SIMD3<Float> = SIMD3(repeating: 1)
+        _ source: any MTLTexture, into target: any MTLTexture, levels: Int, core: Float = 1, falloff: Float = 0.25, tint: SIMD3<Float> = SIMD3(repeating: 1),
+        outlierSuppressionLevels: Int = 1
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
-        try RenderingError.require(levels >= 0 && core.isFinite && core >= 0 && (0...8).contains(falloff), .parameters)
+        try RenderingError.require(levels >= 0 && core.isFinite && core >= 0 && (0...8).contains(falloff) && outlierSuppressionLevels >= 0 && (0..<3).allSatisfy { tint[$0].isFinite }, .parameters)
         let extents = sequence(first: (source.width, source.height)) { size in size == (1, 1) ? nil : ((size.0 + 1) / 2, (size.1 + 1) / 2) }.dropFirst().prefix(levels)
         let pyramid = [source] + (try extents.map { size throws(RenderingError) in try ImageGPU.surface(target, width: size.0, height: size.1, format: .rgba16Float) })
         let downsample = zip(pyramid, pyramid.dropFirst()).enumerated().map { index, level in
-            ImageGPU.kernel("bloom_downsample", into: level.1, reading: [level.0], buffers: [.value(BloomDownsampleParameters(weighted: index == 0 ? 1 : 0))])
+            ImageGPU.kernel("bloom_downsample", into: level.1, reading: [level.0], buffers: [.value(BloomDownsampleParameters(weighted: index < outlierSuppressionLevels ? 1 : 0))])
         }
         switch pyramid.count {
         case 1: return [.copy(from: source, to: target)]
