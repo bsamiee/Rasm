@@ -205,7 +205,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private static readonly PixelExtent s_grid = PixelExtent.Validated(108, 74).ThrowIfFail();
     private static readonly ColorEncoding s_linearDisplay = new(ColorEncoding.Srgb.Gamut, new Transfer.Linear());
     private static readonly float s_labelHeadroom = ScopeKind.Stops.High;
-    private const int ContourInterval = 2;
 
     private static IO<PictureReading> Plain(GradedFrame proxy, PictureReading picture)
         => IO.lift(ScopeKind.Histogram.Scoped(picture.Working)).Bind(histogram => {
@@ -261,8 +260,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             .Bind(static plane => plane.TryGetMemory(out ReadOnlyMemory<float> samples) ? Some(samples) : None).IfNone(ReadOnlyMemory<float>.Empty));
 
     private static Seq<(UnitPoint At, int Stops)> Labels(ToneField.Grid grid) {
-        int low = int.CreateChecked(ScopeKind.Stops.Low) / ContourInterval;
-        int high = int.CreateChecked(ScopeKind.Stops.High) / ContourInterval;
+        int low = int.CreateChecked(ScopeKind.Stops.Low) / ScopeKind.ContourInterval;
+        int high = int.CreateChecked(ScopeKind.Stops.High) / ScopeKind.ContourInterval;
         float Light(int index) {
             (float dark, float bright) = grid.Cells.Span[index];
             return float.Lerp(dark, bright, 0.5f);
@@ -281,7 +280,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             where a > 0f && b > 0f && a != b
             select (A: a, B: b, From: Place(at), To: Place(at + step))).Strict();
         return toSeq(Enumerable.Range(low + 1, high - low - 1)).Choose(tick => {
-            int stops = tick * ContourInterval;
+            int stops = tick * ScopeKind.ContourInterval;
             float light = Metering.MiddleGray * float.Exp2(stops - s_labelHeadroom);
             Vector2 preferred = new(float.Lerp(0.12f, 0.88f, (stops - ScopeKind.Stops.Low) / ScopeKind.Stops.Span), 0.54f);
             return toSeq(edges.Filter(edge => float.Min(edge.A, edge.B) <= light && float.Max(edge.A, edge.B) > light)

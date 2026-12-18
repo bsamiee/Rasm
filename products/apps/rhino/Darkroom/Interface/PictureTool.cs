@@ -35,7 +35,7 @@ internal closed record CompareSide {
 internal closed record PictureKind {
     internal sealed record Graded(EffectChain Stack) : PictureKind;
     internal sealed record Plain : PictureKind;
-    internal sealed record Stops(EffectChain Stack, Unicolour Above, float BurnStops = 3.4f, float Step = 2f) : PictureKind;
+    internal sealed record Stops(EffectChain Stack, Unicolour Above, float BurnStops = 3.4f, float Step = ScopeKind.ContourInterval) : PictureKind;
     internal sealed record Keyed(EffectChain Stack, FrameKey Key, CompareSide Against) : PictureKind;
     internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<IsolationHatch> Hatch = default) : PictureKind;
     internal sealed record Film(EffectChain Stack, Guid Effect, DifferenceGain Gain, bool LightTheme) : PictureKind;
@@ -244,6 +244,8 @@ internal closed record FrameRatio {
 [SmartEnum]
 internal sealed partial class ScopeKind {
     private static readonly Fin<PixelExtent> s_plot = PixelExtent.Validated(256, 256);
+
+    internal const int ContourInterval = 2;
 
     public static AxisRange Stops { get; } = AxisRange.Validated(-8f, 6f).ThrowIfFail();
 

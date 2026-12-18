@@ -85,15 +85,28 @@ internal static class DarkroomModel {
                 PictureTool.HuePick pick => Hue(room, frame.Camera.Sheet, pick.Effect),
                 PictureTool.Compare compare => Compare(room, frame.Camera.Sheet, compare),
                 PictureTool.Frame framing => Frame(room, frame.Camera, framing),
-                PictureTool.Stops => new Widget(state.Picture.Levels.ToSeq().Bind(static levels => levels.StopLabels)
-                    .Map(mark => new WidgetPart(new Primitive.Label(RhinoQuantities.Of(state.Document).Write(new Notation.Number(0) { Signed = true }, mark.Stops),
-                        At(frame.Camera.Sheet, mark.At))) {
-                        Role = WidgetRole.Tile,
-                    })),
+                PictureTool.Stops => Levels(room, frame.Camera.Sheet),
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
                     state.OwnerName(id), s_white, None))),
             }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty) + Brackets(room, frame));
         return view.Held<PictureTool.Strip>().Filter(_ => editing).Bind(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed);
+    }
+
+    private static Widget Levels(WidgetState<DarkroomState> room, Rectangle3d sheet) {
+        Option<WidgetPaint> warm = room.Theme.Map(static theme => (WidgetPaint)theme.Over(Tier.Tag, None).Mark);
+        QuantityFormat format = RhinoQuantities.Of(room.Document);
+        Notation.Number signed = new(0) { Signed = true };
+        return new Widget(room.Value.Picture.Levels.ToSeq().Bind(static levels => levels.StopLabels)
+            .Map(mark => new WidgetPart(new Primitive.Label(format.Write(signed, mark.Stops), At(sheet, mark.At)) {
+                Places = LabelPlace.Near,
+                Priority = mark.Stops == 0 ? 1 : 0,
+            }) {
+                Role = WidgetRole.Label,
+                Style = new WidgetStyle {
+                    Ink = warm.Filter(_ => mark.Stops > 0),
+                    Weight = mark.Stops == 0 ? Font.FontWeight.Semibold : Font.FontWeight.Normal,
+                },
+            }));
     }
 
     private static Widget Prints(DarkroomState state, PictureCache cache)
