@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/viewport_operations.h"
 #include "graphics/imaging/finish/visibility.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/hash.h"
@@ -23,16 +24,9 @@ inline auto view_facing(const metal_camera_parameters camera, const float2 pixel
 inline auto tangent_axis(const float3 axis) -> float3 { return safe_normalize(metal::cross(metal::abs(axis.z) < 0.875F ? float3(0.0F, 0.0F, 1.0F) : float3(0.0F, 1.0F, 0.0F), axis)); }
 
 inline auto derived_normal(const metal::texture2d<float, metal::access::read> positions, const uint2 p, const float3 center, const float3 facing) -> float3 {
-    const auto span = [&](const int2 step) {
-        const float4 next = clamped(positions, int2(p) + step);
-        const float4 prev = clamped(positions, int2(p) - step);
-        const float3 forward = next.xyz - center;
-        const float3 backward = center - prev.xyz;
-        const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
-        const float2 lengths = metal::select(float2(INFINITY), squared, float2(next.w, prev.w) > 0.0F && squared > 0.0F);
-        return metal::isfinite(metal::min(lengths.x, lengths.y)) ? (lengths.x <= lengths.y ? forward : backward) : float3(0.0F);
-    };
-    const float3 normal = safe_normalize(metal::cross(span(int2(0, 1)), span(int2(1, 0))));
+    const float3 dx = viewport::surface_delta(positions, p, center, int2(1, 0));
+    const float3 dy = viewport::surface_delta(positions, p, center, int2(0, 1));
+    const float3 normal = safe_normalize(metal::cross(dy, dx));
     return metal::length_squared(normal) > 0.0F ? (metal::dot(normal, facing) < 0.0F ? -normal : normal) : facing;
 }
 
@@ -42,8 +36,7 @@ inline auto surface_normal(const metal::texture2d<float, metal::access::read> po
     const uint2 p,
     const float3 center,
     const float3 facing) -> float3 {
-    const float3 stored = has_normals != 0U ? normals.read(p).xyz : float3(0.0F);
-    const float3 unit = metal::all(metal::isfinite(stored)) && metal::length_squared(stored) > 1e-6F ? safe_normalize(stored) : float3(0.0F);
+    const float3 unit = sampled_normal(normals, p, has_normals != 0U);
     const bool usable = metal::length_squared(unit) > 0.0F && metal::abs(metal::dot(unit, facing)) > 0.02F;
     return usable ? (metal::dot(unit, facing) < 0.0F ? -unit : unit) : derived_normal(positions, p, center, facing);
 }

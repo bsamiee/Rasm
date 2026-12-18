@@ -2,6 +2,8 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+
+#include "graphics/shading/primitives.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -117,6 +119,11 @@ template <typename T>
 static inline auto clamped(const metal::texture2d<T, metal::access::read> texture, const int2 at) -> metal::vec<T, 4> {
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     return texture.read(edge, at);
+}
+
+static inline auto sampled_normal(const metal::texture2d<float, metal::access::read> normals, const uint2 at, const bool available) -> float3 {
+    const float3 normal = available ? normals.read(at).xyz : float3(0.0F);
+    return present(normal) && metal::length_squared(normal) > 1e-6F ? safe_normalize(normal) : float3(0.0F);
 }
 
 template <typename Texture, typename Map>

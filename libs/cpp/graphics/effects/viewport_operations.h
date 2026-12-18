@@ -76,6 +76,7 @@ static inline auto across(const float3 normal) -> float3 { return unit(metal::cr
 static inline auto with_coverage(const float4 color, const float coverage) -> float4 { return premultiply(color, metal::saturate(coverage)); }
 
 static inline auto surface_delta(const metal::texture2d<float, metal::access::read> positions, const uint2 p, const float3 center, const int2 offset) -> float3 {
+#pragma METAL fp math_mode(safe)
     const float4 next = clamped(positions, int2(p) + offset);
     const float4 previous = clamped(positions, int2(p) - offset);
     const float3 forward = next.xyz - center;

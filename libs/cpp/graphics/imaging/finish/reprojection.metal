@@ -109,8 +109,7 @@ inline auto tile_position(const uint2 id, const uint at, const uint side) -> uin
                 const float3 down = north.y < south.y ? point - world_point(record.camera, at - x.yx, north.x) : world_point(record.camera, at + x.yx, south.x) - point;
                 return metal::cross(down, across);
             };
-            const float3 stored = record.has_normals != 0U ? normals.read(id).xyz : float3(0.0F);
-            const float3 unit = metal::all(metal::isfinite(stored)) && metal::length_squared(stored) > 1e-6F ? safe_normalize(stored) : float3(0.0F);
+            const float3 unit = sampled_normal(normals, id, record.has_normals != 0U);
             const float3 axis = metal::length_squared(unit) > 0.0F && metal::abs(metal::dot(unit, facing)) > 0.02F ? unit : safe_normalize(derived());
             const float3 normal = metal::length_squared(axis) > 0.0F ? (metal::dot(axis, facing) < 0.0F ? -axis : axis) : facing;
             const float3 base = metal::saturate(record.has_albedo != 0U ? unpremultiply(albedo.read(id)).rgb : unpremultiply(original).rgb / record.prior_illumination);

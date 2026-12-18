@@ -93,7 +93,8 @@ static inline auto pyramid_reduced(const metal::texture2d<float, metal::access::
     return average ? reduced / (scale.x * scale.y) : sign * reduced;
 }
 
-static inline auto detail_band(const float delta, const float local, const float gain, const shader_detail_tone tone) -> float {
+template <typename Tone>
+static inline auto detail_band(const float delta, const float local, const float gain, const Tone tone) -> float {
     constexpr float reference_steps = 7.0F;
     const float reference = metal::saturate(local) * reference_steps;
     const float edge = 1.0F - metal::smoothstep(tone.edge * 0.5F, tone.edge, metal::abs(delta));
