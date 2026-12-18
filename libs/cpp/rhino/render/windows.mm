@@ -274,6 +274,8 @@ auto overlay(const rhino_render_overlay& spec, const rhino_pixels& output) -> st
     return values::build_from(
         [&](const ON_3dmView& view, const CRhinoDoc& doc, const CDisplayPipelineAttributes& attributes, rhino_overlay_features_flags mask) {
             const auto flags = std::to_underlying(mask);
+            constexpr unsigned int sections = ROF_SECTION_FILL | ROF_SECTION_BOUNDARY;
+            const bool combine = (flags & ROF_EDGES) == 0U || (flags & sections) != 0U;
             const auto colored = +[](const vImage_Buffer& image, const vImage_Buffer& block) static { return vImagePermuteChannels_ARGB8888(&image, &block, rgba_from_bgra.data(), kvImageDoNotTile); };
             const auto covered = +[](const vImage_Buffer& image, const vImage_Buffer& block) static { return vImageExtractChannel_ARGB8888(&image, &block, rgba_from_bgra.back(), kvImageDoNotTile); };
             const auto shown = [&](CRhinoDib& image, auto convert) { return values::pixels_of(image).and_then([&](const rhino_pixels& from) { return copy_overlay(from, output, convert); }); };
@@ -282,7 +284,7 @@ auto overlay(const rhino_render_overlay& spec, const rhino_pixels& output) -> st
                 CRhinoDib dib;
                 return values::all(values::require(output.pixel_size == expected_pixel_size, values::Rhino_error::mismatched),
                     values::require(left == 0 && top == 0 && width > 0 && height > 0, values::Rhino_error::out_of_range))
-                    .and_then([&] { return values::require(overlays.CreateOverlays(view, attributes, width, height, flags), values::Rhino_error::failed); })
+                    .and_then([&] { return values::require(overlays.CreateOverlays(view, attributes, width, height, flags, combine), values::Rhino_error::failed); })
                     .and_then([&] { return values::require(overlays.GetOverlay(dib, flags) && dib.IsAllocated(), values::Rhino_error::missing); })
                     .and_then([&] { return values::require(dib.Width() == width && dib.Height() == height, values::Rhino_error::mismatched); })
                     .and_then([&] { return std::invoke(finish, overlays, dib); });
