@@ -1,6 +1,6 @@
 import { basename, dirname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
-import { Array, Console, Effect, FileSystem, Option, Schema, Sink, Stdio, Stream } from 'effect';
+import { Array, Console, Effect, FileSystem, Schema, Sink, Stdio, Stream } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 

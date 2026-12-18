@@ -66,35 +66,12 @@ const decodeSlots = Schema.decodeUnknownOption(Schema.FiniteFromString.check(Sch
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const mutableSearch = (environment: CompilerEnvironment) => INCLUDE_ENVIRONMENT.some((name) => Boolean(environment[name]));
 const under = (at: string, root: string) => at === root || at.startsWith(`${root}${sep}`);
 const splitNullPaths = (cwd: string, value: string) =>
     value
         .split('\0')
         .filter(Boolean)
         .map((at) => relative(cwd, resolve(cwd, at)));
-
-const parseDependencyRules = (cwd: string, files: readonly string[], report: string) => {
-    const units = report.split(/^shader: /mv).slice(1);
-    const entries = units.map((unit) =>
-        unit
-            .split('\n\n')
-            .slice(1)
-            .map((rule) =>
-                relative(
-                    cwd,
-                    resolve(
-                        cwd,
-                        rule
-                            .trimEnd()
-                            .slice(0, -1)
-                            .replaceAll(/\\(?<escaped>[\t #])|\$\$/gv, (_, escaped: string | undefined) => escaped ?? '$'),
-                    ),
-                ),
-            ),
-    );
-    return units.length === files.length ? files.map((file, index) => [file, entries[index] ?? []] as const) : [];
-};
 
 const readManifests = (workspaceRoot: string, manifests: readonly string[]) =>
     Array.match(manifests, {
@@ -140,7 +117,7 @@ const Metal = {
     readManifests,
     cacheable: (workspace: string, { config, group, environment }: { readonly config: string; readonly group: ShaderGroup; readonly environment: CompilerEnvironment }) => {
         const root = realpathSync(workspace);
-        return !mutableSearch(environment) && [config, ...group.includes, ...group.units, ...group.headers].every((file) => under(existsSync(resolve(root, file)) ? realpathSync(resolve(root, file)) : resolve(root, file), root));
+        return !INCLUDE_ENVIRONMENT.some((name) => Boolean(environment[name])) && [config, ...group.includes, ...group.units, ...group.headers].every((file) => under(existsSync(resolve(root, file)) ? realpathSync(resolve(root, file)) : resolve(root, file), root));
     },
     groups: (workspace: string, packages: readonly { readonly file: string; readonly dumped: MetalManifest }[], { probes, includes, headers }: { readonly probes: readonly string[]; readonly includes: readonly string[]; readonly headers: readonly string[] }): readonly ShaderGroup[] => {
         const absolute = (at: string) => resolve(workspace, at);
@@ -226,14 +203,29 @@ const Metal = {
             chosen,
             Effect.fnUntraced(function* ({ group, headers, direct, indirect }) {
                 const compiler = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
-                const dependencies =
+                const affected =
                     indirect.length === 0 || headers.some((at) => !existsSync(resolve(cwd, at)))
-                        ? []
+                        ? indirect
                         : yield* run([...compiler, '-MM', '-MP', '-MT', 'shader', ...indirect], { cwd }).pipe(
-                              Effect.map(({ stdout }) => parseDependencyRules(cwd, indirect, stdout)),
-                              Effect.catchTag('ExitError', () => Effect.succeed([])),
+                              Effect.map(({ stdout }) => {
+                                  const rules = stdout.split(/^shader: /mv).slice(1);
+                                  return rules.length === indirect.length
+                                      ? indirect.filter((_, index) =>
+                                            (rules[index] ?? '')
+                                                .split('\n\n')
+                                                .slice(1)
+                                                .some((rule) => {
+                                                    const header = rule
+                                                        .trimEnd()
+                                                        .slice(0, -1)
+                                                        .replaceAll(/\\(?<escaped>[\t #])|\$\$/gv, (_, escaped: string | undefined) => escaped ?? '$');
+                                                    return changed.has(relative(cwd, resolve(cwd, header)));
+                                                }),
+                                        )
+                                      : indirect;
+                              }),
+                              Effect.catchTag('ExitError', () => Effect.succeed(indirect)),
                           );
-                const affected = dependencies.length === indirect.length ? dependencies.filter(([, edges]) => edges.some((at) => changed.has(at))).map(([unit]) => unit) : indirect;
                 return { compiler, files: [...direct, ...affected] };
             }),
             { concurrency },
@@ -312,10 +304,7 @@ if (import.meta.main) {
         const groups: readonly ShaderGroup[] = yield* Array.match(manifest, {
             onEmpty: () => Effect.succeed([{ units: positionals.filter(existsSync), includes: include, headers: header }]),
             onNonEmpty: (manifests) =>
-                Array.match([...eligible], {
-                    onEmpty: () => Effect.succeed([]),
-                    onNonEmpty: (probes) => Effect.promise(() => Runtime(readManifests(cwd, manifests))).pipe(Effect.map((pkgs) => Metal.groups(cwd, pkgs, { probes, includes: include, headers: header }).map((g) => ({ ...g, units: g.units.filter((u) => eligible.has(u)) })))),
-                }),
+                Array.match([...eligible], { onEmpty: () => Effect.succeed([]), onNonEmpty: (probes) => readManifests(cwd, manifests).pipe(Effect.map((pkgs) => Metal.groups(cwd, pkgs, { probes, includes: include, headers: header }).map((g) => ({ ...g, units: g.units.filter((u) => eligible.has(u)) })))) }),
         });
         const slots = Option.fromUndefinedOr(rawSlots).pipe(
             Option.flatMap(decodeSlots),
@@ -325,6 +314,7 @@ if (import.meta.main) {
         process.stderr.write(diagnostics);
         process.exitCode = passed ? 0 : 1;
     }).pipe(
+        Runtime.provide,
         Effect.catchCause((cause) =>
             Effect.sync(() => {
                 process.stderr.write(`${Cause.pretty(cause)}\n`);
