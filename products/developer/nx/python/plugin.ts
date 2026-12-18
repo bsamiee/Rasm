@@ -79,22 +79,21 @@ const outermostRoots = (roots: readonly string[]) => {
     const distinct = new Set(roots);
     return [...distinct].filter((at) => distinct.isDisjointFrom(new Set(NxWorkspace.ancestors(at))));
 };
-const walkLinks = (at: string): readonly string[] => {
+const resolveEditableTargets = (workspaceRoot: string, dir: string) => {
+    const at = join(workspaceRoot, dir);
     const stat = lstatSync(at, { throwIfNoEntry: false });
-    const kids =
+    const descendants =
         stat?.isDirectory() === true
-            ? readdirSync(at, { withFileTypes: true })
-                  .filter((e) => e.isSymbolicLink() || e.isDirectory())
-                  .flatMap((e) => (e.isSymbolicLink() ? [join(at, e.name)] : walkLinks(join(at, e.name))))
+            ? readdirSync(at, { recursive: true, withFileTypes: true })
+                  .filter((entry) => entry.isSymbolicLink())
+                  .map(({ parentPath, name }) => join(parentPath, name))
             : [];
-    return stat?.isSymbolicLink() === true ? [at] : kids;
-};
-const resolveEditableTargets = (workspaceRoot: string, dir: string) =>
-    walkLinks(join(workspaceRoot, dir)).flatMap((link) => {
+    return [...descendants, ...(stat?.isSymbolicLink() === true ? [at] : [])].flatMap((link) => {
         const target = resolve(dirname(link), readlinkSync(link));
         const rel = NxWorkspace.relativize(workspaceRoot, target);
         return NxWorkspace.isWorkspacePath(rel) ? [{ rel, isDir: statSync(target, { throwIfNoEntry: false })?.isDirectory() === true }] : [];
     });
+};
 const lockedMembersOf = (lockfile: typeof Lockfile.Type, workspaceRoot: string, root: string) => {
     const names = new Set(lockfile.manifest?.members);
     return lockfile.package.flatMap((pkg, index) => {

@@ -10,12 +10,7 @@ import { Array, Effect, FileSystem, Schema } from 'effect';
 
 const BENCHMARK_ENVIRONMENT = { PYTHONHASHSEED: '0', OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1', VECLIB_MAXIMUM_THREADS: '1' } as const;
 const TIMED_ARGS = ['--benchmark-only', '--benchmark-save-data', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-confidence=0.99', '--benchmark-min-rounds=12'] as const;
-const MODE_ARGS = {
-    smoke: () => ['--benchmark-disable'],
-    memory: () => ['--benchmark-disable', '-m', 'limit_memory or limit_leaks or limit_leaked_objects', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])],
-    bench: (jsonFile: string) => [...TIMED_ARGS, '--benchmark-json', jsonFile],
-    paired: (jsonFile: string) => [...TIMED_ARGS, '--benchmark-json', jsonFile],
-} as const;
+const MODE_ARGS = { smoke: ['--benchmark-disable'], memory: ['--benchmark-disable', '-m', 'limit_memory or limit_leaks or limit_leaked_objects', ...(platform === 'win32' ? [] : ['--memray', '--trace-python-allocators'])] } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -43,7 +38,8 @@ const bench = executor(
         yield* mode === 'paired' && Array.isReadonlyArrayNonEmpty(words) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'paired timing requires complete benchmark coverage without forwarded arguments', findings: words }, suiteName)) : Effect.void;
         const gate = yield* BenchGate.open({ root, project: project.data.root, ecosystem: 'python', suite: suiteName, diagnostic: mode !== 'bench', words, artifact: join(outFolder, `${suiteName}.suite.json`), ...gating });
         const runPytest = (workspaceRoot: string, jsonFile: string) => {
-            const command = Array.appendAll(uvArgs, ['pytest', ...plugins, '-o', mode === 'memory' ? 'python_files=bench_*.py test_mem_*.py' : 'python_files=bench_*.py', ...MODE_ARGS[mode](jsonFile), ...targets, ...Array.fromNullishOr(cacheDir).flatMap((dir) => ['-o', `cache_dir=${resolve(workspaceRoot, dir)}`])]);
+            const modeArgs = mode === 'smoke' || mode === 'memory' ? MODE_ARGS[mode] : [...TIMED_ARGS, '--benchmark-json', jsonFile];
+            const command = Array.appendAll(uvArgs, ['pytest', ...plugins, '-o', mode === 'memory' ? 'python_files=bench_*.py test_mem_*.py' : 'python_files=bench_*.py', ...modeArgs, ...targets, ...Array.fromNullishOr(cacheDir).flatMap((dir) => ['-o', `cache_dir=${resolve(workspaceRoot, dir)}`])]);
             return executor.Command.run({ command, cwd }, { root: workspaceRoot, cwd, dryRun, __unparsed__: words, env: { ...BENCHMARK_ENVIRONMENT, ...env } });
         };
         const measure = (workspaceRoot: string, jsonFile: string) =>
