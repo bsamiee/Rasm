@@ -47,6 +47,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     private readonly IDisposable _appearing;
     private readonly NSObject _monitored;
     private readonly NSObject _resigned;
+    private readonly NSObject _updated;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
     private Func<Key, SKRect, GraphiteDevice, Option<(SKImage Image, SKRect Frame)>> _underlay = static (_, _, _) => None;
     private HashMap<Key, (AppKitPaneView View, PanePlane Plane, int Order, Option<Key> Region)> _panes;
@@ -70,6 +71,10 @@ public sealed class AppKitPaneHost : IPaneHost {
         _docked = new AppKitHostView(this);
         Docked = new NativeControlHost(_docked);
         _appearing = AppKitAppearance.Watch(IO.lift(Appeared)).Run();
+        _updated = NSNotificationCenter.DefaultCenter.AddObserver(NSWindow.DidUpdateNotification, notification =>
+            Optional(notification.Object as NSWindow).Filter(window => !_disposed && _views.Exists((key, view) =>
+                window.Equals(view.Window) && !_overlays.Exists(held => held.Window.Equals(window) && held.Views.ContainsKey(key))))
+                .Iter(_ => ignore(Regrouped())));
         _resigned = NSNotificationCenter.DefaultCenter.AddObserver(NSApplication.DidResignActiveNotification, _ => {
             _passed = None;
             ignore(Released(KeyModifiers.None));
@@ -552,6 +557,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             NSEvent.RemoveMonitor(_monitored);
             _monitored.Dispose();
             _resigned.Dispose();
+            _updated.Dispose();
             _appearing.Dispose();
             _overlays.Iter(static held => {
                 held.Watched.Dispose();

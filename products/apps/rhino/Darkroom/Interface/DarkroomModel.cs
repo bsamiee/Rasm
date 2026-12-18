@@ -99,12 +99,12 @@ internal static class DarkroomModel {
         return new Widget(room.Value.Picture.Levels.ToSeq().Bind(static levels => levels.StopLabels)
             .Map(mark => new WidgetPart(new Primitive.Label(format.Write(signed, mark.Stops), At(sheet, mark.At)) {
                 Places = LabelPlace.Near,
-                Priority = mark.Stops == 0 ? 1 : 0,
+                Priority = mark.Stops is 0 ? 1 : 0,
             }) {
                 Role = WidgetRole.Label,
                 Style = new WidgetStyle {
                     Ink = warm.Filter(_ => mark.Stops > 0),
-                    Weight = mark.Stops == 0 ? Font.FontWeight.Semibold : Font.FontWeight.Normal,
+                    Weight = mark.Stops is 0 ? Font.FontWeight.Semibold : Font.FontWeight.Normal,
                 },
             }));
     }
@@ -196,7 +196,9 @@ internal static class DarkroomModel {
                 Frame = new PartFrame.Facing(center), Input = input,
                 Role = WidgetRole.Handle,
                 Style = strokes with {
-                    Fill = Some(s_comparisonShade), Extent = Some<Scalar>(control), PickboxRadius = radius,
+                    Fill = Some(s_comparisonShade),
+                    Extent = Some<Scalar>(control),
+                    PickboxRadius = radius,
                     States = HashMap(
                         (WidgetStyleState.Hover, new WidgetStyle { Extent = Some<Scalar>(control), Width = Some<Scalar>(1.8d) }),
                         (WidgetStyleState.Pressed, new WidgetStyle { Extent = Some<Scalar>(control), Stroke = Some(s_white), Fill = Some(s_comparisonShade) })),

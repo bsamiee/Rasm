@@ -6,9 +6,9 @@ using NodaTime;
 using NodaTime.Text;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
@@ -685,7 +685,7 @@ internal static class DarkroomStrip {
 
     private static Widget Ruler(WidgetState<DarkroomState> room, Rectangle3d area, SolvedTheme theme,
         Seq<(TestBand Band, float Left, float Right)> spans, Option<int> hover, float narrowed) {
-        Plane plane = area.Plane with { Origin = area.PointAt(0d, 0d) };
+        Rhino.Geometry.Plane plane = area.Plane with { Origin = area.PointAt(0d, 0d) };
         WidgetPart anchor = WidgetPart.Anchored(area.Center);
         Scalar point = new Scalar.PointAt(anchor);
         double gap = theme.Points(Gap.Cell);

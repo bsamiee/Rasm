@@ -55,14 +55,19 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         (Interval x, Interval y) = WindowAt(1d);
         (Interval across, Interval up) = current.WindowAt(1d);
         return (Pose == current.Pose || Pose.Matches(current.Pose, tolerances)) && x.IsIncreasing && y.IsIncreasing && across.IsIncreasing && up.IsIncreasing
-            ? (Point(across.Min, up.Max), Point(across.Max, up.Min)) switch {
-                (var low, var high) when low.X < high.X && low.Y < high.Y => Some(new UnitRect(low, high)),
-                _ => None,
-            }
+            ? from low in Point(across.Min, up.Max)
+              from high in Point(across.Max, up.Min)
+              where low.X < high.X && low.Y < high.Y
+              select new UnitRect(low, high)
             : None;
 
-        UnitPoint Point(double u, double v) => new(Fraction.Clamped((float)x.NormalizedParameterAt(u)),
-            Fraction.Clamped((float)(1d - y.NormalizedParameterAt(v))));
+        Option<UnitPoint> Point(double u, double v) {
+            double horizontal = x.NormalizedParameterAt(u);
+            double vertical = y.NormalizedParameterAt(v);
+            return RhinoMath.IsValidDouble(horizontal) && RhinoMath.IsValidDouble(vertical)
+                ? Some(new UnitPoint(Fraction.Clamped((float)horizontal), Fraction.Clamped((float)(1d - vertical))))
+                : None;
+        }
     }
 
     public Fin<Seq<Point2d>> Footprint(Plane plane, Interval depths)
