@@ -8,8 +8,10 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
+using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -20,14 +22,18 @@ namespace Arches.Widgets;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class ArchMenu {
-    public static Fin<ArchState> Toggle(ArchState state) => state with { Relatives = state.Relatives.IsSome ? None : Some(state.Type.Family) };
+    private static Fin<ArchState> Open(ArchState state) => state with { Relatives = Some(state.Type.Family), MenuRow = 0 };
+
+    private static Fin<ArchState> Close(ArchState state) => state with { Relatives = None, MenuRow = 0 };
+
+    private static readonly Property<ArchState, int> s_scroll = Property.Of(static (ArchState state) => state.MenuRow);
 
     public static Seq<Command<ArchState>> Keys { get; } = [
-        new Update<ArchState>(Toggle) {
+        new Update<ArchState>(Open) {
             Name = "Family", Keys = Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.Spacebar) { Modifiers = KeyModifiers.None }),
             Shown = static state => state.Relatives.IsNone,
         },
-        new Update<ArchState>(Toggle) {
+        new Update<ArchState>(Close) {
             Name = "Close", Keys = Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None }),
             Shown = static state => state.Relatives.IsSome,
         },
@@ -54,7 +60,7 @@ internal static class ArchMenu {
         bool open = current.Relatives.IsSome;
         WidgetPart mark = Handles.Plate(top, position, new Vector2d(34d, 20d)) with {
             Rank = 0,
-            Input = new PartInput.Press(state.Press("Family", Toggle)),
+            Input = new PartInput.Press(state.Press(open ? "Close" : "Family", open ? Close : Open)),
             Style = new WidgetStyle {
                 Reveal = WidgetReveal.Always, PickboxRadius = 1d, Width = Some<Scalar>(0d), Corners = Corners.Round(9f).ThrowIfFail(),
                 Fill = WidgetStyleSheet.Tint(new ColorBinding.Inherit(new ThemeKey.Ground(), []), open ? 0.72d : 0d),
@@ -70,41 +76,50 @@ internal static class ArchMenu {
                 Extent = Some(2.96d + 0.4d * lit), Opacity = Some(0.63d + 0.37d * lit), Reveal = WidgetReveal.Always, Width = Some<Scalar>(0d),
             },
         };
-        return new Widget(mark, dots) + (open ? Strip(state, viewport, top) : Widget.Empty);
+        return new Widget(mark, dots) + (open ? Strip(state, viewport, top, viewport.Size.Width / dpi, viewport.Size.Height / dpi) : Widget.Empty);
     }
 
     // --- [CHOICES]
 
-    private static Widget Strip(WidgetState<ArchState> state, RhinoViewport viewport, Point3d top) {
+    private static Widget Strip(WidgetState<ArchState> state, RhinoViewport viewport, Point3d top, double width, double height) {
         ArchState current = state.Value;
         Arch arch = current.Arch;
         Seq<Arch> views = current.Family.Types.Map(type => arch with { Shape = arch.Shape.Taking(type) }).Strict();
-        double scale = double.Min(45d, 39d / double.Max(0.6d, views.Max(view => view.Shape.Profile.Rise + current.Ring / current.Span)));
+        double peak = double.Max(0.6d, views.Max(view => view.Shape.Profile.Rise + current.Ring / current.Span));
+        bool compact = width <= 720d;
+        bool stacked = compact && height > 375d;
         bool many = views.Count > 3;
-        double pad = many ? 5d : 12d;
+        double pad = compact ? 4d : many ? 5d : 12d;
+        double gap = stacked ? 2d : 6d;
+        double size = compact ? 11.5d : 13d;
+        double smallest = compact ? 66d : 112d;
         double widest = many ? 157d : double.PositiveInfinity;
-        Seq<(Arch View, string Title, double Text, double Width)> titled = views.Map(view => {
-            Font.FontWeight weight = view.Shape.Type == current.Type ? Font.FontWeight.Semibold : Font.FontWeight.Normal;
-            string title = view.Shape.Type.Title;
-            string wrapped = state.Width(title, 13d, weight) > widest - 2d * pad - 58d ? title.Replace(' ', '\n') : title;
-            double text = state.Width(wrapped, 13d, weight);
-            return (View: view, Title: wrapped, Text: text, Width: double.Clamp(2d * pad + 58d + text, 112d, widest));
-        }).Strict();
-        StripRow forms = new(44d, 7d, titled.Map(form => {
-            ArchType type = form.View.Shape.Type;
+        Vector2d art = height <= 375d ? new Vector2d(32d, 26d) : new Vector2d(52d, 36d);
+        StripRow forms = new(stacked ? 60d : height <= 375d ? 38d : 44d, compact ? 3d : 7d, views.Map(view => {
+            ArchType type = view.Shape.Type;
             bool selected = type == current.Type;
-            Seq<Seq<System.Numerics.Complex>> outlines = form.View.Section.Map(section => toSeq(Range(0, section.Ring.Count)).Map(section.Face))
-                .IfNone(() => [form.View.Shape.Profile.Line.Sampled()]);
-            return Choice(form.Width, form.Title, 13d, type.Help, state.Press(type.Title, held => held.Touched ? held.Shaped(held.Arch.Shape.Taking(type)) : held),
-                selected ? Widget.Empty : Preview(arch, form.View), selected) with {
-                LabelOffset = size => new Vector2d(size.X / 2d - pad - form.Text / 2d, 0d),
-                Art = (at, size) => outlines.Map(line => (Primitive)new Primitive.Path(line.Map(point =>
-                    (ScalarPoint)new Point3d(at.X - size.X / 2d + pad + 26d + point.Real * scale, at.Y - 16d + point.Imaginary * scale, 0d)).Strict())).Strict(),
+            Font.FontWeight weight = selected ? Font.FontWeight.Semibold : Font.FontWeight.Normal;
+            double textRoom = widest - 2d * pad - (stacked ? 0d : art.X + gap);
+            double natural = state.Width(type.Title, size, weight);
+            string title = natural > textRoom ? type.Title.Replace(' ', '\n') : type.Title;
+            double advance = natural > textRoom ? state.Width(title, size, weight) : natural;
+            double tile = double.Clamp(2d * pad + (stacked ? double.Max(art.X, advance) : art.X + gap + advance), smallest, widest);
+            Seq<Seq<System.Numerics.Complex>> outlines = view.Section.Map(section => toSeq(Range(0, section.Ring.Count)).Map(section.Face))
+                .IfNone(() => [view.Shape.Profile.Line.Sampled()]);
+            return Choice(tile, title, size, type.Help, state.Press(type.Title, held => held.Touched ? held.Shaped(held.Arch.Shape.Taking(type)) : held),
+                selected ? Widget.Empty : Preview(arch, view), selected) with {
+                Artwork = new StripArtwork(stacked ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal, art, new Vector2d(pad, 2d), gap, (at, room) => {
+                    double scale = double.Min(room.X, room.Y / peak);
+                    return outlines.Map(line => (Primitive)new Primitive.Path(line.Map(point =>
+                        (ScalarPoint)new Point3d(at.X + point.Real * scale, at.Y - room.Y / 2d + point.Imaginary * scale, 0d)).Strict())).Strict();
+                }),
             };
         }).Strict());
+        double tabSize = compact ? 11d : 11.5d;
         StripRow families = new(22d, 3d, toSeq(ArchFamily.Items).Map(family => Choice(
-            14d + state.Width(family.Title, 11.5d, current.Family == family ? Font.FontWeight.Semibold : Font.FontWeight.Normal),
-            family.Title, 11.5d, family.Forms, state.Press(ArchGuides.Family, _ => family), Widget.Empty, current.Family == family)).Strict());
+            (compact ? 8d : 14d) + state.Width(family.Title, tabSize, current.Family == family ? Font.FontWeight.Semibold : Font.FontWeight.Normal),
+            family.Title, tabSize, family.Forms, state.Press(ArchGuides.Family, _ => family),
+            Widget.Empty, current.Family == family)).Strict());
         Seq<StripRow> options = current.Type.Crowns.Count > 1 || current.Type.Lobes.IsSome ? [Options(state)] : [];
         Option<string> reason = WallOpening.Unavailable(state.Document, arch);
         Readout caption = Readout.Of($"{current.Type.Title}   ·   {Readout.Length(current.Span)} span   ·   {Readout.Length(current.Rise)} rise")
@@ -114,10 +129,10 @@ internal static class ArchMenu {
             Width = Some<Scalar>(1d), Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Corners = Corners.Round(8f).ThrowIfFail(),
             Shadow = new WidgetShadow(new Vector2d(0d, -10d), 28d, 0.13d), HaloWidth = 0d,
         };
-        StateEdit close = state.Press("Close", static held => held with { Relatives = None });
+        StateEdit close = state.Press("Close", Close);
         return state.Theme.Map(theme => Handles.Strip(viewport, theme, top, (caption, new WidgetStyle { FontSize = Some<Scalar>(11.5d) }),
-            new Vector2d(694d, 21d), new Vector2d(8d, 4d), 40d, surface, close,
-            [forms, .. options, families, Actions(state, reason, close)]).ThrowIfFail()).IfNone(Widget.Empty);
+            new Vector2d(694d, 21d), new Vector2d(8d, 4d), 40d, surface, close, state.Of(s_scroll),
+            [forms, .. options, families, Actions(state, reason, close, compact)]).ThrowIfFail()).IfNone(Widget.Empty);
     }
 
     private static StripRow Options(WidgetState<ArchState> state) {
@@ -174,7 +189,7 @@ internal static class ArchMenu {
 
     // --- [ACTIONS]
 
-    private static StripRow Actions(WidgetState<ArchState> state, Option<string> opening, StateEdit close) {
+    private static StripRow Actions(WidgetState<ArchState> state, Option<string> opening, StateEdit close, bool compact) {
         ArchState current = state.Value;
         bool stone = current.Arch.Ring.IsSome;
         bool keyed = current.Stone.Keystone;
@@ -205,13 +220,14 @@ internal static class ArchMenu {
             ("Cut opening", "Cut the wall behind this arch", opening, WallOpening.Definition),
             ("Split stones", "Make each stone a solid, numbered from the left foot", Requires("A line has no stones"), ArchEditing.Stones),
         ];
+        double size = compact ? 11d : 12d;
         return new StripRow(23d, 5d, actions.Map(action => {
             (Option<StateEdit> edit, Widget preview, Option<string> reason) = action.Reason.Match(
                 Some: static message => (Option<StateEdit>.None, Widget.Empty, Some(message)),
                 None: () => action.Action.Match(
                     Left: command => (Some(Run(command)), command == ArchEditing.Stones ? Numbered(current.Arch) : GuideDrawing.Plan(current.Arch), Option<string>.None),
                     Right: change => Change(action.Name, change)));
-            return Choice(22d + state.Width(action.Name, 12d, Font.FontWeight.Normal), action.Name, 12d, reason.IfNone(action.Help), edit, preview);
+            return Choice((compact ? 8d : 22d) + state.Width(action.Name, size, Font.FontWeight.Normal), action.Name, size, reason.IfNone(action.Help), edit, preview);
         }).Strict()) { Divider = new WidgetStyle { Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d } };
     }
 

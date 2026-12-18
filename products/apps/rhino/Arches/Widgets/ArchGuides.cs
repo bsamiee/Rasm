@@ -94,7 +94,7 @@ internal static class ArchGuides {
         };
 
     public static Property<ArchState, ArchFamily> Family { get; } =
-        Property.Of(static (ArchState state) => state.Family, static (state, family) => state with { Relatives = Some(family) });
+        Property.Of(static (ArchState state) => state.Family, static (state, family) => state with { Relatives = Some(family), MenuRow = 0 });
 
     public static Property<ArchState, ArchCrown> Crown { get; } =
         Property.Of(static (ArchState state) => state.Crown, static (state, crown) => state.Shaped(state.Arch.Shape.Crowned(crown))) with {

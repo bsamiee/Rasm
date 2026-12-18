@@ -340,6 +340,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
     [Display(Name = "Thrust line")]
     public bool Thrust { get; init; }
     public Option<ArchFamily> Relatives { get; init; }
+    public int MenuRow { get; init; }
 
     // --- [VALUES]
 
@@ -408,13 +409,13 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
                       from changed in pinned.SwapIO(current => visible ? current.AddRange(ids) : current.RemoveRange(ids))
                       select unit);
         return StateSource.Join(
-            StateSource.Join(arches, thrust, StateSource.Held(Option<ArchFamily>.None),
-                static (owned, shown, relatives) => (Owned: owned, Thrust: shown, Relatives: relatives), static held => held),
+            StateSource.Join(arches, thrust, StateSource.Held((Family: Option<ArchFamily>.None, Row: 0)),
+                static (owned, shown, menu) => (Owned: owned, Thrust: shown, Menu: menu), static held => held),
             new StateReading<(Seq<Arch> All, double Metres)>(Read(doc), Source.empty<Unit>()),
             (one, read) => new ArchState(one.Owned.State, Nearest(one.Owned.State, read.All), read.Metres) {
-                Owner = one.Owned.Owner, Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Relatives,
+                Owner = one.Owned.Owner, Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Menu.Family, MenuRow = one.Menu.Row,
             },
-            static state => ((state.Owner, state.Arch), state.Thrust, state.Relatives));
+            static state => ((state.Owner, state.Arch), state.Thrust, (state.Relatives, state.MenuRow)));
     }
 
     public static Seq<Arch> Nearest(Arch arch, Seq<Arch> all) => toSeq(all.OrderBy(other => other.Span.Frame.Origin.DistanceTo(arch.Span.Frame.Origin)).Take(4)).Strict();
