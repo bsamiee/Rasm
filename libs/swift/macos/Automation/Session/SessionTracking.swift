@@ -34,30 +34,16 @@ extension RunningApplication {
 extension ApplicationSession {
     // --- [PROCESSING]
 
-    func processed() async -> (reports: AsyncStream<Processed>, idling: Bool)? {
-        let reports: AsyncStream<Processed>? =
-            observer?[case: \.success] != nil && answered.contains(.eventProcessed)
-            ? processing.stream {
-                processingFollowed.withLock { followed in followed = true }
-                return { [weak self] in
-                    self?.processingFollowed.withLock { followed in followed = false }
-                    self?.updates.continuation.yield()
-                }
-            } : nil
+    func eventReports() async -> AsyncStream<EventReceipt>? {
         await register()
-        return reports.map { reports in (reports, answered.contains(.mainThreadIdle)) }
+        return observer?[case: \.success] != nil && answered.contains(.eventProcessed) ? eventReceipts.stream() : nil
     }
 
-    nonisolated func delivered(_ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, in reports: AsyncStream<Processed>?, clock: some Clock<Duration>) async throws(AutomationError) -> Bool {
+    nonisolated func delivered(_ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, in reports: AsyncStream<EventReceipt>?, clock: some Clock<Duration>) async throws(AutomationError) -> Bool {
         switch (proving, reports) {
         case (let proving?, let reports?):
-            let receipt = await Task.withTimeout(policy.messagingTimeout, clock: clock) { () async -> Processed? in
-                await reports.first { report in
-                    switch report {
-                    case .event(proving.userData, proving.stateID): true
-                    case .event, .idle: false
-                    }
-                }
+            let receipt = await Task.withTimeout(policy.messagingTimeout, clock: clock) { () async -> EventReceipt? in
+                await reports.first { report in proving.userData.contains(report.userData) && report.stateID == proving.stateID }
             }
             return switch receipt {
             case .some(.some): true

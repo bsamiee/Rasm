@@ -25,14 +25,10 @@ internal import WindowServer
 let sessionNotifications: [NSAccessibility.Notification] = [
     .focusedWindowChanged, .mainWindowChanged, .windowCreated, .windowMoved, .windowResized, .windowMiniaturized, .windowDeminiaturized, .focusedUIElementChanged, .valueChanged,
     .selectedChildrenChanged, .selectedTextChanged, .rowCountChanged, .selectedRowsChanged, .rowExpanded, .rowCollapsed, .drawerCreated, .sheetCreated, .menuOpened, .menuClosed, .titleChanged,
-    .layoutChanged, .announcementRequested, .uiElementDestroyed, .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved, .eventProcessed, .mainThreadIdle
+    .layoutChanged, .announcementRequested, .uiElementDestroyed, .focusedTabChanged, .remoteApplicationElementsAdded, .remoteApplicationElementsRemoved, .eventProcessed
 ]
 
 let passiveSessionNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .drawerCreated, .sheetCreated]
-
-let processedSessionNotifications: [NSAccessibility.Attribute: NSAccessibility.Notification] = [
-    .supportsEventProcessedNotification: .eventProcessed, .supportsMainThreadIdleNotification: .mainThreadIdle
-]
 
 let windowNamingNotifications: Set<NSAccessibility.Notification> = [.windowCreated, .focusedWindowChanged, .mainWindowChanged, .titleChanged]
 
@@ -95,19 +91,16 @@ public actor ApplicationSession {
         case failure(AutomationError)
     }
 
-    @CasePathable @dynamicMemberLookup enum Processed: Equatable, Sendable {
-        case event(userData: Int64, stateID: Int64)
-        case idle
+    struct EventReceipt: Sendable {
+        let userData: Int64
+        let stateID: Int64
 
-        static let decoders: [NSAccessibility.Notification: @Sendable ([NSAccessibility.NotificationUserInfoKey: Any], pid_t) -> Self?] = [
-            .mainThreadIdle: { _, _ in .idle },
-            .eventProcessed: { fields, process in
-                switch (fields[.eventSourceProcessID] as? pid_t, fields[.eventSourceUserData] as? Int64, fields[.eventSourceStateID] as? Int64) {
-                case (.some(process), let userData?, let stateID?): .event(userData: userData, stateID: stateID)
-                case (.some, _, _), (nil, _, _): nil
-                }
+        static func decode(_ fields: [NSAccessibility.NotificationUserInfoKey: Any], from process: pid_t) -> Self? {
+            switch (fields[.eventSourceProcessID] as? pid_t, fields[.eventSourceUserData] as? Int64, fields[.eventSourceStateID] as? Int64) {
+            case (.some(process), let userData?, let stateID?): Self(userData: userData, stateID: stateID)
+            case (.some, _, _), (nil, _, _): nil
             }
-        ]
+        }
     }
 
     struct SessionSnapshot: Encodable, Sendable {
@@ -202,10 +195,9 @@ public actor ApplicationSession {
     let announced = Mutex<[(text: String, priority: InstanceEvent.Change.Priority?)]>([])
     let notified = Dictionary(uniqueKeysWithValues: sessionNotifications.map { name in (name, Broadcast<Void>()) })
     let live = Broadcast<Message>()
-    let processing = Broadcast<Processed>()
+    let eventReceipts = Broadcast<EventReceipt>()
     let stepped = Broadcast<Void>()
     let stopping = Broadcast<Void>()
-    let processingFollowed = Mutex(false)
     var closed = false
     var revealing = false
     var quitSent = false
@@ -218,7 +210,7 @@ public actor ApplicationSession {
     var answered: Set<NSAccessibility.Notification> = []
     var rejected: [NSAccessibility.Notification: AXError] = [:]
     var registrationReady = false
-    var supported: Set<NSAccessibility.Notification>?
+    var supportsEventReceipts: Bool?
     var steps = 0
     var open: OrderedDictionary<Int, Container> = [:]
     var secured: [Int: InstanceEvent.Answer] = [:]

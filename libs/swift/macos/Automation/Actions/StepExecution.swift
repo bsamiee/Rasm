@@ -231,7 +231,7 @@ extension ActionStep {
                 let beforeText: TextState? = await readText?()
                 let textCheck: (before: TextState, read: @Sendable () async -> TextState?)? = readText.flatMap { read in beforeText.map { before in (before, read) } }
                 let seen = await session.messages()
-                let processed = await session.processed()
+                let receipts = await session.eventReports()
                 let valued: AsyncStream<Void>? =
                     switch readBack {
                     case .position: session.notices(of: .valueChanged)
@@ -254,7 +254,7 @@ extension ActionStep {
                         }
                     },
                     matching: { proving async throws(AutomationError) in
-                        try await confirm(readBack, through: route.kind, seeing: seen, valued: valued, processed: processed, shot: shot, textCheck: textCheck, proving: proving) { delivered in
+                        try await confirm(readBack, through: route.kind, seeing: seen, valued: valued, receipts: receipts, shot: shot, textCheck: textCheck, proving: proving) { delivered in
                             received.store(delivered, ordering: .relaxed)
                         }
                     }, onReleased: { control in lifted?.release.discard(control) },
@@ -382,11 +382,11 @@ extension ActionStep {
 
         private func confirm(
             _ readBack: ReadBack, through kind: InputRoute.Kind, seeing events: AsyncStream<ApplicationSession.Message>, valued: AsyncStream<Void>? = nil,
-            processed: (reports: AsyncStream<ApplicationSession.Processed>, idling: Bool)? = nil, shot: (ref: Int, first: CGImage, second: CGImage)? = nil,
+            receipts: AsyncStream<ApplicationSession.EventReceipt>? = nil, shot: (ref: Int, first: CGImage, second: CGImage)? = nil,
             textCheck: (before: TextState, read: @Sendable () async -> TextState?)? = nil, proving: (userData: ClosedRange<Int64>, stateID: Int64)? = nil, received: @Sendable (Bool) -> Void = { _ in }
         ) async throws(AutomationError) -> StepOutcome {
             let clock = environment.clock
-            let receipt = Task { await Result { () async throws(AutomationError) -> Bool in try await session.delivered(proving, in: processed?.reports, clock: clock) } }
+            let receipt = Task { await Result { () async throws(AutomationError) -> Bool in try await session.delivered(proving, in: receipts, clock: clock) } }
             defer { receipt.cancel() }
             func arrived() async -> Result<Bool, AutomationError> {
                 let arrival = await receipt.value

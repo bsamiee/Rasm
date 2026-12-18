@@ -114,7 +114,7 @@ extension ApplicationSession {
         windowUpdates.continuation.finish()
         live.finish()
         notified.values.forEach { channel in channel.finish() }
-        processing.finish()
+        eventReceipts.finish()
         let sample = exchange(&sampling, with: nil)?.task
         sample?.cancel()
         await sample?.value
@@ -129,13 +129,9 @@ extension ApplicationSession {
     }
 
     private nonisolated func noticed(_ element: AXUIElement, _ name: NSAccessibility.Notification, _ fields: [NSAccessibility.NotificationUserInfoKey: Any]) {
-        switch Processed.decoders[name] {
-        case let decode?:
-            switch decode(fields, getpid()) {
-            case let processed?: processing.yield(processed)
-            case nil: ()
-            }
-        case nil:
+        switch name {
+        case .eventProcessed: _ = EventReceipt.decode(fields, from: getpid()).map(eventReceipts.yield)
+        default:
             let named = [NSAccessibility.NotificationUserInfoKey.uiElements, .remoteApplicationElements].flatMap { key in (fields[key] as? [AnyObject])?.compactMap(AXUIElement.decode) ?? [] }
             let cleared: Set<NSAccessibility.Notification> = menuVisibilityNotifications.contains(name) ? menuVisibilityNotifications : []
             let arrived: ContinuousClock.Instant = .now
@@ -193,7 +189,7 @@ extension ApplicationSession {
         case (false, true):
             axWorkers.resetCircuit(for: instance.process.pid)
             rejected = rejected.filter { _, answer in answer == .cannotComplete }
-            supported = nil
+            supportsEventReceipts = nil
             switch await axWorkers.readAttributes(of: [applicationElement], attributes: [.preferredLanguage])[0] {
             case .success(let read):
                 language = read.values[.preferredLanguage]?.text.flatMap { spoken in spoken.isEmpty ? nil : Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
@@ -213,17 +209,15 @@ extension ApplicationSession {
         let tracking: ObservationMode = steps > 0 ? .active : mode
         let target = applicationElement
         let read: Result<AXAttributeBatch, WindowServerError>? =
-            tracking == .active && supported == nil && session != nil ? await axWorkers.readAttributes(of: [target], attributes: Array(processedSessionNotifications.keys))[0] : nil
+            tracking == .active && supportsEventReceipts == nil && session != nil ? await axWorkers.readAttributes(of: [target], attributes: [.supportsEventProcessedNotification])[0] : nil
         switch read {
         case .failure(let failure)? where !failure.reason.isAbsent: send(.failure(AutomationError(failure)))
         case .success?, .failure?, nil: ()
         }
-        supported = read?[case: \.success].map { read in Set(processedSessionNotifications.filter { attribute, _ in read.values[attribute]?.bool == true }.values) } ?? supported
+        supportsEventReceipts = read?[case: \.success].map { $0.values[.supportsEventProcessedNotification]?.bool == true } ?? supportsEventReceipts
         let wanted: Set<NSAccessibility.Notification> =
             switch tracking {
-            case .active:
-                Set(sessionNotifications).subtracting(
-                    Set(processedSessionNotifications.values).subtracting(supported ?? []).union(processingFollowed.withLock { followed in followed } ? [] : [.mainThreadIdle]))
+            case .active: Set(sessionNotifications).subtracting(supportsEventReceipts == true ? [] : [.eventProcessed])
             case .passive: passiveSessionNotifications
             }
         let pending = rejected.filter { _, answer in answer == .cannotComplete }.keys
@@ -234,7 +228,7 @@ extension ApplicationSession {
         case nil: ()
         case let observer?:
             let added = sessionNotifications.filter(adding.contains)
-            let removed = sessionNotifications.filter { name in removing.contains(name) && (steps == 0 || name == .mainThreadIdle) }
+            let removed = steps == 0 ? sessionNotifications.filter(removing.contains) : []
             let additions = await observer.changeNotifications(.add, added, for: target)
             let removals = await observer.changeNotifications(.remove, removed, for: target)
             additions.forEach { notification, answer in
