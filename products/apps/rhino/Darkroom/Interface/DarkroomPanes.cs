@@ -123,7 +123,13 @@ internal static class DarkroomPanes {
     public static Pane<DarkroomState> Focus { get; } = new(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
         new Group<DarkroomState> {
             Content = static (_, session, theme, _) => [
-                new Display<DarkroomState>((room, _) => Focused(room, session, theme)),
+                new Display<DarkroomState>((room, _) => Proof(room, session).Bind(proof =>
+                    from region in session.Stage.Regions.Head.Filter(static region => region.Window.IsNone)
+                    from point in room.Picture.Projected(region.Key, proof.Spot)
+                    let target = new Vector2(region.Frame.Left, region.Frame.Top) + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height)
+                    let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
+                    where bounds.Contains(target.X, target.Y)
+                    select Lead(bounds, proof.Edge, proof.Frame, target, theme.Control / 2f))),
             ],
         }) {
         Width = Sizing.Fill,
@@ -133,31 +139,16 @@ internal static class DarkroomPanes {
             && !session.Hidden && room.CanPreview && Proof(room, session).IsSome,
     };
 
-    private static Option<(Effect Effect, SKRect Frame)> Proof(DarkroomState room, SessionView session)
+    private static Option<(UnitPoint Edge, SKRect Frame, UnitPoint Spot)> Proof(DarkroomState room, SessionView session)
         => from control in session.Hover
            from effect in room.Stack.Effects.Find(effect => effect.On && EffectRows.ProofKey(effect) == control.Key)
-           select (effect, control.Frame);
-
-    private static Option<View> Focused(DarkroomState room, SessionView session, SolvedTheme theme)
-        => from proof in Proof(room, session)
            from panel in session.Stage.Panel
-           from region in session.Stage.Regions.Head.Filter(static region => region.Window.IsNone)
-           from spot in proof.Effect.Kind.Scale == EffectScale.Fine ? Some(room.View.Spot)
-               : room.Picture.Reaches.Find(proof.Effect.Id).Filter(static reach => reach.Peak > 0f).Map(static reach => reach.Place)
-           from point in room.Picture.Projected(region.Key, spot)
-           let target = new Vector2(region.Frame.Left + (float)point.X * region.Frame.Width, region.Frame.Top + (float)point.Y * region.Frame.Height)
-           let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
-           where bounds.Width > 0f && bounds.Height > 0f && bounds.Contains(target.X, target.Y)
-           select Lead(bounds, panel.Edge, proof.Frame, target, theme.Control / 2f);
-
-    private static Vector2 Facing(UnitPoint edge, SKRect frame)
-        => edge == UnitPoint.Top ? new Vector2(frame.MidX, frame.Bottom)
-            : edge == UnitPoint.Bottom ? new Vector2(frame.MidX, frame.Top)
-            : edge == UnitPoint.Leading ? new Vector2(frame.Right, frame.MidY)
-            : new Vector2(frame.Left, frame.MidY);
+           from spot in effect.Kind.Scale == EffectScale.Fine ? Some(room.View.Spot)
+               : room.Picture.Reaches.Find(effect.Id).Filter(static reach => reach.Peak > 0f).Map(static reach => reach.Place)
+           select (panel.Edge, control.Frame, spot);
 
     private static View Lead(SKRect bounds, UnitPoint side, SKRect preview, Vector2 target, float radius) {
-        Vector2 start = Facing(side, preview);
+        Vector2 start = new Vector2(preview.Right, preview.Bottom) - side.Vector * new Vector2(preview.Width, preview.Height);
         Vector2 delta = target - start;
         float reach = delta.Length();
         Vector2 end = reach > radius ? target - delta * (radius / reach) : start;
