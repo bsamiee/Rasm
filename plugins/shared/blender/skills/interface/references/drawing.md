@@ -10,15 +10,15 @@ Draw handler types decide coordinates, and a region the space lacks or `args=Non
 |  [02]   | `POST_VIEW`, `PRE_VIEW` | View matrices in the 3D View, View2D coordinates in 2D editors |
 |  [03]   | `BACKDROP`              | Node editor `WINDOW` region pixels before the backdrop         |
 
-Handlers receive what they draw and draw over editor state they restore:
-- Handlers read their editor as `context.area`, and Blender refuses none of their data writes
-- `args` holds batches built from a timer or operator in a GUI session, and a drawn data change replaces the handler with new batches
+Handlers read the current region and restore GPU state after drawing:
+- Space draw handlers run across windows. Match the live area, region, and content before drawing
+- Prepare batches when geometry changes and read them from the handler. Timers and operators publish data changes outside drawing
 - `partial(<handler>, <keyword>=<value>)` registers keyword values, `args` passing positional values alone
 - Handlers draw while overlays are off, and overlay handlers draw under a true `space.overlay.show_overlays` alone
 - `preferences.system.use_region_overlap` lays toolbar, sidebar, asset shelf, and tool header over 3D View, Image Editor, and node `WINDOW` regions
 - Drawings in an overlapped `WINDOW` region inset by each overlapping region
 - Blending restores the mode `gpu.state.blend_get()` read on entry
-- Clips intersect the rectangle `gpu.state.scissor_get()` reads on entry and restore it, the caller stating whether `scissor_test_set` was on
+- Skip empty clip intersections, which disable scissoring on Metal. Restore the caller's scissor rectangle and test state after drawing
 - `POST_VIEW` bodies call `gpu.state.depth_test_set('LESS_EQUAL')` to hide geometry behind objects and restore the prior test after
 
 ## [02]-[COORDINATES]
@@ -26,9 +26,8 @@ Handlers receive what they draw and draw over editor state they restore:
 Each coordinate space converts through the host member that owns it:
 - `event.mouse_x` and `mouse_y` hold window pixels, `mouse_region_x` and `mouse_region_y` pixels of the region an event reached
 - Region pixels are device pixels, `preferences.system.ui_scale` reading 2.0 on a Retina display at a user scale of 1.0
-- `region.view2d.region_to_view(x, y)` and `view_to_region(x, y, clip=False)` convert between region pixels and View2D coordinates
-- `view_to_region` with `clip=False` returns points outside the region
-- Image Editor View2D coordinates are image fractions, `view_to_region` of `(0, 0)` and `(1, 1)` giving the displayed image's corners
+- Use `region_to_view` for floating-point View2D coordinates and `view_to_region(..., clip=False)` for integer positions outside the region
+- Image Editor View2D coordinates are image fractions. Invert the transform from 2 region corners to retain subpixel alignment
 - Node positions draw at `location * preferences.system.ui_scale` in View2D, `view_to_region` of that product giving a node's region pixel
 - `view3d_utils.region_2d_to_origin_3d(region, rv3d, xy)` and `region_2d_to_vector_3d` give `xy`'s view ray for `scene.ray_cast` in any projection
 - `option.of_optional(view3d_utils.location_3d_to_region_2d(region, rv3d, coord))` holds `NOTHING` behind a perspective view

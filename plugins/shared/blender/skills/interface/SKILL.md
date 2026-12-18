@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Python that builds Blender's interfa
 
 # [BLENDER_INTERFACE]
 
-Covers functional, expression-oriented `bpy` code that builds Blender's interface and draws in its editors.
+Build native controls and draw within Blender editors.
 
 [REFERENCES]:
 - [01]-[DRAWING](references/drawing.md): Pixels code draws itself, for what layout elements cannot show
@@ -76,7 +76,7 @@ Panels sort by `bl_order`, then registration:
 - Custom Properties panels take `bl_order = 1000` and Animation panels 999, and panels sorting below both take a `bl_order` above 1000
 
 Panel headers hold switches and presets:
-- Boolean-gated panels draw their boolean in `draw_header` as `prop(<data>, <property>, text="")` and set `layout.active` from it in `draw`
+- Put a panel toggle in `draw_header` and set body `layout.active` for dimming or `layout.enabled` to prevent edits
 - `use_property_split` starts `False` in region headers and inherits parent body's value in popover child panel headers
 - Header checkboxes in popover child panels set `use_property_split` to `False`
 - Preset buttons are a `(bl_ui.utils.PresetPanel, Panel)` class, a `HEADER` panel with its class name as `bl_idname`
@@ -156,8 +156,8 @@ Layout needs beyond the declaration take one form each:
 |  [12]   | Enum of preview icons                | `template_icon_view(<data>, <enum property>, show_labels=True)`                                   |
 
 Icons draw by name or `icon_value`, and previews load on demand:
-- Built-in icons go by name (`icon=<name>`), their `icon_value` numbers changing between builds
-- `icon_value` takes `<previews>[<name>].icon_id`, a `bpy.app.icons` id, or `layout.icon(<id>)`
+- Pass `icon=<name>` for a built-in icon. Use the named enum on `prop_search` and `operator_menu_enum`
+- Use preview IDs, `bpy.app.icons` IDs, or `layout.icon(<id>)` on calls declaring `icon_value`. `operator_enum` draws the enum items' icons
 - `import bpy.utils.previews` binds the submodule, `import bpy` alone raising `AttributeError` at its read
 - Previews load files through `<previews>.load(<name>, <path>, 'IMAGE')` or pixels through `new(<name>)`, `image_size`, and `image_pixels_float`
 - `load` and `new` raise `KeyError` for a name the collection holds
@@ -200,6 +200,7 @@ Menu classes set their own operator context and search:
 - `_bl_ui_utils.layout.operator_context(layout, <context>)` scopes another context to a block of entries and restores the opener's
 - Menus name no space or region, and `SEARCH_ON_KEY_PRESS` in `bl_options` opens menu search on a typed key
 - Header menus draw through `<Menu>.draw_collapsible(context, layout)`, inline or folded by `area.show_menus`
+- Apply header visibility inside `Header.draw`. Blender dispatches header drawing directly
 - `layout.menu_contents(<idname>)` draws a menu's entries inline
 
 Functions appended to a menu, panel, or header draw in their own context:
@@ -213,8 +214,9 @@ Functions appended to a menu, panel, or header draw in their own context:
 Right-click entries append to the context menu a click opens:
 - Each mode opens its menu (`VIEW3D_MT_object_context_menu`, `VIEW3D_MT_edit_mesh_context_menu`, `NODE_MT_context_menu`, `OUTLINER_MT_context_menu`)
 - Paint and sculpt modes open `VIEW3D_PT_*_context_menu` panels
-- `UI_MT_button_context_menu` opens on any button and `UI_MT_list_item_context_menu` on a list row
-- `context.button_pointer` and `context.button_prop` name the clicked button's data, and raise `AttributeError` outside a button menu
+- Extend `UI_MT_button_context_menu` for buttons or `UI_MT_list_item_context_menu` for list rows
+- Read `button_pointer`, `button_prop`, or `button_operator` from the button context according to the target's kind
+- Identify an operator button by comparing its `button_operator.bl_rna` with `bpy.ops.<module>.<operator>.get_rna_type()`
 
 Pie menus place `layout.menu_pie()` items west, east, south, north, northwest, northeast, southwest, then southeast in call order:
 - Labels take no slot, `separator()` takes a slot and leaves it empty, and a sub-layout takes one slot
@@ -226,7 +228,9 @@ Pie menus place `layout.menu_pie()` items west, east, south, north, northwest, n
 - Filter text, sort flags, and size persist per region under `<list idname>_<list id>`, and a list id per owner keeps state per owner
 - `sort_reverse` and `sort_lock` arguments seed the stored state when Blender creates it
 - `UI_UL_list` with an empty list id draws nothing
-- Active items are an int index, a pointer selection reaching the list through an `IntProperty` with `get` and `set` over that pointer
+- Bind selection to an integer RNA property when other controls or operators need it
+- Pass `None, ""` as the active owner and property for region-local selection. Read its index through `Region.active_item_index_get`
+- Use `bl_ui.generic_ui_list.draw_ui_list` for default row sizing with stock list controls. Pass explicit `rows` to `template_list`
 - `item_dyntip_propname=<string property>` gives each row the tooltip its item's string property holds
 - `draw_item` takes 7 to 10 positional parameters counting `self`, `active_property`, `index`, and `flt_flag` optional
 - `draw_item` opens its row with `prop(item, "name", text="", emboss=False)`, a click selecting the row and a double-click or Ctrl-click renaming
@@ -283,8 +287,7 @@ Modal operators show state through their window:
 - `status_text_set(<draw>)` with a `(header, context)` function replaces `STATUSBAR_HT_header.draw` for every window until a call with text or `None`
 - Status draw functions show key hints through `template_event_from_keymap_item(<item>, text=<label>)` over the operator's modal keymap items
 - `window_manager.progress_begin(<min>, <max>)`, `progress_update(<value>)`, and `progress_end()` drive the active window's progress cursor
-- Background runs draw no progress cursor
-- `context.window.cursor_modal_set(<cursor>)` holds a cursor until `cursor_modal_restore()` or `progress_end()`
+- Pair `Window.cursor_modal_set` with `cursor_modal_restore`. Blender releases grabs declared through operator flags when the modal handler ends
 
 ## [07]-[GIZMOS]
 
