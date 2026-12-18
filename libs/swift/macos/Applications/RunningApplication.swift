@@ -92,12 +92,20 @@ extension RunningApplication {
         case (true, _): throw .init(.refused)
         }
         _ = unhide && application.isHidden ? application.unhide() : nil
-        let yielding = NSRunningApplication.current.isActive && !application.isEqual(NSRunningApplication.current)
-        switch yielding ? application : nil {
-        case let target?: await MainActor.run { _ = NSApp?.yieldActivation(to: target) }
-        case nil: ()
-        }
-        switch yielding ? application.activate(from: .current, options: options) : application.activate(options: options) {
+        let yielded: Bool =
+            switch NSRunningApplication.current.isActive && !application.isEqual(NSRunningApplication.current) ? application : nil {
+            case let target?:
+                await MainActor.run {
+                    switch NSApp {
+                    case let current?:
+                        current.yieldActivation(to: target)
+                        return true
+                    case nil: return false
+                    }
+                }
+            case nil: false
+            }
+        switch yielded ? application.activate(from: .current, options: options) : application.activate(options: options) {
         case true: ()
         case false: throw .init(isAlive ? .refused : .notRunning)
         }

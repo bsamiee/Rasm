@@ -317,4 +317,62 @@ struct InterfaceSnapshotTests {
         expectNoDifference(opaqueWithBar.ref, opaqueWithoutBar.ref)
         expectNoDifference(opaqueWithBar.locator, opaqueWithoutBar.locator)
     }
+
+    @Test func climbedAncestorHeadersAreNotTreatedAsOpaqueHosts() throws {
+        let window = AccessibilityElement(
+            id: 1, values: [.role: .text(value: NSAccessibility.Role.window.rawValue), .identifier: .text(value: "main")], actions: [], window: 800, descriptions: [:], settable: nil, rows: nil)
+        let sheet = AccessibilityElement(
+            id: 2,
+            values: [
+                .role: .text(value: NSAccessibility.Role.sheet.rawValue), .parent: .element(id: 1), .title: .text(value: "Details"), .children: .list(values: [.element(id: 3)]),
+                .position: .point(value: CGPoint(x: 80, y: 60)), .size: .size(value: CGSize(width: 400, height: 240))
+            ], actions: [], window: 801, descriptions: [:], settable: nil, rows: nil)
+        let save = AccessibilityElement(
+            id: 3, values: [.role: .text(value: NSAccessibility.Role.button.rawValue), .parent: .element(id: 2), .title: .text(value: "Save")], actions: [.press], window: 801, descriptions: [:],
+            settable: nil, rows: nil)
+        var hostRow = InstanceState.Window(owner: 501, number: 800, frame: CGRect(x: 0, y: 0, width: 900, height: 600), layer: 0, onScreen: true, presented: true)
+        hostRow.container = 0
+        let sheetRow = InstanceState.Window(owner: 501, number: 801, frame: CGRect(x: 80, y: 60, width: 400, height: 240), layer: 10, onScreen: true, presented: true)
+        let snapshot = AccessibilitySnapshot(
+            elements: [window, sheet, save], roots: [window.id, sheet.id], windows: [hostRow, sheetRow], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [sheet.id],
+            headers: [window.id])
+        let (_, hosts, drawn) = snapshot.coverage(within: 2)
+        expectNoDifference(hosts[800], nil)
+        expectNoDifference(drawn.map(\.window.number), [])
+        let tree = InterfaceTree(snapshot, sequence: 1, ref: LocatorTable().intern)
+        let projectedSheet = try #require(tree.containers.first { container in container.kind == .sheet })
+        expectNoDifference(projectedSheet.opaque, false)
+        expectNoDifference(projectedSheet.controls.map { control in control.label?.text }, ["Save"])
+    }
+
+    @Test func menuContainerUsesOpenerTitleAndStaysClosedWithoutOnScreenWindow() throws {
+        let menu = AccessibilityElement(
+            id: 1,
+            values: [
+                .role: .text(value: NSAccessibility.Role.menu.rawValue), .title: .text(value: "MainMenu"), .position: .point(value: CGPoint(x: 10, y: 30)),
+                .size: .size(value: CGSize(width: 200, height: 120)), .children: .list(values: [.element(id: 2)])
+            ], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
+        let item = AccessibilityElement(
+            id: 2, values: [.role: .text(value: NSAccessibility.Role.menuItem.rawValue), .parent: .element(id: 1), .title: .text(value: "New")], actions: [.press], window: nil, descriptions: [:],
+            settable: nil, rows: nil)
+        let anchor = AccessibilitySnapshot.Anchor(locator: Locator(steps: [.init(role: .element(.menu), key: .sole)]), parent: 0, window: nil, title: "File")
+        let mainWindow = InstanceState.Window(owner: 501, number: 910, frame: CGRect(x: 0, y: 0, width: 900, height: 600), layer: 0, onScreen: true, presented: true)
+        let closedTree = InterfaceTree(
+            AccessibilitySnapshot(
+                elements: [menu, item], roots: [menu.id], windows: [mainWindow], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [menu.id], anchors: [menu.id: anchor]),
+            sequence: 1, ref: LocatorTable().intern)
+        let closedMenu = try #require(closedTree.containers.first { container in container.kind == .menu })
+        expectNoDifference(closedMenu.title, "File")
+        expectNoDifference(closedMenu.closed, true)
+
+        let menuWindow = InstanceState.Window(
+            owner: 501, number: 911, frame: CGRect(x: 10, y: 30, width: 200, height: 120), layer: CGWindowLevelForKey(.popUpMenuWindow), onScreen: true, presented: true)
+        let openTree = InterfaceTree(
+            AccessibilitySnapshot(
+                elements: [menu, item], roots: [menu.id], windows: [mainWindow, menuWindow], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [menu.id],
+                anchors: [menu.id: anchor]), sequence: 2, ref: LocatorTable().intern)
+        let openMenu = try #require(openTree.containers.first { container in container.kind == .menu })
+        expectNoDifference(openMenu.title, "File")
+        expectNoDifference(openMenu.closed, false)
+    }
 }

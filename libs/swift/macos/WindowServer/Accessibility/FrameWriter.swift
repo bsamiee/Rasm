@@ -88,7 +88,7 @@ package struct FrameWritePolicy: Equatable, Sendable {
 package struct FocusDriver: Sendable {
     package let serial: @Sendable (pid_t) -> ProcessSerial?
     package let postHandoff: @Sendable (ProcessSerial) throws(WindowServerError) -> Void
-    package let focusKeyWindow: @Sendable (ProcessSerial, CGWindowID, UInt32) throws(WindowServerError) -> Void
+    package let focusKeyWindow: @Sendable (ProcessSerial, CGWindowID, ProcessSerial.FrontOptions) throws(WindowServerError) -> Void
 
     package static let skyLight = Self(
         serial: ProcessSerial.of, postHandoff: { serial throws(WindowServerError) in try serial.postFocusHandoff() },
@@ -311,7 +311,8 @@ package final class FrameWriter: Sendable {
     @MainActor private static func localWindow(_ id: CGWindowID) -> NSWindow? { NSApp?.window(withWindowNumber: Int(id)) }
 
     package func focus(
-        windowID: CGWindowID, pid: pid_t, handoff: Duration? = nil, frontOptions: UInt32 = 0x2, driver: FocusDriver = .skyLight, clock: any Clock<Duration> = ContinuousClock()
+        windowID: CGWindowID, pid: pid_t, handoff: Duration? = nil, frontOptions: ProcessSerial.FrontOptions = .causedByUser, driver: FocusDriver = .skyLight,
+        clock: any Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) {
         let fallbackPID: pid_t? = try await WindowServerError.catching {
             try Task.checkCancellation()

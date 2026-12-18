@@ -45,11 +45,8 @@ extension ActionStep {
         return switch shown {
         case let shown?: shown
         case nil:
-            try InstanceState.Window.listed(in: connection) { bar in
-                bar.statusBar && bar.owner != process && (numbers.isEmpty || numbers.contains(bar.number)) && bar.frame.contains(point)
-            }.first.flatMap { bar throws(AutomationError) in
-                try hit(at: sample, in: AXUIElementCreateSystemWide())?.actualProcess == process ? (bar.number, bar.owner, nil, nil, bar.frame) : nil
-            }
+            try InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && (numbers.isEmpty || numbers.contains(bar.number)) && bar.frame.contains(point) }.first
+                .flatMap { bar throws(AutomationError) in try hit(at: sample, in: AXUIElementCreateSystemWide())?.actualProcess == process ? (bar.number, bar.owner, nil, nil, bar.frame) : nil }
         }
     }
 

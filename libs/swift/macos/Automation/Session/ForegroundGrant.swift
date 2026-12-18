@@ -16,13 +16,9 @@ internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct ForegroundConsent: Sendable {
-    fileprivate init() {}
-}
+struct ForegroundConsent: Sendable { fileprivate init() {} }
 
-extension ActionPolicy {
-    var foreground: ForegroundConsent? { observations.contains(.foreground) ? ForegroundConsent() : nil }
-}
+extension ActionPolicy { var foreground: ForegroundConsent? { observations.contains(.foreground) ? ForegroundConsent() : nil } }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

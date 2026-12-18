@@ -212,10 +212,11 @@ struct AccessibilityAndCaptureTests {
         let handedOff = Mutex<ProcessSerial?>(nil)
         let driver = FocusDriver(
             serial: { $0 == 99 ? owner : nil }, postHandoff: { serial in handedOff.withLock { $0 = serial } },
-            focusKeyWindow: { serial, windowID, _ in
+            focusKeyWindow: { serial, windowID, options in
                 expectNoDifference(handedOff.withLock { $0 }, .some(owner))
                 expectNoDifference(serial, owner)
                 expectNoDifference(windowID, 11)
+                expectNoDifference(options, .causedByUser)
                 expectNoDifference(double.state.withLock(\.raisedWindows), [])
             })
         let settle = Duration.milliseconds(12)
@@ -387,6 +388,14 @@ struct AccessibilityAndCaptureTests {
         expectNoDifference(outcomes, [.success(1), .success(2)])
     }
 
+    @Test func processSerialFrontOptionsMatchSkyLightBitmask() {
+        expectNoDifference(ProcessSerial.FrontOptions.allWindows.rawValue, 0x100)
+        expectNoDifference(ProcessSerial.FrontOptions.causedByUser.rawValue, 0x200)
+        expectNoDifference(ProcessSerial.FrontOptions.noWindows.rawValue, 0x400)
+        expectNoDifference(ProcessSerial.FrontOptions.dontUnhide.rawValue, 0x800)
+        expectNoDifference(ProcessSerial.FrontOptions([.allWindows, .causedByUser]).rawValue, 0x300)
+    }
+
     @Test(.timeLimit(.minutes(1))) func processAXWorkerBoundsConcurrencyAndCancelsQueuedWorkImmediately() async {
         let limit = 2
         let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: AXWorkerPolicy(maxConcurrentRequests: limit), responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} })
@@ -429,6 +438,59 @@ struct AccessibilityAndCaptureTests {
         let results = await Array((blocked + overflow).async.map { task in await task.value })
         expectNoDifference(results, (0..<(limit + 4)).map(Result<Int, WindowServerError>.success))
         expectNoDifference(state.withLock(\.peak), limit)
+    }
+
+    @Test func performBatchDeduplicatesPreservesOrderAndTripsCircuitOnBatchSlowFailures() async {
+        let clock = ScheduledClock()
+        let policy = AXWorkerPolicy(messagingTimeout: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: policy, responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} }, currentInstant: { clock.now })
+        let subjects = [1, 2]
+        let calls = Mutex(0)
+        let requested = subjects + subjects.prefix(1)
+        let reads = await worker.performBatch(of: requested) { subject in
+            calls.withLock { count in count += 1 }
+            return subject
+        }
+        expectNoDifference(calls.withLock { $0 }, subjects.count)
+        expectNoDifference(reads, requested.map(Result<Int, WindowServerError>.success))
+
+        let failed = await worker.performBatch(of: subjects, maxConcurrent: 1) { _ throws(WindowServerError) -> Int in
+            clock.advance(by: policy.messagingTimeout)
+            throw WindowServerError(.unanswered)
+        }
+        expectNoDifference(failed, [.failure(WindowServerError(.unanswered)), .failure(WindowServerError(.unanswered))])
+        let blocked = await worker.outcome { 42 }
+        expectNoDifference(blocked, .failure(WindowServerError(.circuitOpen(retryAfter: policy.circuitBreakerCooldown))))
+    }
+
+    @Test func axElementRequestDeduplicatesPrunesAndScopesByRole() {
+        let deduped = AXElementRequest(attributes: [.role, .title, .role, .value])
+        expectNoDifference(deduped.attributes, [.role, .title, .value])
+
+        #expect(!AXElementRequest.tree.attributes.contains(.windows))
+        #expect(!AXElementRequest.tree.attributes.contains(.chromeAXNodeId))
+        #expect(!AXElementRequest.tree.attributes.contains(.activationPoint))
+        #expect(!AXElementRequest.tree.attributes.contains(.editableAncestor))
+        #expect(!AXElementRequest.tree.attributes.contains(.allowedValues))
+        #expect(!AXElementRequest.tree.attributes.contains(.selectedText))
+        #expect(!AXElementRequest.leaf.includeWindowID)
+        #expect(!AXElementRequest.leaf.attributes.contains(.closeButton))
+
+        let button = Set(AXElementRequest.tree.attributes(for: .button))
+        #expect(button.isSuperset(of: [.role, .title, .value, .edited, .modal, .sortDirection]))
+        #expect(button.isDisjoint(with: [.closeButton, .document, .fullScreen, .menuItemCmdChar, .contentSize, .verticalScrollBar, .tabs, .visibleCharacterRange, .disclosedByRow]))
+
+        let window = Set(AXElementRequest.tree.attributes(for: .window))
+        #expect(window.isSuperset(of: [.role, .title, .closeButton, .document, .fullScreen, .minimized]))
+        #expect(window.isDisjoint(with: [.menuItemCmdChar, .contentSize, .tabs]))
+
+        let menuItem = Set(AXElementRequest.tree.attributes(for: .menuItem))
+        #expect(menuItem.isSuperset(of: [.role, .title, .menuItemCmdChar, .menuItemMarkChar]))
+        #expect(menuItem.isDisjoint(with: [.closeButton, .contentSize, .visibleCharacterRange]))
+
+        let scrollArea = Set(AXElementRequest.tree.attributes(for: .scrollArea))
+        #expect(scrollArea.isSuperset(of: [.role, .contentSize, .horizontalScrollBar, .verticalScrollBar]))
+        #expect(scrollArea.isDisjoint(with: [.closeButton, .menuItemCmdChar]))
     }
 
     @Test(.metal4) func capturePreservesChildStackingAndQuartzCoordinates() async throws {

@@ -75,9 +75,7 @@ package struct CursorController: Sendable {
 }
 
 extension CursorController {
-    package init(connection: ServerConnection) {
-        self.init(current: { draggingFrame in await SystemCursors.shared.current(connection: connection, draggingFrame: draggingFrame) })
-    }
+    package init(connection: ServerConnection) { self.init(current: { draggingFrame in await SystemCursors.shared.current(connection: connection, draggingFrame: draggingFrame) }) }
 }
 
 private actor SystemCursors {

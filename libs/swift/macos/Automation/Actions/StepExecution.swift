@@ -153,9 +153,7 @@ extension ActionStep {
             }
         }
 
-        private func attempt(
-            _ route: InputRoute, _ inputs: [Input], _ readBack: ReadBack, _ prepared: ReadyStep, lifted: HeldContact?, barred: Bool
-        ) async throws(AutomationError) -> StepOutcome {
+        private func attempt(_ route: InputRoute, _ inputs: [Input], _ readBack: ReadBack, _ prepared: ReadyStep, lifted: HeldContact?, barred: Bool) async throws(AutomationError) -> StepOutcome {
             let process = session.instance.process.pid
             let pressing = inputs.contains { input in input.contact.is(\.button) }
             let pointed = pressing ? inputs.first?.path.first : nil
@@ -333,8 +331,8 @@ extension ActionStep {
                     case (let hit, false)?: try PressSurface.taking.map { attribute throws(AutomationError) in try hit.settable(attribute) }.contains(true)
                     }
                 return try PressSurface(
-                    point: point, window: window.frame, titled: titled, parts: parts,
-                    bars: window.element.elements(.children).filter { child in child.role == .toolbar }.compactMap(\.frame), resizable: window.element.settable(.size), responsive: responsive)
+                    point: point, window: window.frame, titled: titled, parts: parts, bars: window.element.elements(.children).filter { child in child.role == .toolbar }.compactMap(\.frame),
+                    resizable: window.element.settable(.size), responsive: responsive)
             }
         }
 
@@ -494,10 +492,11 @@ extension ActionStep {
                     }
                 }
                 _ = await arrived()
-                let after = switch reached {
-                case let reached?: reached
-                case nil: try await position()
-                }
+                let after =
+                    switch reached {
+                    case let reached?: reached
+                    case nil: try await position()
+                    }
                 return StepOutcome(proof: after != before && after.count == before.count ? .value : .unanswered)
             }
         }
@@ -658,12 +657,12 @@ extension ActionStep {
     ) async throws(AutomationError) -> ReadyStep {
         let policy = environment.policy
         let process = session.instance.process.pid
+        let shown = { (number: CGWindowID) -> Bool in InstanceState.Window.described(number, in: session.connection)?.onScreen == true }
         let requested = windows.filter(shown)
         switch (windows.isEmpty, requested.isEmpty) {
         case (false, true): throw .init(.notOpen(nearest: nil))
         case (true, _), (_, false): ()
         }
-        let shown = { (number: CGWindowID) -> Bool in InstanceState.Window.described(number, in: session.connection)?.onScreen == true }
         let front = try ProcessSerial.frontPID
         switch (contact, (from ?? .accessibility) == .accessibility, modifiers.contains(.command), path.isEmpty && edges == Self.everyEdge && schedule.count == 1 && hold == .zero && front != process)
         {
@@ -736,9 +735,8 @@ extension ActionStep {
         }
         let hosted = landing.map { landing in landing.owner != process && front != process } == true
         let semantic =
-            (pointedRef != nil || hosted) && InputRoute.Kind.allowed(from: from, through: policy.through).contains(.accessibility)
-            && contact == .button(.left) && samples.count == 1 && samples.first?.pressure == nil && samples.first?.tilt == nil && edges == Self.everyEdge && schedule.count == 1
-            && modifiers.isEmpty && hold == .zero
+            (pointedRef != nil || hosted) && InputRoute.Kind.allowed(from: from, through: policy.through).contains(.accessibility) && contact == .button(.left) && samples.count == 1
+            && samples.first?.pressure == nil && samples.first?.tilt == nil && edges == Self.everyEdge && schedule.count == 1 && modifiers.isEmpty && hold == .zero
         let startElement: AXUIElement? =
             switch (semantic, landing?.element, pointedRef) {
             case (true, let hit?, _): hit

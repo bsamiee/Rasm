@@ -41,7 +41,10 @@ extension Installation {
             ?? restoration.map { option in
                 .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenApplication), target: nil, parameters: [(AEKeyword(keyAERestoreAppState), NSAppleEventDescriptor(enumCode: option))])
             }
-        switch (configuration.activates && !configuration.hides && NSRunningApplication.current.isActive, existing.first { running in !running.application.isEqual(NSRunningApplication.current) }) {
+        switch (
+            configuration.activates && !configuration.hides && NSRunningApplication.current.isActive,
+            reusesInstance ? existing.first { running in !running.application.isEqual(NSRunningApplication.current) } : nil
+        ) {
         case (true, let running?): await MainActor.run { _ = NSApp?.yieldActivation(to: running.application) }
         case (true, nil) where NSRunningApplication.current.bundleIdentifier != identifier:
             await MainActor.run { [identifier] in _ = NSApp?.yieldActivation(toApplicationWithBundleIdentifier: identifier) }

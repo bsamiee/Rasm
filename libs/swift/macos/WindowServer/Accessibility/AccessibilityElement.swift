@@ -153,15 +153,26 @@ package struct AXParameterizedAttribute<Parameter, Value>: Sendable {
 
 package struct AXElementRequest: Equatable, Sendable {
     package static let standardAttributes: [NSAccessibility.Attribute] = [
-        .role, .subrole, .roleDescription, .identifier, .domIdentifier, .chromeAXNodeId, .title, .description, .attributedDescription, .filename, .help, .userInputLabels, .languageAttribute,
-        .preferredLanguage, .url, .orientation, .position, .size, .activationPoint, .parent, .children, .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .titleUIElement,
-        .linkedUIElements, .sections, .tabs, .value, .enabled, .focused, .selected, .expanded, .disclosing, .alternateUIVisible, .edited, .required, .invalid, .ariaCurrent, .hasPopup, .popupValue,
-        .editableAncestor, .minValue, .maxValue, .valueIncrement, .valueWraps, .allowedValues, .sortDirection, .document, .main, .modal, .fullScreen, .minimized, .loaded, .loadingProgress,
-        .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .columns, .visibleColumns, .visibleRows, .visibleChildren, .header, .columnIndexRange,
-        .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet, .ariaSetSize, .ariaRowCount, .contentSize, .horizontalScrollBar, .verticalScrollBar, .placeholderValue, .selectedText,
-        .selectedTextRange, .selectedTextRanges, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber, .menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers,
-        .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement, .windows, .menuBar, .extrasMenuBar, .focusedUIElement, .focusedWindow
+        .role, .subrole, .roleDescription, .identifier, .domIdentifier, .chromeAXNodeId, .title, .description, .attributedDescription, .filename, .help, .userInputLabels, .url, .position, .size,
+        .activationPoint, .parent, .children, .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .titleUIElement, .linkedUIElements, .sections, .tabs, .value, .enabled, .focused,
+        .selected, .expanded, .disclosing, .alternateUIVisible, .edited, .required, .invalid, .ariaCurrent, .hasPopup, .popupValue, .editableAncestor, .minValue, .maxValue, .valueIncrement,
+        .valueWraps, .allowedValues, .sortDirection, .document, .modal, .fullScreen, .minimized, .loaded, .loadingProgress, .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton,
+        .fullScreenButton, .columns, .visibleColumns, .visibleRows, .visibleChildren, .header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index, .ariaPosInSet, .contentSize,
+        .horizontalScrollBar, .verticalScrollBar, .placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber,
+        .menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement
     ]
+
+    private static let actionOnlyAttributes: Set<NSAccessibility.Attribute> = [.chromeAXNodeId, .activationPoint, .editableAncestor, .allowedValues, .selectedText]
+
+    private static let treeAttributes: [NSAccessibility.Attribute] = standardAttributes.filter { attribute in !actionOnlyAttributes.contains(attribute) }
+
+    private static let nonLeafAttributes: Set<NSAccessibility.Attribute> = [
+        .childrenInNavigationOrderAttribute, .window, .topLevelUIElement, .document, .fullScreen, .minimized, .loaded, .loadingProgress, .defaultButton, .cancelButton, .closeButton, .minimizeButton,
+        .zoomButton, .fullScreenButton, .visibleColumns, .visibleRows, .visibleChildren, .menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar,
+        .menuItemPrimaryUIElement
+    ]
+
+    private static let leafAttributes: [NSAccessibility.Attribute] = treeAttributes.filter { attribute in !nonLeafAttributes.contains(attribute) }
 
     private static let applicationAttributes: [NSAccessibility.Attribute] = [
         .role, .title, .windows, .menuBar, .extrasMenuBar, .focusedUIElement, .focusedWindow, .frontmost, .hidden, .languageAttribute, .preferredLanguage
@@ -177,8 +188,26 @@ package struct AXElementRequest: Equatable, Sendable {
         .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement
     ]
 
+    private static let roleScopedAttributes: [(attributes: Set<NSAccessibility.Attribute>, roles: Set<NSAccessibility.Role>)] = [
+        ([.document, .fullScreen, .minimized, .defaultButton, .cancelButton, .closeButton, .minimizeButton, .zoomButton, .fullScreenButton], [.window, .sheet, .drawer, .popover, .unknown]),
+        ([.loaded, .loadingProgress], [.webAreaRole, .group, .unknown]),
+        ([.menuItemCmdChar, .menuItemCmdGlyph, .menuItemCmdModifiers, .menuItemCmdVirtualKey, .menuItemMarkChar, .menuItemPrimaryUIElement], [.menuItem, .menuBarItem, .unknown]),
+        ([.contentSize, .horizontalScrollBar, .verticalScrollBar], [.scrollArea, .unknown]), ([.tabs], [.tabGroup, .unknown]),
+        ([.columns, .visibleColumns, .visibleRows, .visibleChildren, .sortDirection], [.table, .outline, .list, .browser, .grid, .column, .button, .cell, .group, .unknown]),
+        ([.header, .columnIndexRange, .disclosedByRow, .disclosureLevel, .index], [.table, .outline, .list, .browser, .grid, .column, .row, .cell, .disclosureTriangle, .group, .unknown]),
+        (
+            [.placeholderValue, .selectedText, .selectedTextRange, .selectedTextRanges, .visibleCharacterRange, .numberOfCharacters, .insertionPointLineNumber],
+            [.textField, .textArea, .comboBox, .dateField, .timeField, .dateTimeAreaRole, .staticText, .webAreaRole, .group, .unknown]
+        ),
+        (
+            [.minValue, .maxValue, .valueIncrement, .valueWraps],
+            [.slider, .incrementor, .valueIndicator, .levelIndicator, .progressIndicator, .busyIndicator, .relevanceIndicator, .splitter, .scrollBar, .textField, .comboBox, .button, .group, .unknown]
+        ), ([.windows, .menuBar, .extrasMenuBar, .focusedUIElement, .focusedWindow, .frontmost, .hidden], [.application])
+    ]
+
     package static let standard = Self()
-    package static let tree = Self(includeSettableValue: false)
+    package static let tree = Self(attributes: treeAttributes, includeSettableValue: false)
+    package static let leaf = Self(attributes: leafAttributes, includeActions: true, includeSettableValue: false, includeRowCount: true, includeWindowID: false)
     package static let application = Self(attributes: applicationAttributes, includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: false)
     package static let windowHeader = Self(attributes: windowHeaderAttributes, includeActions: false, includeSettableValue: false, includeRowCount: false, includeWindowID: true)
     package static let menu = Self(attributes: menuAttributes, includeActions: true, includeSettableValue: false, includeRowCount: false, includeWindowID: true)
@@ -193,8 +222,15 @@ package struct AXElementRequest: Equatable, Sendable {
         attributes: [NSAccessibility.Attribute] = Self.standardAttributes, includeActions: Bool = true, includeSettableValue: Bool = true, includeRowCount: Bool = true, includeWindowID: Bool = true
     ) {
         (self.attributes, self.includeActions, self.includeSettableValue, self.includeRowCount, self.includeWindowID) = (
-            attributes, includeActions, includeSettableValue, includeRowCount, includeWindowID
+            Array(OrderedSet(attributes)), includeActions, includeSettableValue, includeRowCount, includeWindowID
         )
+    }
+
+    package func attributes(for role: NSAccessibility.Role?) -> [NSAccessibility.Attribute] {
+        switch role {
+        case nil: attributes
+        case let known?: attributes.filter { attribute in Self.roleScopedAttributes.first { rule in rule.attributes.contains(attribute) }.map { rule in rule.roles.contains(known) } ?? true }
+        }
     }
 }
 
@@ -203,10 +239,15 @@ package struct AXElementRead: Sendable {
     package let handles: [AXUIElement]
 }
 
-package struct AXElementFacts: Sendable {
-    let actions: [NSAccessibility.Action]
-    let descriptions: [NSAccessibility.Action: String]
-    let window: CGWindowID?
+package struct AXElementFacts: Equatable, Sendable {
+    package let role: NSAccessibility.Role?
+    package let actions: [NSAccessibility.Action]
+    package let descriptions: [NSAccessibility.Action: String]
+    package let window: CGWindowID?
+
+    package init(role: NSAccessibility.Role? = nil, actions: [NSAccessibility.Action] = [], descriptions: [NSAccessibility.Action: String] = [:], window: CGWindowID? = nil) {
+        (self.role, self.actions, self.descriptions, self.window) = (role, actions, descriptions, window)
+    }
 }
 
 package struct AXAttributeBatch: Sendable {
@@ -553,9 +594,9 @@ extension AXUIElement {
         requesting request: AXElementRequest = .standard, known: AXElementFacts? = nil
     ) -> (answer: AXError, element: AccessibilityElement, handles: [AXUIElement], facts: AXElementFacts?) {
         let id = AccessibilityElement.ID(rawValue: 0)
-        let read = attributeBatch(request.attributes)
+        let read = attributeBatch(request.attributes(for: known?.role))
         let values = read.values
-        let role = values[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
+        let role = values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)) ?? known?.role
         let subrole = values[.subrole]?.text.map(NSAccessibility.Subrole.init(rawValue:))
         let performable: (answer: AXError, actions: [NSAccessibility.Action]) =
             switch (read.answer, request.includeActions, known) {
@@ -575,14 +616,17 @@ extension AXUIElement {
             || (role.map(Self.contentEditableRoles.contains) == true && values[.value] != nil)
         let writable: (answer: AXError, settable: Bool)? = read.answer == .success && request.includeSettableValue && checkSettable ? isSettable(.value) : nil
         let rows: (answer: AXError, count: Int)? = read.answer == .success && request.includeRowCount && role.map(Self.collectionRoles.contains) == true ? valueCount(.rows) : nil
+        let isWindowRole = role.map(Self.windowRoles.contains) == true
         let window: (answer: AXError, window: CGWindowID?) =
-            switch (read.answer, request.includeWindowID, known, role) {
+            switch (read.answer, request.includeWindowID, known, isWindowRole) {
             case (.success, true, let known?, _): (.success, known.window)
-            case (.success, true, nil, let role?) where Self.windowRoles.contains(role): drawingWindow
+            case (.success, true, nil, true): drawingWindow
             default: (.success, nil)
             }
-        let settled = request.includeActions && request.includeWindowID && read.answer == .success && performable.answer == .success && window.answer == .success
-        let facts: AXElementFacts? = settled ? AXElementFacts(actions: performable.actions, descriptions: described, window: window.window) : nil
+        let actionsSettled = performable.answer == .success || performable.answer.isAbsent
+        let windowSettled = (request.includeWindowID || (role != nil && !isWindowRole)) && (window.answer == .success || window.answer.isAbsent)
+        let settled = request.includeActions && read.answer == .success && actionsSettled && windowSettled
+        let facts: AXElementFacts? = settled ? AXElementFacts(role: role, actions: performable.actions, descriptions: described, window: window.window) : nil
         return (
             read.answer,
             AccessibilityElement(

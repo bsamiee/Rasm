@@ -434,7 +434,8 @@ extension InterfaceTree {
             let button = { (attribute: NSAccessibility.Attribute) -> Int? in element.values[attribute]?.element.flatMap { id in refs[id] } }
             let buttons: [Int] = [NSAccessibility.Attribute.closeButton, .minimizeButton, .zoomButton, .fullScreenButton].compactMap(button)
             return Container(
-                ref: ref, locator: locator, kind: kind, title: named(element)?.text ?? snapshot.anchors[element.id]?.title, help: element.text(.help),
+                ref: ref, locator: locator, kind: kind,
+                title: kind == .menu ? snapshot.anchors[element.id]?.title ?? named(element)?.text : named(element)?.text ?? snapshot.anchors[element.id]?.title, help: element.text(.help),
                 document: element.text(.document).flatMap(URL.init(string:)), edited: element.values[.closeButton]?.element.flatMap { close in held[close]?.flag(.edited) },
                 fullScreen: element.flag(.fullScreen), minimized: element.flag(.minimized) ?? row?.minimized, loaded: element.flag(.loaded), loadingProgress: element.values[.loadingProgress]?.number,
                 window: window, frame: frame, layer: row?.layer,

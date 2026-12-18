@@ -114,6 +114,19 @@ extension CGEventType {
 // --- [MODELS] --------------------------------------------------------------------------
 
 package struct ProcessSerial: Hashable, Sendable {
+    // --- [TYPES]
+
+    package struct FrontOptions: OptionSet, Hashable, Sendable {
+        package let rawValue: UInt32
+
+        package init(rawValue: UInt32) { self.rawValue = rawValue }
+
+        package static let allWindows = Self(rawValue: 1 << 8)
+        package static let causedByUser = Self(rawValue: 1 << 9)
+        package static let noWindows = Self(rawValue: 1 << 10)
+        package static let dontUnhide = Self(rawValue: 1 << 11)
+    }
+
     // --- [IDENTITY]
 
     package let number: UInt64
@@ -181,15 +194,15 @@ package struct ProcessSerial: Hashable, Sendable {
 
     package func removeFromPermittedFront() throws(WindowServerError) { try WindowServerError.check(unsafe call { psn in unsafe SLPSRemoveFromPermittedFrontPSNList?(psn) }) }
 
-    package func setFront(windowID: CGWindowID = kCGNullWindowID, options: UInt32 = 0x2) throws(WindowServerError) {
-        try WindowServerError.check(unsafe call { psn in unsafe _SLPSSetFrontProcessWithOptions?(psn, windowID, options) })
+    package func setFront(windowID: CGWindowID = kCGNullWindowID, options: FrontOptions = [.allWindows, .causedByUser]) throws(WindowServerError) {
+        try WindowServerError.check(unsafe call { psn in unsafe _SLPSSetFrontProcessWithOptions?(psn, windowID, options.rawValue) })
     }
 
     // --- [EVENTS]
 
     func postFocusHandoff() throws(WindowServerError) { try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x0D, [(0x8A, [0x01])]))) }
 
-    package func focusKeyWindow(_ windowID: CGWindowID, options: UInt32 = 0x2) throws(WindowServerError) {
+    package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions = .causedByUser) throws(WindowServerError) {
         let fields: [(offset: Int, bytes: [UInt8])] = [
             (0x20, unsafe withUnsafeBytes(of: CGPoint(x: 300_000, y: 300_000), Array.init)), (0x3A, [0x10]), (0x3C, unsafe withUnsafeBytes(of: windowID, Array.init))
         ]
@@ -554,9 +567,7 @@ public final class ServerConnection: Sendable {
 
     public func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Set(windowIDs) } }
 
-    /// The windows this call began observing, so a temporary holder removes only those and leaves the rest to the holders that added them.
-    @discardableResult
-    package func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) -> Set<CGWindowID> { observe { observed in observed.union(windowIDs) } }
+    @discardableResult package func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) -> Set<CGWindowID> { observe { observed in observed.union(windowIDs) } }
 
     package func removeObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.subtracting(windowIDs) } }
 
@@ -577,8 +588,7 @@ public final class ServerConnection: Sendable {
         return ResultStream(stream)
     }
 
-    @discardableResult
-    private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) -> Set<CGWindowID> {
+    @discardableResult private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) -> Set<CGWindowID> {
         let added = state.withLock { held in
             let prior = held.observed
             held.observed = change(prior)

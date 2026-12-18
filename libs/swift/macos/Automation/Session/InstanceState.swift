@@ -285,12 +285,11 @@ extension InstanceState.Activity {
         let perHost: [[pid_t: Int]] = try await hosts.concurrentMap { entry async throws(AutomationError) -> [pid_t: Int] in
             let counted = await Result { () async throws(WindowServerError) -> [pid_t: Int] in
                 let worker = try workers.worker(for: entry.key)
-                let owners: [pid_t?] = try await entry.value.get().concurrentMap { item async throws(WindowServerError) -> pid_t? in
-                    try await worker.access(item.element) { target throws(WindowServerError) in
-                        let page = target.elementPage(.children, limit: 1)
-                        return (try page.answer.answered(page.elements, process: entry.key)?.first ?? target).process
-                    }
-                }
+                let items = try entry.value.get()
+                let owners: [pid_t?] = try await worker.accessBatch(of: items.map(\.element)) { target throws(WindowServerError) in
+                    let page = target.elementPage(.children, limit: 1)
+                    return (try page.answer.answered(page.elements, process: entry.key)?.first ?? target).process
+                }.map { outcome throws(WindowServerError) in try outcome.get() }
                 return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
             }
             return switch counted {

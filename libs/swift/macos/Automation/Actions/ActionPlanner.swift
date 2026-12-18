@@ -281,21 +281,20 @@ extension ActionStep {
 
         func entered(_ value: AttributeValue.Scalar, as target: AttributeValue.Scalar, at ref: Int, after tried: [StepOutcome.Attempt]) async throws(AutomationError) -> Planned {
             let commit: [Input] = read.role == .textArea || read.values[.chromeAXNodeId] != nil || read.values[.domIdentifier] != nil ? [] : [Input(.key(.special(.return)))]
-            return
-                switch (target.text, value) {
-                case (let text?, _):
-                    try aim(
-                        [Input(.key(.character("a")), modifiers: [.command]), Input(entering: text)] + commit, readBack: .value(attribute: attribute, before: shown, after: target, masked: masked),
-                        tried: tried)
-                case (nil, .bool):
-                    switch try await ActionStep(action: .press(ref: ref, action: .press), from: step.from).plan(on: element, in: session, presented: presented, policy: policy).reading(
-                        .value(attribute: attribute, before: shown, after: value), after: tried)
-                    {
-                    case let planned?: planned
-                    case nil: throw .init(.readBack(shown))
-                    }
-                case (nil, .number), (nil, .text), (nil, .date), (nil, .rect): throw tried.last?.failure ?? .init(.readBack(shown))
+            return switch (target.text, value) {
+            case (let text?, _):
+                try aim(
+                    [Input(.key(.character("a")), modifiers: [.command]), Input(entering: text)] + commit, readBack: .value(attribute: attribute, before: shown, after: target, masked: masked),
+                    tried: tried)
+            case (nil, .bool):
+                switch try await ActionStep(action: .press(ref: ref, action: .press), from: step.from).plan(on: element, in: session, presented: presented, policy: policy).reading(
+                    .value(attribute: attribute, before: shown, after: value), after: tried)
+                {
+                case let planned?: planned
+                case nil: throw .init(.readBack(shown))
                 }
+            case (nil, .number), (nil, .text), (nil, .date), (nil, .rect): throw tried.last?.failure ?? .init(.readBack(shown))
+            }
         }
 
         func approach(_ goal: Double) throws(AutomationError) -> Planned {
@@ -383,7 +382,8 @@ extension ActionStep {
                 case .text(let sought) where parameterized.contains(.selectTextWithCriteria):
                     ([kAXSelectTextSearchStrings: [sought], kAXSelectTextActivity: text.map { _ in kAXSelectTextActivityFindAndReplace }, kAXSelectTextReplacementString: text], nil)
                 case .text(let sought): (nil, value.range(of: sought).map { match in NSRange(match, in: value) })
-                case .characters(let span) where span.lowerBound >= 0 && span.upperBound <= value.utf16.count
+                case .characters(let span)
+                where span.lowerBound >= 0 && span.upperBound <= value.utf16.count
                     && [span.lowerBound, span.upperBound].allSatisfy({ offset in String.Index(utf16Offset: offset, in: value).samePosition(in: value.unicodeScalars) != nil }):
                     (nil, NSRange(span))
                 case .characters: (nil, nil)
@@ -438,8 +438,7 @@ extension ActionStep {
             return switch (selected, settled, text) {
             case (.success, true, nil): planned(.proven(.value))
             case (.success, true, let inserted?): try replaceSelection(with: inserted, at: span, in: value)
-            case (.success, false, nil) where unmoved && held != chosen && span.length > 0:
-                planned(.answered(.value(attribute: .selectedText, before: held, after: chosen)))
+            case (.success, false, nil) where unmoved && held != chosen && span.length > 0: planned(.answered(.value(attribute: .selectedText, before: held, after: chosen)))
             case (.success, false, _): throw .init(.readBack(try element.value(.selectedText)?.scalar))
             case (let refused, _, _): throw .init(refused, process: element.process, call: .action)
             }
@@ -483,8 +482,7 @@ extension ActionStep {
                 }
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
             }
-        let planner = Planner(
-            step: self, element: element, read: read, session: session, presented: presented, policy: policy, sample: sample, located: named ?? drawn?.number, drawn: drawn)
+        let planner = Planner(step: self, element: element, read: read, session: session, presented: presented, policy: policy, sample: sample, located: named ?? drawn?.number, drawn: drawn)
         return switch (action, read.secured, read.disabled) {
         case (.set, let reason?, _), (.select, let reason?, _), (.replace, let reason?, _), (.input, let reason?, _), (.arrange, let reason?, _), (.press, _, let reason?), (.set, _, let reason?),
             (.select, _, let reason?), (.replace, _, let reason?):

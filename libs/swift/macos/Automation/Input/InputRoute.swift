@@ -292,8 +292,8 @@ extension InputRoute {
         let owned: UInt32? = try keyboard.flatMap { _ throws(AutomationError) in
             try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try serial?.owner()?.version }
         }
-        let connected: UInt32? =
-            try (keyboard != nil && owned == nil
+        let connected: UInt32? = try
+            (keyboard != nil && owned == nil
             ? (described.ownerConnection != 0 ? described.ownerConnection : connection.windows(reading: []).first { row in row.ownerPID == receiver && row.ownerConnection != 0 }?.ownerConnection)
             : nil).flatMap { owner throws(AutomationError) in
                 try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.connectionIdentity(of: owner)?.version }

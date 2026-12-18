@@ -113,6 +113,10 @@ package final class AXObserverSession: Sendable {
 
         func add(_ target: Target, for id: UUID) -> AXError { queue.sync { install(target, for: id) } }
 
+        func addAll(_ targets: [Target], for id: UUID) -> AXError {
+            queue.sync { targets.lazy.map { target in self.install(target, for: id) }.first { answer in answer != .success && answer != .notificationAlreadyRegistered } ?? .success }
+        }
+
         func apply(_ change: NotificationChange, to targets: [Target], for id: UUID) async -> [NSAccessibility.Notification: AXError] {
             let slot = ContinuationSlot<[NSAccessibility.Notification: AXError], Never>()
             return await withTaskCancellationHandler {
@@ -127,12 +131,12 @@ package final class AXObserverSession: Sendable {
                         slot.resolve(.success(answers))
                     }
                 }
+            } onCancel: {
+                slot.resolve(.success(Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, .cannotComplete) })))
             }
         }
 
         private func install(_ target: Target, for id: UUID) -> AXError {
-            } onCancel: {
-                slot.resolve(.success(Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, .cannotComplete) })))
             let pending: Addition =
                 process.hasExited
                 ? .answer(.invalidUIElementObserver)
@@ -166,11 +170,11 @@ package final class AXObserverSession: Sendable {
                     case let failure?: failure
                     case nil: initial
                     }
+                let answer = replaced == .notificationAlreadyRegistered ? .cannotComplete : replaced
                 let (result, orphan): (AXError, UUID?) = delivery.state.withLock { current in
                     switch answer {
                     case .success, .cannotComplete: current.targets[target]?.answer = answer
                     default: current.targets[target] = nil
-                let answer = replaced == .notificationAlreadyRegistered ? .cannotComplete : replaced
                     }
                     let present = current.subscribers[id] != nil
                     let orphaned = !present && current.targets[target]?.subscribers.isEmpty == true ? current.targets[target]?.generation : nil
@@ -215,10 +219,10 @@ package final class AXObserverSession: Sendable {
                     case .success, .notificationNotRegistered, .invalidUIElement, .invalidUIElementObserver: current.targets[target] = nil
                     default: current.targets[target]?.answer = .cannotComplete
                     }
+                default: ()
                 }
             }
             return answer
-                default: ()
         }
 
         func release(_ id: UUID) {
@@ -291,15 +295,15 @@ package final class AXObserverSession: Sendable {
     }
 
     func register(_ notifications: [NSAccessibility.Notification]) throws(WindowServerError) -> @Sendable () -> Void {
-        let registrations = shared.withLock { $0?.registrations }
-        let answers = notifications.lazy.map { [id] notification in
-            (notification, registrations.map { $0.add(Target(element: $0.delivery.application, name: notification), for: id) } ?? .invalidUIElementObserver)
-        }
-        switch answers.first(where: { _, answer in answer != .success && answer != .notificationAlreadyRegistered }) {
-        case nil: return invalidate
-        case (_, let answer)?:
+        let unique = OrderedSet(notifications)
+        let answer: AXError =
+            shared.withLock { $0?.registrations }.map { registrations in registrations.addAll(unique.map { name in Target(element: registrations.delivery.application, name: name) }, for: id) }
+            ?? .invalidUIElementObserver
+        switch answer {
+        case .success, .notificationAlreadyRegistered: return invalidate
+        case let failed:
             invalidate()
-            throw WindowServerError(answer)
+            throw WindowServerError(failed)
         }
     }
 

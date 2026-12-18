@@ -128,8 +128,8 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationEr
         .noChangeSeen, .refused, .undelivered(routes: [.init(route: .focused, failure: .init(.refused))])
     ]
     let interaction: [AutomationError.Reason] = [
-        .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3), .outsideWindow, .absent, .noBackingStore,
-        .startsWindowDrag, .hardwareButtonHeld, .foregroundRequired
+        .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3), .outsideWindow, .absent, .noBackingStore, .startsWindowDrag,
+        .hardwareButtonHeld, .foregroundRequired
     ]
     let display: [AutomationError.Reason] = [
         .spansDisplays, .outsideDisplays, .noEncoder(URL(filePath: "/tmp/capture.mov"), supportedTypes: [.quickTimeMovie]), .notOnConsole, .screenLocked, .displayAsleep,
@@ -325,8 +325,8 @@ struct ProtocolTests {
             }
         }
         let actionableSuggestions: [AutomationError.Reason] = [
-            .noBackingStore, .noChangeSeen, .outsideWindow, .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays, .startsWindowDrag,
-            .hardwareButtonHeld, .foregroundRequired
+            .noBackingStore, .noChangeSeen, .outsideWindow, .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays, .startsWindowDrag, .hardwareButtonHeld,
+            .foregroundRequired
         ]
         #expect(actionableSuggestions.allSatisfy { reason in AutomationError(reason).recoverySuggestion != nil })
 
