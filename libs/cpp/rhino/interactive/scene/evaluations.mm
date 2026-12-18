@@ -137,6 +137,26 @@ auto proximity(const Reader& reader, const rhino_operation& operation) noexcept 
     return pointer ? std::hypot(along(evaluation.screen, at, 0U) - pointer->x / evaluation.dpi, along(evaluation.screen, at, 1U) - pointer->y / evaluation.dpi) : std::numeric_limits<double>::max();
 }
 
+auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::uint32_t> part) noexcept [[clang::nonallocating]] -> bool {
+    return part && rows.parts[*part].group == group;
+}
+
+auto in_state(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
+    const auto state = reader.evaluation().placements[operation.component].state;
+    const auto group = reader.rows().parts[operation.component].group;
+    const auto& interaction = reader.list().interaction;
+    switch (operation.second) {
+    case 0U:
+        return static_cast<double>(state);
+    case 1U + rhino_style_state_hover:
+        return in_group(reader.rows(), group, interaction.hovered) ? 1.0 : 0.0;
+    case 1U + rhino_style_state_focused:
+        return in_group(reader.rows(), group, interaction.focused) ? 1.0 : 0.0;
+    default:
+        return operation.second == 1U + std::to_underlying(state) ? 1.0 : 0.0;
+    }
+}
+
 auto placed_axis(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     return along(reader.placement().frame.inverse, std::bit_cast<std::array<double, coordinates>>(reader.evaluation().placements[operation.component].frame.origin), operation.axis);
 }
@@ -168,11 +188,7 @@ constexpr std::array steps{
     },
     Step{.kind = rhino_operation_kind_placed, .operand = Operand::placed, .run = &push<placed_axis>},
     Step{.kind = rhino_operation_kind_point_at, .operand = Operand::placed, .run = &push<point_at>},
-    Step{
-        .kind = rhino_operation_kind_state,
-        .operand = Operand::part,
-        .run = &push<[](const Reader& reader, const rhino_operation& operation) static noexcept { return static_cast<double>(reader.evaluation().placements[operation.component].state); }>
-    },
+    Step{.kind = rhino_operation_kind_state, .operand = Operand::part, .run = &push<in_state>},
     Step{
         .kind = rhino_operation_kind_seen,
         .operand = Operand::part,
@@ -504,8 +520,7 @@ auto engaged(const Reader& reader) -> bool {
     const Rows& rows = reader.rows();
     const Interaction& interaction = reader.list().interaction;
     const std::uint32_t group = reader.row().group;
-    return std::ranges::any_of(
-        std::array{interaction.hovered, interaction.held(), interaction.focused} | std::views::join, [&rows, group](std::uint32_t part) { return rows.parts[part].group == group; });
+    return std::ranges::any_of(std::array{interaction.hovered, interaction.held(), interaction.focused}, std::bind_front(in_group, std::cref(rows), group));
 }
 
 auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPoint& pointer) -> bool {
@@ -558,17 +573,16 @@ auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool {
 auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values) -> rhino_style_state {
     const Rows& rows = *list.rows;
     const std::uint32_t group = rows.parts[part].group;
-    const auto grouped = [&rows, group](std::optional<std::uint32_t> held) { return held.transform([&rows](std::uint32_t index) { return rows.parts[index].group; }) == group; };
     const auto selected = [&list, &rows, values](std::uint32_t index) {
         const rhino_input& input = rows.parts[index].input;
         return list.marked[index].selected || (input.kind == rhino_input_kind_choose && equal(values.empty() ? list.values[input.component].current : values[input.component], input.choice));
     };
     const bool faulted = interaction.pressed.transform([](const Press& press) { return press.faulted; }).value_or(false);
-    return is_disabled(list, part)             ? rhino_style_state_disabled
-           : grouped(interaction.held())       ? (faulted ? rhino_style_state_faulted : rhino_style_state_pressed)
-           : selected(part) || selected(group) ? rhino_style_state_selected
-           : grouped(interaction.hovered)      ? rhino_style_state_hover
-                                               : rhino_style_state_idle;
+    return is_disabled(list, part)                      ? rhino_style_state_disabled
+           : in_group(rows, group, interaction.held())   ? (faulted ? rhino_style_state_faulted : rhino_style_state_pressed)
+           : selected(part) || selected(group)          ? rhino_style_state_selected
+           : in_group(rows, group, interaction.hovered) ? rhino_style_state_hover
+                                                        : rhino_style_state_idle;
 }
 
 auto change_of(const List_snapshot& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> std::optional<Change> {

@@ -33,7 +33,9 @@ public closed record Scalar {
 
     public sealed record Proximity(WidgetPart Of) : Scalar;
 
-    public sealed record State(WidgetPart Of) : Scalar;
+    public sealed record State(WidgetPart Of) : Scalar {
+        internal Option<WidgetStyleState> Test { get; init; }
+    }
 
     public sealed record Seen(WidgetPart Of) : Scalar;
 
@@ -171,7 +173,8 @@ public closed record Scalar {
             Projected { Of: var part, Axis: var axis } => scope.Projected(part, axis),
             Proximity { Of: var part } => scope.Proximity(part),
             PointAt { Of: var part } => scope.PointAt(part),
-            State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Map(static state => (double)state.Lowered).Max(0d),
+            State { Of: var part, Test: var test } => test.Map(state => scope.In(part, state) ? 1d : 0d)
+                .IfNone(() => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Map(static state => (double)state.Lowered).Max(0d)),
             Seen { Of: var part } => scope.Seen(part),
             Taken { First: var first, Second: var second } => scope.Taken(first, second),
             Applied { Operation: var operation, Left: var left, Right: var right } => Evaluated(operation, left.Value(scope), right.Value(scope)).IfNone(double.NaN),

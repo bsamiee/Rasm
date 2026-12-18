@@ -76,7 +76,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
 
     public WidgetPart While(Scalar shown) => this with { Shown = Some(Shown.Map(held => held * shown).IfNone(shown)) };
 
-    public Scalar In(WidgetStyleState state) => new Scalar.State(this).Is((int)state.Lowered);
+    public Scalar In(WidgetStyleState state) => new Scalar.State(this) { Test = Some(state) };
 
     public static Widget operator +(WidgetPart left, Widget right) => (Widget)left + right;
 

@@ -115,7 +115,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private rhino_presence_flags Stated(WidgetState<TState> state)
         => (source.Follows || state.Observed ? rhino_presence_flags.follows : rhino_presence_flags.none)
-            | (source.InspectionKey.IsSome ? rhino_presence_flags.observe : rhino_presence_flags.none);
+            | rhino_presence_flags.observe;
 
     // --- [HOSTS]
 
@@ -224,7 +224,7 @@ internal sealed unsafe class WidgetPeer<TState>(
                 return rhino_status.done;
             }),
             rhino_display_event_kind.hovered => from shown in Shown
-                                                let key = shown.Bounds.Find(row => row.First == raised.held).Map(static row => row.Bound.Key)
+                                                let key = shown.Hovered(raised.held)
                                                 from pointed in source.Hovered.SwapIO(_ => key)
                                                 select rhino_status.done,
             rhino_display_event_kind.moved => Written(ValuesOf(raised), raised.held, EditPhase.Preview),

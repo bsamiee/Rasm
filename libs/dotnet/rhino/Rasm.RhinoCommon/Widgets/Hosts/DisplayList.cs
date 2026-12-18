@@ -166,6 +166,9 @@ internal sealed unsafe class DisplayList {
 
     public ReadOnlyMemory<double> Values => _values.Held;
 
+    internal Option<Key> Hovered(uint part)
+        => part < _laid.Count ? _laid[(int)part].Part.Keyed | _laid[(int)part].Part.Group.Bind(static group => group.Keyed) : None;
+
     internal Fin<double> Scrubbed(uint index, Point3d motion, Option<Rasm.UI.Styling.SolvedTheme> theme)
         => index < _laid.Count && _laid[(int)index].Part.Input is PartInput.Hold hold
             ? hold.Drag.Scrubbed(motion, theme)
@@ -256,7 +259,9 @@ internal sealed unsafe class DisplayList {
                 _operations.Add(new rhino_operation { kind = rhino_operation_kind.projected, component = Index(part), axis = (uint)axis }),
             Scalar.Proximity { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.proximity, component = Index(part) }),
             Scalar.PointAt { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.point_at, component = Index(part) }),
-            Scalar.State { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.state, component = Index(part) }),
+            Scalar.State { Of: var part, Test: var test } => _operations.Add(new rhino_operation {
+                kind = rhino_operation_kind.state, component = Index(part), second = test.Map(static state => 1u + (uint)state.Lowered).IfNone(0u),
+            }),
             Scalar.Seen { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.seen, component = Index(part) }),
             Scalar.Taken { First: var first, Second: var second } =>
                 _operations.Add(new rhino_operation { kind = rhino_operation_kind.taken, component = Index(first), second = Index(second) }),

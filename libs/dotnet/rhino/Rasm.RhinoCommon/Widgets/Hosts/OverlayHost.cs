@@ -52,11 +52,17 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private ScalarScope Scope => _current.Value.Scope;
 
     private ScalarScope Resting()
-        => ScalarScope.Resting((part, state) => (state == WidgetStyleState.Hover && _hovered.Value.Exists(held => ReferenceEquals(held.Identity, part.Identity)))
-                || (state == WidgetStyleState.Pressed && _pressed.Value.Exists(held => ReferenceEquals(held.Identity, part.Identity)))
-                || (state == WidgetStyleState.Disabled && !part.Enabled),
+        => ScalarScope.Resting((part, state) => (state == WidgetStyleState.Hover && Matches(_hovered.Value, part))
+                || (state == WidgetStyleState.Pressed && Matches(_pressed.Value, part))
+                || (state == WidgetStyleState.Disabled && !(part.Enabled && part.Group.ForAll(static group => group.Enabled))),
             KeyModifiers.None,
             1d);
+
+    private static bool Matches(Option<WidgetPart> held, WidgetPart part) {
+        WidgetPart group = part.Group.IfNone(part);
+        return held.Map(active => active.Group.IfNone(active)).Exists(active =>
+            ReferenceEquals(active.Identity, group.Identity) || active.Frame == group.Frame && group.Keyed.Exists(key => active.Keyed == Some(key)));
+    }
 
     // --- [HOSTING]
 
@@ -204,9 +210,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 PointSize = pipeline.DisplayPipelineAttributes.PointRadius,
                 Proximity = part => (from place in Origin(part).ToOption()
                                      from view in Optional(pipeline.Viewport.ParentView)
-                                     let pointer = Eto.Forms.Mouse.Position
-                                     select pipeline.Viewport.WorldToClient(place).DistanceTo(new Point2d(pointer.X - view.ScreenRectangle.X, pointer.Y - view.ScreenRectangle.Y))
-                                         / pipeline.DpiScale).IfNone(double.MaxValue),
+                                     select pipeline.Viewport.WorldToClient(place).DistanceTo(view.ScreenToClient(MouseCursor.Location)) / pipeline.DpiScale).IfNone(double.MaxValue),
                 PointAt = part => Origin(part).Map(place => (pipeline.Viewport.GetWorldToScreenScale(place, out double pixels), pixels) switch {
                     (true, > 0d) => pipeline.DpiScale / pixels,
                     _ => 0d,
@@ -227,7 +231,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private Unit Painted(DisplayPipeline pipeline, WidgetStyleSheet sheet, ScalarScope scope)
         => Shown.Parts.Map(part => (Part: part, Style: sheet[part.Role, part.Series].Combine(part.Style)))
-            .Filter(row => row.Part.Shown.ForAll(shown => shown.Value(scope) > 0d) && Revealed(row.Part, row.Style))
+            .Filter(row => row.Part.Shown.ForAll(shown => shown.Value(scope) > 0d) && Revealed(row.Part, row.Style, scope))
             .Iter(row => row.Part.Placed(scope).Iter(moved => {
                 WidgetStyle style = Stated(row.Part, row.Style, scope);
                 Color stroke = Colored(style.Stroke, scope).IfNone(Color.Black);
@@ -235,10 +239,13 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 row.Part.Primitives.Iter(primitive => Drawn(pipeline, moved, primitive, style, stroke, width, scope));
             }));
 
-    private bool Revealed(WidgetPart part, WidgetStyle style)
-        => style.Reveal.Filter(static reveal => reveal != WidgetReveal.Always)
-            .ForAll(reveal => (reveal == WidgetReveal.Held ? _pressed.Value : _hovered.Value | _pressed.Value)
-                .Exists(held => ReferenceEquals(held.Group.IfNone(held).Identity, part.Group.IfNone(part).Identity)));
+    private bool Revealed(WidgetPart part, WidgetStyle style, ScalarScope scope)
+        => style.Reveal.ForAll(reveal => reveal.Lowered switch {
+            rhino_reveal.always => true,
+            rhino_reveal.engaged => Matches(_hovered.Value, part) || Matches(_pressed.Value, part),
+            rhino_reveal.held => Matches(_pressed.Value, part),
+            rhino_reveal.near => Matches(_hovered.Value, part) || Matches(_pressed.Value, part) || scope.Proximity(part) < reveal.Approach,
+        });
 
     private static WidgetStyle Stated(WidgetPart part, WidgetStyle style, ScalarScope scope)
         => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state))

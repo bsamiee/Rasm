@@ -203,7 +203,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    + DocumentEvents.PropertiesChanged.In(document).Signal()
                    + DocumentEvents.UnitsChanged.In(document).Signal()
                    + RhinoAppearance.Changed
-                   + HostEvent.Of(source.Hovered).Signal()
+                   + HostEvent.Of(source.Hovered).Distinct(static _ => unit, static hovered => hovered).Signal()
                    + HostEvent.Of(source.Inspecting).Signal()
                    + HostEvent.Of(source.Theme).Signal()
                    + HostEvent.Of(hosting).Signal()
@@ -240,15 +240,15 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            let state = new WidgetState<TState>(snapshot, source.Source.Write, document, units, interfaced | hosted, hovered, session, history, shaping) { Inspecting = inspecting }
            let widget = snapshot.Targets.IsEmpty ? Widget.Empty : Of(state)
            from resolved in Built(widget, units.Tolerances, builds, refreshed)
-           select (Lit(Lit(resolved, source.InspectionKey.IsSome ? None : hovered, WidgetStyleState.Hover), source.Held, WidgetStyleState.Pressed), state);
+           select (Pressed(resolved, source.Held), state);
 
-    private static Widget Lit(Widget widget, Option<Key> key, WidgetStyleState state)
+    private static Widget Pressed(Widget widget, Option<Key> key)
         => key.Match(
             Some: held => widget with {
                 Parts = widget.Parts.Map(part => part.Group.IfNone(part).Keyed == Some(held)
                     ? part with {
                         Style = part.Style.Combine(WidgetStyleSheet.Base.Combine(widget.StyleSheet)[part.Role, part.Series]
-                            .Combine(part.Style).States.Find(state).IfNone(WidgetStyle.Empty))
+                            .Combine(part.Style).States.Find(WidgetStyleState.Pressed).IfNone(WidgetStyle.Empty))
                             with { Reveal = WidgetReveal.Always },
                     }
                     : part).Strict(),
