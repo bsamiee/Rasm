@@ -149,14 +149,16 @@ Use `write_staged` with a private staging path on the target filesystem. Exclusi
 |  [01]   | Accumulate into one value           | `std::ranges::fold_left`, `fold_left_first`, `fold_right`                   |
 |  [02]   | Running prefix states or generators | `flux::ref(r).scan(f, init)`, `prescan`, `scan_first`, `flux::unfold`       |
 |  [03]   | Indices, pairs, or neighbors        | `views::indices`, `enumerate`, `zip`, `zip_transform`, `pairwise_transform` |
-|  [04]   | Batches, windows, strides, runs     | `views::chunk`, `slide`, `stride`, `chunk_by`, `concat`                     |
+|  [04]   | Batches, windows, strides, runs     | `views::stride`, `chunk_by`, `concat`, and `chunk`, `slide` or Flux's       |
 |  [05]   | Early exit or search                | `views::take_while`, `ranges::find_if`, `ranges::find_last_if`, `contains`  |
-|  [06]   | Filter after a costly map           | `views::cache_latest` ahead of `views::filter`                              |
+|  [06]   | Filter after a costly map           | `views::cache_latest` ahead of `views::filter`, else the map collected      |
 |  [07]   | Collect into container              | `std::ranges::to<std::vector>()`                                            |
 
+- Each adaptor exists where `<version>` defines its `__cpp_lib_ranges_<name>` macro (`__cpp_lib_ranges_chunk`, `__cpp_lib_ranges_cache_latest`)
+- Flux 0.4.0 provides `chunk`, `slide` and `cartesian_product`. Its `filter_map` can repeat a costly map when a cursor reads an accepted item
 - Pass views by value or forwarding reference when the view lacks `const` iteration
 - Return a member by value when a transform projects it from a prvalue element. Returning a reference leaves it dangling
-- Join a transform returning `optional` prvalues. A separate filter and its consumer can each evaluate the same transform
+- With `__cpp_lib_optional_range_support`, join a transform's `optional` prvalues to evaluate it once per input in one pass
 - Keep borrowed sources and captures alive through traversal. A second pass needs a forward range and can repeat projections
 - `views::cache_latest` is single-pass. Increment destroys cached prvalues, so take ownership of results needed later
 - Finish Flux pipelines with a fold or `for_each` when materialization would repeat a costly map on a multipass sequence

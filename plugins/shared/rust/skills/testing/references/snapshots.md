@@ -56,7 +56,7 @@ Each form on the left hides a defect or pins a value a source states:
 ## [02]-[CHECK]
 
 ```bash
-nx test <project> -c snapshots
+cargo insta test --check -p <crate>
 ```
 
 - `INSTA_UPDATE=no` keeps ordinary tests from writing `.snap.new` or `.pending-snap` files

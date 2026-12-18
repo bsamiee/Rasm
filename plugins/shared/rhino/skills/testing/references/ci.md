@@ -41,7 +41,7 @@ curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode 'slug=rhino-f
 
 - Slugs end in `latest`, `latest/rc`, or `wip` after the major
 - Pinned Windows builds install with no slug from `https://files.mcneel.com/dujour/exe/<yyyymmdd>/rhino_<build>.exe`
-- Read `RhinoSdkBuild` from `Directory.Build.props`, and convert its third field from `yyddd` to `yyyymmdd` for the directory
+- Take the build from the RhinoCommon version the tests restore, and convert its third field from `yyddd` to `yyyymmdd` for the directory
 - Mac and Windows builds of one daily differ in their fourth field
 
 Linux installs from McNeel's apt repository:
@@ -60,7 +60,7 @@ apt-get update && apt-get install -y "rhino3d=<version>" && apt-mark hold rhino3
 1. Checkout without persisted credentials
 2. .NET SDK install, `global.json` selecting Microsoft.Testing.Platform for `dotnet test`
 3. NuGet cache keyed on lock files
-4. Install a Rhino no older than `RhinoSdkVersion` on Windows, or use the signed-in macOS installation
+4. Install a Rhino no older than the restored RhinoCommon version on Windows, or use the signed-in macOS installation
 5. Verify the installed build and core path before starting the host
 6. Test project build in `Headless` or `Interface`, by suite
 7. `dotnet test --configuration <mode> --no-build --results-directory <absolute-dir>` with `RHINO_TOKEN` on the Windows Server step
@@ -84,4 +84,4 @@ Job settings:
 |  [03]   | Job killed at timeout without dumps         | Job timeout below hang dump timeout                 |
 |  [04]   | Locked `.rhp` or `.gha` on self-hosted runs | Rhino process left from an earlier run              |
 |  [05]   | Linux tests break after an image rebuild    | Unpinned `rhino3d` package moved to a newer nightly |
-|  [06]   | Host refuses a Rhino older than RhinoCommon | Installed Rhino predates `RhinoSdkVersion`          |
+|  [06]   | Host refuses a Rhino older than RhinoCommon | Installed Rhino predates the RhinoCommon package    |

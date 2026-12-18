@@ -82,6 +82,7 @@ internal static class Iterations {
 }
 ```
 
-- Recursion over a structure of unbounded depth returns `Trampoline.More(() => …)` per call, and `Run()` evaluates the calls in constant stack
+- For unbounded recursion, defer each recursive call and continuation with `Trampoline.More(() => …)` so control returns to the `Run()` loop
+- In LanguageExt 5.0.0-beta-78.2, `Bind` resumes a `Pure` input recursively, so chains of `Map`, `Select` or `SelectMany` projections grow the stack
 - States hold each fact their stopping rule reads, the last action and random outcome included
 - `toSeq` keeps each state it read, and a transition reading input or randomness takes one `Seq` that every consumer shares

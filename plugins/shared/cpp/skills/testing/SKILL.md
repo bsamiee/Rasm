@@ -80,8 +80,11 @@ TEST_CASE("decimal text yields its quantity") {
 - Include each matcher header and use `Catch::Matchers`. Join `WithinAbs` and `WithinRel` with `||` when either bound is sufficient
 - Match ULPs in the result's floating-point type. Check NaN and signed infinity explicitly when the numerical contract allows either
 - Define `Catch::StringMaker<T>` for domain values lacking useful diagnostics, including typed error records
-- Use `TEMPLATE_TEST_CASE` for the same law across scalar types and `TEMPLATE_PRODUCT_TEST_CASE` for template and type combinations
+- Use `TEMPLATE_LIST_TEST_CASE(name, tags, decltype(std::tuple<A, B>{}))` for one law across types, needing no `using` alias for the list
+- Type lists enter as one macro argument, so a bare `std::tuple<A, B>` splits at its comma, where `decltype` keeps it whole
+- `TEMPLATE_TEST_CASE` and `TEMPLATE_PRODUCT_TEST_CASE` index a C array, which `-Wunsafe-buffer-usage` refuses
 - Use `GENERATE` for literal rows, `GENERATE_COPY` to capture local values, and `GENERATE_REF` to capture by reference
+- In a namespace declaring `values` or `table`, call `Catch::Generators::values`, as its member hides what `GENERATE`'s using-directive brings in
 - Objects a generator reads while iterating must outlive that iteration, including objects reached through copied views
 - Use `take(n, random(lo, hi))` for bounded Catch2 sampling and `REQUIRE(rc::check("property name", property))` for RapidCheck shrinking
 - Use `RC_ASSERT` inside RapidCheck properties to report failures to the shrinker. Give each property a stable, unique name

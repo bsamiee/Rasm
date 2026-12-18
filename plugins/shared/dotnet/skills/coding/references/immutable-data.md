@@ -36,7 +36,7 @@ internal sealed record Person(string Name, Address Home, Seq<string> Tags) {
 }
 ```
 
-- `toSeq` over a list reads it on demand, and `Strict()` copies it out of reach of later changes
+- `toSeq` copies `Arr`, arrays and `ICollection<T>` inputs, preserves a `Seq<T>` and memoizes lazy input. `Strict()` reads the rest at once
 - Shallow copies are safe when each shared child is immutable, a read-only interface over a mutable collection is not
 - Copies share unchanged children, and an update allocates its changed values and their parents alone
 

@@ -31,6 +31,11 @@ Rhino code follows its SDK's names and dispatch:
 - Modeless panels read `CRhinoDoc::ModelessUserInterfaceDocSerialNumber()` (0 for none), again on each `event_type_modeless_ui_doc_changed`
 - `CRhinoHistory` keeps a command's inputs by value id, each `Set*Value` replacing the last, and `ReplayHistory` remakes an object from them
 - `ON_UuidHasher` hashes `ON_UUID` keys of a standard container
+- `CRhinoGumballFrame::StatusValue` returns an axis scale's grip distance and a planar scale's center travel, so `GetXform` states the scale
+- `RhinoMeshEdgeSlider` and `RhinoSubDEdgeSlider` build their slide axes on the first `Slide`, and `ClosestPickPoint` finds none before it
+- Edge slides, curve closest points, and intersections need RhCore's `TL_Begin`, which `MRhinoApp::Initialize` runs, or return unset points
+- `RhinoFormatNumber` reads plug-in command settings and needs the running application
+- `ON_TextContent::FormatLength` formats a length from a dimension style in any process, with a space where `RhinoFormatNumber` writes a hyphen
 
 ## [03]-[TYPES]
 
@@ -89,14 +94,17 @@ inline auto add_curve(CRhinoDoc& document, std::unique_ptr<ON_Curve> curve) -> s
 Transfers and lifetimes follow each signature:
 - `SetCurve(ON_Curve*)` adopts its argument, `SetCurve(const ON_Curve&)` copies it, and `AddObject` adopts an object when it returns true
 - `AddCurveObject` and its siblings add a copy of geometry their caller keeps
-- `Duplicate()` and functions returning `ON_Curve*` or `ON_NurbsCurve*` (`RhinoMakeRadiusSpline`) return a heap object their caller owns
+- Callers own successful `Duplicate()` and `RhinoMakeRadiusSpline` results. `ON_Curve::NurbsCurve` reuses a supplied output object
+- `ON_PolyCurve::SegmentCurve` lends its `ON_Curve*`. `HarvestSegment` transfers ownership to the caller
 - Functions writing a heap object through their last parameter (`RhinoSwapMeshEdge`) take `std::out_ptr`
 - `BeginUndoRecordEx` returns 0 while a record is open or undo is off, and the outer record then holds every edit
+- `CullUndoRecords(int, size_t)` returns 0 whatever it removes, so the culled count is `UndoRecordCount()` before less after
+- Processes loading the SDK without the Rhino application never load RDK. `RhRdkIsAvailable()` returns false, and an untested RDK call crashes
 - `CRhinoObject::FromRuntimeSerialNumber` and `FromId` lend a `const CRhinoObject*` its document owns, held for the call that looked it up
 - `FromRuntimeSerialNumber` finds deleted objects and `FromId` misses them, so a lookup by serial tests `IsDeleted()`
 - Documents and objects kept past a call are runtime serials, with `NullRuntimeSerialNumber` for none
 - Serials of documents, views, viewports, and objects share `unsigned int`, so each kind takes its own enumeration over that type
-- Render sessions are kept by id, and `RhRdkFindRenderSession` returns null once one ends
+- Render sessions are kept by id, and `RhRdkFindRenderSession` returns a pointer held for one call, or null for an id it no longer finds
 - Shared SDK state arrives as `std::shared_ptr` (`GetMeshes` returns `std::vector<std::shared_ptr<const ON_Mesh>>`), copied where kept
 - `CRhinoDoc::AddUserInterfaceObject` files objects under a group id that `RemoveUserInterfaceObjects` removes by
 - Documents end user interface objects as they close, and a callback inside an override can end its own object through `RemoveUserInterfaceObject`
@@ -127,10 +135,10 @@ Rhino states where plug-in code changes a document:
 - User interface object handlers change a document through `RunCommand`, which runs `OnRunCommand` inside a command
 - Worker threads read values copied out of SDK objects (point arrays, serials)
 - One thread owns an `ON_RTree`, and changes follow the `Search` that collected their ids
-- Managed code reaches Rhino's main thread through `RhinoApp.InvokeOnUiThread` or inside a Rhino callback
+- Managed code reaches the main thread through `RhinoApp.InvokeOnUiThread`, and a Rhino callback is on it only where `RhinoApp.IsOnMainThread` holds
 - Rhino calls user interface objects and widgets on its main thread
 - Watchers registered for headless documents or a headless application can run on another thread
-- Renderers call `IRhRdkRenderSession` from their own thread
+- Renderers call `IRhRdkRenderSession` from their own thread, except `SdkRender()`, whose stack object an asynchronous render outlives
 
 ## [07]-[INTEROP]
 

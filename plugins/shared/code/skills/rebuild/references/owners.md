@@ -29,12 +29,12 @@ Commands name `<project>` for a project folder, `<scratch>` for a session scratc
 Owners: Effect and its runtime platform package, built-ins of the runtime consumers bundle into (Node, Bun under Claude Code hooks, UXP), host declaration files, workspace libraries, then pnpm's catalog:
 - Index: Effect's module summaries, run again per subpath the runtime reaches (`ai`, `http`, `process`, `sql`)
 - Inventory: every Effect member with renamed exports (`try`, `catch`, `Array`), other packages followed through each `export *` and brace list
-- Patches: root `include` names the file each delegated pnpm setting lives in, `patchedDependencies` in `.config/patches/pnpm/patches.yaml`
+- Patches: read `patchedDependencies` at the workspace root or in the file its `include` selects
 
 ```bash
 jq -r .version <project>/node_modules/<package>/package.json
-yq '.include' pnpm-workspace.yaml
-yq '.patchedDependencies' .config/patches/pnpm/patches.yaml
+yq '.patchedDependencies, .include' pnpm-workspace.yaml
+yq '.patchedDependencies' '<included file>'
 fd -d 1 '^(AGENTS\.md|llms.*\.txt|ai-docs)$' <project>/node_modules/<package>
 rg -U -o --no-heading --max-depth 1 -g '*.ts' -g '!index.ts' -r '$1' '\A/\*\*\n(?: \*(?:[^/\n][^\n]*)?\n)*? \* ([A-Z`][^\n]*)' <project>/node_modules/effect/src/<subpath>
 rg -oN --glob '*.d.ts' --glob '!**/internal/**' '^export (?:declare )?(?:const|function|class|abstract class|interface|type|namespace|enum) ([\w$]+)|^\s*[\w$]+ as ([\w$]+) \}' -r '$1$2' <project>/node_modules/effect/dist | sed 's|.*/dist/||; s|\.d\.ts:|.|' | sort -u > <scratch>/effect.txt
@@ -42,8 +42,6 @@ rg -l -i '<job words>' node_modules/.pnpm --glob '*.d.ts' --glob '!**/internal/*
 yq -o json '[.catalog | to_entries[] | {"s": (.key | head_comment), "k": .key, "v": .value}]' pnpm-workspace.yaml | jq -r 'foreach .[] as $e (""; first($e.s | scan("\\[[^]]+\\]")) // .; "\(.)\t\($e.k): \($e.v)")'
 node -p "require('node:module').builtinModules.join('\n')"
 ```
-
-Adobe hosts read resource `atelier://object-model/<host>` of the `atelier` server in place of a declaration file.
 
 ## [02]-[PYTHON]
 
@@ -67,7 +65,7 @@ Owners: BCL, `LanguageExt.Core`, Thinktecture, Mapperly, and RhinoCommon, Grassh
 - Types: every public type, documented or not, as XML documentation lists documented types alone
 - Built-ins: BCL members from the reference pack's documentation ids
 - Members: each member taking or returning a job's type, read from its inventory, as extension and `Prelude` members sit outside the type
-- Catalog: `Transitive Pinning` holds pins and no candidates
+- Catalog: distinguish direct package choices from version pins on transitive dependencies
 
 ```bash
 jq -r '.libraries | keys[] | select(startswith("<Id>/"))' <obj>/project.assets.json
@@ -121,8 +119,8 @@ dyld_info -exports /System/Library/PrivateFrameworks/<Framework>.framework/<Fram
 Owners: libc++ of the pinned LLVM, read through its `std` module, then `vcpkg.json` ports at its `builtin-baseline`, and `vcpkg search` lists ports outside it before any hand-written library:
 
 ```bash
-c=${ type -P clang++;} && rg -oIN 'using std::[\w:]+' "${c%/*}/../share/libc++/v1/std" > <scratch>/std.txt
-rg -l -i '<job words>' "${c%/*}/../include/c++/v1"
+j=${ clang++ -print-file-name=libc++.modules.json;} s=${ jq -r '.modules[] | select(."logical-name" == "std")."source-path"' "$j";} && rg -L -oIN 'using std::[\w:]+' "${j%/*}/${s%.cppm}" > <scratch>/std.txt
+rg -L -l -i '<job words>' "${ clang++ -print-file-name=include/c++/v1;}"
 jq '.dependencies, .features' vcpkg.json
 vcpkg search <job words>
 ```

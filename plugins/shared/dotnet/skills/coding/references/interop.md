@@ -122,12 +122,10 @@ internal sealed unsafe class BufferHandle() : SafeHandleZeroOrMinusOneIsInvalid(
     protected override bool ReleaseHandle() => NativeMethods.native_buffer_destroy((NativeBuffer*)handle) is NativeStatus.Success;
 
     public IO<T> Call<T>(Func<nint, T> entry, T closed)
-        => from held in IO.lift(static () => new StrongBox<bool>())
-           from value in (IO.lift(() => DangerousAddRef(ref held.Value)) | @catch(static error => error.HasException<ObjectDisposedException>(), IO.pure(unit)))
-               .Bracket(
-                   Use: _ => iff(held.Value, IO.lift(() => entry(handle)), IO.pure(closed)).As(),
-                   Fin: _ => when(held.Value, IO.lift(DangerousRelease)).As())
-           select value;
+        => (from held in use(static () => new StrongBox<bool>(), held => when(held.Value, IO.lift(DangerousRelease)).As())
+            from added in IO.lift(() => DangerousAddRef(ref held.Value)) | @catch(static error => error.HasException<ObjectDisposedException>(), IO.pure(unit))
+            from value in iff(held.Value, IO.lift(() => entry(handle)), IO.pure(closed)).As()
+            select value).Bracket();
 }
 
 internal sealed unsafe class Observation(BufferHandle buffer, ulong token) : IDisposable {
@@ -163,7 +161,8 @@ internal static unsafe class Observers {
 - `Observe` disposes its handle on every outcome but success, a throw included, and `Released` disposes it on success, which ends each context once
 - Contexts are a `GCHandle<object>` whose target an `as` conversion tests, as `GCHandle<T>.FromIntPtr` trusts its caller for `T`
 - Bodies of `[UnmanagedCallersOnly]` methods are one call into a catch boundary, as an exception leaving one ends the process
-- `BufferHandle.Call` references its handle, and a `Dispose` from a handler or another thread destroys the buffer after the last call in progress
+- `BufferHandle.Call` releases its handle reference as its scope ends on every exit, cancellation included, where `Finally` skips a cancelled run
+- Disposing from a handler or another thread destroys the buffer after the last call in progress
 - `DangerousAddRef` alone tells a closed handle, as a `Dispose` on another thread can follow an `IsClosed` test, and its exception answers `closed`
 - Calls after a `Dispose` enter no native code, and an `Observation` disposed after its buffer names no freed pointer
 - Interfaces stating one call at a time per object leave that order to the caller, as `BufferHandle` holds no lock

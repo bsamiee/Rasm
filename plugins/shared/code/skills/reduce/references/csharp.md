@@ -1,6 +1,6 @@
 # [CSHARP]
 
-C# targets hold `.cs` files of projects the solution lists. Placeholders: `<project>` names project folder holding `.csproj`, `<name>` its project name, `<obj>` its intermediate folder holding `project.assets.json`, `<packages>` the NuGet global packages folder, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding C# code, `<config>` the folder holding the repository's checker configuration, and `<nesting rule>` the analyzer ID reporting nesting depth (`TRZ3047`).
+C# targets hold `.cs` files of projects the solution lists. Placeholders: `<project>` names project folder holding `.csproj`, `<name>` its project name, `<obj>` its intermediate folder holding `project.assets.json`, `<packages>` the NuGet global packages folder, `<paths>` files each pass touches, `<dir>` session scratch folder, `<roots>` folders holding C# code, and `<nesting rule>` the analyzer ID reporting nesting depth.
 
 ## [01]-[SKILLS]
 
@@ -88,7 +88,7 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r
     | select(.signature | test("static readonly " + $o + "\\b") | not) | "\($p):\(.range.start.line + 1)\t\(.signature | sub("\\s*=.*"; ""))"'
 fd -g '<name>.GlobalUsings.g.cs' <obj> -X cat
 rg -nw '<name>' .
-nx check <name> | rg -F '<nesting rule>'
+dotnet build <project> | rg -F '<nesting rule>'
 ```
 
 ```text
@@ -123,7 +123,7 @@ C# states behavior on nominal types, and its compiler and source generators writ
 - Primary constructors: class parameters replace fields and `this.x = x` lines, field or property initializers normalizing one parameter once
 - Backing fields: `field` in accessors replaces a private field beside its property, normalizing in `init` and caching through `??=` on classes
 - Nested names: cases nested in their base read as `Selection.Many` and `Command<TInvoke>.Run`, one name in place of an affix per case
-- Arity: static classes beside a generic type of their name (`Fault`, `Fault<TReason>`) hold factories inferring it, as types key by name and arity
+- Arity: static classes beside a generic type of their name (`Item`, `Item<T>`) hold factories inferring it, as types key by name and arity
 - Same name: properties take their type's name (`Gamut Gamut`), and static factories on their type (`X.Of`) replace `XFactory` or `CreateX`
 
 [GENERATORS]:
@@ -139,10 +139,10 @@ C# states behavior on nominal types, and its compiler and source generators writ
 
 [RESULTS]:
 - Absence: `Option<A>` with `Optional` at a nullable boundary replaces `null` returns, `bool Try*(out T)` pairs, and `IsSome` tests before an unwrap
-- Failure: `Fin<A>` with `Fault.Of` and `Fault.Unless` replaces exceptions as outcomes, `(bool, T, string)` tuples, and `default` on failure
+- Failure: `Fin<A>` with `guard` and typed `Expected` errors replaces exceptions as outcomes, `(bool, T, string)` tuples, and `default` on failure
 - Accumulation: tuple `Apply` and `Traverse` over `Fin` checks replace hand-written error lists, `Bind` and `TraverseM` stopping at first failure
-- Effects: `IO.lift` at throwing host calls replaces `try` and `catch` blocks, `use` with `Bracket` replacing `try` and `finally` release
-- Collections: `Seq`, `HashMap`, and `Map` hold structural equality and persistent updates, `toSeq` copying a mutable input once at its boundary
+- Effects: `IO.lift` at throwing host calls replaces `try` and `catch`, and `use` with `Bracket` a `finally` whose release finishes synchronously
+- Collections: `Seq`, `HashMap` and `Map` support persistent updates and structural equality. `toSeq(input).Strict()` snapshots mutable input
 
 [MEMBERS]:
 - Patterns: type, property, extended property, relational, list, and tuple patterns in switch expressions replace `if` chains, casts, and `is` tests
@@ -157,15 +157,15 @@ C# states behavior on nominal types, and its compiler and source generators writ
 
 [VISIBILITY]:
 - Levels: `public` for API other assemblies read, `internal` for its own, `file` for types one file reads, `private` for members and nested types
-- Modifiers: each level reads from its declaration's own text, as `.editorconfig` requires an access modifier on every declaration
-- Sealing: passes decide `sealed` on public types, as CA1852 fails builds on internal types no type extends and no `sealed` closes
+- Modifiers: read explicit access and apply C# defaults where a declaration omits the modifier
+- Sealing: CA1852 flags internal classes without subclasses. Public classes keep the extension points their contract promises
 - Interfaces: explicit interface implementation keeps interface members off a type's public members
 
 Host rules apply where a compiler or generator refuses a form:
 - Extension blocks compile only inside a top-level, non-generic static class (CS9283), never nested in their concept's type or generic over it
 - `file` applies to types alone (CS0106), and members their own file alone reads stay `private`
 - `union` declarations need `IUnion` and `UnionAttribute` (CS0518, CS0656), held in .NET 11 reference pack and absent from .NET 10
-- Frameworks lacking `IUnion` (Rhino's .NET 10 runtime, `netstandard2.0`) take Thinktecture `[RegularUnion]`
+- PolySharp 1.17.1 supplies both types for .NET 10 and `netstandard2.0`. Thinktecture `[RegularUnion]` models a hierarchy of declared cases
 - Types a validating factory gates keep a private constructor, as primary constructors compile `public`, `protected` on abstract types
 - Thinktecture types refuse primary constructors (TTRESG043), as their generator owns a private one
 
@@ -177,7 +177,7 @@ C# code repeats patterns below, each a candidate a map confirms before any rebui
 | :-----: | :------------------------ | :--------------------------------------------------------- | :--------------------------------------------- |
 |  [01]   | Operations beside types   | `Xs`, `XOps`, `XExtensions`, `XFactory` class over `X`     | Members, static factories, static extensions   |
 |  [02]   | Hand-rolled equality      | `Equals` and `GetHashCode` over member tuple or comparer   | Record, `[ComplexValueObject]` members         |
-|  [03]   | Repeated guards           | `Fault.Unless` rule over one primitive across types        | One `[ValueObject<T>]` holding rule            |
+|  [03]   | Repeated guards           | `guard` rule over one primitive across types               | One `[ValueObject<T>]` holding rule            |
 |  [04]   | Hand-rolled results       | `bool Try*(out T)`, `null` lookup, `(bool, T)`, `IsSome ?` | `Option`, `Fin`, `Match`, tuple `Apply`        |
 |  [05]   | Hand-rolled text forms    | `Parse` beside `ToString` override on one value type       | `[ObjectFactory<string>]`, `IParsable`         |
 |  [06]   | Constructor boilerplate   | Fields set from parameters, field beside its property      | Primary constructor, record, `field`           |
@@ -193,17 +193,17 @@ Rows hold under conditions below:
 - Row [01] -> operations a host calls by name (command, component, handler registration) stay where their registration reads them
 - Row [01] -> passes cut class count and mechanism names down to one top-level static class, as extension blocks need one
 - Row [02] -> records holding reference identity over mutable host graphs (`ReferenceEquals`, `RuntimeHelpers.GetHashCode`) keep their override
-- Row [03] -> rules differing per owning type, or ranges an owner's other members decide, stay in their owner's `Validated`
+- Row [03] -> rules or bounds that depend on the owning type stay in its validating factory
 - Row [04] -> host setters taking `null` read `ValueUnsafe` at their call, and host `Try*` calls convert to `Option` at their call alone
-- Row [05] -> types no parser, serializer, or binder reads keep `Validated` and their own text member, as `[ObjectFactory]` converts `Fin` back
+- Row [05] -> types no parser, serializer or binder reads keep their validating factory and text formatter
 - Row [06] -> Thinktecture types and types a validating factory gates keep their private constructor
 - Row [07] -> facts one consumer owns stay at its `Map`, and `enum` types a host or native API defines stay at their boundary
 - Row [09] -> overloads a host registers by reflected signature (Grasshopper 2 `ConversionServer` conversions) stay one per signature
-- Row [11] -> host seams (Eto handlers, platform files, `PlugIn`), static-abstract constraints (`IBlend`), and type-erasing interfaces (`ISlot`) stay
+- Row [11] -> keep host interfaces, static abstract constraints and interfaces that hide type arguments from consumers
 - Row [12] -> types a host loads by reflection (plug-in, command, component) keep the level their loader reads
 
 ## [06]-[TOOLS]
 
 Tool behavior passes meet:
-- Build: `dotnet build -warnaserror` compiles under every analyzer the project references, the repository's own analyzers included
-- Analyzers: codelens `get_diagnostics` runs analyzers with no option values and decides nothing
+- Build: `dotnet build <project> -warnaserror` promotes warnings to errors for the analyzers enabled in the build
+- Analyzers: codelens `get_diagnostics` includes analyzer diagnostics for trusted solutions with `includeAnalyzers=true`

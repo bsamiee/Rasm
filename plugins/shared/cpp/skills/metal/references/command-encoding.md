@@ -132,6 +132,7 @@ inline auto make_timestamp_heap(MTL::Device* device, NS::UInteger count, NS::Err
 - Write compute timestamps with `writeTimestampWithGranularity:intoHeap:atIndex:`
 - Write render timestamps with `writeTimestampWithGranularity:afterStage:intoHeap:atIndex:`
 - Resolve with `resolveCounterRange:` on the CPU or `resolveCounterHeap:withRange:intoBuffer:waitFence:updateFence:` on the GPU
-- Pool counter slots, then wait for GPU use to finish before resolving on the CPU or calling `invalidateCounterRange:`
+- Pool counter slots, and before a CPU resolve or `invalidateCounterRange:` wait on an `MTLSharedEvent` signalled after the writing commit
 - Metal limits performance counter heaps to 32 per process
 - Request precise granularity when measuring intervals within a pass. Relaxed timestamps may be grouped at pass boundaries
+- Bracket each timed dispatch in one encoder. Writes with no dispatch between them share one tick, four at most per encoder, and blits count as none

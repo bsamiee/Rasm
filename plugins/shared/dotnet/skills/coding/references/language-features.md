@@ -98,6 +98,7 @@ internal static class Arrays {
 - Blocks on one receiver with and without a constraint overload a member, the constrained form drops an argument its constraint supplies
 - Receivers constrained on `ISmartEnum<TKey, T, TValidationError>` or `IObjectFactory<T, TValue, TValidationError>` reach every generated type
 - Extension members satisfy no interface constraint, a generic algorithm calling a member takes an interface the type implements
+- Explicit type arguments list the block's, then the member's (`acquire.Using<TResource, TResult>(...)`), as the member's alone match nothing
 
 ## [04]-[FIELD_BACKED_PROPERTIES]
 
@@ -209,5 +210,5 @@ internal union Due(Instant, Duration) {
 
 - Switches missing a case report CS8509, and a `_` or `var` arm after every case hides the case a later change adds
 - Generic cases of a `closed` base use their type parameter in that base (CS9383), and an error base with generic cases stays `abstract`
-- `net10.0` projects writing `closed` or `union` declare `IsClosedTypeAttribute`, `UnionAttribute`, and `IUnion` as embedded types
-- Other `net10.0` projects declare `[RegularUnion]` and `[AdHocUnion]` types
+- `closed` needs `IsClosedTypeAttribute`, and `union` `UnionAttribute` and `IUnion`, from the target framework or a polyfill (PolySharp)
+- Projects with neither source of those types declare a Thinktecture `[RegularUnion]` or `[AdHocUnion]` type in place of `closed` and `union`

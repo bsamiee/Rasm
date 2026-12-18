@@ -67,7 +67,7 @@ dotnet-dump analyze <heap>.dmp -c syncblk -c dumpasync -c 'dumpheap -stat -type 
 
 ## [04]-[NATIVE]
 
-SOS bundled with `dotnet-dump` reads native and managed frames. Forge installs it under `lib/dotnet-dump/.store` in the Nix package. A .NET global tool install keeps it under `~/.dotnet/tools/.store`.
+SOS bundled with `dotnet-dump` reads native and managed frames, and sits under `lib/dotnet-dump/.store` in a Nix package or `~/.dotnet/tools/.store` in a .NET global tool install.
 
 ```bash
 plugin=${ fd --hidden --full-path '<rid>/libsosplugin[.]dylib$' '<tool-root>';}

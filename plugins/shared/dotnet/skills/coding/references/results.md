@@ -70,7 +70,7 @@ internal static class Lifting {
 
 ## [03]-[HOST_TRANSLATION]
 
-Validation returns `Fin`, `IO.lift(Fin<A>)` places a rejection on the `IO` error channel, and `IO.lift` over one throwing call captures its exception as `Exceptional`:
+`IO.lift(Fin<A>)` puts a validation failure on the `IO` error channel. `IO.lift` over a throwing call sends `Error.New(exception)` to the same channel.
 
 ```csharp
 internal static class Handler {

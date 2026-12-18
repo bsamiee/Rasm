@@ -35,6 +35,7 @@ internal static class Prices {
 - `Func` and `Action` hold function values, declared delegates stay for `ref`, `out`, `in`, `params`, and pointer parameters
 - Multi-argument method groups defeat generic type inference, and a `Func` field passes to `Map` by name
 - Extension members sit in one `extension(<receiver>)` block per receiver with its type parameters and constraints, on types another library declares
+- Owned enums declare no members, so their operations sit in an `extension(<enum>)` block beside the enum
 - Members differing in a number, sign, flag, or applied function are one member taking that value as a parameter
 - Options of one host call keep the host's type, name, and default as `init` members of the request record describing that call
 - Flags one member reads stay `bool`, and a smart enum item or union case holds a choice members share or a caller stores
@@ -77,6 +78,7 @@ Bodies are single expressions, and each choice is a case the compiler checks, a 
 - Values read twice bind once in a query `let` or a `switch` pattern testing them, and one read once sits inline, a constant restating its literal too
 - Intermediates of a `Map` or `Bind` step take a query over the same container, `let` naming each
 - Declarations name their type and take the value from it (`new()`, `[]`, `default`), and `var` stays in patterns
+- Members with an `out` parameter take `out <Type> <name>` inline, read by a later operand (`&&` right side, conditional arm, next tuple element)
 - Text that differs by case is one expression choosing between complete values, with no fragment spliced in
 - `with(comparer)` inside a collection expression builds a configured collection in one expression
 - String-keyed collections and text comparisons name their `StringComparer` or `StringComparison`, ordinal included
@@ -122,15 +124,15 @@ internal static class Reports {
 
 C# guarantees no tail call, and depth bound and successor sharing select the form:
 
-| [INDEX] | [APPROACH]                              | [USE_WHEN]                                             |
-| :-----: | :-------------------------------------- | :----------------------------------------------------- |
-|  [01]   | Union `Fold` with one function per case | Recursive union of small fixed depth                   |
-|  [02]   | `Trampoline<A>`                         | Pure recursion of unbounded depth                      |
-|  [03]   | `Monad.recur`                           | Effectful transition, only the final value needed      |
-|  [04]   | `SuperEnumerable.Generate`              | Pure transition, `First` or `TakeUntil` states its end |
-|  [05]   | `LanguageExt.List.unfold`               | Step emits a value apart from its state, `None` ends   |
-|  [06]   | `SuperEnumerable.TraverseDepthFirst`    | Tree read as a sequence of nodes                       |
-|  [07]   | Graph traversal                         | Shared or cyclic successors (dependencies, references) |
+| [INDEX] | [APPROACH]                              | [USE_WHEN]                                                                      |
+| :-----: | :-------------------------------------- | :------------------------------------------------------------------------------ |
+|  [01]   | Union `Fold` with one function per case | Recursive union of small fixed depth                                            |
+|  [02]   | `Trampoline<A>`                         | Pure recursion of unbounded depth, each recursive call inside `Trampoline.More` |
+|  [03]   | `Monad.recur`                           | Effectful transition, only the final value needed                               |
+|  [04]   | `SuperEnumerable.Generate`              | Pure transition, `First` or `TakeUntil` states its end                          |
+|  [05]   | `LanguageExt.List.unfold`               | Step emits a value apart from its state, `None` ends                            |
+|  [06]   | `SuperEnumerable.TraverseDepthFirst`    | Tree read as a sequence of nodes                                                |
+|  [07]   | Graph traversal                         | Shared or cyclic successors (dependencies, references)                          |
 
 Fixed points seed a frontier beside the visited set, and each step expands only new nodes:
 
@@ -175,7 +177,7 @@ One result type serves one concern:
 |  [08]   | `Eff<RT, A>`       | Effects that read a capability                |
 
 - Input boundaries select the type, and one named boundary converts it through the method naming the target (`ToFin`, `ToOption`, `ToSeq`)
-- `Match`, `Run`, `RunSafe`, `IfNone`, and `IfFail` are host operations
+- `Run` and `RunSafe` are host operations, and `Match`, `IfNone`, and `IfFail` end a result whose consumer needs the plain value
 - Values and errors convert to `Fin<A>` implicitly, and `Pure(x)` and `Fail<Error>(e)` lift where no target type fixes the result
 - Empty `Seq<A>` values are results, and `Option<Seq<A>>` exists where a consumer tells no collection from an empty one
 - Operational failures stay errors, as `None` hides them from the consumer
@@ -194,7 +196,7 @@ Step signatures and their dependence select the operator:
 
 - Errors from one traversed element hold the element index
 - Nested `Bind` calls become a query when an inner step reads the callback value, and an inner step reading nothing bound moves to the outer chain
-- Per-item bodies under `MapM`, `Traverse`, or `Bind` are their own method, as a nested query or lambda, typed or not, rebinds per overload (CS9236)
+- When overload resolution repeatedly binds a nested query or lambda (CS9236), move the per-item body to a method
 - Names a query reads take no query keyword (`group`, `join`, `on`, `by`, `into`, `ascending`), which the query parses as its clause
 - Final `from` clauses holding a pure value become `select <value>`, and a longer query keeps the `from` of its last effect
 - Two-step queries whose `select` returns the second step are `first.Bind(second)`, effectful steps included
@@ -230,10 +232,11 @@ public sealed partial class Positive<T> : DomainType<Positive<T>, T> where T : s
 
 - `guard<Error>(rule, () => error)` builds its error only for a failed rule, and `found.ToFin(error)` names a missing value
 - `IsType<E>` and `Filter<E>` find typed errors inside `ManyErrors`, where a type pattern on the `Error` misses an accumulated failure
-- `Errors.Cancelled`, `Errors.TimedOut`, `Errors.Closed`, and `Errors.ParseError` stand for those failures
-- Exceptions signal defects, `IO.lift` and `Try.lift` capture a throwing call as `Exceptional`, and `HasException<E>` classifies it
+- `Errors.Cancelled`, `Errors.TimedOut`, `Errors.Closed`, and `Errors.ParseError` stand for those failures, a captured cancel or timeout included
+- `IO.lift` and `Try.lift` capture exceptions through `Error.New`. Use `HasException<E>` to identify a retained exception
 - Boundaries wrap a captured exception only to add a value it lacks (a path), through `Catch`, and keep the exception as its cause
 - Host calls answering `bool`, `-1`, or `null` become `Fin` at the call, and a step the caller continues past keeps its error in the outcome
+- Each answer converts by what the member's implementation means by it, as a setter can answer `false` after an append and `true` after a replace
 - Messages print values through their formatter, and the command layer adds a remedy and localizes a caption once where it is declared
 
 Use `dotnet:thinktecture` for value type validation.
@@ -293,7 +296,7 @@ internal closed record Order {
 - `iff(flag, then, else)` picks `then` or `else`, and `when` and `unless` run one effect or none, each flag a `bool` or an effect returning one
 - `ma >> f` binds, `ma >> mb` sequences, and `+ma` narrows `K<F, A>` to its concrete type
 
-Hosts run the effect once through `RunSafe()` and split expected failures from defects through `IsExpected`, and `Run` throws and belongs to `Main`:
+Hosts run `IO` once with `RunSafe()` and classify failures by `IsExpected`. Cancellation of the `EnvIO` token can throw `OperationCanceledException` even under `RunSafe`.
 
 ```csharp
 internal static class Host {
@@ -324,7 +327,7 @@ internal sealed record Fulfilment(Func<Id<Order>, IO<Option<Order.Draft>>> Draft
 - Elapsed time comes from `GetTimestamp()` and `GetElapsedTime(start).ToDuration()`, each read inside its consuming `IO`
 - `Duration` is the one time type model fields hold, and a `TimeSpan`, tick, or second count appears only at an API taking one
 - Hosts log through `ILogger` with `[LoggerMessage]` members from one `LoggerFactory` per session
-- `use` pairs acquisition with release inside an effect and `Bracket()` closes the scope, and a commit follows successful work outside release
+- `use` pairs acquisition with a synchronous release, as `Bracket()` blocks on each release, and a commit follows successful work outside release
 
 ### [05.2]-[POLICIES]
 

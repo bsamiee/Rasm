@@ -81,8 +81,8 @@ RhinoCommon, Grasshopper 2, and C++ SDK members answering otherwise than their n
 |  [01]   | `SpaceMorph.Morph` on a non-NURBS curve     | Line ends move alone, circles collapse        | `ToNurbsCurve` first                      |
 |  [02]   | `Curve.IsContinuous` at a closed start      | Always smooth                                 | Test at domain end                        |
 |  [03]   | `Sun.Vector`                                | Direction light travels                       | Negated vector as direction to sun        |
-|  [04]   | `ScaleValue.Create` on `1:2:3`              | `1:2`, remaining text unreported              | `LengthValue.Create` per side             |
-|  [05]   | `NamedViewTable.RestoreWithAspectRatio`     | Ends Rhino on macOS                           | `Restore`, then view sized to saved ratio |
+|  [04]   | `ScaleValue.Create` on `1:2:3`              | `1:2`, remaining text unreported              | `LengthValue.Create` on tail, same parser |
+|  [05]   | `NamedViewTable.RestoreWithAspectRatio`     | Ends Rhino on macOS                           | `Restore`, `RhinoViewport.Size` to ratio  |
 |  [06]   | `PlugIn.Id` inside its constructor          | Empty                                         | `GuidAttribute` of the plug-in assembly   |
 |  [07]   | `Panels.RegisterPanel`                      | Refused unless public and constructible       | Public Eto control, public constructor    |
 |  [08]   | `RhinoOffsetCurveNormal` with parameters    | One per control point, shorter lists overread | Greville points of the curve alone        |
@@ -91,3 +91,6 @@ RhinoCommon, Grasshopper 2, and C++ SDK members answering otherwise than their n
 |  [11]   | Grasshopper 2 parameter of an unknown type  | Generic parameter                             | Registered type with its own parameter    |
 |  [12]   | Empty metadata list of a Grasshopper 2 twig | Throws, as each item needs an entry           | No list                                   |
 |  [13]   | `DrawOverlay` by `ViewCaptureSettings`      | Never called                                  | `DrawForeground` while `IsInViewCapture`  |
+|  [14]   | `RhinoView.Size` setter                     | Changes nothing on macOS                      | `RhinoViewport.Size` setter               |
+|  [15]   | `HostUtils.RegisterDynamicCommand`          | Plain kind, transform and selection lost      | `PlugIn.RegisterCommand`                  |
+|  [16]   | `ObjectAttributes.SetDisplayModeOverride`   | `false` on append, `true` on replace          | `GetDisplayModeOverride` read after it    |

@@ -5,7 +5,7 @@ description: "Use when calling a LanguageExt member"
 
 # [DOTNET_LANGUAGEEXT]
 
-Covers LanguageExt types and operations, from result types and conversions to shared state.
+Covers LanguageExt.Core `5.0.0-beta-78.2`, from result types and conversions to shared state.
 
 [REFERENCES]:
 - [01]-[TRAITS_AND_TRANSFORMERS](references/traits-and-transformers.md): Trait encoding, transformer stacks, and the wrappers over them
@@ -66,8 +66,8 @@ Operands of `|` and `+` name their tuple elements alike, as tuples with other el
 ## [03]-[ERRORS]
 
 Package errors are records under `Expected`, and `Errors` holds shared values for cancellation, timeout, closed resources, and parse failures:
-- `Error.New(Exception)` maps a cancellation to `Errors.Cancelled`, a timeout to `Errors.TimedOut`, and an `AggregateException` to `ManyErrors`
-- `Error.New(Exception)` returns an `ErrorException`'s own `Error` and an `Exceptional` for any other exception, and `Try` and `IO` capture through it
+- `Try` and `IO` use `Error.New(Exception)`. `OperationCanceledException` maps to `Errors.Cancelled` and `TimeoutException` to `Errors.TimedOut`
+- `ErrorException` restores its error. `AggregateException` yields `Errors.None`, one error or `ManyErrors`. Other exceptions become `Exceptional`
 - `Is`, `HasCode`, and `Catch(int)` compare nonzero codes across packages, and packages take distinct code ranges
 - `Is` and value `Catch` compare the message of a code-0 error
 
@@ -133,27 +133,27 @@ internal static class Construction {
 
 - `Run` and `RunAsync` throw an `Expected` error as an `ErrorException` and rethrow the exception an `Exceptional` error captured
 - `EnvIO.New(token:)` is disposable and passes the cancellation token into `Run(env)`
-- Cancelled tokens escape `RunSafe` as an exception that a host captures with `Try.lift`
-- `Try.lift` and `IO.lift` wrap the one throwing call, as every call inside the thunk fails as `Exceptional`
+- `RunSafe(env)` throws `OperationCanceledException` when it observes `env.Token` cancellation. `Try.lift` captures it at the host
+- `Try.lift` and `IO.lift` wrap the one throwing call, as a throw from any call inside the thunk becomes the failure
 
 ### [04.1]-[RESOURCES]
 
-`use(Func<A>)` acquires an `IDisposable` inside the effect, and the end of its scope disposes it on either path:
+`use(Func<A>)` acquires an `IDisposable` and registers it in the current resource scope.
 - `use(Func<A>, Func<A, IO<Unit>>)` names the release step
-- `Bracket()` releases every `use` inside its receiver and sits on the expression that starts at the first `use`
-- Releases run under a fresh token on success, failure, and cancellation, and the thread ending the scope blocks on each
+- Apply `Bracket()` to the chain starting at acquisition to release its resources on success, failure or cancellation
+- Scope disposal runs each release synchronously with `CancellationToken.None`. A throwing release stops the remaining releases
 - `use` registers `DisposeAsync` as the release of a value implementing `IAsyncDisposable`
-- Awaiting releases resume on the blocked thread's synchronization context, which deadlocks a UI or host main thread
-- `BracketFail()` releases on failure alone, and on success drops each `use` release inside it unrun, so only a value its caller then owns leaves it
+- `Run` blocks the caller. An asynchronous release can deadlock if the `IO` loop awaits it on that thread’s synchronization context
+- `BracketFail()` releases on failure or cancellation. Success discards the scope without release or transfer to the parent, so callers own cleanup
 - `Finally` and `Bracket(Use:, Fin:)` run cleanup under their receiver's token, so cancelled and `IO.fail` receivers skip it
 - Cleanup that must run and finishes synchronously takes `use(<acquire>, <release>)` under `Bracket()`
-- Cleanup that awaits runs as an awaited step after the body, never as a scope release
+- Inside `IO.liftAsync`, use `await using` or await cleanup in `finally` with `CancellationToken.None` so cancellation cannot skip it
 
 ```csharp
 internal static class Leases {
-    public static IO<A> Queried<A>(Func<DbConnection> open, Func<DbConnection, IO<A>> query) => use(open).Bind(query).Bracket();
+    public static IO<A> Queried<A>(Func<DbConnection> open, Func<DbConnection, IO<A>> query) => use(open, static connection => connection.Dispose()).Bind(query).Bracket();
     public static IO<A> Joined<A>(Func<string, DbConnection> open, Func<Seq<DbConnection>, IO<A>> query, Seq<string> sources)
-        => sources.Each(source => use(() => open(source))).Bind(query).Bracket();
+        => sources.Each(source => use(() => open(source), static connection => connection.Dispose())).Bind(query).Bracket();
 }
 ```
 
@@ -166,7 +166,7 @@ internal static class Leases {
 - Bodies that must end run through `RunAsync` on an `EnvIO` holding `CancellationToken.None`, inside one `IO.liftVAsync`
 - `Traverse` under `IO` starts every element effect before awaiting any, and fails whole with one error
 - `IO.liftAsync` effects overlap without a bound, and `IO.lift` effects run in order on the calling thread until the first failure
-- `TraverseM` over a `Seq` under `IO` wraps every earlier step again for each element, and one awaited loop replaces it
+- `TraverseM` over a `Seq` builds a left-associated chain of `Bind` calls. For sequential `IO`, run each step in one awaited loop
 - `PartitionFallible` runs every effect in order and returns `(Seq<Error> Fails, Seq<A> Succs)`, over elements typed `K<IO, A>`
 - `ValidationT` over `IO` applies in order, and `FinT<IO>` `Apply` and `Traverse` overlap effects and join errors
 - `AsyncSemaphore.EnterAsync()` under `use` serializes access to one resource, and host dispatchers supply thread affinity
@@ -270,7 +270,7 @@ Transformers stack one concern over an inner monad `M`, and the wrapped represen
 ## [06]-[COLLECTIONS]
 
 Collections differ in order, lookup, and memoization:
-- `toSeq` copies arrays, lists, and collections at once, keeps an existing `Seq`, and memoizes other enumerables as they are consumed
+- `toSeq` preserves a `Seq`, copies `Arr`, arrays and `ICollection<T>` inputs, and memoizes other enumerables as it reads them
 - `Cons` and `Add` reuse unclaimed capacity, and branching from one version or exhausting capacity copies the array
 - `Add` forces a lazy source, and `Count` consumes its remainder
 - `AsSpan` views strict storage or copies lazy input, and `Strict()` keeps one copy for reuse
@@ -297,6 +297,7 @@ internal static class Folds {
 - `Choose` maps each element to an `Option<B>` and keeps the `Some` values, and `Somes` does the same for a `Seq<Option<A>>`
 - `Partition` splits by a predicate, and `Zip` pairs into tuples named `First` and `Second`
 - `At(index)`, `Head`, and `Last` are `Option<A>`, and `Tail` of an empty source is empty
+- `At` on a `Seq` takes an `Index`, so a negative `int` throws in its conversion to `Index` before `At` runs, and `^n` counts from the end
 - Indexed `Map` passes the item first and the index second, and `Choose` its index first
 
 Forms the compiler rejects take another:

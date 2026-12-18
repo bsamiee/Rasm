@@ -183,7 +183,7 @@ One manifest serves one host (`host.app` set to `ID`, `PS`, `premierepro`, `ame`
 
 ## [05]-[TYPINGS_AND_OBJECT_MODELS]
 
-Typings declare host modules by require name, under `adobe:` from an entry in tsconfig `types`, or as a type without a module, `protocol` naming export `@rasm/<host>/protocol`:
+Typings declare host modules by require name, under `adobe:` from an entry in tsconfig `types`, or as a type without a module, `protocol` naming the package's `./protocol` export:
 
 | [INDEX] | [MODULES]                            | [PACKAGE]              | [DECLARES]                                                           |
 | :-----: | :----------------------------------- | :--------------------- | :------------------------------------------------------------------- |

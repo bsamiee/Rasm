@@ -63,7 +63,7 @@ internal static class Deferred {
 ```
 
 - `memo(Func<A>)` runs its function once and keeps the result
-- `Try.lift(() => new Uri(value)).Run()` captures one throwing call as a `Fin<A>`, and a thrown exception has `IsExceptional` true
+- `Try.lift(() => new Uri(value)).Run()` returns a `Fin<Uri>` with the URI or the error from `Error.New(exception)`
 - Non-generic tasks adapt through `ToUnit()` into a `Task<Unit>`
 
 ## [04]-[ENVIRONMENT]
@@ -89,7 +89,7 @@ internal static class Environments {
 
 ## [05]-[SCOPES]
 
-Scoped helpers transform `IO<A>` into `IO<A>`, acting before and after the work they receive. `Bracket(Use:, Fin:)` runs its `Fin` after success and after a failure inside `Use`, and `use` under `Bracket()` disposes a resource where its scope closes:
+`Bracket(Use:, Fin:)` attaches `Fin` through `Finally` on the effect `Use` returns, fitting a step a cancelled run can skip (a timing report). `use(<acquire>, <release>)` under `Bracket()` releases on every exit with `CancellationToken.None`, blocking on each release, so its release finishes synchronously.
 
 ```csharp
 internal static class Scopes {
@@ -98,10 +98,11 @@ internal static class Scopes {
             Use: _ => work,
             Fin: start => report(time.GetElapsedTime(start).ToDuration()));
 
-    public static IO<A> Transacted<A>(Func<DbConnection> open, Func<DbTransaction, IO<A>> work) => use(open).Bind(connection => Committed(connection, work)).Bracket();
+    public static IO<A> Transacted<A>(Func<DbConnection> open, Func<DbTransaction, IO<A>> work)
+        => use(open, static connection => connection.Dispose()).Bind(connection => Committed(connection, work)).Bracket();
 
     private static IO<A> Committed<A>(DbConnection connection, Func<DbTransaction, IO<A>> work)
-        => (from transaction in use(connection.BeginTransaction)
+        => (from transaction in use(connection.BeginTransaction, static transaction => transaction.Dispose())
             from value in work(transaction)
             from _ in IO.lift(transaction.Commit)
             select value).Bracket();
@@ -109,8 +110,9 @@ internal static class Scopes {
 ```
 
 - Commit follows successful work, a failure skips it, and disposal rolls the open transaction back
+- `use(open)` alone registers `DisposeAsync` for a connection or transaction, which scope end blocks on, so each names its synchronous `Dispose`
 - Nesting order decides what each scope surrounds, timing outside a connection scope measures acquisition and work
-- Work passed as an evaluated `IO.fail` skips `Fin`
+- `Finally` runs on success or failure under the same token. Cancellation can skip cleanup, and `IO.fail` ignores `Finally`
 
 ## [06]-[EXECUTION]
 

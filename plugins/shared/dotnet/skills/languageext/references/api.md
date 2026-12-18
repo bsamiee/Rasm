@@ -93,20 +93,20 @@ Writers that can fail stack `WriterT<W, Fin, A>`.
 
 `HashMap<EqK, K, V>` takes `EqK : Eq<K>` for key equality, and `EqStringOrdinal` and `EqInt` in `LanguageExt.ClassInstances` supply it without assembly scanning:
 
-| [INDEX] | [MEMBER]                                          | [FACT]                                               |
-| :-----: | :------------------------------------------------ | :--------------------------------------------------- |
-|  [01]   | `HashMap.Find(K, Some, None)`                     | Lookup and fold in one call                          |
-|  [02]   | `HashMap.AddOrUpdate(K, Func<V, V>, Func<V>)`     | Function updates a present key, factory fills a miss |
-|  [03]   | `HashMap.Union(pairs, WhenMatched)`               | Merge with a collision rule                          |
-|  [04]   | `HashMap.ToTrackingHashMap()`                     | Map with a change log                                |
-|  [05]   | `Seq.Init`, `Tails`, `Inits`                      | All but the last, every suffix, every prefix         |
-|  [06]   | `Seq.Intersperse(A)`                              | Separator between elements                           |
-|  [07]   | `FoldMap(Func<A, B>)`                             | Monoidal aggregation                                 |
-|  [08]   | `FoldMaybe(S, Func<S, A, Option<S>>)`             | Step decides the stop and keeps the last state       |
-|  [09]   | `FoldWhileM`, `FoldUntilM`                        | Monadic step with the predicate of the pure forms    |
-|  [10]   | `FoldT`, `FoldWhileT`, `FoldUntilT`               | One pass over `K<T, K<U, A>>`                        |
-|  [11]   | `FoldableExtensions.At(Index)`                    | `None` past the end, where the `Seq` indexer throws  |
-|  [12]   | `IterableExtensions.AsIterable(IAsyncEnumerable)` | Lazy view over an async source                       |
+| [INDEX] | [MEMBER]                                          | [FACT]                                                                      |
+| :-----: | :------------------------------------------------ | :-------------------------------------------------------------------------- |
+|  [01]   | `HashMap.Find(K, Some, None)`                     | Lookup and fold in one call                                                 |
+|  [02]   | `HashMap.AddOrUpdate(K, Func<V, V>, Func<V>)`     | Function updates a present key, factory fills a miss                        |
+|  [03]   | `HashMap.Union(pairs, WhenMatched)`               | Merge with a collision rule                                                 |
+|  [04]   | `HashMap.ToTrackingHashMap()`                     | Map with a change log                                                       |
+|  [05]   | `Seq.Init`, `Tails`, `Inits`                      | All but the last, every suffix, every prefix                                |
+|  [06]   | `Seq.Intersperse(A)`                              | Separator between elements                                                  |
+|  [07]   | `FoldMap(Func<A, B>)`                             | Monoidal aggregation                                                        |
+|  [08]   | `FoldMaybe(S, Func<S, A, Option<S>>)`             | Step decides the stop and keeps the last state                              |
+|  [09]   | `FoldWhileM`, `FoldUntilM`                        | Monadic step with the predicate of the pure forms                           |
+|  [10]   | `FoldT`, `FoldWhileT`, `FoldUntilT`               | One pass over `K<T, K<U, A>>`                                               |
+|  [11]   | `FoldableExtensions.At(Index)`                    | `None` past either end, a negative `int` throwing on its `Index` conversion |
+|  [12]   | `IterableExtensions.AsIterable(IAsyncEnumerable)` | Lazy view over an async source                                              |
 
 `TrackingHashMap<K, V>` logs each key change in `Changes` since its last `Snapshot()`, which clears the log and keeps the entries, and `ToHashMap()` drops the log.
 

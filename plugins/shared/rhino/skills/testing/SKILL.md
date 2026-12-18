@@ -5,7 +5,7 @@ description: "Use when writing, running, or debugging tests of code that calls R
 
 # [RHINO_TESTING]
 
-Covers tests that load an installed Rhino into the test process and drive documents, plug-ins, and Grasshopper 2 solutions through RhinoCommon. Every test touching a RhinoCommon type needs an installed, licensed Rhino, as RhinoCommon geometry calls native Rhino libraries.
+Tests that call native Rhino through RhinoCommon need an installed, licensed Rhino. `Point3d` addition runs in managed code, while `Vector3d.Unitize` and `Point4d` equality call native code.
 
 [REFERENCES]:
 - [01]-[GRASSHOPPER_2](references/grasshopper-2.md): Grasshopper 2 documents, components, inputs, solutions, and file fixtures under test
@@ -32,10 +32,10 @@ Pick host by platform and by what the code under test touches:
 | :-----: | :----------------- | :------------- | :---------- | :-------------------------------------------------------- |
 |  [01]   | Template host      | Windows, macOS | `xunit.v3`  | Documents, plug-ins, Grasshopper 2, per-test Rhino checks |
 |  [02]   | Rhino.Testing      | Windows, Linux | `NUnit`     | McNeel's in-process NUnit fixture and host settings       |
-|  [03]   | Rhino-free project | Any            | Any         | Logic with no RhinoCommon type in its signatures or body  |
+|  [03]   | Rhino-free project | Any            | Any         | Logic whose calls reach no native Rhino code              |
 |  [04]   | Running Rhino      | Windows, macOS | None        | Commands, views, dialogs, and anything needing user input |
 
-Logic with no Rhino type belongs in a Rhino-free project tested everywhere, and Rhino-bound tests stay few and deep. Running Rhino through `rhino:host` suits interactive checks alone.
+Logic whose calls reach no native Rhino code belongs in a Rhino-free project tested everywhere, managed RhinoCommon values and enums included, and Rhino-bound tests stay few and deep. Running Rhino through `rhino:host` suits interactive checks alone.
 
 ### [01.2]-[COMMANDS]
 
@@ -82,7 +82,7 @@ Rhino.Testing is McNeel's NUnit harness, configured by `Rhino.Testing.Configs.xm
 - `[SetUpFixture]` subclass of `RhinoSetupFixture` boots Rhino once per run
 - `[RhinoTestFixture]` boots Rhino at discovery for test cases with data naming RhinoCommon types
 - `CreateRhinoDoc` sets `RhinoDoc.ActiveDoc` to one shared headless document, and tests writing a document create their own
-- Tests run on the thread that booted Rhino, which serves as Rhino's main thread, and NUnit parallelism stays off
+- Rhino boots on the NUnit worker running the setup fixture, which becomes Rhino's main thread, so tests run there only with NUnit parallelism off
 
 ### [01.4]-[CHECKS]
 
@@ -94,13 +94,12 @@ Rhino catches exceptions inside its callbacks and writes command output to its c
 |  [02]   | Command output      | `RhinoApp.CommandWindowCaptureEnabled`          | Lines `CapturedCommandWindowStrings(true)` drains on main     |
 |  [03]   | Debug strings       | `HostUtils.SendDebugToCommandLine`              | `HostUtils.DebugString` lines in the captured output          |
 |  [04]   | Object validity     | `IsValidWithLog(out string log)`                | First openNURBS defect, log goes in the assertion message     |
-|  [05]   | Brep validity       | `Brep.IsValidTopology`, then `IsValidGeometry`  | Topology defect, then geometry defect, each with its log      |
-|  [06]   | Mesh defects        | `Mesh.Check(TextLog, ref MeshCheckParameters)`  | Degenerate faces, naked and non-manifold edges, intersections |
-|  [07]   | Document integrity  | `RhinoDoc.Audit(TextLog, attemptRepair: false)` | Table and object defects of the whole document                |
-|  [08]   | Undo grouping       | `RhinoDoc.GetUndoRecords()`                     | Undo records newest first, with descriptions                  |
-|  [09]   | Added object        | `ObjectTable.Add*` return value                 | `Guid.Empty` on refusal                                       |
+|  [05]   | Mesh defects        | `Mesh.Check(TextLog, ref MeshCheckParameters)`  | Degenerate faces, naked and non-manifold edges, intersections |
+|  [06]   | Document integrity  | `RhinoDoc.Audit(TextLog, attemptRepair: false)` | Table and object defects of the whole document                |
+|  [07]   | Undo grouping       | `RhinoDoc.GetUndoRecords()`                     | Undo records newest first, with descriptions                  |
+|  [08]   | Added object        | `ObjectTable.Add*` return value                 | `Guid.Empty` on refusal                                       |
 
-- Brep checks run topology, then geometry, then `IsValidTolerancesAndFlags`, each assuming the one before passed
+- For Brep diagnostics, run `IsValidTopology`, `IsValidGeometry`, then `IsValidTolerancesAndFlags`. Stop at the first failure and report its log
 - `File3dm.IsValid` and `File3dm.Audit` pass for every file, so saved files are read back and their objects checked
 - Template host fails each test that raised an `OnExceptionReport` event and writes captured lines to the test's output
 
@@ -137,7 +136,7 @@ tail -n +2 ~/Library/Logs/DiagnosticReports/dotnet-<time>.ips | jq -r --argjson 
 
 ### [02.2]-[BOOT]
 
-Template `Main` runs the test framework on a worker and Rhino on the process main thread:
+Template `Main` runs the test framework on a worker and Rhino on the process main thread, so tests reach Rhino's main thread through the host's entry alone:
 1. `Resolver.Initialize` runs before discovery, as xUnit loads exported types
 2. Assembly fixture requests startup, so listing tests leaves Rhino unloaded
 3. Main thread subscribes to `RhinoApp.LicenseStateChanged`, then constructs one `RhinoCore`, its `WindowStyle` read from the mode
@@ -146,9 +145,11 @@ Template `Main` runs the test framework on a worker and Rhino on the process mai
 6. Teardown awaits that disposal, so xUnit reports its faults before the run status
 
 Thread rules of the host:
-- `RhinoApp.InvokeOnUiThread` posts work to Rhino's main thread, and the test worker awaits its result
-- Exceptions in one posted callback drop every callback queued behind it, so the host reruns its own queue on each `OnExceptionReport` event
-- `InvokeAndWait` shares static state across callers, so tests use `RhinoTestHost.OnMainThread`
+- `RhinoApp.InvokeOnUiThread` runs work at once on Rhino's main thread and posts it from any other thread without waiting, so a worker awaits a task
+- Callbacks `InvokeOnUiThread` posted run as one batch, and an exception in one drops every callback behind it in that batch
+- Tests reach the main thread through the host's one entry, which completes each work item once in posting order with its exception in its task
+- Host entries survive a foreign callback's exception by reposting their own queue on each `OnExceptionReport` event (`RhinoTestHost.OnMainThread`)
+- `InvokeAndWait` shares one static completion flag and exception across callers, so concurrent callers read each other's results
 - Startup waits are unlimited under a debugger, and the hang dump ends a process blocked in a native call
 
 Boot on macOS:
@@ -168,7 +169,8 @@ Boot on Windows:
 - Loops around `DoEvents` and `RunIteration` therefore never wait, skip `DoIdle`, and leave operations below `Background` unrun
 
 Headless Rhino for Mac behaves in ways tests meet:
-- Every document is headless, `RhinoDoc.Create` included, and headless documents raise no `RhinoDoc` events
+- Every document is headless, `RhinoDoc.Create` included, so static `RhinoDoc` events stay silent
+- `new EventWatcher(includeHeadlessDocuments: true)` receives events of headless documents, on any thread
 - Commands prompting in a headless document crash the process or block the main thread, so tests call the code a command calls
 - `PlugIn.LoadPlugIn(<path>)` registers the plug-in in the Rhino profile for later sessions, `PlugIn.LoadPlugIn(<guid>)` loads an installed one
 - Startup prints `Could not find <assembly>` and `3DconnexionNavlib` lines that change nothing
@@ -188,13 +190,12 @@ Rhino writes settings, logs, templates, and plug-in registration under its profi
 
 ### [02.4]-[MSBUILD]
 
-Rhino SDK packages build on every OS with no Rhino installed, and the installed app joins at run time alone. Root `Directory.Build.props` states one SDK line that every package row and the host derive from:
+Rhino SDK packages compile without an installed Rhino. In `Directory.Build.props`, set the minimum SDK version and first excluded version for the host and its package references.
 
 ```xml
 <PropertyGroup Label="Rhino SDK">
-    <RhinoSdkLine>[9.3.26342.14001-rc, 9.5)</RhinoSdkLine>
-    <RhinoSdkVersion>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0])</RhinoSdkVersion>
-    <RhinoSdkBuild>$(RhinoSdkVersion.Split(`-`)[0])</RhinoSdkBuild>
+    <RhinoSdkLine>[$(MinimumRhinoSdk), $(NextRhinoSdk))</RhinoSdkLine>
+    <RhinoSdkBuild>$(MinimumRhinoSdk.Split(`-`)[0])</RhinoSdkBuild>
     <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
 </PropertyGroup>
 ```
@@ -234,16 +235,17 @@ Template project holds every other setting:
 |  [11]   | `RunCommand`, `RunArguments`                    | `exec <dll>`                     | Tests run on the runtime Rhino uses                 |
 
 - Target `FilterRhinoRuntimeAssets` drops copy-local assemblies an installed Rhino includes, and SDK-only builds succeed without Rhino
+- Names the shared framework also holds keep their copy, as the host loads the framework assembly unless the app carries a higher version
+- Target `MirrorRhinoRuntimeOptions` copies `configProperties` of Rhino's `dotnetstart.<major>.runtimeconfig.json` into the test runtime configuration
 - Target `ResolveRhinoApplication` runs before `ComputeRunArguments` and fails on a missing Rhino or a stale copy of its assemblies
 - Target `BuildBackground` compiles `background.m` into the test output on macOS
-- Both frameworks restore into one lock file on every OS
+- With NuGet lock files enabled, both target frameworks share the project lock file
 
 Rhino-bound projects in one repository share the template's settings as one harness `.props` and `.targets` pair:
 - Each project folder's `Directory.Build.props` imports its parent, then the harness `.props`, as the SDK reads `Configuration` before the body
 - Harness `.props` sets both target frameworks, configurations, `RhinoMode`, `Optimize`, and `RhinoApplication`
 - `CustomBeforeMicrosoftCSharpTargets` names its `.targets`. A project loading on one OS alone narrows `TargetFrameworks`
-- Harness `.targets` holds references, host sources, the targets above, and checker insertion, keyed on the kind
-- Kinds come from the project: `.Tests` names a test host, other names a `Headless` benchmark host, `RhinoInProcess=false` an installed-app driver
+- Harness `.targets` selects references and host sources by role. In-process tests load the test runner and benchmarks load their own entry point
 - Installed-app projects keep app resolution and the file lease alone, with no Rhino.Inside boot and no RhinoCommon reference
 - `RhinoApplication` resolves in the harness alone, so no other project names the app and no compile path reaches it
 - `ProjectReference` items take `SetConfiguration="Configuration=Release"` under the plain modes, so host configurations share one library build
@@ -275,9 +277,11 @@ Tests prove the code under test decides correctly, RhinoCommon's own behavior is
 
 ### [03.3]-[DOCUMENTS]
 
-- Each test creates its document with `RhinoDoc.CreateHeadless(null)` or `RhinoDoc.OpenHeadless(<file>)` inside `using` and names it by reference
+- Tests without a view open `RhinoDoc.CreateHeadless(null)` or `RhinoDoc.OpenHeadless(<file>)` inside `using`, named by reference
+- Tests needing a view or the active document run in `Interface` mode on a viewed document the host opens and closes (`RhinoTestHost.Viewed`)
 - Document, plug-in, and command work runs on Rhino's main thread, and a tuple of observations returns to the test thread for its assertions
-- Geometry construction and queries run on any thread
+- Worker threads use thread-safe geometry operations on private inputs, and a call needs the main thread where its SDK documentation or source says so
+- Reading `RhinoDoc.ActiveDoc` needs no main thread, and a non-straight loft takes the active document's tolerance, or 0.01 with none
 - `BeginUndoRecord` and `EndUndoRecord` group a change, `GetUndoRecords` proves grouping, and `Undo` proves reversal
 - `ObjectCount(new ObjectEnumeratorSettings())` counts active objects, `Objects.Count` includes objects an undo removed
 - `Audit` after each mutation sequence catches table defects no single object reports
@@ -290,10 +294,12 @@ Tests prove the code under test decides correctly, RhinoCommon's own behavior is
 - Class or collection fixtures load what a group of tests needs (Grasshopper 2, a plug-in)
 - Test data (`.3dm`, `.ghz`) sits beside the tests with `CopyToOutputDirectory` and loads from `AppContext.BaseDirectory`
 - Properties sample on one thread (`CsCheck_Threads` `1` as a `RuntimeEnvironmentVariable`)
-- Property failures are defects the code always held: rerun the printed seed, pin the shrunk input as a `[Fact]`, fix the cause
+- Property failures rerun from the printed seed, and the shrunk input names the owner: a code defect gets a pinned `[Fact]` and its fix
+- Shrunk inputs a generator, fixture, or expected value got wrong get fixed in the test, with no `[Fact]` pinned
 - Properties that mutate a document create a headless document per sample, as a shared one keeps state into later samples and shrinks
 - Tests requiring views, commands, or document events take `[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]`, which `Headless` filters out
-- Timeouts bound waits (Grasshopper 2 solutions, hang dumps)
+- Hang dumps and job timeouts contain a stuck process, and a test passes on an event or value its subject completes
+- Test timeouts abandon an await while its work keeps running, holding Rhino's main thread for every later test
 
 ### [03.5]-[GROUPING]
 

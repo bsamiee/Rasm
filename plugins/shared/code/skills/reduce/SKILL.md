@@ -67,7 +67,7 @@ Passes start once the read ends, and large files reach their smaller form across
 Units hold one cause and every declaration, reader, and contract that must change to remove it, at sizes one whole read keeps in view:
 - Size: one form of finding (forwarded aliases, name pairs, wrappers) across every target file, with every reader and like-work site
 - Upstream: causes upstream move their unit there, every consumer rebuilt in one pass before any downstream change
-- Forks: representations only user preference decides go to `sazandeh:ask` with each option's cost, evidence deciding every other
+- Forks: representations only user preference decides go to the owner with each option's cost, evidence deciding every other
 - Delegation: one agent and map per unit, units sharing one declaration or manifest running in turn
 
 ## [05]-[READ]

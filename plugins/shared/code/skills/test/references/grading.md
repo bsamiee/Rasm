@@ -20,8 +20,9 @@ Grades rest on one mechanical fact per test: a named break in production code tu
 [METHOD]:
 1. Run a test linter for assertion-free tests, conditional assertions, self-comparisons, skipped or focused tests, and fixed waits
 2. Name a break before running anything: wrong limit (`>` for `>=`), wrong branch, dropped effect, swapped arguments, removed guard
-3. Apply it to production code and run tests claiming that behavior, each must turn red for that reason; an imagined break proves nothing
-4. Restore code and see green
+3. Apply it to production code and run tests claiming that behavior, each red for that reason, as an imagined break proves nothing
+4. Without runs of its own, a grader hands the running session each break with the assertion it turns red and grades from the red it reports
+5. Restore code and see green
 
 [FORMS]:
 
