@@ -4,6 +4,7 @@ internal import AppKit
 public import CoreGraphics
 internal import Dispatch
 internal import Encoding
+internal import Foundation
 internal import Keyboard
 internal import OrderedCollections
 internal import Processes
@@ -73,19 +74,19 @@ extension InputRoute {
     }
 
     final class Release: Sendable {
-        fileprivate struct Terminal {
+        fileprivate struct Terminal: Sendable {
             let control: Input.Control
             let id: Int64
-            let event: CGEvent
+            let data: Data
         }
 
         let stateID: CGEventSourceStateID
         let keyCode: CGKeyCode?
         let modifiers: Set<Modifier>
-        private let terminals: Mutex<Disconnected<[Terminal]>>
+        private let terminals: Mutex<[Terminal]>
         private let deliver: @Sendable (CGEvent, Int64) -> Result<Void, AutomationError>
 
-        fileprivate init(stateID: CGEventSourceStateID, terminals: sending [Terminal], deliver: @escaping @Sendable (CGEvent, Int64) -> Result<Void, AutomationError>) {
+        fileprivate init(stateID: CGEventSourceStateID, terminals: [Terminal], deliver: @escaping @Sendable (CGEvent, Int64) -> Result<Void, AutomationError>) {
             self.stateID = stateID
             keyCode =
                 terminals.lazy.compactMap { terminal in
@@ -95,15 +96,16 @@ extension InputRoute {
                     }
                 }.first
             modifiers = Set(Modifier.allCases.filter { modifier in terminals.contains { terminal in terminal.control.modifier.contains(modifier.key.flag) } })
-            self.terminals = Mutex(Disconnected(terminals))
+            self.terminals = Mutex(terminals)
             self.deliver = deliver
         }
 
-        func discard(_ control: Input.Control) { terminals.withLock { pending in pending.withValue { held in held.removeAll { terminal in terminal.control == control } } } }
+        func discard(_ control: Input.Control) { terminals.withLock { held in held.removeAll { terminal in terminal.control == control } } }
 
         func post() -> (last: Int64?, errors: [AutomationError]) {
-            let sent = terminals.withLock { pending in pending.exchange(newValue: []) }.map { terminal -> (id: Int64, failure: AutomationError?) in
-                switch deliver(terminal.event, terminal.id) {
+            let sent = terminals.withLock { held in exchange(&held, with: []) }.map { terminal -> (id: Int64, failure: AutomationError?) in
+                let outcome = CGEvent(withDataAllocator: nil, data: terminal.data as CFData).map { event in deliver(event, terminal.id) } ?? .failure(AutomationError(.refused))
+                switch outcome {
                 case .success: (terminal.id, nil)
                 case .failure(let failure): (terminal.id, failure)
                 }
@@ -247,7 +249,9 @@ extension InputRoute {
         let releasingFlags = pending.keys.reversed().lazy.reductions(flags) { flags, control in flags.subtracting(control.modifier) }.dropFirst()
         let terminals = zip(pending.reversed(), releasingFlags).enumerated().compactMap { index, pair -> Release.Terminal? in
             let (held, flags) = pair
-            return held.key.release(from: held.value, source: source, flags: flags).map { event in Release.Terminal(control: held.key, id: id(timeline.count + index), event: event) }
+            return held.key.release(from: held.value, source: source, flags: flags)?.data.map { data in
+                Release.Terminal(control: held.key, id: id(timeline.count + index), data: data as Data)
+            }
         }
         let incomplete = terminals.count == pending.count ? [] : [failure(.refused)]
         let release = terminals.isEmpty ? nil : Release(stateID: sourceState, terminals: terminals, deliver: deliver)
