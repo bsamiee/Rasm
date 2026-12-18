@@ -355,7 +355,7 @@ file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
             ? default
             : item.Deserialize<Custom>(options) switch {
                 { } custom => Try.lift(() => LengthUnit.FromCustomUnitSystem(custom.Name, custom.MetersPerUnit)).Run()
-                    .Match(Succ: static unit => unit, Fail: static error => throw new JsonException("Invalid custom length unit", error.ToException())),
+                    .IfFail(static error => throw new JsonException("Invalid custom length unit", error.ToException())),
                 null => throw new JsonException("Missing custom length unit"),
             };
 }
