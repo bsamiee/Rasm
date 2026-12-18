@@ -51,10 +51,13 @@ public sealed class ThemeTests(RasterFixture raster) {
         string ground, string ink, string accent, bool moreContrast, double strong, double soft, double mark) {
         Palette palette = new(new Unicolour(ground), new Unicolour(ink), new Unicolour(accent));
         HostAppearance host = raster.Host with { Palette = palette, Choices = moreContrast ? [DisplayChoice.MoreContrast] : [] };
-        PaneColors colors = Solved(host).Over(Tier.Panel, None);
+        SolvedTheme solved = Solved(host);
+        PaneColors colors = solved.Over(Tier.Panel, None);
+        RoleStyle caption = Cascade.Root(solved, colors, Tier.Panel).Entered(new View.Text("Caption") { Role = TypeRole.Note }).Enclosing;
 
         Assert.All(Seq((Ink.Strong, strong), (Ink.Soft, soft), (Ink.Mark, mark)), row =>
             Assert.InRange(colors.Inked(row.Item1).Contrast(palette.Ground), row.Item2 - 0.002d, 21d));
+        Assert.Equal(Some(colors.Inked(Ink.Soft).ToSKColorF()), caption.Color(caption.Text));
         Assert.InRange(colors.Hued(Angle.FromDegrees(palette.Accent.Oklch.H)).Contrast(palette.Ground), mark - 0.002d, 21d);
     }
 

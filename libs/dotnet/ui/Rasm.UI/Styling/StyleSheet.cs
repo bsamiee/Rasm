@@ -207,8 +207,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ViewStyle s_chosen = new() { Fills = Solid(s_accent), Text = s_onAccent };
     private static readonly ViewStyle s_inked = new() { Fills = Solid(s_strong), Text = s_onInk };
     private static readonly ViewStyle s_outlined = ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_strong)), Text = s_strong };
-    private static readonly ViewStyle s_surface = ViewStyle.Unpainted with { Text = s_strong };
-    private static readonly ViewStyle s_floating = s_surface with { States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Seq(new Stroke(s_mark)) })] };
+    private static readonly ViewStyle s_floating = ViewStyle.Unpainted with { States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Seq(new Stroke(s_mark)) })] };
     private static readonly ViewStyle s_nested = new() { Fills = Solid(s_fill) };
     private static readonly ViewStyle s_quiet = ViewStyle.Unpainted with { Text = s_soft };
     private static readonly HashMap<StyleState, ViewStyle> s_tones = [(StyleState.Hovered, s_nested), (StyleState.Pressed, s_nested), (StyleState.Dragged, s_nested)];
@@ -231,9 +230,9 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     public static StyleSheet Empty { get; } = new(HashMap<StyleRole, ViewStyle>());
 
     public static StyleSheet Base { get; } = new([
-        (StyleRole.Window, new ViewStyle { Fills = Solid(s_ground), Text = s_strong }),
+        (StyleRole.Window, new ViewStyle { Fills = Solid(s_ground) }),
         (StyleRole.Accent, new ViewStyle { Fills = Solid(s_accent), Text = s_onAccent }),
-        (StyleRole.Panel, new ViewStyle { Text = s_strong, Within = [(StyleRole.Card, s_nested)] }),
+        (StyleRole.Panel, new ViewStyle { Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Toolbar, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow)] }),
         (StyleRole.Strip, s_floating),
         (StyleRole.Actions, ViewStyle.Unpainted with { Opacity = Fraction.MinValue, States = [(StyleState.Chosen, s_visible)] }),
@@ -252,14 +251,14 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Lengths = [(StyleLength.Measure, new Metric.Controls(18f)), (StyleLength.Gap, Gap.Cell)],
         }),
         (StyleRole.Sheets, ViewStyle.Unpainted with { Order = StackingOrder.Reverse }),
-        (StyleRole.Sheet, s_surface with { Lengths = [(StyleLength.Inset, new Metric.Gaps(Gap.Cell, 2f)),
+        (StyleRole.Sheet, ViewStyle.Unpainted with { Lengths = [(StyleLength.Inset, new Metric.Gaps(Gap.Cell, 2f)),
             (StyleLength.Gap, new Metric.Gaps(Gap.Row, 2f)), (StyleLength.Measure, new Metric.Controls(14f))] }),
-        (StyleRole.Hud, s_surface with {
+        (StyleRole.Hud, ViewStyle.Unpainted with {
             Lengths = [(StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow)],
             Within = [(StyleRole.Well, new ViewStyle { Lengths = [(StyleLength.Extent, new Metric.Controls(4f))] })],
         }),
-        (StyleRole.Popover, s_surface with { Lengths = [(StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Row), (StyleLength.Measure, new Metric.Controls(24f))] }),
-        (StyleRole.Tooltip, s_surface with { Type = TypeRole.Note, Lengths = [(StyleLength.Inset, Gap.Row),
+        (StyleRole.Popover, ViewStyle.Unpainted with { Lengths = [(StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Row), (StyleLength.Measure, new Metric.Controls(24f))] }),
+        (StyleRole.Tooltip, ViewStyle.Unpainted with { Type = TypeRole.Note, Lengths = [(StyleLength.Inset, Gap.Row),
             (StyleLength.Gap, s_halfRow), (StyleLength.Measure, new Metric.Controls(12f))] }),
         (StyleRole.Tag, s_floating with { States = s_floating.States.AddOrUpdate(StyleState.Refused, s_refused) }),
         (StyleRole.Menu, s_floating),
@@ -342,7 +341,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.EdgeHandle, s_quiet with {
             Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell)],
             Within = [(StyleRole.Chevron, new ViewStyle { Fills = Solid(s_inherited) })],
-            States = [(StyleState.Hovered, s_surface), (StyleState.Focused, s_surface), (StyleState.Pressed, s_surface)],
+            States = [(StyleState.Hovered, ViewStyle.Unpainted), (StyleState.Focused, ViewStyle.Unpainted), (StyleState.Pressed, ViewStyle.Unpainted)],
         }),
         (StyleRole.Spinner, ViewStyle.Unpainted with {
             Strokes = Seq(new Stroke(s_accent)),
