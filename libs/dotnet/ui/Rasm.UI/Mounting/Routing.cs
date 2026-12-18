@@ -227,7 +227,13 @@ public sealed partial record Mount {
 
     // --- [FOCUS]
 
-    private Mount Refocused(Option<Seq<Key>> node) => this with { Keys = Keys.Refocused(node.Map(static path => new Focus(path) { Traversed = true })) };
+    private Mount Refocused(Option<Seq<Key>> node) {
+        Mount focused = this with { Keys = Keys.Refocused(node.Map(static path => new Focus(path) { Traversed = true })) };
+        return (from path in node
+                from tree in Laid.Map.Tree(path)
+                where !Laid.Map.Inert(tree.Pane)
+                select focused.Changed(tree.Reveal(path))).IfNone(focused);
+    }
 
     internal static Option<Focus> Element(HitMap map, Seq<Key> owner, Seq<Key> over)
         => (over.Inits.Rev().TakeWhile(prefix => prefix.Count >= owner.Count).Find(prefix => AccessibilityTree.Presents(map, prefix))

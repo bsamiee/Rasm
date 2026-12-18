@@ -92,11 +92,8 @@ public sealed partial record Mount {
 
     public (Mount Next, Dispatch Dispatch) Advance(NodaTime.Duration now) => Completed(Begun.Elapsed(now), now);
 
-    public (Mount Next, Dispatch Dispatch) Focus(Option<Key> node, NodaTime.Duration now) {
-        Option<Seq<Key>> path = node.Bind(Laid.Resolved);
-        Mount focused = Begun.Refocused(path);
-        return Completed(path.Bind(target => Laid.Map.Tree(target).Map(tree => focused.Changed(tree.Reveal(target)))).IfNone(focused), now);
-    }
+    public (Mount Next, Dispatch Dispatch) Focus(Option<Key> node, NodaTime.Duration now)
+        => Completed(Begun.Refocused(node.Bind(Laid.Resolved)), now);
 
     public (Mount Next, Dispatch Dispatch) Animating(Key pane, HashSet<Key> nodes, NodaTime.Duration now) => Completed(Begun with { Laid = Laid.Animating(pane, nodes) }, now);
 

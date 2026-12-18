@@ -89,7 +89,9 @@ public closed record AccessibilityNotice {
                 from change in toSeq(ElementChange.Items)
                 where change.Differs(before, pair.To)
                 select (AccessibilityNotice)new Changed(pair.To.Key, change))
-            + (prior.Count != shown.Count || shown.Exists(static pair => pair.From.ForAll(before => before.Frame != pair.To.Frame))) switch {
+            + (prior.Count != shown.Count || was.Roots.Map(static node => node.Key) != now.Roots.Map(static node => node.Key)
+                || shown.Exists(static pair => pair.From.ForAll(before => before.Frame != pair.To.Frame || before.Role != pair.To.Role
+                    || before.Children.Map(static node => node.Key) != pair.To.Children.Map(static node => node.Key)))) switch {
                 true => Seq<AccessibilityNotice>(new LayoutChanged(pane)),
                 false => [],
             }
@@ -105,9 +107,16 @@ public closed record AccessibilityNotice {
 file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open) {
     private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered).Strict();
 
-    private HashMap<Key, Seq<Key>> Captions { get; } = toHashMap(Tree.Index.Values.ToSeq()
+    private HashMap<Key, Seq<Seq<Key>>> Labels => field ??= toHashMap(Tree.Layout.Preorder
         .Choose(static layout => layout.View.Spoken.LabelledBy).Distinct()
-        .Choose(key => Tree.Index.Keys.ToSeq().Find(key.Ends).Map(path => (key, path))));
+        .Map(key => (key, Tree.Layout.Preorder.Map(static layout => layout.Path).Filter(key.Ends).Strict())));
+
+    private HashSet<Seq<Key>> Captions => field ??= toHashSet(Tree.Layout.Preorder.Choose(layout =>
+        layout.View.Spoken.LabelledBy.Bind(label => Caption(layout.Path, label))));
+
+    private Option<Seq<Key>> Caption(Seq<Key> source, Key label)
+        => Labels.Find(label).Bind(paths => paths.Find(path => path.Last != Some(label))
+            || toSeq(paths.MaxItemsBy(path => source.AsSpan().CommonPrefixLength(path.AsSpan()))).Head);
 
     internal Trampoline<Seq<AccessibilityNode>> Projected(Seq<LayoutNode> layouts, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner, bool absorbed, Accessible inherited)
         => layouts.Head
@@ -140,7 +149,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                 Orientation = scroller.Axis,
             }).IfNone(Accessible.Derived), []),
             View.Text { Content: var content } when plain && !Masked(layout)
-                => (path, toSeq(Captions.Values).Exists(caption => layout.Path.Take(caption.Count) == caption)
+                => (path, layout.Path.Inits.Exists(Captions.Contains)
                     ? Accessible.Derived with { Role = AccessRole.Text, Value = Some<AccessValue>(new AccessValue.Text(content)) }
                     : Accessible.Derived with { Role = AccessRole.Text, Label = content }, []),
             View.Glyph or View.Image when plain => (path, layout.View.Spoken.Label
@@ -183,7 +192,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
 
     private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owning, bool absorbed, Accessible inherited) {
         (Key key, Accessible accessible, Seq<Act> acts) = Labeled(layout, absorbed);
-        Option<(Key Key, Option<string> Text)> caption = (accessible.LabelledBy || inherited.LabelledBy).Bind(Captions.Find).Bind(Tree.Index.Find)
+        Option<(Key Key, Option<string> Text)> caption = (accessible.LabelledBy || inherited.LabelledBy).Bind(label => Caption(layout.Path, label)).Bind(Tree.Index.Find)
             .Map(static held => (Key: (Key)new Key.Path(held.Path), Text: Contents(held)));
         bool covered = owning.Exists(held => held.Owner.Path == layout.Path) || accessible.Role.Map(static role => role.NamedByContents).IfNone(absorbed);
         return from nested in Projected(layout.Children, owning, covered, accessible.Role

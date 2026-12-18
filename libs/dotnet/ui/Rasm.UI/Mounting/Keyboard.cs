@@ -5,6 +5,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Parts;
+using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 
 namespace Rasm.UI.Mounting;
@@ -33,7 +34,7 @@ internal sealed record Keyboard {
     // --- [TRANSITIONS]
 
     internal Keyboard Refocused(Option<Focus> next)
-        => (next.Map(static focus => focus.Node) == Focused) switch {
+        => (next == Focus || next.Exists(held => !held.Traversed && Focused == Some(held.Node))) switch {
             true => this,
             false => this with { Focus = next },
         };
@@ -96,7 +97,7 @@ internal sealed record Keyboard {
             .Bind(static tree => tree.Shortcuts)
             .Choose(layout => from shortcut in layout.View.Spoken.Shortcut
                               where shortcut.Struck(pressed.Key, pressed.Modifiers) && (Entering.IsNone || !shortcut.Rests)
-                              from target in layout.Preorder.Find(held => AccessibilityTree.Presents(map, held.Path))
+                              from target in layout.Preorder.Find(held => !held.Style.Phase.Has(StyleState.Disabled) && AccessibilityTree.Presents(map, held.Path))
                               select (Shortcut: shortcut, Target: target.Path))
             .Head;
     }
@@ -153,7 +154,7 @@ public sealed partial record Mount {
 
         Option<Mount> Followed()
             => from pending in held.Keys.Pending
-               where now < pending.Due && pending.Next.Struck(key, pressed.Modifiers)
+               where now < pending.Due && pending.Next.Struck(key, pressed.Modifiers) && AccessibilityTree.Presents(map, pending.Node)
                from performed in resting.Addressed(map, new Gesture.Perform(Act.Press), pending.Node)
                select performed;
 
