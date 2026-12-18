@@ -297,7 +297,8 @@ typedef enum rhino_display_pool : uint32_t {
     rhino_display_pool_objects,
     rhino_display_pool_texts,
     rhino_display_pool_characters,
-    rhino_display_pool_geometries
+    rhino_display_pool_geometries,
+    rhino_display_pool_inset_layers
 } rhino_display_pool;
 
 typedef enum rhino_display_event_kind : uint32_t {
@@ -715,6 +716,12 @@ typedef enum __attribute__((flag_enum)) rhino_inset_flags : uint32_t {
     rhino_inset_flags_annotations = 1U << 1U
 } rhino_inset_flags;
 
+typedef struct rhino_inset_layer {
+    rhino_uuid mode;
+    rhino_range objects;
+    rhino_color ink;
+} rhino_inset_layer;
+
 typedef struct rhino_inset {
     rhino_place center;
     rhino_scalar zoom;
@@ -725,6 +732,7 @@ typedef struct rhino_inset {
     rhino_uuid viewport;
     rhino_uuid mode;
     rhino_range objects;
+    rhino_range layers;
     rhino_range section;
     rhino_vector2d sample;
     const void* _Nullable texture;
@@ -793,7 +801,7 @@ typedef struct rhino_span {
 } rhino_span;
 
 typedef struct rhino_display_list {
-    rhino_span pools[rhino_display_pool_geometries + 1];
+    rhino_span pools[rhino_display_pool_inset_layers + 1];
     double scale;
     rhino_range singular;
     rhino_range plural;

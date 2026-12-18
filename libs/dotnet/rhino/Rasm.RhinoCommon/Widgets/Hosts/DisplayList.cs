@@ -125,6 +125,7 @@ internal sealed unsafe class DisplayList {
     private readonly Pool<rhino_primitive> _primitives = new(rhino_display_pool.primitives);
     private readonly Pool<rhino_part> _parts = new(rhino_display_pool.parts);
     private readonly Pool<Guid> _objects = new(rhino_display_pool.objects);
+    private readonly Pool<rhino_inset_layer> _insetLayers = new(rhino_display_pool.inset_layers);
     private readonly Pool<rhino_range> _texts = new(rhino_display_pool.texts);
     private readonly Pool<char> _characters = new(rhino_display_pool.characters);
     private readonly Pool<nint> _geometries = new(rhino_display_pool.geometries);
@@ -132,7 +133,7 @@ internal sealed unsafe class DisplayList {
     public DisplayList() {
         Shapes = [_components, _landmarks, _operations, _scalars, _pieces, _formats, _graduations,
             _stops, _gradients, _styles, _fonts, _readoutRuns, _labelPlaces, _rails, _motions, _joins,
-            _snapCurves, _drags, _primitives, _parts, _objects, _texts, _characters];
+            _snapCurves, _drags, _primitives, _parts, _objects, _texts, _characters, _insetLayers];
         All = [.. Shapes.Append(_values).Append(_geometries).OrderBy(static pool => pool.Kind)];
     }
 
@@ -616,7 +617,7 @@ internal sealed unsafe class DisplayList {
             }],
             Primitive.Inset inset => [new rhino_primitive {
                 kind = rhino_primitive_kind.inset,
-                data = new() { inset = Framed(inset, image) },
+                data = new() { inset = Framed(inset, environment, image) },
             }],
             Primitive.Painting painting => Failing(Fault.Of(RhinoReason.Missing, painting.View), Seq<rhino_primitive>()),
             Primitive.Built { Identity: var identity } => Failing(Fault.Of(RhinoReason.Missing, identity), Seq<rhino_primitive>()),
@@ -701,7 +702,7 @@ internal sealed unsafe class DisplayList {
             CameraPicture picture => Failing(Fault.Of(RhinoReason.Invalid, picture.Identity), Seq<rhino_primitive>()),
         };
 
-    private rhino_inset Framed(Primitive.Inset inset, Func<DisplayImage, rhino_handle> image) {
+    private rhino_inset Framed(Primitive.Inset inset, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
         rhino_inset frame = new() {
             center = Lowered(inset.Center), zoom = Lowered(inset.Zoom), radius = Lowered(inset.Radius), places = Lowered(inset.Places),
             clip = inset.Clip.Map(outline => 1u + Crossed(outline)).IfNone(0u),
@@ -713,11 +714,17 @@ internal sealed unsafe class DisplayList {
         return inset switch {
             Primitive.Inset.Model model when model.Viewport.Exists(static id => id == Guid.Empty) || model.Mode.Exists(static id => id == Guid.Empty)
                 || model.Section.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
+                || model.Layers.Exists(static layer => layer.Mode.Exists(static id => id == Guid.Empty) || layer.Objects.Exists(static id => id == Guid.Empty))
                 => Failing(Fault.Of(RhinoReason.Invalid, model), frame),
             Primitive.Inset.Model model => frame with {
                 viewport = model.Viewport.IfNone(Guid.Empty),
                 mode = model.Mode.IfNone(Guid.Empty),
                 objects = _objects.Add(model.Objects.AsSpan()),
+                layers = _insetLayers.Add(model.Layers.Filter(static layer => !layer.Objects.IsEmpty), layer => new rhino_inset_layer {
+                    objects = _objects.Add(layer.Objects.AsSpan()),
+                    mode = layer.Mode.IfNone(Guid.Empty),
+                    ink = layer.Ink.Map(ink => Colors(ink, environment, floor: 0d, opaque: true).Shown).IfNone(default(rhino_color)),
+                }),
                 section = Lowered(model.Section.ToSeq().Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), At),
                 edge = Lowered(model.Fit.ToSeq(), fit => Lowered(fit.Edge)),
                 minimum = model.Fit.Map(fit => Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
@@ -1015,7 +1022,7 @@ internal sealed unsafe class DisplayList {
                 or rhino_display_pool.formats or rhino_display_pool.graduations or rhino_display_pool.stops or rhino_display_pool.gradients
                 or rhino_display_pool.fonts or rhino_display_pool.label_places or rhino_display_pool.rails or rhino_display_pool.joins
                 or rhino_display_pool.snap_curves or rhino_display_pool.objects or rhino_display_pool.texts or rhino_display_pool.characters
-                or rhino_display_pool.geometries => None,
+                or rhino_display_pool.geometries or rhino_display_pool.inset_layers => None,
         };
 
     private static rhino_range Dragged(rhino_part part) => new() { first = part.input.drag, count = part.input.kind is rhino_input_kind.hold ? 1u : 0u };

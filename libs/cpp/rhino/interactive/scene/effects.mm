@@ -2,6 +2,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
 #include <dispatch/data.h>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -413,6 +414,7 @@ struct Capture {
 
     struct Shot {
         std::shared_ptr<const CDisplayPipelineAttributes> display{};
+        std::vector<std::optional<CDisplayPipelineAttributes>> layer_modes{};
         std::shared_ptr<const ON_PostEffects> post_effects{};
         std::shared_ptr<const CRhinoAppAppearanceSettings> appearance{};
         std::vector<ON_3dmObjectAttributes> object_attributes{};
@@ -582,6 +584,17 @@ struct Capture {
             const bool same = pipeline && pipeline->ClonedFrom() == parent.RuntimeSerialNumber();
             const auto* const channel = parent.ChannelAttrs();
             const bool regenerated = slot.frame != current->serial && (!same_viewport || channel == nullptr || channel->m_bFramebufferCleared);
+            const auto layers = slice(reader.rows().inset_layers, inset.layers);
+            const auto subjects = [&](const rhino_inset_layer& layer) { return slice(reader.rows().objects, layer.objects); };
+            const auto owned = [&](ON_UUID object) { return std::ranges::any_of(layers, [&](const rhino_inset_layer& layer) { return std::ranges::contains(subjects(layer), object); }); };
+            const auto group = [&](ON_UUID object) -> std::optional<const rhino_inset_layer&> {
+                const auto found = std::ranges::find_if(layers, [&](const rhino_inset_layer& layer) { return std::ranges::contains(subjects(layer), object); });
+                return found == layers.end() ? std::nullopt : std::optional<const rhino_inset_layer&>{*found};
+            };
+            const auto layer_mode = [](const rhino_inset_layer& layer) static -> const CDisplayPipelineAttributes* {
+                const auto id = std::bit_cast<ON_UUID>(layer.mode);
+                return ON_UuidIsNil(id) ? nullptr : CRhinoDisplayAttrsMgr::FindDisplayAttrs(id);
+            };
             const auto capture = [&](const auto& found) -> std::expected<id<MTLTexture>, values::Rhino_error> {
                 const CRhinoDocProperties& properties = document.Properties();
                 const ON_3dmRenderSettings& render_settings = properties.RenderSettings();
@@ -590,13 +603,24 @@ struct Capture {
                 const ON_SHA1_Hash source_hash = source_hash_of(*source, document_serial);
                 const ON_SHA1_Hash environment_hash = environment_hash_of(document, viewport_id);
                 ON_SHA1 drawn;
-                std::ranges::for_each(found, [&](const CRhinoObject& object) { accumulate_object_state(drawn, object, viewport_id); });
+                std::ranges::for_each(found, [&](const CRhinoObject& object) {
+                    accumulate_object_state(drawn, object, viewport_id);
+                    const auto layer = group(object.ModelObjectId());
+                    drawn.AccumulateId(layer.transform([](const rhino_inset_layer& row) static { return std::bit_cast<ON_UUID>(row.mode); }).value_or(ON_nil_uuid));
+                    drawn.AccumulateUnsigned32(layer.transform([](const rhino_inset_layer& row) static { return row.ink.argb; }).value_or(0U));
+                });
                 const ON_SHA1_Hash objects_hash = drawn.Hash();
                 const auto object_attributes_of = [](const CRhinoObject& object) static -> const ON_3dmObjectAttributes& { return object.Attributes(); };
                 const auto object_material_of = [](const CRhinoObject& object) static -> const ON_Material& { return object.ObjectMaterial(); };
                 const auto matches = [&](const Shot& held) {
                     return held.projection == projection && held.source == source_hash && held.environment == environment_hash && held.objects == objects_hash && held.section == section
                            && held.display != nullptr && *held.display == *attributes && held.model_units == properties.ModelUnitsAndTolerances()
+                           && std::ranges::equal(held.layer_modes,
+                               layers,
+                               [&](const std::optional<CDisplayPipelineAttributes>& saved, const rhino_inset_layer& layer) {
+                                   const auto* const current_mode = layer_mode(layer);
+                                   return saved ? current_mode != nullptr && *saved == *current_mode : current_mode == nullptr;
+                               })
                            && held.page_units == properties.PageUnitsAndTolerances() && held.post_effects != nullptr && *held.post_effects == render_settings.PostEffects()
                            && held.grid == app_settings.GridSettings() && held.appearance != nullptr && *held.appearance == app_settings.AppearanceSettings()
                            && std::ranges::equal(held.object_attributes, found, std::equal_to{}, std::identity{}, object_attributes_of)
@@ -609,6 +633,9 @@ struct Capture {
                 const auto build_shot = [&] {
                     return Shot{
                         .display = std::make_shared<const CDisplayPipelineAttributes>(*attributes),
+                        .layer_modes = layers | std::views::transform([&](const rhino_inset_layer& layer) {
+                            return values::borrowed(layer_mode(layer)).transform([](const CDisplayPipelineAttributes& skin) static { return skin; });
+                        }) | std::ranges::to<std::vector>(),
                         .post_effects = std::make_shared<const ON_PostEffects>(render_settings.PostEffects()),
                         .appearance = std::make_shared<const CRhinoAppAppearanceSettings>(app_settings.AppearanceSettings()),
                         .object_attributes = found | std::views::transform(object_attributes_of) | std::ranges::to<std::vector>(),
@@ -623,9 +650,33 @@ struct Capture {
                         .objects = objects_hash
                     };
                 };
-                const auto draw = [&](const ObjectArray& objects) -> id<MTLTexture> {
+                const auto draw = [&]() -> std::expected<id<MTLTexture>, values::Rhino_error> {
                     CRhinoViewport& destination = port ? *port : *(port = std::make_unique<CRhinoViewport>());
                     destination.CopyFrom(*source, false, true);
+                    std::vector<std::unique_ptr<CRhinoObject>> duplicates;
+                    const auto selected = [&](const CRhinoObject& object) -> std::expected<const CRhinoObject*, values::Rhino_error> {
+                        const auto layer = group(object.ModelObjectId());
+                        const auto changed = [&](const rhino_inset_layer& appearance) {
+                            std::unique_ptr<CRhinoObject> duplicate{object.DuplicateRhinoObject()};
+                            return values::present(duplicate.get(), values::Rhino_error::declined).and_then([&](CRhinoObject& preview) {
+                                CRhinoObjectAttributes& settings = preview.Attributes();
+                                const auto id = std::bit_cast<ON_UUID>(appearance.mode);
+                                ON_DisplayMaterialRef reference;
+                                reference.m_viewport_id = destination.ViewportId();
+                                reference.m_display_material_id = id;
+                                const auto color = [&] -> const CRhinoObject* {
+                                    std::ranges::for_each(appearance.ink.argb != 0U ? std::optional{appearance.ink} : std::nullopt, [&](rhino_color ink) {
+                                        settings.SetColorSource(ON::color_from_object);
+                                        settings.m_color = values::color_of(ink);
+                                    });
+                                    return duplicates.emplace_back(std::move(duplicate)).get();
+                                };
+                                return values::require(ON_UuidIsNil(id) || settings.AddDisplayMaterialRef(reference), values::Rhino_error::declined).transform(color);
+                            });
+                        };
+                        return layer && (!ON_UuidIsNil(std::bit_cast<ON_UUID>(layer->mode)) || layer->ink.argb != 0U) ? changed(*layer)
+                                                                                                                      : std::expected<const CRhinoObject*, values::Rhino_error>{&object};
+                    };
                     std::ranges::for_each(section, [&destination](const ON_PlaneEquation& equation) {
                         ON_ClippingPlaneInfo clip;
                         clip.m_plane_equation = equation;
@@ -635,7 +686,7 @@ struct Capture {
                         view.m_clipping_planes.Append(clip);
                         destination.SetView(view);
                     });
-                    const auto raster = [&] -> id<MTLTexture> {
+                    const auto raster = [&](const ObjectArray& objects) -> id<MTLTexture> {
                         auto* const copy = same ? pipeline.get() : (pipeline = std::unique_ptr<CRhinoDisplayPipeline>{parent.ClonePipeline(destination)}).get();
                         CRhinoDib& buffer = bitmap && bitmap->Width() == side && bitmap->Height() == side ? *bitmap : *(bitmap = std::make_unique<CRhinoDib>(side, side, 32));
                         CDisplayPipelineAttributes style{*attributes};
@@ -658,16 +709,21 @@ struct Capture {
                         };
                         return values::present(copy, values::Rhino_error::missing).and_then(sample).transform(store).value_or(nil);
                     };
-                    return destination.SetVP(camera, BOOL32{1}, BOOL32{0}) ? raster() : nil;
+                    return values::require(destination.SetVP(camera, BOOL32{1}, BOOL32{0}), values::Rhino_error::declined).and_then([&] {
+                        return values::traverse(found, selected).and_then([](const auto& entries) static { return values::simple_array_of(entries, std::identity{}); }).transform(raster);
+                    });
                 };
-                return fresh ? std::expected<id<MTLTexture>, values::Rhino_error>{slot.texture}
-                             : values::simple_array_of(found, [](const CRhinoObject& object) -> const CRhinoObject* { return &object; }).transform(draw);
+                return fresh ? std::expected<id<MTLTexture>, values::Rhino_error>{slot.texture} : draw();
             };
-            return attributes == nullptr ? nil
-                                         : values::traverse(slice(reader.rows().objects, inset.objects),
-                                               [document_serial](ON_UUID object) { return values::present(CRhinoObject::FromId(document_serial, object), values::Rhino_error::missing); })
-                                               .and_then(capture)
-                                               .value_or(nil);
+            const auto styled = layers | std::views::transform(subjects) | std::views::join | std::ranges::to<std::vector>();
+            const auto ids = std::views::concat(slice(reader.rows().objects, inset.objects) | std::views::filter(std::not_fn(owned)), styled) | std::ranges::to<std::vector>();
+            const bool repeated = (styled | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()).size() != styled.size();
+            return attributes == nullptr || repeated
+                           || std::ranges::any_of(layers, [&](const rhino_inset_layer& layer) { return !ON_UuidIsNil(std::bit_cast<ON_UUID>(layer.mode)) && layer_mode(layer) == nullptr; })
+                       ? nil
+                       : values::traverse(ids, [document_serial](ON_UUID object) { return values::present(CRhinoObject::FromId(document_serial, object), values::Rhino_error::missing); })
+                             .and_then(capture)
+                             .value_or(nil);
         };
         return available && (!cut || section) ? framed().transform(render).value_or(nil) : nil;
     }

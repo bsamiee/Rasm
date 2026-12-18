@@ -138,6 +138,7 @@ struct Rows {
     std::vector<rhino_part> parts;
     std::vector<rhino_range> texts;
     std::vector<ON_UUID> objects;
+    std::vector<rhino_inset_layer> inset_layers;
     std::vector<Font> fonts;
     std::vector<Geometry> geometries;
     ankerl::unordered_dense::map<std::uint64_t, ON_wString> strings;

@@ -2,6 +2,7 @@ using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Rhino.DocObjects;
@@ -183,10 +184,16 @@ public closed record Primitive {
 
         public Option<Curve> Clip { get; init; }
 
+        public sealed record Layer(Seq<Guid> Objects) {
+            public Option<Guid> Mode { get; init; }
+            public Option<ColorBinding> Ink { get; init; }
+        }
+
         public sealed record Model(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Inset(Center, Zoom, Radius) {
             public Option<Guid> Viewport { get; init; }
             public Option<Guid> Mode { get; init; }
             public Seq<Guid> Objects { get; init; }
+            public Seq<Layer> Layers { get; init; }
             public Option<Plane> Section { get; init; }
             public Option<(ScalarPoint Edge, Scalar Minimum)> Fit { get; init; }
             public Option<DisplayImage.Pixels> Annotations { get; init; }
