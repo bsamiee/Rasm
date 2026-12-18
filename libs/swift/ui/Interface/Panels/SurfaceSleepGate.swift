@@ -29,7 +29,8 @@ struct SurfaceSleepState: Equatable, Sendable {
     private(set) var state: SurfaceSleepState {
         didSet {
             let updated = state.activity
-            updated == oldValue.activity ? () : broadcast.yield(updated)
+            let transition = updated == oldValue.activity ? nil : updated
+            _ = transition.map(broadcast.yield)
         }
     }
 
