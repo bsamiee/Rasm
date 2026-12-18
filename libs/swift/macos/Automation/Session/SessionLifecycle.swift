@@ -521,12 +521,13 @@ extension ApplicationSession {
             case (false, false): nil
             }
         let status: InstanceState.Activity.Status =
-            switch source {
-            case let source?:
+            switch (source, thread) {
+            case (let source?, let sampled?): .unresponsive(thread: sampled, source: source)
+            case (let source?, nil):
                 .unresponsive(
-                    thread: try thread ?? AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process).state },
+                    thread: try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process).state },
                     source: source)
-            case nil: .init(ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting))
+            case (nil, _): .init(ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting))
             }
         let usage =
             source != nil
