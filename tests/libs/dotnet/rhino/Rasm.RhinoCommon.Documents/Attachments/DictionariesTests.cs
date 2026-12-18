@@ -8,6 +8,8 @@ using Rasm.Traversals;
 using Rhino.Collections;
 using Rhino.DocObjects;
 using Rhino.FileIO;
+using Rhino.PlugIns;
+using Rhino.Runtime;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Attachments;
@@ -16,6 +18,8 @@ namespace Rasm.RhinoCommon.Documents.Tests.Attachments;
 
 [Guid("a7ae8c26-b958-451c-b90c-485b22eb8666")]
 public sealed class SurveyData : AttachedDocuments;
+
+public sealed class ArchivePlugIn : PlugIn;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -67,6 +71,7 @@ public sealed class DictionariesTests(Fixtures fixtures) {
     public async Task RevisingACopiedAttachmentCannotChangeTheOriginalsArchivedRecord() {
         string path = await fixtures.PathAsync("copies.3dm");
         (Guid kept, Guid revised) = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from registered in IO.lift(static () => Assert.IsType<ArchivePlugIn>(HostUtils.CreatePlugIn(typeof(ArchivePlugIn), printDebugMessages: false)))
             from original in use(static () => new LineCurve(Point3d.Origin, new Point3d(1, 0, 0)))
             from placed in new AttachmentAddress.Attached(original, "Schedules", static () => new SurveyData()).Use(s_now,
                 static store => store.Run(Document.Put("Doors", "West", 37, s_integer)))
@@ -84,14 +89,15 @@ public sealed class DictionariesTests(Fixtures fixtures) {
             select (first, second)));
 
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
-        Assert.All(Seq((Id: kept, Count: 37), (Id: revised, Count: 41)), row =>
-            Assert.True(Assert.IsType<File3dmObject>(reopened.Objects.FindId(row.Id)).TryReadUserData(typeof(SurveyData).GUID, readFromAttributes: false, (_, reader) => {
-                Assert.True(reader.ReadDictionary().TryGetDictionary("Schedules", out ArchivableDictionary schedules));
-                Assert.True(schedules.TryGetDictionary("Doors", out ArchivableDictionary doors));
-                Assert.True(doors.TryGetDictionary("West", out ArchivableDictionary entry));
-                Assert.True(entry.TryGetBytes(nameof(CodecKind.Json), out byte[] bytes));
-                return JsonSerializer.Deserialize<int>(bytes) == row.Count;
-            })));
+        Assert.All(Seq((Id: kept, Count: 37), (Id: revised, Count: 41)), row => {
+            File3dmObject saved = Assert.IsType<File3dmObject>(reopened.Objects.FindId(row.Id));
+            SurveyData data = Assert.IsType<SurveyData>(saved.Geometry.UserData.Find(typeof(SurveyData)));
+            Assert.True(data.Documents.TryGetDictionary("Schedules", out ArchivableDictionary schedules));
+            Assert.True(schedules.TryGetDictionary("Doors", out ArchivableDictionary doors));
+            Assert.True(doors.TryGetDictionary("West", out ArchivableDictionary entry));
+            Assert.True(entry.TryGetBytes(nameof(CodecKind.Json), out byte[] bytes));
+            Assert.Equal(row.Count, JsonSerializer.Deserialize<int>(bytes));
+        });
     }
 
     // --- [OWNERSHIP]

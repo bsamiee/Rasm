@@ -96,7 +96,7 @@ public sealed record CustomObjectDefinition<T>(
         => (from tolerances in Tolerances.Read(doc, Space.Model)
             let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
             from geometry in Scopes.Acquired(Build(conditions, state))
-            from shell in IO.lift(() => Write(geometry, state).Bind(_ => Shell(geometry)))
+            from shell in Scopes.Transfer(IO.lift(() => Shell(geometry)), owner => IO.lift(() => Write(owner.Geometry, state)).Map(_ => owner))
             select shell).Bracket();
 
     // --- [CALLBACKS]

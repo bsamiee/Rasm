@@ -19,11 +19,15 @@ public static class UnitText {
     public static IO<double> ParseNumber(string text, Option<StringParserSettings> settings = default) => IO.lift(() => Parsed(text, LengthUnit.None, Settings(settings)));
 
     private static Fin<double> Parsed(string text, LengthUnit unit, StringParserSettings settings) {
-        using LengthValue parsed = LengthValue.Create(text, settings, out bool whole);
-        return whole && !parsed.IsUnset() && (!LengthUnit.IsNone(in unit) || LengthUnit.IsNone(parsed.Units))
-            && parsed.Length(unit) is var length && RhinoMath.IsValidDouble(length)
-            ? length
-            : Fault.Of(RhinoReason.Unreadable, text);
+        Rhino.UnitSystem written = Rhino.UnitSystem.None;
+        StringParserSettings? results = null;
+        int count = StringParser.ParseLengthExpession(text, 0, -1, settings, Rhino.UnitSystem.None, out double value, ref results, ref written);
+        return (count > 0 && count == text.Length && RhinoMath.IsValidDouble(value), written) switch {
+            (true, Rhino.UnitSystem.None) => value,
+            (true, _) when !LengthUnit.IsNone(in unit) && LengthUnit.IsKnownLengthUnit(written, out LengthUnit source)
+                && value * LengthUnit.Scale(in source, in unit) is var length && RhinoMath.IsValidDouble(length) => length,
+            _ => Fault.Of(RhinoReason.Unreadable, text),
+        };
     }
 
     // --- [SCALES]

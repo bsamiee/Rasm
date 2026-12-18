@@ -1,5 +1,5 @@
 M:Rhino.Display.DisplayBitmap.Update(System.Drawing.Bitmap);Flips images vertically while its constructor does not, create `new DisplayBitmap(bitmap)` per change and dispose the old one
-M:Rhino.ScaleValue.Create(System.String,Rhino.Input.StringParserSettings);Accepts a scale prefix without reporting trailing input, parse each length with `LengthValue.Create` and check `parsedAll`
+M:Rhino.ScaleValue.Create(System.String,Rhino.Input.StringParserSettings);Accepts a scale prefix without reporting trailing input. Check the length consumed by `StringParser.ParseLengthExpession` on both sides
 M:Rhino.Geometry.Brep.CreateBlendSurface(Rhino.Geometry.BrepFace,Rhino.Geometry.BrepEdge,Rhino.Geometry.Interval,System.Boolean,Rhino.Geometry.BlendContinuity,Rhino.Geometry.BrepFace,Rhino.Geometry.BrepEdge,Rhino.Geometry.Interval,System.Boolean,Rhino.Geometry.BlendContinuity);Reads the active document's tolerance, pass `BlendSurfaceOptions` and a tolerance
 M:Rhino.Geometry.Mesh.CreateBooleanUnion(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh});Passes no tolerance, call the overload taking a tolerance or `MeshBooleanOptions`
 M:Rhino.Geometry.Mesh.CreateBooleanDifference(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh},System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh});Passes no options, call the overload taking `MeshBooleanOptions`

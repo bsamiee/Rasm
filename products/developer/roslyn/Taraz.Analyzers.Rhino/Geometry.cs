@@ -250,6 +250,7 @@ public sealed class IgnoredArgumentRule() : RuleSource(Descriptors.s_ignoredArgu
         ISymbol? point = host.Members("P:Rhino.Geometry.Intersect.IntersectionEvent.IsPoint").SingleOrDefault();
         ISymbol? overlap = host.Members("P:Rhino.Geometry.Intersect.IntersectionEvent.IsOverlap").SingleOrDefault();
         INamedTypeSymbol? singlePoint = host.Type("T:Rhino.Geometry.Point");
+        INamedTypeSymbol? userData = host.Type("T:Rhino.DocObjects.Custom.UserData");
         ImmutableArray<ISymbol> pointData = host.Members("P:Rhino.Runtime.CommonObject.UserDictionary", "P:Rhino.Runtime.CommonObject.UserData");
         ImmutableArray<ISymbol> orientation = host.Members("M:Rhino.Geometry.Curve.ClosedCurveOrientation");
         ISymbol? project = host.Members("M:Rhino.Geometry.Curve.ProjectToPlane(Rhino.Geometry.Curve,Rhino.Geometry.Plane)").SingleOrDefault();
@@ -310,6 +311,15 @@ public sealed class IgnoredArgumentRule() : RuleSource(Descriptors.s_ignoredArgu
             };
 
         return [
+            new Rule.Call(host.Members("O:Rhino.FileIO.File3dmObject.TryReadUserData"), (found, analysis) => {
+                if (userData is not null && found is IInvocationOperation {
+                    Parent: IArgumentOperation { Parameter.Name: "condition", Parent: IInvocationOperation { TargetMethod.Name: "Unless" or "True" or "ThrowIfFalse" } },
+                } call && Argument(call, 0) is IPropertyReferenceOperation {
+                    Property.Name: nameof(Type.GUID), Instance: ITypeOfOperation { TypeOperand: var type },
+                } && Derives(type, userData) && Same(type.ContainingAssembly, analysis.ContainingSymbol.ContainingAssembly))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_ignoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod),
+                        type.Name, "the data is opaque. Read registered classes through UserData.Find"));
+            }),
             new Rule.Call(host.Members("M:Rhino.Geometry.GeometryBase.DataCRC(System.UInt32)"), (found, analysis) => {
                 if (singlePoint is not null && found is IInvocationOperation { Instance: { } geometry } call && Same(Stripped(geometry).Type, singlePoint))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_ignoredArgument, call.Syntax.GetLocation(), Label(call.TargetMethod),
