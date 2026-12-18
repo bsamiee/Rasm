@@ -1,6 +1,7 @@
 internal import EffectsLayout
 internal import Interface
 @unsafe @preconcurrency public import Metal
+internal import QuartzCore
 public import Rendering
 
 // --- [MODELS] --------------------------------------------------------------------------

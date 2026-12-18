@@ -110,7 +110,8 @@ public enum LightingEffect: DrawnEffect {
         fileprivate var sampled: (spectra: FlareSpectra, colors: [SIMD4<Float>]) {
             let ramps = [hotspot, starburst, bar, ring, ghosts].map(\.samples)
             let sizes = ramps.map(\.count)
-            let records = zip(sizes.reductions(0, +), sizes).map { first, count in FlareRamp(first: UInt32(first), count: UInt32(count), offset: 0) }
+            let starts = sizes.reductions(0, +)
+            let records = zip(starts, sizes).map { first, count in FlareRamp(first: UInt32(first), count: UInt32(count), offset: 0) }
             return (FlareSpectra(hotspot: records[0], starburst: records[1], bar: records[2], ring: records[3], ghosts: records[4]), ramps.flatMap(\.self))
         }
     }
