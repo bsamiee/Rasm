@@ -173,11 +173,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private IO<Unit> Reread(RenderFrame frame)
         => Serialized(from read in frame.Read(s_rgba.Channel)
                       let light = FrameLayers.Framed(read, FrameLayers.Light(_run.Working), Extent, Extent)
-                      from written in IO.lift(() => TexturePool.Written(_rgba.Texture, light))
-                      from replaced in _light.SwapIO(_ => light)
-                      from digested in IO.lift(() => _digest = TexturePool.Digest(light))
-                      from cleared in IO.lift(() => Interlocked.Exchange(ref _proxy, value: null)?.Dispose())
-                      from announced in _changes.Post(unit)
+                      let digest = TexturePool.Digest(light)
+                      from refreshed in when(digest != _digest,
+                          from written in IO.lift(() => TexturePool.Written(_rgba.Texture, light))
+                          from replaced in _light.SwapIO(_ => light)
+                          from digested in IO.lift(() => _digest = digest)
+                          from cleared in IO.lift(() => Interlocked.Exchange(ref _proxy, value: null)?.Dispose())
+                          from announced in _changes.Post(unit)
+                          select unit).As()
                       select unit);
 
     // --- [PICTURES]

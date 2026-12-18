@@ -196,7 +196,7 @@ internal static class RenderPicture {
                     MTLPixelFormat.RGBA32Float, needs: isolated.Mask.Needs).Map(static ran => new CameraFrame(ran.Picture)),
                 PictureKind.Film film => Differenced(cache, room.Picture, frame, film, extent,
                     static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))).Map(static texture => new CameraFrame(texture)),
-                PictureKind.ModelCapture model => Model(cache, room, room.Now.Id, model, extent).Map(static texture => new CameraFrame(texture)),
+                PictureKind.ModelCapture model => Model(cache, room, room.Picture.SourceId, model, extent).Map(static texture => new CameraFrame(texture)),
             }).Map(picture => picture with { Tones = room.Picture.Tones });
 
     private static IO<CameraFrame> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent)

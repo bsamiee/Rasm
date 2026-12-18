@@ -89,13 +89,13 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
 
         IO<Exposure> Open(Guid id, int moment, Option<DateTime> written,
-            Func<DocumentMark, IO<Option<GradedFrame>>> frame, IO<Option<GradedFrame>> previous, Option<RenderSession> session = default)
+            Func<DocumentMark, IO<Option<GradedFrame>>> frame, IO<Option<GradedFrame>> previous, Option<RenderSession> session = default, bool final = false)
             => Scopes.Replace(slot,
                 from mark in Scopes.Acquired(DocumentEvents.Since(doc))
                 from current in Scopes.Acquired(frame(mark))
                 from prior in Scopes.Acquired(previous)
                 from revision in changed
-                let exposure = new Exposure(id, moment, written, current, prior, mark, session.Map(static found => found.Id))
+                let exposure = new Exposure(id, moment, written, current, prior, mark, session.Map(static found => found.Id), final)
                 from edited in mark.Changed.PerTurn().Within(_ => exposure.Edit.SwapIO(static number => number + 1).Bind(_ => arrived.Post(unit)))
                 from observed in session.Traverse(found => found.Events.Of<RenderWindowEvent.SessionStateChanged>()
                     .Within(_ => arrived.Post(unit), Delivery.Posted)).As()
@@ -113,6 +113,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from state in session.Traverse(static found => found.State.Map(status => (found.Id, State: status))).As()
             let stopped = state.Filter(static item => item.State.Valuable
                 && (item.State.Canceled || item.State.Status is RenderStatus.Canceled or RenderStatus.Aborted or RenderStatus.Failed))
+            let final = stopped.IsSome || state.Exists(static item => item.State.Status is RenderStatus.Completed)
             let inProgress = state.Exists(static item => item.State.Status is RenderStatus.Rendering or RenderStatus.Paused)
                 || stopped.Exists(item => shown.DismissedStop != Some(item.Id) && held.Exists(opened => opened.Id == item.Id))
             from selected in shown.Entry.Filter(_ => !inProgress).Match(
@@ -121,14 +122,14 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                         .Map(static value => IO.pure(value)).IfNone(() => Open(entry, shown.Moment, written,
                             _ => KeptFrames.Find(doc, entry, shown.Moment, KeptSize.Picture, written: written),
                             KeptFrames.Find(doc, entry, shown.Moment, KeptSize.Picture, KeptSlot.Previous))).Map(static value => Some(value))),
-                None: () => session.Filter(found => held.ForAll(prior => prior.Id != found.Id)
+                None: () => session.Filter(found => held.ForAll(prior => prior.Id != found.Id || final && !prior.Final)
                         && state.Exists(static item => item.State.Valuable || item.State.Status is RenderStatus.Rendering or RenderStatus.Completed))
                     .Match(Some: found => Open(found.Id, 0, None, mark =>
                             from stamp in mark.Stamp
                             from run in DarkroomEffect.Definition.Run(Some(doc), stack)
                             from camera in found.Camera
                             from opened in GradedFrame.Open(run, found, camera, Some(stamp))
-                            select Some(opened), IO.pure(Option<GradedFrame>.None), Some(found)).Map(static value => Some(value)),
+                            select Some(opened), IO.pure(Option<GradedFrame>.None), Some(found), final).Map(static value => Some(value)),
                         None: () => IO.pure(held.Filter(static prior => prior.Written.IsNone))))
             from revision in revisions.ValueIO
             from picture in selected.Traverse(exposure => exposure.Read(revision, stack, shown.Scope)).As()
@@ -154,11 +155,12 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     }
 
     private sealed class Exposure(Guid id, int moment, Option<DateTime> written, Option<GradedFrame> frame, Option<GradedFrame> previous,
-        DocumentMark mark, Option<Guid> session) {
+        DocumentMark mark, Option<Guid> session, bool final) {
         public Guid Id => id;
         public int Moment => moment;
         public Option<DateTime> Written => written;
         public Option<Guid> Session => session;
+        public bool Final => final;
         public Atom<long> Edit { get; } = Atom(0L);
 
         private readonly Atom<Option<(EffectChain Stack, ScopeKind Scope, PictureReading Picture)>> _grade =
