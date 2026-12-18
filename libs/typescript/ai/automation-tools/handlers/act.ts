@@ -183,20 +183,19 @@ const Act = {
                         Stream.mapEffect(
                             Effect.fnUntraced(function* (group) {
                                 const { operation, step } = Array.headNonEmpty(group);
-                                const drawn = yield* Option.map(operation, (payload) =>
-                                    linked(target.row).pipe(
-                                        Effect.flatMap(
-                                            Option.match({
-                                                onNone: () =>
-                                                    payload._tag === 'pointer'
-                                                        ? Effect.succeedNone
-                                                        : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name),
-                                                onSome: (from) => Effect.asSome(from.operate(payload)),
-                                            }),
+                                const drawn = yield* Option.match(operation, {
+                                    onNone: () => Effect.succeedNone,
+                                    onSome: (payload) =>
+                                        linked(target.row).pipe(
+                                            Effect.flatMap(
+                                                Option.match({
+                                                    onNone: () => (payload._tag === 'pointer' ? Effect.succeedNone : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name)),
+                                                    onSome: (from) => Effect.asSome(from.operate(payload)),
+                                                }),
+                                            ),
+                                            Effect.match({ onSuccess: Option.map(Result.succeed), onFailure: (error) => Option.some(Result.fail(AutomationError.normalize(error))) }),
                                         ),
-                                        Effect.match({ onSuccess: Option.map(Result.succeed), onFailure: (error) => Option.some(Result.fail(AutomationError.normalize(error))) }),
-                                    ),
-                                ).pipe(Effect.transposeOption, Effect.map(Option.flatten));
+                                });
                                 const source = recording ? Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(targetRef(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]) : Option.none();
                                 const delivered = yield* Option.isNone(drawn)
                                     ? Effect.asSome(server.act({ instance: live.instance, steps: Array.map(group, Struct.get('step')), ...policy, ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }))
