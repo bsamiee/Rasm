@@ -89,7 +89,7 @@ internal sealed class DarkroomEffect : StackEffect<DarkroomEffect>, IDefined<Sta
             .Bind(static snapshots => snapshots.Register);
 
     internal static IO<Unit> Requested
-        => DocumentEvents.PropertiesChanged.Marks.Within(
+        => DocumentEvents.PropertiesChanged.Marks().Within(
                 static serial => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread
                     .Bind(found => found.Traverse(static doc => EffectList.State<DarkroomEffect, EffectChain>(doc)
                         .Bind(stack => ChannelRequest.Include(doc, stack.Channels))).As()).Map(unit),

@@ -208,7 +208,7 @@ internal sealed record LookLibrary {
     public static IO<Unit> Edit(RhinoDoc doc, LookEdit edit, string commitName)
         => Written(doc, new(commitName, library => library.Applied(edit)), edit is LookEdit.Saved { Look: Look.Stack stack } ? Some(stack) : None);
 
-    private static Source<Unit> Documents(RhinoDoc doc) => (DocumentEvents.PropertiesChanged.In(doc).Signal + DocumentEvents.UndoRedone.In(doc).Signal + HostEvent.Of(s_edited).Signal).Feed;
+    private static Source<Unit> Documents(RhinoDoc doc) => (DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.UndoRedone.In(doc).Signal() + HostEvent.Of(s_edited).Signal()).Feed;
 
     private static IO<Seq<Look>> Documented(RenderSettingsSource source)
         => RenderSettingsSource.Dictionary(source).Load(s_document)

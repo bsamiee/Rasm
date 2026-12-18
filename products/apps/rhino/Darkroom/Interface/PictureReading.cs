@@ -96,7 +96,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 from prior in Scopes.Acquired(previous)
                 from revision in changed
                 let exposure = new Exposure(id, moment, written, current, prior, mark)
-                from edited in mark.Changed.PerTurn.Within(_ => exposure.Edit.SwapIO(static number => number + 1).Bind(_ => arrived.Post(unit)))
+                from edited in mark.Changed.PerTurn().Within(_ => exposure.Edit.SwapIO(static number => number + 1).Bind(_ => arrived.Post(unit)))
                 from watched in current.Traverse(graded => Scopes.Forked(graded.Changed.ReduceIO(unit, (_, _) =>
                     changed.Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))))).As()
                 select exposure).Scoped(Some(cache.Lifetime));
@@ -145,8 +145,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             IO.env.Bind(scope => IO.liftVAsync(() => cache.Reading.Writer.WriteAsync(unit, scope.Token).ToUnit())
                 .Bind(_ => read.Bracket().Scoped(Some(scope)).Ensuring(IO.lift(() => ignore(cache.Reading.Reader.TryRead(out _))))).Uninterrupted),
             Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source,
-                RenderWindowEvent.Events.Of<RenderWindowEvent.SessionStateChanged>().Signal.Feed,
-                RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal.Feed, CameraSource.Live(doc, target).Signal.Feed));
+                RenderWindowEvent.Events.Of<RenderWindowEvent.SessionStateChanged>().Signal().Feed,
+                RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal().Feed, CameraSource.Live(doc, target).Signal().Feed));
     }
 
     private sealed class Exposure(Guid id, int moment, Option<DateTime> written, Option<GradedFrame> frame, Option<GradedFrame> previous, DocumentMark mark) {

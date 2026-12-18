@@ -96,7 +96,7 @@ internal static partial class QueueRun {
     // --- [READS]
 
     public static ReadModel<RunReading> Reading { get; } = new(RenderQueue.Marks, Read) {
-        AllDocuments = HostEvent.Of(s_beats).Signal
+        AllDocuments = HostEvent.Of(s_beats).Signal()
             + HostEvent.Of(new Source<Unit>(SourceT.foreverM(Settings.Bind(static settings => IO.yieldFor(settings.Heartbeat.Interval.ToTimeSpan()))))),
     };
 
@@ -300,7 +300,7 @@ internal static partial class QueueRun {
         }).Run(doc, session =>
             from result in use(KeptFrames.Patch(entry.Id, 0, part.Prior, session.Frame, part.Window, settings.KeptSide, Some(stamp)))
             let percent = double.Round(100d * part.Window.Width * part.Window.Height / result.Extent.Width / result.Extent.Height, MidpointRounding.ToEven)
-            from told in IO.lift(fun(() => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Notice.Render.Partial", ("percent", percent))))).OnMainThread
+            from told in IO.lift(() => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Notice.Render.Partial", ("percent", percent)))).OnMainThread
             select unit);
 
     private static IO<Option<(GradedFrame Prior, Rectangle Window)>> PatchArea(RhinoDoc doc, QueuedRender entry, Rectangle region, DocumentStamp stamp)
@@ -309,7 +309,7 @@ internal static partial class QueueRun {
            let window = Rectangle.Intersect(bounds, Rectangle.Inflate(region, 32, 32))
            let possible = entry.Region is RenderRegion.Full && entry.Overscan == 0
                && (entry.Size is not RenderSize.Fixed size || size.Pixels == camera.Pixels)
-               && window.Width > 0 && window.Height > 0 && (long)window.Width * window.Height <= 0.6 * bounds.Width * bounds.Height
+               && window.Width > 0 && window.Height > 0 && (double)window.Width * window.Height <= 0.6 * bounds.Width * bounds.Height
            from prior in possible ? KeptFrames.Find(doc, entry.Id, 0, KeptSize.Print) : IO.pure(Option<GradedFrame>.None)
            from held in prior.Traverse(static frame => use(() => frame)).As()
            from tolerance in Tolerances.Read(doc)

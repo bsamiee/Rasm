@@ -199,7 +199,7 @@ public sealed class KeptFrameTests(Studio studio) {
         QueuedRender entry = QueuedRender.Of(new RenderView.Active());
         (RhinoDoc doc, _) = await studio.PhotographAsync(entry);
         (Point3d start, Point3d target, Point3d away, Point3d location, Point3d aim) = await RhinoHost.RunAsync((
-            from viewport in IO.lift(() => doc.Views.ActiveView.ActiveViewport)
+            from viewport in Calls.Of(() => doc.Views.ActiveView).Map(static active => active.ActiveViewport)
             let origin = viewport.CameraLocation
             let focus = viewport.CameraTarget
             from orbit in IO.lift(() => viewport.SetCameraLocations(new Point3d(3, 2, 1), new Point3d(-25, 20, 30)))

@@ -130,6 +130,7 @@ public sealed class ViewTests(Fixtures fixtures) {
         ((double low, double high, double near) frustum, KeyPlanSnapshot map, Option<KeyPlanSnapshot> held) = await RhinoHost.RunAsync((
             from bounds in IO.lift(() => {
                 _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 3));
+                Assert.NotNull(doc.Views.ActiveView);
                 RhinoViewport viewport = doc.Views.ActiveView.ActiveViewport;
                 _ = viewport.ChangeToPerspectiveProjection(symmetricFrustum: true, lensLength: 50d);
                 viewport.SetCameraLocations(Point3d.Origin, new Point3d(-20, -10, 5));

@@ -3,7 +3,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
@@ -57,9 +56,7 @@ internal static class DarkroomModel {
         CameraPicture active = new(frame.Camera, typeof(DarkroomModel), (state.Picture.SourceId, state.Picture.Revision, kind, state.Picture.Previous),
             RenderPicture.Shown(cache, state, frame, kind)) {
             Projection = walking
-                ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(held.Channels.Exists(static channel => channel == GuideRole.Depth.Channel)
-                    ? Some<Func<IO<TextureLease>>>(() => IO.lift(() => held.GuideTexture(GuideRole.Depth).ToFin(Fault.Of(DarkroomReason.Missing, GuideRole.Depth))))
-                    : None, 0.35f, 128, 96, 0.08f))
+                ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(IO.lift(() => held.GuideTexture(GuideRole.Depth)), 0.35f, 128, 96, 0.08f))
                 : new PictureProjection.Matched(),
             Opacity = view.CornerHeld ? 0.9f : 1f,
         };

@@ -76,16 +76,21 @@ internal static class DarkroomWords {
         => Write(culture, place.Map(included: "Place.Included", document: "Place.Document", library: "Place.Library", studio: "Place.Studio"));
 
     public static string Refusal(Error error, QuantityFormat format, CultureInfo culture)
-        => error.Filter<Fault<ImagingReason>>().Head switch {
+        => error.FoldM(leaf => leaf switch {
             Fault<ImagingReason> { Reason: var reason, Subject: var subject } when reason == Some(ImagingReason.StageBorder) =>
-                Write(culture, subject switch {
+                Seq(Write(culture, subject switch {
                     EffectStage stage when stage == EffectStage.Display => "Refusal.Stage.Print",
                     EffectStage stage when stage == EffectStage.Formation => "Refusal.Stage.Formation",
                     EffectStage stage when stage == EffectStage.SceneLight => "Refusal.Stage.Light",
                     _ => "Refusal.Stage.Border",
-                }),
-            _ => OtherRefusal(error, format, culture),
-        };
+                })),
+            Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.Duplicate) => Seq(Write(culture, "Refusal.Look.Duplicate")),
+            Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.Included) => Seq(Write(culture, "Refusal.Look.Included")),
+            Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.NoStudioFolder) => Seq(Write(culture, "Refusal.Look.NoStudio")),
+            Fault<UIReason> { Reason: var reason, Subject: var subject } when reason == Some(UIReason.Unfit) && subject is not null =>
+                Seq(Write(culture, "Refusal.Drop.Unfit", ("file", string.Create(format.Culture, $"{subject}")))),
+            _ => [],
+        }).As().Head.IfNone(error.Message);
 
     public static DifferenceGain FilmGain(bool hovered)
         => hovered
@@ -119,7 +124,7 @@ internal static class DarkroomWords {
     // --- [EDITS]
 
     private static string OutputUndo(OutputTarget prior, OutputTarget next, EffectChain stack, string fallback, CultureInfo culture)
-        => prior.Format != next.Format
+        => prior.Format() != next.Format()
             ? Write(culture, "Undo.Files.Format", ("format", next.Title(culture)))
             : toSeq(prior.Omissions.SymmetricExcept(next.Omissions)).Head
                 .Map(key => Write(culture, next.Omissions.Contains(key) ? "Undo.Files.OmitLayer" : "Undo.Files.IncludeLayer", ("layer", key.Title(stack, culture))))
@@ -157,18 +162,6 @@ internal static class DarkroomWords {
     private static string Name(EffectChain stack, Guid id, CultureInfo culture) => stack.Find(id).Map(static effect => effect.Kind.Name).IfNone(() => id.ToString("D", culture));
 
     private static string Name(LookLibrary looks, Guid id, CultureInfo culture) => looks.Find(id).Map(static look => look.Name).IfNone(() => id.ToString("D", culture));
-
-    private static string OtherRefusal(Error error, QuantityFormat format, CultureInfo culture)
-        => error.Filter<Fault<DarkroomReason>>().Head switch {
-            Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.Duplicate) => Write(culture, "Refusal.Look.Duplicate"),
-            Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.Included) => Write(culture, "Refusal.Look.Included"),
-            Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.NoStudioFolder) => Write(culture, "Refusal.Look.NoStudio"),
-            _ => error.Filter<Fault<UIReason>>().Head switch {
-                Fault<UIReason> { Reason: var reason, Subject: var subject } when reason == Some(UIReason.Unfit) && subject is not null =>
-                    Write(culture, "Refusal.Drop.Unfit", ("file", string.Create(format.Culture, $"{subject}"))),
-                _ => error.Message,
-            },
-        };
 
     private sealed record SettingWords(Effect Prior, QuantityFormat Format) : EffectReader<Option<string>> {
         public override Option<string> Read<T>(Effect<T> effect)

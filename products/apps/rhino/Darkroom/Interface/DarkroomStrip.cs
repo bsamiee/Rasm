@@ -198,7 +198,7 @@ internal static class DarkroomStrip {
                 steps.Map(static step => ((StripContent)new StripContent.Strengths(step.Effect), "Steps")).IfNone((new StripContent.Looks(), "Looks")),
                 (new StripContent.Views(), "Views"))
             .Map<Command<DarkroomState>>(row => Row.Change<DarkroomState>(Label(row.Mode), held => held with {
-                View = (held.Walled ? held.ShutWall.View : held.View) with {
+                View = (held.Walled ? held.ShutWall().View : held.View) with {
                     Strip = row.Mode == content ? new StripContent.Looks() : row.Mode,
                     Preview = None,
                 },
@@ -218,12 +218,12 @@ internal static class DarkroomStrip {
 
     private static Command<DarkroomState> Lay(StripSource source)
         => Row.Change(DarkroomWords.Write(LocalText.Culture, "Strip.Lay"),
-            (DarkroomState room) => (room.Walled ? room.ShutWall : room).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source))))) with {
+            (DarkroomState room) => (room.Walled ? room.ShutWall() : room).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source))))) with {
             Icon = DarkroomPanes.IconFor("Strip"),
         };
 
     private static Command<DarkroomState> Every { get; } = Row.Change(DarkroomWords.Write(LocalText.Culture, "Strip.Every"), static (DarkroomState room) =>
-        room.Walled ? room.ShutWall : room with { View = room.View with { Wall = new WallState.Every(room.View.Wall.Seen) } }) with {
+        room.Walled ? room.ShutWall() : room with { View = room.View with { Wall = new WallState.Every(room.View.Wall.Seen) } }) with {
         Icon = DarkroomPanes.IconFor("Wall"),
     };
 
@@ -244,7 +244,7 @@ internal static class DarkroomStrip {
                 Actions = [
                     Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Strip.Apply"), held => Applied(room, held)),
                     Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Strip.Compare"), _ => DarkroomState.Write(room.Document, view =>
-                        (room with { View = view }).ShutWall.Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks())))).View)),
+                        (room with { View = view }).ShutWall().Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks())))).View)),
                     Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Strip.All"), held => Applied(room, held) >> DarkroomState.Write(room.Document, view =>
                         view with { Preview = None, Wall = new WallState.Every(view.Wall.Seen) })),
                     Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Strip.Copy"), held => Applied(room, held) >> DarkroomState.Write(room.Document, view =>

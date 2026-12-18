@@ -50,6 +50,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
             from disabled in DisableAutoSave
             from scene in IO.lift(() => {
                 _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5));
+                Assert.NotNull(doc.Views.ActiveView);
                 doc.Views.ActiveView.ActiveViewport.SetCameraLocations(new Point3d(1, -1, 2), new Point3d(12, -20, 8));
                 return new RenderJob {
                     Renderer = new Renderer.Installed(PlugIn.IdFromName("Rhino Render")),

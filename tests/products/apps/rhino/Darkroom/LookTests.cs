@@ -142,7 +142,7 @@ public sealed class LookTests(Fixtures fixtures) {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ARejectedDropNamesTheOffendingFileAndLeavesTheValidLookAvailableForASeparateDrop() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        FilePath file = FilePath.Create(await fixtures.PathAsync("Sunroom.json"));
+        FilePath file = FilePath.From(await fixtures.PathAsync("Sunroom.json")).ThrowIfFail();
         FilePath foreign = file.With(FileExtension.Create(".3dm"));
         Effect poster = EffectSamples.Entry(Posterize.Default) with { Mix = 0.375f };
         EffectChain stack = EffectChain.Validated([poster]).ThrowIfFail();

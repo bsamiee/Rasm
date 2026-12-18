@@ -107,7 +107,7 @@ internal static class FileRows {
         };
         View output = ViewRows.Section(DarkroomWords.Write(LocalText.Culture, "Files.Output"), [
             ViewRows.Line(DarkroomWords.Write(LocalText.Culture, "Files.Look"), ViewRows.Button(LookName(room), Some(ViewRows.Page(room, DarkroomInterface.Picture)))),
-            Clause("Files.Format", files.Primary.Format, OutputTarget.Offered, static target => target.Title(LocalText.Culture),
+            Clause("Files.Format", files.Primary.Format(), OutputTarget.Offered, static target => target.Title(LocalText.Culture),
                 static (capture, kind) => capture with { Primary = capture.Primary.Retyped(kind) }),
             Clause("Files.Depth", files.Primary.BitDepth, files.Primary.OfferedDepths,
                 static depth => DarkroomWords.Write(LocalText.Culture, depth.Levels.IsSome ? "Files.Depth.Integer" : "Files.Depth.Float", ("bits", depth.Bits)),
@@ -450,7 +450,7 @@ internal static class FileRows {
             var format when format == Some(s_exr) => ImageFile.Layers(path.To()).Map(names => names.IsEmpty
                 ? Flat(path) : names.Map(name => (name, ImageFile.Read(path.To(), Some(name)))).Strict()),
             var format when format == Some(s_tif) || format == Some(s_tiff) => ReadDocument(path)
-                | @catch(static error => error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> fault && fault.Reason == Some(ImagingReason.Missing),
+                | @catch(static error => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<ImagingReason> fault && fault.Reason == Some(ImagingReason.Missing))).As().IsEmpty,
                     _ => IO.pure(Flat(path))),
             _ => IO.pure(Flat(path)),
         };

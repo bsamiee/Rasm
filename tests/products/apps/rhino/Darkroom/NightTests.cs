@@ -76,7 +76,7 @@ public sealed class NightTests(Fixtures fixtures) {
             QueuedRender.Of(new RenderView.Active()) with { Size = new RenderSize.Fixed(new Size(96, 64)) },
         ])));
         OutputCapture capture = OutputCapture.Default with {
-            Folder = new OutputFolder.Absolute(FolderPath.Create(folder.FullName)),
+            Folder = new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()),
             Stem = new Stem.Literal(NamePart.Create("Draft")),
         };
         (Guid sphere, RunReading preview, Option<DocumentStamp> stamp) = await RhinoHost.RunAsync((
@@ -102,6 +102,7 @@ public sealed class NightTests(Fixtures fixtures) {
         QueuedRender back = QueuedRender.Of(new RenderView.Active());
 
         Seq<Guid> affected = await RhinoHost.RunAsync(IO.lift(() => {
+            Assert.NotNull(doc.Views.ActiveView);
             RhinoViewport viewport = doc.Views.ActiveView.ActiveViewport;
             _ = viewport.ChangeToPerspectiveProjection(symmetricFrustum: true, lensLength: 50d);
             Point3d eye = new(0, -20, 5);
@@ -118,7 +119,7 @@ public sealed class NightTests(Fixtures fixtures) {
     public async Task AnUnattendedJobReopensItsOwnModelAndDeliversOnlyTheEnabledViewsWithTheirAssignedLooks() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        OutputFolder.Absolute output = new(FolderPath.Create(folder.FullName));
+        OutputFolder.Absolute output = new(FolderPath.From(folder.FullName).ThrowIfFail());
         Stem.Literal stem = new(NamePart.Create("Night"));
         OutputCapture capture = new([new OutputTarget.Exr(OutputDepth.Float16)], output, stem, Overwrite: false) {
             Naming = [NameField.View, NameField.Look],
@@ -155,6 +156,7 @@ public sealed class NightTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Rectangle outside = await RhinoHost.RunAsync(IO.lift(() => {
             _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5));
+            Assert.NotNull(doc.Views.ActiveView);
             return new Rectangle(doc.Views.ActiveView.ActiveViewport.Size.Width, 0, 48, 32);
         }).OnMainThread);
         QueuedRender ready = QueuedRender.Of(new RenderView.Active()) with { Size = new RenderSize.Fixed(new Size(64, 48)) };
@@ -192,13 +194,14 @@ public sealed class NightTests(Fixtures fixtures) {
     public async Task AStoppedSunStudyReopensAtTheFirstMissingMinuteWithoutReplacingItsFirstPrint() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FilePath checkpoint = FilePath.Create(await fixtures.PathAsync("checkpoint.json"));
-        FilePath model = FilePath.Create(await fixtures.PathAsync("Garden.3dm"));
+        FilePath checkpoint = FilePath.From(await fixtures.PathAsync("checkpoint.json")).ThrowIfFail();
+        FilePath model = FilePath.From(await fixtures.PathAsync("Garden.3dm")).ThrowIfFail();
         QueuedRender draft = QueuedRender.Of(new RenderView.Active()) with { Size = new RenderSize.Fixed(new Size(64, 48)) };
         (RenderQueue queue, Guid sphere) = await RhinoHost.RunAsync((
             from scene in IO.lift(() => {
                 using AnimationProperties animation = doc.AnimationProperties;
                 animation.CaptureType = AnimationProperties.CaptureTypes.Turntable;
+                Assert.NotNull(doc.Views.ActiveView);
                 animation.ViewportName = doc.Views.ActiveView.ActiveViewport.Name;
                 animation.FrameCount = 36;
                 (animation.StartYear, animation.EndYear, animation.StartMonth, animation.EndMonth) = (2026, 2026, 6, 6);

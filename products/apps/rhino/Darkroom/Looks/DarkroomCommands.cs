@@ -86,10 +86,10 @@ internal static class DarkroomCommands {
            select unit;
 
     private static Fin<EffectChain> Applied(EffectChain before, EffectEdit edit)
-        => before.Applied(edit).MapFail(error => edit is EffectEdit.Move { Effect: var id }
-            && error.Filter<Fault<ImagingReason>>().Head is Fault<ImagingReason> { Reason: var reason } fault && reason == Some(ImagingReason.StageBorder)
-                ? before.Find(id).Map<Error>(effect => fault with { Subject = effect.Kind.Stage }).IfNone(error)
-                : error);
+        => before.Applied(edit).MapFail(error => error.FoldM(leaf => edit is EffectEdit.Move { Effect: var id }
+            && leaf is Fault<ImagingReason> { Reason: var reason } fault && reason == Some(ImagingReason.StageBorder)
+                ? before.Find(id).Map<Error>(effect => fault with { Subject = effect.Kind.Stage }).ToSeq()
+                : []).As().Head.IfNone(error));
 
     private static IO<EffectChain> ReadStack(RhinoDoc doc) => EffectList.State<DarkroomEffect, EffectChain>(doc);
 

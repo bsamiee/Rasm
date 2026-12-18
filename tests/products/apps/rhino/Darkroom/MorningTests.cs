@@ -58,9 +58,9 @@ public sealed class MorningTests(Fixtures fixtures) {
         Assert.Equal(Some(failed), morning.TakeOf(roof.Id));
         Assert.Equal(Some(retried), morning.TakeOf(pool.Id));
         Assert.True(morning.TakeOf(Guid.NewGuid()).IsNone);
-        Assert.Equal(Seq(pool, gate), reordered.ShutWall.Deliverable);
+        Assert.Equal(Seq(pool, gate), reordered.ShutWall().Deliverable);
         RunReading refreshed = room.Run with { Work = Some(night), Kept = morning.Kept };
-        Assert.Equal(Seq(pool, gate), (reordered with { Run = refreshed }).ShutWall.Deliverable);
+        Assert.Equal(Seq(pool, gate), (reordered with { Run = refreshed }).ShutWall().Deliverable);
     }
 
     [Fact]
@@ -82,14 +82,14 @@ public sealed class MorningTests(Fixtures fixtures) {
         Assert.Empty(empty.Deliverable);
         Assert.False((morning with { Run = run with { Work = Some(work with { Status = WorkStatus.Cancelled }) } }).Walled);
         Assert.True(morning.MorningWall);
-        DarkroomState closed = morning.ShutWall;
+        DarkroomState closed = morning.ShutWall();
         DarkroomState browsing = closed with {
             Run = room.Run,
             View = closed.View with { Wall = new WallState.Every(closed.View.Wall.Seen, Some(shot.Id)) },
         };
         Assert.True(browsing.Walled);
         Assert.False(browsing.MorningWall);
-        DarkroomState returned = browsing.ShutWall with { Run = run };
+        DarkroomState returned = browsing.ShutWall() with { Run = run };
         Assert.False(returned.Walled);
         Assert.True((returned with { Run = run with { Work = Some(work with { Id = WorkId.Create(Guid.NewGuid()) }) } }).MorningWall);
     }
@@ -127,7 +127,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         DarkroomView view = new() {
             Open = [first, last],
-            Inspecting = Some(FilePath.Create(await fixtures.PathAsync("Garden.exr"))),
+            Inspecting = Some(FilePath.From(await fixtures.PathAsync("Garden.exr")).ThrowIfFail()),
             Naming = Some(new LookDraft("Mist", LookPlace.Document)),
             Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks()))),
             Wall = new WallState.Every(None),

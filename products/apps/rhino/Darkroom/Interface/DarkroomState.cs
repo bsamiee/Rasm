@@ -10,6 +10,7 @@ using Rasm.Data.Records;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -147,7 +148,7 @@ internal sealed record DarkroomState(
 
     public Seq<QueuedRender> Deliverable => Prints.Filter(entry => !View.LeftOut.Contains(entry.Id));
 
-    public DarkroomState ShutWall => this with { View = View with { Wall = new WallState.Closed(Run.Work.Map(static item => item.Id) || View.Wall.Seen), Preview = None } };
+    public DarkroomState ShutWall() => this with { View = View with { Wall = new WallState.Closed(Run.Work.Map(static item => item.Id) || View.Wall.Seen), Preview = None } };
 
     public Option<StripContent> Strip(SessionView session)
         => session switch {
@@ -208,7 +209,7 @@ internal sealed record DarkroomState(
             { Inspecting.IsSome: true } => Some(FileRows.Close(Document, writeView)),
             { Tool.IsSome: true } => Some(writeView(static view => view with { Tool = None, Preview = None })),
             _ when Walking => Some(Picture.Approach(Document)),
-            _ when Walled => Some(writeView(view => (this with { View = view }).ShutWall.View)),
+            _ when Walled => Some(writeView(view => (this with { View = view }).ShutWall().View)),
             { Open.IsEmpty: false } => Some(writeView(static view => view with { Open = view.Open.Take(view.Open.Count - 1) })),
             _ => None,
         };
@@ -268,9 +269,8 @@ internal sealed record DarkroomState(
                     : current.Match(
                         Some: mode => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Active()), viewport =>
                             from held in atomicIO(() => replaced.Value)
-                            from original in IO.lift(() => (held || Optional(viewport.DisplayMode).Map(display => (Viewport: viewport.Id, Mode: display.Id)))
-                                .ToFin(Fault.Of(UIReason.Missing, viewport.Id)))
-                            from shows in IO.lift(() => Displayed(viewport, mode))
+                            from original in held.Map(IO.pure).IfNone(use(Calls.Of(() => viewport.DisplayMode)).Map(display => (Viewport: viewport.Id, Mode: display.Id)).Bracket())
+                            from shows in Displayed(viewport, mode)
                             from kept in replaced.Exchange(prior => prior || Some(original))
                             select unit,
                             new Redraw.AllViews()).OnMainThread.Map(static _ => unit),
@@ -279,12 +279,11 @@ internal sealed record DarkroomState(
         };
 
     private static IO<Unit> Restored(RhinoDoc doc, Ref<Option<(Guid Viewport, Guid Mode)>> replaced, (Guid Viewport, Guid Mode) kept)
-        => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Id(kept.Viewport)), viewport => IO.lift(() => Displayed(viewport, kept.Mode)), new Redraw.AllViews())
+        => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Id(kept.Viewport)), viewport => Displayed(viewport, kept.Mode), new Redraw.AllViews())
             .OnMainThread.Map(static _ => unit)
             | @catch(error => replaced.Exchange(held => held || Some(kept)).Bind(_ => IO.fail<Unit>(error)));
 
-    private static Fin<Unit> Displayed(RhinoViewport viewport, Guid mode)
-        => Optional(DisplayModeDescription.GetDisplayMode(mode)).ToFin(Fault.Of(UIReason.Missing, mode)).Map(found => ignore(viewport.DisplayMode = found));
+    private static IO<Unit> Displayed(RhinoViewport viewport, Guid mode) => DisplayModes.With(mode, found => IO.lift(() => ignore(viewport.DisplayMode = found)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

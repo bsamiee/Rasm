@@ -526,7 +526,7 @@ internal static class ViewRows {
             Renamed = Some<Func<QueuedRender, Edit<string>, IO<Unit>>>((entry, edit) => Renamed(room, entry, edit)),
         };
         View.Layers compare = Button(DarkroomWords.Write(LocalText.Culture, "Views.Compare"), Some(DarkroomState.Write(room.Document, view =>
-            view.Wall is WallState.Every ? (room with { View = view }).ShutWall.View : view with { Wall = new WallState.Every(view.Wall.Seen) })));
+            view.Wall is WallState.Every ? (room with { View = view }).ShutWall().View : view with { Wall = new WallState.Every(view.Wall.Seen) })));
         View title = Heading(DarkroomWords.Write(LocalText.Culture, "Views.CountTitle"), DarkroomWords.Write(LocalText.Culture,
             "Views.Count", ("tonight", count), ("total", entries.Count)),
             compare with { Views = DarkroomPanes.IconFor("Wall").Map<View>(static icon => new View.Glyph(icon)).ToSeq() },
@@ -674,8 +674,8 @@ internal static class ViewRows {
         Seq<Guid> affected = finding.Asset.Bind(room.Run.Affected.Find).IfNone([]);
         Seq<string> names = room.Queue.Entries.Filter(entry => affected.Exists(id => id == entry.Id)).Map(static entry => entry.Label);
         bool block = (finding.Reason.AsIterable() + finding.Reason.Inner.ToSeq().AsIterable())
-            .Exists(static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault
-            && (fault.Reason == Some(RhinoReason.Unreadable) || fault.Reason == Some(RhinoReason.Mismatched)));
+            .Exists(static error => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<RhinoReason> fault
+                && (fault.Reason == Some(RhinoReason.Unreadable) || fault.Reason == Some(RhinoReason.Mismatched)))).As().IsEmpty);
         return new Item<RenderFinding>(finding.Asset.Map(path =>
             DarkroomWords.Write(LocalText.Culture, block ? "Check.MovedBlock" : "Check.MissingTexture", ("file", Path.GetFileName(path)))).IfNone(finding.Reason.Message)) {
             Note = Some(names.IsEmpty ? finding.Owner.IfNone(finding.Reason.Message)
@@ -934,7 +934,7 @@ internal static class ViewRows {
 
     internal static IO<Unit> Page(DarkroomState room, Key page)
         => from shown in DarkroomPanel.Interface.Show(room.Document, expand: true)
-           from closed in DarkroomState.Write(room.Document, view => (room with { View = view }).ShutWall.View)
+           from closed in DarkroomState.Write(room.Document, view => (room with { View = view }).ShutWall().View)
            from opened in shown.Session.Show(state => state with { Layout = state.Layout with { Tool = page } })
            select unit;
 

@@ -38,17 +38,15 @@ internal closed record QueueTarget {
         public bool Quits { get; init; }
     }
 
-    public static OutputFolder Jobs(OutputFolder folder)
+    public static Fin<OutputFolder> Jobs(OutputFolder folder)
         => folder switch {
-            OutputFolder.Absolute { Folder: var held } => new OutputFolder.Absolute(FolderPath.Create(Path.Join(held.To(), s_jobs.To()))),
+            OutputFolder.Absolute { Folder: var held } => FolderPath.From(Path.Join(held.To(), s_jobs.To())).Map<OutputFolder>(static jobs => new OutputFolder.Absolute(jobs)),
             OutputFolder.BesideDocument { Segments: var segments } => new OutputFolder.BesideDocument(segments.Add(s_jobs)),
         };
 
-    public static Seq<QueueTarget> All(OutputCapture output) {
-        OutputFolder folder = Jobs(output.Folder);
-        OtherRhino other = new(folder, output.Stem);
-        return [new Here(), other, other with { Quits = true }, new JobFile(folder, output.Stem)];
-    }
+    public static Seq<QueueTarget> All(OutputCapture output)
+        => [new Here(), .. Jobs(output.Folder).Map(folder => new OtherRhino(folder, output.Stem)).ToSeq()
+            .Bind(static other => Seq<QueueTarget>(other, other with { Quits = true }, new JobFile(other.Folder, other.Stem)))];
 }
 
 internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<QueuedRender> Entries, OutputCapture Output, int RhinoVersion) {

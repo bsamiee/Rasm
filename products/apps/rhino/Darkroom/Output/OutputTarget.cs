@@ -147,7 +147,7 @@ internal closed record OutputTarget {
         [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new Heic(),
             new GainMap(GainMapContainer.Heic), new GainMap(GainMapContainer.Jpeg), new Bmp(), new Targa()];
 
-    public OutputTarget Format
+    public OutputTarget Format()
         => Offered.Find(kind => (kind, this) switch {
             (GainMap first, GainMap second) => first.Container == second.Container,
             _ => kind.GetType() == GetType(),

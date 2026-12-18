@@ -66,7 +66,7 @@ public sealed class OutputTests(Fixtures fixtures) {
         Seq<FileOutput> files = await RhinoHost.RunAsync(choices.MapM(row =>
             capture.Scoped(doc, row.Looks, row.Active, match.Effects).Bind(names => IO.lift(names.Name(view)))));
 
-        Assert.Equal(Seq(own.Name, active.Name, match.Name).Map(static name => new Stem.Literal(NamePart.Create(name))),
+        Assert.Equal(Seq(own.Name, active.Name, match.Name).Map(static name => new Stem.Literal(NamePart.From(name).ThrowIfFail())),
             files.Map(static file => Assert.IsType<Stem.Literal>(file.Stem)));
         Assert.All(files, static file => Assert.Equal(NamePart.Create("Roof"), Assert.Single(file.Scope)));
         Assert.Equal(match.Effects.Effects, view.Stack(deleted, match.Effects).Effects);
@@ -74,9 +74,9 @@ public sealed class OutputTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AnEarlierLensMapWithTheSameNameCannotCompleteThisDelivery() {
-        FilePath print = FilePath.Create(await fixtures.PathAsync("Garden.exr"));
+        FilePath print = FilePath.From(await fixtures.PathAsync("Garden.exr")).ThrowIfFail();
         FilePath lens = print.Folder[NamePart.Create("Garden_lens"), FileExtension.Create(".exr")];
-        FilePath earlier = FilePath.Create(await fixtures.PathAsync("Garden_lens.exr"));
+        FilePath earlier = FilePath.From(await fixtures.PathAsync("Garden_lens.exr")).ThrowIfFail();
         DeliveryPlan plan = new([
             new PlannedFile.Print(Guid.NewGuid(), SequenceNumber.MinValue, DateTime.UnixEpoch, 0, 1, print, 2048),
             new PlannedFile.Auxiliary(new OutputExport.StMap(), lens, 1024),

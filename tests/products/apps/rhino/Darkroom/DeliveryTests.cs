@@ -67,9 +67,10 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(shot);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         OutputCapture capture = new([new OutputTarget.Exr(OutputDepth.Float32, Alpha: true)],
-            new OutputFolder.Absolute(FolderPath.Create(folder.FullName)), new Stem.Literal(NamePart.Create("Study")), Overwrite: false);
+            new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()), new Stem.Literal(NamePart.Create("Study")), Overwrite: false);
         Memory2D<float> raw = await RhinoHost.RunAsync((
-            from moved in IO.lift(() => doc.Views.ActiveView.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
+            from active in Calls.Of(() => doc.Views.ActiveView)
+            from moved in IO.lift(() => active.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
             from found in KeptFrames.Find(doc, shot.Id, 0, KeptSize.Print)
             from frame in use(IO.lift(found.ToFin(Error.New("Missing negative"))))
             from pixels in frame.Read(Rhino.Render.RenderWindow.StandardChannels.RGBA, Some(new Rectangle(12, 8, 96, 64)))
@@ -105,7 +106,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             new OutputTarget.Layered(OutputDepth.Float32) { Omitted = [new LayerKey.Effect(grain.Id)] },
             new OutputTarget.Layered(OutputDepth.UInt16) { Mode = LayeredMode.ByStage, Omitted = [new LayerKey.Stage(EffectStage.Display)] },
             new OutputTarget.Layered(OutputDepth.UInt8) { Mode = LayeredMode.MattesOnly, Omitted = [new LayerKey.Matte(MatteKind.Materials)] },
-        ], new OutputFolder.Absolute(FolderPath.Create(folder.FullName)), new Stem.Literal(NamePart.Create("Layers")), Overwrite: false);
+        ], new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()), new Stem.Literal(NamePart.Create("Layers")), Overwrite: false);
 
         OutputCapture complete = capture with {
             Stem = new Stem.Literal(NamePart.Create("Complete")),
@@ -140,7 +141,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         OutputTarget.Exr full = new(OutputDepth.Float32) { Reader = Some(LayerReader.Blender) };
         OutputTarget.Exr flat = full with { Omitted = [new LayerKey.Channel(GuideRole.Depth.Channel)] };
-        OutputCapture capture = new([full, flat], new OutputFolder.Absolute(FolderPath.Create(folder.FullName)),
+        OutputCapture capture = new([full, flat], new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()),
             new Stem.Literal(NamePart.Create("Atrium")), Overwrite: false);
 
         (QueuedRender _, Fin<Seq<FilePath>> written) =
@@ -163,7 +164,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(shot);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         OutputCapture capture = new([new OutputTarget.Layered(OutputDepth.UInt16) { Mode = LayeredMode.ByStage }],
-            new OutputFolder.Absolute(FolderPath.Create(folder.FullName)), new Stem.Literal(NamePart.Create("Atrium")), Overwrite: false);
+            new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()), new Stem.Literal(NamePart.Create("Atrium")), Overwrite: false);
         (QueuedRender _, Fin<Seq<FilePath>> written) =
             Assert.Single(await RhinoHost.RunAsync(capture.Delivered(doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [shot]).OnMainThread));
         FilePath file = Assert.Single(written.ThrowIfFail());
@@ -171,7 +172,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         (Point3d away, Point3d location, Seq<string> labels, Option<FilePath> inspecting, Option<FilePath> closed) = await RhinoHost.RunAsync((
             from changed in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Switch to JPEG",
                 queue => queue with { Output = capture with { Targets = [new OutputTarget.Jpeg()] } }))
-            from viewport in IO.lift(() => doc.Views.ActiveView.ActiveViewport)
+            from viewport in Calls.Of(() => doc.Views.ActiveView).Map(static active => active.ActiveViewport)
             from orbit in IO.lift(() => viewport.SetCameraLocations(new Point3d(1, 2, 3), new Point3d(-12, 20, 8)))
             let origin = viewport.CameraLocation
             let state = DarkroomState.Of(doc)
@@ -201,7 +202,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         QueuedRender last = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Court") };
         (RhinoDoc doc, _) = await studio.PhotographAsync(first, last);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderPath root = FolderPath.Create(folder.FullName);
+        FolderPath root = FolderPath.From(folder.FullName).ThrowIfFail();
         OutputCapture capture = new([new OutputTarget.Png(), new OutputTarget.Jpeg()], new OutputFolder.Absolute(root),
             new Stem.Literal(NamePart.Create("House")), Overwrite: false);
 
@@ -226,7 +227,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         QueuedRender other = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Roof") };
         (RhinoDoc doc, CameraView expected) = await studio.PhotographAsync(chosen, other);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderPath root = FolderPath.Create(folder.FullName);
+        FolderPath root = FolderPath.From(folder.FullName).ThrowIfFail();
         OutputTarget.Png png = new();
         OutputCapture capture = new([png], new OutputFolder.Absolute(root), new Stem.Literal(NamePart.Create("Model")), Overwrite: false) {
             ExportLut = true, ExportStMap = true,
@@ -235,7 +236,8 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         RenderQueue queue = new([chosen, other], capture);
         StateSource<DeliveryReading> delivery = DeliveryReading.Of(doc);
         (DeliveryPlan plan, DeliveryReading report, Seq<(int Done, int Total)> progress) = await RhinoHost.RunAsync((
-            from moved in IO.lift(() => doc.Views.ActiveView.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
+            from active in Calls.Of(() => doc.Views.ActiveView)
+            from moved in IO.lift(() => active.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
             from journal in atomIO(Seq<(int Done, int Total)>())
             from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare both views", _ => queue))
             from graded in StackEffect.Of<DarkroomEffect>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => room.Stack))
@@ -291,7 +293,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         QueuedRender ready = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Lower") };
         (RhinoDoc doc, _) = await studio.PhotographAsync(missing, ready);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderPath root = FolderPath.Create(folder.FullName);
+        FolderPath root = FolderPath.From(folder.FullName).ThrowIfFail();
         OutputCapture capture = OutputCapture.Default with { Folder = new OutputFolder.Absolute(root), Stem = new Stem.Literal(NamePart.Create("Floor")) };
         DarkroomState room = Studio.Room(doc);
         RenderQueue queue = new([missing, ready], capture);
@@ -317,14 +319,14 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
     [Fact]
     public async Task AColorTableOmitsSpatialEffectsAndCreateNewCannotReplaceAnExistingTable() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        FilePath file = FilePath.Create(await fixtures.PathAsync("Grade.cube"));
+        FilePath file = FilePath.From(await fixtures.PathAsync("Grade.cube")).ThrowIfFail();
         Effect<FilmGrain> grain = EffectSamples.Entry(FilmGrain.Default with { Intensity = 0.25f });
         Effect bloom = EffectSamples.Entry(Bloom.Default) with { On = false };
         Effect light = EffectSamples.Entry(new SceneExposure(1f));
         EffectChain stack = EffectChain.Validated([grain, bloom, light]).ThrowIfFail();
         OutputExport.Lut table = new(new EffectLut(Size: 5));
 
-        FilePath reference = FilePath.Create(await fixtures.PathAsync("Exposure.cube"));
+        FilePath reference = FilePath.From(await fixtures.PathAsync("Exposure.cube")).ThrowIfFail();
         Seq<string> omitted = await RhinoHost.RunAsync((
             from excluded in table.OmittedForLut(doc, stack)
             from mixed in table.WriteTo(doc, stack, file, FileWriteMode.CreateNew)
@@ -348,7 +350,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         (RhinoDoc doc, _) = await studio.PhotographAsync(shot);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FolderPath root = FolderPath.Create(folder.FullName);
+        FolderPath root = FolderPath.From(folder.FullName).ThrowIfFail();
         OutputCapture capture = new([new OutputTarget.Exr(OutputDepth.Float32)], new OutputFolder.Absolute(root),
             new Stem.Literal(NamePart.Create("Gate")), Overwrite: false);
         Effect<SceneExposure> light = EffectSamples.Entry(SceneExposure.Default);

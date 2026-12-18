@@ -122,7 +122,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     public static RenderQueue Empty { get; } = new([], OutputCapture.Default);
 
-    internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks + NamedStates.Catalog(s_named.Map(static row => row.Table)).Marks;
+    internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks() + NamedStates.Catalog(s_named.Map(static row => row.Table)).Marks;
 
     public static StateSource<RenderQueue> Of(RhinoDoc doc)
         => new(

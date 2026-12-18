@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Globalization;
 using System.Reflection;
@@ -157,6 +158,7 @@ public static partial class Scene {
                 Require(string.IsNullOrEmpty(doc.Path) && !doc.Modified, "Expected an unmodified new document");
                 doc.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.NeverUpdate;
                 Require(doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)) != Guid.Empty, "Sphere was not added");
+                Require(doc.Views.ActiveView is not null, "Missing active scratch view");
                 RhinoViewport view = doc.Views.ActiveView.ActiveViewport;
                 _ = view.ChangeToPerspectiveProjection(targetDistance: 40d, symmetricFrustum: true, lensLength: 50d);
                 view.SetCameraLocations(Point3d.Origin, new Point3d(12d, -16d, 10d));
@@ -199,6 +201,7 @@ public static partial class Scene {
                 RhinoDoc doc = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Missing active scratch document");
                 if (ProfileRequested)
                     ProfileLine(CyclesReceiptPrefix + CyclesSeed);
+                Require(doc.Views.ActiveView is not null, "Missing active scratch view");
                 Publish(Path.Combine(root, mode + ".viewport"), doc.Views.ActiveView.DisplayPipeline.Technology.ToString());
                 using (RenderSettings settings = doc.RenderSettings)
                 using (PostEffectCollection effects = settings.PostEffects)
@@ -323,7 +326,7 @@ public static partial class Scene {
             });
         }
 
-        static void Require(bool condition, string detail) {
+        static void Require([DoesNotReturnIf(false)] bool condition, string detail) {
             if (!condition)
                 throw new InvalidOperationException(detail);
         }

@@ -274,7 +274,7 @@ internal static class DarkroomPanes {
     }
 
     internal static DarkroomView OpenTool<TTool>(DarkroomState room, TTool tool) where TTool : PictureTool
-        => (room.Walled ? room.ShutWall : room).Tooled(room.View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool)).View;
+        => (room.Walled ? room.ShutWall() : room).Tooled(room.View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool)).View;
 
     private static IO<Unit> ToggleBare(RhinoDoc doc) => DarkroomPanel.Interface.Show(doc).Bind(static shown => shown.Session.Show(static state => state with { Hidden = !state.Hidden }));
 

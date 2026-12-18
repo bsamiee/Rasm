@@ -77,10 +77,10 @@ internal static class QueueChecks {
     // --- [ASSETS]
 
     private static bool IsMissingAsset(RenderFinding finding)
-        => finding.Reason.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> { Reason: var reason } fault
+        => !finding.Reason.FoldM(leaf => guard<Seq>(leaf is Fault<RhinoReason> { Reason: var reason } fault
             && ((finding.Asset.IsSome && reason == Some(RhinoReason.Missing))
                 || (finding.Owner.IsSome && (reason == Some(RhinoReason.Unreadable)
-                    || (reason == Some(RhinoReason.Mismatched) && fault.Subject is ValueTuple<string, Option<string>>))));
+                    || (reason == Some(RhinoReason.Mismatched) && fault.Subject is ValueTuple<string, Option<string>>)))))).As().IsEmpty;
 
     private static IO<Seq<RenderFinding>> Assets(QueuePlan plan, Seq<QueuedRender> entries, Seq<RenderFinding> findings)
         => findings.IsEmpty ? IO.pure(findings) :

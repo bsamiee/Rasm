@@ -101,16 +101,16 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     public Option<(long MissingFrames, long MissingBytes)> SpaceShortage {
         get {
             long frames = PlannedFrames > 0 ? PlannedFrames : Planned.Count;
-            return Findings.Found.Choose(finding => finding.Reason.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> {
+            return Findings.Found.Bind(finding => finding.Reason.FoldM(leaf => leaf is Fault<RhinoReason> {
                 Reason: var reason,
                 Subject: ValueTuple<FolderPath, long, long>(_, var free, var needed),
             } && reason == Some(RhinoReason.Unwritable) && needed > free
-            ? Some((
+            ? Seq((
                 MissingFrames: PlannedBytes > 0 && PlannedFrames > 0
                     ? long.Clamp(long.CreateSaturating(((Int128)(needed - free) * PlannedFrames + PlannedBytes - 1) / PlannedBytes), 1L, PlannedFrames)
                     : long.Max(1L, frames),
                 MissingBytes: needed - free))
-            : None).Head;
+            : []).As()).Head;
         }
     }
 
