@@ -221,12 +221,11 @@ public sealed record PointRequest : Request<PointPick> {
            select move with { Frame = Guide.Constraint.Bind(held => held.Frame(move.At)) };
 
     private static IO<Seq<PointHandler>> Previewed(RhinoDoc doc, Atom<Option<PointMove>> hovered, Func<PointMove, Widget> preview)
-        => from source in IO.lift(() => StateSource.Held(hovered))
-           from shown in new WidgetDefinition<Atom<Option<PointMove>>>(state => state.Value.Value.Filter(static move => move.At.IsValid).Map(preview).IfNone(Widget.Empty))
-               .Show(new WidgetSource<Atom<Option<PointMove>>>.State(source, new WidgetHost.Drawn(doc)))
-           select Seq(
-               PointHandler.MouseMove(_ => shown.Refreshed),
-               PointHandler.DynamicDraw(args => shown.Draw(args.Display)));
+        => new WidgetDefinition<Atom<Option<PointMove>>>(state => state.Value.Value.Filter(static move => move.At.IsValid).Map(preview).IfNone(Widget.Empty))
+            .Show(new WidgetSource<Atom<Option<PointMove>>>.State(StateSource.Held(hovered), new WidgetHost.Drawn(doc)))
+            .Map(shown => Seq(
+                PointHandler.MouseMove((PointMove _) => shown.Refreshed),
+                PointHandler.DynamicDraw(args => shown.Draw(args.Display))));
 }
 
 public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {

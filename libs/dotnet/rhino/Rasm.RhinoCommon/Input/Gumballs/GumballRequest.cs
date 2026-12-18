@@ -265,7 +265,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             .Bind(_ => answered(Move(conduit)));
         return objects.IsEmpty
             ? request.Ask(doc, asked, _ => Finished())
-            : request.Asked(doc, asked, () => new TransformGetter(doc, (_, _) => ObjectTransform(conduit)),
+            : request.Asked(doc, asked, () => new TransformGetter(doc, request.Guide, (_, _) => ObjectTransform(conduit)),
                 (getter, release) => IO.lift(() => {
                     getter.ObjectList.DisplayFeedbackEnabled = true;
                     objects.Iter(getter.ObjectList.Add);
