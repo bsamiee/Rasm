@@ -1,15 +1,11 @@
 ---
 name: debugging
-description: "Use when Rhino code fails or a debugger cannot attach, covering Grasshopper 2, scripts, native code, and hosted tests"
+description: "Use when code running inside Rhino on macOS misbehaves and its cause is unproven (wrong value, hang, crash, breakpoint that never stops, refused attach), covering plug-in and Grasshopper 2 attaches, C# and Python 3 scripts, native stops, Rhino-hosted tests, triggers, logs, and re-signing"
 ---
 
 # [RHINO_DEBUGGING]
 
-Covers code running in the Rhino process on macOS.
-
-- Use `tool:debugging` for debugger sessions
-- Use `rhino:host` for process and document selection
-- Use `rhino:testing` for the test host
+Covers code Rhino 9 for Mac runs: compiled plug-ins and Grasshopper 2 components on Rhino's bundled .NET, RhinoCode C# and Python 3 scripts, native libraries a plug-in loads, and tests booting Rhino on its .NET host. Use `tool:debugging` for the method and session answers, `dotnet:debugging` for DNCDbg readings, `python:debugging` for debugpy, `rhino:host` for launching, quitting, and driving Rhino, and `rhino:testing` for the test host.
 
 [REFERENCES]:
 - [01]-[SCRIPTS](references/scripts.md): RhinoCode C# and Python 3 scripts and Grasshopper 2 script components
@@ -77,9 +73,11 @@ Compiled plug-in sessions run in order:
 ## [04]-[GRASSHOPPER_2]
 
 Compiled Grasshopper 2 components take `[03]` with their own trigger and reads:
-- Capture the canvas document before scheduling its `Solution.Start`. For a headless graph, start its own document without opening the editor
-- Use the scheduled trigger when a breakpoint pauses the process, as the MCP request can time out while Rhino is stopped
-- For a fault or cancellation, inspect `State.ProcessId` and its phase before reading `State.Data`, which can belong to an older `CurrentId`
+- `Grasshopper2.UI.Editor.Instance.Canvas.Document.Solution.Start` solves the open canvas and returns `Task<Solution>`
+- `SolutionMode.Headless` serves a document the canvas has not loaded
+- Solves with a breakpoint take the scheduled trigger, as `g2_solve_canvas` cancels after 60 seconds and can still answer `Completed`
+- Results read `Solution.Phase`, then each component's `State.Phase`, `State.Data.Messages`, and `State.FaultException`
+- `State.Data` holds the last successful solve, named by `CurrentId`, and `ProcessId` names a cancelled or faulted one
 - `PluginServer.State.Failures` and command `GH2Plugins` list each plug-in that failed to load, with its reason
 - Autosave calls a component's `Store` after edits, so a breakpoint there takes a condition
 

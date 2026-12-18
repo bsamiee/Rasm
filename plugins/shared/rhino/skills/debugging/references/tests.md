@@ -2,7 +2,7 @@
 
 Covers built Debug test assemblies run directly by Rhino's .NET host, `<rhcore>/dotnet/arm64/dotnet`, with the project's `RuntimeEnvironmentVariable` items passed in the environment.
 
-For a single-process session, use an absolute path to a JSON file containing `{}` as `<inspection.json>`. The explicit configuration leaves the TRX and dump extensions off so the debugger follows the process that starts Rhino. Omit `--config-file` and its argument to reproduce a run with the suite’s usual policy.
+`<inspection.json>` is the absolute path of a JSON file holding `{}`, which replaces the project's `testconfig.json` and leaves the TRX and dump extensions off, so Rhino boots in the process the debugger attaches to. Runs without `--config-file` reproduce the suite's run policy.
 
 ## [01]-[MANAGED]
 

@@ -1,19 +1,19 @@
 # [NATIVE_SURFACE]
 
-Choose the SDK entry point by the host operation, ownership, and drawing stage.
+Covers the choice between a native and a managed route to a Rhino capability.
 
 ## [01]-[SOURCES]
 
-Read the C++ headers and RhinoCommon XML for the target build. Resolve native calls against the link library or stub for the target platform. A header declaration can lack an exported symbol.
+Read the C++ headers and RhinoCommon XML for the target build. Mac and Windows installers from one nightly can differ in the fourth version field.
 - SDK paths below use `inc/` and `openNURBS/` for headers and `lib/` for macOS link stubs
 - Header cell `GetPoint` names `rhinoSdkGetPoint.h`, spelled `RhinoSdk` in some files, and lowercase `subd` names `opennurbs_subd.h`
 - Header cells starting `RhRdk` or `IRhRdk` hold a whole file name without `.h`
-- RhinoCommon cells describe the managed route in the surveyed SDK. Resolve version-dependent gaps against the selected reference assembly
+- RhinoCommon cells show the managed route through Rhino 9.4. `Absent` means a native route is required
 
 Rows decide a route:
-- Managed member covers the operation -> Call RhinoCommon at its ownership boundary
-- Native SDK exposes the operation -> Use its declared types and platform export through the smallest bridge that owns the invocation
-- Header or private assembly alone declares the operation -> Keep the capability unavailable on that host until a public entry point can supply it
+- Managed member covers the operation -> RhinoCommon
+- `Absent` or a managed limit blocks the operation -> `rg -n -F '<symbol>' <library>` over native sources and headers for a covering function
+- No native function covers the operation -> new function over the SDK symbol
 
 ## [02]-[INTERFACE_OBJECTS]
 
@@ -36,10 +36,8 @@ Rows decide a route:
 |  [13]   | Widgets of an object       | `RhFindWidgetsAssociatedWithObject` | Absent                       |
 
 - `SetCursor` takes an `NSCursor` on macOS
-- Add a managed control through `RhinoDoc.ViewUserInterface` when it belongs to one document. Global registration follows every document
-- `GripUserInterfaceObject.Constrain` and `SetSnapPoints` cover constrained viewport handles. `GripObject` belongs to model geometry
-- Bind overlay input and drawing to the initiating viewport. Route motion and release to the captured target until capture is lost
-- Derive painting and hit regions from one presented geometry revision. Clear focus, capture and hover when the target is retired
+- `RhinoDoc.ViewUserInterface.Add` registers an interface object in one document, where `RegisterForAllDocuments` follows every document
+- `GripUserInterfaceObject.Constrain` takes a curve, line, arc, or circle, and `SetSnapPoints` adds snap targets to a viewport handle
 
 ## [03]-[GUMBALL]
 
@@ -61,7 +59,7 @@ Rows decide a route:
 
 - `RhinoObject.TryGetGumballFrameForCurrentAlignment` reads a whole-object frame. World and CPlane alignment return a frame after user relocation
 - Multi-object frames, subobject picks, and explicit alignment use native selection and viewport context
-- Supply the initiating viewport and getter when calling `PickGumball`. Preserve `PreTransform` when the gesture relocates the pivot
+- `GumballDisplayConduit.PickGumball` takes the `PickContext` and `GetPoint` of the gesture, and `PreTransform` applies before the gumball transform
 
 ## [04]-[GRIPS_AND_CAGES]
 
@@ -132,56 +130,51 @@ Grips edit an object through its control points, and cages deform objects a cont
 
 `CRhinoDisplayPipeline` draws a viewport through the `CRhinoDisplayEngine` its `Engine()` returns:
 
-| [INDEX] | [CAPABILITY]             | [SYMBOL]                       | [HEADER]          | [RHINOCOMMON]                            |
-| :-----: | :----------------------- | :----------------------------- | :---------------- | :--------------------------------------- |
-|  [01]   | Metal device             | `GetMetalDevice`               | `DisplayPipeline` | Absent                                   |
-|  [02]   | Metal command queue      | `GetMetalCommandQueue`         | `DisplayPipeline` | Absent                                   |
-|  [03]   | Metal encoder of a frame | `GetMetalRenderCommandEncoder` | `DisplayPipeline` | Absent                                   |
-|  [04]   | Frame number             | `DrawFrameBufferSerialNumber`  | `DisplayPipeline` | Absent                                   |
-|  [05]   | Depth of a drawn frame   | `GetDepthBuffer`               | `DisplayPipeline` | `ZBufferCapture` redraws                 |
-|  [06]   | Depth buffer copy        | `CopyDepthBufferTo`            | `DisplayPipeline` | Absent                                   |
-|  [07]   | Saved depth buffer       | `SaveDepthBuffer`              | `DisplayPipeline` | Absent                                   |
-|  [08]   | Projection change        | `PushProjection`               | `DisplayPipeline` | `Push2dProjection` alone                 |
-|  [09]   | Lights of a frame        | `AddLight`, `ClearLights`      | `DisplayEngine`   | `GetLights`, read                        |
-|  [10]   | Depth clear              | `ClearDepthBuffer`             | `DisplayEngine`   | Absent                                   |
-|  [11]   | Pixels of any format     | `PixelFormat`                  | `DisplayEngine`   | `DisplayBitmap`, 8 bit                   |
-|  [12]   | Filled 2D paths          | `Fill2dDisplayPath`            | `DisplayEngine`   | `Draw2dPolyline`, lines                  |
-|  [13]   | Objects under a pixel    | `GetObjectAt`                  | `DisplayPipeline` | Absent                                   |
-|  [14]   | Selection map            | `GetSelectionMap`              | `DisplayPipeline` | Absent                                   |
-|  [15]   | Objects in a rectangle   | `GetVisibleObjects`            | `View`            | Absent                                   |
-|  [16]   | Camera from an image     | `RhinoPerspectiveMatch`        | `Utilities`       | Absent                                   |
-|  [17]   | Thick line state         | `IsThickDisplayActive`         | `Viewport`        | Absent                                   |
-|  [18]   | Print tiles              | `DrawTileToDib`                | `PrintInfo`       | `ViewCapture`, no tiles                  |
-|  [19]   | Own pipeline class       | `RegisterDisplayPipeline`      | `DisplayPipeline` | Absent                                   |
-|  [20]   | Nested frame             | `DrawNestedFrame`              | `DisplayPipeline` | Absent                                   |
-|  [21]   | Silhouette of an object  | `DrawSilhouette`               | `DisplayPipeline` | Absent                                   |
-|  [22]   | Own list of objects      | `SetCustomDrawList`            | `DisplayPipeline` | Absent                                   |
-|  [23]   | Detail under motion      | `SetLevelOfDetail`             | `DisplayPipeline` | Absent                                   |
-|  [24]   | Wire mask                | `GetWiresAlphaMask`            | `DisplayPipeline` | Absent                                   |
-|  [25]   | Zebra per call           | `DrawZebraPreview`             | `DisplayPipeline` | `DrawZebraPreview`                       |
-|  [26]   | Curvature color per call | `DrawCurvaturePreview`         | `DisplayPipeline` | `DrawCurvaturePreview`                   |
-|  [27]   | Draft angle per call     | `DrawDraftAnglePreview`        | `DisplayPipeline` | `DrawDraftAnglePreview`                  |
-|  [28]   | Technical wires          | `DrawTechnicalWires`           | `DisplayEngine`   | Absent                                   |
-|  [29]   | Captured frame drawn     | `DrawCapturedFrame`            | `DisplayEngine`   | Absent                                   |
-|  [30]   | Multisample mode set     | `SetMultiSampleMode`           | `DisplayEngine`   | Absent                                   |
-|  [31]   | Kerned text              | `DrawString`                   | `DisplayEngine`   | Absent                                   |
-|  [32]   | Conduit binding replaced | `ReplaceBinding`               | `DisplayConduit`  | `Bind`, no replace                       |
-|  [33]   | Scoped drawing transform | `SetObjectTransform`           | `DisplayPipeline` | `PushModelTransform` for submitted draws |
-|  [34]   | Viewport model pose      | `SetModelXform`                | `Viewport`        | Absent                                   |
-|  [35]   | Depth image on the CPU   | `ON_DepthImage`                | `plus_idimage`    | `HiddenLineDrawing` lines                |
+| [INDEX] | [CAPABILITY]             | [SYMBOL]                       | [HEADER]          | [RHINOCOMMON]                   |
+| :-----: | :----------------------- | :----------------------------- | :---------------- | :------------------------------ |
+|  [01]   | Metal device             | `GetMetalDevice`               | `DisplayPipeline` | Absent                          |
+|  [02]   | Metal command queue      | `GetMetalCommandQueue`         | `DisplayPipeline` | Absent                          |
+|  [03]   | Metal encoder of a frame | `GetMetalRenderCommandEncoder` | `DisplayPipeline` | Absent                          |
+|  [04]   | Frame number             | `DrawFrameBufferSerialNumber`  | `DisplayPipeline` | Absent                          |
+|  [05]   | Depth of a drawn frame   | `GetDepthBuffer`               | `DisplayPipeline` | `ZBufferCapture` redraws        |
+|  [06]   | Depth buffer copy        | `CopyDepthBufferTo`            | `DisplayPipeline` | Absent                          |
+|  [07]   | Saved depth buffer       | `SaveDepthBuffer`              | `DisplayPipeline` | Absent                          |
+|  [08]   | Projection change        | `PushProjection`               | `DisplayPipeline` | `Push2dProjection` alone        |
+|  [09]   | Lights of a frame        | `AddLight`, `ClearLights`      | `DisplayEngine`   | `GetLights`, read               |
+|  [10]   | Depth clear              | `ClearDepthBuffer`             | `DisplayEngine`   | Absent                          |
+|  [11]   | Pixels of any format     | `PixelFormat`                  | `DisplayEngine`   | `DisplayBitmap`, 8 bit          |
+|  [12]   | Filled 2D paths          | `Fill2dDisplayPath`            | `DisplayEngine`   | `Draw2dPolyline`, lines         |
+|  [13]   | Objects under a pixel    | `GetObjectAt`                  | `DisplayPipeline` | Absent                          |
+|  [14]   | Selection map            | `GetSelectionMap`              | `DisplayPipeline` | Absent                          |
+|  [15]   | Objects in a rectangle   | `GetVisibleObjects`            | `View`            | Absent                          |
+|  [16]   | Camera from an image     | `RhinoPerspectiveMatch`        | `Utilities`       | Absent                          |
+|  [17]   | Thick line state         | `IsThickDisplayActive`         | `Viewport`        | Absent                          |
+|  [18]   | Print tiles              | `DrawTileToDib`                | `PrintInfo`       | `ViewCapture`, no tiles         |
+|  [19]   | Own pipeline class       | `RegisterDisplayPipeline`      | `DisplayPipeline` | Absent                          |
+|  [20]   | Nested frame             | `DrawNestedFrame`              | `DisplayPipeline` | Absent                          |
+|  [21]   | Silhouette of an object  | `DrawSilhouette`               | `DisplayPipeline` | Absent                          |
+|  [22]   | Own list of objects      | `SetCustomDrawList`            | `DisplayPipeline` | Absent                          |
+|  [23]   | Detail under motion      | `SetLevelOfDetail`             | `DisplayPipeline` | Absent                          |
+|  [24]   | Wire mask                | `GetWiresAlphaMask`            | `DisplayPipeline` | Absent                          |
+|  [25]   | Zebra per call           | `DrawZebraPreview`             | `DisplayPipeline` | `DrawZebraPreview`              |
+|  [26]   | Curvature color per call | `DrawCurvaturePreview`         | `DisplayPipeline` | `DrawCurvaturePreview`          |
+|  [27]   | Draft angle per call     | `DrawDraftAnglePreview`        | `DisplayPipeline` | `DrawDraftAnglePreview`         |
+|  [28]   | Technical wires          | `DrawTechnicalWires`           | `DisplayEngine`   | Absent                          |
+|  [29]   | Captured frame drawn     | `DrawCapturedFrame`            | `DisplayEngine`   | Absent                          |
+|  [30]   | Multisample mode set     | `SetMultiSampleMode`           | `DisplayEngine`   | Absent                          |
+|  [31]   | Kerned text              | `DrawString`                   | `DisplayEngine`   | Absent                          |
+|  [32]   | Conduit binding replaced | `ReplaceBinding`               | `DisplayConduit`  | `Bind`, no replace              |
+|  [33]   | Object pose while drawn  | `SetObjectTransform`           | `DisplayPipeline` | `PushModelTransform`, own draws |
+|  [34]   | Viewport model pose      | `SetModelXform`                | `Viewport`        | Absent                          |
+|  [35]   | Depth image on the CPU   | `ON_DepthImage`                | `plus_idimage`    | `HiddenLineDrawing` lines       |
 
 - Managed `DrawZebraPreview`, `DrawCurvaturePreview`, and `DrawDraftAnglePreview` read application settings, `DrawEmapPreview` alone takes its own
 - `DisplayBitmap` holds 8-bit color, and `PixelFormat` adds float formats with a stride and a `CRhinoCacheHandle`
 - `GetObjectsAlphaMask` selects objects where `GetWiresAlphaMask` selects wires
-- Use `DrawRoundedRectangle` for independent corner radii in screen pixels. The stroke lies inside the specified extent
-
-Choose the stage according to visibility and invalidation.
-
-- `PostDrawObjects` preserves depth reads and writes. `DrawForeground` runs with depth off. `DrawOverlay` serves temporary feedback
-- `RedrawOverlays` can reuse the preceding model frame. A camera, projection, mode, or earlier draw stage requires a view redraw
-- `PostProcessFrameBuffer` adds a readback per enabled frame. Scope the callback to capture and hand off copied pixels for processing
-- Treat a Rhino Metal encoder as borrowed for its draw callback. End and submit work on encoders your code creates
-- Pair depth with the source viewport, projection, extent and frame serial. A depth read from a new redraw belongs to the new frame
+- `RhCommon.tbd` exports `CRhino2dDisplayPath_New` and `CRhinoDisplayPen_New` without headers. `Fill2dDisplayPath` takes a path and brush or image
+- `DrawForeground` runs with depth writing and testing off, where `PostDrawObjects` keeps both
+- `RhinoView.RedrawOverlays` reuses the last captured frame when nothing in the document or view changed and draws `DrawOverlay` on top
+- `DisplayConduit.PostProcessFrameBuffer` reads back every frame while its conduit is enabled, and holds the next frame on the drawing thread
 
 ## [07]-[DISPLAY_MODES]
 
@@ -227,19 +220,10 @@ Choose the stage according to visibility and invalidation.
 - `RenderWindow.Channel.GetValues` reads a rectangle into `ref float[]`. `SetValues` takes `Color4f[]` or a `PixelBuffer`
 - `RenderWindow.SaveRenderImageAs` returns a `bool`, and `RenderWindow.FromSessionId` returns a window with no session status
 - `PostEffectPipeline` exists inside a running effect alone
-- Use `PostEffectDataFromId` and `MovePostEffectBefore` for stored effect entries. Registering a factory leaves a document's list unchanged
-- Use public native `ON_PostEffects::AddPostEffect` when an authored effect needs an entry and the managed collection cannot insert it
+- `PostEffectCollection.PostEffectDataFromId` reads and `MovePostEffectBefore` reorders entries, and `ON_PostEffects::AddPostEffect` adds one
+- `RenderWindow.ChannelGPU.TextureHandleMetal` returns a retained `id<MTLTexture>`, which `CFBridgingRelease` takes back, or `IntPtr.Zero`
 - `RhRdk_RDP_DisplayPipeline.h` exposes `PushDynamicMeshes`, `OnPreDrawObjects` and `OnPostDrawObjects` missing from `RealtimeDisplayMode`
 - Stubs lack `RhinoRenderDrawWiresInDIB`, and `RenderWindow.AddWireframeChannel` draws wires in its place
-
-Retain document, render session and camera identity when opening a frame. Request guide channels before rendering and inspect the channels the engine supplied. A valid all-zero channel differs from an unavailable one.
-
-- Keep the raw scene-linear channels, the graded picture, and the display transform distinct
-- Read host channel blocks within their ownership scope. Grade and export from owned pixels or textures with a completion dependency
-- On Metal, use `RenderWindow.ChannelGPU.TextureHandleMetal()` for an available GPU channel. Its documented retained handle needs release
-- Use each channel's extent and interpretation. Integer identities need discrete sampling, while depth and optical values need their declared units
-- Keep progressive updates bound to the session and capture revision. Use terminal session status to decide when to run completed-frame work
-- Store a viewport mode, camera and picture look under their own identities. A change to one can keep the others
 
 ## [09]-[DOCUMENT]
 
@@ -270,8 +254,8 @@ Retain document, render session and camera identity when opening a frame. Reques
 - `SnapshotTable.Save` replaces a same-name snapshot and clears its user strings. Read and restore metadata when updating a snapshot in place
 - `SnapshotTable.Restore` accepts a client subset and independent switches for animation and unsaved state warnings
 - `File3dm.AllNamedSnapshots` reads and edits snapshots in a model archive
-- Use `File3dm` tables to inspect archive lights, section styles and page view groups without opening a live model
-- Use `RhinoDoc.NamedSelections` for live sets of picked parts. Resolve object and subobject references in the same model before reuse
+- `File3dm.AllLights`, `AllSectionStyles`, and `AllPageViewGroups` read archive tables without a live model
+- `NamedSelections.Service()` returns the `INamedSelectionsService` that saves and reads named selections of a `RhinoDoc`
 
 ## [10]-[HISTORY]
 
@@ -412,3 +396,72 @@ openNURBS members work on geometry with no document open:
 - `Decals.Remove` removes a decal and `Decal.IsVisible` reads its visibility
 - `MxBooleanOptions::m_complete_open_cuts` in `opennurbs_plus_meshbooleans_impl.h` extends cuts to a border or another cut
 - `Mesh.Split` and `Mesh.SelfSplit` read `CompleteOpenCuts`. Mesh Booleans ignore it on `MeshBooleanOptions` derived from `MeshSplitOptions`
+
+## [15]-[MANAGED]
+
+RhinoCommon covers each operation in the listed release:
+
+| [INDEX] | [CAPABILITY]                          | [MEMBER]                                                     | [RELEASE] |
+| :-----: | :------------------------------------ | :----------------------------------------------------------- | :-------- |
+|  [01]   | Interface objects in every document   | `UserInterfaceObjectBase.RegisterForAllDocuments`            | `9.0`     |
+|  [02]   | Grid column widths                    | `UserInterfaceGrid.SetColumnFlexibleWidth`                   | `9.0`     |
+|  [03]   | Typed text in a viewport              | `UserInterfaceTextBox`                                       | `9.0`     |
+|  [04]   | Gumball look and switches             | `GumballSettings`                                            | `9.0`     |
+|  [05]   | Gumball pick and update               | `GumballDisplayConduit.PickGumball`, `UpdateGumball`         | `5.0`     |
+|  [06]   | Grips turned on by a command          | `CustomObjectGrips.RegisterGripsEnabler`                     | `5.0`     |
+|  [07]   | Object snap of a view point           | `GetPoint.Snap`                                              | `9.0`     |
+|  [08]   | Diagonal hatch on objects             | `DisplayPipelineAttributes.SetDiagonalHatchEffect`           | `8.0`     |
+|  [09]   | Color fade on objects                 | `DisplayPipelineAttributes.SetColorFadeEffect`               | `8.0`     |
+|  [10]   | Dithered transparency                 | `DisplayPipelineAttributes.SetDitherTransparencyEffect`      | `8.0`     |
+|  [11]   | Rounded rectangle, radius per corner  | `DisplayPipeline.DrawRoundedRectangle`                       | `9.4`     |
+|  [12]   | Shaded meshes in one call             | `DisplayPipeline.DrawMeshesShaded`                           | `9.0`     |
+|  [13]   | Shaded block                          | `DisplayPipeline.DrawInstanceDefinitionShaded`               | `7.15`    |
+|  [14]   | Lines past clipping planes            | `DisplayPipeline.DrawLinesNoClip`                            | `8.15`    |
+|  [15]   | Environment map preview               | `DisplayPipeline.DrawEmapPreview`                            | `9.0`     |
+|  [16]   | Conduit on chosen viewports           | `DisplayConduit.Bind`                                        | `9.0`     |
+|  [17]   | Every display mode saved              | `DisplayModeDescription.SaveDisplayModes`                    | `9.0`     |
+|  [18]   | Pixels of an SVG                      | `DrawingUtilities.PixelsFromSvg`                             | `8.0`     |
+|  [19]   | Render channel as a Metal texture     | `ChannelGPU.TextureHandleMetal`                              | `8.0`     |
+|  [20]   | Wires in a render                     | `RenderWindow.AddWireframeChannel`                           | `5.0`     |
+|  [21]   | Realtime display engine               | `RealtimeDisplayMode`                                        | `6.0`     |
+|  [22]   | Display mode in one viewport          | `ObjectAttributes.SetDisplayModeOverride`                    | `5.0`     |
+|  [23]   | Named positions                       | `NamedPositionTable`                                         | `6.0`     |
+|  [24]   | Worksession                           | `Worksession`                                                | `6.0`     |
+|  [25]   | Snapshots in a file                   | `File3dm.AllNamedSnapshots`                                  | `9.4`     |
+|  [26]   | History replay switched off           | `HistorySettings.UpdateEnabled`                              | `5.0`     |
+|  [27]   | MCP permission                        | `RhinoApp.IsRhinoMCPAllowed`                                 | `9.3`     |
+|  [28]   | Eraser strokes of markup              | `Markup.IsEraser`                                            | `9.3`     |
+|  [29]   | Tapered linetype                      | `Linetype.SetTaper`                                          | `8.0`     |
+|  [30]   | Overlaps of curves and hatches        | `GeometryBase.GetOverlaps`                                   | `9.0`     |
+|  [31]   | Catenary                              | `Curve.CreateCatenaryCurveThroughPoint`                      | `9.0`     |
+|  [32]   | Cylindrical faces merged              | `Brep.MergeCylindricalFaces`                                 | `9.3`     |
+|  [33]   | Sweep with rail blends                | `Brep.CreateFromSweep`                                       | `9.3`     |
+|  [34]   | Variational patch                     | `Brep.CreateVariationalPatch`                                | `9.0`     |
+|  [35]   | SubD loft                             | `SubD.CreateFromLoft`                                        | `7.0`     |
+|  [36]   | SubD sweep                            | `SubD.CreateFromSweep`                                       | `7.0`     |
+|  [37]   | Morph by a closed mesh                | `MeshCageMorph`                                              | `9.0`     |
+|  [38]   | Curvature, interior manifold vertices | `Mesh.ComputeCurvatureApproximation`                         | `8.6`     |
+|  [39]   | Mesh edge swap, split, and collapse   | `MeshTopologyEdgeList.SwapEdge`, `SplitEdge`, `CollapseEdge` | `5.0`     |
+|  [40]   | Naked mesh edges healed               | `Mesh.HealNakedEdges`                                        | `6.0`     |
+
+## [16]-[REFRESH]
+
+Compare the stated and target SDK trees with the target RhinoCommon assembly and XML documentation.
+
+```bash
+OLD='<stated SDK root>'
+NEW='<target SDK root>'
+stubs() { rg -oNI '_[A-Za-z0-9_$.]+' "$1"/lib/*.tbd | sort -u | c++filt | sort -u; }
+diff -ru "$OLD/inc" "$NEW/inc"
+diff -ru "$OLD/openNURBS" "$NEW/openNURBS"
+comm -3 <(stubs "$OLD") <(stubs "$NEW")
+rg -oN 'member name="([^"]+)"' -r '$1' "<rhcore>/RhinoCommon.xml"
+ilspycmd -p -o "<scratch>" "<rhcore>/RhinoCommon.dll"
+```
+
+Outputs join by operation, as one capability takes different names on each side:
+1. Header diff lists added, changed, and removed declarations, and a removed symbol deletes its row
+2. Stub diff lists linkable symbols, and a declaration with no stub is a fact below its table in place of a row
+3. Member list and decompiled parameters decide each RhinoCommon cell, and a capability now covered whole moves to the table of managed members
+4. Trace native imports in `UnsafeNativeMethods.cs` to public callers, as an import alone supplies no managed API
+5. Versions this file states become the versions read
