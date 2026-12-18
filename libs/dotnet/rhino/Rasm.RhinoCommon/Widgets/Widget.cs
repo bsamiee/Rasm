@@ -208,11 +208,15 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             WidgetSource<TState>.Each each => Hosts.Following.Show(this, each),
         };
 
-    internal IO<ShownWidget> Shown(WidgetSource<TState>.State stated)
-        => from document in IO.lift(stated.Host.Active)
-           from store in Scopes.Acquired(Store.Open(stated.Source, RhinoQuantities.Of(document)))
+    internal IO<ShownWidget> Shown(WidgetSource<TState>.State source)
+        => from document in IO.lift(source.Host.Active)
+           from store in Scopes.Acquired(Store.Open(source.Source, RhinoQuantities.Of(document)))
+           from shown in Shown(source, document, store)
+           select shown;
+
+    internal IO<ShownWidget> Shown(WidgetSource<TState>.State stated, RhinoDoc document, Store<TState> store)
+        => from made in atomIO(HashMap<object, (Seq<GeometryBase> Shapes, Widget Preview)>())
            let source = stated with { Together = store.Together }
-           from made in atomIO(HashMap<object, (Seq<GeometryBase> Shapes, Widget Preview)>())
            from running in atomIO(HashMap<object, ForkIO<Unit>>())
            from retired in atomIO(Seq<GeometryBase>())
            from released in Scopes.Released(() => (toSeq(made.Value.Values).Bind(static product => product.Shapes) + retired.Value).Iter(static geometry => geometry.Dispose()))

@@ -272,13 +272,17 @@ public sealed class Store<T> : IDisposable where T : notnull {
     private readonly Atom<Held> _held;
     private readonly Atom<Option<ForkIO<Unit>>> _following = Atom(Option<ForkIO<Unit>>.None);
     private readonly Atom<Option<Seq<(Property<T> Property, Edit<T> Edit)>>> _joined = Atom(Option<Seq<(Property<T> Property, Edit<T> Edit)>>.None);
-    private readonly Conduit<Snapshot<T>, Snapshot<T>> _changes = Conduit.make(Buffer<Snapshot<T>>.Newest(1));
+    private readonly Lock _changeGate = new();
+    private Option<(Option<Snapshot<T>> Latest, HashSet<Channel<Snapshot<T>>> Subscribers)> _changes =
+        Some((Option<Snapshot<T>>.None, HashSet<Channel<Snapshot<T>>>()));
 
     private Store(StateSource<T> source, QuantityFormat format, Seq<T> targets) => (_source, _format, _held) = (source, format, Atom(new Held(targets)));
 
     public IO<Snapshot<T>> Now => _held.ValueIO.Bind(Shown);
 
-    public Source<Snapshot<T>> Changed => _changes.Source;
+    public Source<Snapshot<T>> Changed
+        => new(SourceT.liftIO<IO, Channel<Snapshot<T>>>(use(Subscribed, Unsubscribed))
+            .Bind(static channel => SourceT.lift<IO, Snapshot<T>>(channel)));
 
     // --- [LIFETIME]
 
@@ -295,8 +299,37 @@ public sealed class Store<T> : IDisposable where T : notnull {
             from _ in held.Writes.MapM(Written)
             from following in _following.ValueIO
             from __ in following.Map(static fork => fork.Cancel).IfNone(unitIO)
-            from ___ in _changes.Complete()
-            select unit).RunSafe());
+            select unit).Ensuring(IO.lift(Completed)).RunSafe());
+
+    private Channel<Snapshot<T>> Subscribed() {
+        Channel<Snapshot<T>> channel = Channel.CreateBounded<Snapshot<T>>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
+        lock (_changeGate) {
+            _changes.Match(held => held.Latest.Iter(latest => ignore(channel.Writer.TryWrite(latest))), () => ignore(channel.Writer.TryComplete()));
+            _changes = _changes.Map(held => (held.Latest, held.Subscribers.Add(channel)));
+        }
+
+        return channel;
+    }
+
+    private void Unsubscribed(Channel<Snapshot<T>> channel) {
+        lock (_changeGate) _changes = _changes.Map(held => (held.Latest, held.Subscribers.Remove(channel)));
+        _ = channel.Writer.TryComplete();
+    }
+
+    private IO<Unit> Published(Snapshot<T> snapshot)
+        => IO.lift(() => {
+            lock (_changeGate) {
+                _changes.Iter(held => held.Subscribers.Iter(channel => ignore(channel.Writer.TryWrite(snapshot))));
+                _changes = _changes.Map(held => (Some(snapshot), held.Subscribers));
+            }
+        });
+
+    private void Completed() {
+        lock (_changeGate) {
+            _changes.Iter(held => held.Subscribers.Iter(static channel => ignore(channel.Writer.TryComplete())));
+            _changes = None;
+        }
+    }
 
     // --- [EDITS]
 
@@ -318,7 +351,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
         => from held in _held.SwapIO(held => Next(held, property, edit))
            from _ in held.Writes.MapM(Written)
            from __ in held.Writes switch {
-               { IsEmpty: true } => Shown(held).Bind(_changes.Post),
+               { IsEmpty: true } => Shown(held).Bind(Published),
                _ => Followed,
            }
            select unit;
@@ -330,7 +363,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
         => from targets in _source.Read
            from held in _held.SwapIO(held => held.Updated(targets))
            from shown in Shown(held)
-           from _ in _changes.Post(shown)
+           from _ in Published(shown)
            select unit;
 
     private IO<Snapshot<T>> Shown(Held held)

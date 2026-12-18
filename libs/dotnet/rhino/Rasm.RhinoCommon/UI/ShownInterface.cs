@@ -56,18 +56,17 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from controls in atomIO(HashMap<(Key Pane, Key Control), SKRect>())
            from view in atomIO(Option<SessionView>.None)
            from opened in atomIO(Option<ViewportPaneHost>.None)
+           from store in use(Store.Open(state, RhinoQuantities.Of(doc)))
            from model in new WidgetDefinition<TState>(declared.Model) { Requirements = declared.ModelRequirements }
-               .Show(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
+               .Shown(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
                    Hovered = hover,
                    Theme = theme,
                    Session = view,
                    Controls = controls,
-               })
+               }, doc, store)
            from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, model.Pictures,
                signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(value: false)))))
            from host in use(() => new ViewportPaneHost(control.Host, doc, area) { PointerDepth = declared.PointerDepth })
-           from appearance in host.Appearance
-           from store in use(Store.Open(state, appearance.Format))
            from preference in declared.Layout
            from dock in DockedPane.Joined(doc, panel, preference)
            from session in use(declared.Interface.Open(host, store, dock.Layout, declared.Clock))
