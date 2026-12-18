@@ -53,21 +53,16 @@ public sealed class LiveView<T> : IAsyncDisposable {
     private readonly Func<T, Operation<Unit>> _write;
     private readonly Atom<(long Ticket, Seq<T> Rows)> _rows;
     private readonly Atom<long> _issued = Atom(0L);
+    private readonly Lock _lifecycle = new();
     private readonly CancellationTokenSource _closing = new();
-    private readonly Atom<Option<Task<Unit>>> _watch = Atom(Option<Task<Unit>>.None);
     private readonly Action<Unit> _raise = static _ => { };
     private readonly Event<Unit> _ticks;
-    private readonly Lazy<Task> _stopped;
+    private Task? _watch;
+    private Task? _stopping;
 
     internal LiveView(Store store, Operation<Seq<T>> read, Func<T, string> keyOf, Func<T, Operation<Unit>> write, Seq<T> rows) {
         (_store, _read, _keyOf, _write, _rows) = (store, read, keyOf, write, Atom((Ticket: 0L, Rows: rows)));
         _ticks = new Event<Unit>(ref _raise);
-        _stopped = new(() => IO.liftAsync(() => _closing.CancelAsync().ToUnit())
-            .Ensuring(_watch.Value.Traverse(static watch => IO.liftAsync(() => watch)
-                | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO)).As().Map(static _ => unit))
-            .Ensuring(IO.lift(_ticks.Dispose).Ensuring(IO.lift(_closing.Dispose)))
-            .RunAsync()
-            .AsTask());
     }
 
     // --- [READS]
@@ -90,18 +85,36 @@ public sealed class LiveView<T> : IAsyncDisposable {
 
     // --- [LIFECYCLE]
 
-    public ValueTask DisposeAsync() => new(_stopped.Value);
+    public ValueTask DisposeAsync() {
+        lock (_lifecycle) {
+            return new(_stopping ??= StopAsync());
+        }
+    }
+
+    private async Task StopAsync() {
+        using (_closing)
+        using (_ticks) {
+            await Task.WhenAll([_closing.CancelAsync(), _watch ?? Task.CompletedTask]).ConfigureAwait(false);
+        }
+    }
 
     internal IO<LiveView<T>> Watching(Source<ChangeNotice> notices)
-        => IO.env.Bind(env => (
-            from watch in IO.lift(() => Task.Run(async () => {
-                using CancellationTokenSource lifetime = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _closing.Token);
-                using EnvIO scope = EnvIO.New(token: lifetime.Token, source: lifetime, syncContext: env.SyncContext);
-                return await notices.ReduceIO(unit, (_, _) => Refreshed.Map(static held => Reduced.Continue(held)))
-                    .RunAsync(scope).ConfigureAwait(false);
-            }, CancellationToken.None))
-            from held in _watch.SwapIO(_ => Some(watch))
-            select this).Uninterrupted);
+        => IO.lift((EnvIO env) => {
+            lock (_lifecycle) {
+                ObjectDisposedException.ThrowIf(_stopping is not null, this);
+                _watch ??= Task.Run(() => WatchAsync(notices, env), CancellationToken.None);
+                return this;
+            }
+        });
+
+    private async Task WatchAsync(Source<ChangeNotice> notices, EnvIO env) {
+        using CancellationTokenSource lifetime = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _closing.Token);
+        using EnvIO scope = EnvIO.New(token: lifetime.Token, source: lifetime, syncContext: env.SyncContext);
+        IO<Unit> refresh = notices.ReduceIO(unit, (_, _) => Refreshed.Map(static held => Reduced.Continue(held)));
+        _ = await (IO.liftVAsync(() => refresh.RunAsync(scope))
+                | @catch(static error => error.Code == Errors.Cancelled.Code, static _ => unitIO))
+            .RunAsync(CancellationToken.None).ConfigureAwait(false);
+    }
 
     private IO<Unit> Refreshed
         => from ticket in _issued.SwapIO(static issued => issued + 1)
