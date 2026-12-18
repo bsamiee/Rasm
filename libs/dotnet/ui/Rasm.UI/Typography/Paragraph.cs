@@ -3,7 +3,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using HarfBuzzSharp;
 using ICU4N;
 using ICU4N.Globalization;
 using Rasm.UI.Editing.Values;
@@ -24,10 +23,6 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
     private readonly Lazy<SKRect> _bounds = new(() => Typesetting.Bounds(paragraph, lines));
     private readonly Lazy<Seq<(Run Run, float Start, float[] Advances, SKPoint[] Offsets, float Outset)>> _pathRuns
         = new(() => Typesetting.PathRuns(paragraph, lines));
-    private readonly Lazy<Option<float>> _capHeight = new(() =>
-        from run in lines.Bind(static line => line.Runs).Head
-        from units in Typesetting.Position(paragraph.Passage.Shaping.HarfBuzzFont(run.Run.Typeface), OpenTypeMetricsTag.CapHeight)
-        select units * Typesetting.PerUnit(run.Run.Typeface, run.Run.FontSize));
 
     internal Paragraph Paragraph => paragraph;
     internal TextBlock Source => paragraph.Source;
@@ -51,9 +46,8 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
             float.Max(0f, _bounds.Value.Right - Size.Width), float.Max(0f, _bounds.Value.Bottom - Size.Height));
 
     internal Option<float> At(Baseline baseline)
-        => from line in Lines.At(baseline.Line.GetOffset(Lines.Count))
-           from rise in baseline.Rise == Fraction.MinValue ? Some(0f) : _capHeight.Value.Map(cap => cap * (float)baseline.Rise)
-           select line.Y + line.Metrics.Baseline - rise;
+        => Lines.At(baseline.Line.GetOffset(Lines.Count)).Map(line => line.Y + line.Metrics.Baseline
+            - (baseline.Rise == Fraction.MinValue ? 0f : line.Runs.Map(static held => held.Run.Metrics.CapHeight + held.Run.Rise).Max(0f) * (float)baseline.Rise));
 
     internal Option<int> PartAt(SKPoint local)
         => Parts.IsEmpty
@@ -69,7 +63,7 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
                 (line.Runs.Find(held => held.Run.Kind is not FontRunKind.Ellipsis && point >= held.Run.Text.Start && point < held.Run.End)
                     || line.Runs.Find(held => held.Run.Kind is not FontRunKind.Ellipsis && point == held.Run.End))
                 .Map(held => held.X + held.Run.Caret(point))
-                .IfNone(() => Paragraph.Lean * float.Max(0f, Size.Width - line.Width)),
+                .IfNone(() => Paragraph.Lean * ((float.IsFinite(width) ? width : Size.Width) - line.Width)),
                 line.Y, 0f, line.Metrics.Height))
             .IfNone(SKRect.Empty);
     }
@@ -194,7 +188,7 @@ internal sealed class Paragraph {
             _runs.Sum(static run => run.Width)]);
         _breaks = new(Breaks);
         _mark = new(Mark);
-        _minContent = new(() => SingleLine ? _mark.Value.Width
+        _minContent = new(() => SingleLine ? float.Min(Natural.Size.Width, _mark.Value.Width)
             : _breaks.Value.Ends.Prepend(0).Zip(_breaks.Value.Measures, (first, measure) => Ranged(first, measure, measure).Width).DefaultIfEmpty().Max());
         _unbroken = Source.Length is 0 ? []
             : Enumerable.Range(0, Source.Length).Any(point => Hard(_context[point])) ? Wrapped(float.PositiveInfinity)

@@ -5,6 +5,7 @@ using Rasm.UI.Hosting;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Styling;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.UI.Layout;
 
@@ -168,18 +169,19 @@ internal static class PaneLayout {
     }
 
     private static Option<SKRect> Cleared(SKRect room, Seq<SKRect> occupied, SKSize size, UnitPoint at, float margin) {
-        float left = float.Lerp(room.Left, room.Right - size.Width, (float)at.X);
-        float top = float.Lerp(room.Top, room.Bottom - size.Height, (float)at.Y);
-        Seq<float> columns = left.Cons(occupied.Bind(box => Seq(box.Left - margin - size.Width, box.Right + margin)))
-            .Filter(x => x >= room.Left && x <= room.Right - size.Width).Distinct().Strict();
-        Seq<float> rows = top.Cons(occupied.Bind(box => Seq(box.Top - margin - size.Height, box.Bottom + margin)))
-            .Filter(y => y >= room.Top && y <= room.Bottom - size.Height).Distinct().Strict();
-        float[] heights = [.. rows.OrderBy(y => float.Abs(y - top))];
-        return (from x in columns.OrderBy(x => float.Abs(x - left))
-                from y in heights
-                let frame = SKRect.Create(x, y, size.Width, size.Height)
-                where !occupied.Exists(frame.IntersectsWith)
-                select Some(frame)).FirstOrDefault();
+        SKPoint anchor = new(float.Lerp(room.Left, room.Right - size.Width, (float)at.X), float.Lerp(room.Top, room.Bottom - size.Height, (float)at.Y));
+        return Some(SKRect.Create(anchor, size)).Filter(Free)
+            || toSeq((from x in Edges(PhysicalAxis.Horizontal)
+                      from y in Edges(PhysicalAxis.Vertical)
+                      let frame = SKRect.Create(x, y, size.Width, size.Height)
+                      where Free(frame)
+                      select frame).MinItemsBy(frame => SKPoint.DistanceSquared(anchor, frame.Location))).Head;
+
+        bool Free(SKRect frame) => !occupied.Exists(frame.IntersectsWith);
+
+        Seq<float> Edges(PhysicalAxis axis)
+            => axis.Of(anchor).Cons(occupied.Bind(box => Seq(axis.Of(box.Location) - margin - axis.Of(size), axis.End(box) + margin)))
+                .Filter(start => start >= axis.Of(room.Location) && start <= axis.End(room) - axis.Of(size)).Distinct().Strict();
     }
 
     private static Option<PaneFrame> Beside(Stage stage, SolvedTheme theme, CultureInfo culture, PaneAsk ask) {
