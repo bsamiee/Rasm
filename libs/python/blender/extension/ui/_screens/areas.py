@@ -6,7 +6,7 @@ from itertools import chain
 from typing import Literal, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 import msgspec
 import numpy
@@ -121,9 +121,9 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Replaced values, Nothing while the base or an owner is absent.
         """
-        base = self.region.map(lambda kind: region_in(at.area, kind).to_option()).default_with(lambda: option.of_optional(at.area.spaces.active))
 
-        with at.override:
+        def applied(target: Located, base: Option[Native]) -> Outcome[Option[Self]]:
+            """Writes and restores with the region or space's own target context."""
             done = list[tuple[Native, Descriptor[bpy.types.Property], Value | Struct]]()
 
             def stopped(entry: tuple[Descriptor[bpy.types.Property], Value | bytes | Struct]) -> Option[Outcome[None]]:
@@ -136,11 +136,16 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
                     case missed:
                         return Some(missed.map(lambda pair: pair[1].map(lambda _: None)).default_value(Ok(None)))
 
-            match seq.try_pick(stopped)(self.values):
-                case Some(failure):
-                    return accumulated((failure, *(descriptor.write(held, prior) for held, descriptor, prior in reversed(done)))).map(lambda _: NOTHING)
-                case _:
-                    return Ok(Some(msgspec.structs.replace(self, values=tuple((setting, prior) for _, setting, prior in reversed(done)))))
+            with target.override:
+                match seq.try_pick(stopped)(self.values):
+                    case Some(failure):
+                        return accumulated((failure, *(descriptor.write(held, prior) for held, descriptor, prior in reversed(done)))).map(lambda _: NOTHING)
+                    case _:
+                        return Ok(Some(msgspec.structs.replace(self, values=tuple((setting, prior) for _, setting, prior in reversed(done)))))
+
+        return self.region.map(
+            lambda kind: region_in(at.area, kind).to_option().map(lambda region: applied(msgspec.structs.replace(at, region=Some(region)), Some(region))).default_value(Ok(NOTHING))
+        ).default_with(lambda: applied(at, option.of_optional(at.area.spaces.active)))
 
 
 class NodeEditing(msgspec.Struct, frozen=True, kw_only=True):
@@ -191,8 +196,12 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
 
     def advanced(self) -> Outcome[Option[Self]]:
         """Applies the next step on the live area, Nothing once every step and the maximization applied."""
-        pointer = self.at.area.as_pointer()
-        return Located.found(self.at.window, pointer).to_result_with(lambda: Fault.of(Reason.ABSENT, self.at.window, member=pointer)).bind(self.stepped)
+        match self.steps, self.use_hide_panels:
+            case (), Nothing():
+                return Ok(NOTHING)
+            case _:
+                pointer = self.at.area.as_pointer()
+                return Located.found(self.at.window, pointer).to_result_with(lambda: Fault.of(Reason.ABSENT, self.at.window, member=pointer)).bind(self.stepped)
 
     def stepped(self, at: Located) -> Outcome[Option[Self]]:
         """Applies the head step, a retype or split leaving its state as the next step and a nested arrangement merging its reverts once done."""
@@ -237,17 +246,25 @@ class Arrangement(msgspec.Struct, frozen=True, kw_only=True):
                     )
                 )
             case _:
-                return self.use_hide_panels.map(
-                    lambda hidden: at.run(bpy.ops.screen.screen_full_area, {"use_hide_panels": hidden}).map(
-                        lambda _: Some(
-                            msgspec.structs.replace(
-                                self,
-                                use_hide_panels=NOTHING,
-                                undo=(*self.undo, lambda: called(bpy.ops.screen.back_to_previous, {}, override=Some(bpy.context.temp_override(window=window))).map(lambda _: None)),
-                            )
-                        )
-                    )
-                ).default_value(Ok(NOTHING))
+                return self.use_hide_panels.map(lambda hidden: self._maximized(at, hidden=hidden)).default_value(Ok(NOTHING))
+
+    def _maximized(self, at: Located, *, hidden: bool) -> Outcome[Option[Self]]:
+        """Maximizes a tiled editor and reverses that same native toggle."""
+        window = at.window
+
+        def maximized(_: None) -> Option[Self]:
+            screen = window.screen.session_uid
+
+            def restored() -> Outcome[None]:
+                return (
+                    called(bpy.ops.screen.screen_full_area, {"use_hide_panels": hidden}, override=Some(bpy.context.temp_override(window=window))).map(lambda _: None)
+                    if window.screen.session_uid == screen
+                    else Ok(None)
+                )
+
+            return Some(msgspec.structs.replace(self, use_hide_panels=NOTHING, undo=(*self.undo, restored)))
+
+        return Error(Fault.of(Reason.UNMET, at.area, member="tiled screen")) if window.screen.show_fullscreen else at.run(bpy.ops.screen.screen_full_area, {"use_hide_panels": hidden}).map(maximized)
 
     def reverted(self) -> Outcome[None]:
         """Reverts applied steps in reverse order, accumulating refusals."""
@@ -295,11 +312,16 @@ def flipped(located: Located, side: _Edge) -> Outcome[None]:
 
 def quadded(located: Located, *, shown: bool) -> Outcome[None]:
     """Toggles quad view of the located 3D View region when its state differs."""
+
+    def toggled(space: bpy.types.SpaceView3D) -> Outcome[None]:
+        return (
+            Ok(None)
+            if (len(space.region_quadviews) > 0) == shown
+            else (located.region.filter(lambda region: region.type == "WINDOW").map(lambda _: Ok(located)).default_with(located.within).bind(lambda at: at.run(bpy.ops.screen.region_quadview, {})))
+        )
+
     return (
-        option
-        .of_optional(try_downcast(bpy.types.SpaceView3D, located.area.spaces.active))
-        .to_result_with(partial(Fault.of, Reason.ABSENT, located.area, member=bpy.types.SpaceView3D))
-        .bind(lambda space: Ok(None) if (len(space.region_quadviews) > 0) == shown else located.run(bpy.ops.screen.region_quadview, {}))
+        option.of_optional(try_downcast(bpy.types.SpaceView3D, located.area.spaces.active)).to_result_with(partial(Fault.of, Reason.ABSENT, located.area, member=bpy.types.SpaceView3D)).bind(toggled)
     )
 
 

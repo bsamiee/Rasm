@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Self, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
@@ -43,7 +43,7 @@ class _Activation(msgspec.Struct, frozen=True, kw_only=True):
                 calls = (*((order, {}) for order in self.setup.order.to_list()), *((bpy.ops.wm.tool_set_by_id, {"name": name, "space_type": space}) for name, space in self.setup.tool.to_list()))
                 return accumulated(called(operator, values, override=Some(bpy.context.temp_override(window=self.window))) for operator, values in calls).map(lambda _: NOTHING)
             case shown:
-                return Ok(Some(self) if shown == self.prior.uid else NOTHING)
+                return self.target.resolve().map(lambda _: Some(self)) if shown == self.prior.uid else Ok(NOTHING)
 
     def reverted(self) -> Outcome[None]:
         """Requests prior workspace, applied next pass, fault once it no longer resolves."""
@@ -150,7 +150,7 @@ class WorkspaceSetup(msgspec.Struct, frozen=True, kw_only=True):
             window.workspace = workspace
             return activation
 
-        return self.made(identity).map(switched)
+        return Error(Fault.of(Reason.UNMET, window, member="workspace event loop")) if bpy.app.background or window.screen.is_temporary else self.made(identity).map(switched)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
