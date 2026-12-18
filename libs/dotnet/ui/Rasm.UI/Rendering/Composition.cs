@@ -25,7 +25,8 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
 
     // --- [OUTPUTS]
 
-    public IO<SKImage> Image(SKImageInfo format, float scale) => IO.lift(() => Imaged(Format(format, scale), scale));
+    /// <summary>Renders the composition. A clip uses the same unscaled coordinates as the panes.</summary>
+    public IO<SKImage> Image(SKImageInfo format, float scale, Option<SKPath> clip = default) => IO.lift(() => Imaged(Format(format, scale), scale, clip));
 
     public IO<SKPicture> Picture(SKImageInfo format, float scale)
         => IO.lift(() => {
@@ -56,13 +57,14 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
 
     // --- [DRAWING]
 
-    private Fin<SKImage> Imaged(SKImageInfo info, float scale) {
+    private Fin<SKImage> Imaged(SKImageInfo info, float scale, Option<SKPath> clip = default) {
         using SKSurface? surface = SKSurface.Create(info, s_scaled);
-        return Optional(surface).ToFin(Fault.Of(UIReason.Refused, info)).Bind(owned => Scaled(owned.Canvas, scale, info).Map(_ => owned.Snapshot()));
+        return Optional(surface).ToFin(Fault.Of(UIReason.Refused, info)).Bind(owned => Scaled(owned.Canvas, scale, info, clip).Map(_ => owned.Snapshot()));
     }
 
-    private Fin<Unit> Scaled(SKCanvas canvas, float scale, SKImageInfo info) {
+    private Fin<Unit> Scaled(SKCanvas canvas, float scale, SKImageInfo info, Option<SKPath> clip = default) {
         canvas.Scale(scale);
+        clip.Iter(path => canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true));
         return Composed(info, (cache, pane) => Placed(canvas, cache, pane, scale));
     }
 

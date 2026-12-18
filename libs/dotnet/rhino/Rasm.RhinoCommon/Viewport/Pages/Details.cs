@@ -75,9 +75,27 @@ public static class Details {
     // --- [WRITES]
 
     public static IO<Guid> Add(RhinoPageView page, string title, BoundingBox frame, DefinedViewportProjection projection)
+        => Added(page, title, frame, projection).Map(static detail => detail.Id).OnMainThread;
+
+    /// <summary>Adds a layout detail bounded by a closed XY curve in millimeters from the lower-left page corner.</summary>
+    public static IO<Guid> Add(RhinoPageView page, string title, NurbsCurve boundary, DefinedViewportProjection projection)
+        => (from frame in IO.lift(() => {
+                BoundingBox box = boundary.GetBoundingBox(accurate: true);
+                double scale = LengthUnit.Scale(in LengthUnit.Millimeters, page.Document.PageUnits);
+                return Fault.Unless(boundary.IsClosed && box is { Min.Z: 0d, Max.Z: 0d }, RhinoReason.Invalid, boundary)
+                    .Map(_ => new BoundingBox(box.Min * scale, box.Max * scale));
+            })
+            from detail in Added(page, title, frame, projection)
+            from shaped in (from geometry in Calls.Of(() => detail.DetailGeometry)
+                            from assigned in IO.lift(() => ignore(geometry.Boundary = boundary))
+                            from committed in Calls.Accepted(detail.CommitChanges)
+                            select committed)
+                | @catch(error => Calls.Accepted(() => page.Document.Objects.Delete(detail, quiet: true)).MapFail(failed => Error.Many(error, failed)) >> IO.fail<Unit>(error))
+            select detail.Id).OnMainThread;
+
+    private static IO<DetailViewObject> Added(RhinoPageView page, string title, BoundingBox frame, DefinedViewportProjection projection)
         => IO.lift(Fault.Unless(frame.IsValid && frame.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, frame))
-            .Bind(_ => Calls.Of(() => page.AddDetailView(title, new Point2d(frame.Min), new Point2d(frame.Max), projection)))
-            .Map(static detail => detail.Id);
+            .Bind(_ => Calls.Of(() => page.AddDetailView(title, new Point2d(frame.Min), new Point2d(frame.Max), projection)));
 
     public static IO<Unit> Write(RhinoDoc doc, Guid detail, DetailState wanted)
         => from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail)

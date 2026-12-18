@@ -27,6 +27,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
     private double Dpi => Viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
     private double Short => int.Min(Viewport.Size.Width, Viewport.Size.Height) / Dpi;
     private double Radius => double.Clamp(0.142d * Short, 68d, 114d);
+    private Option<Point2d> Cursor => Optional(Viewport.ParentView).Map(static view => view.ScreenToClient(MouseCursor.Location));
 
     private static ColorBinding Faded(ColorBinding color, double alpha) => color.With(new ColorModifier.Adjust(ColorChannel.Alpha, alpha));
 
@@ -45,6 +46,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         => widget.Theme.Map(theme => new Detail(source, radius, title, marks) {
             Scale = Some((Graduation.Linear(widget.Units, double.Min(19d, radius / 4d) / scale), scale)),
             Avoid = State.Arch.Stood.Bind(static bay => bay.Contour),
+            KeepClear = Cursor.ToSeq(),
             Sites = Seq(60d, 101d, 142d).Bind(gap => toSeq(Range(0, 16)).Map(index => new Vector2d(double.CosPi(index / 8d), double.SinPi(index / 8d)) * (radius + gap))),
             Paper = s_paper,
         }.In(Viewport, theme).ThrowIfFail()).IfNone(Widget.Empty);
@@ -66,7 +68,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         bool front = Foreshortened(pixels);
         bool left = Active(widget, ArchParts.Left.Value);
         bool depth = Active(widget, ArchGuides.Depth);
-        Point2d cursor = Viewport.ParentView?.ScreenToClient(MouseCursor.Location) ?? Point2d.Unset;
+        Point2d cursor = Cursor.IfNone(Point2d.Unset);
         bool start = cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.Start)) < cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.End));
         bool stone = Seq<Property<ArchState>>(ArchGuides.KeyProjection, ArchGuides.KeyWidth, ArchGuides.Count, ArchGuides.Joint, ArchGuides.Ring, ArchGuides.Foot)
             .Exists(property => Active(widget, property));

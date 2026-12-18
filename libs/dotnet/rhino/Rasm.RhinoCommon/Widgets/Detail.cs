@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
@@ -12,6 +13,7 @@ using Rasm.UI.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
+using Rhino.DocObjects;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -68,30 +70,31 @@ public closed record DetailMark {
 }
 
 public sealed class DetailProjection {
-    private readonly RhinoViewport _viewport;
+    private readonly Transform _screen;
     private readonly Point2d _focus;
     private readonly double _logicalZoom;
 
-    private DetailProjection(RhinoViewport viewport, Point2d focus, double dpi, double zoom, double calibration)
-        => (_viewport, _focus, _logicalZoom, Zoom, PointsPerUnit) = (viewport, focus, zoom / dpi, zoom, calibration * zoom / dpi);
+    private DetailProjection(Transform screen, Point2d focus, double dpi, double zoom, double calibration)
+        => (_screen, _focus, _logicalZoom, Zoom, PointsPerUnit) = (screen, focus, zoom / dpi, zoom, calibration * zoom / dpi);
 
     public double Zoom { get; }
     public double PointsPerUnit { get; }
 
     public Point2d Project(Point3d point) {
-        Vector2d delta = (_viewport.WorldToClient(point) - _focus) * _logicalZoom;
+        Vector2d delta = (new Point2d(_screen * point) - _focus) * _logicalZoom;
         return new Point2d(delta.X, -delta.Y);
     }
 
     public static Option<DetailProjection> Fit(RhinoViewport viewport, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom, Point3d calibration) {
         double dpi = viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
-        Point2d center = viewport.WorldToClient(focus);
-        Seq<Point2d> points = subject.Map(viewport.WorldToClient).Strict();
+        Transform screen = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Screen);
+        Point2d center = new(screen * focus);
+        Seq<Point2d> points = subject.Map(point => new Point2d(screen * point)).Strict();
         return center.IsValid && !points.IsEmpty && points.ForAll(static point => point.IsValid) && radius is > 0d and < double.PositiveInfinity
             && zoom.T0 > 0d && zoom.T1 >= zoom.T0 && double.IsFinite(zoom.T1)
             && ((viewport.GetWorldToScreenScale(calibration, out double pixels) && pixels > 0d)
                 || (viewport.GetWorldToScreenScale(focus, out pixels) && pixels > 0d))
-            ? Some(new DetailProjection(viewport, center, dpi, double.Clamp(radius * dpi / points.Max(point => point.DistanceTo(center)), zoom.T0, zoom.T1), pixels))
+            ? Some(new DetailProjection(screen, center, dpi, double.Clamp(radius * dpi / points.Max(point => point.DistanceTo(center)), zoom.T0, zoom.T1), pixels))
             : None;
     }
 }
@@ -101,6 +104,12 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Seq<Point3d> Avoid { get; init; }
     public Seq<Vector2d> Sites { get; init; } = [Vector2d.Zero];
     public ColorBinding Paper { get; init; } = WidgetStyleSheet.Ground;
+
+    /// <summary>Viewport client positions to keep outside the detail when a clear site is available.</summary>
+    public Seq<Point2d> KeepClear { get; init; }
+
+    /// <summary>Optional annotation mask in logical canvas coordinates measured from the upper-left corner.</summary>
+    public Option<SKPath> Clip { get; init; }
 
     // --- [DRAWING]
 
@@ -114,17 +123,20 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
            from ground in read(RhinoTheme.ViewportBackground)
            let sheet = new Sheet(Radius, theme, binding => RhinoTheme.Resolved(binding, read, ground, 0d), readout => readout.Written(format, ScalarScope.Still))
            from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)))
-           from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi)).RunSafe()
+           from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi), Clip).RunSafe()
            select Framed(pixels, Sited(viewport, dpi));
 
-    private Widget Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift) {
+    private Widget Framed(DisplayImage.Pixels pixels, Vector2d shift) {
         PartFrame facing = new PartFrame.Facing(Source);
         double below = shift.Y + double.CopySign(Radius + 16d, shift.Y);
         double end = shift.X + 0.6d * Radius;
         WidgetStyle letters = new() { Reveal = WidgetReveal.Always, Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d) };
-        return new Widget(new WidgetPart(new Primitive.Inset.Pixels(Source, 1d, Radius, pixels, UnitPoint.Center) { Places = [new LabelPlace(shift)] }) {
-            Role = WidgetRole.Trace, Style = letters with { HaloWidth = 1d, OccludedOpacity = 1d },
-        }, new WidgetPart(new Primitive.Label(Title, new Point3d(shift.X - 0.7d * Radius, below, 0d))) { Role = WidgetRole.Measure, Style = letters, Frame = facing })
+        WidgetPart lens = Clip.IsSome
+            ? new WidgetPart(new Primitive.Image(pixels, new Point3d(shift.X, shift.Y, 0d), 2d * Radius, 2d * Radius)) { Style = letters, Frame = facing }
+            : new WidgetPart(new Primitive.Inset.Pixels(Source, 1d, Radius, pixels, UnitPoint.Center) { Places = [new LabelPlace(shift)] }) {
+                Style = letters with { HaloWidth = 1d, OccludedOpacity = 1d },
+            };
+        return new Widget(lens, new WidgetPart(new Primitive.Label(Title, new Point3d(shift.X - 0.7d * Radius, below, 0d))) { Role = WidgetRole.Measure, Style = letters, Frame = facing })
             + Scale.Map(scale => {
                 double start = end - scale.Division.Step * scale.PointsPerUnit;
                 Readout caption = new(new ReadoutRun.Value(scale.Division.Step, scale.Division.Format));
@@ -137,11 +149,14 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
 
     private Vector2d Sited(RhinoViewport viewport, double dpi) {
         Point2d origin = viewport.WorldToClient(Source);
-        Seq<Point2d> avoided = Avoid.Map(point => (viewport.WorldToClient(point) - origin) / dpi).Map(static delta => new Point2d(delta.X, -delta.Y)).Strict();
+        Point2d Offset(Point2d at) => new((at.X - origin.X) / dpi, (origin.Y - at.Y) / dpi);
+        Seq<Point2d> avoided = Avoid.Map(point => Offset(viewport.WorldToClient(point))).Strict();
+        Seq<Point2d> clear = KeepClear.Map(Offset).Strict();
         (double left, double right) = (Radius - origin.X / dpi, (viewport.Size.Width - origin.X) / dpi - Radius);
         (double bottom, double top) = ((origin.Y - viewport.Size.Height) / dpi + Radius + 24d, origin.Y / dpi - Radius - 24d);
         return Sites.Map(site => new Vector2d(double.Clamp(site.X, left, double.Max(left, right)), double.Clamp(site.Y, bottom, double.Max(bottom, top))))
-            .MinBy(shift => shift.Length + avoided.Sum(point => double.Max(0d, Radius - point.DistanceTo(Point2d.Origin + shift))));
+            .MinBy(shift => (clear.Exists(point => point.DistanceTo(Point2d.Origin + shift) < Radius),
+                shift.Length + avoided.Sum(point => double.Max(0d, Radius - point.DistanceTo(Point2d.Origin + shift)))));
     }
 
     // --- [SHEET]
