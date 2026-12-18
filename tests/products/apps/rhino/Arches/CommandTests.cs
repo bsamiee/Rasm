@@ -79,15 +79,15 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     }
 
     public static TheoryData<string, string, double, bool> Placements
-        => new() {
+        => new(ProfilesTests.Proportions.Select(static row => {
+            (string key, double proportion) = row.Data;
+            ArchType type = ArchType.Get(key);
+            return (type.Family.Key, key, 4d * proportion, type.Own.IsSome);
+        })) {
             { nameof(ArchFamily.Circular), nameof(ArchType.Segmental), -1d, true },
             { nameof(ArchFamily.Circular), nameof(ArchType.Segmental), 2d, true },
             { nameof(ArchFamily.Horseshoe), nameof(ArchType.PointedHorseshoe), 4d, true },
             { nameof(ArchFamily.Gothic), nameof(ArchType.Drop), 3d, true },
-            { nameof(ArchFamily.Ogee), nameof(ArchType.Tented), 2d * double.Sqrt(3d), false },
-            { nameof(ArchFamily.ThreeCentered), nameof(ArchType.BasketHandle), 3d - double.Sqrt(3d), false },
-            { nameof(ArchFamily.FourCentered), nameof(ArchType.Keel), 1d + double.Sqrt(3d), false },
-            { nameof(ArchFamily.Multifoil), nameof(ArchType.Quatrefoil), 2d / (1d + 2d * double.SinPi(1d / 12d)), false },
             { nameof(ArchFamily.Catenary), nameof(ArchType.Elliptical), 1d, true },
             { nameof(ArchFamily.Flat), nameof(ArchType.CamberedJack), 0.2, true },
         };
