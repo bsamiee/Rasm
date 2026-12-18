@@ -6,12 +6,12 @@ Names of identifiers, files, and folders in every language: words from their fie
 
 Names follow these rules in every language:
 - Words are the field's documented terms, one per concept: nouns for values, verbs for functions, `is` or `has` for predicates
-- Files and folders name their concept, never a catch-all (`utils`, `helpers`, `types`), `src`, or `internal` (`lib-folders`, `typescript-paths`)
+- Files and folders name their concept, never a catch-all (`utils`, `helpers`, `types`), `src`, or `internal`
 - Mechanism and coined words (`runtime`, `protocol`, `bridge`, `wire`, `serde`, `raw`, `paper`) name no package, folder, module, or export
 - Kind suffixes (`-server`, `Plugin`, `Support`) leave a name, which states the concept or the artifact it writes (`mcp`)
 - Broad words naming one kind among many take that kind's qualifier
 - Modules and their primary export share one name, and where they disagree one of the 2 is wrong
-- Files named for their folder fail in C# (`file-names` step), as the type collides with its namespace, and in Rust (`module_inception`)
+- Avoid naming a type after its containing namespace in C# and giving nested Rust modules the same name (`module_inception`)
 - Packages binding a host or SDK take the host's own terms for its subsystems
 - Repository and product words appear in package IDs alone, as a registry needs them unique, and in no name code declares
 - Category folders under `libs/` take one domain name across languages
@@ -94,7 +94,7 @@ Rust takes these forms:
 
 ## [08]-[TYPESCRIPT]
 
-TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `taraz/error-class-name`, `taraz/single-export`) and `hk` step `typescript-paths`:
+TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `taraz/error-class-name`, `taraz/single-export`):
 - `kebab-case` file names, one export per module, no `index.ts`, and `errors.ts` exporting `*Error` names
 - `PascalCase`: types, interfaces, classes, merged type/value `Schema` structs and `Context.Service` declarations (`RenderQueue`)
 - `camelCase`: functions, methods, properties, parameters, and locals (`sampleCount`)

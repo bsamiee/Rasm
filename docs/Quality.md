@@ -19,7 +19,7 @@ Each defect has one owning tool, the first below able to express it, as each lat
 |  [04]   | Import, global, call, or macro with a peer        | Linter's restriction rule | Restricted name with a message stating its replacement  |
 |  [05]   | Defect a rule API can express                     | Host's custom rule        | Checker product rule, `CustomChecks` or `XPathRule` row |
 |  [06]   | Syntax shape no rule API reaches                  | `ast-grep`                | YAML rule over one construct                            |
-|  [07]   | File mode, path, or folder name                   | `hk`                      | Builtin or step with a glob matching refused paths      |
+|  [07]   | File mode, case conflict, or broken symlink       | `hk`                      | Builtin                                                 |
 |  [08]   | Unused or copied code across files                | Usage and clone checkers  | Entry points and thresholds                             |
 |  [09]   | Manifest, graph, or task fact Nx accepts silently | Conformance rule          | Rule over the Nx project graph                          |
 
@@ -63,12 +63,11 @@ Suppression comments are findings outside the scoped forms each language accepts
 | :-----: | :--------- | :-------------------------------------------------------------------------- | :------------------------------------------- |
 |  [01]   | TypeScript | `no-warning-comments`, `respectEslintDisableDirectives`                     | None                                         |
 |  [02]   | CSS        | `ignoreDisables`                                                            | None                                         |
-|  [03]   | C#         | `TRZ3120` over `#pragma warning` and `SuppressMessage`                      | None                                         |
-|  [04]   | Rust       | Clippy `allow_attributes`, `allow_attributes_without_reason`                | `#[expect(<lint>, reason = "..")]`           |
-|  [05]   | Python     | Ruff `PGH003`, `RUF100`, `RUF105`, `RUF106`, `respect-type-ignore-comments` | `ruff: ignore[<rule>]`, `ty: ignore[<rule>]` |
-|  [06]   | Swift      | SwiftLint `blanket_disable_command`, `superfluous_disable_command`          | `swiftlint:disable:next <rule>`              |
-|  [07]   | C++        | None                                                                        | `NOLINT` comments                            |
-|  [08]   | `ast-grep` | `--error=no-suppress-all`, `--error=unused-suppression`                     | `ast-grep-ignore: <rule>`                    |
+|  [03]   | Rust       | Clippy `allow_attributes`, `allow_attributes_without_reason`                | `#[expect(<lint>, reason = "..")]`           |
+|  [04]   | Python     | Ruff `PGH003`, `RUF100`, `RUF105`, `RUF106`, `respect-type-ignore-comments` | `ruff: ignore[<rule>]`, `ty: ignore[<rule>]` |
+|  [05]   | Swift      | SwiftLint `blanket_disable_command`, `superfluous_disable_command`          | `swiftlint:disable:next <rule>`              |
+|  [06]   | C++        | None                                                                        | `NOLINT` comments                            |
+|  [07]   | `ast-grep` | `--error=no-suppress-all`, `--error=unused-suppression`                     | `ast-grep-ignore: <rule>`                    |
 
 Rules failing a condition, each found by asking what an author does to silence it:
 
@@ -84,12 +83,7 @@ Rules failing a condition, each found by asking what an author does to silence i
 |  [08]   | Rule below error severity, or with suppressions       | Nothing, its report stays         | Error, or row off with its reason      |
 |  [09]   | Rule whose fix adds names                             | Names no reader needs             | Fix adding none, or no fix             |
 
-Nesting depth counts levels of logic: branch, loop, conditional expression, and closure, a C# closure only where it branches itself. Depth rules turn on only beside a one-reader rule of their language refusing the extracted function. Native depth rows counting blocks alone stay off (`max-depth`, Ruff `too-many-nested-blocks`, PMD `AvoidDeeplyNestedIfStmts`), and each depth rule has its pair:
-
-| [INDEX] | [LANGUAGE] | [DEPTH]               | [ONE_READER]           |
-| :-----: | :--------- | :-------------------- | :--------------------- |
-|  [01]   | C#         | `TRZ3047`             | `TRZ3001`, `TRZ3015`   |
-|  [02]   | Rust       | Dylint `NESTED_LOGIC` | Dylint `SINGLE_READER` |
+Rust's Dylint `NESTED_LOGIC` counts branches, loops, conditional expressions, and closures. Dylint `SINGLE_READER` checks the function extraction a depth limit would otherwise encourage.
 
 ## [03]-[AST_GREP]
 
@@ -100,7 +94,7 @@ Nesting depth counts levels of logic: branch, loop, conditional expression, and 
 - Bash that ShellCheck never reads, in JSON command strings `languageInjections` hand to Bash rules
 - Duplicate JSON keys, and rule files of `ast-grep` itself
 
-`ast-grep` never checks prose, comments, string content, Markdown, or names outside MSL, as the `prose` step, compilers, native linters, and checker products read them with more context. Checks reading types, symbols, or resolved names go to a rule API, as a syntax pattern misreads aliased imports, re-exports, and shadowed names:
+Checks that need types, symbols, or resolved names use a rule API. Syntax patterns cannot resolve aliased imports, re-exports, or shadowed names.
 - Languages with a rule API (TypeScript, CSS, C#, Rust, Python, Java) take new rules there, and `ast-grep` keeps what that API misses
 - Rules state one construct with a `message` naming the replacement and no `note`, which SARIF and short reports drop (`no-note`)
 - Shared matchers sit in `utilDirs` per language, and `nx run rasm:test--ast-grep` runs each rule's cases under `testConfigs`
@@ -125,6 +119,7 @@ New rules go to the first owner of their language able to express them, and each
 |  [08]   | Java       | `javac` step of `hk`       | `pmd.xml`                       | PMD `XPathRule`                   | `google-java-format` |
 |  [09]   | Shell      | None                       | `shellcheck`                    | `ast-grep`                        | `shfmt`              |
 |  [10]   | PowerShell | None                       | `PSScriptAnalyzerSettings.psd1` | None                              | `Invoke-Formatter`   |
+|  [11]   | Metal      | `metal.cfg`                  | Metal static analyzer           | `ast-grep`                        | `.clang-format`      |
 
 Settings with an owner outside their linter:
 - `.editorconfig` states charset, line ending, and indentation, and `editorconfig-checker` reports breaks in files no formatter owns
@@ -162,10 +157,9 @@ Owners in order: compiler, SDK analyzer row, analyzer package row, `BannedSymbol
 - `BannedSymbols.txt` bans members everywhere, `BannedSymbols.Library.txt` in libraries alone, and `BannedSymbols.Rhino.txt` in Rhino hosts
 - Banned rows hold members whose every call is a defect, `CS0618` owns `[Obsolete]` members, and `CA2000` owns undisposed results
 - Taraz rules read `MemberRoles*.txt`, whose `<documentation id>;<role>` rows state what a signature cannot (`FilledOutput`, an `out` always set)
-- Layout owners are `TRZ3050` (an expression body's `=>`), `TRZ3117` (trailing commas), and `dotnet format whitespace` (spacing, indentation)
+- Roslyn uses `.editorconfig` for formatting in the editor, compiler diagnostics, and `dotnet format whitespace`
 - Name owners are `IDE0001` and `IDE0002` (qualifiers, `global::`, inferred type arguments), `IDE0005` (`using` lines), and `TRZ3014` (aliases)
-- `TRZ3001` and `TRZ3015` report a one-reader member only where its fold stays within the fix budget and the limit of `TRZ3047`
-- File-based apps sit outside every project, so `hk` step `dotnet-file-apps` builds and styles each one
+- `TRZ3001` and `TRZ3015` report a one-reader member where it can be folded into its caller
 
 ### [04.4]-[RUST]
 
@@ -201,7 +195,6 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 Checkers reading every language own facts no one file shows:
 - `jscpd` matches token runs across source, tests, and CSS, and outside tests compares structure with local names and literals normalized
 - `nx conformance:check` owns dependency direction, targets, test layout, and tsconfig and export maps over the project graph
-- `prose` owns comments in every language, refusing all but dividers and tool directives in code, and literal Default_Ignorable code points
 - Ruff, rustc, and Clippy keep the invisible code points they report in their own language (zero width space, bidirectional controls)
 
 ### [04.9]-[DATA_AND_TEXT]
@@ -214,32 +207,34 @@ Remaining file kinds hold one checker each:
 |  [02]   | TOML            | `tombi` with `--error-on-warnings`      | `[tool.tombi]`                               |
 |  [03]   | JSON            | `oxfmt`, `ast-grep` duplicate keys      | `.oxfmtrc.json`                              |
 |  [04]   | HTML            | `dprint` markup plugin                  | `.config/dprint.json` `markup`               |
-|  [05]   | Markdown        | `prose` script, `ryl` over front matter | `.config/ryl.toml` `[files].markdown`        |
-|  [06]   | Pkl             | `pkl-format`, `hk validate`             | None                                         |
+|  [05]   | Markdown        | `ryl` over front matter                 | `.config/ryl.toml` `[files].markdown`        |
+|  [06]   | Pkl             | `pkl-format`                           | None                                         |
 |  [07]   | Workflows       | `jactionlint`                           | `.github/jactionlint.yaml`                   |
 |  [08]   | Nix             | `nixfmt`                                | None                                         |
-|  [09]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl`                             |
+|  [09]   | Paths and modes | `hk` builtins                          | `.config/hk.pkl`                             |
 |  [10]   | Other text      | `editorconfig-checker`                  | `.editorconfig`                              |
 
 ## [05]-[RUNNERS]
 
 `hk` checks the files Git reports changed, and Nx runs project targets over declared inputs and the project graph:
-- Formatters and checkers reading one file are `hk` steps alone
+- Run `hk check` or `hk fix` on changed files and `hk check --all` for a full file pass
 - Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets inside projects
-- Files outside every project (PEP 723 scripts, file-based apps) take those checkers through `hk` steps, as no Nx target reads them
-- `hk` step `nx` runs TypeScript, oxlint, Stylelint, and Metal checks once through `nx affected`, which reaches consumers in other programs
+- Standalone scripts use their own language tools. Build a C# file-based app with `dotnet build <file.cs>`
+- Run `nx affected -t check` for project diagnostics or `nx check <project>` for one project
 - `hk fix` applies oxlint and Stylelint fixes to changed files before `oxfmt` and `dprint` format them
 - CI runs no check, as both runners give the same result locally
 
 `hk` steps share one form:
-- `recheck_on` lists configuration deciding results of unchanged files
-- Hook `check` keeps a `depends` edge only to a check writing files the step reads (`checkWrites`, `checkReads`), and hook `fix` keeps every edge
+- `cache_inputs` invalidates cached results when a checker configuration changes. Use `--all` to include unchanged files
+- PMD reads the class files from `javac`, so `pmd` depends on `javac` in both hooks
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
-- `cache = true` sits on steps whose result reads their files and `recheck_on` inputs alone, as `hk` keys a passed check on those contents
+- Cache file-only checks by the selected files and their declared configuration inputs
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
 - Builtin tests run in an empty folder, so a step naming a repository config writes that config into each case
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
+
+VS Code uses the workspace TypeScript SDK and Oxlint, Roslyn with `.editorconfig`, clangd with CMake compile databases, and metal-analyzer with `.config/metal.cfg`. Use Problems to inspect diagnostics from open files and the Nx project targets for workspace coverage.
 
 ## [06]-[CHECKER_PRODUCTS]
 

@@ -224,4 +224,3 @@ Names derive from the path, `<library>` being an installed package's name after 
 |  [06]   | `misc-use-internal-linkage`         | External linkage on declarations no header declares     | `.clang-tidy`                 |
 |  [07]   | `misc-use-anonymous-namespace`      | `static` at namespace scope                             | `.clang-tidy`                 |
 |  [08]   | `google-global-names-in-headers`    | `using` declarations in headers                         | `.clang-tidy`                 |
-|  [09]   | `clang-tidy-config`                 | Invalid `.clang-tidy` options or `CustomChecks` queries | `.config/hk.pkl`              |

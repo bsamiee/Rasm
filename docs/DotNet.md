@@ -279,7 +279,7 @@ Inference rules:
 Commands:
 - `nx build <project>` / `nx build <project> -c xcode-asan` -> builds, the second with Address Sanitizer native libraries
 - `nx test <project>` / `nx test-host <project> -c headless` -> runs a suite, the second in windowless Rhino
-- `hk check` checks C# whitespace and file rules, and builds and style-checks file-based apps under `plugins/**/scripts/`
+- `hk check` checks C# whitespace, and `dotnet build <file.cs>` compiles a file-based app
 - `nx check <project>` -> builds the project and its dependencies, then runs `dotnet format style` for IDE rules builds omit (`IDE0001`)
 - `nx run <project>:fix -- --verify-no-changes --include <file.cs>` -> checks one saved file without editing it, stopping at the first failing step
 - `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis

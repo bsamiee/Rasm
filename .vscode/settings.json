@@ -21,7 +21,6 @@
     "dotnet.defaultSolution": "disable",
     "dotnet.diagnostics.reportInformationAsHint": false,
     "dotnet.fileBasedApps.enableAutomaticDiscovery": false,
-    "dotnet.projects.enableAutomaticRestore": false,
     "dotnet.projects.loadOnDemand": true,
     "dotnet.server.environmentVariables": { "DOTNET_GCConserveMemory": "7" },
     "dotnet.server.sourceGeneratorExecution": "Automatic",
@@ -60,7 +59,7 @@
 
     // --- [ASSOCIATIONS]
 
-    "files.associations": { "*.apinotes": "yaml", "*.globalconfig": "properties", "*.ips": "jsonl", "*.xcproj": "jsonc", "*.{aepx,csproj.template,entitlements,ghx,idms,rhw,rui,xcscheme,xcworkspacedata,xfdf,xmp}": "xml", "*.{gltf,uplugin,uproject,xcstrings,xctestplan}": "json", "Package.resolved": "json" },
+    "files.associations": { ".clang-format": "yaml", ".clang-tidy": "yaml", ".clangd": "yaml", "_clang-format": "yaml", "*.apinotes": "yaml", "*.globalconfig": "properties", "*.ips": "jsonl", "*.xcproj": "jsonc", "*.{aepx,csproj.template,entitlements,ghx,idms,rhw,rui,xcscheme,xcworkspacedata,xfdf,xmp}": "xml", "*.{gltf,uplugin,uproject,xcstrings,xctestplan}": "json", "Package.resolved": "json" },
 
     // --- [EXCLUSIONS]
 

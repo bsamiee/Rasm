@@ -58,12 +58,13 @@ dotnet_code_quality.CA2241.try_determine_additional_string_formatting_methods_au
 dotnet_diagnostic.IDE0001.severity = error # Owns qualified and `global::` names, and type arguments inference supplies
 dotnet_diagnostic.IDE0002.severity = error # Owns qualified member access
 dotnet_diagnostic.IDE0043.severity = none # `CA2241` owns format string arguments
-dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` owns whitespace, and `TRZ3050` the line an expression body's `=>` starts
+dotnet_diagnostic.IDE0055.severity = error
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments
 dotnet_diagnostic.IDE0072.severity = none # `TRZ3002` and `TRZ3004` own discard arms of enum switches, and the rule asks for every member such an arm covers
 dotnet_diagnostic.IDE0100.severity = none # `RCS1033` and `RCS1049` own comparisons with `bool` literals, a superset of the rule
 dotnet_diagnostic.IDE0120.severity = none # `RCS1077` owns LINQ chains one call replaces, a superset of the rule
 dotnet_diagnostic.IDE0121.severity = none # `RCS1077` owns LINQ chains one call replaces, a superset of the rule
+dotnet_diagnostic.IDE1006.severity = error
 
 # --- [ERRORPRONE_ANALYZERS] -------------------------------------------------------------
 
@@ -107,7 +108,7 @@ dotnet_diagnostic.RMG096.severity = error
 
 dotnet_diagnostic.MA0001.severity = none # `CA1307` and `CA1310` own the rule
 dotnet_diagnostic.MA0005.severity = none # `CA1825` owns the rule
-dotnet_diagnostic.MA0007.severity = none # `TRZ3117` owns trailing commas by each list's own tokens, where the rule measures a `with` expression from its receiver
+dotnet_diagnostic.MA0007.severity = none # A multiline receiver does not make its `with` initializer multiline
 dotnet_diagnostic.MA0008.severity = none # Reports each struct of more than one blittable field that lacks a layout attribute, though C# lays out every struct sequentially
 dotnet_diagnostic.MA0009.severity = none # Security analysis gates nothing, as `AnalysisLevelSecurity` turns its rules off
 dotnet_diagnostic.MA0010.severity = none # `CA1018` owns the rule

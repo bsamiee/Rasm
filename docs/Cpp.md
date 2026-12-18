@@ -228,7 +228,7 @@ Triplets:
 
 Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`
-- `hk check` validates `.clang-tidy` and runs it on standalone C++ debugger fixtures, and on Objective-C templates on macOS
+- `hk check` runs clang-tidy on standalone C++ fixtures and Objective-C templates on macOS
 - `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
 - `.clangd` reads `.artifacts/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.artifacts/cmake/lint` for `data`
 - `.clangd` routes Swift package C, Objective-C++, and headers to `/usr/bin/clang` without a database, and the Swift plugin lints them
