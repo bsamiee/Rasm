@@ -97,6 +97,10 @@ Tags:
   - {Name: alpha_base, SwiftName: alphaBase}
   - {Name: alpha_limit, SwiftName: alphaLimit}
   - {Name: alpha_slope, SwiftName: alphaSlope}
+- Name: Hatch_geometry
+  SwiftName: HatchGeometry
+  Fields:
+  - {Name: filter_width, SwiftName: filterWidth}
 - Name: Contours_parameters
   SwiftName: ContoursParameters
   Fields:
@@ -106,6 +110,8 @@ Tags:
   - {Name: line_opacity, SwiftName: lineOpacity}
   - {Name: hatch_pitch, SwiftName: hatchPitch}
   - {Name: burn_opacity, SwiftName: burnOpacity}
+  - {Name: hatch_geometry, SwiftName: hatchGeometry}
+  - {Name: reference_light, SwiftName: referenceLight}
 - Name: Isolation_parameters
   SwiftName: IsolationParameters
   Fields:
@@ -113,6 +119,7 @@ Tags:
   - {Name: outline_opacity, SwiftName: outlineOpacity}
   - {Name: hatch_pitch, SwiftName: hatchPitch}
   - {Name: hatch_opacity, SwiftName: hatchOpacity}
+  - {Name: hatch_geometry, SwiftName: hatchGeometry}
 - {Name: Signal_color, SwiftName: SignalColor}
 - {Name: Lut_interpolation_code, SwiftName: LUTInterpolation, EnumKind: CFClosedEnum}
 - {Name: Channel_curve_flags, SwiftName: ChannelCurveFlags}

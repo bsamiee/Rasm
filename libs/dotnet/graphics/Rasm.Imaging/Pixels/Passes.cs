@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Reflection;
@@ -8,8 +9,10 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.UI.Editing.Values;
+using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
 
@@ -108,16 +111,35 @@ public sealed record DifferenceAlpha(float Base, float Limit, float Slope) {
     public static DifferenceAlpha Opaque { get; } = new(1f, 1f, 0f);
 }
 
-public sealed record IsolationHatch(SignalLight Color, float Pitch, float Opacity);
+public sealed record HatchGeometry {
+    public static HatchGeometry Default { get; } = new();
+    [Description("Angle of the hatch normal, clockwise from the right of the image")]
+    public Angle Normal { get; init; } = Angle.FromDegrees(45d);
+    [Description("Filled share of each repeat")]
+    public Fraction Duty { get; init; } = Fraction.Half;
+    [Description("Offset as a share of one repeat")]
+    public Fraction Phase { get; init; }
+    [Description("Filter width in output pixels, with zero for a hard edge")]
+    public float FilterWidth { get; init; }
+}
+
+public sealed record IsolationHatch(SignalLight Color, float Pitch, float Opacity) {
+    public HatchGeometry Geometry { get; init; } = HatchGeometry.Default;
+}
 
 public closed record PositionalOperation {
     public sealed record Difference(PixelPass Reference, DifferenceGain Gain, float Midpoint = 0.5f, Option<DifferenceAlpha> Alpha = default) : PositionalOperation;
     public sealed record Contours(
         PixelPass Light, Gamut Working, SignalLight Above, SignalLight Below, SignalLight Burn, float Step, float Saturation, float Dim,
-        float LineWidth, float ZeroWidth, float LineOpacity, float HatchPitch, float BurnOpacity, Option<float> BurnStops = default) : PositionalOperation;
+        float LineWidth, float ZeroWidth, float LineOpacity, float HatchPitch, float BurnOpacity, Option<float> BurnStops = default) : PositionalOperation {
+        public float ReferenceLight { get; init; } = Metering.MiddleGray;
+        public HatchGeometry Hatch { get; init; } = HatchGeometry.Default;
+    }
     public sealed record Isolation(
         PixelPass Mask, Gamut Working, SignalLight Outline, float Saturation, float Dim,
-        float LineWidth, float OutlineOpacity, Option<IsolationHatch> Hatch = default) : PositionalOperation;
+        float LineWidth, float OutlineOpacity, Option<IsolationHatch> Hatch = default) : PositionalOperation {
+        public Fraction Boundary { get; init; } = Fraction.Half;
+    }
     public sealed record Pull(SignalLight Color, PullField Field, float Highlights) : PositionalOperation;
     public sealed record Matte(PixelPass Table) : PositionalOperation {
         public static Fin<PixelPass> Of(PixelPass ids, Map<ushort, Vector3> colors)

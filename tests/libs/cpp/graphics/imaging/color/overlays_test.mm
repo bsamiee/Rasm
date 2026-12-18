@@ -36,19 +36,34 @@ constexpr std::array green{0.0F, 1.0F, 0.0F, 1.0F};
 TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop and hatches only the burnt side", "[gpu][color]") {
     const auto stops = GENERATE(-2, 0, 2);
     CAPTURE(stops);
+    constexpr float reference = 0.24F;
     const Image image{.extent = MTLSizeMake(8, 4, 1)};
-    const auto exposure = [=](float fraction) {
-        const float light = std::ldexp(0.18F * fraction, stops);
+    const auto exposure = [stops](float fraction) {
+        const float light = std::ldexp(reference * fraction, stops);
         return std::array{light, light, light, 1.0F};
     };
     const auto light = image.plane(std::array{exposure(0.625F), exposure(1.625F)}, 2);
     const auto above = image.plane(std::views::single(red), 1);
     const auto below = image.plane(std::views::single(blue), 1);
     const auto burn = image.plane(std::views::single(green), 1);
-    const Contours_parameters settings{.light = {light.gpuResourceID._impl}, .above = {above.gpuResourceID._impl},
-        .below = {below.gpuResourceID._impl}, .burn = {burn.gpuResourceID._impl}, .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F},
-        .step = 2, .burn_stops = static_cast<float>(stops) + 0.5F, .saturation = 0, .dim = 0.5F, .line_width = 1, .zero_width = 0.5F,
-        .line_opacity = 0.5F, .hatch_pitch = 4, .burn_opacity = 0.75F};
+    const Contours_parameters settings{
+        .light = {light.gpuResourceID._impl},
+        .above = {above.gpuResourceID._impl},
+        .below = {below.gpuResourceID._impl},
+        .burn = {burn.gpuResourceID._impl},
+        .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F},
+        .step = 2,
+        .burn_stops = static_cast<float>(stops) + 0.5F,
+        .saturation = 0,
+        .dim = 0.5F,
+        .line_width = 1,
+        .zero_width = 0.5F,
+        .line_opacity = {0.5F, 0.5F},
+        .hatch_pitch = 4,
+        .burn_opacity = 0.75F,
+        .hatch_geometry = {.duty = 0.5F},
+        .reference_light = reference
+    };
     const auto actual = image.color_program("contours", settings, std::vector(32, subject), {light, above, below, burn});
     std::ranges::for_each(std::views::indices(32UZ), [&](std::size_t pixel) {
         const auto x = pixel % 8;
@@ -62,20 +77,31 @@ TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop a
     });
 }
 
-TEST_CASE("Isolation traces the eight neighbours of a mask including a half-covered boundary and leaves the interior hatched", "[gpu][color]") {
+TEST_CASE("Isolation traces the caller's coverage boundary and leaves the interior hatched", "[gpu][color]") {
     constexpr std::size_t side = 9;
+    constexpr float boundary = 0.375F;
     const Image image{.extent = MTLSizeMake(side, side, 1)};
-    const auto distance = [](std::size_t pixel) static {
-        return std::max(std::abs(static_cast<int>(pixel % side) - 4), std::abs(static_cast<int>(pixel / side) - 4));
-    };
-    const auto mask_values = std::views::indices(side * side) | std::views::transform([&](std::size_t pixel) {
-        return std::array{pixel == 40 ? 0.5F : static_cast<float>(distance(pixel) <= 2), 0.0F, 0.0F, 1.0F};
-    }) | std::ranges::to<std::vector>();
+    const auto distance = [](std::size_t pixel) static { return std::max(std::abs(static_cast<int>(pixel % side) - 4), std::abs(static_cast<int>(pixel / side) - 4)); };
+    const auto mask_values = std::views::indices(side * side)
+                             | std::views::transform([&](std::size_t pixel) { return std::array{pixel == 40 ? boundary : static_cast<float>(distance(pixel) <= 2), 0.0F, 0.0F, 1.0F}; })
+                             | std::ranges::to<std::vector>();
     const auto mask = image.plane(mask_values, side);
     const auto outline = image.plane(std::views::single(red), 1);
     const auto hatch = image.plane(std::views::single(blue), 1);
-    const Isolation_parameters settings{.mask = {mask.gpuResourceID._impl}, .outline = {outline.gpuResourceID._impl}, .hatch = {hatch.gpuResourceID._impl},
-        .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F}, .saturation = 0, .dim = 0.5F, .line_width = 1, .outline_opacity = 1, .hatch_pitch = 4, .hatch_opacity = 1, .pad = 0};
+    const Isolation_parameters settings{
+        .mask = {mask.gpuResourceID._impl},
+        .outline = {outline.gpuResourceID._impl},
+        .hatch = {hatch.gpuResourceID._impl},
+        .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F},
+        .saturation = 0,
+        .dim = 0.5F,
+        .line_width = 1,
+        .outline_opacity = 1,
+        .hatch_pitch = 4,
+        .hatch_opacity = 1,
+        .boundary = boundary,
+        .hatch_geometry = {.duty = 0.5F}
+    };
     const auto actual = image.color_program("isolation", settings, std::vector(side * side, subject), {mask, outline, hatch});
     std::ranges::for_each(std::views::indices(side * side), [&](std::size_t pixel) {
         const auto ring = distance(pixel);
@@ -86,4 +112,5 @@ TEST_CASE("Isolation traces the eight neighbours of a mask including a half-cove
         CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
     });
 }
+
 }

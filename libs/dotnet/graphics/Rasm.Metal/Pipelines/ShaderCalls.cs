@@ -149,20 +149,29 @@ internal static partial class ShaderCalls {
                     },
                 };
             }).Called(Named(difference)),
-            PositionalOperation.Contours contours => Fault.Unless(contours.Step is > 0f and < float.PositiveInfinity, ImagingReason.Range, contours.Step)
-                .Map(_ => Parameters.Of(bind => new Contours_parameters {
+            PositionalOperation.Contours contours => from levels in Fault.Unless(
+                    contours.Step is > 0f and < float.PositiveInfinity && contours.ReferenceLight is > 0f and < float.PositiveInfinity,
+                    ImagingReason.Range, (contours.Step, contours.ReferenceLight))
+                from hatch in Hatching(contours.Hatch, contours.HatchPitch)
+                select Parameters.Of(bind => new Contours_parameters {
                     light = bind(contours.Light), above = bind(Lit(contours.Above)), below = bind(Lit(contours.Below)), burn = bind(Lit(contours.Burn)),
                     luminance = contours.Working.Luminance, step = contours.Step, burn_stops = contours.BurnStops.IfNone(float.PositiveInfinity),
                     saturation = contours.Saturation, dim = contours.Dim, line_width = contours.LineWidth, zero_width = contours.ZeroWidth,
-                    line_opacity = contours.LineOpacity, hatch_pitch = contours.HatchPitch, burn_opacity = contours.BurnOpacity,
-                }).Called(Named(contours))),
-            PositionalOperation.Isolation isolation => Parameters.Of(bind => isolation.Hatch.Fold(
-                new Isolation_parameters {
-                    mask = bind(isolation.Mask), outline = bind(Lit(isolation.Outline)), luminance = isolation.Working.Luminance,
-                    saturation = isolation.Saturation, dim = isolation.Dim, line_width = isolation.LineWidth, outline_opacity = isolation.OutlineOpacity,
-                },
-                (parameters, hatch) => parameters with { hatch = bind(Lit(hatch.Color)), hatch_pitch = hatch.Pitch, hatch_opacity = hatch.Opacity }))
-                .Called(Named(isolation)),
+                    line_opacity = contours.LineOpacity * new Vector2(contours.Above.Linear.W, contours.Below.Linear.W),
+                    hatch_pitch = contours.HatchPitch, burn_opacity = contours.BurnOpacity * contours.Burn.Linear.W,
+                    hatch_geometry = hatch, reference_light = contours.ReferenceLight,
+                }).Called(Named(contours)),
+            PositionalOperation.Isolation isolation => from hatch in isolation.Hatch.Traverse(held => Hatching(held.Geometry, held.Pitch).Map(geometry => (Style: held, geometry))).As()
+                select Parameters.Of(bind => hatch.Fold(
+                    new Isolation_parameters {
+                        mask = bind(isolation.Mask), outline = bind(Lit(isolation.Outline)), luminance = isolation.Working.Luminance,
+                        saturation = isolation.Saturation, dim = isolation.Dim, line_width = isolation.LineWidth,
+                        outline_opacity = isolation.OutlineOpacity * isolation.Outline.Linear.W, boundary = (float)isolation.Boundary,
+                    },
+                    (parameters, pattern) => parameters with {
+                        hatch = bind(Lit(pattern.Style.Color)), hatch_pitch = pattern.Style.Pitch,
+                        hatch_opacity = pattern.Style.Opacity * pattern.Style.Color.Linear.W, hatch_geometry = pattern.geometry,
+                    })).Called(Named(isolation)),
             PositionalOperation.Pull pull => (pull.Field switch {
                 PullField.Illumination illumination => Parameters.Of(bind => new Pull_illumination_parameters {
                     color = bind(Lit(pull.Color)), lens = illumination.Lens.Parameters, alpha = pull.Color.Linear.W, reach = illumination.Reach, highlights = pull.Highlights,
@@ -751,6 +760,14 @@ internal static partial class ShaderCalls {
     private static readonly SortOrder s_descending = SortOrder.Keyed.Validated(0, @descending: true).ThrowIfFail();
     private static readonly metal_noise_source_parameters s_glint =
         new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, NoiseBasis.Perlin.Plain.Noise.Octaves, 0f, Fractal.Fbm, 0f, 1f)).Parameters;
+
+    private static Fin<Hatch_geometry> Hatching(HatchGeometry geometry, float pitch)
+        => Fault.Unless(pitch is >= 0f and < float.PositiveInfinity && geometry.FilterWidth is >= 0f and < float.PositiveInfinity
+                && double.IsFinite((double)geometry.Normal.Radians), ImagingReason.Range, (pitch, geometry.FilterWidth, geometry.Normal))
+            .Map(_ => new Hatch_geometry {
+                turn = (float)double.Ieee754Remainder((double)geometry.Normal.Radians - (double)HatchGeometry.Default.Normal.Radians, double.Tau),
+                duty = (float)geometry.Duty, phase = (float)geometry.Phase, filter_width = geometry.FilterWidth,
+            });
 
     internal static PixelPass Lit(SignalLight light)
         => s_lights.GetValue(light, static signal => new PixelPass.Point(

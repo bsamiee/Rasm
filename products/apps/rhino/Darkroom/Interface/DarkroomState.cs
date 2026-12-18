@@ -180,7 +180,9 @@ internal sealed record DarkroomState(
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {
                 { IsEmpty: true } => new PictureKind.Graded(stack),
                     var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,
-                        Some(new IsolationHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f))),
+                        Some(new IsolationHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f) {
+                            Geometry = HatchGeometry.Default with { Duty = Fraction.Clamped(0.2f), FilterWidth = 1f },
+                        })),
                 },
             var stack => View.Tool.Map<PictureKind>(tool => tool switch {
                 PictureTool.Stops => new PictureKind.Stops(stack, s_outline),

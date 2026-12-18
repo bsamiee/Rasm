@@ -302,7 +302,9 @@ internal static class RenderPicture {
         return (new PixelPass.Positional(graph.Root, new PositionalOperation.Contours(graph.LightStep.Pass,
             context.Working, context.Encoded(stops.Above), context.Encoded(s_white), context.Encoded(s_burn), stops.Step,
             Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f, HatchPitch: 9f, BurnOpacity: 0.55f,
-            BurnStops: Some(stops.BurnStops))), Seq<PixelPass.Measured>(), unit);
+            BurnStops: Some(stops.BurnStops)) {
+            Hatch = HatchGeometry.Default with { Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f },
+        }), Seq<PixelPass.Measured>(), unit);
     }
 
     private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Unit Value)> Isolated(EffectGraph graph, PictureKind.Isolated isolated)
