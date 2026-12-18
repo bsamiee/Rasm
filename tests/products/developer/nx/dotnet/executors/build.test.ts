@@ -205,7 +205,10 @@ describe('batch order', () => {
         const folder = scratch('dotnet-batches-');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] })).graph({});
         workspace.commands(
-            { dotnet: `[ "$1" = --version ] && exec /bin/echo 10.0.100\n[ "$1" = publish ] && /bin/mkdir -p "$4" && exec /usr/bin/touch "$4/MsbuildAnalyzer.dll"\n[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log` },
+            { dotnet: `[ "$1" = --version ] && exec /bin/echo 10.0.100\n[ "$1" = publish ] && /bin/mkdir -p "$4" && exec /usr/bin/touch "$4/MsbuildAnalyzer.dll"\n[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\ncase "$2" in
+  */batch.proj) /usr/bin/sed 's#.*/##' "\${2%/*}/projects" | /usr/bin/paste -sd ' ' - >> ${folder}/runs.log ;;
+  *) /usr/bin/basename "$2" >> ${folder}/runs.log ;;
+esac` },
             { folder, path: '' },
         );
 

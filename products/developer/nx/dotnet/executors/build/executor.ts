@@ -40,79 +40,90 @@ const build = executor.batch(
         return Effect.gen(function* () {
             const { enableBinlog, maxCpuCount } = yield* Effect.all({ enableBinlog: Config.Boolean('NX_DOTNET_BINLOG').pipe(Config.option), maxCpuCount: Config.schema(Schema.Int.check(Schema.isGreaterThan(0)), 'NX_DOTNET_MAX_CPU_COUNT').pipe(Config.option) });
             const wantsBinlog = (group: (typeof batches)[number]) => {
-                const { __unparsed__ } = Array.headNonEmpty(group).options;
-                return Option.getOrElse(enableBinlog, () => group.length > 1 || __unparsed__.length > 0) && !__unparsed__.some((arg) => /^[\-\/](?:binarylogger|bl)(?:[:=]|$)/iv.test(arg));
+                const { command, __unparsed__ } = Array.headNonEmpty(group).options;
+                return Option.getOrElse(enableBinlog, () => group.length > 1 || __unparsed__.length > 0) && ![...command, ...__unparsed__].some((arg) => /^(?:--?|\/)(?:binarylogger|bl)(?=[:=]|$)/iv.test(arg));
             };
-            const analyzer = batches.some(wantsBinlog) ? yield* MSBuild.results(root) : undefined;
+            const analyzer = batches.some((group) => group.length > 1 && wantsBinlog(group)) ? yield* MSBuild.results(root) : undefined;
             return Stream.fromIterable(batches).pipe(
                 Stream.mapEffect(
                     Effect.fnUntraced(function* (group) {
                         const fs = yield* FileSystem.FileSystem;
-                        const folder = yield* fs.makeTempDirectoryScoped();
-                        const log = join(folder, 'batch.binlog');
                         const projects = Array.map(group, ({ options }) => resolve(root, options.project));
                         const {
                             command: [verb, ...switches],
                             solution = {},
                             __unparsed__,
                         } = Array.headNonEmpty(group).options;
-                        const read = wantsBinlog(group) ? analyzer : undefined;
+                        const capture = wantsBinlog(group);
+                        const read = capture && group.length > 1 ? analyzer : undefined;
+                        const direct = group.length === 1 && Struct.keys(solution).length === 0;
+                        const directory = yield* !direct || capture ? fs.makeTempDirectoryScoped() : Effect.undefined;
+                        const log = capture && directory !== undefined ? join(directory, 'batch.binlog') : undefined;
                         const cpu = Option.toArray(maxCpuCount)
                             .filter(() => ![...switches, ...__unparsed__].some((arg) => CPU_SWITCH.test(arg)))
                             .map((count) => `-m:${count}`);
-                        yield* fs.writeFileString(join(folder, 'projects'), projects.join('\n'));
-                        const properties = yield* Array.match(
-                            Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: resolve(root, project) }, children: [configuration] })),
-                            {
-                                onEmpty: () => Effect.succeed(''),
-                                onNonEmpty: (children) =>
-                                    Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children })).pipe(
-                                        Stream.pipeThroughChannel(Xml.encode()),
-                                        Stream.run(fs.sink(join(folder, 'solution'))),
-                                        Effect.as(`CurrentSolutionConfigurationContents=$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)solution'))`),
-                                    ),
-                            },
-                        );
-                        yield* fs.writeFileString(
-                            join(folder, 'batch.proj'),
-                            `<Project>
-                                    <PropertyGroup>
-                                        <BatchTargets Condition="'$(BatchTargets)' == ''">Build</BatchTargets>
-                                    </PropertyGroup>
-                                    <ItemGroup>
-                                        <ProjectReference Include="$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)projects').Split('%0A'))" />
-                                        <RestoreGraphProjectInputItems Include="@(ProjectReference)" />
-                                    </ItemGroup>
-                                    ${['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'].map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target === 'Build' ? '$(BatchTargets)' : target}" Properties="${properties}" BuildInParallel="true" /></Target>`).join('')}
-                                    <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
-                                </Project>`,
-                        );
-                        const args = ['dotnet', verb, join(folder, 'batch.proj'), ...switches, ...cpu, ...(read === undefined ? [] : [`-bl:${log}`]), ...__unparsed__] as const;
+                        const entry = direct || directory === undefined
+                            ? Array.headNonEmpty(projects)
+                            : yield* Effect.gen(function* () {
+                                  yield* fs.writeFileString(join(directory, 'projects'), projects.join('\n'));
+                                  const properties = yield* Array.match(
+                                      Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: resolve(root, project) }, children: [configuration] })),
+                                      {
+                                          onEmpty: () => Effect.succeed(''),
+                                          onNonEmpty: (children) =>
+                                              Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children })).pipe(
+                                                  Stream.pipeThroughChannel(Xml.encode()),
+                                                  Stream.run(fs.sink(join(directory, 'solution'))),
+                                                  Effect.as(`CurrentSolutionConfigurationContents=$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)solution'))`),
+                                              ),
+                                      },
+                                  );
+                                  yield* fs.writeFileString(
+                                      join(directory, 'batch.proj'),
+                                      `<Project>
+                                              <PropertyGroup>
+                                                  <BatchTargets Condition="'$(BatchTargets)' == ''">Build</BatchTargets>
+                                              </PropertyGroup>
+                                              <ItemGroup>
+                                                  <ProjectReference Include="$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)projects').Split('%0A'))" />
+                                                  <RestoreGraphProjectInputItems Include="@(ProjectReference)" />
+                                              </ItemGroup>
+                                              ${['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'].map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target === 'Build' ? '$(BatchTargets)' : target}" Properties="${properties}" BuildInParallel="true" /></Target>`).join('')}
+                                              <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
+                                          </Project>`,
+                                  );
+                                  return join(directory, 'batch.proj');
+                              });
+                        const args = ['dotnet', verb, entry, ...switches, ...cpu, ...(log === undefined ? [] : [`-bl:${log}`]), ...__unparsed__] as const;
                         const built = yield* run(args, { cwd: root, env: { DOTNET_EnableDiagnostics: '0' } }).pipe(
                             Effect.map(({ stdout, stderr }) => Result.succeed(joinLines(stdout, stderr))),
                             Effect.catchTag('ExitError', (error) => {
                                 const combined = joinLines(error.stdout, error.stderr) || error.message;
-                                return read === undefined ? Effect.succeed(Result.fail(combined)) : fs.access(log).pipe(Effect.as(Result.fail(combined)), Effect.mapError(Function.constant(error)));
+                                return log === undefined ? Effect.succeed(Result.fail(combined)) : fs.access(log).pipe(Effect.as(Result.fail(combined)), Effect.mapError(Function.constant(error)));
                             }),
                         );
                         const output = Result.merge(built);
-                        return yield* UndefinedOr.match(read, {
+                        const results = yield* UndefinedOr.match(log === undefined || read === undefined ? undefined : [read, log] as const, {
                             onUndefined: () => Effect.succeed(Array.map(group, ({ id }) => ({ task: id, result: { success: Result.isSuccess(built), terminalOutput: output } }))),
-                            onDefined: Effect.fnUntraced(function* (readLog) {
-                                const outcomes = yield* readLog(log);
+                            onDefined: Effect.fnUntraced(function* ([readLog, file]) {
+                                const outcomes = yield* readLog(file);
                                 const failed = outcomes.batchErrors || (Result.isFailure(built) && projects.every((project) => outcomes.projects[project]?.success === true) ? output : '');
-                                const results = Array.zipWith(group, projects, ({ id }, project) => {
+                                return Array.zipWith(group, projects, ({ id }, project) => {
                                     const outcome = outcomes.projects[project];
                                     return { task: id, result: String.isNonEmpty(failed) ? { ...outcome, success: false, terminalOutput: joinLines(outcome?.terminalOutput ?? '', failed) } : (outcome ?? { success: false, terminalOutput: output }) };
                                 });
-                                yield* Effect.forEach(
-                                    Array.zip(group, results).flatMap(([{ id, options }, { result }]) => (result.success ? [] : Array.fromNullishOr(options.artifacts).map((artifacts) => resolve(root, artifacts, 'logs', `${id.replaceAll(':', '.')}.binlog`)))),
-                                    (kept) => fs.makeDirectory(dirname(kept), { recursive: true }).pipe(Effect.andThen(fs.copyFile(log, kept))),
-                                    { discard: true },
-                                );
-                                return results;
                             }),
                         });
+                        yield* UndefinedOr.match(log, {
+                            onUndefined: () => Effect.void,
+                            onDefined: (file) =>
+                                Effect.forEach(
+                                    Array.zip(group, results).flatMap(([{ id, options }, { result }]) => (result.success ? [] : Array.fromNullishOr(options.artifacts).map((artifacts) => resolve(root, artifacts, 'logs', `${id.replaceAll(':', '.')}.binlog`)))),
+                                    (kept) => fs.makeDirectory(dirname(kept), { recursive: true }).pipe(Effect.andThen(fs.copyFile(file, kept))),
+                                    { discard: true },
+                                ),
+                        });
+                        return results;
                     }, Effect.scoped),
                 ),
                 Stream.flattenIterable,

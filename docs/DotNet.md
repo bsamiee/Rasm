@@ -263,7 +263,8 @@ Inference rules:
 - Project names are the `PackageId` of packable projects and the project file name of others
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
 - Task hashes hold every MSBuild file a project imports except `Directory.Packages.props`, its items, lock files, `dotnet --version`, `DOTNET_ROOT`
-- `build` batches tasks of one command into one `batch.proj` MSBuild run, reads each outcome from its binary log, and keeps failed logs
+- `build` runs single projects directly, batches compatible tasks, and reads a shared binary log for per-project outcomes
+- Builds needing a solution configuration map use an MSBuild traversal project
 - `bench` adds diagnostic and paired configurations beside each optimized MSBuild configuration. Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
