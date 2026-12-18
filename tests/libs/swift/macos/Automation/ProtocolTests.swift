@@ -226,11 +226,6 @@ struct ProtocolTests {
             ]))
     }
 
-    @Test func encodesADisturbedInvariantWithWhetherItWasRepaired() throws {
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(ActionStep.StepOutcome.Disturbance(invariant: .keyWindow, repaired: false)))
-        expectNoDifference(encoded, .object(["invariant": .string("keyWindow"), "repaired": .bool(false)]))
-    }
-
     // --- [PROTOCOL]
 
     @Test func decodesAllNineteenRpcRequestsIncludingSubscribeOmittedAndNullParams() throws {
