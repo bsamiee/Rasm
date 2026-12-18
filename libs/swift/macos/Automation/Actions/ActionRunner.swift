@@ -175,7 +175,9 @@ extension ApplicationSession {
                         }
                         let kept = await Result { () async throws(AutomationError) in
                             try await stood.repaired(
-                                to: landed.get(), by: process, aimed: ran[case: \.success]?.route?.number, consented: environment.policy.foreground != nil,
+                                to: landed.get(), by: process, aimed: ran[case: \.success]?.route?.number,
+                                granted: (environment.policy.foreground.map { _ in ActionStep.StepOutcome.Disturbance.Invariant.foreground } ?? [])
+                                    .union(ran[case: \.success]?.openedContainer.map { _ in ActionStep.StepOutcome.Disturbance.Invariant.opening } ?? []),
                                 on: connection, within: environment.policy.inputTiming.settle, clock: environment.clock)
                         }
                         return try ran.get().with { taken in

@@ -23,22 +23,23 @@ private let resized = WindowRecord(id: 4, ownerPID: target, bounds: CGRect(x: 30
 private let resting = [document, palette, inspector, canvas, backdrop]
 private let risen = [canvas, document, palette, inspector, backdrop]
 private let covers: [(before: Standing, after: Standing, covered: Set<CGWindowID>, raises: [CGWindowID])] = [
-    (standing(resting), standing(resting), [], []), (standing(resting), standing(risen), [1, 3], [1]),
-    (standing(resting), standing([document, palette, canvas, inspector, backdrop]), [3], []),
+    (standing(resting), standing(resting), [], []), (standing(resting), standing(risen), [1, 3], [3, 2, 1]),
+    (standing(resting), standing([document, palette, canvas, inspector, backdrop]), [3], [3, 2, 1]),
     (standing(resting), standing([panel, document, palette, inspector, canvas, backdrop]), [1, 2], [2, 1]),
     (standing(resting), standing([document, palette, inspector, panel, canvas, backdrop]), [], []), (standing(resting), standing(risen, front: bystander), [1, 3], []),
-    (standing([document, palette, inspector, backdrop]), standing([panel, document, palette, inspector, backdrop]), [1, 2, 5], [2, 1])
+    (standing([document, palette, inspector, backdrop]), standing([panel, document, palette, inspector, backdrop]), [1, 2, 5], [5, 3, 2, 1])
 ]
-private let breaks: [(before: Standing, after: Standing, aimed: CGWindowID?, consented: Bool, broken: Set<ActionStep.StepOutcome.Disturbance.Invariant>)] = [
-    (standing(resting), standing(resting), 4, false, []), (standing(resting), standing(resting, pointer: .zero), 4, false, [.pointer]),
-    (standing(resting), standing(resting, pointer: CGPoint(x: 640, y: 480), motion: 9), 4, false, []), (standing(resting), standing(resting, front: target), 4, false, [.front]),
-    (standing(resting), standing(resting, keyFocus: target), 4, false, [.keyFocus]), (standing(resting), standing(risen), 4, false, [.windowOrder]),
-    (standing(resting), standing([document, palette, inspector, dragged, backdrop]), 4, false, [.windowFrame]),
-    (standing(resting), standing([document, palette, inspector, dragged, backdrop]), nil, false, []),
-    (standing(resting), standing([document, palette, inspector, resized, backdrop]), 4, false, []),
-    (standing(resting), standing(risen, front: target, keyFocus: target, pointer: .zero), 4, false, [.pointer, .front, .keyFocus, .windowOrder]),
-    (standing(resting), standing(risen, front: target, keyFocus: target, pointer: .zero), 4, true, [.pointer]),
-    (standing(resting, front: target, keyFocus: target), standing(risen, front: target, keyFocus: target), 4, false, [])
+private let breaks: [(before: Standing, after: Standing, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>, broken: Set<ActionStep.StepOutcome.Disturbance.Invariant>)] = [
+    (standing(resting), standing(resting), 4, [], []), (standing(resting), standing(resting, pointer: .zero), 4, [], [.pointer]),
+    (standing(resting), standing(resting, pointer: CGPoint(x: 640, y: 480), motion: 9), 4, [], []), (standing(resting), standing(resting, front: target), 4, [], [.front]),
+    (standing(resting), standing(resting, keyFocus: target), 4, [], [.keyFocus]),
+    (standing(resting), standing(resting, keyFocus: target), nil, .opening, []), (standing(resting), standing(risen), 4, [], [.windowOrder]),
+    (standing(resting), standing([document, palette, inspector, dragged, backdrop]), 4, [], [.windowFrame]),
+    (standing(resting), standing([document, palette, inspector, dragged, backdrop]), nil, [], []),
+    (standing(resting), standing([document, palette, inspector, resized, backdrop]), 4, [], []),
+    (standing(resting), standing(risen, front: target, keyFocus: target, pointer: .zero), 4, [], [.pointer, .front, .keyFocus, .windowOrder]),
+    (standing(resting), standing(risen, front: target, keyFocus: target, pointer: .zero), 4, .foreground, [.pointer]),
+    (standing(resting, front: target, keyFocus: target), standing(risen, front: target, keyFocus: target), 4, [], [])
 ]
 private let settlings: [(reads: [(read: Result<Standing, AutomationError>, last: Bool)], repaired: Bool)] = [
     ([(.success(standing(risen)), false), (.success(standing(resting)), false), (.success(standing(risen)), true)], true),
@@ -52,19 +53,19 @@ private func standing(_ stack: [WindowRecord], front: pid_t = owner, keyFocus: p
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct StandingTests {
-    @Test(arguments: covers) func raisesTheFrontApplicationsLeadingWindowsATargetWindowCameToCover(before: Standing, after: Standing, covered: Set<CGWindowID>, raises: [CGWindowID]) {
+    @Test(arguments: covers) func raisesBottomFirstEveryWindowThatStoodAboveTheLowestWindowATargetWindowCameToCover(before: Standing, after: Standing, covered: Set<CGWindowID>, raises: [CGWindowID]) {
         expectNoDifference(Set(before.covered(in: after, by: target)), covered)
         expectNoDifference(before.raises(in: after, by: target), raises)
     }
 
     @Test(arguments: breaks) func namesEachInvariantAStepBrokeWithoutConsent(
-        before: Standing, after: Standing, aimed: CGWindowID?, consented: Bool, broken: Set<ActionStep.StepOutcome.Disturbance.Invariant>
+        before: Standing, after: Standing, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>, broken: Set<ActionStep.StepOutcome.Disturbance.Invariant>
     ) {
-        expectNoDifference(Set(before.broken(in: after, by: target, aimed: aimed, consented: consented)), broken)
+        expectNoDifference(Set(before.broken(in: after, by: target, aimed: aimed, granted: granted)), broken)
     }
 
     @Test(arguments: settlings) func reportsTheWindowOrderRepairedOnTheFirstReadThatShowsItRestored(reads: [(read: Result<Standing, AutomationError>, last: Bool)], repaired: Bool) async throws {
-        let reported = try await standing(resting).disturbances([.windowOrder], rekeyed: false, settling: reads.async, by: target, aimed: 4, consented: false)
+        let reported = try await standing(resting).disturbances([.windowOrder], rekeyed: false, settling: reads.async, by: target, aimed: 4, granted: [])
         expectNoDifference(reported, [ActionStep.StepOutcome.Disturbance(invariant: .windowOrder, repaired: repaired)])
     }
 }

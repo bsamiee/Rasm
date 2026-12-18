@@ -33,26 +33,30 @@ struct Standing: Sendable {
 
     func raises(in after: Self, by target: pid_t) -> [CGWindowID] {
         let covered = Set(covered(in: after, by: target))
-        return front == after.front ? stack.prefix { window in window.ownerPID == front }.map(\.id).filter(covered.contains).reversed() : []
+        let present = Set(after.stack.map(\.id))
+        return switch (front == after.front, stack.lastIndex { window in covered.contains(window.id) }) {
+        case (true, let lowest?): stack[...lowest].map(\.id).filter(present.contains).reversed()
+        case (false, _), (true, nil): []
+        }
     }
 
-    func broken(in after: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool) -> [ActionStep.StepOutcome.Disturbance.Invariant] {
+    func broken(in after: Self, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>) -> [ActionStep.StepOutcome.Disturbance.Invariant] {
         let frame = { (standing: Self) in aimed.flatMap { number in standing.stack.first { window in window.id == number }?.bounds } }
         let moved = frame(self).flatMap { was in frame(after).map { now in was.origin != now.origin && was.size == now.size } } == true
         let warped = motion == after.motion && pointer.flatMap { was in after.pointer.map { now in was != now } } == true
-        let behind = !consented && front != target
+        let behind = front != target
         let found: [ActionStep.StepOutcome.Disturbance.Invariant?] = [
-            warped ? .pointer : nil, behind && after.front == target ? .front : nil, !consented && keyFocus != target && after.keyFocus == target ? .keyFocus : nil,
+            warped ? .pointer : nil, behind && after.front == target ? .front : nil, keyFocus != target && after.keyFocus == target ? .keyFocus : nil,
             behind && !covered(in: after, by: target).isEmpty ? .windowOrder : nil, moved ? .windowFrame : nil
         ]
-        return found.compactMap(\.self)
+        return found.compactMap(\.self).filter { invariant in !granted.contains(invariant) }
     }
 
     func disturbances(
-        _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], rekeyed: Bool, settling reads: some AsyncSequence<(read: Result<Self, AutomationError>, last: Bool), Never> & Sendable, by target: pid_t,
-        aimed: CGWindowID?, consented: Bool
+        _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], rekeyed: Bool, settling reads: some AsyncSequence<(read: Result<Self, AutomationError>, last: Bool), Never> & Sendable,
+        by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>
     ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
-        let left = { (read: Self) in Set(self.broken(in: read, by: target, aimed: aimed, consented: consented)) }
+        let left = { (read: Self) in Set(self.broken(in: read, by: target, aimed: aimed, granted: granted)) }
         let remaining =
             try await reads.first { read, last in last || read[case: \.success].map { standing in !left(standing).contains(.windowOrder) } != false }.map { read, _ throws(AutomationError) in
                 try left(read.get())
@@ -60,6 +64,13 @@ struct Standing: Sendable {
         return broken.map { invariant in ActionStep.StepOutcome.Disturbance(invariant: invariant, repaired: !remaining.contains(invariant)) }
             + (rekeyed ? [ActionStep.StepOutcome.Disturbance(invariant: .keyWindow, repaired: false)] : [])
     }
+}
+
+extension ActionStep.StepOutcome.Disturbance.Invariant {
+    /// What a step holding foreground consent may take: the front application, key focus, and the order of the windows it brings forward.
+    static let foreground: Set<Self> = [.front, .keyFocus, .windowOrder]
+    /// What a step that opens a menu or popover of its target takes as its purpose: key focus moves to the opened container.
+    static let opening: Set<Self> = [.keyFocus]
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -79,26 +90,29 @@ extension Standing {
     }
 
     func repaired(
-        to landed: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool, on connection: ServerConnection, within settle: Duration, clock: some Clock<Duration>
+        to landed: Self, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>, on connection: ServerConnection, within settle: Duration,
+        clock: some Clock<Duration>
     ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
-        let broken = broken(in: landed, by: target, aimed: aimed, consented: consented)
-        return broken.isEmpty ? [] : try await restoring(broken, to: landed, by: target, aimed: aimed, consented: consented, on: connection, within: settle, clock: clock)
+        let broken = broken(in: landed, by: target, aimed: aimed, granted: granted)
+        return broken.isEmpty ? [] : try await restoring(broken, to: landed, by: target, aimed: aimed, granted: granted, on: connection, within: settle, clock: clock)
     }
 
     private func restoring(
-        _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], to landed: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool, on connection: ServerConnection, within settle: Duration,
-        clock: some Clock<Duration>
+        _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], to landed: Self, by target: pid_t, aimed: CGWindowID?, granted: Set<ActionStep.StepOutcome.Disturbance.Invariant>,
+        on connection: ServerConnection, within settle: Duration, clock: some Clock<Duration>
     ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
         let raises = broken.contains(.windowOrder) ? raises(in: landed, by: target) : []
         let watched = Set(raises)
         let added = connection.addObservedWindows(watched)
         defer { connection.removeObservedWindows(added) }
         let reorders = watched.isEmpty ? nil : Result { () throws(WindowServerError) in try connection.notifications(for: [.windowReordered]) }
+        let owners: [CGWindowID: pid_t] = Dictionary(stack.map { window in (window.id, window.ownerPID) }) { first, _ in first }
+        let windows: [pid_t: [AXUIElement]] = Dictionary(
+            uniqueKeysWithValues: Set(raises.compactMap { number in owners[number] }).map { pid in (pid, AXUIElementCreateApplication(pid).elements(.windows).elements) })
         let owner = raises.isEmpty ? nil : landed.front.map(AXUIElementCreateApplication)
         let key = { owner.flatMap { owner in AXUIElement.listed(owner.rawAttribute(.focusedWindow).value).first?.drawingWindowID } }
         let held = key()
-        let windows: [AXUIElement] = owner?.elements(.windows).elements ?? []
-        let raised = raises.map { number in windows.first { window in window.drawingWindowID == number }?.performAction(.raise) }
+        let raised = raises.map { number in owners[number].flatMap { pid in windows[pid]?.first { window in window.drawingWindowID == number } }?.performAction(.raise) }
         let rekeyed = raised.contains(.success) && key() != held
         let deadline = clock.now.advanced(by: settle)
         let (signals, signal) = AsyncStream<Bool>.makeStream()
@@ -121,7 +135,7 @@ extension Standing {
             }
             defer { group.cancelAll() }
             return await Result { () async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] in
-                try await disturbances(broken, rekeyed: rekeyed, settling: reads, by: target, aimed: aimed, consented: consented)
+                try await disturbances(broken, rekeyed: rekeyed, settling: reads, by: target, aimed: aimed, granted: granted)
             }
         }.get()
     }
