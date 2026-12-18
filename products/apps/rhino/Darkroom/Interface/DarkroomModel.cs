@@ -72,6 +72,7 @@ internal static class DarkroomModel {
             region.Key is Key.Ordinal seat ? Some<PictureProjection>(new PictureProjection.Screen(seat.Index)) : None);
         CameraPicture active = new(frame.Camera, typeof(DarkroomModel), (state.Picture.SourceId, state.Picture.Revision, kind, state.Picture.Previous),
             RenderPicture.Shown(cache, state, frame, kind)) {
+            PreviewGroup = Some<object>((state.Picture.SourceId, frame.Camera)),
             Projection = screen.IfNone(() => walking
                 ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(IO.lift(() => held.GuideTexture(GuideRole.Depth)), 0.35f, 128, 96, 0.08f))
                 : new PictureProjection.Matched()),
