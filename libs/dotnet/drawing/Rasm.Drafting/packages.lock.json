@@ -50,6 +50,12 @@
         "resolved": "1.17.1",
         "contentHash": "Fv7mkMwEqA3vR03wey85rWT7UdJqC5jN2GrkzRondHpAfVTYoKtlh2Aun0ZVMijAo4Ijhi3PT2yWYgg9VC2f9A=="
       },
+      "PolyType": {
+        "type": "Direct",
+        "requested": "[2.0.0-rc.4, )",
+        "resolved": "2.0.0-rc.4",
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
+      },
       "Roslynator.Analyzers": {
         "type": "Direct",
         "requested": "[5.1.0, )",

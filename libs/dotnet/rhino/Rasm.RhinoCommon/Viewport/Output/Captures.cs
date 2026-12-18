@@ -80,7 +80,7 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
             from captured in read(viewport, projection)
             select captured).OnMainThread;
 
-    private unsafe Fin<T> Captured(RhinoDoc doc, Guid viewport, ViewportInfo projection, Func<PixelView, T> read, DisplayModeDescription? draft, Option<FrameMask> mask)
+    private unsafe Fin<T> Captured<T>(RhinoDoc doc, Guid viewport, ViewportInfo projection, Func<PixelView, T> read, DisplayModeDescription? draft, Option<FrameMask> mask)
         => from images in Native.Sent(mask.Map(static pass => pass.NativeRequest), request =>
                Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
                    HostNative.rhino_viewport_capture_image(doc.RuntimeSerialNumber, viewport, (void*)Interop.NativeNonConstPointer(projection), Mode,

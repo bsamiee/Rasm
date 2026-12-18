@@ -43,12 +43,12 @@ inline auto bytes_of(const std::filesystem::path& seed) -> std::vector<std::uint
     const std::unique_ptr<std::FILE, decltype(&std::fclose)> input{std::fopen(seed.c_str(), "rb"), &std::fclose};
 #endif
     REQUIRE(input != nullptr);
-    const auto next_byte = [&input](std::size_t) {
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
+    std::ranges::generate(bytes, [&input] {
         const int byte = std::fgetc(input.get());
         REQUIRE(byte != EOF);
         return static_cast<std::uint8_t>(byte);
-    };
-    auto bytes = std::views::indices(static_cast<std::size_t>(length)) | std::views::transform(next_byte) | std::ranges::to<std::vector>();
+    });
     REQUIRE(std::fgetc(input.get()) == EOF);
     REQUIRE(std::ferror(input.get()) == 0);
     return bytes;

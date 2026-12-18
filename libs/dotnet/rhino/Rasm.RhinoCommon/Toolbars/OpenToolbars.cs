@@ -64,25 +64,16 @@ public sealed partial class WindowLayoutKind {
     public static readonly WindowLayoutKind Saved = new();
 }
 
-public closed record RuiFileEvent {
-    public sealed record Opened(Guid File) : RuiFileEvent;
+public closed record RuiFileEvent(Guid File) {
+    public sealed record Opened(Guid File) : RuiFileEvent(File);
 
-    public sealed record Closed(Guid File) : RuiFileEvent;
+    public sealed record Closed(Guid File) : RuiFileEvent(File);
 
-    public sealed record MacroAdded(Guid File, Guid Macro) : RuiFileEvent;
+    public sealed record MacroAdded(Guid File, Guid Macro) : RuiFileEvent(File);
 
-    public sealed record MacroDeleted(Guid File, Guid Macro) : RuiFileEvent;
+    public sealed record MacroDeleted(Guid File, Guid Macro) : RuiFileEvent(File);
 
-    public sealed record MacroModified(Guid File, Guid Macro) : RuiFileEvent;
-
-    public Guid File
-        => this switch {
-            Opened { File: var file } => file,
-            Closed { File: var file } => file,
-            MacroAdded { File: var file } => file,
-            MacroDeleted { File: var file } => file,
-            MacroModified { File: var file } => file,
-        };
+    public sealed record MacroModified(Guid File, Guid Macro) : RuiFileEvent(File);
 
     public static EventFamily<RuiFileEvent> Events { get; } = new(nameof(RuiFileEvent), static _ => Option<uint>.None,
         EventRow.Of<RuiFileEvent, Opened>(rhino_event_kind.ui_file_open, static raised => Some(new Opened(raised.Id))),
@@ -172,19 +163,21 @@ public sealed record OpenContainer(OpenToolbarFile File, Guid Id, string Name, O
     public PopUpTarget PopUp => new PopUpTarget.Container(Name);
 
     public IO<ContainerState> State(Option<RhinoDoc> doc = default)
-        => File.State.Bind(fileState => fileState switch {
+        => File.State.Bind((ToolbarResourceState fileState) => fileState switch {
             ToolbarResourceState.Closed => IO.pure<ContainerState>(new ContainerState.Closed()),
             ToolbarResourceState.Missing => IO.pure<ContainerState>(new ContainerState.Missing()),
-            ToolbarResourceState.Open => File.Host.Bind(file => OpenToolbars.Groups(file).Find(group => group.Id == Id).Match(
-                None: static () => IO.pure<ContainerState>(new ContainerState.Missing()),
-                Some: group => IO.lift(() => group.Visible).Bind(visible => !visible
-                    ? IO.pure<ContainerState>(new ContainerState.Hidden())
-                    : DockBar.Filter(Panels.DockBarIdInUse).Match(
-                            None: static () => IO.pure(Option<Guid>.None),
-                            Some: bar => ToolbarCallbacks.ActiveTab(bar, doc).Map(Some)
-                                | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(Option<Guid>.None)))
-                        .Map<ContainerState>(static active => new ContainerState.Visible(active))))),
+            ToolbarResourceState.Open => File.Host.Bind(file => OpenToolbars.Groups(file).Find(group => group.Id == Id)
+                .Match(Some: group => IO.lift(() => group.Visible).Bind((bool visible) => visible
+                        ? DockBar.Filter(Panels.DockBarIdInUse)
+                            .Match(Some: bar => ReadTab(bar, doc), None: static () => IO.pure(Option<Guid>.None))
+                            .Map<ContainerState>(static active => new ContainerState.Visible(active))
+                        : IO.pure<ContainerState>(new ContainerState.Hidden())),
+                    None: static () => IO.pure<ContainerState>(new ContainerState.Missing()))),
         }).OnMainThread;
+
+    private static IO<Option<Guid>> ReadTab(Guid bar, Option<RhinoDoc> doc)
+        => ToolbarCallbacks.ActiveTab(bar, doc).Map(static tab => Some(tab))
+            | @catch(static error => !error.Is(Errors.Cancelled), static _ => IO.pure(Option<Guid>.None));
 
     public Preference<bool> Visible => Preference.Of(Group.Map(static group => group.Visible).OnMainThread, shown => ApplyVisibility(shown, None));
 
@@ -203,18 +196,17 @@ public sealed record OpenContainer(OpenToolbarFile File, Guid Id, string Name, O
     public IO<bool> Docked => Group.Map(static group => group.IsDocked).OnMainThread;
 
     private IO<Unit> ApplyVisibility(bool shown, Option<RhinoDoc> doc)
-        => (from group in Group
-            from applied in when(IO.lift(() => group.Visible != shown),
+        => (from container in Group
+            from applied in when(IO.lift(() => container.Visible != shown),
                 from siblings in File.Containers
                 from preserved in siblings
                     .Filter(sibling => sibling.Id != Id)
                     .Choose(static sibling => sibling.DockBar.Filter(Panels.DockBarIdInUse))
-                    .MapM(bar => ToolbarCallbacks.ActiveTab(bar, doc).Map(selected => Some((DockBar: bar, Selected: selected)))
-                        | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(Option<(Guid DockBar, Guid Selected)>.None)))
+                    .MapM((Guid bar) => ReadTab(bar, doc).Map(selected => selected.Map(tab => (DockBar: bar, Selected: tab))))
                     .Map(static rows => rows.Choose(identity).Strict())
                 from written in IO.lift(() => {
-                    group.Visible = shown;
-                    return Fault.Unless(group.Visible == shown, RhinoReason.Declined, (Id, shown));
+                    container.Visible = shown;
+                    return Fault.Unless(container.Visible == shown, RhinoReason.Declined, (Id, shown));
                 })
                 from restored in preserved.MapM(entry =>
                     ToolbarCallbacks.ActiveTab(entry.DockBar, doc)
@@ -464,10 +456,10 @@ internal static class ToolbarCallbacks {
 
     internal static IO<Unit> PopUp(RhinoDoc doc, string targetName, Option<System.Drawing.Point> at)
         => s_popUp.Call(args => {
-                args.Set("toolBarName", targetName);
-                args.Set("docSN", doc.RuntimeSerialNumber);
-                at.Iter(point => args.Set("location", point));
-            },
+            args.Set("toolBarName", targetName);
+            args.Set("docSN", doc.RuntimeSerialNumber);
+            at.Iter(point => args.Set("location", point));
+        },
             NamedCallback.Handled);
 
     private static IO<Seq<Listed>> Listing(bool containers)
@@ -484,9 +476,9 @@ internal static class ToolbarCallbacks {
 
     private static IO<Unit> Answered(NamedCallback callback, RhinoDoc doc, Action<NamedParametersEventArgs> enter, object subject)
         => callback.Call(args => {
-                args.Set("rhino_doc_sn", doc.RuntimeSerialNumber);
-                enter(args);
-            }, static args => args.TryGetBool("result", out bool result) ? Some(result) : None)
+            args.Set("rhino_doc_sn", doc.RuntimeSerialNumber);
+            enter(args);
+        }, static args => args.TryGetBool("result", out bool result) ? Some(result) : None)
             .Bind(result => IO.lift(Fault.Unless(result, RhinoReason.Declined, (callback.Name, subject))));
 
     private static Action<NamedParametersEventArgs> Docked(Guid dockBar, Option<RhinoDoc> doc, Action<NamedParametersEventArgs> enter)

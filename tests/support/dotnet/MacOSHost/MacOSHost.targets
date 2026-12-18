@@ -1,5 +1,5 @@
 <Project>
-    <PropertyGroup Condition="'$(SdkIsDesktop)' == 'true' and '$(RunWithOpen)' == 'false' and '$(RunCommand)' == ''">
+    <PropertyGroup Condition="'$(SdkIsDesktop)' == 'true' and '$(RunWithOpen)' == 'false'">
         <RunCommand>$([MSBuild]::NormalizePath('$(TargetDir)', '$(_AppBundleName)$(AppBundleExtension)', 'Contents', 'MacOS', '$(_NativeExecutableName)'))</RunCommand>
     </PropertyGroup>
 

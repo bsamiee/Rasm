@@ -88,7 +88,7 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
 
     private Fin<EffectChain> On(EffectChain stack, Option<Option<DisplayDevice>> device)
         => this switch {
-            Stack saved => Readable.Bind(_ => device.Exists(host => saved.Effects.Effects.OfType<Effect<ImageFormation>()
+            Stack saved => Readable.Bind(_ => device.Exists(host => saved.Effects.Effects.OfType < Effect<ImageFormation>()
                     .Any(formation => host != formation.State.Device))
                 ? EffectChain.Validated(saved.Effects.Effects.Map(effect => Prepared(effect, device)), saved.Effects.Unread)
                 : saved.Effects),
@@ -184,14 +184,14 @@ internal sealed record LookLibrary {
                 select looks.Filter(held => held.Id != look.Id).Add(look with { Name = look.Name.Trim() }),
             LookEdit.Updated { Look: var id, Effects: var effects } => Edited(looks, id, held => held is Look.Stack target
                 ? Fin.Succ(Some<Look>(target with { Effects = effects }))
-                : Fault.Of(DarkroomReason.MissingLook, id)),
+                : Fault.Of(DarkroomReason.MissingLook, id), DarkroomReason.MissingLook),
             LookEdit.Renamed { Look: var id, Name: var name } => Edited(looks, id, held => Fin.Succ(Some(held with { Name = name.Trim() }))),
             LookEdit.Moved { Look: var id, Place: var place } => Edited(looks, id, held => Fin.Succ(Some(held with { Place = place }))),
             LookEdit.Deleted { Look: var id } => Edited(looks, id, static _ => Fin.Succ(Option<Look>.None)),
         }).As().Bind(looks => Validated(looks, HasStudioFolder));
 
-    private static Fin<Seq<Look>> Edited(Seq<Look> looks, Guid id, Func<Look, Fin<Option<Look>>> change)
-        => from found in looks.Find(look => look.Id == id).ToFin(Fault.Of(DarkroomReason.Missing, id))
+    private static Fin<Seq<Look>> Edited(Seq<Look> looks, Guid id, Func<Look, Fin<Option<Look>>> change, DarkroomReason? missing = null)
+        => from found in looks.Find(look => look.Id == id).ToFin(Fault.Of(missing ?? DarkroomReason.Missing, id))
            from allowed in Fault.Unless(found.Place.Writable, DarkroomReason.Included, id)
            from replaced in change(found)
            select looks.Choose(look => look.Id == id ? replaced : Some(look));
@@ -225,14 +225,19 @@ internal sealed record LookLibrary {
     private static readonly Atom<long> s_fileChanges = Atom(0L);
     private static readonly Channel<Unit> s_gate = Channel.CreateBounded<Unit>(1);
     private static readonly Atom<HashMap<PresetTier.Stored, Seq<FileLook>>> s_seen = Atom(HashMap<PresetTier.Stored, Seq<FileLook>>());
-    private static readonly Ref<Option<Owned<HashMap<PresetTier.Stored, Atom<bool>>>>> s_watch =
-        Ref(Option<Owned<HashMap<PresetTier.Stored, Atom<bool>>>>.None);
+    private static readonly Ref<HashMap<PresetTier.Stored, Owned<Atom<bool>>>> s_watch =
+        Ref(HashMap<PresetTier.Stored, Owned<Atom<bool>>>());
     private static readonly Ref<Claims> s_writing = Ref(new Claims([], []));
     private static readonly Atom<HashMap<(uint Document, Guid Look), PendingMove>> s_moving = Atom(HashMap<(uint Document, Guid Look), PendingMove>());
 
     private sealed record FileLook(string Key, Revision Revision, Look Look);
     private sealed record TierLooks(LookPlace Place, PresetTier.Stored Tier, Seq<FileLook> Files);
-    private sealed record LookChange(Guid Id, Option<Look> Before, Option<Look> After);
+    private sealed record LookChange(Guid Id, Option<Look> Before, Option<Look> After) {
+        public LookChange In(LookPlace place)
+            => this with { Before = Before.Filter(look => look.Place == place), After = After.Filter(look => look.Place == place) };
+
+        public bool Affects(LookPlace place) => Before.Exists(look => look.Place == place) || After.Exists(look => look.Place == place);
+    }
     private sealed record PendingMove(PresetTier.Stored Tier, FileLook Source, StoredLook Target);
     private sealed record FileChange(PresetTier.Stored Tier, string Key, Option<FileLook> Before, Option<Look> After);
     private sealed record Claims(HashSet<Guid> Ids, HashSet<(PresetTier.Stored Tier, string Name)> Names) {
@@ -244,7 +249,8 @@ internal sealed record LookLibrary {
             => new(toHashSet(changes.Map(static change => change.Id)), toHashSet(
                 from tier in tiers
                 from change in changes
-                from look in (At(change.Before, tier.Place).ToSeq() + At(change.After, tier.Place).ToSeq())
+                let placed = change.In(tier.Place)
+                from look in (placed.Before.ToSeq() + placed.After.ToSeq())
                 select (tier.Tier, look.Name)));
     }
 
@@ -260,17 +266,31 @@ internal sealed record LookLibrary {
 
     public static StateSource<LookLibrary> Of(RhinoDoc doc)
         => new(
-            Read: from tiers in Tiers
-                  from documented in Documented(doc)
-                  from cache in s_seen.ValueIO
-                  from observed in IO.lift(static () => s_watch.Value)
-                  from files in tiers.MapM(row => (observed.Exists(watch => watch.Value.Find(row.Tier).Exists(static live => live.Value))
-                          ? cache.Find(row.Tier) : None)
-                      .Map(static rows => IO.pure(rows)).IfNone(() => AvailableFiles(
-                          Serialized(Filed(row.Place, row.Tier).Bind(rows => Retained(row.Tier, rows, []))), cache, row.Tier)))
-                  select Seq(Collected(tiers, documented, files.Flatten().Map(static row => row.Look))),
+            Read: Read(doc).Map(static library => Seq(library)),
             Changed: Source.merge(Documents(doc), HostEvent.Of(s_fileChanges).Signal().Feed),
             Write: commit => Written(doc, commit));
+
+    public static IO<LookLibrary> Read(RhinoDoc doc) => Documented(doc).Bind(Collected);
+
+    internal static IO<(LookLibrary Looks, DarkroomSnapshot Grade)> ReadWithGrade(RhinoDoc doc)
+        => from current in RenderSettingsSource.Read(doc, static settings => {
+            RenderSettingsSource source = new RenderSettingsSource.Detached(settings);
+            return from grade in DarkroomSnapshot.Read(source)
+                   from documented in Documented(source)
+                   select (Grade: grade, Documented: documented);
+        })
+           from collected in Collected(current.Documented)
+           select (Looks: collected, current.Grade);
+
+    private static IO<LookLibrary> Collected(Seq<Look> documented)
+        => from tiers in Tiers
+           from observed in IO.lift(static () => s_watch.Value)
+           from cache in s_seen.ValueIO
+           from files in tiers.MapM(row => (observed.Find(row.Tier).Exists(static watch => watch.Value.Value)
+                   ? cache.Find(row.Tier) : None)
+               .Map(static rows => IO.pure(rows)).IfNone(() => AvailableFiles(
+                   Serialized(Filed(row.Place, row.Tier).Bind(rows => Retained(row.Tier, rows, []))), cache, row.Tier)))
+           select Collected(tiers, documented, files.Flatten().Map(static row => row.Look));
 
     private static LookLibrary Collected(Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, Seq<Look> documented, Seq<Look> filed)
         => new(toSeq((StandardLooks.All + documented + filed).DistinctBy(static look => look.Id)).Strict(),
@@ -280,11 +300,8 @@ internal sealed record LookLibrary {
         => new(
             Read: RenderSettingsSource.Dictionary(doc).Load(DarkroomSnapshot.Active).Map(static value => Seq(value.IfNone(Option<Guid>.None))),
             Changed: Documents(doc),
-            Write: commit => Commits.Commit(doc, commit.Name,
-                from before in RenderSettingsSource.Dictionary(doc).Load(DarkroomSnapshot.Active)
-                from after in IO.lift(commit.Change(before.IfNone(Option<Guid>.None)))
-                from saved in RenderSettingsSource.Dictionary(doc).Save(DarkroomSnapshot.Active, after)
-                select unit, redraw: Some<Redraw>(new Redraw.Silent()), echo: true).Map(unit) >> Changed(doc.RuntimeSerialNumber));
+            Write: commit => DarkroomSnapshot.Of(doc, Some<Redraw>(new Redraw.Silent())).Write(new Commit<DarkroomSnapshot>(commit.Name,
+                snapshot => commit.Change(snapshot.ActiveLook).Map(active => snapshot with { ActiveLook = active }))) >> Changed(doc.RuntimeSerialNumber));
 
     public static IO<Unit> Apply(RhinoDoc doc, Look look, string commitName)
         => from opened in OpenDocument(doc)
@@ -394,11 +411,11 @@ internal sealed record LookLibrary {
     private static IO<Unit> WriteChanges(RhinoDoc doc, uint serial, string name, Option<Look.Stack> kept,
         Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, Seq<TierLooks> baseline, Seq<LookChange> changes)
         => (from pending in s_moving.ValueIO
-            let returning = changes.Choose(change => At(change.Before, LookPlace.Document)
+            let returning = changes.Choose(change => change.In(LookPlace.Document).Before
                 .Bind(_ => change.After.Filter(static look => look.Place != LookPlace.Document))
                 .Bind(target => pending.Find((serial, change.Id))
                     .Filter(move => tiers.Find(row => row.Place == target.Place).Exists(row => row.Tier != move.Tier)))).Strict()
-            let destinations = tiers.Filter(row => changes.Exists(change => At(change.Before, row.Place).IsSome || At(change.After, row.Place).IsSome)).Strict()
+            let destinations = tiers.Filter(row => changes.Exists(change => change.Affects(row.Place))).Strict()
             let affected = toSeq((destinations + returning.Map(static move => (move.Source.Look.Place, move.Tier)))
                 .DistinctBy(static row => row.Tier)).Strict()
             let names = Claims.Of(destinations, changes)
@@ -424,30 +441,30 @@ internal sealed record LookLibrary {
                 .Bind(prior => IO.lift(Fault.Unless(!prior.Overlaps(wanted), DataReason.Contended, wanted))).Map(_ => wanted),
             claimed => s_writing.Exchange(held => held.Remove(claimed)).Map(unit));
 
-    private static Option<Look> At(Option<Look> look, LookPlace place) => look.Filter(held => held.Place == place);
-
     private static Fin<Seq<FileChange>> FilesToChange(Seq<TierLooks> baseline, Seq<TierLooks> latest,
         uint serial, HashMap<(uint Document, Guid Look), PendingMove> pending, Seq<LookChange> changes)
-        => latest.Traverse(row =>
-                from eligible in changes.Filter(change => At(change.Before, row.Place).IsSome || At(change.After, row.Place).IsSome).Traverse(change =>
+        => latest.Traverse(row => {
+            Seq<FileLook> original = baseline.Find(tier => tier.Tier == row.Tier).Map(static tier => tier.Files).IfNone([]);
+            return changes.Filter(change => change.Affects(row.Place)).Traverse(change =>
                     from same in Fault.Unless(Version(row.Files, change.Id) ==
-                            Version(baseline.Find(tier => tier.Tier == row.Tier).Map(static tier => tier.Files).IfNone([]), change.Id),
+                            Version(original, change.Id),
                         DataReason.Conflict, change.Id)
+                    let target = change.In(row.Place)
                     let held = row.Files.Filter(file => file.Look.Id == change.Id).Strict()
                     from unique in Fault.Unless(held.Count <= 1, DarkroomReason.Duplicate, change.Id)
                     let before = held.Head
-                    let after = At(change.After, row.Place)
-                    from permitted in Fault.Unless(before.IsNone || At(change.Before, row.Place).IsSome ||
+                    from permitted in Fault.Unless(before.IsNone || target.Before.IsSome ||
                             pending.Find((serial, change.Id)).Exists(move => move.Tier == row.Tier && Some(move.Source.Revision) == before.Map(static file => file.Revision)),
                         DataReason.Conflict, change.Id)
-                    from named in after.Traverse(look => Fault.Unless(!row.Files.Exists(file => file.Look.Id != look.Id
+                    from named in target.After.Traverse(look => Fault.Unless(!row.Files.Exists(file => file.Look.Id != look.Id
                             && string.Equals(file.Look.Name, look.Name, StringComparison.Ordinal)
-                            && !changes.Exists(change => change.Id == file.Look.Id && At(change.After, row.Place)
+                            && !changes.Exists(change => change.Id == file.Look.Id && change.In(row.Place).After
                                 .ForAll(other => !string.Equals(other.Name, look.Name, StringComparison.Ordinal)))),
                         DarkroomReason.Duplicate, (look.Place, look.Name))).As()
-                    select Conversions.Present(after.IsSome || before.IsSome && At(change.After, LookPlace.Document).IsNone,
-                        new FileChange(row.Tier, before.Map(static file => file.Key).IfNone(() => change.Id.ToString("N", CultureInfo.InvariantCulture)), before, after))).As()
-                select eligible.Somes())
+                    select Conversions.Present(target.After.IsSome || before.IsSome && change.In(LookPlace.Document).After.IsNone,
+                        new FileChange(row.Tier, before.Map(static file => file.Key).IfNone(() => change.Id.ToString("N", CultureInfo.InvariantCulture)), before, target.After))).As()
+                .Map(static eligible => eligible.Somes());
+        })
             .As().Map(static rows => toSeq(rows.Flatten().OrderBy(static change => change.After.IsNone)).Strict());
 
     private static Seq<(string Key, Revision Revision)> Version(Seq<FileLook> files, Guid id)
@@ -491,7 +508,7 @@ internal sealed record LookLibrary {
 
     private static IO<bool> WriteDocument(RhinoDoc doc, uint serial, string name, Option<Look.Stack> kept, Seq<LookChange> changes, Seq<TierLooks> files)
         => (from open in OpenDocument(doc)
-            let local = changes.Filter(static change => At(change.Before, LookPlace.Document).IsSome || At(change.After, LookPlace.Document).IsSome).Strict()
+            let local = changes.Filter(static change => change.Affects(LookPlace.Document)).Strict()
             from moved in IO.lift(local.Traverse(change => MoveToDocument(change, files)).As())
             from save in local.IsEmpty ? Selection(doc, kept).Map(static selected => selected.IsSome) : IO.pure(true)
             from committed in save
@@ -499,7 +516,7 @@ internal sealed record LookLibrary {
                     RenderSettingsSource source = new RenderSettingsSource.Detached(settings);
                     DictionaryOwner dictionary = RenderSettingsSource.Dictionary(source);
                     return from planned in Conversions.Present(!local.IsEmpty, source).Traverse(current =>
-                               Documented(current).Bind(prior => IO.lift(UpdatedDocument(prior, local)))).As()
+                               Documented(current).Bind(prior => IO.lift(UpdatedDocument(prior, local.Map(static change => change.In(LookPlace.Document)))))).As()
                            from selected in Selection(source, kept)
                            from stored in planned.Traverse(rows => dictionary.Save(s_document, rows)).As()
                            from active in selected.Traverse(id => dictionary.Save(DarkroomSnapshot.Active, Some(id))).As()
@@ -518,10 +535,10 @@ internal sealed record LookLibrary {
 
     private static Fin<Seq<StoredLook>> UpdatedDocument(Seq<Look> current, Seq<LookChange> changes)
         => from applicable in changes.Traverse(change => Fault.Unless(
-               Equivalent(current.Find(look => look.Id == change.Id), At(change.Before, LookPlace.Document)), DataReason.Conflict, change.Id)).As()
+               Equivalent(current.Find(look => look.Id == change.Id), change.Before), DataReason.Conflict, change.Id)).As()
            let byId = toHashMap(changes.Map(static change => (change.Id, change)))
-           let next = current.Choose(look => byId.Find(look.Id).Match(Some: change => At(change.After, LookPlace.Document), None: () => Some(look)))
-               + changes.Filter(static change => At(change.Before, LookPlace.Document).IsNone).Choose(static change => At(change.After, LookPlace.Document))
+           let next = current.Choose(look => byId.Find(look.Id).Match(Some: static change => change.After, None: () => Some(look)))
+               + changes.Filter(static change => change.Before.IsNone).Choose(static change => change.After)
            from named in NamedLooks(next)
            from encoded in next.Traverse(StoredLook.From).As()
            select encoded;
@@ -531,7 +548,7 @@ internal sealed record LookLibrary {
             .Exists(held => StoredLook.From(second).ToOption().Exists(held.Matches))));
 
     private static Fin<Option<PendingMove>> MoveToDocument(LookChange change, Seq<TierLooks> files)
-        => (from target in At(change.After, LookPlace.Document)
+        => (from target in change.In(LookPlace.Document).After
             from original in change.Before.Filter(static look => look.Place != LookPlace.Document)
             from tier in files.Find(row => row.Place == original.Place)
             from source in tier.Files.Find(row => row.Look.Id == original.Id)
@@ -540,7 +557,7 @@ internal sealed record LookLibrary {
 
     private static HashMap<(uint Document, Guid Look), PendingMove> Tracked(HashMap<(uint Document, Guid Look), PendingMove> moves,
         uint serial, LookChange change, Option<PendingMove> added)
-        => (added || At(change.After, LookPlace.Document).Bind(look => moves.Find((serial, change.Id))
+        => (added || change.In(LookPlace.Document).After.Bind(look => moves.Find((serial, change.Id))
                 .Bind(move => StoredLook.From(look).ToOption().Map(target => move with { Target = target }))))
             .Match(Some: move => moves.AddOrUpdate((serial, change.Id), move), None: () => moves.Remove((serial, change.Id)));
 
@@ -555,15 +572,16 @@ internal sealed record LookLibrary {
         => from channel in Scopes.Acquired(IO.lift(static () => Channel.CreateUnbounded<Publication>()),
                static saves => IO.lift(() => ignore(saves.Writer.TryComplete())))
            from saved in DocumentEvents.Saved.Choose(static save => save is {
-                   Automatic: false, Selected: false, State: var state, Destination: SaveDestination.Document document,
-               } && state == Some(WriteState.Succeeded) ? Some((save.Document, document.Path)) : None)
+               Automatic: false, Selected: false, State: var state, Destination: SaveDestination.Document document,
+           } && state == Some(WriteState.Succeeded) ? Some((save.Document, document.Path)) : None)
                .Subscribe(save => Some(s_moving.Value.Filter((key, _) => key.Document == save.Document).Values.ToSeq().Strict())
                    .Filter(static moves => !moves.IsEmpty).Iter(moves => ignore(channel.Writer.TryWrite(new Publication.Saved(save.Document, save.Path, moves)))))
            from closed in DocumentEvents.Closing.WithHeadless().Marks().Subscribe(serial => ignore(channel.Writer.TryWrite(new Publication.Closed(serial))))
            from released in Scopes.Released(Calls.Each(Seq(
                s_moving.SwapIO(static _ => HashMap<(uint, Guid), PendingMove>()).Map(unit),
                s_seen.SwapIO(static _ => HashMap<PresetTier.Stored, Seq<FileLook>>()).Map(unit))).Map(unit))
-           from watches in Scopes.Released(Scopes.Clear(s_watch))
+           from watches in Scopes.Released(IO.lift(static () => toSeq(s_watch.Value.Keys))
+               .Bind(static tiers => Calls.Each(tiers.Map(static tier => Scopes.Clear(s_watch, tier))).Map(unit)))
            from folders in IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1)))
            from settings in DarkroomSettings.Stored.Changed(_ => folders.Post(unit))
            from watching in Scopes.Forked(folders.Source.ReduceIO(unit, static (_, _) => WatchFolders.Map(static _ => Reduced.Continue(unit))))
@@ -606,12 +624,13 @@ internal sealed record LookLibrary {
     private static IO<Unit> WatchFolders
         => from tiers in Tiers
            let current = s_watch.Value
-           from watched in when(!current.Exists(held => held.Value.Count == tiers.Count
-                   && tiers.ForAll(row => held.Value.Find(row.Tier).Exists(static live => live.Value))),
-               Scopes.Replace(s_watch, tiers.MapM(row =>
-                WatchingTier(row.Place, row.Tier).Map(live => Some((row.Tier, live)))
-                | @catch(static error => !error.IsCancellation, static error => SessionFailure(error).Map(static _ => Option<(PresetTier.Stored, Atom<bool>)>.None))))
-                .Map(static rows => toHashMap(rows.Somes()))) >> FolderChanged).As()
+           let wanted = toHashSet(tiers.Map(static row => row.Tier))
+           let retired = toSeq(current.Keys).Filter(tier => !wanted.Contains(tier))
+           let starting = tiers.Filter(row => !current.Find(row.Tier).Exists(static watch => watch.Value.Value))
+           from changed in when(!retired.IsEmpty || !starting.IsEmpty, Calls.Each(retired.Map(static tier => Scopes.Clear(s_watch, tier))
+               + starting.Map(row => Scopes.Replace(s_watch, row.Tier, WatchingTier(row.Place, row.Tier)).Map(unit)
+                   | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), SessionFailure))).Map(unit)
+               >> Serialized(s_seen.SwapIO(cache => cache.Filter((tier, _) => wanted.Contains(tier)))).Map(unit) >> FolderChanged).As()
            select unit;
 
     private static IO<Atom<bool>> WatchingTier(LookPlace place, PresetTier.Stored tier)
@@ -633,7 +652,8 @@ internal sealed record LookLibrary {
                     prior.Filter(row => !settled.Contains(row.Look.Id)), after.Filter(row => !settled.Contains(row.Look.Id)))).IfNone([]))))
             .Bind(rows => when(signal || rows.Exists(static row => !row.Notices.IsEmpty), MainLoop.Post(
                 IO.lift(() => rows.Iter(row => WriteNotices(LocalText.Culture, row.Place, row.Notices))) >> FolderChanged)).As())
-            .IfFail(error => SessionFailure(error) >> when(signal, MainLoop.Post(FolderChanged)).As());
+            | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
+                error => SessionFailure(error) >> when(signal, MainLoop.Post(FolderChanged)).As());
 
     private static IO<Seq<FileLook>> Retained(PresetTier.Stored tier, Seq<FileLook> current, HashSet<Guid> settled)
         => from writing in IO.lift(() => s_writing.Value.Ids.Except(settled))
@@ -642,17 +662,16 @@ internal sealed record LookLibrary {
            from tracked in s_seen.SwapIO(held => held.AddOrUpdate(tier, visible))
            select visible;
 
-    private static Seq<(string Message, string Name)> Notices(Seq<FileLook> prior, Seq<FileLook> current)
-        => Notices(toHashMap(prior.Map(static row => (row.Look.Id, row))), toHashMap(current.Map(static row => (row.Look.Id, row))), prior, current);
-
-    private static Seq<(string Message, string Name)> Notices(HashMap<Guid, FileLook> before, HashMap<Guid, FileLook> after,
-        Seq<FileLook> prior, Seq<FileLook> current)
-        => (prior.Filter(row => !after.ContainsKey(row.Look.Id)).Map(static row => ("Notice.Look.ExternalRem", row.Look.Name))
+    private static Seq<(string Message, string Name)> Notices(Seq<FileLook> prior, Seq<FileLook> current) {
+        HashMap<Guid, FileLook> before = toHashMap(prior.Map(static row => (row.Look.Id, row)));
+        HashSet<Guid> after = toHashSet(current.Map(static row => row.Look.Id));
+        return (prior.Filter(row => !after.Contains(row.Look.Id)).Map(static row => ("Notice.Look.ExternalRem", row.Look.Name))
             + current.Choose(row => before.Find(row.Look.Id).Match(
                 Some: old => Conversions.Present(old.Key != row.Key || old.Revision != row.Revision,
                     (old.Key != row.Key || !string.Equals(old.Look.Name, row.Look.Name, StringComparison.Ordinal)
                         ? "Notice.Look.ExternalRen" : "Notice.Look.ExternalUpd", row.Look.Name)),
                 None: () => Some(("Notice.Look.ExternalAdd", row.Look.Name))))).Strict();
+    }
 
     private static Unit WriteNotices(CultureInfo culture, LookPlace place, Seq<(string Message, string Name)> notices)
         => notices.Iter(notice => RhinoApp.WriteLine(DarkroomWords.Write(culture, notice.Message, ("name", notice.Name), ("place", DarkroomWords.Place(place, culture)))));

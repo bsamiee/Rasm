@@ -546,20 +546,23 @@ public final class ComputeEffectSession: Sendable {
     }
 
     private static func rootAllocations(of allocation: any MTLAllocation) -> [any MTLAllocation] {
-        switch allocation {
+        return switch allocation {
         case let texture as any MTLTexture where texture.storageMode == .memoryless: []
         case let texture as any MTLTexture:
             switch texture.parent {
             case let parent?: rootAllocations(of: parent)
             case nil:
-                let backing: any MTLAllocation = texture.buffer ?? texture
-                return [(backing as? any MTLResource)?.heap ?? backing]
+                {
+                    let backing: any MTLAllocation = texture.buffer ?? texture
+                    return [(backing as? any MTLResource)?.heap ?? backing]
+                }()
             }
         case let tensor as any MTLTensor:
-            let primary: any MTLAllocation = tensor.buffer ?? tensor
-            let primaryRoot: any MTLAllocation = (primary as? any MTLResource)?.heap ?? primary
-            let auxiliary = tensor.auxiliaryPlanes.compactMap(\.buffer).flatMap(rootAllocations(of:))
-            return [primaryRoot] + auxiliary
+            {
+                let primary: any MTLAllocation = tensor.buffer ?? tensor
+                let primaryRoot: any MTLAllocation = (primary as? any MTLResource)?.heap ?? primary
+                return [primaryRoot] + tensor.auxiliaryPlanes.compactMap(\.buffer).flatMap(rootAllocations(of:))
+            }()
         case let resource as any MTLResource: [resource.heap ?? resource]
         default: [allocation]
         }

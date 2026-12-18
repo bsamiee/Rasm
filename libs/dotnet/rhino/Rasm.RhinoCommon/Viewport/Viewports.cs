@@ -271,9 +271,6 @@ public static class Viewports {
 
     private static ViewportRef Main(RhinoView view) => new(view, view.MainViewport, None);
 
-    private static ViewportRef Active(RhinoView view)
-        => view is RhinoPageView { ActiveDetail: { } detail } page ? Detailed(page, detail) : Main(view);
-
     private static Seq<ViewportRef> Members(Seq<RhinoPageView> pages, bool details)
         => pages.Bind(page => Main(page).Cons(details ? Conversions.Rows(page.GetDetailViews()).Map(detail => Detailed(page, detail)) : [])).Strict();
 
@@ -284,7 +281,8 @@ public static class Viewports {
 
     private static Option<ViewportRef> Found(RhinoDoc doc, ViewportTarget target)
         => target switch {
-            ViewportTarget.Active => Optional(doc.Views.ActiveView).Map(Active),
+            ViewportTarget.Active => Optional(doc.Views.ActiveView).Map(static view =>
+                view is RhinoPageView { ActiveDetail: { } detail } page ? Detailed(page, detail) : Main(view)),
             ViewportTarget.Named { Name: var name } => Optional(doc.Views.Find(name, compareCase: false)).Map(Main),
             ViewportTarget.Id { ViewportId: var id } when id == Guid.Empty => None,
             ViewportTarget.Id { ViewportId: var id } => Optional(doc.Views.Find(id)).Map(Main)
@@ -303,7 +301,7 @@ public static class Viewports {
         return (viewport?.ParentView is RhinoPageView page && Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber)
                 ? Seq(page) : Conversions.Rows(doc.Views.GetPageViews()))
             .Choose(page => Conversions.Rows(page.GetDetailViews()).Find(detail => detail is { DetailGeometry.Viewport.Id: var port } && port == id)
-                .Map(detail => Detailed(page, detail))).Head;
+                .Map(detail => (Page: page, Detail: detail))).Head.Map(static row => Detailed(row.Page, row.Detail));
     }
 
     // --- [FOCUS]

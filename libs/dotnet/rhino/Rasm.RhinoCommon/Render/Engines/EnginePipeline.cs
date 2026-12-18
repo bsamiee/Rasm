@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
@@ -30,7 +31,7 @@ internal sealed class EnginePipeline : RenderPipeline {
         private readonly CancellationTokenSource _cancellation = new();
         private readonly Ref<Option<Owned<RenderWork>>> _works = Ref(Option<Owned<RenderWork>>.None);
         private readonly Atom<Option<ExecutionControl>> _control = Atom(Option<ExecutionControl>.None);
-        private readonly Atom<Progressed> _progress = Atom(new Progressed(caption, 0f, 0, [], false));
+        private readonly Atom<Progressed> _progress = Atom(new Progressed(caption, 0f, 0, [], Ready: false));
 
         public Option<RenderWork> Work => _works.Value.Map(static owned => owned.Value);
 
@@ -47,11 +48,11 @@ internal sealed class EnginePipeline : RenderPipeline {
             .Catch(error => Calls.Each(Seq(IO.lift(StopRendering), Scopes.Clear(_works).Scoped())).Map(static _ => unit) >> IO.fail<bool>(error)).As();
 
         public IO<Unit> Reported(RenderFrame frame, RenderReport report)
-            => from valid in IO.lift(report switch {
-                   RenderReport.Pass { Number: var number, Of: var of } => Fault.Unless(of > 0 && number >= 0 && number <= of, RhinoReason.OutOfRange, (number, of)),
-                   RenderReport.Portion { Done: var done } => Fault.Unless(done is >= 0d and <= 1d, RhinoReason.OutOfRange, done),
-                   RenderReport.Status => Fin.Succ(unit),
-               })
+            => from valid in IO.lift<Unit>(report switch {
+                RenderReport.Pass { Number: var number, Of: var of } => Fault.Unless(of > 0 && number >= 0 && number <= of, RhinoReason.OutOfRange, (number, of)),
+                RenderReport.Portion { Done: var done } => Fault.Unless(done is >= 0d and <= 1d, RhinoReason.OutOfRange, done),
+                RenderReport.Status => unit,
+            })
                from next in _progress.SwapIO(held => report switch {
                    RenderReport.Pass { Number: var number, Of: var of } => held with { Done = number / (float)of, Pass = number },
                    RenderReport.Portion { Done: var done } => held with { Done = (float)done },
@@ -62,7 +63,7 @@ internal sealed class EnginePipeline : RenderPipeline {
 
         private IO<bool> Ready(EffectGate gate, Guid effect)
             => gate switch {
-                EffectGate.Always => IO.pure(true),
+                EffectGate.Always => IO.pure(value: true),
                 EffectGate.PerPass => _progress.SwapIO(held => held.Pass > 0 && !held.Executed.Find(effect).Exists(seen => seen == held.Pass)
                     ? held with { Executed = held.Executed.AddOrUpdate(effect, held.Pass), Ready = true }
                     : held with { Ready = false }).Map(static held => held.Ready),
@@ -77,7 +78,7 @@ internal sealed class EnginePipeline : RenderPipeline {
 
         private Unit Rendered(RenderWindow window, IO<Unit> render, string caption)
             => ignore(Session.Run(
-                from answer in IO.liftVAsync(() => render.RunAsync(_cancellation.Token)).Map(_ =>
+                from answer in IO.liftVAsync(() => render.RunAsync(_cancellation.Token)).Map<rhino_render_outcome>(_ =>
                     _cancellation.IsCancellationRequested ? rhino_render_outcome.canceled : rhino_render_outcome.completed)
                     | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(rhino_render_outcome.canceled))
                     | @catch(error => IO.lift(() => Session.Failed(error, caption)).Map(static _ => rhino_render_outcome.failed))

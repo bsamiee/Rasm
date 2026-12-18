@@ -62,7 +62,7 @@ public sealed partial class IconSlot {
     internal IO<System.Drawing.Size> Square => Extent.Map(static extent => new System.Drawing.Size(extent, extent));
 
     internal IO<System.Drawing.Size> Device(Option<Control> owner)
-        => Native.Filter(_ => owner.IsNone && Application.Instance is not null).IfNone(() =>
+        => Native.Filter(_ => owner.IsNone && Eto.Forms.Application.Instance is not null).IfNone(() =>
             from extent in Extent
             from scale in RhinoAppearance.Scale(owner)
             let side = (int)MathF.Ceiling(extent * scale)

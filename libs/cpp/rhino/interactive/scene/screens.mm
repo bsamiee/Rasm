@@ -67,13 +67,7 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& re
     const bool filled = visible(fill_color);
     const std::array layers{
         Layer{.border = halo, .breadth = width + (2.0F * halo_width), .outset = outset + halo_width, .face = ON_Color::UnsetColor, .shown = visible(halo) && halo_width > 0.0F},
-        Layer{
-            .border = stroked ? stroke : ON_Color::UnsetColor,
-            .breadth = stroked ? width : 0.0F,
-            .outset = outset,
-            .face = filled ? fill_color : ON_Color::UnsetColor,
-            .shown = stroked || filled
-        }
+        Layer{.border = stroked ? stroke : ON_Color::UnsetColor, .breadth = stroked ? width : 0.0F, .outset = outset, .face = filled ? fill_color : ON_Color::UnsetColor, .shown = stroked || filled}
     };
     std::ranges::for_each(layers | std::views::filter(&Layer::shown), [&](const Layer& layer) {
         const auto radius = [&](std::size_t corner) { return std::max(0.0F, static_cast<float>(look.corners[corner] * look.dpi) + layer.outset); };
@@ -154,6 +148,7 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
                 .box = ON_BoundingBox{ON_3dPoint{held.along, descent - held.baseline, 0.0}, ON_3dPoint{held.along + advance, ascent - held.baseline, 0.0}},
                 .field = word.field,
                 .format = word.format,
+                .accelerator = word.accelerator,
                 .refused = word.refused,
                 .accent = word.accent,
                 .height = extent
@@ -240,7 +235,7 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& r
     const auto field = [&](const Line& line) {
         ON_BoundingBox bounds = line.box;
         bounds.Transform(placed);
-        return Field{.component = line.field.first, .format = line.format, .box = bounds};
+        return Field{.component = line.field.first, .format = line.format, .box = bounds, .accelerator = line.accelerator};
     };
     return {.at = at, .angle = angle, .box = box, .fields = run.lines | std::views::filter([](const Line& line) {
                 return line.field.count != 0U;
@@ -258,8 +253,8 @@ auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Loo
         const ON_4fRect thrown{ON_2fPoint{box.left - spread, box.top - spread} + moved, ON_2fPoint{box.right + spread, box.bottom + spread} + moved};
         const ON_4iRect pixels = pixels_of(thrown);
         const double corner = std::ranges::max(look.corners) * look.dpi;
-        const auto result = viewport::draw_framed(
-            held, pipeline, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()}, static_cast<int>(std::ceil(blur + corner)));
+        const auto result =
+            viewport::draw_framed(held, pipeline, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()}, static_cast<int>(std::ceil(blur + corner)));
         return result ? std::nullopt : std::optional{result.error()};
     };
     const auto refusal = (fill ? rows : std::nullopt).and_then([&](const Rows& held) { return held.drawing(shadow.image); }).and_then(cast);
@@ -276,9 +271,11 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
 
 auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const ON_4iRect pixels = pixels_of(rectangle);
-    const bool rendered = rows.drawing(image.image).transform([&](viewport::Drawing& drawing) {
-        return viewport::draw(drawing, pipeline, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()}).has_value();
-    }).value_or(false);
+    const bool rendered = rows.drawing(image.image)
+                              .transform([&](viewport::Drawing& drawing) {
+                                  return viewport::draw(drawing, pipeline, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()}).has_value();
+                              })
+                              .value_or(false);
     rendered ? skip() : draw_rounded_rectangle(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor);
 }
 

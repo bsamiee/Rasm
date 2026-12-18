@@ -66,10 +66,9 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
 
     public static Step<ViewCaptureSettings> Margins(PrinterMargins inset)
         => Step.Write<ViewCaptureSettings>(settings => IO.lift(() =>
-            from accepted in Fault.Unless(settings.SetMargins(UnitSystem.Millimeters,
+            Fault.Unless(settings.SetMargins(UnitSystem.Millimeters,
                 Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)), RhinoReason.Declined, inset)
-            from placed in Fault.Unless(RenderRegion.Fits(settings.CropRectangle, settings.MediaSize), RhinoReason.OutOfRange, inset)
-            select placed));
+                .Bind(_ => Fault.Unless(RenderRegion.Fits(settings.CropRectangle, settings.MediaSize), RhinoReason.OutOfRange, inset))));
 
     public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, bool fromMargin, UnitsNet.Length x, UnitsNet.Length y)
         => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
@@ -93,10 +92,10 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
         Rectangle port = projection?.GetScreenPort() ?? Rectangle.Empty;
         return Fault.Unless(RenderRegion.Fits(pixels.Window, pixels.Reference) && port is { Width: > 0, Height: > 0 },
             RhinoReason.OutOfRange, (pixels, port)).Map(_ => {
-            settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
-            settings.SetWindowRect(At(pixels.Window.Left, pixels.Window.Top), At(pixels.Window.Right, pixels.Window.Bottom));
-            return unit;
-        });
+                settings.ViewArea = ViewCaptureSettings.ViewAreaMapping.Window;
+                settings.SetWindowRect(At(pixels.Window.Left, pixels.Window.Top), At(pixels.Window.Right, pixels.Window.Bottom));
+                return unit;
+            });
 
         Point2d At(int x, int y)
             => new(port.X + (double)x * port.Width / pixels.Reference.Width, port.Y + (double)y * port.Height / pixels.Reference.Height);
@@ -117,8 +116,8 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
             ? Some(page) : None;
 
     internal IO<ViewCaptureSettings> Settings(ViewportRef row)
-        => (from density in IO.lift(Fault.Unless(Density is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Density))
-            from page in Scopes.Transfer(() => Layout(row).Match(
+        => IO.lift(Fault.Unless(Density is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Density))
+            .Bind(_ => Scopes.Transfer(() => Layout(row).Match(
                     Some: layout => new ViewCaptureSettings(layout, Density),
                     None: () => new ViewCaptureSettings(row.View, Media.IfNone(() => row.Viewport.Size), Density)),
                 settings =>
@@ -128,8 +127,7 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
                     from applied in EditStage.InPlace<ViewCaptureSettings>().Apply(settings, Steps)
                     from valid in IO.lift(Fault.Unless(applied.IsValid && applied.MediaSize is { Width: > 0, Height: > 0 },
                         RhinoReason.Invalid, (applied.MediaSize, applied.Resolution)))
-                    select applied)
-            select page).OnMainThread;
+                    select applied)).OnMainThread;
 }
 
 public closed record PageSource {

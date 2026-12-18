@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
@@ -20,12 +21,12 @@ internal static class WidgetRefresh {
                Frame.Idle => Frame.Queued,
                Frame.Drawing => Frame.Dirty,
                _ => held,
-           }).Bind(prior => prior == Frame.Idle ? schedule : unitIO).Uninterrupted;
+           }).Bind(prior => prior is Frame.Idle ? schedule : unitIO).Uninterrupted;
 
     private static IO<Unit> Schedule(Ref<Frame> frame, IO<Unit> update, IO<Frame> finished)
-        => MainLoop.Post(frame.Exchange(static held => held == Frame.Queued ? Frame.Drawing : held)
-            .Bind(prior => prior == Frame.Queued
+        => MainLoop.Post(frame.Exchange(static held => held is Frame.Queued ? Frame.Drawing : held)
+            .Bind(prior => prior is Frame.Queued
                 ? IO.lift(() => ignore(Session.StartAsync(update.Ensuring(
-                    finished.Bind(previous => previous == Frame.Dirty ? Schedule(frame, update, finished) : unitIO).Uninterrupted), nameof(WidgetRefresh))))
+                    finished.Bind(previous => previous is Frame.Dirty ? Schedule(frame, update, finished) : unitIO).Uninterrupted), nameof(WidgetRefresh))))
                 : unitIO));
 }

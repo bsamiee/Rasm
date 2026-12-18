@@ -254,15 +254,13 @@ package enum WheelDelivery {
         let location = sample.locationInWindow
         let hitView = event.window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(location, from: nil) ?? location) }
         let hitChain: [ObjectIdentifier: Int] =
-            hitView.map { hit in
-                Dictionary(uniqueKeysWithValues: sequence(first: hit) { view in unsafe view.superview }.enumerated().map { depth, view in (ObjectIdentifier(view), depth) })
-            } ?? [:]
-        let hits: [(receiver: Receiver, hitDepth: Int?, zPath: [Int])] = receivers.values.reversed().compactMap { receiver in
+            hitView.map { hit in Dictionary(uniqueKeysWithValues: sequence(first: hit) { view in unsafe view.superview }.enumerated().map { depth, view in (ObjectIdentifier(view), depth) }) } ?? [:]
+        let hits = receivers.values.reversed().compactMap { receiver -> (receiver: Receiver, hitDepth: Int?, zPath: [Int])? in
             switch receiver.view {
             case let view? where view.contains(location):
                 let ownerDepth = (unsafe view.superview).flatMap { hitChain[ObjectIdentifier($0)] } ?? hitChain[ObjectIdentifier(view)]
                 return (receiver, ownerDepth, Self.zOrderPath(of: view))
-            default: nil
+            default: return nil
             }
         }
         switch hits.first {
@@ -275,10 +273,7 @@ package enum WheelDelivery {
     }
 
     private static func zOrderPath(of view: NSView) -> [Int] {
-        Array(
-            sequence(first: view) { current in unsafe current.superview }.compactMap { current -> Int? in
-                (unsafe current.superview)?.subviews.firstIndex { $0 === current }
-            }.reversed())
+        Array(sequence(first: view) { current in unsafe current.superview }.compactMap { current -> Int? in (unsafe current.superview)?.subviews.firstIndex { $0 === current } }.reversed())
     }
 
     private static func isInFront(lhs: (hitDepth: Int?, zPath: [Int]), rhs: (hitDepth: Int?, zPath: [Int])) -> Bool {
@@ -286,7 +281,7 @@ package enum WheelDelivery {
         case (let left?, let right?) where left != right: left < right
         case (.some, nil): true
         case (nil, .some): false
-        default: zip(lhs.zPath, rhs.zPath).first { $0 != $1 }.map { $0 > $1 } ?? (lhs.zPath.count > rhs.zPath.count)
+        default: zip(lhs.zPath, rhs.zPath).first { left, right in left != right }.map { left, right in left > right } ?? (lhs.zPath.count > rhs.zPath.count)
         }
     }
 }

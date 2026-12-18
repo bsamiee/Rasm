@@ -81,7 +81,7 @@ public sealed class CameraTrack {
            let poses = conformed.ToArray()
            let departures = poses.Zip(poses.Skip(1), Departure).ToArray()
            let segments = departures.Select((pace, index) => Between(poses, stations, index, interpolation, pace)).ToArray()
-           let cuts = toSeq(departures.Index().Where(static item => item.Item == CameraPacing.Hold).Select(item => stations[item.Index + 1])).Strict()
+           let cuts = toSeq(departures.Index().Where(static item => item.Item is CameraPacing.Hold).Select(item => stations[item.Index + 1])).Strict()
            select new CameraTrack(frames, closed: false, progress => At(segments, stations, progress * end),
                index => At(segments, stations, index), cues, cuts);
 
@@ -197,8 +197,8 @@ internal sealed record CameraRail(bool Closed, double Length, Func<double, Fin<P
 
     private static Fin<CameraRail> Authored(AnimationPath.FromPoints path) {
         Seq<Point3d> vertices = path.Vertices;
-        return path.Smooth && vertices.Distinct().Take(3).Count() == 3
-            ? path.Interpolated(vertices).Bind(curve => {
+        return path.Smooth && vertices.Distinct().Skip(2).Any()
+            ? AnimationPath.FromPoints.Interpolated(vertices).Bind(static curve => {
                 using Curve owned = curve;
                 return Measured(owned);
             })

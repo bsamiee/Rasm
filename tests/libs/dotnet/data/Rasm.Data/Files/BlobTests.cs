@@ -68,13 +68,11 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
         string parts = Path.Join(address.Root.To(), "drafts", "parts");
         string staged = Directory.CreateDirectory(adding ? Path.Join(address.Root.To(), "staged") : parts).FullName;
         await using Store store = await address.Open(Now).RunAsync(token);
-        Source<ChangeNotice> feed = await store.Run(ChangeNotice.Watch("drafts", "parts/")).RunAsync(token);
-        ValueTask<Option<ChangeNotice>> first = feed.ReduceIO(Option<ChangeNotice>.None, static (_, notice) => Reduced.DoneIO(Some(notice))).RunAsync(token);
-
-        if (adding)
-            Directory.Move(staged, parts);
-        else
-            Directory.Delete(parts);
+        await using WatchSubscription subscription = await store.Run(ChangeNotice.Subscribe("drafts", "parts/")).RunAsync(token);
+        ValueTask<Option<ChangeNotice>> first = subscription.Notices
+            .ReduceIO(Option<ChangeNotice>.None, static (_, notice) => Reduced.DoneIO(Some(notice))).RunAsync(token);
+        Action change = adding ? () => Directory.Move(staged, parts) : () => Directory.Delete(parts);
+        change();
 
         Assert.Equal(ChangeKind.Invalidated, Assert.Single((await first).ToSeq()).Kind);
     }

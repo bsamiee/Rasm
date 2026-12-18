@@ -18,7 +18,7 @@ from rasm.records import Outcome
 from ...commands import operators
 from ...commands.keymaps import Keymap
 from ...data.lifecycle.identity import Identity
-from ...data.lifecycle.registration import Acquisitions, Tier
+from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.paths import id_data, Struct
 from ...data.rna.properties import Callbacks, choices, IconedItem, offered
 from ...settings.attachments import Attachment
@@ -167,7 +167,7 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True):
         def refreshed() -> Outcome[None]:
             return PREVIEWS[identity].dropped(self.slot).bind(lambda _: redrawn()).map(lambda _: None)
 
-        return (PREVIEWS, PROGRAMS, (Tier.DRAW_HANDLERS, refreshing(identity, self.refreshes, refreshed)))
+        return (PREVIEWS, PROGRAMS, *refreshing(identity, self.refreshes, refreshed))
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Returns the draw rendering the part once per refresh and interface scale."""

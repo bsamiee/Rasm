@@ -228,11 +228,7 @@ internal static class ArchGuides {
             with { Landmarks = new Landmark(0d, "A line").Cons(Standing.KnownPlaces(state)) });
 
     public static Property<ArchState, double> Foot { get; } = Length(
-        Stone(static ring => ring.Foot) with {
-            Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, foot) => state.Fitted(state.Arch with {
-                Ring = state.Arch.Ring.Map(ring => ring with { Foot = foot }),
-            })),
-        },
+        Stone(static ring => ring.Foot),
         static state => Scale.Length.Within(Limit.Of(state.Ring / 4d, ArchReason.FootBreaks), Widest(state, 1d)) with {
             Landmarks = [new(state.Ring, "As at the crown"), new(1.5 * state.Ring, "Half as thick again")],
         });

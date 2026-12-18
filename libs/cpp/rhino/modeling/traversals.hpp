@@ -1,10 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <concepts>
 #include <cstddef>
 #include <expected>
 #include <functional>
-#include <optional>
+#include <ranges>
 #include <type_traits>
 #include <vector>
 
@@ -12,24 +13,16 @@ namespace rhino::modeling {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename State, typename Step>
-    requires std::is_trivially_destructible_v<State> && std::invocable<const Step&, State>
-             && std::same_as<typename std::invoke_result_t<const Step&, State>::value_type, std::optional<State>>
-auto converge(State state, const Step& step) -> std::expected<void, typename std::invoke_result_t<const Step&, State>::error_type> {
-    const auto pending = std::invoke(step, state);
-    if (!pending || !*pending) {
-        return pending.transform([](const auto&) static noexcept {});
-    }
-    [[clang::musttail]] return converge(**pending, step);
+template <typename Result, typename Step>
+    requires std::same_as<Result, std::invoke_result_t<const Step&, typename Result::value_type::value_type>>
+auto converge(Result pending, const Step& step) -> std::expected<void, typename Result::error_type> {
+    return pending && *pending ? converge(std::invoke(step, **pending), step) : pending.transform([](const auto&) static noexcept {});
 }
 
 template <std::copyable Node, std::invocable<Node> Step>
-    requires std::invocable<const Step&, Node>
 auto drain(std::vector<Node>& frontier, const Step& step) -> void {
-    for (std::size_t cursor{}; cursor < frontier.size(); ++cursor) {
-        const Node current = frontier[cursor];
-        std::invoke(step, current);
-    }
+    const auto pending = std::views::iota(0UZ) | std::views::take_while([&frontier](std::size_t index) { return index < frontier.size(); });
+    std::ranges::for_each(pending, [&](std::size_t index) { std::invoke(step, Node{frontier[index]}); });
 }
 
 }

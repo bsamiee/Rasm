@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Reflection;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns.Licenses;
 using Rasm.RhinoCommon.UI.Views;
@@ -48,7 +49,7 @@ public sealed class PlugInBody {
 
     // --- [IDENTITY]
 
-    public string? LocalPlugInName => _definition.Presentation.Match(Some: static presentation => presentation.Text, None: static () => null);
+    public string? LocalPlugInName => _definition.Presentation.Map(static presentation => presentation.Text).AsEnumerable().FirstOrDefault();
 
     public object? GetPlugInObject() => _definition.Published.ValueUnsafe();
 
@@ -58,11 +59,11 @@ public sealed class PlugInBody {
         => _definition.LoadTime.IfNone(() => (
                 Startup: _definition.Modes.IsSome || !_definition.Themes.IsEmpty || !_definition.Started.IsEmpty || !_definition.Documents.IsEmpty || !_definition.Endpoints.IsEmpty,
                 _definition.Views) switch {
-            { Startup: true } => PlugInLoadTime.AtStartup,
-            { Views: var views } when views.Exists(static view => view is HostView.Panel) => PlugInLoadTime.WhenNeededOrTabbedDockBar,
-            { Views: var views } when views.Exists(static view => view is HostView.Page) => PlugInLoadTime.WhenNeededOrOptionsDialog,
-            _ => PlugInLoadTime.WhenNeeded,
-        });
+                { Startup: true } => PlugInLoadTime.AtStartup,
+                { Views: var views } when views.Exists(static view => view is HostView.Panel) => PlugInLoadTime.WhenNeededOrTabbedDockBar,
+                { Views: var views } when views.Exists(static view => view is HostView.Page) => PlugInLoadTime.WhenNeededOrOptionsDialog,
+                _ => PlugInLoadTime.WhenNeeded,
+            });
 
     public static void CreateCommands() { }
 
@@ -87,19 +88,15 @@ public sealed class PlugInBody {
 
     public bool ShouldCallWriteDocument(FileWriteOptions options)
         => Session.Run(options.RhinoDoc is { } doc
-                ? DocumentArchive.ShouldWrite(Session.Product.IfFail(Guid.Empty), doc, options, _definition.Frames)
+                ? AttachedData.ShouldWrite(doc, options, _definition.Frames)
                 : IO.pure(value: false),
-            $"{nameof(DocumentArchive)}.{nameof(DocumentArchive.ShouldWrite)}").IfFail(alternative: false);
+            nameof(ShouldCallWriteDocument)).IfFail(alternative: false);
 
     public void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options)
-        => ignore(Session.Run(DocumentArchive.Write(Session.Product.IfFail(Guid.Empty), doc, archive, options, _definition.Frames),
-            $"{nameof(DocumentArchive)}.{nameof(DocumentArchive.Write)}"));
+        => ignore(Session.Run(AttachedData.Write(doc, archive, options, _definition.Frames), nameof(WriteDocument)));
 
     public void ReadDocument(RhinoDoc doc, BinaryArchiveReader archive, FileReadOptions options)
-        => ignore(Session.Run(
-            DocumentArchive.Read(Session.Product.IfFail(Guid.Empty), doc, archive, options, _definition.Frames)
-                .Bind(static diagnostics => IO.lift(() => diagnostics.Iter(static diagnostic => Session.Failed(diagnostic.Cause, nameof(ReadDocument))))),
-            $"{nameof(DocumentArchive)}.{nameof(DocumentArchive.Read)}"));
+        => ignore(Session.Run(AttachedData.Read(doc, archive, options, _definition.Frames), nameof(ReadDocument)));
 
     // --- [LIFECYCLE]
 

@@ -200,7 +200,8 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )"
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
       "Azure.Identity": {

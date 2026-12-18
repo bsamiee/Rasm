@@ -19,8 +19,8 @@ from rasm.testing.arrays import synthetic_hdr_grid
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _STACKS = (
-    pytest.param(lambda catalog: ((catalog.exposure, {catalog.STOPS.key: 0.75}), (catalog.primary, None), (catalog.white_balance, None), (catalog.curves, None)), id="stack=pointwise-grade"),
-    pytest.param(lambda catalog: ((catalog.exposure, {catalog.STOPS.key: -0.5}), (catalog.neutral, None), (catalog.formation, None)), id="stack=tone-formation"),
+    pytest.param(lambda catalog, stops: ((catalog.exposure, {stops: 0.75}), (catalog.primary, None), (catalog.white_balance, None), (catalog.curves, None)), id="stack=pointwise-grade"),
+    pytest.param(lambda catalog, stops: ((catalog.exposure, {stops: -0.5}), (catalog.neutral, None), (catalog.formation, None)), id="stack=tone-formation"),
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -107,10 +107,10 @@ def test_metalrt_selects_compatible_devices_and_restores_settings(scene: bpy.typ
 
 @pytest.mark.parametrize("stack", _STACKS)
 def test_gpu_compositor_matches_cpu_compositor(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, stack: Callable[[SimpleNamespace], tuple[tuple[object, Mapping[object, object] | None], ...]]
+    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, stack: Callable[[SimpleNamespace, str], tuple[tuple[object, Mapping[object, object] | None], ...]]
 ) -> None:
     """A placed stack sampled on the GPU compositor matches the same stack on the CPU compositor within float tolerance, both moving the plate."""
-    entries = tuple(darkroom.place(camera_scene, effect, values=values) for effect, values in stack(darkroom.catalog))
+    entries = tuple(darkroom.place(camera_scene, effect, values=values) for effect, values in stack(darkroom.catalog, darkroom.module("effects.grade.exposure").STOPS.key))
     plate = synthetic_hdr_grid(48, 80, channels=4, seed=1187)
     sampler.device("CPU")
     cpu_device = sampler.runtime.render.compositor_device

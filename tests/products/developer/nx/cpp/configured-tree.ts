@@ -23,7 +23,11 @@ const test = Workspace.it.extend(
                 ...stated,
             };
             const graph = await workspace.write(Record.mapKeys({ 'CMakePresets.json': Formatter.formatJson(document), ...files }, (file) => posix.join(folder, file))).graph(cpp, options);
-            await Promise.all(Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.['configure'] !== undefined)).map((project) => workspace.execute(runCmake, { graph, project, target: 'configure' })));
+            await Promise.all(
+                Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.['configure'] !== undefined)).map((project) =>
+                    workspace.execute(runCmake, { graph, project, target: 'configure' }).then(({ result }) => (result.success ? undefined : Promise.reject(new Error(result.terminalOutput)))),
+                ),
+            );
             return workspace.graph(cpp, options);
         },
 );

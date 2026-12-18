@@ -57,13 +57,13 @@ struct CodeLineEdit: Equatable, Sendable {
 extension Array where Element == CodeSyntaxSpan {
     func shifted(replacing range: NSRange, delta: Int, documentLength: Int) -> Self {
         let oldUpper = range.upperBound
-        return compactMap { span in
+        return compactMap { span -> CodeSyntaxSpan? in
             switch (span.range.upperBound <= range.location, span.range.location >= oldUpper) {
-            case (true, _): span.range.upperBound <= documentLength ? span : nil
+            case (true, _): return span.range.upperBound <= documentLength ? span : nil
             case (_, true):
                 let next = NSRange(location: span.range.location + delta, length: span.range.length)
                 return next.location >= 0 && next.upperBound <= documentLength ? CodeSyntaxSpan(range: next, role: span.role) : nil
-            default: nil
+            default: return nil
             }
         }
     }
@@ -71,10 +71,7 @@ extension Array where Element == CodeSyntaxSpan {
     func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
         switch edit.isEmpty {
         case true: return self
-        case false:
-            return compactMap { span in
-                edit.shiftedUntouchedRange(span.range, documentLength: documentLength).map { CodeSyntaxSpan(range: $0, role: span.role) }
-            }
+        case false: return compactMap { span in edit.shiftedUntouchedRange(span.range, documentLength: documentLength).map { CodeSyntaxSpan(range: $0, role: span.role) } }
         }
     }
 }
@@ -196,15 +193,12 @@ struct CodeLineIndex: Equatable, Sendable {
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.rope.isIdentical(to: rhs.rope)
-            || (lhs.lineCount == rhs.lineCount && lhs.utf16Length == rhs.utf16Length && lhs.rope.lazy.flatMap(\.lengths).elementsEqual(rhs.rope.lazy.flatMap(\.lengths)))
+        lhs.rope.isIdentical(to: rhs.rope) || (lhs.lineCount == rhs.lineCount && lhs.utf16Length == rhs.utf16Length && lhs.rope.lazy.flatMap(\.lengths).elementsEqual(rhs.rope.lazy.flatMap(\.lengths)))
     }
 
     // --- [MUTATIONS]
 
-    @discardableResult mutating func update(text: NSString, editedRange: NSRange) -> CodeLineEdit {
-        update(text: text, editedRange: editedRange, changeInLength: text.length - utf16Length)
-    }
+    @discardableResult mutating func update(text: NSString, editedRange: NSRange) -> CodeLineEdit { update(text: text, editedRange: editedRange, changeInLength: text.length - utf16Length) }
 
     @discardableResult mutating func update(text: NSString, editedRange: NSRange, changeInLength delta: Int) -> CodeLineEdit {
         let clampedStart = min(max(0, editedRange.location), text.length)
@@ -219,8 +213,7 @@ struct CodeLineIndex: Equatable, Sendable {
                 let candidateEnd = min(text.length, max(regionStart, lineStart(forLine: baseLastLine) + delta))
                 let crossesCRLF = candidateEnd > regionStart && candidateEnd < text.length && text.character(at: candidateEnd - 1) == 0x0D && text.character(at: candidateEnd) == 0x0A
                 return crossesCRLF ? min(lineCount, baseLastLine + 1) : baseLastLine
-            }()
-            : baseLastLine
+            }() : baseLastLine
         let reachesEnd = lastLine >= lineCount
         let regionEnd = reachesEnd ? text.length : min(text.length, max(regionStart, lineStart(forLine: lastLine) + delta))
         let scanned = Self.scanLineLengths(in: text, from: regionStart, to: regionEnd, includeTrailingEmptyLine: reachesEnd)
@@ -233,9 +226,7 @@ struct CodeLineIndex: Equatable, Sendable {
         switch groups.isEmpty {
         case true: return .empty
         case false:
-            let results = groups.map { group in
-                update(text: text, editedRange: NSRange(location: group.newRange.lowerBound, length: group.newRange.count), changeInLength: group.delta)
-            }
+            let results = groups.map { group in update(text: text, editedRange: NSRange(location: group.newRange.lowerBound, length: group.newRange.count), changeInLength: group.delta) }
             return results.first.flatMap { first in
                 results.last.map { last in
                     let priorLineDelta = results.dropLast().reduce(0) { sum, item in sum + item.lineDelta }
@@ -354,9 +345,7 @@ extension CodeLineIndex {
                 }
                 let spanStart = lineStart(forLine: slots.lowerBound)
                 let spanEnd = lineRange(forLine: slots.upperBound - 1).upperBound
-                let replacementText = zip(ordered, slots).map { sourceLine, targetSlot in
-                    parts[sourceLine - slots.lowerBound].body + parts[targetSlot - slots.lowerBound].ending
-                }.joined()
+                let replacementText = zip(ordered, slots).map { sourceLine, targetSlot in parts[sourceLine - slots.lowerBound].body + parts[targetSlot - slots.lowerBound].ending }.joined()
                 return (EditorSourceEdit.Replacement(range: NSRange(spanStart..<spanEnd), text: replacementText), Array(zip(ordered, slots)))
             }
             let edit = EditorSourceEdit(moved.map(\.replacement))
@@ -396,7 +385,7 @@ extension CodeLineIndex {
 
     static func utf16Offset(forUTF8Offset offset: Int, in text: String) -> Int {
         let clamped = min(max(0, offset), text.utf8.count)
-        let index = String.Index(utf8Offset: clamped, in: text)
+        let index = text.utf8.index(text.utf8.startIndex, offsetBy: clamped)
         return index.samePosition(in: text.utf16).map { text.utf16.distance(from: text.utf16.startIndex, to: $0) }
             ?? text.utf16.distance(from: text.utf16.startIndex, to: text.unicodeScalars.index(before: index))
     }
@@ -409,7 +398,6 @@ extension CodeLineIndex {
 
     static func utf16Range(forUTF8Range range: Range<Int>, in text: String) -> NSRange? {
         let length = text.utf8.count
-        return range.lowerBound >= 0 && range.upperBound <= length
-            ? NSRange(utf16Offset(forUTF8Offset: range.lowerBound, in: text)..<utf16Offset(forUTF8Offset: range.upperBound, in: text)) : nil
+        return range.lowerBound >= 0 && range.upperBound <= length ? NSRange(utf16Offset(forUTF8Offset: range.lowerBound, in: text)..<utf16Offset(forUTF8Offset: range.upperBound, in: text)) : nil
     }
 }

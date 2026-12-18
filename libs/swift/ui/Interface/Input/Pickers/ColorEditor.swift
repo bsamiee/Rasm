@@ -147,13 +147,11 @@ extension View { public func colorEditorMetrics(_ metrics: ColorEditorMetrics) -
 }
 
 private enum HexColorFormat: Sendable {
-    static func parse(_ raw: String, supportsOpacity: Bool, gamut: ColorGamut) -> Result<PerceptualColor, FieldValidation> {
+    static func parse(_ raw: String, supportsOpacity: Bool, gamut: ColorGamut) -> PerceptualColor? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch PerceptualColor(hex: trimmed) {
-        case let parsed?:
+        return PerceptualColor(hex: trimmed).map { parsed in
             let adjusted = supportsOpacity ? parsed : parsed.withAlpha(1)
-            return .success(adjusted.gamutMapped(to: gamut))
-        case nil: return .failure(.invalid(Text("Enter a hexadecimal color.", bundle: .module)))
+            return adjusted.gamutMapped(to: gamut)
         }
     }
 }
@@ -285,8 +283,9 @@ public struct ColorEditor: View {
                 sampling = (UUID(), color)
             } label: {
                 Image(systemName: "eyedropper").font(theme.typography.callout).frame(width: metrics.eyedropperButtonSize, height: metrics.eyedropperButtonSize)
-            }.buttonStyle(.plain).focused($isEyedropperFocused).focusEffectDisabled().focusVisibleRing(isFocused: isEyedropperFocused).surface(.control(), in: theme.surfaceShape(.control))
-                .disabled(!isEnabled || sampling != nil).accessibilityLabel(Text("Sample Screen Color", bundle: .module))
+            }.buttonStyle(.plain).focused($isEyedropperFocused).focusEffectDisabled().focusVisibleRing(isFocused: isEyedropperFocused).surface(.control(), in: theme.surfaceShape(.control)).disabled(
+                !isEnabled || sampling != nil
+            ).accessibilityLabel(Text("Sample Screen Color", bundle: .module))
         }
     }
 
@@ -394,24 +393,23 @@ public struct ColorEditor: View {
                     }
                 }
             }.accessibilityElement(children: .contain).accessibilityLabel(Text("Lightness and chroma", bundle: .module)).accessibilityChildren {
-                Text("Lightness", bundle: .module).accessibilityValue(
-                    Text(oklch.lightness, format: .percent.precision(.fractionLength(0)).locale(locale))
-                ).accessibilityRespondsToUserInteraction(isEnabled).accessibilityAdjustableAction { direction in
+                Text("Lightness", bundle: .module).accessibilityValue(Text(oklch.lightness, format: .percent.precision(.fractionLength(0)).locale(locale))).accessibilityRespondsToUserInteraction(
+                    isEnabled
+                ).accessibilityAdjustableAction { direction in
                     switch (isEnabled, direction) {
                     case (true, .increment): updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: 1), chroma: oklch.chroma)
                     case (true, .decrement): updatePlane(lightness: Self.unitScale.advance(oklch.lightness, steps: -1), chroma: oklch.chroma)
                     default: ()
                     }
                 }
-                Text("Chroma", bundle: .module).accessibilityValue(
-                    Text(oklch.chroma, format: .number.precision(.fractionLength(3)).locale(locale))
-                ).accessibilityRespondsToUserInteraction(isEnabled).accessibilityAdjustableAction { direction in
-                    switch (isEnabled, direction) {
-                    case (true, .increment): updatePlane(lightness: oklch.lightness, chroma: chromaScale.advance(oklch.chroma, steps: 1))
-                    case (true, .decrement): updatePlane(lightness: oklch.lightness, chroma: chromaScale.advance(oklch.chroma, steps: -1))
-                    default: ()
+                Text("Chroma", bundle: .module).accessibilityValue(Text(oklch.chroma, format: .number.precision(.fractionLength(3)).locale(locale))).accessibilityRespondsToUserInteraction(isEnabled)
+                    .accessibilityAdjustableAction { direction in
+                        switch (isEnabled, direction) {
+                        case (true, .increment): updatePlane(lightness: oklch.lightness, chroma: chromaScale.advance(oklch.chroma, steps: 1))
+                        case (true, .decrement): updatePlane(lightness: oklch.lightness, chroma: chromaScale.advance(oklch.chroma, steps: -1))
+                        default: ()
+                        }
                     }
-                }
             }.environment(\.layoutDirection, .leftToRight)
         }.frame(height: metrics.planeHeight)
     }
@@ -463,36 +461,35 @@ public struct ColorEditor: View {
                     hexDraft = (entered, hexDraft?.expected ?? color)
                     hexValidation = .valid
                 })
-            FieldControl(
-                LocalizedStringResource("Hex Color", bundle: .module), mode: .plain(entry, prompt: Text(verbatim: "#RRGGBB")), validation: hexValidation, chrome: .inset, focus: $isHexFocused
-            ).fieldComposing($isHexComposing).fieldCommands(
-                NativeFieldCommands(
-                    onSubmit: { _ in
-                        commitHexDraft()
-                        return true
-                    },
-                    onCancel: {
-                        switch hexDraft {
-                        case .some:
-                            hexDraft = nil
-                            hexValidation = .valid
+            FieldControl(LocalizedStringResource("Hex Color", bundle: .module), mode: .plain(entry, prompt: Text(verbatim: "#RRGGBB")), validation: hexValidation, chrome: .inset, focus: $isHexFocused)
+                .fieldComposing($isHexComposing).fieldCommands(
+                    NativeFieldCommands(
+                        onSubmit: { _ in
+                            commitHexDraft()
                             return true
-                        case nil: return false
-                        }
-                    })
-            ).onChange(of: isHexFocused) { previous, current in
-                switch (previous, current, hexDraft) {
-                case (true, false, .some): commitHexDraft()
-                default: ()
+                        },
+                        onCancel: {
+                            switch hexDraft {
+                            case .some:
+                                hexDraft = nil
+                                hexValidation = .valid
+                                return true
+                            case nil: return false
+                            }
+                        })
+                ).onChange(of: isHexFocused) { previous, current in
+                    switch (previous, current, hexDraft) {
+                    case (true, false, .some): commitHexDraft()
+                    default: ()
+                    }
+                }.onChange(of: color) { _, current in
+                    switch hexDraft {
+                    case let draft? where draft.expected != current:
+                        hexDraft = nil
+                        hexValidation = .valid
+                    default: ()
+                    }
                 }
-            }.onChange(of: color) { _, current in
-                switch hexDraft {
-                case let draft? where draft.expected != current:
-                    hexDraft = nil
-                    hexValidation = .valid
-                default: ()
-                }
-            }
 
             Picker(selection: $selectedGamut) {
                 ForEach(gamuts, id: \.self) { gamut in Text(gamut.title).tag(gamut) }
@@ -503,8 +500,8 @@ public struct ColorEditor: View {
     }
 
     private var swatchStrip: some View {
-        ColorSwatchBar(colors: supportsOpacity ? swatches : swatches.map { swatch in swatch.withAlpha(1) }, selectedColor: color, swatchSize: metrics.editorSwatchSize) {
-            color = (supportsOpacity ? $0 : $0.withAlpha(1)).gamutMapped(to: selectedGamut)
+        ColorSwatchBar(colors: supportsOpacity ? swatches : swatches.map { swatch in swatch.withAlpha(1) }, selectedColor: color, swatchSize: metrics.editorSwatchSize) { swatch in
+            color = (supportsOpacity ? swatch : swatch.withAlpha(1)).gamutMapped(to: selectedGamut)
         }
     }
 
@@ -521,11 +518,11 @@ public struct ColorEditor: View {
             hexValidation = .valid
         case (true, let draft?):
             switch HexColorFormat.parse(draft.entered, supportsOpacity: supportsOpacity, gamut: selectedGamut) {
-            case .success(let resolved):
+            case let resolved?:
                 color = resolved
                 hexDraft = nil
                 hexValidation = .valid
-            case .failure(let invalid): hexValidation = invalid
+            case nil: hexValidation = .invalid(Text("Enter a hexadecimal color.", bundle: .module))
             }
         case (false, _), (true, nil): ()
         }

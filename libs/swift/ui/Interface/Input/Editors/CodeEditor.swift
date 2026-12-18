@@ -114,15 +114,14 @@ struct EditorParkingState: Equatable, Sendable {
     override var fittingSize: NSSize {
         let digits = max(2, String(max(1, lineIndex.lineCount)).count)
         let key = WidthKey(digits: digits, fontSize: font.pointSize, minimumWidth: metrics.gutterMinimumWidth, horizontalPadding: metrics.gutterHorizontalPadding)
-        let width: CGFloat =
-            switch cachedWidth {
-            case let cached? where cached.key == key: cached.width
-            default:
-                let digitWidth = ceil(("8" as NSString).size(withAttributes: [.font: font]).width)
-                let computed = max(metrics.gutterMinimumWidth, CGFloat(digits) * digitWidth + metrics.gutterHorizontalPadding)
-                cachedWidth = (key, computed)
-                return NSSize(width: computed, height: NSView.noIntrinsicMetric)
-            }
+        let width: CGFloat
+        switch cachedWidth {
+        case let cached? where cached.key == key: width = cached.width
+        default:
+            let digitWidth = ceil(("8" as NSString).size(withAttributes: [.font: font]).width)
+            width = max(metrics.gutterMinimumWidth, CGFloat(digits) * digitWidth + metrics.gutterHorizontalPadding)
+            cachedWidth = (key, width)
+        }
         return NSSize(width: width, height: NSView.noIntrinsicMetric)
     }
 
@@ -150,12 +149,9 @@ struct EditorParkingState: Equatable, Sendable {
     private func refreshPalette() {
         drawPalette = resolvedTheme.map { theme in
             DrawPalette(
-                background: NSColor(cgColor: theme.gutterBackground.cgColor) ?? .controlBackgroundColor,
-                divider: NSColor(cgColor: theme.gutterDivider.cgColor) ?? .separatorColor,
-                lineNumber: NSColor(cgColor: theme[.lineNumber].cgColor) ?? .secondaryLabelColor,
-                activeNumber: NSColor(cgColor: theme[.plain].cgColor) ?? .labelColor,
-                currentLine: NSColor(cgColor: theme[.currentLine].cgColor),
-                breakpoint: NSColor(cgColor: theme[.diagnosticError].cgColor) ?? .systemRed,
+                background: NSColor(cgColor: theme.gutterBackground.cgColor) ?? .controlBackgroundColor, divider: NSColor(cgColor: theme.gutterDivider.cgColor) ?? .separatorColor,
+                lineNumber: NSColor(cgColor: theme[.lineNumber].cgColor) ?? .secondaryLabelColor, activeNumber: NSColor(cgColor: theme[.plain].cgColor) ?? .labelColor,
+                currentLine: NSColor(cgColor: theme[.currentLine].cgColor), breakpoint: NSColor(cgColor: theme[.diagnosticError].cgColor) ?? .systemRed,
                 diff: Dictionary(uniqueKeysWithValues: CodeDiffMarker.allCases.compactMap { marker in NSColor(cgColor: theme[marker.highlight].cgColor).map { (marker, $0) } }))
         }
     }
@@ -213,7 +209,9 @@ struct EditorParkingState: Equatable, Sendable {
                             let folded = foldStarts[lineIndex.lineRange(forLine: line).upperBound] != nil
                             let label = (isRightToLeft ? "\(folded ? "◂ " : "")\(line + 1)" : "\(line + 1)\(folded ? " ▸" : "")") as NSString
                             let textX: CGFloat = isRightToLeft ? 8 : 4
-                            label.draw(in: NSRect(x: textX, y: yInGutter, width: max(0, bounds.width - 12), height: frame.height), withAttributes: line == activeLineIndex ? activeAttributes : normalAttributes)
+                            label.draw(
+                                in: NSRect(x: textX, y: yInGutter, width: max(0, bounds.width - 12), height: frame.height),
+                                withAttributes: line == activeLineIndex ? activeAttributes : normalAttributes)
 
                             switch activeBreakpoints?.contains(line + 1) == true ? palette.breakpoint : nil {
                             case let ink?:

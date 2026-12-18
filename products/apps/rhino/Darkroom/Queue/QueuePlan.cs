@@ -14,7 +14,6 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
@@ -175,11 +174,8 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
         HashMap<Guid, HashSet<SequenceNumber>> included = toHashMap(finished.Map(static row =>
             (row.First.Id, toHashSet(row.Second.CompletedPositions))));
         return !HasSidecars ? unitIO :
-            from catalogs in LookLibrary.Of(doc).Read
-            from looks in IO.lift(catalogs.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(LookLibrary))))
-            from active in LookLibrary.ActiveLook(doc).Read
-            from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
-            from plan in DeliveryPlan.For(doc, Output with { Targets = [] }, looks, active.Head.Flatten(), stack,
+            from current in LookLibrary.ReadWithGrade(doc)
+            from plan in DeliveryPlan.For(doc, Output with { Targets = [] }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack,
                 finished.Map(static row => row.First), included, Date, Origin, progress.Committed(Entries), GradesAt(Some(progress)))
             from published in DeliveryReading.Publish(doc, plan)
             select unit;
@@ -215,28 +211,26 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
 
     public static IO<QueuePlan> Inspect(RhinoDoc doc, QueueJob job, QueueSettings settings, Func<KeptGeneration, IO<Unit>>? recorded = null)
         => from open in IO.lift(() => Fault.Unless(!doc.IsClosing, RhinoReason.Exited, doc.RuntimeSerialNumber)).OnMainThread
-           from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
-           from libraries in LookLibrary.Of(doc).Read
-           from looks in IO.lift(libraries.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(LookLibrary))))
+           from current in LookLibrary.ReadWithGrade(doc)
+           let looks = current.Looks
+           let grade = current.Grade
            from parts in job.DeliverOnComplete ? IO.lift(job.Output.Parts)
                : IO.pure(Seq<(OutputTarget Target, FileExtension Extension, Seq<NamePart> Parts)>())
            from targeted in IO.lift(Fault.Unless(!job.DeliverOnComplete || !job.Output.Targets.IsEmpty || job.Output.ExportLut || job.Output.ExportStMap,
                DarkroomReason.Unplanned, nameof(OutputCapture.Targets)))
            from naming in parts.IsEmpty ? IO.pure(Option<Func<QueuedRender, Fin<FileOutput>>>.None) :
-               from active in LookLibrary.ActiveLook(doc).Read
-               from names in job.Output.Scoped(doc, looks, active.Head.Flatten(), stack, job.Date, job.Origin)
-               select Some(names.Name)
+               job.Output.Scoped(doc, looks, grade.ActiveLook, grade.Stack, job.Date, job.Origin).Map(static names => Some(names.Name))
            let pending = job.Entries.Map(static (entry, index) => (Entry: entry, Index: index))
                .Filter(row => job.Pending(row.Index)).Strict()
            from grades in pending.Map(row => (row.Entry.Look, Frozen: job.Grades.Find(row.Entry.Id))).Distinct()
-               .MapM(key => Capture(from grade in Resolved(doc, looks, stack, key.Look, key.Frozen)
-                                   from frozen in IO.lift(key.Frozen.Match(Some: Fin.Succ, None: () => QueueJob.Encoded(grade)))
-                                   select (Grade: grade, Frozen: frozen)).Map(grade => (key, grade)))
+               .MapM(key => Capture(from resolved in Resolved(doc, looks, grade.Stack, key.Look, key.Frozen)
+                                    from frozen in IO.lift(key.Frozen.Match(Some: Fin.Succ, None: () => QueueJob.Encoded(resolved)))
+                                    select (Grade: resolved, Frozen: frozen)).Map(result => (key, result)))
            let graded = toHashMap(grades)
            from planned in pending.MapM(row =>
-               Capture(from grade in IO.lift(graded[(row.Entry.Look, job.Grades.Find(row.Entry.Id))])
-                       from take in Taken(doc, settings.KeptSide, row.Entry, grade.Grade, naming, parts, recorded)
-                       select new PlannedTake(row.Index, row.Entry, grade.Grade, grade.Frozen, take))
+               Capture(from plannedGrade in IO.lift(graded[(row.Entry.Look, job.Grades.Find(row.Entry.Id))])
+                       from take in Taken(doc, settings.KeptSide, row.Entry, plannedGrade.Grade, naming, parts, recorded)
+                       select new PlannedTake(row.Index, row.Entry, plannedGrade.Grade, plannedGrade.Frozen, take))
                    .Map(result => (row.Entry, row.Index, Result: result)))
            let ready = planned.Choose(static row => row.Result.ToOption()).Strict()
            let refused = planned.Choose(row => row.Result.Match(Succ: static _ => Option<RenderFinding>.None,
@@ -303,7 +297,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
                return ((Int128)Pixels(group.Extent) + (proxy == group.Extent ? 0L : Pixels(proxy)))
                    * group.Rows.Sum(row => (long)job.Remaining(row.Index)) * GradedFrame.KeptPixelBytes;
            }).Sum()
-           select (Kept: long.CreateSaturating(kept), Delivery: long.CreateSaturating(delivery), Refusals: refused);
+           select(Kept: long.CreateSaturating(kept), Delivery: long.CreateSaturating(delivery), Refusals: refused);
 
     private static long Pixels(PixelExtent extent) => (long)extent.Width * extent.Height;
 

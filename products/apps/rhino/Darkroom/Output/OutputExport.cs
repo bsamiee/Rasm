@@ -109,11 +109,7 @@ internal closed record OutputExport {
                 from written in encode(stream)
                 select written,
             StMap =>
-                from view in camera.Map(static view => IO.pure(view)).IfNone(() =>
-                    from extent in Framed(doc)
-                    from live in new CameraSource.Rendered().Read(doc)
-                    from sized in IO.lift(live.Sized(new Size(extent.Width, extent.Height)))
-                    select sized)
+                from view in camera.Match(Some: IO.pure, None: () => MapCamera(doc))
                 from shown in IO.lift(window.Map(view.Cropped).IfNone(() => Fin.Succ(view)))
                 from extent in IO.lift(PixelExtent.Validated(shown.Pixels.Width, shown.Pixels.Height))
                 from coordinates in Coordinates(view, stack, extent, window)
@@ -135,6 +131,12 @@ internal closed record OutputExport {
 
     internal static Seq<Effect<LensProfile>> Lenses(EffectChain stack)
         => toSeq(stack.Effects.OfType<Effect<LensProfile>>()).Filter(static lens => lens.Runs).Strict();
+
+    internal static IO<CameraView> MapCamera(RhinoDoc doc)
+        => from extent in RenderFraming.Extent.Read(doc)
+           from view in new CameraSource.Rendered().Read(doc)
+           from sized in IO.lift(view.Sized(extent))
+           select sized;
 
     internal static bool HasLensMap(CameraView view, EffectChain stack)
         => view.Pose.Lens is CameraLens.Perspective or CameraLens.TwoPoint
@@ -202,14 +204,8 @@ internal closed record OutputExport {
             Seq<Property<TChoice>> properties = Property.Derived<TChoice>();
             Preference<TChoice> stored = run.Stored(properties, fallback);
             return from held in stored.Read
-                   from chosen in new Stages<TChoice, TChoice>(held, choice => Prompt.Of(
-                           DarkroomWords.Write(LocalText.Culture, promptKey), new ValueRequest<Unit>(new Domain<Unit>.Any()),
-                           _ => IO.pure<StageStep<TChoice, TChoice>>(new StageStep<TChoice, TChoice>.Done(choice))) with {
-                       Accepts = new() {
-                           Nothing = new NothingEntry<StageStep<TChoice, TChoice>>(None,
-                           IO.pure<StageStep<TChoice, TChoice>>(new StageStep<TChoice, TChoice>.Done(choice))),
-                       },
-                   }) { Properties = properties }.Ask(run.Document)
+                   from chosen in (Stages.Edit(held, DarkroomWords.Write(LocalText.Culture, promptKey), static choice => choice)
+                       with { Properties = properties }).Ask(run.Document)
                    from kept in stored.Write(chosen)
                    from ran in export(chosen).Run(run.Document)
                    select ran;

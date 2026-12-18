@@ -276,11 +276,12 @@ private struct ValueScrubbingModifier: ViewModifier {
             let toMaximum = press.key == .end
             let updated = Axis.allCases.compactMap { axis -> (Channel, Double)? in
                 channels[axis].flatMap { channel in
-                    channel.scale.hasBoundedDomain
-                        ? {
-                            let target = channel.scale.snap(toMaximum ? channel.scale.boundedRange.upperBound : channel.scale.boundedRange.lowerBound)
-                            return target.bitPattern == channel.current.bitPattern ? nil : (channel, target)
-                        }() : nil
+                    switch (channel.scale.hasBoundedDomain, channel.scale.boundedRange) {
+                    case (true, let range?):
+                        let target = channel.scale.snap(toMaximum ? range.upperBound : range.lowerBound)
+                        return target.bitPattern == channel.current.bitPattern ? nil : (channel, target)
+                    default: return nil
+                    }
                 }
             }
             switch updated.isEmpty {

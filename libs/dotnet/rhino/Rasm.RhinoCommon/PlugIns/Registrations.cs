@@ -114,7 +114,7 @@ public static class Registrations {
                           RegisterNative(owner: null, name, typeof(T).GUID, id);
                           RegisterType(owner: null, typeof(T));
                       }).OnMainThread
-                      | @catch(error => s_userData.SwapIO(state => (state.Registered.Remove(id), false)) >> IO.fail<Unit>(error))).As()
+                      | @catch(error => s_userData.SwapIO(state => (state.Registered.Remove(id), false)).Bind(_ => IO.fail<Unit>(error)))).As()
                   select unit);
 
     public static Registration CustomObject<T>() where T : RhinoObject, new() => new Registration.Direct(static _ => use(static () => new T()).Map(unit).Bracket());

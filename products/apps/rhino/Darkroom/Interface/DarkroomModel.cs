@@ -425,18 +425,14 @@ internal static class DarkroomModel {
 
     private static Widget CameraPath(WidgetState<DarkroomState> state) {
         DarkroomState room = state.Value;
-        return room.Chosen.Filter(_ => room.View.ShowViewport && room.View.CameraPlayback.IsNone).Map(entry =>
-            CameraRows.RailHandles(state, entry) + KeyPlanSnapshot.Held(room).Map(snapshot =>
-                CameraRows.CueStations(room, entry, snapshot.Cues)
+        return room.Chosen.Filter(_ => room.View.ShowViewport && room.View.CameraPlayback.IsNone).Map(entry => {
+            Option<KeyPlanSnapshot> plan = KeyPlanSnapshot.Held(room);
+            return CameraRows.RailHandles(state, entry, guides: plan.ForAll(static snapshot => snapshot.Tracks.IsEmpty)) + plan.Map(snapshot =>
+                CameraRows.Traces(snapshot.Tracks) + CameraRows.CueStations(room, entry, snapshot.Cues)
                 + snapshot.Displayed(room.View).Find(camera => camera.Entry == room.View.Entry)
                     .Filter(camera => !room.Picture.LiveCamera.Exists(live => camera.Camera.SameProjection(live)))
-                    .Map(static camera => CameraRows.Frustum(camera.Camera)).IfNone(Widget.Empty)
-                + new Widget(snapshot.Tracks.Map(path => new WidgetPart(new Primitive.Path(path.World.Map(static point => (ScalarPoint)point))) {
-                    Role = WidgetRole.Guide,
-                    Style = new WidgetStyle { Width = Some<Scalar>(1d), OccludedOpacity = 0.72d,
-                        Dash = Conversions.Present(path.Aim, (3d, 2d)),
-                    },
-                }))).IfNone(Widget.Empty)).IfNone(Widget.Empty);
+                    .Map(static camera => CameraRows.Frustum(camera.Camera)).IfNone(Widget.Empty)).IfNone(Widget.Empty);
+        }).IfNone(Widget.Empty);
     }
 
     private static Widget SunPath(WidgetState<DarkroomState> room)

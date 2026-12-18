@@ -231,7 +231,7 @@ public actor FileIconCache {
             let resolver = self.resolver
             let load = Task<CachedIcon, Never> {
                 switch resolver {
-                case .native: await Self.resolveNativeIcon(request)
+                case .native: return await Self.resolveNativeIcon(request)
                 case .custom(let resolveCustom):
                     let source = resolveCustom(request)
                     return CachedIcon(source: source, cost: Self.estimatedCost(of: source))

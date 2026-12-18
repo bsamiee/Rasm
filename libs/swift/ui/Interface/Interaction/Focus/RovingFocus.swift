@@ -52,7 +52,9 @@ public enum RovingFocus: Sendable {
         case let current? where membership.contains(current): current
         case let missing?:
             previousOrder.firstIndex(of: missing).flatMap { priorIndex in
-                previousOrder.dropFirst(priorIndex + 1).first(where: membership.contains) ?? previousOrder.prefix(priorIndex).reversed().first(where: membership.contains)
+                let after = previousOrder.dropFirst(priorIndex + 1).first(where: membership.contains)
+                let before = previousOrder.prefix(priorIndex).reversed()
+                return after ?? before.first(where: membership.contains)
             } ?? eligible.first
         case nil: nil
         }

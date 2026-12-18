@@ -319,12 +319,12 @@ struct ActivityHeatmapModel: Equatable, Sendable {
 
     func valueLabel(for outcome: ChartProbeOutcome<Date, ActivityDay>, locale: Locale) -> String {
         switch outcome {
-        case .hit(_, let entry): entry.level.formatted(.number.locale(locale))
+        case .hit(_, let entry): return entry.level.formatted(.number.locale(locale))
         case .missing:
             var missing = LocalizedStringResource("No Activity", bundle: .module)
             missing.locale = locale
             return String(localized: missing)
-        case .outOfRange: ""
+        case .outOfRange: return ""
         }
     }
 
@@ -626,16 +626,21 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         switch (categories.isEmpty, positions.first, positions.last) {
         case (true, let start?, let end?) where Self.distance(from: start, to: end)?.isFinite == true:
             let length = Self.distance(from: start, to: end) ?? 0
-            xAxis = .numeric(
-                title: posName, range: 0...max(0, length),
-                format: { [locale] offset in
+            let format: @Sendable (Double) -> String
+            switch start {
+            case let date as Date:
+                let style = Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale)
+                format = { offset in date.addingTimeInterval(offset).formatted(style) }
+            default:
+                let origin: Double =
                     switch start {
-                    case let date as Date: date.addingTimeInterval(offset).formatted(Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale))
-                    case let number as any BinaryFloatingPoint: (Double(number) + offset).formatted(.number.locale(locale))
-                    case let integer as any BinaryInteger: (Double(integer) + offset).formatted(.number.locale(locale))
-                    default: offset.formatted(.number.locale(locale))
+                    case let number as any BinaryFloatingPoint: Double(number)
+                    case let integer as any BinaryInteger: Double(integer)
+                    default: 0
                     }
-                })
+                format = { offset in (origin + offset).formatted(.number.locale(locale)) }
+            }
+            xAxis = .numeric(title: posName, range: 0...max(0, length), format: format)
             seriesDescriptors = labels.map { seriesID, name in
                 let byPos = Dictionary(observations.filter { $0.series == seriesID }.map { ($0.position, $0.value) }, uniquingKeysWith: { _, latest in latest })
                 let points: [ChartAccessibilityProjection.Point] = positions.compactMap { position in

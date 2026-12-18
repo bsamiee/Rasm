@@ -280,28 +280,27 @@ auto missing_faces(const CRhinoDoc& doc, const ON_Annotation& annotation) -> std
     const auto faces = std::views::transform([](const ON_TextRun* run) static {
         return values::borrowed(run).and_then([](const ON_TextRun& part) static { return values::borrowed(part.Font()); }).and_then(missing_face);
     });
-    auto lines = std::views::indices(runs ? runs->Count() : 0)
-                       | std::views::transform([&runs](int index) { return values::borrowed((*runs)[index]); }) | std::views::join;
-    return std::views::concat(base, lines | parts | std::views::join | faces | std::views::join) | std::ranges::to<std::vector>();
+    const auto lines = std::views::indices(runs ? runs->Count() : 0) | std::views::transform([&runs](int index) { return values::borrowed((*runs)[index]); });
+    return std::views::concat(base, lines | std::views::join | parts | std::views::join | faces | std::views::join) | std::ranges::to<std::vector>();
 }
 
 auto missing_census(CRhinoDoc& doc) -> Missing_fonts {
-    auto styles = values::live_rows<&CRhinoDimStyleTable::DimStyleCount>(doc.m_dimstyle_table) | std::views::transform([](const CRhinoDimStyle& style) static {
+    const auto style_faces = std::views::transform([](const CRhinoDimStyle& style) static {
         return style.FontSubstituted() ? std::optional{font_name(style.FontCharacteristics())} : missing_face(style.Font());
     }) | std::views::join;
     CRhinoObjectIterator objects{doc, CRhinoObjectIterator::undeleted_and_idef_objects, CRhinoObjectIterator::active_and_reference_objects};
     objects.SetObjectFilter(static_cast<unsigned>(ON::annotation_object) | static_cast<unsigned>(ON::text_dot));
-    auto faces = values::objects_in(objects) | std::views::transform([&doc](const CRhinoObject& object) {
-        const auto face_name = values::borrowed(ON_TextDot::Cast(object.Geometry()))
-            .and_then([](const ON_TextDot& dot) static { return values::borrowed(dot.FontFace()); })
-            .transform([](const wchar_t& face) static { return std::wstring{&face}; });
-        return values::borrowed(ON_Annotation::Cast(object.Geometry()))
-            .transform([&doc](const ON_Annotation& annotation) { return missing_faces(doc, annotation); })
-            .value_or(face_name | std::views::filter(std::not_fn(installed_face)) | std::ranges::to<std::vector>());
+    const auto object_faces = std::views::transform([&doc](const CRhinoObject& object) {
+        const auto annotation = values::borrowed(ON_Annotation::Cast(object.Geometry()));
+        return annotation ? missing_faces(doc, *annotation)
+                          : values::borrowed(ON_TextDot::Cast(object.Geometry()))
+                                .and_then([](const ON_TextDot& dot) static { return values::borrowed(dot.FontFace()); })
+                                .transform([](const wchar_t& face) static { return std::wstring{&face}; })
+                                | std::views::filter(std::not_fn(installed_face)) | std::ranges::to<std::vector>();
     }) | std::views::join;
     return Missing_fonts{
         .count = doc.DocumentMissingFontTest(false, 0U, 0U),
-        .names = std::views::concat(styles, faces)
+        .names = std::views::concat(values::live_rows<&CRhinoDimStyleTable::DimStyleCount>(doc.m_dimstyle_table) | style_faces, values::objects_in(objects) | object_faces)
                  | std::views::filter([](const std::wstring& name) static { return !name.empty(); })
                  | std::ranges::to<std::flat_set<std::wstring>>()
     };

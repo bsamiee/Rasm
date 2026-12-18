@@ -118,10 +118,11 @@ public sealed class WatchSink {
     }
 
     internal Source<ChangeNotice> Notices => new(
-        from ready in Source.lift(_ready).runSource
-        from pending in IO.lift(Take)
-        from notice in Source.lift(pending).runSource
-        select notice);
+        (from ready in Source.lift(_ready).runSource
+         from pending in IO.lift(Take)
+         select pending)
+        .Filter(static pending => !pending.IsEmpty)
+        .Bind(static pending => pending.FoldMap(Source.pure).runSource));
 
     private Seq<ChangeNotice> Take() {
         lock (_gate) {

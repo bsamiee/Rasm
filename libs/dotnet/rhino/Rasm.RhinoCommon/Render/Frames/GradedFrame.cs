@@ -98,9 +98,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private readonly HashMap<Guid, ushort> _renderIds;
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly CancellationToken _closed;
-    private readonly Option<AsyncSemaphore> _updates;
+    private readonly AsyncSemaphore? _updates;
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
-    private readonly Lazy<Task<Option<PixelFrame>>> _clean;
+    private readonly Microsoft.VisualStudio.Threading.AsyncLazy<Option<PixelFrame>> _clean;
     private readonly Lazy<IScopedAsyncCache<(UInt128 Source, PixelExtent Size), GradedFrame>> _proxies = new(static () =>
         new ConcurrentLruBuilder<(UInt128 Source, PixelExtent Size), GradedFrame>().WithCapacity(RetainedProxySizes)
             .AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build());
@@ -111,7 +111,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners, Option<Option<PixelFrame>> clean, bool live) {
         (_run, Camera, _window, Extent, _encoder, _source, _rgba, _textures, Stamp, _owners, _closed) =
             (run with { Camera = Some(camera) }, camera, window, light.Size, encoder, Atom((light, TexturePool.Digest(light))), rgba, textures, stamp, owners, _scope.Token);
-        _updates = live ? Some(new AsyncSemaphore(1)) : None;
+        _updates = live ? new AsyncSemaphore(1) : null;
         Seq<(RenderWindow.StandardChannels Channel, ushort Id, Guid Owner)> unique = toSeq(owners.AsIterable())
             .Choose(static entry => entry.Value.Head.Filter(_ => entry.Value.Count is 1).Map(owner => (entry.Key.Channel, entry.Key.Id, owner))).Strict();
         _renderIds = toHashMap(unique.Map(static entry => (entry.Owner, entry.Id)));
@@ -120,9 +120,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             RangeOf(guide.Frame, Conversions.Present(guide.Role == GuideRole.Depth, camera.Window.Far))))).Strict();
         _planes = textures.ToFrozenDictionary(static row => row.Key, row => row.Value.Reading(encoder.Queue));
         _digests = guides.ToFrozenDictionary(static row => row.Role, static row => TexturePool.Digest(row.Frame));
-        _clean = run.Rendering || run.SourceDenoise.IsNone
-            ? new(static () => Task.FromResult(Option<PixelFrame>.None))
-            : new(() => clean.Match(Some: Task.FromResult, None: () => Denoised(light).RunAsync(_closed).AsTask()));
+        _clean = new(() => run.Rendering || run.SourceDenoise.IsNone
+            ? Task.FromResult(Option<PixelFrame>.None)
+            : clean.Match(Some: Task.FromResult, None: () => Denoised(light).RunAsync(_closed).AsTask()), joinableTaskFactory: null);
     }
 
     public Option<DocumentStamp> Stamp { get; }
@@ -222,17 +222,16 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     }
 
     private static (float Least, float Most) RangeOf(PixelFrame frame, Option<double> far) {
-        (bool Clipped, float Far) limit = far.Map(static clip => (Clipped: true, Far: (float)clip)).IfNone((Clipped: false, Far: float.PositiveInfinity));
-        (float Least, float Most) range = (float.PositiveInfinity, float.NegativeInfinity);
-        foreach (Vector4 texel in MemoryMarshal.Cast<float, Vector4>(frame.Block))
-            range = float.IsFinite(texel.X) && (!limit.Clipped || (IsDepth(texel.X) && texel.X <= limit.Far))
-                ? (float.Min(range.Least, texel.X), float.Max(range.Most, texel.X))
-                : range;
-        return range;
+        double limit = far.IfNone(double.PositiveInfinity);
+        return Enumerable.Range(0, frame.Size.Width * frame.Size.Height)
+            .Select(index => MemoryMarshal.Cast<float, Vector4>(frame.Block)[index].X)
+            .Where(value => float.IsFinite(value) && (far.IsNone || (IsDepth(value) && value <= limit)))
+            .Aggregate((Least: float.PositiveInfinity, Most: float.NegativeInfinity),
+                static (range, value) => (float.Min(range.Least, value), float.Max(range.Most, value)));
     }
 
     private IO<T> Stable<T>(IO<T> work)
-        => IO.lift(_closed.ThrowIfCancellationRequested) >> _updates.Match(
+        => IO.lift(_closed.ThrowIfCancellationRequested) >> Optional(_updates).Match(
             Some: gate => (from scope in IO.env
                            from token in use(() => CancellationTokenSource.CreateLinkedTokenSource(scope.Token, _closed))
                            from entered in Scopes.Acquired(IO.liftAsync(() => gate.EnterAsync(token.Token)))
@@ -242,17 +241,17 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private IO<Unit> Reread(RenderFrame frame)
         => Stable(from size in frame.Size
-                      from sized in IO.lift(Fault.Unless(size.Width == Extent.Width && size.Height == Extent.Height, RhinoReason.Unavailable, (size, Extent)))
-                      from read in frame.Read(s_rgba.Channel, Some(new Rectangle(System.Drawing.Point.Empty, size)))
-                      let light = FrameLayers.Framed(read, FrameLayers.Light(_run.Working), Extent, Extent)
-                      let digest = TexturePool.Digest(light)
-                      from refreshed in when(digest != _source.Value.Digest,
-                          from rgba in use(IO.lift(() => _rgba.Retain().ToFin(Errors.Cancelled)))
-                          from written in IO.lift(() => TexturePool.Written(rgba.Texture, light))
-                          from replaced in _source.SwapIO(_ => (light, digest))
-                          from announced in _changes.Post(unit)
-                          select unit).As().Bracket()
-                      select unit);
+                  from sized in IO.lift(Fault.Unless(size.Width == Extent.Width && size.Height == Extent.Height, RhinoReason.Unavailable, (size, Extent)))
+                  from read in frame.Read(s_rgba.Channel, Some(new Rectangle(System.Drawing.Point.Empty, size)))
+                  let light = FrameLayers.Framed(read, FrameLayers.Light(_run.Working), Extent, Extent)
+                  let digest = TexturePool.Digest(light)
+                  from refreshed in when(digest != _source.Value.Digest,
+                      from rgba in use(IO.lift(() => _rgba.Retain().ToFin(Errors.Cancelled)))
+                      from written in IO.lift(() => TexturePool.Written(rgba.Texture, light))
+                      from replaced in _source.SwapIO(_ => (light, digest))
+                      from announced in _changes.Post(unit)
+                      select unit).As().Bracket()
+                  select unit);
 
     // --- [PICTURES]
 
@@ -269,10 +268,10 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                               Some: area => Fault.Unless(RenderRegion.Fits(area, new Size(Extent.Width, Extent.Height)), RhinoReason.OutOfRange, (area, Extent))
                                   .Bind(_ => PixelExtent.Validated(area.Width, area.Height)),
                               None: () => crop.IsSome ? Extent : size))
-                          from graph in Graph(_run with { Stack = stack }, extent, needs, window)
-                          from chosen in IO.lift(choose(graph))
-                          from encoded in Targeted(chosen.Output, extent, size, chosen.Readings, leased, crop)
-                          select (encoded.Picture, encoded.Measured, chosen.Value));
+                      from graph in Graph(_run with { Stack = stack }, extent, needs, window)
+                      from chosen in IO.lift(choose(graph))
+                      from encoded in Targeted(chosen.Output, extent, size, chosen.Readings, leased, crop)
+                      select (encoded.Picture, encoded.Measured, chosen.Value));
     }
 
     public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Run(
@@ -311,14 +310,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     internal IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(StackRun run, Option<PixelExtent> size)
         => Stable(from source in _source.ValueIO
-                      let target = size.Map(Extent.Fitted).IfNone(Extent)
-                      from graph in Graph(run with {
-                          Working = _run.Working,
-                          Camera = run.Camera || Some(Camera),
-                          PreviousCamera = run.PreviousCamera || _run.PreviousCamera,
-                          Time = run.Time || Time,
-                      }, target)
-                      select (graph, new FramePixels(target) { Frame = source.Pixels, Guides = toHashMap(_guides.Map(static guide => (guide.Role, guide.Frame))) }));
+                  let target = size.Map(Extent.Fitted).IfNone(Extent)
+                  from graph in Graph(run with {
+                      Working = _run.Working,
+                      Camera = run.Camera || Some(Camera),
+                      PreviousCamera = run.PreviousCamera || _run.PreviousCamera,
+                      Time = run.Time || Time,
+                  }, target)
+                  select (graph, new FramePixels(target) { Frame = source.Pixels, Guides = toHashMap(_guides.Map(static guide => (guide.Role, guide.Frame))) }));
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
         => IO.lift(() =>
@@ -388,44 +387,42 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public IO<T> Proxy<T>(int longSide, Func<GradedFrame, IO<T>> read)
         => (from bound in IO.lift(PixelExtent.Validated(longSide, longSide))
             from source in _source.ValueIO
-            from held in use(IO.liftVAsync(caller => OpenProxy(source, Extent.Fitted(bound), caller.Token)))
+            from held in use(IO.liftVAsync(caller => OpenProxyAsync(source, Extent.Fitted(bound), caller.Token)))
             from value in read(held.Value)
             select value).Bracket();
 
-    private async ValueTask<Lifetime<GradedFrame>> OpenProxy((PixelFrame Pixels, UInt128 Digest) source, PixelExtent size, CancellationToken cancellation) {
+    private async ValueTask<Lifetime<GradedFrame>> OpenProxyAsync((PixelFrame Pixels, UInt128 Digest) source, PixelExtent size, CancellationToken cancellation) {
         cancellation.ThrowIfCancellationRequested();
         _closed.ThrowIfCancellationRequested();
         IScopedAsyncCache<(UInt128 Source, PixelExtent Size), GradedFrame> cache = _proxies.Value;
         (UInt128 Source, PixelExtent Size) key = (source.Digest, size);
         Task<Lifetime<GradedFrame>> pending = cache.ScopedGetOrAddAsync(key, async (_, light) =>
-            new Scoped<GradedFrame>(await Downsized(light, size).RunAsync(_closed).ConfigureAwait(false)), source.Pixels);
+            new Scoped<GradedFrame>(await Downsized(light, size).RunAsync(_closed).ConfigureAwait(false)), source.Pixels).AsTask();
 
         Lifetime<GradedFrame> held;
         try {
             held = await pending.WaitAsync(cancellation).ConfigureAwait(false);
         } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
-            _ = ReleasePending(pending, cache, key);
+            ReleasePendingAsync().Forget();
             throw;
         }
 
         return !_closed.IsCancellationRequested ? held : Retired();
 
         Lifetime<GradedFrame> Retired() {
-            ignore(Released(held, cache, key));
+            ignore(Released(held));
             throw new OperationCanceledException(_closed);
         }
-    }
 
-    private async Task ReleasePending(Task<Lifetime<GradedFrame>> pending, IScopedAsyncCache<(UInt128 Source, PixelExtent Size), GradedFrame> cache,
-        (UInt128 Source, PixelExtent Size) key) {
-        await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        ignore(pending.IsCompletedSuccessfully ? Released(await pending.ConfigureAwait(false), cache, key) : unit);
-    }
+        async Task ReleasePendingAsync() {
+            await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            ignore(pending.IsCompletedSuccessfully ? Released(await pending.ConfigureAwait(false)) : unit);
+        }
 
-    private Unit Released(Lifetime<GradedFrame> held, IScopedAsyncCache<(UInt128 Source, PixelExtent Size), GradedFrame> cache,
-        (UInt128 Source, PixelExtent Size) key) {
-        held.Dispose();
-        return ignore(_closed.IsCancellationRequested && cache.TryRemove(key));
+        Unit Released(Lifetime<GradedFrame> lease) {
+            lease.Dispose();
+            return ignore(_closed.IsCancellationRequested && cache.TryRemove(key));
+        }
     }
 
     private IO<GradedFrame> Downsized(PixelFrame light, PixelExtent size)
@@ -598,7 +595,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                : IO.pure(Option<PixelPass>.None))
            .Bind(scene => (run with { OwnerIds = Some(_renderIds) }).Graph(Extent, size, Held, ForegroundMask.Read(_source.Value.Pixels), needs, window, scene));
 
-    private IO<Option<PixelFrame>> Cleaned => IO.liftAsync(caller => _clean.Value.WaitAsync(caller.Token));
+    private IO<Option<PixelFrame>> Cleaned => IO.liftAsync(caller => _clean.GetValueAsync(caller.Token));
 
     private IO<Option<PixelFrame>> Denoised(PixelFrame light)
         => _run.SourceDenoise.Filter(_ => !_run.Rendering).Traverse(denoise => Denoised(light, denoise)).As().Map(static frame => frame.Flatten())
@@ -644,14 +641,16 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private PixelPass Visualized(GuideRole role, Lazy<(float Least, float Most)> ends) {
         PixelPass source = new PixelPass.Guide(role);
-        return role switch {
-            var guide when guide == GuideRole.Normal => new PixelPass.Point(guide.Measured(source, Extent, None),
-                new ColorTransform.Range(Some((-1f, 0f)), Some((1f, 1f)))),
-            var guide when guide == GuideRole.Albedo => source,
-            _ when ends.Value is var range && float.IsFinite(range.Least) && float.IsFinite(range.Most) && range.Most > range.Least =>
-                new PixelPass.Point(source, new ColorTransform.Range(Some((range.Least, 0f)), Some((range.Most, 1f)))),
-            _ => source,
-        };
+        return role.Switch(
+            depth: Scalars,
+            normal: () => new PixelPass.Point(role.Measured(source, Extent, None), new ColorTransform.Range(Some((-1f, 0f)), Some((1f, 1f)))),
+            albedo: () => source,
+            objectId: Scalars,
+            materialId: Scalars);
+
+        PixelPass Scalars() => ends.Value is var range && float.IsFinite(range.Least) && float.IsFinite(range.Most) && range.Most > range.Least
+            ? new PixelPass.Point(source, new ColorTransform.Range(Some((range.Least, 0f)), Some((range.Most, 1f))))
+            : source;
     }
 
     private Option<Vector4> Guided(GuideRole role, UnitPoint point) => _guides.Find(guide => guide.Role == role).Map(guide => Texel(guide.Frame, point));
@@ -690,7 +689,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         ignore(_changes.Complete().RunSafe());
         Conversions.Present(_proxies.IsValueCreated, _proxies).Iter(static cache => cache.Value.Clear());
         _scope.Dispose();
-        _updates.Iter(static gate => gate.Dispose());
+        _updates?.Dispose();
         toSeq(_textures.Values).Iter(static lease => lease.Dispose());
         _rgba.Dispose();
         return unit;

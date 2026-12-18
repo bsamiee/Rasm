@@ -103,15 +103,15 @@ internal static partial class DarwinKernel {
 
     // --- [QOS]
 
-    public static IDisposable? OverrideThreadQos()
-        => QosClassSelf() switch {
-            QosClass.UserInteractive => null,
-            QosClass.Unspecified when Thread.CurrentThread.Priority is ThreadPriority.Highest => null,
-            _ => PthreadOverrideQosClassStart(PthreadSelf(), QosClass.UserInteractive, 0) switch {
+    public static IDisposable? OverrideThreadQos() {
+        QosClass current = QosClassSelf();
+        return current is QosClass.UserInteractive || (current is QosClass.Unspecified && Thread.CurrentThread.Priority is ThreadPriority.Highest)
+            ? null
+            : PthreadOverrideQosClassStart(PthreadSelf(), QosClass.UserInteractive, 0) switch {
                 { IsInvalid: false } owned => owned,
                 var invalid => RejectOverride(invalid),
-            },
-        };
+            };
+    }
 
     private static ThreadQosOverride RejectOverride(ThreadQosOverride invalid) {
         Error failure = ErrnoFailure("pthread_override_qos_class_start_np(QOS_CLASS_USER_INTERACTIVE)");
@@ -124,7 +124,7 @@ internal static partial class DarwinKernel {
 
         public override bool IsInvalid => handle == nint.Zero;
 
-        protected override bool ReleaseHandle() => PthreadOverrideQosClassEnd(handle) == 0;
+        protected override bool ReleaseHandle() => PthreadOverrideQosClassEnd(handle) is 0;
     }
 
     // --- [NATIVES]
@@ -189,7 +189,7 @@ internal static partial class DarwinKernel {
     private static partial int ThreadSelfCounts(ThreadCountKind kind, Span<ThreadUsage> destination, nuint size);
 
     [LibraryImport(LibSystem, EntryPoint = "sysctlbyname", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
-    private static unsafe partial int SysctlByName(string name, void* previous, ref nuint previousSize, nint next, nuint nextSize);
+    private static partial int SysctlByName(string name, void* previous, ref nuint previousSize, nint next, nuint nextSize);
 
     [LibraryImport(LibSystem, EntryPoint = "qos_class_self")]
     private static partial QosClass QosClassSelf();

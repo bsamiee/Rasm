@@ -11,6 +11,10 @@
         <IsTestProject>false</IsTestProject>
     </PropertyGroup>
 
+    <PropertyGroup Label="macOS Host" Condition="'$(MacOSHostTargets)' != ''">
+        <AfterMicrosoftNETSdkTargets>$(AfterMicrosoftNETSdkTargets);$(MacOSHostTargets)</AfterMicrosoftNETSdkTargets>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Testing" Condition="'$(IsTestApplication)' == 'true'">

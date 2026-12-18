@@ -90,9 +90,9 @@ private struct FileRevisionKey: Equatable, Hashable, Sendable {
     let changedNanoseconds: Int
 
     init(_ stat: Stat) {
-        device = Int64(stat.st_dev)
-        inode = UInt64(stat.st_ino)
-        size = Int64(stat.st_size)
+        device = Int64(stat.deviceID.rawValue)
+        inode = UInt64(stat.inode.rawValue)
+        size = stat.size
         modifiedSeconds = stat.st_mtim.tv_sec
         modifiedNanoseconds = stat.st_mtim.tv_nsec
         changedSeconds = stat.st_ctim.tv_sec
@@ -206,7 +206,7 @@ public struct ThumbnailRequest: Equatable, Sendable {
     }
 }
 
-public enum FetchedImagePhase<Failure: Error> {
+public enum FetchedImagePhase<Failure: Error>: ~Sendable {
     case empty
     case success(Image)
     case failure(Failure)
@@ -293,7 +293,7 @@ private actor DecodedImageCoalescer {
         case nil:
             let task = Task<Result<DecodedImagePayload, RenderingError>, Never> {
                 let result = await Result { () async throws(RenderingError) in try await Self.decode(request) }
-                await self.finishDecode(key: key, result: result)
+                self.finishDecode(key: key, result: result)
                 return result
             }
             inFlight[key] = InFlight(task: task, waiters: [waiterID])
@@ -717,7 +717,8 @@ public struct ZoomableImage: View {
                 endpointSize: imageBounds.size, displayScale: active.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: maximum, quality: .standard)
             let detail = zoom == nil ? rasterDetail(for: revision, maximum: maximum, viewport: active) : nil
             FetchedImage(raster: revision, maximumPixelDimension: baseBucket.maximumPixelDimension, scale: 1, retainsPreviousImage: true) { base in
-                FetchedImage(detail.map { ThumbnailRequest(raster: revision, maximumPixelDimension: maximum, region: $0.region) }, scale: 1, retainsPreviousImage: true) { detailPhase in
+                let request = detail.map { ThumbnailRequest(raster: revision, maximumPixelDimension: maximum, region: $0.region) }
+                FetchedImage(request, scale: 1, retainsPreviousImage: true) { (detailPhase: FetchedImagePhase<RenderingError>) in
                     let image = detailPhase.image ?? base.image
                     let placement = detailPhase.image == nil ? imageBounds : detail?.placement ?? imageBounds
                     image?.interpolation(interpolation).resizable().frame(width: placement.width * active.scale, height: placement.height * active.scale).position(

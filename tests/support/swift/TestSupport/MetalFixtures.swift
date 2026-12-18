@@ -103,7 +103,10 @@ extension Collection where Element == any MTLBinding {
         case let fields?:
             let structure = try #require(buffer.bufferStructType ?? pointer?.elementStructType(), "Missing struct layout for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
             let members = structure.members
-            #expect(members.count == fields.count, "Member count for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)
+            let memberCount = members.count
+            let fieldCount = fields.count
+            let countComment: Comment = "Member count for \(buffer.name) at buffer \(index)"
+            #expect(memberCount == fieldCount, countComment, sourceLocation: sourceLocation)
             try zip(members, fields).forEach { member, field in
                 let offset = try #require(MemoryLayout<Layout>.offset(of: field), "Missing stored offset for \(field)", sourceLocation: sourceLocation)
                 #expect(member.offset == offset, "Offset of \(member.name) against \(field) for \(buffer.name) at buffer \(index)", sourceLocation: sourceLocation)

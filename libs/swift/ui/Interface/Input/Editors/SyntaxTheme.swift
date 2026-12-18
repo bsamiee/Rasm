@@ -67,20 +67,20 @@ public struct SyntaxTheme: Hashable, Sendable {
     }
 
     func resolved(palette: Palette, colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> ResolvedSyntaxTheme {
-        let key = CacheKey(paletteRevision: palette.revision, colorScheme: colorScheme, contrast: contrast, roleOverrides: roleOverrides, highlightOverrides: highlightOverrides)
+        let base = palette.resolved(for: colorScheme, contrast: contrast)
+        let key = CacheKey(paletteRevision: base.revision, colorScheme: colorScheme, contrast: contrast, roleOverrides: roleOverrides, highlightOverrides: highlightOverrides)
         return Self.cache.withLock { store in
             switch store.touch(key) {
             case let hit?: return hit
             case nil:
-                let computed = computeResolved(palette: palette, colorScheme: colorScheme, contrast: contrast)
+                let computed = computeResolved(base: base, palette: palette, colorScheme: colorScheme, contrast: contrast)
                 store[key] = computed
                 return computed
             }
         }
     }
 
-    private func computeResolved(palette: Palette, colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> ResolvedSyntaxTheme {
-        let base = palette.resolved(for: colorScheme, contrast: contrast)
+    private func computeResolved(base: ResolvedPalette, palette: Palette, colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> ResolvedSyntaxTheme {
         let canvas = base[.canvas]
         let (lightness, chroma) = colorScheme == .dark ? (0.78, 0.16) : (0.44, 0.17)
         let (wash, lineWash) = contrast == .increased ? (0.24, 0.14) : (0.14, 0.08)

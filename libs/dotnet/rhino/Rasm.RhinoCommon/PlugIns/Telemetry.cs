@@ -35,7 +35,6 @@ public static class Telemetry {
                Left: static Fin<SettingsNode> (skin) => new SettingsNode(new SettingsRoot.SkinNode(skin)),
                Right: static _ => SettingsNode.Current))
            from provider in IO.lift(() => new SettingsConfigurationProvider(node))
-           from seeded in provider.Refresh
            from settings in use(() => new ConfigurationRoot([
                provider,
                new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(name), "")),
@@ -44,7 +43,7 @@ public static class Telemetry {
                new EnvironmentVariablesConfigurationProvider(),
                new ChainedConfigurationProvider(new ChainedConfigurationSource { Configuration = settings }),
            ]))
-           from reloaded in node.Saved.Within(_ => provider.Refresh >> IO.lift(settings.Reload).OnMainThread)
+           from reloaded in node.Saved.Within(_ => IO.lift(settings.Reload).OnMainThread)
            from resource in IO.lift(() => ResourceBuilder.CreateEmpty().AddService(name, serviceVersion: assembly.Version?.ToString())
                .AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector().Build())
            from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk
@@ -101,7 +100,7 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
                              .RunAsync(linked.Token))
                          select drained).Bracket()
             | @catch(static error => error.IsCancellation, static _ => unitIO);
-        _ = DrainAsync(Session.StartAsync(pump, nameof(CommandWindowLoggerProvider)), Complete);
+        _ = DrainAsync(pump);
     }
 
     // --- [LOGGERS]
@@ -125,11 +124,11 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
             _stopping.Dispose();
     }
 
-    private static async Task DrainAsync(Task<Fin<Unit>> running, Action complete) {
+    private async Task DrainAsync(IO<Unit> pump) {
         try {
-            _ = await running.ConfigureAwait(false);
+            _ = await Session.StartAsync(pump, nameof(CommandWindowLoggerProvider)).ConfigureAwait(false);
         } finally {
-            complete();
+            Complete();
         }
     }
 }

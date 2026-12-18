@@ -63,14 +63,15 @@ public sealed class DocumentMark(
     public HostEvent<DocumentStamp> Stamped { get; } = stamped;
     public IO<Unit> Rescan { get; } = rescan;
     public IO<Unit> Reset { get; } = reset;
-    public IO<Unit> Release => IO.lift(() => Interlocked.Exchange(ref _disposed, 1) is 0).Bind(first => when(first, release).As()).Uninterrupted;
+    public IO<Unit> Release => when(IO.lift(ClaimRelease), release).As().Uninterrupted;
     public IO<Unit> Rebase(DocumentStamp baseline) => rebase(baseline);
 
-    public void Dispose() {
-        if (Interlocked.Exchange(ref _disposed, 1) is not 0) return;
-        if (RhinoApp.IsOnMainThread) ignore(Session.Joined(release).IfFail(static error => Session.Failed(error, nameof(Dispose))));
-        else ignore(Session.StartAsync(release, nameof(Dispose)));
-    }
+    public void Dispose()
+        => Conversions.Present(ClaimRelease(), release).Iter(RhinoApp.IsOnMainThread
+            ? static effect => ignore(Session.Joined(effect).IfFail(static error => Session.Failed(error, nameof(Dispose))))
+            : static effect => ignore(Session.StartAsync(effect, nameof(Dispose))));
+
+    private bool ClaimRelease() => Interlocked.Exchange(ref _disposed, 1) is 0;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -225,8 +226,14 @@ public static unsafe partial class DocumentEvents {
                 Objects = next.Match(Some: changed => stamp.Objects.AddOrUpdate(id, changed), None: () => stamp.Objects.Remove(id)),
             };
         });
-        if (batch.Scene) return WithScene(placed, Scene(doc));
-        if (!batch.BoundsChanged || batch.Objects.IsEmpty) return placed;
+        return batch switch {
+            { Scene: true } => WithScene(placed, Scene(doc)),
+            { BoundsChanged: true, Objects.IsEmpty: false } => WithGround(doc, placed),
+            _ => placed,
+        };
+    }
+
+    private static DocumentStamp WithGround(RhinoDoc doc, DocumentStamp placed) {
         using RenderSettings settings = doc.RenderSettings;
         using GroundPlane ground = settings.GroundPlane;
         return ground.Enabled && ground.AutoAltitude
@@ -250,46 +257,44 @@ public static unsafe partial class DocumentEvents {
 
     private static Func<RhinoObject, (uint Crc, BoundingBox Bounds)> Fingerprints(RhinoDoc doc) {
         System.Collections.Generic.Dictionary<Guid, (uint Crc, BoundingBox Bounds)> definitions = [];
-        System.Collections.Generic.HashSet<Guid> ancestors = [];
         Func<RhinoObject, ObjectAttributes, uint, uint> attributes = AttributeReader(doc);
-        return Placed;
+        return item => Placed(item, []);
 
-        (uint Crc, BoundingBox Bounds) Placed(RhinoObject item) {
+        (uint Crc, BoundingBox Bounds) Placed(RhinoObject item, HashSet<Guid> ancestors) {
             GeometryBase geometry = item.Geometry;
             ObjectAttributes style = item.Attributes;
             uint crc = RhinoMath.CRC32(attributes(item, style, geometry.DataCRC(0u)), style.DrawColor(doc).ToArgb());
             uint appearance = MaterialCrc(item, MaterialCrc(item, crc, front: true), front: false);
-            if (item is not InstanceObject { InstanceDefinition: { } definition } instance)
-                return (appearance, geometry.GetBoundingBox(accurate: false));
-
-            if (!definitions.TryGetValue(definition.Id, out (uint Crc, BoundingBox Bounds) nested)) {
-                if (!ancestors.Add(definition.Id))
-                    return (appearance, geometry.GetBoundingBox(accurate: false));
-                nested = ReadDefinition(definition);
-            }
-
-            BoundingBox placed = nested.Bounds;
-            placed.Transform(instance.InstanceXform);
-            return (RhinoMath.CRC32(appearance, unchecked((int)nested.Crc)), placed);
+            return item switch {
+                InstanceObject { InstanceDefinition: { } definition } instance when !ancestors.Contains(definition.Id)
+                    => Instance(appearance, instance.InstanceXform, definitions.TryGetValue(definition.Id, out (uint Crc, BoundingBox Bounds) known)
+                        ? known : ReadDefinition(definition, ancestors)),
+                _ => (appearance, geometry.GetBoundingBox(accurate: false)),
+            };
         }
 
-        (uint Crc, BoundingBox Bounds) ReadDefinition(InstanceDefinition definition) {
-            try {
-                (uint Crc, BoundingBox Bounds) found = definition.GetObjects().OrderBy(static item => item.Id).Select(Placed)
-                    .Aggregate((Crc: 0u, Bounds: BoundingBox.Empty), static (held, next) =>
-                        (RhinoMath.CRC32(held.Crc, unchecked((int)next.Crc)), BoundingBox.Union(held.Bounds, next.Bounds)));
-                definitions.Add(definition.Id, found);
-                return found;
-            } finally {
-                ignore(ancestors.Remove(definition.Id));
-            }
+        (uint Crc, BoundingBox Bounds) ReadDefinition(InstanceDefinition definition, HashSet<Guid> ancestors) {
+            HashSet<Guid> path = ancestors.Add(definition.Id);
+            (uint Crc, BoundingBox Bounds) found = definition.GetObjects().OrderBy(static item => item.Id).Select(item => Placed(item, path))
+                .Aggregate((Crc: 0u, Bounds: BoundingBox.Empty), static (held, next) =>
+                    (RhinoMath.CRC32(held.Crc, unchecked((int)next.Crc)), BoundingBox.Union(held.Bounds, next.Bounds)));
+            definitions.Add(definition.Id, found);
+            return found;
         }
+
+        static (uint Crc, BoundingBox Bounds) Instance(uint crc, Transform placement, (uint Crc, BoundingBox Bounds) definition)
+            => (RhinoMath.CRC32(crc, unchecked((int)definition.Crc)), placement.TransformBoundingBox(definition.Bounds));
     }
 
     private static uint MaterialCrc(RhinoObject item, uint crc, bool front) {
-        if (item.GetRenderMaterial(front) is { } paint) return RhinoMath.CRC32(crc, unchecked((int)paint.RenderHash));
-        using Material? material = item.GetMaterial(front);
-        return material?.DataCRC(crc) ?? crc;
+        return Optional(item.GetRenderMaterial(front))
+            .Map(paint => RhinoMath.CRC32(crc, unchecked((int)paint.RenderHash)))
+            .IfNone(FromObjectMaterial);
+
+        uint FromObjectMaterial() {
+            using Material? material = item.GetMaterial(front);
+            return material?.DataCRC(crc) ?? crc;
+        }
     }
 
     private static Func<RhinoObject, ObjectAttributes, uint, uint> AttributeReader(RhinoDoc doc)

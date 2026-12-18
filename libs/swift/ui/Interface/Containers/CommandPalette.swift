@@ -93,7 +93,7 @@ private struct WindowCommandPalette: ViewModifier {
                 }
             }
         }.environment(\.commandCenter, center).observeWindow(onEvent: { event, _ in dispatch.handleWindowEvent(event, center: center) }) { window in dispatch.attach(to: window, center: center) }
-            .onChange(of: installation, initial: true) {
+            .onChange(of: installation, initial: true) { [weak failureBox] in
                 center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage) { [weak controller = overlays, weak failureBox] error in
                     switch (failureBox?.handler, controller, mount) {
                     case (let handler?, _, _): handler(error)
@@ -171,8 +171,8 @@ struct CommandPaletteView: View {
         return HStack(spacing: theme.spacing.sm) {
             Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
             NativeSingleLineField(
-                text: $query, accessibilityLabel: placeholder.resolved(in: locale), accessibilitySubrole: .searchField, font: font, textColor: ink, initiallyFocused: true,
-                isFocused: $searchFocused, isComposing: $isComposing,
+                text: $query, accessibilityLabel: placeholder.resolved(in: locale), accessibilitySubrole: .searchField, font: font, textColor: ink, initiallyFocused: true, isFocused: $searchFocused,
+                isComposing: $isComposing,
                 commands: NativeFieldCommands(
                     onSubmit: { _ in
                         switch highlightedID.flatMap({ eligibleIDs.contains($0) ? $0 : nil }) ?? eligibleIDs.first {

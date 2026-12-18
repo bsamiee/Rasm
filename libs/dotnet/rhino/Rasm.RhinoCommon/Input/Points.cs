@@ -141,7 +141,9 @@ public sealed record PointMove(Point3d At, Option<PointSnap> Snap, ViewFrame Vie
                typed) { WindowPoint = args.WindowPoint };
 
     internal PointMove On(Option<FaceHit> face) => this with {
-        At = face.Map(static hit => hit.At).IfNone(At), Face = face, RawPoint = face.Map(_ => Resolved),
+        At = face.Map(static hit => hit.At).IfNone(At),
+        Face = face,
+        RawPoint = face.Map(_ => Resolved),
     };
 }
 
@@ -298,7 +300,7 @@ public sealed record PointRequest : Request<PointPick> {
            from shown in new WidgetDefinition<Atom<Option<PointMove>>>(state => state.Value.Value.Filter(static move => move.At.IsValid).Map(preview).IfNone(Widget.Empty))
                .Show(new WidgetSource<Atom<Option<PointMove>>>.State(StateSource.Held(hovered), new WidgetHost.Drawn(doc)))
            select Seq(
-               PointHandler.MouseMove((PointMove move) => rendered.ValueIO.Bind(previous => when(previous != Some(move),
+               PointHandler.MouseMove(move => rendered.ValueIO.Bind(previous => when(previous != Some(move),
                    shown.Refreshed.Bind(_ => rendered.SwapIO(_ => Some(move))).Map(static _ => unit)).As())),
                modelPass
                    ? PointHandler.PostDraw((args, _) => shown.Draw(args.Display))
@@ -328,9 +330,9 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TransformPick, IO<T>> answered)
         => IO.env.Bind(scope => Objects.Filled.Bind(listed => Point.Asked<TransformGetter, T>(doc, asked,
-                (Atom<Option<PointMove>> hovered) => new TransformGetter(doc, Point.Guide, Transform, hovered),
-                (TransformGetter getter, bool release) => Got(getter, listed, release),
-                (TransformGetter getter, Atom<Option<PointMove>> hovered) => new Route<T>(GetResult.Point, Picked(getter, doc, hovered, scope).Bind(answered)),
+                hovered => new TransformGetter(doc, Point.Guide, Transform, hovered),
+                (getter, release) => Got(getter, listed, release),
+                (getter, hovered) => new Route<T>(GetResult.Point, Picked(getter, doc, hovered, scope).Bind(answered)),
                 needsSamples: true))
             .Bracket());
 

@@ -62,7 +62,6 @@ template <auto Transfer>
                 .length = std::span{data}.size_bytes(),
                 .stride = static_cast<std::size_t>(width) * sizeof(float),
                 .region = {.x = 0, .y = 0, .width = width, .height = height},
-                .format = 0U,
                 .pixel_size = sizeof(float),
                 .bottom_up = false,
                 .reserved = {}

@@ -52,16 +52,16 @@ internal sealed class WidgetHistory {
     }
 }
 
-internal sealed class WidgetMotion(HashMap<Key, object> prior, NodaTime.Duration now = default, bool keyframed = false) {
+internal sealed class WidgetMotion(HashMap<Key, object> prior, Option<NodaTime.Duration> time = default, bool keyframed = false) {
     private sealed record RunningCycle(MotionCycle Cycle, NodaTime.Duration Start);
 
     internal HashMap<Key, object> Channels { get; private set; }
     internal bool Moving { get; private set; }
-    internal NodaTime.Duration Now { get; } = now;
+    internal NodaTime.Duration Now => time.IfNone(NodaTime.Duration.Zero);
     internal bool Keyframed { get; } = keyframed;
 
-    internal T Sample<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
-        => Keyframed ? target : Retargeted(key, target, now, curve);
+    internal T Sample<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at = default) where T : notnull, IInterpolated<T>
+        => Keyframed ? target : (at | time).Map(now => Retargeted(key, target, now, curve)).IfNone(target);
 
     internal Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T>
         => prior.Find(key).Bind(static held => Optional(held as Morph<T>)).Map(static held => held.To);
@@ -72,19 +72,19 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior, NodaTime.Duration
             : prior.Find(key).Bind(static held => Optional(held as Morph<T>))
                 .Map(held => held.Retargeted(target, now, curve)).IfNone(() => new Morph<T>(target, target, now, curve));
         Channels = Channels.AddOrUpdate(key, motion);
-        Moving |= !motion.From.Equals(motion.To) && !motion.Settled(now);
+        Moving |= time.IsSome && !motion.From.Equals(motion.To) && !motion.Settled(now);
         return motion.At(now);
     }
 
-    internal Option<Fraction> Sample(Key key, MotionCycle cycle, NodaTime.Duration now)
-        => Keyframed ? cycle.At(Now) : Progressed(key, cycle, now);
+    internal Option<Fraction> Sample(Key key, MotionCycle cycle, Option<NodaTime.Duration> at = default)
+        => Keyframed ? cycle.At(Now) : (at | time).Bind(now => Progressed(key, cycle, now));
 
     private Option<Fraction> Progressed(Key key, MotionCycle cycle, NodaTime.Duration now) {
         RunningCycle running = prior.Find(key).Bind(static held => Optional(held as RunningCycle))
             .Filter(held => held.Cycle == cycle).IfNone(() => new RunningCycle(cycle, now));
         Option<Fraction> progress = cycle.At(now - running.Start);
         Channels = Channels.AddOrUpdate(key, running);
-        Moving |= progress.IsSome;
+        Moving |= time.IsSome && progress.IsSome;
         return progress;
     }
 }
@@ -144,18 +144,24 @@ public sealed record WidgetState<TState> where TState : notnull {
     public Shaping Shaping => Theme.Map(static theme => theme.Host.Shaping).IfNone(_shaping);
 
     public T Sampled<T>(Key key, T target, TimingCurve curve) where T : notnull, IInterpolated<T>
-        => Sampled(key, target, Transitions.Now, curve);
+        => Sampled(key, target, curve, None);
 
     public T Sampled<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
-        => Transitions.Sample(_scope.Keyed(key), target, now, Theme.Exists(static theme => theme.Motion != MotionLevel.Full) ? s_instant : curve);
+        => Sampled(key, target, curve, Some(now));
+
+    private T Sampled<T>(Key key, T target, TimingCurve curve, Option<NodaTime.Duration> at) where T : notnull, IInterpolated<T>
+        => Transitions.Sample(_scope.Keyed(key), target, Theme.Exists(static theme => theme.Motion != MotionLevel.Full) ? s_instant : curve, at);
 
     public Option<T> Destination<T>(Key key) where T : notnull, IInterpolated<T> => Transitions.Destination<T>(_scope.Keyed(key));
 
-    public Option<Fraction> Sampled(Key key, MotionCycle cycle) => Sampled(key, cycle, Transitions.Now);
+    public Option<Fraction> Sampled(Key key, MotionCycle cycle) => Sampled(key, cycle, None);
 
     public Option<Fraction> Sampled(Key key, MotionCycle cycle, NodaTime.Duration now)
+        => Sampled(key, cycle, Some(now));
+
+    private Option<Fraction> Sampled(Key key, MotionCycle cycle, Option<NodaTime.Duration> at)
         => Transitions.Keyframed || Theme.Exists(static theme => theme.Motion == MotionLevel.Full)
-            ? Transitions.Sample(_scope.Keyed(key), cycle, now)
+            ? Transitions.Sample(_scope.Keyed(key), cycle, at)
             : None;
 
     public double Width(string text, double size, Font.FontWeight weight)

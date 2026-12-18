@@ -71,4 +71,13 @@ public sealed class DetailSitingTests {
         });
         Assert.True(LensOutline.Of([new(0.2d, 0.2d), new(0.8d, 0.2d), new(0.8d, 0.8d)]).IsNone);
     }
+
+    [Fact]
+    public void AClippedFootprintReachesFartherAlongItsCornerThanADisc() {
+        Vector2d diagonal = new Vector2d(1d, 1d) / double.Sqrt(2d);
+        DetailFootprint square = s_disc with { Outline = LensOutline.Of([new(-1d, -1d), new(1d, -1d), new(1d, 1d), new(-1d, 1d)]) };
+
+        Assert.Equal(Radius, s_disc.Reach(diagonal), 12);
+        Assert.Equal(Radius * double.Sqrt(2d), square.Reach(diagonal), 9);
+    }
 }

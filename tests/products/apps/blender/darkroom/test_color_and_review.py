@@ -5,11 +5,13 @@ from types import SimpleNamespace
 
 import bpy
 from expression import NOTHING, Ok, Some
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
+from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import CallOp, PreviewSampler
 from rasm.testing import raised, refused, settled
@@ -34,7 +36,7 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
     names = ("Film", "Film Nostalgia", "Film Silver")
     assert set(config.getViewTransformNames()) - set(ocio_config.getViewTransformNames()) == set(names)
 
-    space = darkroom.module("rasm.imaging.color.film").Film.space
+    space = settled(darkroom.module("rasm.imaging.color.film").Film.space.space_name(config))
     to_scene = PyOpenColorIO.ColorSpaceTransform(src=space, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
     from_display = PyOpenColorIO.ColorSpaceTransform(src=space, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)
     ramp = numpy.repeat(numpy.array([0.0, 0.02, 0.18, 1.0, 4.0, 16.0], dtype=numpy.float32)[:, None], 3, axis=-1)
@@ -233,9 +235,20 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(dark
     charts = next(row for row in darkroom.results.rows if isinstance(row, darkroom.results.FrameCharts))
     manager = bpy.context.window_manager
     assert manager is not None
+    window = manager.windows[0]
+    area = max(window.screen.areas, key=lambda entry: entry.width * entry.height)
+    area.type = "IMAGE_EDITOR"
+    editor = area.spaces.active
+    assert isinstance(editor, bpy.types.SpaceImageEditor)
+    configure_cycles_cpu(camera_scene, resolution=(8, 8))
+    with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
+        assert bpy.ops.render.render() == {"FINISHED"}
+    editor.image = camera_scene.render_image
+    slot = darkroom.results.shown_slot(camera_scene, editor.image)
+    assert slot is not None
 
     def framed() -> object:
-        with bpy.context.temp_override(window=manager.windows[0], scene=camera_scene):
+        with bpy.context.temp_override(window=window, area=area, scene=camera_scene):
             return settled(charts.read(darkroom.identity, lambda _: True, lambda _switches, frame: Ok(Some(frame.source.pixels))))
 
     assert framed() == NOTHING
@@ -245,7 +258,8 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(dark
     exr_path = tmp_path / "captured.exr"
     settled(darkroom.images.ImageFile(pixels=plane, colorspace=linear).written(exr_path, darkroom.images.Storage(), {}, ocio_config))
     multilayer = settled(darkroom.module("rasm.imaging.files.multilayer").Multilayer.read(exr_path))
-    completed = darkroom.render.CompletedRender.stored(multilayer, ocio_config, space=Some(linear), raw=Some(darkroom.render.RenderSource(space=linear)))
+    stored = darkroom.render.CompletedRender.stored(multilayer, ocio_config, space=Some(linear), raw=Some(darkroom.render.RenderSource(space=linear)))
+    completed = msgspec.structs.replace(stored, slot=slot)
     consumer = settled(charts.captured(darkroom.identity, camera_scene, ocio_config))
     settled(consumer(completed))
 

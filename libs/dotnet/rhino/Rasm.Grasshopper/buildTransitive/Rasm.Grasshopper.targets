@@ -56,7 +56,7 @@
         <ParameterGroup>
             <AssemblyPath Required="true" />
             <ExplicitIds ParameterType="Microsoft.Build.Framework.ITaskItem[]" />
-            <OutputFile Required="true" />
+            <Keywords ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
         </ParameterGroup>
         <Task>
             <Reference Include="$(_GrasshopperImmutableRef)" />
@@ -64,26 +64,20 @@
             <Using Namespace="System.Reflection.Metadata" />
             <Using Namespace="System.Reflection.PortableExecutable" />
             <Code Type="Fragment" Language="cs"><![CDATA[
-                var explicitEntries = (ExplicitIds ?? Array.Empty<ITaskItem>())
+                var specified = (ExplicitIds ?? Array.Empty<ITaskItem>())
                     .Select(item => (item.ItemSpec ?? string.Empty).Trim())
                     .Where(text => text.Length > 0)
-                    .Select(text => (Text: text, Valid: Guid.TryParse(text, out var id), Id: id))
+                    .Select(text => (Text: text, Id: Guid.TryParse(text, out var id) ? (Guid?)id : null))
                     .ToArray();
-                var invalid = explicitEntries.FirstOrDefault(entry => !entry.Valid);
-                if (invalid.Text != null)
-                {
-                    Log.LogError("GrasshopperIoId item '{0}' is not a valid GUID.", invalid.Text);
-                    return false;
-                }
+                Array.ForEach(specified.Where(entry => entry.Id == null).ToArray(),
+                    entry => Log.LogError("GrasshopperIoId item '{0}' is not a valid GUID.", entry.Text));
 
-                IEnumerable<string> ReadAssemblyIds(string path)
+                IEnumerable<Guid> ReadAssemblyIds(string path)
                 {
-                    if (!File.Exists(path)) return Array.Empty<string>();
-                    using var stream = File.OpenRead(path);
-                    using var peReader = new PEReader(stream);
-                    if (!peReader.HasMetadata) return Array.Empty<string>();
-                    var reader = peReader.GetMetadataReader();
-                    return reader.CustomAttributes
+                    using var stream = File.Exists(path) ? File.OpenRead(path) : null;
+                    using var peReader = stream == null ? null : new PEReader(stream, PEStreamOptions.LeaveOpen);
+                    var reader = peReader?.HasMetadata == true ? peReader.GetMetadataReader() : null;
+                    return reader == null ? Array.Empty<Guid>() : reader.CustomAttributes
                         .Select(handle => reader.GetCustomAttribute(handle))
                         .Select(attribute => (Attribute: attribute, Type: attribute.Constructor.Kind switch
                         {
@@ -102,39 +96,30 @@
                             var blob = reader.GetBlobReader(entry.Attribute.Value);
                             return blob.RemainingBytes >= 3 && blob.ReadUInt16() == 1 ? blob.ReadSerializedString() : null;
                         })
-                        .Select(raw => !string.IsNullOrWhiteSpace(raw) && Guid.TryParse(raw.Trim(), out var id) ? "ioid:" + id.ToString("D") : null)
-                        .Where(keyword => keyword != null)
+                        .Select(raw => Guid.TryParse(raw, out var id) ? (Guid?)id : null)
+                        .OfType<Guid>()
                         .ToArray();
                 }
 
-                var keywords = explicitEntries
-                    .Select(entry => "ioid:" + entry.Id.ToString("D"))
-                    .Concat(ReadAssemblyIds(AssemblyPath))
-                    .Distinct(StringComparer.Ordinal)
-                    .OrderBy(keyword => keyword, StringComparer.Ordinal)
+                Success = !Log.HasLoggedErrors;
+                Keywords = !Success ? Array.Empty<ITaskItem>() : specified.Select(entry => entry.Id.GetValueOrDefault())
+                    .Concat(ReadAssemblyIds(AssemblyPath)).Distinct()
+                    .Select(id => (ITaskItem)new TaskItem("ioid:" + id.ToString("D")))
                     .ToArray();
-
-                var directory = Path.GetDirectoryName(OutputFile);
-                if (!string.IsNullOrEmpty(directory))
-                    Directory.CreateDirectory(directory);
-
-                var content = keywords.Length == 0 ? string.Empty : string.Join("\n", keywords) + "\n";
-                if (!File.Exists(OutputFile) || !string.Equals(File.ReadAllText(OutputFile), content, StringComparison.Ordinal))
-                    File.WriteAllText(OutputFile, content, new UTF8Encoding(false));
             ]]></Code>
         </Task>
     </UsingTask>
 
-    <Target Name="WriteGrasshopperKeywords" AfterTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
+    <Target Name="WriteGrasshopperKeywords" AfterTargets="CoreCompile" BeforeTargets="WriteYakManifest" DependsOnTargets="ResolveAssemblyReferences"
             Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(DesignTimeBuild)' != 'true' and ('@(ReferencePath->WithMetadataValue('Filename', 'Rasm.Grasshopper'))' != '' or '@(ReferencePath->WithMetadataValue('Filename', 'GrasshopperIO'))' != '' or '@(GrasshopperIoId)' != '')"
             Inputs="$(MSBuildAllProjects);@(IntermediateAssembly)"
             Outputs="$(_GrasshopperKeywordsFile)">
-        <ExtractGrasshopperKeywords AssemblyPath="@(IntermediateAssembly->'%(FullPath)')" ExplicitIds="@(GrasshopperIoId)" OutputFile="$(_GrasshopperKeywordsFile)" />
-    </Target>
-
-    <Target Name="CollectGrasshopperKeywords" AfterTargets="WriteGrasshopperKeywords" BeforeTargets="WriteYakManifest" DependsOnTargets="WriteGrasshopperKeywords"
-            Condition="'$(_IsRhinoPlugInOutput)' == 'true' and '$(DesignTimeBuild)' != 'true'">
-        <ItemGroup Condition="Exists('$(_GrasshopperKeywordsFile)')">
+        <ExtractGrasshopperKeywords AssemblyPath="@(IntermediateAssembly->'%(FullPath)')" ExplicitIds="@(GrasshopperIoId)">
+            <Output TaskParameter="Keywords" ItemName="_GrasshopperKeyword" />
+        </ExtractGrasshopperKeywords>
+        <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_GrasshopperKeywordsFile)'))" />
+        <WriteLinesToFile File="$(_GrasshopperKeywordsFile)" Lines="@(_GrasshopperKeyword)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
             <FileWrites Include="$(_GrasshopperKeywordsFile)" />
             <YakKeywordFile Include="$(_GrasshopperKeywordsFile)" />
         </ItemGroup>

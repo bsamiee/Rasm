@@ -76,8 +76,8 @@ internal static class ThrustDrawing {
     private static readonly ICache<(Standing Standing, Arch Arch, int Bay, Option<Guid> Owner), Widget> s_sections =
         new ConcurrentLruBuilder<(Standing, Arch, int, Option<Guid>), Widget>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
-    private static readonly ICache<(Standing Standing, double Span, int Bay, bool Row, SolvedTheme Theme), (Seq<Readout> Captions, double Width)> s_captions =
-        new ConcurrentLruBuilder<(Standing, double, int, bool, SolvedTheme), (Seq<Readout>, double)>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+    private static readonly ICache<(Standing Standing, double Span, int Bay, bool Row, SolvedTheme Theme), (Seq<Readout> Captions, double Width, int Lines)> s_captions =
+        new ConcurrentLruBuilder<(Standing, double, int, bool, SolvedTheme), (Seq<Readout>, double, int)>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
     internal static Option<(int Bay, int Bed)> SelectedBed(Option<Key> hovered, Guid owner) => hovered.Bind(key => key switch {
         Key.Path { Segments: [.., var scope, var target, Key.Ordinal { Index: <= int.MaxValue and var bay }, Key.Ordinal { Index: <= int.MaxValue and var bed }] }
@@ -193,7 +193,7 @@ internal static class ThrustDrawing {
         int selectedBay = (picked.Map(static held => held.Bay) | (edited | stone).Map(static _ => 0) | prior)
             .Filter(index => index >= 0 && index < bays.Count).IfNone(middle);
         int pinnedBay = primary ? state.Sampled(focus, new BayFocus(selectedBay), s_instant).Index : selectedBay;
-        return Monoid.combine(bays.Map((bay, index) => Request(bay, held => DrawBay(bay, index, held),
+        return Monoid.combine((stoneReadout ? bays.Take(1) : bays).Map((bay, index) => Request(bay, held => DrawBay(bay, index, held),
             inspecting && primary && index == pinnedBay ? Some<Func<Widget>>(() => ArchDetail.Inspect(state)) : None,
             readout: !stoneReadout)));
 
@@ -212,7 +212,7 @@ internal static class ThrustDrawing {
             Option<int> contact = index == pinnedBay ? selectedBed | stone.Bind(at =>
                 from left in standing.AtBed(at)
                 from right in standing.AtBed(at + 1)
-                select left.Pressure >= right.Pressure ? left.Ordinal : right.Ordinal) : None;
+                select left.Pressure.CompareTo(right.Pressure) >= 0 ? left.Ordinal : right.Ordinal) : None;
             Widget line = Section(standing, bay, index, contact, arch.Thrust ? Some(arch.Owner) : None);
             Key arrival = new Key.Path([s_sweep, Owner(arch.Owner), new Key.Ordinal((uint)index), new Key.Named(standing.Stands ? "Compression" : "Departure")]);
             Option<Fraction> phase = arch.Thrust && arch.Menu.IsNone && !state.Held ? state.Sampled(arrival, s_arrival) : None;
@@ -352,34 +352,40 @@ internal static class ThrustDrawing {
         Widget Placed(double scale) {
             double plotWidth = (forces.High.Real - forces.Low.Real) * scale;
             double plotHeight = (forces.High.Imaginary - forces.Low.Imaginary) * scale;
-            double lead = font * 1.3d;
-            double height = size + 9d * lead + 5d * gap;
-            Readout heading = row ? Readout.Of($"Thrust polygon · Bay {bay + 1}") : "Thrust polygon";
+            double lead = font * 1.32d;
+            Readout heading = row ? Readout.Of($"Force polygon · Bay {bay + 1}") : "Force polygon";
+            static Readout PushAt(Complex force) => Readout.Of(double.Abs(force.Real), Scale.Percent.Notation);
             Readout support = standing.Stands
-                ? Readout.Of($"Span push · Left {Readout.Of(double.Abs(forces.Forces[0].Real), Scale.Percent.Notation)}  ·  Right {Readout.Of(double.Abs(forces.Forces[^1].Real), Scale.Percent.Notation)}")
+                ? Readout.Of($"Along-span reactions · Left {PushAt(forces.Forces[0])}  ·  Right {PushAt(forces.Forces[^1])}")
                 : "Trial resultants";
+            Readout hint = "Hover a marker · Control for detail";
             WidgetStyle text = new() { FontSize = Some<Scalar>(font), Weight = Font.FontWeight.Normal, Fill = WidgetStyleSheet.Tint(s_paper, 0d) };
-            WidgetStyle title = text with { Weight = Font.FontWeight.Semibold, Ink = Some<WidgetPaint>(Ink(standing.Limiting)) };
+            WidgetStyle title = text with { Weight = Font.FontWeight.Semibold };
             ColorBinding datum = s_ink.With(new ColorModifier.Mix(s_paper, 0.32d));
-            (Seq<Readout> captions, double captionWidth) = s_captions.GetOrAdd((standing, arch.Length, bay, row, theme), _ => {
+            (Seq<Readout> captions, double captionWidth, int captionLines) = s_captions.GetOrAdd((standing, arch.Length, bay, row, theme), _ => {
                 Seq<Readout> words = standing.Beds.Map(bed => Caption(bed, standing, arch, bay, row, theme.Host.Format)).Strict();
-                return (words, words.Max(readout => Width(readout, text)));
+                return (words, words.Max(readout => Width(readout, text)), words.Max(readout => Lines(readout).Length));
             });
-            double width = Seq(17d * font, size + 3d * font, captionWidth, Width(summary, text), Width(heading, title), Width(support, text)).Max()
+            double summaryHeight = Lines(summary).Length * lead;
+            double height = size + summaryHeight + (captionLines + 2d) * lead + 7d * gap;
+            double width = Seq(size + 3d * font, captionWidth, Width(hint, text), Width(summary, text), Width(heading, title), Width(support, text)).Max()
                 + 4d * gap;
             return ArchDetail.InViewport(state,
                 viewport => GraphAnchor(viewport, anchor, width, height, gap, row).Match(
                     Some: site => Plot(site.Origin).In(viewport) + Details([site.Bounds]),
                     None: Unplaced), Unplaced) + Bearings(standing, arch, scale, font);
 
-            double Width(Readout words, WidgetStyle style) => words.Written(theme.Host.Format, ScalarScope.Still).Split('\n')
-                .Max(line => state.Width(line, font, style));
+            string[] Lines(Readout words) => words.Written(theme.Host.Format, ScalarScope.Still).Split('\n');
+            double Width(Readout words, WidgetStyle style) => Lines(words).Max(line => state.Width(line, font, style));
 
             Widget Plot(Point3d origin) {
                 PartFrame frame = new PartFrame.Facing(origin);
-                double top = height / 2d - gap;
+                double top = height / 2d - 1.5d * gap;
                 double plotTop = top - lead - 2d * gap;
                 double plotBottom = plotTop - size;
+                double reactions = plotBottom - gap;
+                double facts = reactions - lead - gap;
+                double focused = facts - summaryHeight - 0.5d * gap;
                 double baseY = (plotTop + plotBottom - plotHeight) / 2d;
                 double dataLeft = -plotWidth / 2d;
                 ScalarPoint Graph(Complex value) => new(dataLeft + (value.Real - forces.Low.Real) * scale,
@@ -391,8 +397,9 @@ internal static class ThrustDrawing {
                 WidgetPart plate = Handles.Plate(origin, Vector2d.Zero, new Vector2d(width, height)) with {
                     Style = s_chart with {
                         Stroke = Some<WidgetPaint>(Fade(s_ink, 0.26d)), Width = Some<Scalar>(0.75d),
-                        Fill = WidgetStyleSheet.Tint(s_paper.With(new ColorModifier.Mix(s_ink, 0.045d)), 0.97d),
-                        Corners = Corners.Round(5f).ThrowIfFail(),
+                        Fill = GuideDrawing.Wash(s_paper.With(new ColorModifier.Mix(s_ink, 0.045d)), 0.97d, 0.94d),
+                        Corners = Corners.Round(6f).ThrowIfFail(), Shadow = new WidgetShadow(new Vector2d(0d, -5d), 13d, 0.17d),
+                        Leave = ArchMotion.Leaving,
                     },
                 };
                 Seq<WidgetPart> axes = [
@@ -410,40 +417,51 @@ internal static class ThrustDrawing {
                         Stroke = Some<WidgetPaint>(Ink(pressure)), Width = Some<Scalar>(1.4d), Dash = Broken(pressure),
                     });
                 });
-                Seq<WidgetPart> marks = standing.Beds.Bind(bed => {
-                    double lit = inspected == Some(bed.Ordinal) ? 1d : 0d;
-                    ScalarPoint point = points[bed.Ordinal];
-                    WidgetPart marker = Marker(point, bed.Pressure, bed.IsBearing, lit, s_chart) with {
-                        HoverInstance = Some(BedKey(owner, bay, bed.Ordinal)), Tooltip = "Hold Control for bed detail",
-                    };
-                    return bed.IsBearing || lit > 0d ? Seq(Stroke(new Primitive.Path(pole, point), ray with {
-                        Stroke = Some<WidgetPaint>(Ink(bed.Pressure)), Width = Some(1d + lit), Opacity = Some<Scalar>(0.65d + 0.35d * lit),
-                    }), marker) : Seq(marker);
-                });
+                Seq<WidgetPart> marks = standing.Beds.Map(bed => Marker(points[bed.Ordinal], bed.Pressure, bed.IsBearing, 0d, s_chart) with {
+                    HoverInstance = Some(BedKey(owner, bay, bed.Ordinal)), Tooltip = "Hold Control for bed detail",
+                }).Strict();
                 double unit = forces.Reach / 4d;
                 double unitWidth = unit * scale;
-                double ruleX = -width / 2d + 2d * gap;
+                double margin = -width / 2d + 2d * gap;
                 double ruleY = (plotTop + plotBottom) / 2d;
-                WidgetPart rule = Stroke(new Primitive.Path(new ScalarPoint(ruleX, ruleY + 2d, 0d), new ScalarPoint(ruleX, ruleY, 0d),
-                    new ScalarPoint(ruleX + unitWidth, ruleY, 0d), new ScalarPoint(ruleX + unitWidth, ruleY + 2d, 0d)), axis);
+                WidgetPart rule = new(
+                    new Primitive.Path(new ScalarPoint(margin, ruleY + 2d, 0d), new ScalarPoint(margin, ruleY, 0d),
+                        new ScalarPoint(margin + unitWidth, ruleY, 0d), new ScalarPoint(margin + unitWidth, ruleY + 2d, 0d)),
+                    new Primitive.Path(new ScalarPoint(margin, focused + 0.5d * gap, 0d), new ScalarPoint(-margin, focused + 0.5d * gap, 0d))) {
+                    Role = WidgetRole.Trace, Style = axis,
+                };
                 Readout ruler = Readout.Of($"{Readout.Of(unit, Scale.Percent.Notation)} of weight");
-                Readout caption = inspected.Bind(captions.At).IfNone("Hold Control over a marker");
                 Seq<WidgetPart> words = [
-                    Words(heading, 0d, top - 0.55d * lead, title),
-                    Words(ruler, ruleX + unitWidth / 2d, ruleY - 0.65d * lead, text with { FontSize = Some<Scalar>(font * 0.86d) }),
-                    Words(support, 0d, plotBottom - 0.6d * lead - gap, text),
-                    Words(summary, 0d, plotBottom - 3.2d * lead - 2d * gap, text),
-                    Words(caption, 0d, -height / 2d + 1.1d * lead + gap, text),
+                    Words(heading, margin, top, title, leading: true),
+                    Words(ruler, margin + unitWidth / 2d, ruleY - 0.65d * lead, text with { FontSize = Some<Scalar>(font * 0.86d) }),
+                    Words(support, margin, reactions, text with { Weight = Font.FontWeight.Semibold }, leading: true),
+                    Words(summary, margin, facts, text, leading: true),
                 ];
-                return new Widget(Seq(plate) + (axes + Seq(rule) + segments + marks + words).Map(part => part with { Frame = frame }));
+                ViewportPlot focus = new(frame, points.Map((point, index) => new PlotPoint(point, (marks[index], captions[index]))).Strict()) {
+                    Picking = new PlotPicking.Targets(),
+                    Caption = (inspected.Bind(captions.At).IfNone(hint),
+                        caption => Words(caption, margin, focused, text with { Ink = Some<WidgetPaint>(datum) }, leading: true)),
+                };
+                return new Widget(Seq(plate) + (axes + rule + segments + words).Map(part => part with { Frame = frame }))
+                    + focus.Draw((point, index, near) => {
+                        Standing.Bed bed = standing.Beds[index];
+                        Scalar lit = inspected == Some(index) ? 1d : near;
+                        WidgetPart spoke = Stroke(new Primitive.Path(pole, point.At), ray with {
+                            Stroke = Some<WidgetPaint>(Ink(bed.Pressure)), Width = Some(1d + lit), Opacity = Some<Scalar>(0.65d + 0.35d * lit),
+                        }).While(bed.IsBearing ? 1d : lit > 0d);
+                        return [spoke, marks[index] with { Style = MarkerStyle(bed.Pressure, bed.IsBearing, lit, s_chart) with { PickboxRadius = 11d } }];
+                    });
             }
         }
     }
 
     private static BedPressure Worse(BedPressure first, BedPressure last) => first.CompareTo(last) >= 0 ? first : last;
 
-    private static WidgetPart Words(Readout words, double x, double y, WidgetStyle style)
-        => new(new Primitive.Label(words, new ScalarPoint(x, y, 0d)) { Priority = 42 }) { Role = WidgetRole.Content, Style = style };
+    private static WidgetPart Words(Readout words, double x, double y, WidgetStyle style, bool leading = false)
+        => new(new Primitive.Label(words, new ScalarPoint(x, y, 0d)) {
+            Priority = 42,
+            Places = leading ? [new LabelPlace(Vector2d.Zero) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Top }] : LabelPlace.On,
+        }) { Role = WidgetRole.Content, Style = style };
 
     private static Option<(Point3d Origin, SKRect Bounds)> GraphAnchor(RhinoViewport viewport, Arch arch, double width, double height, double breathingRoom,
         bool row) {

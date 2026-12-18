@@ -1,5 +1,4 @@
 using System.Drawing;
-using MathNet.Numerics;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
@@ -26,7 +25,7 @@ public closed record ScaleMapping {
             Power { Exponent: var exponent } => Fault.Unless(RhinoMath.IsValidDouble(exponent) && exponent > 0d, RhinoReason.OutOfRange, exponent),
             Log { Base: var radix } => (
                     Fault.Unless(RhinoMath.IsValidDouble(radix) && radix > 1d, RhinoReason.OutOfRange, radix),
-                    Fault.Unless(range.Min > 0d, RhinoReason.OutOfRange, range))
+                    Fault.Unless(RhinoMath.IsValidDouble(range.Min) && range.Min > 0d, RhinoReason.OutOfRange, range))
                 .Apply(static (_, _) => unit).As(),
             SymmetricLog { Threshold: var threshold } => Fault.Unless(RhinoMath.IsValidDouble(threshold) && threshold > 0d, RhinoReason.OutOfRange, threshold),
         };
@@ -36,7 +35,7 @@ public closed record ScaleMapping {
             Linear => value,
             Power { Exponent: var exponent } => double.CopySign(Math.Pow(double.Abs(value), exponent), value),
             Log { Base: var radix } => Math.Log(value, radix),
-            SymmetricLog { Threshold: var threshold } => double.CopySign(SpecialFunctions.Log1p(double.Abs(value) / threshold), value),
+            SymmetricLog { Threshold: var threshold } => double.CopySign(MathNet.Numerics.SpecialFunctions.Log1p(double.Abs(value) / threshold), value),
         };
 
     public Fin<Axis> ToAxis(AxisRange domain, Option<Notation> notation)
@@ -82,7 +81,7 @@ public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) {
                .ToFin(Fault.Of(RhinoReason.Unsupported, (Ramp, Sample: sample)))).As()
            let start = Mapping.Project(Range.T0)
            let span = Mapping.Project(Range.T1) - start
-           from validSpan in Fault.Unless(RhinoMath.IsValidDouble(start) && RhinoMath.IsValidDouble(span) && span != 0d, RhinoReason.Invalid, (Range, Mapping))
+           from validSpan in Fault.Unless(RhinoMath.IsValidDouble(start) && RhinoMath.IsValidDouble(span) && span is not 0d, RhinoReason.Invalid, (Range, Mapping))
            let colors = table.ToArray()
            let ends = OutOfRange switch {
                OutOfRangePolicy.Clamp => Range.IsIncreasing ? (Below: colors[0], Above: colors[last]) : (Below: colors[last], Above: colors[0]),

@@ -1,4 +1,4 @@
-package import AppKit
+internal import AppKit
 internal import Color
 private import CoreGraphics
 internal import Foundation
@@ -80,7 +80,7 @@ private enum SystemColorSpace {
 }
 
 extension NSAppearance {
-    package static func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance? {
+    static func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> NSAppearance? {
         let name: NSAppearance.Name =
             switch (colorScheme, contrast) {
             case (.dark, .increased): .accessibilityHighContrastDarkAqua
@@ -94,7 +94,7 @@ extension NSAppearance {
 }
 
 extension NSColor {
-    package func resolvedPerceptualColor(in appearance: NSAppearance) -> PerceptualColor? {
+    func resolvedPerceptualColor(in appearance: NSAppearance) -> PerceptualColor? {
         var resolved: PerceptualColor?
         appearance.performAsCurrentDrawingAppearance {
             resolved =
@@ -102,14 +102,12 @@ extension NSColor {
                 case .linear(let space):
                     usingColorSpace(space).map { converted in
                         PerceptualColor(
-                            gamut: .sRGB, linear: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)),
-                            alpha: Double(converted.alphaComponent))
+                            gamut: .sRGB, linear: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)), alpha: Double(converted.alphaComponent))
                     }
                 case .encoded(let space):
                     usingColorSpace(space).map { converted in
                         PerceptualColor(
-                            gamut: .sRGB, encoded: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)),
-                            alpha: Double(converted.alphaComponent))
+                            gamut: .sRGB, encoded: SIMD3(Double(converted.redComponent), Double(converted.greenComponent), Double(converted.blueComponent)), alpha: Double(converted.alphaComponent))
                     }
                 }
         }

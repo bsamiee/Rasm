@@ -4,6 +4,7 @@ using Metal;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
+using Rasm.Traversals;
 using Rasm.UI.Eto.Panes;
 using Rasm.UI.Media;
 using Rasm.UI.Rendering;
@@ -93,7 +94,7 @@ public static class MetalImages {
             .Bind(reference => Try.lift(() => Pixmapped(reference, info)).Run().MapFail(error => fun(reference.Dispose)().Return(error)));
 
     private static Fin<SKImage> Pixmapped(TextureLease reference, SKImageInfo info) {
-        using SKPixmap? pixels = reference.Texture is { Buffer: { Contents: not 0 and var address }, BufferOffset: var offset, BufferBytesPerRow: var stride }
+        using SKPixmap? pixels = reference.Texture is { Buffer.Contents: not 0 and var address, BufferOffset: var offset, BufferBytesPerRow: var stride }
             ? new SKPixmap(info, address + (nint)offset, (int)stride)
             : null;
         return Optional(pixels).ToFin(Fault.Of(RhinoReason.Unsupported, reference.Shape))
@@ -103,8 +104,8 @@ public static class MetalImages {
     // --- [MAPPING]
 
     private static Fin<TextureLease> Mapped(TextureLease owner)
-        => owner.Retain().ToFin(Fault.Of(RhinoReason.Missing, owner.Shape)).Bind(source => source.Texture switch {
-            { Buffer.StorageMode: MTLStorageMode.Shared } => Fin.Succ(source),
+        => owner.Retain().ToFin(Fault.Of(RhinoReason.Missing, owner.Shape)).Bind<TextureLease>(source => source.Texture switch {
+            { Buffer.StorageMode: MTLStorageMode.Shared } => source,
             var texture => Try.lift(() => Staged(source, texture)).Run(),
         });
 
@@ -128,15 +129,15 @@ public static class MetalImages {
     private static Fin<Unit> Blitted(IMTLCommandQueue queue, IMTLTexture texture, IMTLTexture target, MTLRegion region) {
         using IMTLCommandBuffer? commands = queue.CommandBuffer();
         using IMTLBlitCommandEncoder? blit = commands?.BlitCommandEncoder;
-        if ((commands, blit) is not ({ } buffer, { } encoder))
-            return Fault.Of(RhinoReason.Declined, queue.Device.Name);
-        encoder.CopyFromTexture(texture, 0, 0, region.Origin, region.Size, target, 0, 0, region.Origin);
-        encoder.EndEncoding();
-        buffer.Commit();
-        buffer.WaitUntilCompleted();
-        return buffer.Status switch {
-            MTLCommandBufferStatus.Completed => unit,
-            var status => Fault.Of(RhinoReason.Failed, status, inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error)))),
+        return (commands, blit) switch {
+            ({ } buffer, { } encoder) => (from copied in IO.lift(() =>
+                    encoder.CopyFromTexture(texture, 0, 0, region.Origin, region.Size, target, 0, 0, region.Origin)).Ensuring(IO.lift(encoder.EndEncoding))
+                from committed in IO.lift(buffer.Commit)
+                from waited in IO.lift(buffer.WaitUntilCompleted)
+                from completed in IO.lift(() => Fault.Unless(buffer.Status is MTLCommandBufferStatus.Completed, RhinoReason.Failed, buffer.Status,
+                    inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error)))))
+                select unit).RunSafe(),
+            _ => Fault.Of(RhinoReason.Declined, queue.Device.Name),
         };
     }
 

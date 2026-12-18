@@ -70,13 +70,15 @@ internal readonly record struct Box2d(Interval X, Interval Y) {
     internal double Overlap(Box2d other)
         => double.Max(0d, double.Min(X.T1, other.X.T1) - double.Max(X.T0, other.X.T0)) * double.Max(0d, double.Min(Y.T1, other.Y.T1) - double.Max(Y.T0, other.Y.T0));
 
-    internal double Crossing(Vector2d start, Vector2d toward)
-        => (from atX in Slab(start.X, toward.X, X)
-            from atY in Slab(start.Y, toward.Y, Y)
-            let enter = double.Max(0d, double.Max(atX.T0, atY.T0))
-            let exit = double.Min(1d, double.Min(atX.T1, atY.T1))
-            where enter <= exit
-            select Depth(start + toward * double.Lerp(enter, exit, 0.5d))).IfNone(0d);
+    internal double Crossing(Vector2d start, Vector2d toward) {
+        Box2d box = this;
+        return (from atX in Slab(start.X, toward.X, X)
+                from atY in Slab(start.Y, toward.Y, box.Y)
+                let enter = double.Max(0d, double.Max(atX.T0, atY.T0))
+                let exit = double.Min(1d, double.Min(atX.T1, atY.T1))
+                where enter <= exit
+                select box.Depth(start + toward * double.Lerp(enter, exit, 0.5d))).IfNone(0d);
+    }
 
     internal Seq<(Vector2d From, Vector2d To)> Edges
         => Seq((From: new Vector2d(X.T0, Y.T0), To: new Vector2d(X.T1, Y.T0)), (From: new Vector2d(X.T1, Y.T0), To: new Vector2d(X.T1, Y.T1)),
@@ -106,7 +108,7 @@ internal sealed class LensOutline {
     internal static Option<LensOutline> Of(Seq<Vector2d> corners) {
         Seq<Vector2d> points = corners.Strict();
         Seq<(Vector2d From, Vector2d Along)> edges = points.Zip(points.Tail + points.Take(1))
-            .Map(static edge => (From: edge.Item1, Along: edge.Item2 - edge.Item1)).Filter(static edge => edge.Along.SquareLength > 0d).Strict();
+            .Map(static edge => (From: edge.First, Along: edge.Second - edge.First)).Filter(static edge => edge.Along.SquareLength > 0d).Strict();
         return points.Count >= 3 && edges.Count >= 3 && points.ForAll(static corner => corner.IsValid && double.Abs(corner.X) <= 1d && double.Abs(corner.Y) <= 1d)
             ? Some(new LensOutline(points, edges, Box2d.Spanning(points))).Filter(static outline => outline.Signed(Vector2d.Zero) > 0d)
             : None;
@@ -120,7 +122,7 @@ internal sealed class LensOutline {
     private static Option<LensOutline> Cached(Curve clip, double pixels) {
         ICache<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>> cache = s_traced.GetOrAdd(clip, static _ =>
             new ConcurrentLruBuilder<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>>().WithCapacity(8).Build());
-        (uint, uint, double) key = (clip.DataCRC(0u), clip.DataCRC(1u), double.Round(pixels, 2));
+        (uint, uint, double) key = (clip.DataCRC(0u), clip.DataCRC(1u), double.Round(pixels, 2, MidpointRounding.ToEven));
         return cache.TryGet(key, out Option<LensOutline> hit) ? hit : Stored();
 
         Option<LensOutline> Stored() {
@@ -162,8 +164,8 @@ internal sealed class LensOutline {
 
         double Sampled() {
             double nearest = along.SquareLength > 0d ? double.Clamp(-(from * along) / along.SquareLength, 0d, 1d) : 0d;
-            Seq<double> stops = toSeq((Seq(0d, nearest, 1d) + Exits(from, along).Filter(static at => at < 1d)).OrderBy(static at => at)).Strict();
-            return (stops + stops.Zip(stops.Tail).Map(static pair => double.Lerp(pair.Item1, pair.Item2, 0.5d)))
+            Seq<double> stops = toSeq((Seq(0d, nearest, 1d) + Exits(from, along).Filter(static at => at < 1d)).Order()).Strict();
+            return (stops + stops.Zip(stops.Tail).Map(static pair => double.Lerp(pair.First, pair.Second, 0.5d)))
                 .Map(at => Signed(from + along * at))
                 .Max(0d);
         }
@@ -183,7 +185,7 @@ internal sealed class LensOutline {
         => (at - (edge.From + edge.Along * double.Clamp((at - edge.From) * edge.Along / edge.Along.SquareLength, 0d, 1d))).Length;
 
     private static bool Straddles((Vector2d From, Vector2d Along) edge, Vector2d at)
-        => edge.From.Y > at.Y != edge.From.Y + edge.Along.Y > at.Y
+        => (edge.From.Y > at.Y) != (edge.From.Y + edge.Along.Y > at.Y)
             && at.X < edge.From.X + (at.Y - edge.From.Y) * edge.Along.X / edge.Along.Y;
 
     private static double Cross(Vector2d first, Vector2d second) => first.X * second.Y - first.Y * second.X;
@@ -286,10 +288,12 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
             .Max(0d);
 
     private Standing Scored(Vector2d site) {
+        Seq<Box2d> placed = Footprint.Boxes.Map(own => own.Shifted(site)).Strict();
+        double Overlap(Box2d reserved) => placed.Map(own => own.Overlap(reserved)).Sum();
         double encroached = Clear.Map(point => double.Max(0d, Margin + Footprint.Depth(point - site))).Max(0d);
-        double overlapped = Reserved.Sum(reserved => Footprint.Boxes.Sum(own => own.Shifted(site).Overlap(reserved)));
+        double overlapped = Reserved.Map(Overlap).Sum();
         double crowded = Margin > 0d
-            ? double.Max(0d, Reserved.Sum(reserved => Footprint.Boxes.Sum(own => own.Shifted(site).Overlap(reserved.Inflated(Margin)))) - overlapped)
+            ? double.Max(0d, Reserved.Map(reserved => Overlap(reserved.Inflated(Margin))).Sum() - overlapped)
             : 0d;
         double crossed = Obstacles.Map(segment => Footprint.Crossing(segment.From - site, segment.To - site)).Max(0d);
         double turned = Toward.Map(axis => (1d - (site.Length > 0d ? site / site.Length * axis : 0d)) * (Footprint.Support(axis) + Footprint.Support(-axis)) / 2d)

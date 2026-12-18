@@ -380,12 +380,13 @@ internal static class FileRows {
         return new CollectionView<PlannedFile.Print>(new Bound<Seq<PlannedFile.Print>>(key, label, Some(rows), static _ => unitIO), first => {
             Seq<PlannedFile.Print> files = series.Find(first.Destination).IfNone([first]);
             Seq<PlannedFile.Print> written = files.Filter(file => delivery.Written.ContainsKey(file.Destination)).Strict();
-            var grade = plan.Capture.Targets.At(first.Index).Map(target => (Target: target, Stack: GradeFor(plan, target, first)));
+            Option<(OutputTarget Target, Fin<EffectChain> Stack)> grade = plan.Capture.Targets.At(first.Index)
+                .Map(target => (Target: target, Stack: GradeFor(plan, target, first)));
             Option<(FilePath Path, Error Error)> failure = files.Choose(file => delivery.Refused.Find(file.Destination)
                     .Map(error => (file.Destination, error))).Head
                 || grade.Bind(static proof => proof.Stack.Match<Option<Error>>(Succ: static _ => None, Fail: Some)).Map(error => (first.Destination, error));
             bool writing = files.Exists(file => delivery.Writing == Some(file.Destination));
-            var preview = grade.Bind(proof => proof.Stack.ToOption().Map(stack => (proof.Target, Stack: stack)));
+            Option<(OutputTarget Target, EffectChain Stack)> preview = grade.Bind(proof => proof.Stack.ToOption().Map(stack => (proof.Target, Stack: stack)));
             int layers = preview.Map(proof => proof.Target.IncludedLayers(proof.Stack, Some(first.Channels.IfNone([]))).Count).IfNone(0);
             long total = long.CreateSaturating(files.Map(file => (Int128)delivery.Written.Find(file.Destination).IfNone(file.EstimatedBytes)).Sum());
             string size = SizeText(total, written.Count != files.Count);
@@ -442,8 +443,8 @@ internal static class FileRows {
         => from plan in room.Delivery.Plan
            let prints = plan.Files.Choose(static file => Optional(file as PlannedFile.Print))
            let pinned = room.View.OutputProof.Filter(proof => proof.Delivery == Some(plan.Key))
-               .Bind(proof => proof is OutputProof.Planned planned ? Some(FileKey(planned.Path)) : None)
-           from print in (pinned || hovered).Bind(key => prints.Find(file => FileKey(file.Destination) == key)) || prints.Head
+               .Bind(proof => proof is OutputProof.Planned planned ? prints.Find(file => file.Destination == planned.Path) : None)
+           from print in pinned || hovered.Bind(key => prints.Find(file => key.Within(FileKey(file.Destination)))) || prints.Head
            where plan.Capture.Targets.At(print.Index).IsSome
            select print;
 

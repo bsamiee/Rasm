@@ -140,7 +140,7 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(darkroom: SimpleNamespac
     cdl_out = sampler((cdl_entry,), plane)
 
     cdl_xform = PyOpenColorIO.CDLTransform(slope=list(slope), offset=list(offset), power=list(power), sat=sat)
-    bracketed = darkroom.processors.bracketed(PyOpenColorIO.ROLE_COLOR_TIMING, cdl_xform)
+    bracketed = settled(darkroom.processors.bracketed(ocio_config, PyOpenColorIO.ROLE_COLOR_TIMING, cdl_xform))
     expected_cdl = settled(darkroom.processors.converted(ocio_config, bracketed, plane[0, :, :3]))
     assert_pixels_close(cdl_out[0, :, :3], expected_cdl, rtol=2e-3, atol=3e-3, label="cdl-vs-ocio")
 

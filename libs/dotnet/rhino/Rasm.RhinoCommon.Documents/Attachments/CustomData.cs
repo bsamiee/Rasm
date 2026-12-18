@@ -1,12 +1,47 @@
 using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects.Custom;
 using Rhino.FileIO;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Attachments;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public abstract record DocumentFrame {
+    internal abstract IO<bool> Filled(RhinoDoc doc, FileWriteOptions options);
+    internal abstract IO<Unit> Write(RhinoDoc doc, BinaryArchiveWriter writer, FileWriteOptions options);
+    internal abstract IO<Unit> Read(RhinoDoc doc, BinaryArchiveReader reader);
+}
+
+public sealed record ArchiveFrame<T>(
+    uint TypeCode, DictionaryCodec<T> Codec, T Default,
+    Func<RhinoDoc, FileWriteOptions, IO<T>> Held, Func<RhinoDoc, T, IO<Unit>> Restore) : DocumentFrame where T : notnull, IEquatable<T> {
+    public IO<Unit> Writable(RhinoDoc doc)
+        => Newer(doc).Bind(newer => IO.lift(newer.Match<Fin<Unit>>(Some: raw => Codec.Refusal(raw), None: static () => unit)));
+
+    internal override IO<bool> Filled(RhinoDoc doc, FileWriteOptions options)
+        => Newer(doc).Bind(newer => newer.IsSome ? IO.pure(value: true) : Held(doc, options).Map(held => !held.Equals(Default)));
+
+    internal override IO<Unit> Write(RhinoDoc doc, BinaryArchiveWriter writer, FileWriteOptions options)
+        => Newer(doc).Bind(newer => newer.Match(
+            Some: raw => AttachedData.Write(writer, TypeCode, raw),
+            None: () => Held(doc, options).Bind(value => AttachedData.Write(writer, TypeCode, Codec, value))));
+
+    internal override IO<Unit> Read(RhinoDoc doc, BinaryArchiveReader reader)
+        => AttachedData.Read(reader, TypeCode, Codec).Bind(stored => stored switch {
+            Envelope<T, ArchivableDictionary>.Decoded { Value: var value } => Restore(doc, value) >> Forget(doc),
+            Envelope<T, ArchivableDictionary>.Absent => Forget(doc),
+            Envelope<T, ArchivableDictionary>.Newer { Raw: var raw } => IO.lift(() => ignore(doc.RuntimeData[this] = raw)),
+        });
+
+    private IO<Unit> Forget(RhinoDoc doc) => IO.lift(() => ignore(doc.RuntimeData.Remove(this)));
+
+    private IO<Option<ArchivableDictionary>> Newer(RhinoDoc doc) => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<ArchivableDictionary>(this)));
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -71,6 +106,17 @@ public abstract class AttachedDocuments : UserData {
 public static class AttachedData {
 
     // --- [FRAMES]
+
+    public static IO<bool> ShouldWrite(RhinoDoc doc, FileWriteOptions options, Seq<DocumentFrame> frames)
+        => options is { WriteGeometryOnly: false, WriteUserData: true, WriteSelectedObjectsOnly: false }
+            ? frames.ExistsM(frame => frame.Filled(doc, options)).OnMainThread
+            : IO.pure(value: false);
+
+    public static IO<Unit> Write(RhinoDoc doc, BinaryArchiveWriter writer, FileWriteOptions options, Seq<DocumentFrame> frames)
+        => frames.IterM(frame => frame.Write(doc, writer, options)).OnMainThread.Uninterrupted;
+
+    public static IO<Unit> Read(RhinoDoc doc, BinaryArchiveReader reader, FileReadOptions options, Seq<DocumentFrame> frames)
+        => when(options.OpenMode || options.NewMode, frames.IterM(frame => frame.Read(doc, reader))).As().OnMainThread.Uninterrupted;
 
     public static IO<Unit> Write<T>(BinaryArchiveWriter writer, uint typeCode, DictionaryCodec<T> codec, T value)
         => IO.lift(() => codec.ToDictionary(value)).Bind(dictionary => Write(writer, typeCode, dictionary));

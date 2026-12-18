@@ -396,7 +396,12 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     private StageLayout Indexed(HashMap<Key, PaneTree> sampled, HashMap<Key, PaneFrame> sampledFrames) {
         Seq<(PaneFrame Frame, PaneTree Tree)> panes = Frames.Rev().Choose(frame => Trees.Find(frame.Pane).Map(tree => (frame, tree))).Strict();
         HashSet<Seq<Key>> open = toHashSet(Openings.Open.Keys);
-        if (open == SpokenOpenings && panes == Map.Panes && sampled == Map.Sampled && sampledFrames == Map.SampledFrames) return this;
+        return open == SpokenOpenings && panes == Map.Panes && sampled == Map.Sampled && sampledFrames == Map.SampledFrames
+            ? this : SpokenLayout(panes, open, sampled, sampledFrames);
+    }
+
+    private StageLayout SpokenLayout(Seq<(PaneFrame Frame, PaneTree Tree)> panes, HashSet<Seq<Key>> open,
+        HashMap<Key, PaneTree> sampled, HashMap<Key, PaneFrame> sampledFrames) {
         HitMap map = new(panes) { Sampled = sampled, SampledFrames = sampledFrames };
         HashSet<Key> expanded = toHashSet(open.SymmetricExcept(SpokenOpenings).ToSeq().Choose(static path => path.Head));
         HashMap<Key, (AccessibilityTree Tree, PaneTree Source)> built = toHashMap(map.Panes.Map(held => {
@@ -410,9 +415,9 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         HashMap<Key, AccessibilityTree> spoken = built.Map(static entry => entry.Tree);
         HashMap<Key, PaneTree> spokenTrees = built.Map(static entry => entry.Source);
         bool Reused(Key pane, AccessibilityTree tree) => Spoken.Find(pane).Exists(prior => ReferenceEquals(prior, tree));
-        HashMap<Key, HashSet<Seq<Key>>> paths = toHashMap(spoken.AsIterable().Select(entry => (entry.Key, Reused(entry.Key, entry.Value)
-            ? Map.Spoken.Find(entry.Key).IfNone(() => toHashSet(entry.Value.Flattened.Map(static node => node.Path)))
-            : toHashSet(entry.Value.Flattened.Map(static node => node.Path)))));
+        HashMap<Key, HashSet<Seq<Key>>> paths = toHashMap(spoken.AsIterable().Select(entry => (entry.Key,
+            Map.Spoken.Find(entry.Key).Filter(_ => Reused(entry.Key, entry.Value))
+                .IfNone(() => toHashSet(entry.Value.Flattened.Map(static node => node.Path))))));
         bool retained = Map.Panes.Map(static held => held.Frame) == map.Panes.Map(static held => held.Frame)
             && Spoken.Count == spoken.Count && spoken.AsIterable().All(entry => Reused(entry.Key, entry.Value));
         return this with {
@@ -442,10 +447,14 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                     return (held.Next with { Tweens = next }, held.Dispatch.Damaging(tree.Pane, damage));
                 });
 
-    internal StageLayout Sampled(NodaTime.Duration now) {
-        if (Theme.Motion == MotionLevel.None)
-            return Tweens.Running || !Closing.IsEmpty || !Flights.IsEmpty || !Map.Sampled.IsEmpty || !Map.SampledFrames.IsEmpty ? Revealed : this;
+    internal StageLayout Sampled(NodaTime.Duration now)
+        => (Theme.Motion == MotionLevel.None, Tweens.Running || !Closing.IsEmpty || !Flights.IsEmpty || !Map.Sampled.IsEmpty || !Map.SampledFrames.IsEmpty) switch {
+            (true, true) => Revealed,
+            (true, false) => this,
+            (false, _) => Interpolated(now),
+        };
 
+    private StageLayout Interpolated(NodaTime.Duration now) {
         Tweens activeTweens = Tweens.Culled(this);
         HashMap<Key, PaneTree> sampled = activeTweens.Transitions.IsEmpty && activeTweens.Transforms.IsEmpty
             && activeTweens.Planes.IsEmpty && activeTweens.Figures.IsEmpty
@@ -461,23 +470,21 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         return updated.Indexed(sampled, sampledFrames);
     }
 
-    internal (StageLayout Next, Dispatch Dispatch) Ticked(NodaTime.Duration now) {
-        if (Theme.Motion == MotionLevel.None) {
-            Seq<Seq<Key>> landedNow = Flights.Values.ToSeq().Strict();
-            StageLayout settled = Revealed with { LastTick = now };
-            Dispatch settleDispatch = landedNow
-                .Choose(path => settled.Map.Tree(path).Bind(tree => tree.Bounds(path).Map(bounds => (tree.Pane, Damage: new Damage([bounds])))))
-                .Fold(Dispatch.Empty, static (held, entry) => held.Damaging(entry.Pane, entry.Damage));
-            return (settled, settleDispatch);
-        }
+    internal (StageLayout Next, Dispatch Dispatch) Ticked(NodaTime.Duration now)
+        => Theme.Motion == MotionLevel.None ? Settled(now) : Advanced(now);
 
-        HashMap<Key, PaneTree> priorSampled = Map.Sampled;
+    private (StageLayout Next, Dispatch Dispatch) Settled(NodaTime.Duration now) {
+        StageLayout settled = Revealed with { LastTick = now };
+        return (settled, settled.Damaged(Flights.Values.ToSeq(), []));
+    }
+
+    private (StageLayout Next, Dispatch Dispatch) Advanced(NodaTime.Duration now) {
         StageLayout nextSampled = Sampled(now);
         HashSet<Key> offscreenClosing = toHashSet(Closing.AsIterable()
             .Filter(entry => !IsPaneVisible(entry.Value, now))
             .Select(static entry => entry.Key));
         (Tweens ticked, HashMap<Key, Damage> reach) = nextSampled.Tweens.Tick(
-            Trees, priorSampled, nextSampled.Map.Sampled, toHashSet(Closing.Keys).Except(offscreenClosing), now);
+            Trees, Map.Sampled, nextSampled.Map.Sampled, toHashSet(Closing.Keys).Except(offscreenClosing), now);
         HashSet<Key> closed = toHashSet(Closing.Keys.Filter(pane => offscreenClosing.Contains(pane) || ticked.Closed(pane, now)));
         Seq<Seq<Key>> landed = Flights.Filter((pane, _) => closed.Contains(pane)).Values.ToSeq().Strict();
         StageLayout after = (nextSampled with {
@@ -488,12 +495,14 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             Flights = Flights.RemoveRange(closed),
             LastTick = now,
         }).Sampled(now);
-        return (after,
-            (toSeq(reach.AsIterable()).Map(static entry => (Pane: entry.Key, Damage: entry.Value))
-                + (after.Clocks + landed).Choose(path => after.Map.Presented(path.Head.IfNone(Key.Slot.Tools))
-                    .Bind(tree => tree.Bounds(path).Map(bounds => (tree.Pane, Damage: new Damage([bounds]))))))
-                .Fold(Dispatch.Empty, static (held, entry) => held.Damaging(entry.Pane, entry.Damage)));
+        return (after, after.Damaged(after.Clocks + landed, reach));
     }
+
+    private Dispatch Damaged(Seq<Seq<Key>> changed, HashMap<Key, Damage> motion)
+        => (toSeq(motion.AsIterable()).Map(static entry => (Pane: entry.Key, Damage: entry.Value))
+            + changed.Choose(path => path.Head.Bind(Map.Presented)
+                .Bind(tree => tree.Bounds(path).Map(bounds => (tree.Pane, Damage: new Damage([bounds]))))))
+            .Fold(Dispatch.Empty, static (held, entry) => held.Damaging(entry.Pane, entry.Damage));
 
     // --- [PAINTING]
 

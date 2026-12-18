@@ -81,13 +81,16 @@ public sealed class HostSession {
 
 internal enum SessionSlotKind { PlugIn, Skin, Anonymous }
 
-internal enum SessionLifecycle { Opening, Live, Closing, Closed }
-
 internal sealed class SessionSlot(SessionSlotKind kind, Option<Either<Skin, PlugIn>> host, Assembly assembly, Fin<Guid> product) {
-    private SessionLifecycle _phase = SessionLifecycle.Opening;
-    private HostSession? _session;
-    private Lazy<JoinableTask<Fin<Unit>>>? _closing;
-    private bool _cancelPending;
+    private closed record Lifecycle {
+        internal sealed record Opening(bool Cancelled) : Lifecycle;
+        internal sealed record Live(HostSession Owner) : Lifecycle;
+        internal sealed record Closing(Lazy<JoinableTask<Fin<Unit>>> Completion) : Lifecycle;
+        internal sealed record Closed : Lifecycle;
+    }
+
+    private static readonly Lifecycle s_closed = new Lifecycle.Closed();
+    private Lifecycle _state = new Lifecycle.Opening(Cancelled: false);
     private int _enqueuing;
     private readonly AsyncManualResetEvent _drained = new(initialState: true);
 
@@ -99,34 +102,42 @@ internal sealed class SessionSlot(SessionSlotKind kind, Option<Either<Skin, Plug
 
     internal Fin<Guid> Product { get; } = product;
 
-    internal bool IsLive => _phase is SessionLifecycle.Live && _session is not null;
+    internal bool IsLive => _state is Lifecycle.Live;
 
-    internal bool IsClosingOrOpening => _phase is SessionLifecycle.Opening or SessionLifecycle.Closing;
+    internal bool IsClosingOrOpening => _state is Lifecycle.Opening or Lifecycle.Closing;
 
-    internal HostSession? LiveSession => _phase is SessionLifecycle.Live ? _session : null;
+    internal HostSession? LiveSession => (_state as Lifecycle.Live)?.Owner;
 
-    internal bool TryPublish(HostSession session) => !_cancelPending && _phase is SessionLifecycle.Opening
-        ? ignore((_session, _phase) = (session, SessionLifecycle.Live)).Return(anything: true)
-        : ignore(_phase = SessionLifecycle.Closed).Return(anything: false);
+    internal bool TryPublish(HostSession session)
+        => (_state = _state switch {
+            Lifecycle.Opening { Cancelled: false } => new Lifecycle.Live(session),
+            Lifecycle.Opening => s_closed,
+            Lifecycle.Live or Lifecycle.Closing or Lifecycle.Closed => _state,
+        }) is Lifecycle.Live { Owner: var published } && ReferenceEquals(published, session);
 
-    internal bool AbortOpening() => _phase is SessionLifecycle.Opening && ignore(_phase = SessionLifecycle.Closed).Return(anything: true);
+    internal bool AbortOpening() {
+        bool opening = _state is Lifecycle.Opening;
+        _state = opening ? s_closed : _state;
+        return opening;
+    }
 
-    internal Option<Lazy<JoinableTask<Fin<Unit>>>> BeginClosing(Func<SessionSlot, HostSession, JoinableTask<Fin<Unit>>> start)
-        => (_phase, _session) switch {
-            (SessionLifecycle.Opening, _) => ignore(_cancelPending = true).Return(Option<Lazy<JoinableTask<Fin<Unit>>>>.None),
-            (SessionLifecycle.Live, { } session) => ignore(_phase = SessionLifecycle.Closing).Return(
-                Some(_closing = new Lazy<JoinableTask<Fin<Unit>>>(() => start(this, session), LazyThreadSafetyMode.ExecutionAndPublication))),
-            (SessionLifecycle.Closing, _) => Optional(_closing),
-            (SessionLifecycle.Closed, _) or (SessionLifecycle.Live, null) => None,
+    internal Option<Lazy<JoinableTask<Fin<Unit>>>> BeginClosing(Func<SessionSlot, HostSession, JoinableTask<Fin<Unit>>> start) {
+        _state = _state switch {
+            Lifecycle.Opening { Cancelled: false } => new Lifecycle.Opening(Cancelled: true),
+            Lifecycle.Live { Owner: var owner } => new Lifecycle.Closing(new(() => start(this, owner))),
+            Lifecycle.Opening or Lifecycle.Closing or Lifecycle.Closed => _state,
         };
+        return Optional((_state as Lifecycle.Closing)?.Completion);
+    }
 
-    internal void MarkClosed() => _phase = SessionLifecycle.Closed;
+    internal void MarkClosed() => _state = s_closed;
 
-    internal bool TryBeginStart()
-        => IsLive && fun(() => {
+    internal Option<HostSession> BeginStart()
+        => Optional(LiveSession).Map(owner => {
             _enqueuing++;
             _drained.Reset();
-        })().Return(anything: true);
+            return owner;
+        });
 
     internal void EndStart() {
         _enqueuing--;
@@ -148,26 +159,27 @@ public static class Session {
     private static readonly AsyncSemaphore s_headlessGate = new(1);
 
     private static Option<HostSession> ResolvePrimary() {
-        lock (s_gate) return Optional(s_ambient.Value).Filter(static bound => bound.Slot.IsLive) || PrimaryLiveLocked();
+        lock (s_gate) return LiveLocked(s_ambient.Value);
     }
 
-    private static Option<HostSession> PrimaryLiveLocked()
-        => Optional(s_slots.Where(static slot => slot.IsLive).MinBy(static slot => slot.Kind)?.LiveSession);
+    private static Option<HostSession> LiveLocked(HostSession? ambient)
+        => Optional(ambient).Filter(static bound => bound.Slot.IsLive)
+           || Optional(s_slots.Where(static slot => slot.IsLive).MinBy(static slot => slot.Kind)?.LiveSession);
 
     private static IO<JoinableTaskContext> Threading
-        => IO.liftVAsync(static async environment => {
-            if (s_threading.IsValueCreated || RhinoApp.IsOnMainThread) return s_threading.Value;
-            if (Application.Instance is { } app)
-                return await app.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token).ConfigureAwait(false);
-            if (!RhinoApp.IsRunningHeadless) {
-                TaskCompletionSource<Fin<JoinableTaskContext>> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                RhinoApp.InvokeOnUiThread(() => ignore(ready.TrySetResult(Try.lift(static () => s_threading.Value).Run())));
-                return (await ready.Task.WaitAsync(environment.Token).ConfigureAwait(false)).ThrowIfFail();
-            }
+        => IO.liftVAsync(static environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
+            ? ValueTask.FromResult(s_threading.Value)
+            : Application.Instance switch {
+                { } app => new(app.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token)),
+                null when RhinoApp.IsRunningHeadless => HeadlessAsync(IO.lift(static () => s_threading.Value), environment),
+                null => RhinoThreadingAsync(environment.Token),
+            });
 
-            using AsyncSemaphore.Releaser held = await s_headlessGate.EnterAsync(environment.Token).ConfigureAwait(false);
-            return s_threading.Value;
-        });
+    private static async ValueTask<JoinableTaskContext> RhinoThreadingAsync(CancellationToken cancellation) {
+        TaskCompletionSource<Fin<JoinableTaskContext>> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        RhinoApp.InvokeOnUiThread(() => ignore(ready.TrySetResult(Try.lift(static () => s_threading.Value).Run())));
+        return (await ready.Task.WaitAsync(cancellation).ConfigureAwait(false)).ThrowIfFail();
+    }
 
     private static Fin<HostSession> Current => ResolvePrimary().ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
@@ -307,9 +319,9 @@ public static class Session {
         => ResolvePrimary().Match(Some: bound => Joined(With(bound, Traced(bound, operation, link, Reported(bound, operation, work)))), None: () => Joined(work));
 
     internal static Fin<T> RunIn<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link) {
-        lock (s_gate)
-            if (!session.Slot.IsLive) return Fault.Of(RhinoReason.Unavailable, operation);
-        return Joined(With(session, Traced(session, operation, link, Reported(session, operation, work))));
+        Fin<Unit> live;
+        lock (s_gate) live = Fault.Unless(session.Slot.IsLive, RhinoReason.Unavailable, operation);
+        return live.Bind(_ => Joined(With(session, Traced(session, operation, link, Reported(session, operation, work)))));
     }
 
     private static Fin<Option<HostSession>> Reserve(string operation) {
@@ -317,8 +329,8 @@ public static class Session {
             HostSession? ambient = s_ambient.Value;
             return ambient is { Slot.IsClosingOrOpening: true }
                 ? Fault.Of(RhinoReason.Unavailable, operation)
-                : (Optional(ambient).Filter(static bound => bound.Slot.IsLive) || PrimaryLiveLocked()).Match<Fin<Option<HostSession>>>(
-                    Some: bound => bound.Slot.TryBeginStart() ? Some(bound) : Fault.Of(RhinoReason.Unavailable, operation),
+                : LiveLocked(ambient).Match<Fin<Option<HostSession>>>(
+                    Some: bound => bound.Slot.BeginStart().ToFin(Fault.Of(RhinoReason.Unavailable, operation)).Map(static started => Some(started)),
                     None: () => s_slots.Exists(static slot => slot.IsClosingOrOpening)
                         ? Fault.Of(RhinoReason.Unavailable, operation) : Option<HostSession>.None);
         }
@@ -330,19 +342,24 @@ public static class Session {
             Fail: static error => Task.FromResult<Fin<T>>(error));
 
     internal static Task<Fin<T>> StartInAsync<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link) {
-        bool reserved;
-        lock (s_gate) reserved = session.Slot.TryBeginStart();
-        return reserved ? StartedAsync(session, work, operation, link).Task : Task.FromResult<Fin<T>>(Fault.Of(RhinoReason.Unavailable, operation));
+        Option<HostSession> reserved;
+        lock (s_gate) reserved = session.Slot.BeginStart();
+        return reserved.Match(
+            Some: bound => StartedAsync(bound, work, operation, link).Task,
+            None: () => Task.FromResult<Fin<T>>(Fault.Of(RhinoReason.Unavailable, operation)));
     }
 
-    private static JoinableTask<Fin<T>> StartedAsync<T>(HostSession bound, IO<T> work, string operation, Option<TraceLink> link) {
+    private static JoinableTask<Fin<T>> StartedAsync<T>(HostSession bound, IO<T> work, string operation, Option<TraceLink> link)
+        => EnqueueAsync(bound, () => RanAsync(With(bound, Traced(bound, operation, link, Reported(bound, operation, work))), bound.Scope.Token));
+
+    private static JoinableTask<Fin<T>> EnqueueAsync<T>(HostSession owner, Func<Task<Fin<T>>> run) {
         try {
-            return bound.Starting.RunAsync(async () => {
+            return owner.Starting.RunAsync(async () => {
                 await Task.Yield().ConfigureAwait(false);
-                return await RanAsync(With(bound, Traced(bound, operation, link, Reported(bound, operation, work))), bound.Scope.Token).ConfigureAwait(false);
+                return await run().ConfigureAwait(false);
             });
         } finally {
-            lock (s_gate) bound.Slot.EndStart();
+            lock (s_gate) owner.Slot.EndStart();
         }
     }
 
@@ -361,11 +378,15 @@ public static class Session {
            select DetachedAsync(work, environment.Token);
 
     private static Task<Fin<T>> DetachedAsync<T>(IO<T> work, CancellationToken token) {
-        HostSession? bound = null;
-        HostSession? ambient = s_ambient.Value;
-        lock (s_gate) {
-            if (ambient?.Slot.TryBeginStart() is true) bound = ambient;
-            else if (PrimaryLiveLocked().Match(Some: static live => live.Slot.TryBeginStart() ? live : null, None: static () => null) is { } primary) bound = primary;
+        Option<HostSession> reserved;
+        lock (s_gate) reserved = LiveLocked(s_ambient.Value).Bind(static bound => bound.Slot.BeginStart());
+        return reserved.Match(
+            Some: owner => EnqueueAsync(owner, () => RunLinkedAsync(owner.Scope.Token)).Task,
+            None: () => Task.Run(() => RunCoreAsync(token), CancellationToken.None));
+
+        async Task<Fin<T>> RunLinkedAsync(CancellationToken owner) {
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, owner);
+            return await RunCoreAsync(linked.Token).ConfigureAwait(false);
         }
 
         async Task<Fin<T>> RunCoreAsync(CancellationToken effective) {
@@ -375,17 +396,6 @@ public static class Session {
             } catch (OperationCanceledException) {
                 return Fin.Fail<T>(Errors.Cancelled);
             }
-        }
-
-        if (bound is null) return Task.Run(() => RunCoreAsync(token), CancellationToken.None);
-        try {
-            return bound.Starting.RunAsync(async () => {
-                await Task.Yield().ConfigureAwait(false);
-                using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, bound.Scope.Token);
-                return await RunCoreAsync(linked.Token).ConfigureAwait(false);
-            }).Task;
-        } finally {
-            lock (s_gate) bound.Slot.EndStart();
         }
     }
 
@@ -405,29 +415,27 @@ public static class Session {
     }
 
     internal static IO<ForkHandle<T>> StartFork<T>(IO<T> body, EnvIO scope)
-        => IO.lift(() => {
-            if (s_threading.IsValueCreated) {
-                JoinableTaskFactory factory = ResolvePrimary().Match(Some: static bound => bound.Starting, None: static () => s_threading.Value.Factory);
-                JoinableTask<Fin<T>> joined = factory.RunAsync(async () => {
-                    await Task.Yield().ConfigureAwait(false);
-                    return await RanAsync(body, scope).ConfigureAwait(false);
-                });
-                return new ForkHandle<T>(
-                    IO.liftAsync(env => joined.JoinAsync(env.Token)).Bind(static outcome => IO.lift(outcome)),
-                    IO.liftAsync(() => joined.JoinAsync(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)));
-            }
+        => IO.lift(() => s_threading.IsValueCreated ? JoinedFork(body, scope) : Forked<T>(Task.Run(() => RanAsync(body, scope)).WaitAsync));
 
-            Task<Fin<T>> task = Task.Run(() => RanAsync(body, scope), CancellationToken.None);
-            return new ForkHandle<T>(
-                IO.liftAsync(env => task.WaitAsync(env.Token)).Bind(static outcome => IO.lift(outcome)),
-                IO.liftAsync(() => task.WaitAsync(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)));
+    private static ForkHandle<T> JoinedFork<T>(IO<T> body, EnvIO scope) {
+        JoinableTaskFactory factory = ResolvePrimary().Match(Some: static bound => bound.Starting, None: static () => s_threading.Value.Factory);
+        JoinableTask<Fin<T>> joined = factory.RunAsync(async () => {
+            await Task.Yield().ConfigureAwait(false);
+            return await RanAsync(body, scope).ConfigureAwait(false);
         });
+        return Forked<T>(joined.JoinAsync);
+    }
 
-    internal static IO<Unit> PostHeadless(IO<Unit> work)
-        => IO.liftVAsync(async environment => {
-            using AsyncSemaphore.Releaser held = await s_headlessGate.EnterAsync(environment.Token).ConfigureAwait(false);
-            return await work.RunAsync(environment).ConfigureAwait(false);
-        });
+    private static ForkHandle<T> Forked<T>(Func<CancellationToken, Task<Fin<T>>> wait)
+        => new(IO.liftAsync(env => wait(env.Token)).Bind(static outcome => IO.lift(outcome)),
+            IO.liftAsync(() => wait(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)));
+
+    internal static IO<Unit> PostHeadless(IO<Unit> work) => IO.liftVAsync(environment => HeadlessAsync(work, environment));
+
+    private static async ValueTask<T> HeadlessAsync<T>(IO<T> work, EnvIO environment) {
+        using AsyncSemaphore.Releaser held = await s_headlessGate.EnterAsync(environment.Token).ConfigureAwait(false);
+        return await work.RunAsync(environment).ConfigureAwait(false);
+    }
 
     internal static Fin<T> Joined<T>(IO<T> work) => work.Blocking.RunSafe();
 
@@ -445,7 +453,11 @@ public static class Session {
     // --- [THREADS]
 
     extension<T>(IO<T> work) {
-        public IO<T> OnMainThread => IO.liftVAsync(environment => RhinoApp.IsOnMainThread ? work.RunAsync(environment) : SwitchedAsync(work, environment));
+        public IO<T> OnMainThread => IO.liftVAsync(environment => RhinoApp.IsOnMainThread switch {
+            true => work.RunAsync(environment),
+            false when Application.Instance is null && RhinoApp.IsRunningHeadless => HeadlessAsync(work, environment),
+            false => SwitchedAsync(work, environment),
+        });
 
         public IO<T> Scoped(Option<EnvIO> scope = default) => IO.liftVAsync(environment => work.RunAsync((scope || ResolvePrimary().Map(static bound => bound.Scope)).IfNone(environment)));
 
@@ -468,11 +480,6 @@ public static class Session {
     }
 
     private static async ValueTask<T> SwitchedAsync<T>(IO<T> work, EnvIO environment) {
-        if (Application.Instance is null && RhinoApp.IsRunningHeadless) {
-            using AsyncSemaphore.Releaser held = await s_headlessGate.EnterAsync(environment.Token).ConfigureAwait(false);
-            return await work.RunAsync(environment).ConfigureAwait(false);
-        }
-
         JoinableTaskContext threading = await Threading.RunAsync(environment).ConfigureAwait(false);
         await threading.Factory.SwitchToMainThreadAsync(environment.Token);
         return await work.RunAsync(environment).ConfigureAwait(false);

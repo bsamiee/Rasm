@@ -75,19 +75,7 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
 
 public static unsafe class Native {
 
-    private sealed class ReadSlot {
-        private Action<nint, nuint>? _receiver;
-
-        internal Action<nint, nuint>? Swap(Action<nint, nuint>? next) {
-            Action<nint, nuint>? prior = _receiver;
-            _receiver = next;
-            return prior;
-        }
-
-        internal void Invoke(nint rows, nuint count) => _receiver?.Invoke(rows, count);
-    }
-
-    private static readonly ThreadLocal<ReadSlot> s_readSlot = new(static () => new ReadSlot());
+    private static readonly ThreadLocal<Action<nint, nuint>?> s_receiver = new();
 
     // --- [HOST_ACCESSORS]
 
@@ -159,14 +147,9 @@ public static unsafe class Native {
     public static T Cancelable<T>(Func<rhino_cancellation, T> call, CancellationToken cancellation) {
         int cancelled = cancellation.IsCancellationRequested ? 1 : 0;
         int* flag = &cancelled;
-        if (!cancellation.CanBeCanceled || cancelled is not 0)
-            return call(new() { context = flag, requested = &Requested });
-
-        using CancellationTokenRegistration registration = cancellation.UnsafeRegister(
-            static state => {
-                if (state is nint address) Volatile.Write(ref *(int*)address, 1);
-            },
-            (nint)flag);
+        using CancellationTokenRegistration registration = cancellation.CanBeCanceled && cancelled is 0
+            ? cancellation.UnsafeRegister(static state => Volatile.Write(ref *(int*)(nint)state!, 1), (nint)flag)
+            : default;
         return call(new() { context = flag, requested = &Requested });
     }
 
@@ -244,15 +227,14 @@ public static unsafe class Native {
         object subject, Func<ReadOnlySpan<TRow>, T> read, RowsEntry<TValue> entry, params ReadOnlySpan<object?> held)
         where TValue : unmanaged where TRow : unmanaged {
         Option<Fin<T>> result = None;
-        ReadSlot slot = s_readSlot.Value!;
-        Action<nint, nuint>? prior = slot.Swap((rows, count) =>
-            result = Some(Try.lift(() => read(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Run()));
+        Action<nint, nuint>? prior = s_receiver.Value;
+        s_receiver.Value = (rows, count) => result = Some(Try.lift(() => read(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Run());
         try {
             rhino_rows receiver = new() { context = null, receive = &Delivered };
             return Value<TValue>(subject, value => entry(value, receiver), held)
                 .Bind(value => result.IfNone(() => Fault.Of(RhinoReason.Missing, subject)).Map(rows => (value, rows)));
         } finally {
-            slot.Swap(prior);
+            s_receiver.Value = prior;
         }
     }
 
@@ -291,9 +273,8 @@ public static unsafe class Native {
     public static void Released(void* context) => ignore(Try.lift(() => Freed(GCHandle<object>.FromIntPtr((nint)context))).Run().IfFail(static error => Session.Failed(error, nameof(Released))));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void Delivered(void* context, void* rows, nuint count) {
-        if (context is null && s_readSlot.IsValueCreated) s_readSlot.Value?.Invoke((nint)rows, count);
-    }
+    private static void Delivered(void* context, void* rows, nuint count)
+        => (context is null && s_receiver.IsValueCreated ? s_receiver.Value : null)?.Invoke((nint)rows, count);
 
     private static Unit Freed(GCHandle<object> context) {
         using GCHandle<object> held = context;

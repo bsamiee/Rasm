@@ -56,7 +56,7 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
                    IconResource.Host => Icons.DrawingIcon(art, IconSlot.PanelTab)
                        .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, drawn, panel.PanelKind))),
                },
-               None: () => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, (System.Drawing.Icon?)null, panel.PanelKind))))
+               None: () => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, null, panel.PanelKind))))
            from embedded in when(!sections.IsEmpty,
                HostEvent.Of<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)
                    .Within(args => IO.lift(() => sections.Iter(section => args.ExpandableContentUI.AddSection(new DefinedContentSection(section)))))).As()

@@ -563,7 +563,7 @@ internal static class ArchParts {
         ((WidgetRole.Caught, Option<uint>.None), new WidgetStyle { Ink = Some<WidgetPaint>(GuideDrawing.Active), Stroke = Some<WidgetPaint>(GuideDrawing.Active) })));
 
     private static WidgetDefinition<ArchState> Over(Seq<Handle<ArchState>> handles, bool proposed = false) {
-        WidgetDefinition<ArchState> parts = new(handles);
+        WidgetDefinition<ArchState> parts = new(handles) { Clock = TimeProvider.System };
         return parts with { Of = state => {
             Widget outline = state.Value.Draft.Map(held => Drafted(state.Value.Arch, held)).IfNone(() => state.Held
                 ? Contour(state.Value.Placed, s_old) + Monoid.combine(state.Targets.Map(static held => Preview(held.Arch)))

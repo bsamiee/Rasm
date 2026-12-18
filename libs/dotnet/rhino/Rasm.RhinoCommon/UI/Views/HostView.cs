@@ -93,12 +93,12 @@ public closed record HostView {
                 .Bind(mode => mode.Traverse(chosen => Show(doc, chosen)).As().Map(static _ => unit));
 
         public IO<Unit> Show(Panels.FloatPanelMode mode)
-            => (PanelKind == PanelType.System && !HostUtils.RunningOnOSX
+            => (HostPanel.IsApplication(PanelKind)
                 ? ShowApplication(mode)
                 : IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)).Bind(doc => Show(doc, mode))).OnMainThread;
 
         public IO<Unit> Show(RhinoDoc doc, Panels.FloatPanelMode mode)
-            => (PanelKind == PanelType.System && !HostUtils.RunningOnOSX
+            => (HostPanel.IsApplication(PanelKind)
                 ? ShowApplication(mode)
                 : (Placement, mode) switch {
                     (DockPlacement.Floating, _) => Host.Float(doc, mode),

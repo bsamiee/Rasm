@@ -98,7 +98,7 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
         Bound<Key> opened = Shown(nameof(Tabs), keys.Head);
         Part.Navigate navigation = new(Shown<PlotPlane>(nameof(Part.Navigate), PlotPlane.Cartesian.Unit));
         return toSeq(Seq<Arrangement>(new Arrangement.List(), new Arrangement.Outline(), new Arrangement.Frames(), new Arrangement.Gallery(), new Arrangement.Icons(),
-                new Arrangement.Sheets(SKMatrix.Identity, new Metric.Controls(1f), Factor.Unit, Limits.Open) { Callouts = true },
+                new Arrangement.Sheets(SKMatrix.Identity, new Metric.Controls(1f), Factor.Unit, Limits.Open) { Callout = Side.Far },
                 new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs())
             .Map(arrangement => (View)new CollectionView<string>(Items, s_face, s_named) { Arrangement = arrangement, Chosen = chosen, Numbered = true }))
             + [

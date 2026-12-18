@@ -156,9 +156,7 @@ public struct FindQuery: Hashable, Sendable {
                         let body = input.options.contains(.regularExpression) ? input.pattern : NSRegularExpression.escapedPattern(for: input.pattern)
                         let bounded = input.options.contains(.wholeWord) ? Self.wholeWordPattern(for: input.pattern, body: body, isRegularExpression: input.options.contains(.regularExpression)) : body
                         let regexOptions: NSRegularExpression.Options = input.options.contains(.caseSensitive) ? [.useUnicodeWordBoundaries] : [.caseInsensitive, .useUnicodeWordBoundaries]
-                        return try InterfaceError.catching(as: { failure in .invalidPattern(bounded, failure as NSError) }) {
-                            try NSRegularExpression(pattern: bounded, options: regexOptions)
-                        }
+                        return try InterfaceError.catching(as: { failure in .invalidPattern(bounded, failure as NSError) }) { try NSRegularExpression(pattern: bounded, options: regexOptions) }
                     }
                 let matches = compiled[case: \.success].map { regex in scan(regex, in: input, cancellable: cancellable, transform: \.range) } ?? []
                 return Search(input: input, expression: compiled[case: \.success], matches: matches, error: compiled[case: \.failure])
@@ -178,14 +176,12 @@ public struct FindQuery: Hashable, Sendable {
             }
             let leading: String =
                 switch pattern.unicodeScalars.first {
-                case let first? where !isWordScalar(first) && !first.properties.isWhitespace:
-                    "(?<!\(wordClass))(?<!\(NSRegularExpression.escapedPattern(for: String(first))))"
+                case let first? where !isWordScalar(first) && !first.properties.isWhitespace: "(?<!\(wordClass))(?<!\(NSRegularExpression.escapedPattern(for: String(first))))"
                 default: "(?<!\(wordClass))"
                 }
             let trailing: String =
                 switch pattern.unicodeScalars.last {
-                case let last? where !isWordScalar(last) && !last.properties.isWhitespace:
-                    "(?!\(wordClass))(?!\(NSRegularExpression.escapedPattern(for: String(last))))"
+                case let last? where !isWordScalar(last) && !last.properties.isWhitespace: "(?!\(wordClass))(?!\(NSRegularExpression.escapedPattern(for: String(last))))"
                 default: "(?!\(wordClass))"
                 }
             return "\(leading)(?:\(body))\(trailing)"
@@ -313,12 +309,13 @@ public struct FindReplacePanel: View {
             case .editable, .session:
                 DisclosureGroup(isExpanded: $isReplaceExpanded) {
                     HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
-                        FieldControl(LocalizedStringResource("Replace", bundle: .module), mode: .plain($query.replacement, prompt: Text("Replace", bundle: .module)), chrome: .inset)
-                            .fieldComposing($isReplaceComposing).fieldCommands(
-                                NativeFieldCommands(onCancel: {
-                                    onDismiss()
-                                    return true
-                                }))
+                        FieldControl(LocalizedStringResource("Replace", bundle: .module), mode: .plain($query.replacement, prompt: Text("Replace", bundle: .module)), chrome: .inset).fieldComposing(
+                            $isReplaceComposing
+                        ).fieldCommands(
+                            NativeFieldCommands(onCancel: {
+                                onDismiss()
+                                return true
+                            }))
                         Button(LocalizedStringResource("Replace", bundle: .module)) { replace(.active, matching: input, revision: revision) }.disabled(!canReplace)
                         Button(LocalizedStringResource("Replace All", bundle: .module)) { replace(.all, matching: input, revision: revision) }.disabled(!canReplaceAll)
                     }
@@ -389,23 +386,20 @@ public struct FindReplacePanel: View {
         let announcement = summaryAnnouncement(for: result) ?? ""
         return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
             FieldControl(
-                LocalizedStringResource("Find", bundle: .module),
-                mode: .search($query.pattern, prompt: Text("Find", bundle: .module)) {
-                    switch result {
-                    case .some: query.step(by: 1)
-                    case nil: ()
-                    }
-                }, validation: validation, chrome: .inset, initiallyFocused: true
-            ).fieldComposing($isFindComposing).fieldReverseSubmit {
-                switch result {
-                case .some: query.step(by: -1)
-                case nil: ()
-                }
-            }.fieldCommands(
-                NativeFieldCommands(onCancel: {
-                    onDismiss()
-                    return true
-                }))
+                LocalizedStringResource("Find", bundle: .module), mode: .search($query.pattern, prompt: Text("Find", bundle: .module)), validation: validation, chrome: .inset, initiallyFocused: true
+            ).fieldComposing($isFindComposing).fieldCommands(
+                NativeFieldCommands(
+                    onSubmit: { isShifted in
+                        switch result {
+                        case .some: query.step(by: isShifted ? -1 : 1)
+                        case nil: break
+                        }
+                        return true
+                    },
+                    onCancel: {
+                        onDismiss()
+                        return true
+                    }))
             summary.font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors[validation.traits.role ?? .secondary]).frame(minWidth: metrics.summaryMinWidth, alignment: .trailing)
                 .accessibilityLabel(Text("Match count", bundle: .module)).accessibilityValue(Text(verbatim: announcement))
             optionToggle(.caseSensitive, LocalizedStringResource("Match case", bundle: .module), systemImage: "textformat")

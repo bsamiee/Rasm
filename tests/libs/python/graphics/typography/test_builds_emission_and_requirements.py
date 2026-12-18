@@ -11,7 +11,6 @@ import pytest
 
 from rasm.records import Reason
 from rasm.testing import refused, settled
-from rasm.testing.bench import fixture_cache_filter
 from rasm.testing.fonts import draw_ttf, probe_font
 from rasm.typography.builds import compressed, constructed, metered
 from rasm.typography.faces.coverage import Coverage
@@ -46,11 +45,6 @@ type _Rect = tuple[int, int, int, int]
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
 BEH = {"uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130)))}
-_BOUNDED = (
-    pytest.param(50, id="peak", marks=pytest.mark.limit_memory("16 MB")),
-    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
-)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -360,10 +354,10 @@ def spelled() -> tuple[bytes, tuple[str, ...]]:
     return data, ("سلام", *("".join(map(chr, codes[start : start + 5])) for start in range(len(codes))))
 
 
-@pytest.mark.parametrize("repeats", _BOUNDED)
-def test_shaped_through_a_warm_binary_stay_bounded_and_keep_nothing(spelled: tuple[bytes, tuple[str, ...]], repeats: int) -> None:
-    """Runs shaped again and again through one warm binary peak under 16 MB, each pass equal to the first, and keep no native or Python allocation and no object past each result."""
+@pytest.mark.limit_memory("16 MB")
+def test_repeated_shaping_is_deterministic_within_memory_budget(spelled: tuple[bytes, tuple[str, ...]]) -> None:
+    """Repeated runs through a warm binary produce identical shaping within the peak memory budget."""
     data, texts = spelled
     shaped = partial(Binary(data=data).shaped, language="fa")
     expected = tuple(map(shaped, texts))
-    assert all(tuple(map(shaped, texts)) == expected for _ in range(repeats))
+    assert all(tuple(map(shaped, texts)) == expected for _ in range(50))

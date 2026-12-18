@@ -439,8 +439,8 @@ internal static class EffectRows {
         => [
             RenderSource(culture, RenderTiming(room, culture)),
             Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Picture.Return"), static state => ViewRows.Page(state, DarkroomInterface.Picture)),
-                new Group<DarkroomState>(WithSamples(LightPoint.Light), WithSamples(LightPoint.Kelvin),
-                    WithSamples(s_contrast with { Name = DarkroomWords.Write(culture, "Picture.Contrast") })) {
+            new Group<DarkroomState>(WithSamples(LightPoint.Light), WithSamples(LightPoint.Kelvin),
+                WithSamples(s_contrast with { Name = DarkroomWords.Write(culture, "Picture.Contrast") })) {
                 Name = DarkroomWords.Write(culture, "Picture.Test"), Folded = true,
             },
             .. Some(room.Picture.Changes.Count).Filter(static count => count > 0).Map(count => (Row<DarkroomState>)Row.Change<DarkroomState>(
@@ -1156,10 +1156,10 @@ internal static class EffectRows {
 
     internal static IO<Unit> Submit(DarkroomState room, Bound<string> query, string text, CultureInfo culture)
         => Some(text).Filter(static phrase => !string.IsNullOrWhiteSpace(phrase)).Bind(phrase => {
-            var matches = Searched(room, phrase, culture);
-            return matches.Looks.Head.Map(look => ApplyLook(room, look, culture))
-                || matches.Families.Head.Bind(static family => family.Members.Head).Map(kind => Add(room, kind.First))
-                || matches.Presets.Head.Map(look => ApplyPreset(room, look, culture));
+            (Seq<Looks.Look.Stack> looks, Seq<Looks.Look.Single> presets, Seq<(EffectFamily Family, Seq<EffectKind> Members)> families) = Searched(room, phrase, culture);
+            return looks.Head.Map(look => ApplyLook(room, look, culture))
+                || families.Head.Bind(static family => family.Members.Head).Map(kind => Add(room, kind.First))
+                || presets.Head.Map(look => ApplyPreset(room, look, culture));
         }).Map(run => run >> CloseSearch(room, query)).IfNone(unitIO);
 
     private static IO<Unit> ApplyLook(DarkroomState room, Looks.Look.Stack look, CultureInfo culture)

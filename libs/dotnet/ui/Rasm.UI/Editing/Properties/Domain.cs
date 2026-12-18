@@ -72,7 +72,7 @@ public closed record Domain<T> where T : notnull {
 
     // --- [VALUES]
 
-    internal string Written(QuantityFormat format, T value)
+    public string Written(QuantityFormat format, T value)
         => Number(value)
             .Map(number => format.Write(
                 this switch {

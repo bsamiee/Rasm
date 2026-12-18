@@ -20,7 +20,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
-using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
@@ -496,9 +495,8 @@ internal static partial class QueueRun {
            from queue in RenderQueue.Read(doc)
            let entry = queue.Equivalent(draft).Map(existing => draft with { Id = existing.Id }).IfNone(draft)
            from view in DarkroomState.ViewOf(doc).Read
-           from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
-           from looks in LookLibrary.Of(doc).Read
-           from grade in looks.Head.IfNone(LookLibrary.Empty).Resolve(doc, entry.Look, stack)
+           from current in LookLibrary.ReadWithGrade(doc)
+           from grade in current.Looks.Resolve(doc, entry.Look, current.Grade.Stack)
            let source = positionFrom.IfNone(entry.Id)
            let moment = int.Clamp(view.Head.Bind(held => held.CameraFrame.Filter(frame => frame.Entry == source).Map(static frame => frame.Frame)
                || held.Entry.Filter(id => id == source).Map(_ => held.Moment)).IfNone(0), 0, int.Max(0, entry.Frames - 1))
@@ -858,9 +856,8 @@ internal static partial class QueueRun {
             .Filter(_ => settings.Phone && settings.Topic.IsSome).Bind(row => row.Second.CompletedPositions.Head
                 .Bind(moment => progress.Generations.Find(row.First.Id).Bind(frames => frames.Find(moment.To())))
                 .Map(frame => (Entry: row.First, Print: frame))).Match(
-                Some: row => (from looks in LookLibrary.Of(doc).Read
-                              from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
-                              from grade in IO.lift(job.Grade(row.Entry, looks.Head.IfNone(LookLibrary.Empty), stack, Some(progress)))
+                Some: row => (from current in LookLibrary.ReadWithGrade(doc)
+                              from grade in IO.lift(job.Grade(row.Entry, current.Looks, current.Grade.Stack, Some(progress)))
                               from picture in KeptFrames.PhonePicture(doc, row.Print, grade)
                               select picture)
                     | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)).Map(Option<(string, ReadOnlyMemory<byte>)>.None)),

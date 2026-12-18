@@ -89,7 +89,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
                 Some: kinds => (obj.ObjectType & kinds) is not ObjectType.None && _definition.Supports.ForAll(accept => accept(obj)),
                 None: () => _definition.Supports.Match(Some: accept => accept(obj), None: () => base.ObjectSupportsAnalysisMode(obj))))
             .Run()
-            .IfFail(static error => Session.Failed(error, nameof(ObjectSupportsAnalysisMode)).Return(false));
+            .IfFail(static error => Session.Failed(error, nameof(ObjectSupportsAnalysisMode)).Return(anything: false));
 
     // --- [APPEARANCE]
 
@@ -123,7 +123,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
                                     .Bind(_ => {
                                         Color[] colors = new Color[count];
                                         return lookup.Paint(scratch.AsSpan(0, count), colors)
-                                            .Bind(_ => Fault.Unless(mesh.VertexColors.SetColors(colors), RhinoReason.Declined, obj.Id, index));
+                                            .Bind((Unit _) => Fault.Unless(mesh.VertexColors.SetColors(colors), RhinoReason.Declined, obj.Id, index));
                                     });
                             } finally {
                                 ArrayPool<double>.Shared.Return(scratch);

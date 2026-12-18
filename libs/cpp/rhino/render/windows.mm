@@ -538,11 +538,19 @@ extern "C" rhino_status rhino_render_window_finish(rhino_uuid session, rhino_ren
         return values::build_from(
             [](IRhRdkRenderSession& held, rhino_render_outcome result) static {
                 using enum IRhRdkRenderWindow::RenderResult;
-                const auto canceled = [&held] {
-                    held.SetWasCanceled();
-                    return Completed;
+                const auto outcome_of = [&held](rhino_render_outcome status) {
+                    switch (status) {
+                    case rhino_render_outcome_completed:
+                        return Completed;
+                    case rhino_render_outcome_canceled:
+                        held.SetWasCanceled();
+                        return Completed;
+                    case rhino_render_outcome_failed:
+                        return Failed;
+                    }
+                    std::unreachable();
                 };
-                held.RenderWindow().EndAsyncRender(result == rhino_render_outcome_canceled ? canceled() : result == rhino_render_outcome_failed ? Failed : Completed);
+                held.RenderWindow().EndAsyncRender(outcome_of(result));
             },
             require_rdk(values::Rhino_error::missing).and_then([=] { return values::present(RhRdkFindRenderSession(std::bit_cast<ON_UUID>(session)), values::Rhino_error::missing); }),
             values::enumerator_of(outcome));

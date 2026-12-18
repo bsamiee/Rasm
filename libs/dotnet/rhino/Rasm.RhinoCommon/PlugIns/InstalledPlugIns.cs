@@ -116,7 +116,7 @@ public static class InstalledPlugIns {
     public static Preference<bool> LoadsSilently(Guid plugIn)
         => Preference.Of(
             IO.lift(Fin<bool> () => Conversions.Present(plugIn).ToFin(Fault.Of(RhinoReason.Missing, plugIn))
-                .Bind(static id => PlugIn.GetLoadProtection(id, out bool silently) ? silently : Fault.Of(RhinoReason.Missing, id))).OnMainThread,
+                .Bind<bool>(static id => PlugIn.GetLoadProtection(id, out bool silently) ? silently : Fault.Of(RhinoReason.Missing, id))).OnMainThread,
             silently => (IO.lift(() => Conversions.Present(plugIn).ToFin(Fault.Of(RhinoReason.Missing, plugIn)).Bind(static id => PlugIn.GetPlugInInfo(id) switch {
                 null => Fin.Fail<Unit>(Fault.Of(RhinoReason.Missing, id)),
                 { IsLoaded: true } => Fault.Of(RhinoReason.Unavailable, id),

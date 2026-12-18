@@ -62,14 +62,18 @@ describe('build', () => {
             read: { 'cmake/sources.cmake': 'set(KIND compiled)\n' },
             unread: { 'cmake/headers.cmake': 'set(KIND interface)\n' },
         },
-    ])('hashes $case', async ({ folder, presets, files, read, unread }, { configured, hashed }) => {
+    ])('hashes $case', async ({ folder, presets, files, read, unread }, { configured, hashed, workspace }) => {
+        workspace.write({ '.gitignore': '.cache/\nbuild/\n', 'nx.json': Formatter.formatJson({ namedInputs: { default: ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] } }) });
         await configured(files, { folder, presets });
         const before = await hashed('core', 'build', {});
-        const ignored = await hashed('core', 'build', unread);
+        const graph = await workspace.write(unread).graph(cpp);
+        const build = { graph, project: 'core', target: 'build' };
+        const ignored = await workspace.hashed(build);
+        const ignoredInputs = await workspace.planned(build);
 
         const edited = await globalThis.Array.fromAsync(Record.toEntries<string, string>(read), ([file, text]) => hashed('core', 'build', { [file]: text }));
 
-        expect(ignored).toBe(before);
+        expect(ignored, Formatter.formatJson({ files: ignoredInputs.files, configured: graph.nodes['core']?.data.targets?.['build']?.inputs })).toBe(before);
         expect(new Set([before, ...edited]).size).toBe(edited.length + 1);
     });
 
@@ -115,18 +119,17 @@ describe('check', () => {
         { case: 'the file --config-file names through ${sourceDir}', launcher: 'clang-tidy;--config-file=${sourceDir}/tools/tidy.yaml', read: ['tools/tidy.yaml'], unread: ['.clang-tidy', 'libs/core/.clang-tidy'] },
         { case: 'the file a relative --config-file names from the build folder', launcher: 'clang-tidy;--config-file=../../tools/tidy.yaml', read: ['tools/tidy.yaml'], unread: ['.clang-tidy', 'libs/core/.clang-tidy'] },
         { case: 'each .clang-tidy above and inside its folder', launcher: 'clang-tidy', read: ['.clang-tidy', 'libs/.clang-tidy', 'libs/core/.clang-tidy', 'libs/core/detail/.clang-tidy'], unread: ['libs/other/.clang-tidy', 'tools/tidy.yaml'] },
-    ])('hashes $case', async ({ launcher, read, unread }, { configured, hashed }) => {
+    ])('hashes $case', async ({ launcher, read, unread }, { configured, hashed, workspace }) => {
         await configured(CORE, { presets: { default: { CMAKE_CXX_CLANG_TIDY: launcher } } });
         const before = await hashed('core', 'check', {});
-        const ignored = await hashed(
-            'core',
-            'check',
-            Record.fromIterableWith(unread, (file) => [file, CHECKS]),
-        );
+        const graph = await workspace.write(Record.fromIterableWith(unread, (file) => [file, CHECKS])).graph(cpp);
+        const check = { graph, project: 'core', target: 'check' };
+        const ignored = await workspace.hashed(check);
+        const ignoredInputs = await workspace.planned(check);
 
         const edited = await globalThis.Array.fromAsync(read, (file) => hashed('core', 'check', { [file]: CHECKS }));
 
-        expect(ignored).toBe(before);
+        expect(ignored, Formatter.formatJson({ files: ignoredInputs.files, configured: graph.nodes['core']?.data.targets?.['check']?.inputs })).toBe(before);
         expect(new Set([before, ...edited]).size).toBe(read.length + 1);
     });
 });

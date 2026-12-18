@@ -112,13 +112,13 @@ public closed record Morph {
 
     public sealed record Sequence(Seq<Morph> Parts) : Morph;
 
-    private readonly union Built(NativeMorph, SpaceMorph, Func<Point3d, Fin<Point3d>>, MorphControl);
+    internal readonly union Built(NativeMorph, SpaceMorph, Func<Point3d, Fin<Point3d>>, MorphControl);
 
     // --- [SETTINGS]
 
     public bool PreserveStructure { get; init; }
 
-    private Seq<GeometryBase> Guides
+    internal Seq<GeometryBase> Guides
         => this switch {
             Flow flow => [flow.Base, flow.Target, .. flow.Onto.ToSeq()],
             Splop splop => [splop.Surface],
@@ -145,94 +145,9 @@ public closed record Morph {
     internal IO<Unit> Applied(Conditions conditions, Seq<GeometryBase> staged)
         => Prepare(conditions).Bind(prepared => prepared.Apply(staged)).Bracket();
 
-    // --- [PREPARED]
-
-    public sealed class PreparedMorph {
-        private readonly Morph _source;
-        private readonly Owned<Built> _held;
-        private readonly rhino_morph_settings _settings;
-        private readonly Seq<GeometryBase> _guides;
-
-        private PreparedMorph(Morph source, Owned<Built> held, rhino_morph_settings settings, Seq<GeometryBase> guides)
-            => (_source, _held, _settings, _guides) = (source, held, settings, guides);
-
-        internal static IO<PreparedMorph> Create(Morph source, Conditions conditions) {
-            rhino_morph_settings settings = new() {
-                tolerance = conditions.Tolerances.Absolute,
-                preserve_structure = source.PreserveStructure,
-                quick_preview = conditions.Fidelity == Fidelity.Draft,
-            };
-            Seq<GeometryBase> guides = source.Guides;
-            return Calls.OnGeometry(guides, Scopes.Owned(source.Made(conditions, settings)).Map(owned => new PreparedMorph(source, owned, settings, guides)));
-        }
-
-        public IO<Unit> Release => _held.Release;
-
-        public unsafe IO<Seq<Point3d>> Points(Seq<Point3d> points)
-            => Calls.OnGeometry(_guides, IO.lift(Fin<Seq<Point3d>> () => _held.Value switch {
-                NativeMorph native => native.Apply(_settings, points,
-                    static first => new() { kind = rhino_morph_subject_kind.points, data = new() { points = (Point3d*)first } },
-                    index => points[index]),
-                SpaceMorph morph => Calls.Each(points, (point, index) => point.IsValid ? Valid(morph.MorphPoint(point), index) : Fault.Of(RhinoReason.Invalid, point, index)),
-                Func<Point3d, Fin<Point3d>> map => Calls.Each(points, (point, index) => point.IsValid ? map(point).MapFail(error => At(error, index)) : Fault.Of(RhinoReason.Invalid, point, index)),
-                MorphControl => Fault.Of(RhinoReason.Unavailable, _source),
-            }));
-
-        public unsafe IO<Seq<Plane>> Planes(Seq<Plane> planes)
-            => Calls.OnGeometry(_guides, IO.lift(Fin<Seq<Plane>> () => _held.Value switch {
-                NativeMorph native => native.Apply(_settings, planes,
-                    static first => new() { kind = rhino_morph_subject_kind.planes, data = new() { planes = (Plane*)first } },
-                    index => planes[index]),
-                SpaceMorph morph => Calls.Each(planes, (plane, index) => MorphPlane(point => Valid(morph.MorphPoint(point)), plane, _settings.tolerance, index)),
-                Func<Point3d, Fin<Point3d>> map => Calls.Each(planes, (plane, index) => MorphPlane(map, plane, _settings.tolerance, index)),
-                MorphControl => Fault.Of(RhinoReason.Unavailable, _source),
-            }));
-
-        public unsafe IO<Unit> Apply(Seq<GeometryBase> staged)
-            => Calls.OnGeometry(_guides + staged, _held.Value switch {
-                MorphControl control => IO.lift(() => Calls.Each(staged, (geometry, index) =>
-                    Fault.Unless(control.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index)).Map(static _ => unit)),
-                NativeMorph native => IO.lift(() => native.Apply(_settings, staged.Map(static geometry => Interop.NativeGeometryNonConstPointer(geometry)),
-                    static first => new() { kind = rhino_morph_subject_kind.geometries, data = new() { geometries = (void**)first } },
-                    index => staged[index].ObjectType).Map(static _ => unit)),
-                SpaceMorph morph => IO.lift(() => Calls.Each(staged, (geometry, index) =>
-                    Fault.Unless(morph.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index)).Map(static _ => unit)),
-                Func<Point3d, Fin<Point3d>> map => IO.lift(() => Calls.Each(staged, (geometry, index) =>
-                    new PointMorph(map, _settings).Apply(morph => morph.Morph(geometry), geometry.ObjectType, index)).Map(static _ => unit)),
-            });
-
-        private static Error At(Error error, int index)
-            => error is { Count: 1, Head: Fault<RhinoReason> { Index.IsNone: true } fault } ? fault with { Index = index } : error;
-
-        private static Fin<Plane> MorphPlane(Func<Point3d, Fin<Point3d>> map, Plane source, double tolerance, int index) {
-            if (!source.IsValid)
-                return Fault.Of(RhinoReason.Invalid, source, index);
-
-            static Option<Plane> Reconstruct(Point3d origin, Vector3d dx, Vector3d dy) {
-                Vector3d normal = Vector3d.CrossProduct(dx, dy);
-                return origin.IsValid && dx.IsValid && dy.IsValid && !dx.IsTiny() && !dy.IsTiny() && normal.IsValid && !normal.IsTiny()
-                    && normal.Length > RhinoMath.ZeroTolerance * dx.Length * dy.Length
-                    && Plane.CreateFromFrame(origin, dx, dy) is { IsValid: true } reconstructed
-                    ? Some(reconstructed)
-                    : None;
-            }
-
-            Fin<Option<Plane>> Sample(Point3d origin, double step)
-                => from xTip in map(source.Origin + step * source.XAxis)
-                   from yTip in map(source.Origin + step * source.YAxis)
-                   select Reconstruct(origin, xTip - origin, yTip - origin);
-
-            return map(source.Origin).Bind(origin =>
-                Sample(origin, double.Max(tolerance, 1e-4)).Bind(primary => primary.Match(
-                    Some: static Fin<Plane> (reconstructed) => reconstructed,
-                    None: () => Sample(origin, 1d).Bind(fallback => fallback.ToFin(Fault.Of(RhinoReason.Declined, source, index))))))
-                .MapFail(error => At(error, index));
-        }
-    }
-
     // --- [MORPHERS]
 
-    private unsafe IO<Built> Made(Conditions conditions, rhino_morph_settings settings)
+    internal unsafe IO<Built> Made(Conditions conditions, rhino_morph_settings settings)
         => IO.lift(static () => Native.Available).Bind(native => this switch {
             Bend { Extent: BendExtent.Angle { Radians: var radians } } bend when !RhinoMath.IsValidDouble(radians) => IO.fail<Built>(Fault.Of(RhinoReason.Invalid, bend.Extent)),
             Bend { Attenuated: false } bend => Created(new() {
@@ -306,7 +221,7 @@ public closed record Morph {
             Sequence sequence => sequence.Parts.MapM(part => part.Made(conditions, settings)).Bind(parts => Composed(sequence, parts, settings)),
         });
 
-    private static Fin<Point3d> Valid(Point3d point, Option<int> index = default) => point.IsValid ? point : Fault.Of(RhinoReason.Invalid, point, index);
+    internal static Fin<Point3d> Valid(Point3d point, Option<int> index = default) => point.IsValid ? point : Fault.Of(RhinoReason.Invalid, point, index);
 
     private static Built PointsMap(Func<Point3d, Point3d> map) => new Func<Point3d, Fin<Point3d>>(point => Valid(map(point)));
 
@@ -338,7 +253,7 @@ public closed record Morph {
 
     // --- [NATIVE]
 
-    private sealed unsafe class NativeMorph : SafeHandleZeroOrMinusOneIsInvalid {
+    internal sealed unsafe class NativeMorph : SafeHandleZeroOrMinusOneIsInvalid {
         private NativeMorph(nint address) : base(ownsHandle: true) => SetHandle(address);
 
         protected override bool ReleaseHandle() {
@@ -375,7 +290,7 @@ public closed record Morph {
 
     // --- [CALLBACKS]
 
-    private sealed class PointMorph : SpaceMorph {
+    internal sealed class PointMorph : SpaceMorph {
         private readonly Func<Point3d, Fin<Point3d>> _map;
         private Error? _failure;
 
@@ -398,6 +313,89 @@ public closed record Morph {
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+public sealed class PreparedMorph {
+    private readonly Morph _source;
+    private readonly Owned<Morph.Built> _held;
+    private readonly rhino_morph_settings _settings;
+    private readonly Seq<GeometryBase> _guides;
+
+    private PreparedMorph(Morph source, Owned<Morph.Built> held, rhino_morph_settings settings, Seq<GeometryBase> guides)
+        => (_source, _held, _settings, _guides) = (source, held, settings, guides);
+
+    internal static IO<PreparedMorph> Create(Morph source, Conditions conditions) {
+        rhino_morph_settings settings = new() {
+            tolerance = conditions.Tolerances.Absolute,
+            preserve_structure = source.PreserveStructure,
+            quick_preview = conditions.Fidelity == Fidelity.Draft,
+        };
+        Seq<GeometryBase> guides = source.Guides;
+        return Calls.OnGeometry(guides, Scopes.Owned(source.Made(conditions, settings)).Map(owned => new PreparedMorph(source, owned, settings, guides)));
+    }
+
+    public IO<Unit> Release => _held.Release;
+
+    public unsafe IO<Seq<Point3d>> Points(Seq<Point3d> points)
+        => Calls.OnGeometry(_guides, IO.lift(Fin<Seq<Point3d>> () => _held.Value switch {
+            Morph.NativeMorph native => native.Apply(_settings, points,
+                static first => new() { kind = rhino_morph_subject_kind.points, data = new() { points = (Point3d*)first } },
+                index => points[index]),
+            SpaceMorph morph => Calls.Each(points, (point, index) => point.IsValid ? Morph.Valid(morph.MorphPoint(point), index) : Fault.Of(RhinoReason.Invalid, point, index)),
+            Func<Point3d, Fin<Point3d>> map => Calls.Each(points, (point, index) => point.IsValid ? map(point).MapFail(error => At(error, index)) : Fault.Of(RhinoReason.Invalid, point, index)),
+            MorphControl => Fault.Of(RhinoReason.Unavailable, _source),
+        }));
+
+    public unsafe IO<Seq<Plane>> Planes(Seq<Plane> planes)
+        => Calls.OnGeometry(_guides, IO.lift(Fin<Seq<Plane>> () => _held.Value switch {
+            Morph.NativeMorph native => native.Apply(_settings, planes,
+                static first => new() { kind = rhino_morph_subject_kind.planes, data = new() { planes = (Plane*)first } },
+                index => planes[index]),
+            SpaceMorph morph => Calls.Each(planes, (plane, index) => MorphPlane(point => Morph.Valid(morph.MorphPoint(point)), plane, _settings.tolerance, index)),
+            Func<Point3d, Fin<Point3d>> map => Calls.Each(planes, (plane, index) => MorphPlane(map, plane, _settings.tolerance, index)),
+            MorphControl => Fault.Of(RhinoReason.Unavailable, _source),
+        }));
+
+    public unsafe IO<Unit> Apply(Seq<GeometryBase> staged)
+        => Calls.OnGeometry(_guides + staged, _held.Value switch {
+            MorphControl control => IO.lift(() => Calls.Each(staged, (geometry, index) =>
+                Fault.Unless(control.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index)).Map(static _ => unit)),
+            Morph.NativeMorph native => IO.lift(() => native.Apply(_settings, staged.Map(static geometry => Interop.NativeGeometryNonConstPointer(geometry)),
+                static first => new() { kind = rhino_morph_subject_kind.geometries, data = new() { geometries = (void**)first } },
+                index => staged[index].ObjectType).Map(static _ => unit)),
+            SpaceMorph morph => IO.lift(() => Calls.Each(staged, (geometry, index) =>
+                Fault.Unless(morph.Morph(geometry), RhinoReason.Declined, geometry.ObjectType, index)).Map(static _ => unit)),
+            Func<Point3d, Fin<Point3d>> map => IO.lift(() => Calls.Each(staged, (geometry, index) =>
+                new Morph.PointMorph(map, _settings).Apply(morph => morph.Morph(geometry), geometry.ObjectType, index)).Map(static _ => unit)),
+        });
+
+    private static Error At(Error error, int index)
+        => error is { Count: 1, Head: Fault<RhinoReason> { Index.IsNone: true } fault } ? fault with { Index = index } : error;
+
+    private static Fin<Plane> MorphPlane(Func<Point3d, Fin<Point3d>> map, Plane source, double tolerance, int index) {
+        if (!source.IsValid)
+            return Fault.Of(RhinoReason.Invalid, source, index);
+
+        static Option<Plane> Reconstruct(Point3d origin, Vector3d dx, Vector3d dy) {
+            Vector3d normal = Vector3d.CrossProduct(dx, dy);
+            return origin.IsValid && dx.IsValid && dy.IsValid && !dx.IsTiny() && !dy.IsTiny() && normal.IsValid && !normal.IsTiny()
+                && normal.Length > RhinoMath.ZeroTolerance * dx.Length * dy.Length
+                && Plane.CreateFromFrame(origin, dx, dy) is { IsValid: true } reconstructed
+                ? Some(reconstructed)
+                : None;
+        }
+
+        Fin<Option<Plane>> Sample(Point3d origin, double step)
+            => from xTip in map(source.Origin + step * source.XAxis)
+               from yTip in map(source.Origin + step * source.YAxis)
+               select Reconstruct(origin, xTip - origin, yTip - origin);
+
+        return map(source.Origin).Bind(origin =>
+            Sample(origin, double.Max(tolerance, 1e-4)).Bind(primary => primary.Match<Fin<Plane>>(
+                Some: static reconstructed => reconstructed,
+                None: () => Sample(origin, 1d).Bind(fallback => fallback.ToFin(Fault.Of(RhinoReason.Declined, source, index))))))
+            .MapFail(error => At(error, index));
+    }
+}
 
 file sealed class RailFlow {
     private readonly Curve _path;

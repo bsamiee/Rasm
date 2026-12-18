@@ -174,10 +174,12 @@ private struct SocketReply<Result: Decodable>: Decodable {
                 at: socketPath, requestTimeout: .seconds(2), allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1), onReady: ready,
                 onDrop: { error in dropped.withLock { $0.append(error) } })
         } client: { peer in
-            #expect(try await peer.readLine() == nil)
+            let reply = try await peer.readLine()
+            #expect(reply == nil)
         }
-        let failures = dropped.withLock { $0 }
-        #expect(failures.count == 1)
+        let failures: [WindowControlError] = dropped.withLock { $0 }
+        let failureCount = failures.count
+        #expect(failureCount == 1)
         expectNoDifference(try #require(failures.first).reason[case: \.rpc]?.reason[case: \.peer], UserID(rawValue: Darwin.geteuid()))
     }
 

@@ -70,17 +70,12 @@ public readonly record struct DeterministicLcg(uint State) {
 
     public (ImmutableArray<T> Shuffled, DeterministicLcg Next) Shuffle<T>(ReadOnlySpan<T> items) {
         T[] buffer = items.ToArray();
-        DeterministicLcg next = ShuffleInPlace(buffer.AsSpan());
-        return (ImmutableCollectionsMarshal.AsImmutableArray(buffer), next);
-    }
-
-    public DeterministicLcg ShuffleInPlace<T>(Span<T> items) {
         DeterministicLcg cursor = this;
-        for (int index = items.Length - 1; index > 0; index--) {
+        for (int index = buffer.Length - 1; index > 0; index--) {
             (int swapAt, cursor) = cursor.NextInt(0, index + 1);
-            (items[index], items[swapAt]) = (items[swapAt], items[index]);
+            (buffer[index], buffer[swapAt]) = (buffer[swapAt], buffer[index]);
         }
 
-        return cursor;
+        return (ImmutableCollectionsMarshal.AsImmutableArray(buffer), cursor);
     }
 }

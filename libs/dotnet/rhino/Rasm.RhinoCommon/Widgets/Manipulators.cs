@@ -101,12 +101,12 @@ public closed record Manipulators {
     }
 
     private static Widget Daily(Bound<SunWindow> window, SunWindow held, (SunSite Site, Point3d Center, double Radius) sky, NodaTime.Duration sampling) {
-        const double last = (double)(NodaConstants.TicksPerDay - 1) / NodaConstants.TicksPerSecond;
+        const double DayEnd = (double)(NodaConstants.TicksPerDay - 1) / NodaConstants.TicksPerSecond;
         LocalDate date = held.Start.Date;
         double step = double.Max(sampling.TotalSeconds, NodaConstants.SecondsPerMinute);
-        return SunTrack(window, new Scale(new Notation.Time(NodaTime.Duration.FromSeconds(1))).Within(0d, last),
-            sampling.TotalSeconds > 0d && step < last
-                ? Rail.Through(toSeq(Enumerable.Range(0, (int)double.Ceiling(last / step))).Map(index => index * step).Add(last)
+        return SunTrack(window, new Scale(new Notation.Time(NodaTime.Duration.FromSeconds(1))).Within(0d, DayEnd),
+            sampling.TotalSeconds > 0d && step < DayEnd
+                ? Rail.Through(toSeq(Enumerable.Range(0, (int)double.Ceiling(DayEnd / step))).Map(index => index * step).Add(DayEnd)
                     .Map(seconds => (seconds, Sighted(sky, Daytime(date, seconds)))))
                 : None,
             static local => (double)local.TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond, seconds => Daytime(date, seconds), Graduation.Time);

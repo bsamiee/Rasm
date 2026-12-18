@@ -26,15 +26,18 @@ namespace Arches.Commands;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<FaceHit> Hit) {
+internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d At, Plane Frame)> Face) {
     public Option<(RhinoObject Object, double Depth)> Wall { get; init; }
 
     public static Fin<ArchGround> Of(PointPick pick)
         => from view in pick.View.ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View)))
            from model in Fault.Unless(view.Space == Space.Model, ArchReason.ModelViewport, view.Viewport)
-           select new ArchGround(pick.Resolved, view, pick.Face) {
+           select Resolved(pick.Resolved, view, pick.Face) with {
                Wall = pick.Face.Bind(WallFit.At),
            };
+
+    public static ArchGround Resolved(Point3d point, ViewFrame view, Option<FaceHit> face)
+        => new(point, view, face.Filter(Surface).Map(static hit => (hit.At, hit.Plane.IfNone(hit.Frame))));
 
     private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
 
@@ -48,10 +51,10 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<FaceHit>
     public bool FromAbove => double.Abs(Eye.Z) > Right.Length;
     public Plane Construction => View.ConstructionPlane;
 
-    public Point3d At(ArchPlane plane) => plane == ArchPlane.Facing ? Hit.Filter(Surface).Map(static hit => hit.At).IfNone(Point) : Point;
+    public Point3d At(ArchPlane plane) => plane == ArchPlane.Facing ? Face.Map(static hit => hit.At).IfNone(Point) : Point;
 
     public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Facing
-        => Hit.Filter(Surface).Map(static hit => hit.Plane.IfNone(hit.Frame)).Match(Some: On, None: () => FromAbove ? On(Construction) : Upright);
+        => Face.Map(static hit => hit.Frame).Match(Some: On, None: () => FromAbove ? On(Construction) : Upright);
 
     public (Vector3d Along, Vector3d Normal, Option<Vector3d> Eye) Upright {
         get {
@@ -201,7 +204,7 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
            select new ArchState(arch, ArchState.Nearest(arch, Beside), Metres) {
                Draft = new ArchDraft(span, Dressed, laid.Eye) {
                    Picks = [anchor], Named = Named, Centered = BothSides,
-                   AlongFace = Plane == ArchPlane.Facing && ground.Hit.Exists(ArchGround.Surface),
+                   AlongFace = Plane == ArchPlane.Facing && ground.Face.IsSome,
                },
            };
 
@@ -384,7 +387,7 @@ internal static class ArchPlacement {
         => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest {
             Faces = Conversions.Present<Func<FaceHit, bool>>(stage.Plane == ArchPlane.Facing, ArchGround.Surface),
             Preview = Some<Func<PointMove, Widget>>(move => move.View.Space == Space.Model
-                ? GuideDrawing.Aimed(move, new ArchGround(move.Resolved, move.View, move.Face), stage.Plane) : Widget.Empty),
+                ? GuideDrawing.Aimed(move, ArchGround.Resolved(move.Resolved, move.View, move.Face), stage.Plane) : Widget.Empty),
         }, pick => IO.lift(ArchGround.Of(pick))
             .Map(ground => stage with { Site = Some<PlacementSite>(new PlacementSite.Springing(ground)) })
             .Bind(grounded => IO.lift(grounded.Begun).Map(StageStep<Placing, PlacedArch> (_) => new StageStep<Placing, PlacedArch>.Next(grounded)))) with {

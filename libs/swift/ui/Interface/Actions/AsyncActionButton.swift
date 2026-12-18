@@ -445,7 +445,7 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
             }
         }.accessibilityValue(value ?? Text(verbatim: ""), isEnabled: value != nil).environment(\.actionExecution, state.execution).environment(\.actionStatusMessage, state.statusMessage).onChange(
             of: registration, initial: true
-        ) { previous, current in
+        ) { [weak runner] previous, current in
             let released = previous.center !== current.center || previous.id != current.id ? previous.id : nil
             switch (released, previous.center) {
             case (let id?, let center?): center.unregister(id, owner: owner)

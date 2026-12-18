@@ -1,7 +1,6 @@
 public import AppKit
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
-public import CoreGraphics
 public import Foundation
 public import Interface
 @unsafe @preconcurrency internal import Metal
@@ -490,14 +489,14 @@ private final class SharedTickScheduler: Sendable {
 }
 
 private final class SharedLoopMailbox: Sendable {
-    enum Command: Sendable {
+    enum Command {
         case register(id: UUID, link: CAMetalDisplayLink, playback: DisplayLinkPlayback)
         case update(id: UUID, playback: DisplayLinkPlayback)
         case wake(id: UUID)
         case unregister(id: UUID)
     }
 
-    private struct LoopState: Sendable {
+    private struct LoopState {
         var commands: [Command] = []
         var wakeup: (CFRunLoop, CFRunLoopSource)?
     }
@@ -506,7 +505,7 @@ private final class SharedLoopMailbox: Sendable {
 
     func setWakeup(_ wakeup: (CFRunLoop, CFRunLoopSource)?) { state.withLock { $0.wakeup = wakeup } }
 
-    func enqueue(_ command: Command) {
+    func enqueue(_ command: sending Command) {
         state.withLock { current in
             current.commands.append(command)
             switch current.wakeup {
@@ -518,10 +517,10 @@ private final class SharedLoopMailbox: Sendable {
         }
     }
 
-    func drain() -> [Command] {
+    func drain() -> sending [Command] {
         state.withLock { current in
             let drained = current.commands
-            current.commands.removeAll(keepingCapacity: true)
+            current.commands = []
             return drained
         }
     }
@@ -542,7 +541,7 @@ private final class SharedDisplayLinkRunLoop: Thread {
         start()
     }
 
-    func register(id: UUID, link: CAMetalDisplayLink, playback: DisplayLinkPlayback) { mailbox.enqueue(.register(id: id, link: link, playback: playback)) }
+    func register(id: UUID, link: sending CAMetalDisplayLink, playback: DisplayLinkPlayback) { mailbox.enqueue(.register(id: id, link: link, playback: playback)) }
 
     func update(id: UUID, playback: DisplayLinkPlayback) { mailbox.enqueue(.update(id: id, playback: playback)) }
 

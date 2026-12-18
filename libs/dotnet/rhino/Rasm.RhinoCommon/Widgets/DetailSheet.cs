@@ -56,7 +56,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
         => mark switch {
             DetailMark.Path path when !path.Through.IsEmpty && path.Through.ForAll(static point => point.IsValid)
                 && path.Width is >= 0d and < double.PositiveInfinity
-                => from stroke in path.Width > 0d ? Color(path.Stroke).Map(Some) : Fin.Succ(Option<Unicolour>.None)
+                => from stroke in path.Width > 0d ? Color(path.Stroke).Map(Some) : Option<Unicolour>.None
                    from fill in path.Fill.Traverse(Color).As()
                    from hatch in path.Hatch
                        .Filter(held => held.Pitch is > 0d and < double.PositiveInfinity && held.Width is > 0d and < double.PositiveInfinity && double.IsFinite(path.HatchAngle))
@@ -149,12 +149,9 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
 
             Option<(Point2d At, float Scale, OrientedBox Bounds)> FittedOutline(LensOutline outline, Point2d requested) {
                 Vector2d offset = requested - Point2d.Origin;
-                Point2d at = offset.IsTiny()
-                    ? Point2d.Origin
-                    : (offset / offset.Length) switch {
-                        var direction => Point2d.Origin + direction * double.Min(offset.Length,
-                            double.Max(0d, Radius * outline.Reach(direction) - (width * double.Abs(direction * along) + height * double.Abs(direction * normal)) - stem)),
-                    };
+                Vector2d direction = offset.IsTiny() ? Vector2d.Zero : offset / offset.Length;
+                Point2d at = Point2d.Origin + direction * double.Min(offset.Length,
+                    double.Max(0d, Radius * outline.Reach(direction) - (width * double.Abs(direction * along) + height * double.Abs(direction * normal)) - stem));
                 double clearance = double.Max(0d, Radius * outline.Signed((at - Point2d.Origin) / Radius));
                 Point2d anchor = clearance > stem ? at : Point2d.Origin;
                 return Packed(anchor, OutlineScale(outline, anchor));

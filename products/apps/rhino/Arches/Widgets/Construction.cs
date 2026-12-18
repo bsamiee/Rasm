@@ -78,17 +78,19 @@ internal static class Construction {
         double heightLimit = top + margin;
         Seq<WidgetPart> sides = Seq(1d, -1d).Map(sign => new WidgetPart { Frame = new PartFrame.Facing(ScalarPoint.On(beside, sign * (edge + 71d * unit), 0d)) }).Strict();
         Scalar side = new Scalar.Taken(sides[0], sides[1]).Choose(-1d, 1d);
-        Readout follows = held.Reach.IsSome
-            ? Readout.Of($"{held.Type.Title}  ·  {Readout.Of(value / span, Scale.Percent.Notation)} of span")
-            : Readout.Of($"{held.Type.Title}  ·  Span {Readout.Length(span)}");
+        Readout profile = ((Readout)(held.Type.Title + "\n")).Weighted(Font.FontWeight.Semibold);
+        Readout proportions = held.Reach.IsSome ? Readout.Of($"{Readout.Of(value / span, Scale.Percent.Notation)} of span")
+            : Readout.Of($"Span {Readout.Length(span)}");
         Option<Line> plumb = aids.Bind(grid => grid.Lattice(arch.Span.Frame.YAxis));
         Scalar free = Scalar.Held(KeyModifiers.Option).Max(increments.Enabled || plumb.IsSome ? 0d : 1d - Scalar.Held(KeyModifiers.Shift));
         Readout mode = plumb.Map(line => Readout.Of($"Grid {Readout.Length(line.Length)}")).IfNone(() =>
             increments.PartsOfSpan ? "Parts of span" : "Document increments");
         Readout precision = ((Readout)"Free").Shown(free) + mode.Shown(1d - free);
-        Handle placed = crown with {
+        Readout follows = state.Held ? proportions + " · " + precision
+            : crown.Grip.Click.IsSome ? proportions + " · Click for profiles" : proportions;
+        Handle placed = crown.Gripped(grip => grip with { Readout = grip.Readout.Map(readout => profile + readout) }) with {
             Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(beside, side * (edge + 29d * unit), at * factor)),
-            Follows = follows + "  ·  " + precision,
+            Follows = follows,
         };
         Option<(Property<ArchState, double> Span, double Anchor)> spanEdit = ArchGuides.Feet.Map(static (end, index) => (end.Span, end.Heading, Anchor: 0.5d * index))
             .Rev().Find(end => state.Holds(end.Span) || state.Holds(end.Heading)).Map(static end => (end.Span, end.Anchor));

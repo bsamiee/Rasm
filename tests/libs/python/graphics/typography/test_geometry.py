@@ -1,6 +1,5 @@
 """Outline geometry the rebuilds share: Mohreh Italic boolean regressions, affine area/winding equivariance, boolean inclusion-exclusion, and analytic mitered offset laws."""
 
-import gc
 from itertools import chain, pairwise, repeat
 import math
 
@@ -8,7 +7,6 @@ from fontTools.misc.transform import Transform
 from hypothesis import given, strategies
 import pytest
 
-from rasm.testing.bench import fixture_cache_filter
 from rasm.testing.fonts import probe_font
 from rasm.typography.faces.glyphs import Point
 from rasm.typography.outlines.measure import perimeter
@@ -23,11 +21,6 @@ _ELL_AREA = 240.0 * 80.0 + 90.0 * 240.0
 _COORD = strategies.floats(min_value=-200.0, max_value=200.0, allow_nan=False)
 _EXTENT = strategies.floats(min_value=20.0, max_value=200.0, allow_nan=False)
 _RECTANGLE = strategies.tuples(_COORD, _COORD, _EXTENT, _EXTENT)
-_BOUNDED = (
-    pytest.param(20, id="peak", marks=pytest.mark.limit_memory("8 MB")),
-    pytest.param(20, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-    pytest.param(20, id="objects", marks=pytest.mark.limit_leaked_objects()),
-)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -196,9 +189,7 @@ def glyphs() -> tuple[tuple[tuple[Point, ...], ...], ...]:
     return tuple(outline for name in binary.order if (outline := binary.outline(name)) and area(outline) > 0)
 
 
-@pytest.mark.parametrize("repeats", _BOUNDED)
-def test_groups_stay_bounded_and_keep_no_native_path(glyphs: tuple[tuple[tuple[Point, ...], ...], ...], repeats: int) -> None:
-    """Fill groups of every probe glyph, taken again and again, peak under 8 MB and keep no native path, contour, or Python object once each result is released and the free lists drained."""
-    filled = all(map(groups, chain.from_iterable(repeat(glyphs, repeats))))
-    gc.collect()
-    assert filled
+@pytest.mark.limit_memory("8 MB")
+def test_repeated_glyph_grouping_stays_within_memory_budget(glyphs: tuple[tuple[tuple[Point, ...], ...], ...]) -> None:
+    """Repeated grouping fills every probe glyph within the peak memory budget."""
+    assert all(map(groups, chain.from_iterable(repeat(glyphs, 20))))

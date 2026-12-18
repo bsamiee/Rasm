@@ -5,10 +5,8 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Settings;
 
@@ -74,19 +72,16 @@ public closed record HistoryScope {
     internal static IO<Atom<HashMap<Guid, ValueHistory>>> Of(RhinoDoc doc) => IO.lift(() => doc.RuntimeData.GetValue(typeof(ValueHistory), static _ => Atom(HashMap<Guid, ValueHistory>())));
 }
 
-public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now)
-    : ArchiveFrame<HashMap<Guid, ValueHistory>>(
-        0x4849_5354u, DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 3), HashMap<Guid, ValueHistory>(), Histories, Restored) {
+public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now) {
+    public ArchiveFrame<HashMap<Guid, ValueHistory>> Archive { get; } = new(
+        0x4849_5354u, DictionaryCodec.Json<HashMap<Guid, ValueHistory>>(nameof(ValueHistory), 3), HashMap<Guid, ValueHistory>(),
+        static (doc, options) => options.WriteAsTemplate
+            ? IO.pure(HashMap<Guid, ValueHistory>())
+            : HistoryScope.Of(doc).Bind(static registry => registry.ValueIO),
+        static (doc, histories) => HistoryScope.Of(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit));
+
     public HistoryBinding Bind(RhinoDoc doc, Guid id, string caption, BindingGroup group, Option<Redraw> redraw = default)
         => new(id, caption, group, new HistoryScope.DocumentScope(doc, redraw), Limits, Now);
-
-    private static IO<HashMap<Guid, ValueHistory>> Histories(RhinoDoc doc, FileWriteOptions options)
-        => options.WriteAsTemplate switch {
-            true => IO.pure(HashMap<Guid, ValueHistory>()),
-            false => HistoryScope.Of(doc).Bind(static registry => registry.ValueIO),
-        };
-
-    private static IO<Unit> Restored(RhinoDoc doc, HashMap<Guid, ValueHistory> histories) => HistoryScope.Of(doc).Bind(registry => registry.SwapIO(held => histories + held)).Map(unit);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

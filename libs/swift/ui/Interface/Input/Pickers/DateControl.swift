@@ -120,15 +120,27 @@ struct CalendarMonth: Equatable, Hashable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+public final class DateClock: Equatable, Sendable {
+    public static let system = DateClock { Date() }
+
+    private let now: @Sendable () -> Date
+
+    public init(_ now: @escaping @Sendable () -> Date) { self.now = now }
+
+    public func callAsFunction() -> Date { now() }
+
+    public static func == (lhs: DateClock, rhs: DateClock) -> Bool { lhs === rhs }
+}
+
 extension EnvironmentValues {
     @Entry public var dateControlMetrics = DateControlMetrics.standard
-    @Entry public var dateClock: @Sendable () -> Date = { Date() }
+    @Entry public var dateClock = DateClock.system
 }
 
 extension View {
     public func dateControlMetrics(_ metrics: DateControlMetrics) -> some View { environment(\.dateControlMetrics, metrics) }
 
-    public func dateClock(_ now: @escaping @Sendable () -> Date) -> some View { environment(\.dateClock, now) }
+    public func dateClock(_ now: @escaping @Sendable () -> Date) -> some View { environment(\.dateClock, DateClock(now)) }
 }
 
 enum DateSelectionMath: Sendable {
@@ -198,7 +210,7 @@ public struct DateControl: View {
         clockOverride = clock
     }
 
-    private var resolvedToday: Date { referenceTodayOverride ?? (clockOverride ?? dateClock)() }
+    private var resolvedToday: Date { referenceTodayOverride ?? clockOverride?() ?? dateClock() }
 
     private var initialSelectedDate: Date {
         switch selection {

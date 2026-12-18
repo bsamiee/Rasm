@@ -159,7 +159,7 @@ public closed record Figure {
             return this;
         }
 
-        public Option<IO<Unit>> Release() => Interlocked.Decrement(ref _refs) == 0 ? Some(owned.Release) : None;
+        public Option<IO<Unit>> Release() => Interlocked.Decrement(ref _refs) is 0 ? Some(owned.Release) : None;
     }
 
     private sealed class Scene(
@@ -196,8 +196,9 @@ public closed record Figure {
             bool dispose;
             lock (_gate) {
                 _users--;
-                dispose = _retired && _users == 0;
+                dispose = _retired && _users is 0;
             }
+
             if (dispose) {
                 Seq<IO<Unit>> releases = DisposeOwned();
                 if (!releases.IsEmpty)
@@ -212,8 +213,9 @@ public closed record Figure {
                     return [];
                 _retired = true;
                 _users--;
-                dispose = _users == 0;
+                dispose = _users is 0;
             }
+
             return dispose ? DisposeOwned() : [];
         }
 
@@ -294,7 +296,7 @@ public closed record Figure {
     // --- [DRAWING]
 
     private static Func<DisplayPipeline, Fin<Unit>> Compiled(Seq<Figure> figures, Func<DisplayImage, Fin<rhino_handle>> handle, ICollection<IDisposable> owned) {
-        Func<DisplayPipeline, Fin<Unit>>[] draws = [.. figures.Map(figure => figure.Prepared(handle, owned))];
+        Func<DisplayPipeline, Fin<Unit>>[] draws = [.. figures.Map(figure => figure.Compile(handle, owned))];
         return draws.Length is 0
             ? static _ => unit
             : pipeline => RunAll(draws, pipeline);
@@ -313,10 +315,11 @@ public closed record Figure {
             if (step.IsFail)
                 return step;
         }
+
         return unit;
     }
 
-    private Func<DisplayPipeline, Fin<Unit>> Prepared(Func<DisplayImage, Fin<rhino_handle>> handle, ICollection<IDisposable> owned) {
+    private Func<DisplayPipeline, Fin<Unit>> Compile(Func<DisplayImage, Fin<rhino_handle>> handle, ICollection<IDisposable> owned) {
         static Func<DisplayPipeline, Fin<Unit>> CompiledGradientHatch(Hatch hatch, ColorGradient gradient, Option<DisplayPen> boundary, Color background) {
             ColorStop[] stops = gradient.GetColorStops();
             Point3d start = gradient.StartPoint;
@@ -427,10 +430,17 @@ public closed record Figure {
                     None: () => CompilePieces(wires.Geometry, piece => WirePiece(piece, wires)));
 
         static Func<DisplayPipeline, Fin<Unit>> CompiledPoints(Seq<Point3d> at, DisplayPointAttributes mark, DisplayPointAttributes overrides, ICollection<IDisposable> resources) {
-            if (at.IsEmpty || DisplayPointSet.Create(at.Map(static point => new DisplayPoint(point))) is not { } set)
-                return static _ => unit;
-            resources.Add(set);
-            return pipeline => Drew(() => pipeline.DrawPoints(set, mark, overrides));
+            DisplayPointSet? prepared = null;
+            try {
+                prepared = at.IsEmpty ? null : DisplayPointSet.Create(at.Map(static point => new DisplayPoint(point)));
+                if (prepared is not { } set)
+                    return static _ => unit;
+                resources.Add(set);
+                prepared = null;
+                return pipeline => Drew(() => pipeline.DrawPoints(set, mark, overrides));
+            } finally {
+                prepared?.Dispose();
+            }
         }
 
         static Func<DisplayPipeline, Fin<Unit>> CompiledArrows(Arrows arrows) {

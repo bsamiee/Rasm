@@ -58,7 +58,7 @@ public static class HostLifecycle {
                   from watched in Scopes.Replace(pending, Initialized.Within(_ =>
                       from claimed in once.SwapIO(static state => state.Done ? (true, false) : (true, true))
                       from executed in when(claimed.Claimed,
-                          s_initialized.SwapIO(static _ => true)
+                          s_initialized.SwapIO(static _ => true).Map(unit)
                           >> Scopes.Clear(pending)
                           >> work.Scoped(Some(scope))).As()
                       select unit, Delivery.Posted))

@@ -191,8 +191,8 @@ public struct ValueSlider: View {
 
         return VStack(alignment: .leading, spacing: spacing) {
             HStack(spacing: spacing) {
-                Text(title).font(theme.typography.callout).foregroundStyle(canEdit ? theme.colors.primary : theme.colors.disabled).valueScrubbing(direct, scale: input, axis: trackAxis) {
-                    editing in editingChanged(editing, from: .scrub)
+                Text(title).font(theme.typography.callout).foregroundStyle(canEdit ? theme.colors.primary : theme.colors.disabled).valueScrubbing(direct, scale: input, axis: trackAxis) { editing in
+                    editingChanged(editing, from: .scrub)
                 }.accessibilityHidden(true)
 
                 Spacer(minLength: spacing)
@@ -413,7 +413,7 @@ struct TrackSlider<Track: View>: View {
                         let tickPosition = geometry.position(at: fraction)
                         let isDetent = scale.neutralDetent?.value == tick
                         let tickLength = isDetent ? trackBreadth * 1.8 : trackBreadth * 1.1
-                        Capsule().fill(isDetent ? theme.colors.accent : theme.colors.secondary).frame(
+                        return Capsule().fill(isDetent ? theme.colors.accent : theme.colors.secondary).frame(
                             width: horizontal ? max(pixelLength, 1.5) : tickLength, height: horizontal ? tickLength : max(pixelLength, 1.5)
                         ).position(x: horizontal ? tickPosition : center, y: horizontal ? center : tickPosition).allowsHitTesting(false)
                     }
@@ -422,9 +422,7 @@ struct TrackSlider<Track: View>: View {
                     let position = handle == .lower ? lower : upper
                     thumb(handle, diameter: diameter).position(x: horizontal ? position : center, y: horizontal ? center : position).zIndex(focusedHandle == handle ? 1 : 0)
                 }
-            }.contentShape(.rect).pointerDrag(
-                Drag.Configuration(minimumDistance: 0, axisLock: horizontal ? .horizontal : .vertical, cancelsOnEscape: true), isEnabled: isEnabled
-            ) { transition in
+            }.contentShape(.rect).pointerDrag(Drag.Configuration(minimumDistance: 0, axisLock: horizontal ? .horizontal : .vertical, cancelsOnEscape: true), isEnabled: isEnabled) { transition in
                 handleDrag(transition, geometry: geometry)
             }.environment(\.layoutDirection, .leftToRight)
         }.frame(minWidth: horizontal ? height : nil, maxWidth: horizontal ? .infinity : height, minHeight: horizontal ? height : verticalMinimum, maxHeight: horizontal ? height : .infinity)
@@ -546,9 +544,8 @@ struct TrackSlider<Track: View>: View {
             default: nil
             }
         case .detents:
-            scale.neutralDetent.flatMap { abs($0.value - value) <= scale.increment * 0.25 ? $0.value : nil } ?? scale.nearestTick(to: value) ?? scale.boundedRange.flatMap {
-                value == $0.lowerBound || value == $0.upperBound ? value : nil
-            }
+            scale.neutralDetent.flatMap { abs($0.value - value) <= scale.increment * 0.25 ? $0.value : nil } ?? scale.nearestTick(to: value)
+                ?? scale.boundedRange.flatMap { value == $0.lowerBound || value == $0.upperBound ? value : nil }
         }
     }
 

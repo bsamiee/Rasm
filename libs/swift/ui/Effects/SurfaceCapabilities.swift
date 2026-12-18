@@ -1,5 +1,4 @@
 public import AppKit
-public import CoreGraphics
 public import Foundation
 public import Interface
 @unsafe @preconcurrency public import Metal

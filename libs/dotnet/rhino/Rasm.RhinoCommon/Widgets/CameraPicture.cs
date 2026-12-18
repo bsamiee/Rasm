@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
@@ -80,22 +81,24 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
     private Option<bool> Status(HashMap<FrameKey, bool> readiness) {
         FrameKey frame = Frame;
-        return readiness.Find(frame) || Conversions.Present(FrameGroup.IsNone && readiness.Exists((key, ready) => ready && key.Track == frame.Track), true);
+        return readiness.Find(frame) || Conversions.Present(FrameGroup.IsNone && readiness.Exists((key, ready) => ready && key.Track == frame.Track), value: true);
     }
 
-    internal static Seq<WidgetPart> WithPlaceholders(WidgetPart part, HashMap<FrameKey, bool> readiness)
-        => part.Primitives.Choose(static primitive => Optional(primitive as CameraPicture)).Map(picture => picture.In(part.Viewport))
-                .Choose(picture => from words in picture.Unavailable
-                                   let status = picture.Status(readiness)
-                                   where !status.IfNone(false)
-                                   select (Picture: picture, Label: status.IsNone ? words.Loading : words.Failed)).Strict() switch {
-            { IsEmpty: true } => [part],
-            var waiting => (Seq(part with { Primitives = part.Primitives.Filter(primitive =>
-                    primitive is not CameraPicture picture || !waiting.Exists(row => row.Picture.Frame == picture.In(part.Viewport).Frame)) })
-                    + waiting.Choose(row => row.Picture.Placeholder(row.Label, part.Viewport)))
+    internal static Seq<WidgetPart> WithPlaceholders(WidgetPart part, HashMap<FrameKey, bool> readiness) {
+        Seq<(CameraPicture Picture, string Label)> waiting = part.Primitives.Choose(static primitive => Optional(primitive as CameraPicture))
+            .Map(picture => picture.In(part.Viewport))
+            .Choose(picture => from words in picture.Unavailable
+                               let status = picture.Status(readiness)
+                               where status != Some(true)
+                               select (Picture: picture, Label: status.IsNone ? words.Loading : words.Failed)).Strict();
+        return waiting.IsEmpty
+            ? [part]
+            : (Seq(part with { Primitives = part.Primitives.Filter(Visible) }) + waiting.Choose(row => row.Picture.Placeholder(row.Label, part.Viewport)))
                 .Filter(static held => !held.Primitives.IsEmpty)
-                .Strict(),
-        };
+                .Strict();
+
+        bool Visible(Primitive primitive) => primitive is not CameraPicture picture || !waiting.Exists(row => row.Picture.Frame == picture.In(part.Viewport).Frame);
+    }
 
     private Option<WidgetPart> Placeholder(string label, Option<Guid> viewport)
         => Outline is { Count: >= 3 } corners
@@ -173,15 +176,15 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         RectangleF area = RectangleF.FromLTRB(
             Edge((origin.X + sheet.Left) * scale.X), Edge((origin.Y + sheet.Top) * scale.Y),
             Edge((origin.X + sheet.Right) * scale.X), Edge((origin.Y + sheet.Bottom) * scale.Y));
-        return (bounds, client, area) switch {
-            ({ Width: > 0f, Height: > 0f }, { Width: > 0, Height: > 0 }, { Width: > 0f, Height: > 0f }) when drawable.IntersectsWith(bounds) => Some(new Placement(
+        return bounds is { Width: > 0f, Height: > 0f } && client is { Width: > 0, Height: > 0 }
+            && area is { Width: > 0f, Height: > 0f } && drawable.IntersectsWith(bounds)
+            ? Some(new Placement(
                 new MTLViewport(origin.X * scale.X, origin.Y * scale.Y, local.Width * scale.X, local.Height * scale.Y, 0d, 1d),
                 area,
                 SKRect.Create(bounds.Left + origin.X, bounds.Top + origin.Y, bounds.Width, bounds.Height),
                 SKRect.Create(area.X / pixels.Width, area.Y / pixels.Height, area.Width / pixels.Width, area.Height / pixels.Height),
-                Projection is PictureProjection.Matched or PictureProjection.Screen ? DrawableSize(area, pixels) : Camera.Pixels)),
-            _ => None,
-        };
+                Projection is PictureProjection.Matched or PictureProjection.Screen ? DrawableSize(area, pixels) : Camera.Pixels))
+            : None;
     }
 
     private Option<UnitRect> Snapped(Vector2 grid)
@@ -260,9 +263,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     }
 
     [SupportedOSPlatform("macos")]
-    private sealed record Page(Owned<Resident> Resident, Owned<Request> Attempt) {
-        internal IO<Unit> Released => Attempt.Release >> Resident.Release;
-    }
+    private sealed record Page(Owned<Resident> Resident, Owned<Request> Attempt);
 
     internal static IO<Atom<HashMap<uint, CameraSample>>> Shown(Atom<Seq<CameraPicture>> pictures, Atom<HashMap<FrameKey, bool>> ready, RhinoDoc document)
         => OperatingSystem.IsMacOS()
@@ -427,13 +428,13 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 from retired in Retire(prior.Find(key).ToSeq())
                 from status in Status(drawn, resident.Value)
                 from loading in Scopes.Forked(Loading(key, drawn, page, RedrawFor(view, drawn[0].Projection))
-                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
+                    | @catch(static error => !error.IsCancellation,
                         static error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))))).Scoped(Some(attempt.Scope))
                 select resident.Value).Scoped(Some(scope));
 
         private IO<Resident> Captured(Option<SlotKey> key, Seq<CameraPicture> drawn, Request request)
             => from resident in Opened(request)
-               from carried in Carry(resident, key.Bind(slot => _pages.Value.Find(slot)).Map(static page => page.Resident.Value), standIns: false)
+               from carried in Carry(resident, key.Bind(_pages.Value.Find).Map(static page => page.Resident.Value), standIns: false)
                from loaded in Pending(drawn, resident).MapM(picture => Load(picture, resident, unitIO))
                select resident;
 
@@ -498,7 +499,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             => projection is PictureProjection.Matched or PictureProjection.Screen ? IO.lift(view.RedrawOverlays) : IO.lift(view.Redraw);
 
         private static IO<Unit> Retire(Seq<Page> pages)
-            => IO.lift(() => pages.Iter(static page => ignore(Session.StartAsync(page.Released, nameof(CameraPicture)))));
+            => IO.lift(() => pages.Iter(static page => ignore(Session.StartAsync(page.Attempt.Release.Ensuring(page.Resident.Release), nameof(CameraPicture)))));
     }
 
     [SupportedOSPlatform("macos")]
@@ -511,7 +512,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         => (from resources in Scopes.Acquired(Resources.NewIO(parent: null), static held => held.DisposeIO())
             from depth in request.Depth.Match(
                 Some: read => Scopes.Acquired(read
-                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<TextureLease>.None))).Scoped(resources),
+                    | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<TextureLease>.None))).Scoped(resources),
                 None: static () => IO.pure(Option<TextureLease>.None))
             select new Resident(request, resources, depth))
             .Bind(static resident => Scopes.Acquired(IO.pure(resident), static held => IO.lift(() => held.Held.Value.Dispose())));
@@ -529,9 +530,9 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Load(CameraPicture picture, Resident resident, IO<Unit> progress)
         => (Rendered(picture, resident.Request).Scoped(resident.Resources)
-                .RetryWhile(picture.Retry, static error => !error.IsCancellation && !error.Is(Errors.Cancelled))
+                .RetryWhile(picture.Retry, static error => !error.IsCancellation)
                 .Bind(frame => resident.Changed(held => held.Stored(picture.Frame, frame)))
-            | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, nameof(CameraPicture)))
+            | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, nameof(CameraPicture)))
                 >> resident.Changed(held => held.Stored(picture.Frame, error))))
            >> progress;
 

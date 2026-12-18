@@ -104,27 +104,13 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         let diameter = metrics.outerRadius * 2
         let activeSlot = selection.state.currentSlot.flatMap { availableSlots.contains($0) ? $0 : nil }
         let activeRing = min(max(0, selection.state.ringIndex), ringCount - 1)
-        let active = activeSlot.flatMap { items[$0] }
-        let handlesInteraction = isEnabled && (!availableSlots.isEmpty || centerItem?.isEnabled == true)
-
-        ZStack {
-            outline.fill(.clear).surface(.panel, in: outline).contentShape(outline).pointerDrag(
-                Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true), isEnabled: handlesInteraction,
-                shouldBegin: { point in outline.path(in: CGRect(origin: .zero, size: CGSize(width: diameter, height: diameter))).contains(point) }, onTransition: handleDrag)
-
-            ForEach(items.enumerated(), id: \.offset) { index, item in
-                item.map { button($0, slot: index, ring: activeRing, highlighted: activeSlot == index).offset(offset(for: index)) }
-            }
-
-            centerHub(highlighted: active, activeRing: activeRing)
-        }.frame(width: diameter, height: diameter).contentShape(outline).focusSection().onMoveCommand(perform: step).onKeyPress(
-            keys: [.pageUp, .pageDown], phases: [.down, .repeat]
-        ) { press in
+        let menu = ring(diameter: diameter, activeSlot: activeSlot, activeRing: activeRing)
+        let keyboard = menu.focusSection().onMoveCommand(perform: step).onKeyPress(keys: [.pageUp, .pageDown], phases: [.down, .repeat]) { press in
             stepRing(press.key == .pageUp ? 1 : -1) ? .handled : .ignored
         }.onKeyPress(.return) {
             switch selection {
             case .resting(let state):
-                let targetSlot =
+                let targetSlot: Int? =
                     switch focusedTarget {
                     case .slot(let index): index
                     case .center: nil
@@ -140,19 +126,15 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
                 return .handled
             case .dragging: return .ignored
             }
-        }.onChange(of: focusedTarget) { _, target in
+        }
+        let focus = keyboard.onChange(of: focusedTarget) { _, target in
             syncSelection(for: target)
-            switch accessibilityFocus == target {
-            case false: accessibilityFocus = target
-            case true: break
-            }
+            accessibilityFocus = target
         }.onChange(of: accessibilityFocus) { _, target in
             syncSelection(for: target)
-            switch focusedTarget == target {
-            case false: focusedTarget = target
-            case true: break
-            }
-        }.onChange(of: items) { previous, current in reconcileItems(from: previous, to: current) }.onChange(of: centerItem) { _, current in
+            focusedTarget = target
+        }
+        return focus.onChange(of: items) { previous, current in reconcileItems(from: previous, to: current) }.onChange(of: centerItem) { _, current in
             switch (focusedTarget, current?.isEnabled) {
             case (.center, false), (.center, nil):
                 let fallback = availableSlots.first.map(FocusTarget.slot)
@@ -162,6 +144,19 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
             default: break
             }
         }.onChange(of: metrics) { selection = .resting(idle) }.accessibilityElement(children: .contain)
+    }
+
+    private func ring(diameter: CGFloat, activeSlot: Int?, activeRing: Int) -> some View {
+        let frame = CGRect(origin: .zero, size: CGSize(width: diameter, height: diameter))
+        let handlesInteraction = isEnabled && (!availableSlots.isEmpty || centerItem?.isEnabled == true)
+        let backdrop = outline.fill(.clear).surface(.panel, in: outline).contentShape(outline).pointerDrag(
+            Drag.Configuration(minimumDistance: 0, axisLock: .free, cancelsOnEscape: true), isEnabled: handlesInteraction, shouldBegin: { point in outline.path(in: frame).contains(point) },
+            onTransition: handleDrag)
+        return ZStack {
+            backdrop
+            ForEach(items.enumerated(), id: \.offset) { index, item in item.map { button($0, slot: index, ring: activeRing, highlighted: activeSlot == index).offset(offset(for: index)) } }
+            centerHub(highlighted: activeSlot.flatMap { items[$0] }, activeRing: activeRing)
+        }.frame(width: diameter, height: diameter).contentShape(outline)
     }
 
     private func button(_ item: RadialMenuItem<ID>, slot: Int?, ring: Int, highlighted: Bool) -> some View {
@@ -179,11 +174,10 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
                 Text(item.title).font(theme.typography.caption).lineLimit(1)
             }.foregroundStyle(foreground).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs).background(highlighted ? activeFill.swiftUIColor : .clear, in: Capsule())
                 .contentShape(.interaction, Capsule())
-        }.buttonStyle(.plain).disabled(!item.isEnabled).focused($focusedTarget, equals: target).accessibilityFocused($accessibilityFocus, equals: target).focusEffectDisabled()
-            .focusVisibleRing(isFocused: isTargetFocused, in: Capsule()).accessibilityAddTraits(highlighted ? .isSelected : [])
-            .accessibilityValue(ringCount > 1 && slot != nil ? Text("Ring \(ring + 1) of \(ringCount)", bundle: .module) : Text(verbatim: "")).scaleEffect(
-                highlighted && motionPolicy.permitsSpatialMotion ? appearance.highlightScale : 1
-            ).motionAnimation(.micro, value: highlighted)
+        }.buttonStyle(.plain).disabled(!item.isEnabled).focused($focusedTarget, equals: target).accessibilityFocused($accessibilityFocus, equals: target).focusEffectDisabled().focusVisibleRing(
+            isFocused: isTargetFocused, in: Capsule()
+        ).accessibilityAddTraits(highlighted ? .isSelected : []).accessibilityValue(ringCount > 1 && slot != nil ? Text("Ring \(ring + 1) of \(ringCount)", bundle: .module) : Text(verbatim: ""))
+            .scaleEffect(highlighted && motionPolicy.permitsSpatialMotion ? appearance.highlightScale : 1).motionAnimation(.micro, value: highlighted)
     }
 
     private func centerHub(highlighted: RadialMenuItem<ID>?, activeRing: Int) -> some View {
@@ -316,7 +310,8 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
                 switch (state.ringIndex, ringCount > 1, centerItem?.isEnabled == true) {
                 case (1..., true, _): _ = stepRing(-1)
                 case (0, _, true) where focusedTarget != .center:
-                    selection = .resting(RadialState(origin: origin, slotCount: items.count, lastAngleDegrees: state.lastAngleDegrees, unwrappedAngleDegrees: state.unwrappedAngleDegrees, currentSlot: nil))
+                    selection = .resting(
+                        RadialState(origin: origin, slotCount: items.count, lastAngleDegrees: state.lastAngleDegrees, unwrappedAngleDegrees: state.unwrappedAngleDegrees, currentSlot: nil))
                     focusedTarget = .center
                     accessibilityFocus = .center
                 case (_, false, _):

@@ -129,8 +129,7 @@ struct EditorDocumentDelta {
     }
 
     private func restore(
-        content: Content, position: EditorSession.Position?, in session: EditorSession?, transactionID: UUID?, actionName: String?, edit proposedEdit: EditorSourceEdit?,
-        attributedRanges: [NSRange]
+        content: Content, position: EditorSession.Position?, in session: EditorSession?, transactionID: UUID?, actionName: String?, edit proposedEdit: EditorSourceEdit?, attributedRanges: [NSRange]
     ) {
         let before = self.content.string
         let after = content.string
@@ -146,7 +145,8 @@ struct EditorDocumentDelta {
         let restorePrevious: @MainActor (EditorDocument) -> Void = { [weak session] document in
             switch inverse {
             case .source(let edit):
-                document.restore(content: .source(edit.applying(to: document.content.string)), position: previous, in: session, transactionID: nil, actionName: actionName, edit: edit, attributedRanges: [])
+                document.restore(
+                    content: .source(edit.applying(to: document.content.string)), position: previous, in: session, transactionID: nil, actionName: actionName, edit: edit, attributedRanges: [])
             case .content(let content, let edit):
                 document.restore(content: content, position: previous, in: session, transactionID: nil, actionName: actionName, edit: edit, attributedRanges: undoAttributedRanges)
             }
@@ -346,8 +346,7 @@ struct EditorSourceEdit {
 
     func matchesInsertedSlices(in storage: NSString) -> Bool {
         changes.allSatisfy { change in
-            change.inserted.location >= 0 && change.inserted.upperBound <= storage.length
-                && storage.substring(with: change.inserted).utf16.elementsEqual(change.replacement.text.utf16)
+            change.inserted.location >= 0 && change.inserted.upperBound <= storage.length && storage.substring(with: change.inserted).utf16.elementsEqual(change.replacement.text.utf16)
         }
     }
 
@@ -390,7 +389,8 @@ struct EditorSourceEdit {
             switch valid {
             case true:
                 changes.reversed().forEach { change in
-                    let slice = Range(change.inserted, in: attributed).map { NSAttributedString(attributed[$0]) } ?? NSAttributedString(string: change.replacement.text)
+                    let replacement = Range(change.inserted, in: attributed).map { AttributedString(attributed[$0]) }
+                    let slice = replacement.map { NSAttributedString($0) } ?? NSAttributedString(string: change.replacement.text)
                     storage.replaceCharacters(in: change.replacement.range, with: slice)
                 }
                 return true
@@ -413,7 +413,7 @@ struct EditorSourceEdit {
                     case let slice?:
                         attributed[slice].runs.forEach { run in
                             let subrange = NSRange(run.range, in: attributed)
-                            let local = NSAttributedString(attributed[run.range])
+                            let local = NSAttributedString(AttributedString(attributed[run.range]))
                             switch local.length > 0 && subrange.upperBound <= storage.length {
                             case true: storage.setAttributes(unsafe local.attributes(at: 0, effectiveRange: nil), range: subrange)
                             case false: break

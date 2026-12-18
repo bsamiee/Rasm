@@ -174,7 +174,7 @@ public static class PromptOptions {
         => new() { Rows = [(getter, doc) => IO.lift(Named(name)).Bind(word => Plain(getter, word, None, hidden: false, () => chosen(doc)))] };
 
     public static PromptOptions<T> Choose<T>(Seq<(string Name, Func<RhinoDoc, IO<T>> Chosen)> choices)
-        => new() { Rows = choices.Bind(choice => Choose(choice.Name, choice.Chosen).Rows).Strict() };
+        => new() { Rows = choices.Bind(static choice => Choose(choice.Name, choice.Chosen).Rows).Strict() };
 
     public static PromptOptions<T> Of<TState, T>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed,
         Seq<Command<TState>> commands = default, Option<Func<IO<T>>> afterOperation = default, Seq<TState> targets = default)
@@ -211,7 +211,7 @@ public static class PromptOptions {
                         .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
                             .Bind(value => Committed(color, state, value, doc, changed))))))),
             (Property<TState, string> text, Option<string> start, Domain<string>.Text, _) => Some(Row(property, current, (getter, doc, name) =>
-                use(() => new OptionString(start.IfNone(string.Empty))).Bind(holder =>
+                use(() => new OptionString(Conversions.Unset(start))).Bind(holder =>
                     IO.lift(() => Indexed(getter.AddOptionString(name, ref holder)))
                         .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
                             .Bind(value => Committed(text, state, value, doc, changed))))))),
@@ -254,8 +254,7 @@ public static class PromptOptions {
     private static IO<T> Committed<TState, TValue, T>(
         Property<TState, TValue> property, TState state, TValue value, RhinoDoc doc, Func<Commit<TState>, IO<T>> changed, Option<Space> space = default,
         Seq<TState> targets = default)
-        where TState : notnull where TValue : notnull
-    {
+        where TState : notnull where TValue : notnull {
         Seq<TState> offered = targets.Filter(target => property.Read(target).IsSome).Strict();
         Fin<TState> Write(TState target) => offered.Count > 1
             ? property.Read(target).IsSome ? property.Written(target, value, offered, EditPhase.Commit) : target
@@ -265,7 +264,7 @@ public static class PromptOptions {
                    .BindFail(error => property.Domain(state).Admitted(value, format).Match<Fin<TState>>(Succ: _ => error, Fail: static refusal => refusal)))
                let stop = offered.Count(target => property.Domain(target).Nearest(value).Refusal.IsSome)
                let said = stop is 0 ? property.Said(next, format)
-                   : $"{property.Name} {property.Domain(state).Written(format, value)} · {stop} of {offered.Count} stopped at their limits"
+                   : string.Create(format.Culture, $"{property.Name} {property.Domain(state).Written(format, value)} · {stop} of {offered.Count} stopped at their limits")
                from committed in changed(new Commit<TState>(said, target => EqualityComparer<TState>.Default.Equals(target, state) ? next : Write(target)))
                select committed;
     }

@@ -896,9 +896,7 @@ struct ScopedHostedContent<Content: View>: View {
 @MainActor private final class SupplementalTargetResponder: NSResponder {
     weak var host: SupplementalTargetHost?
 
-    override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
-        host?.resolve(action: action, sender: sender) ?? super.supplementalTarget(forAction: action, sender: sender)
-    }
+    override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? { host?.resolve(action: action, sender: sender) ?? super.supplementalTarget(forAction: action, sender: sender) }
 }
 
 @MainActor private final class SupplementalTargetHost {
@@ -984,27 +982,26 @@ struct ScopedHostedContent<Content: View>: View {
     }
 
     private func installResponder(on window: NSWindow) {
-        let chain = sequence(first: window.nextResponder) { current in current.nextResponder }
-        let alreadyLinked = chain.contains { current in current === responder }
-        switch alreadyLinked ? nil as NSWindow? : window {
-        case let target?:
-            responder.nextResponder = target.nextResponder
-            target.nextResponder = responder
-        case nil: break
+        let chain = sequence(first: window as NSResponder) { unsafe $0.nextResponder }
+        let insertion = chain.contains(where: { $0 === responder }) ? nil : window
+        _ = insertion.map { target in
+            unsafe responder.nextResponder = unsafe target.nextResponder
+            unsafe target.nextResponder = responder
         }
     }
 
     private func close() {
         switch window {
         case let window?:
-            let predecessor = sequence(first: window as NSResponder) { current in current.nextResponder }.first { current in current.nextResponder === responder }
-            predecessor?.nextResponder = responder.nextResponder
-            responder.nextResponder = nil
+            let chain = sequence(first: window as NSResponder) { unsafe $0.nextResponder }
+            let predecessor = chain.first { (unsafe $0.nextResponder) === responder }
+            unsafe predecessor?.nextResponder = unsafe responder.nextResponder
+            unsafe responder.nextResponder = nil
             switch Self.registry.object(forKey: window) {
             case let current? where current === self: Self.registry.removeObject(forKey: window)
             default: break
             }
-        case nil: responder.nextResponder = nil
+        case nil: unsafe responder.nextResponder = nil
         }
         window = nil
         observation = nil
@@ -1021,9 +1018,7 @@ private struct SupplementalTargetProbe: NSViewRepresentable {
 
     func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
 
-    func updateNSView(_ view: Probe, context _: Context) {
-        view.configure(center: center, overlayID: overlayContext?.parentID(for: overlays), scopeDepth: scopeDepth, resolveTarget: resolveTarget)
-    }
+    func updateNSView(_ view: Probe, context _: Context) { view.configure(center: center, overlayID: overlayContext?.parentID(for: overlays), scopeDepth: scopeDepth, resolveTarget: resolveTarget) }
 
     static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.detach() }
 

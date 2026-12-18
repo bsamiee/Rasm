@@ -58,7 +58,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from view in atomIO(Option<SessionView>.None)
            from opened in atomIO(Option<ViewportPaneHost>.None)
            from store in use(Store.Open(state, RhinoQuantities.Of(doc)))
-           from model in new WidgetDefinition<TState>(declared.Model) { Requirements = declared.ModelRequirements }
+           from model in new WidgetDefinition<TState>(declared.Model) { Clock = declared.Clock, Requirements = declared.ModelRequirements }
                .Shown(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
                    Hovered = hover,
                    SceneHover = sceneHover,

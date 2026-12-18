@@ -73,7 +73,7 @@ internal static class DarkroomCommands {
     private static IO<Unit> Preset(CommandRun run)
         => from stack in ReadStack(run.Document)
            from effect in Chosen(run.Document, "Command.Which", stack.Effects, static effect => effect.Kind.Name)
-           from looks in ReadLooks(run.Document)
+           from looks in LookLibrary.Read(run.Document)
            from look in Chosen(run.Document, "Command.WhichLook", looks.Fitting(effect.Kind), LookChoice)
            from applied in LookLibrary.Apply(run.Document, look, effect.Id, DarkroomWords.AppliedLook(look.Name, LocalText.Culture))
            select applied;
@@ -114,7 +114,7 @@ internal static class DarkroomCommands {
     private static Seq<Look> WritableLooks(LookLibrary library) => library.Looks.Filter(static look => look.Place.Writable);
 
     private static IO<Unit> Looking(CommandRun run, Func<LookLibrary, Seq<Look>> offered, Func<CommandRun, LookLibrary, Look, IO<Unit>> act)
-        => from library in ReadLooks(run.Document)
+        => from library in LookLibrary.Read(run.Document)
            from look in Chosen(run.Document, "Command.WhichLook", offered(library), LookChoice)
            from applied in act(run, library, look)
            select applied;
@@ -123,18 +123,17 @@ internal static class DarkroomCommands {
         => LookLibrary.Apply(run.Document, look, DarkroomWords.AppliedLook(look.DisplayName(LocalText.Culture), LocalText.Culture));
 
     private static IO<Unit> Kept(CommandRun run)
-        => from library in ReadLooks(run.Document)
-           from stack in ReadStack(run.Document)
+        => from current in LookLibrary.ReadWithGrade(run.Document)
            let id = Guid.CreateVersion7()
            from name in Named(run.Document)
-           from place in Chosen(run.Document, "Command.Place", library.SavePlaces, static place => DarkroomWords.Place(place, LocalText.Culture))
-           from kept in Edited(run, library, new LookEdit.Saved(new Look.Stack(id, name, place, stack)))
+           from place in Chosen(run.Document, "Command.Place", current.Looks.SavePlaces, static place => DarkroomWords.Place(place, LocalText.Culture))
+           from kept in Edited(run, current.Looks, new LookEdit.Saved(new Look.Stack(id, name, place, current.Grade.Stack)))
            select kept;
 
     private static IO<Unit> Imported(CommandRun run)
         => from file in LookFile(run.Document, FileChoice.Open)
            from look in LookLibrary.Import(file)
-           from library in ReadLooks(run.Document)
+           from library in LookLibrary.Read(run.Document)
            from kept in Edited(run, library, new LookEdit.Saved(look))
            select kept;
 
@@ -148,8 +147,8 @@ internal static class DarkroomCommands {
         string suffix = $".{CodecKind.Json.Key}";
         string prompt = DarkroomWords.Write(LocalText.Culture, choice == FileChoice.Open ? "Look.Import" : "Look.Export");
         return from entered in Prompt.Of(prompt, new ValueRequest<string>(new Domain<string>.File(new FileRules(choice) {
-                       Kinds = [(DarkroomWords.Write(LocalText.Culture, "Command.WhichLook"), [suffix])],
-                   })).Ask(doc)
+            Kinds = [(DarkroomWords.Write(LocalText.Culture, "Command.WhichLook"), [suffix])],
+        })).Ask(doc)
                let path = choice == FileChoice.Save && !Path.HasExtension(entered.Value) ? entered.Value + suffix : entered.Value
                from file in IO.lift(FilePath.From(path))
                from format in IO.lift(Fault.Unless(file.Extension.Exists(extension => CodecKind.TryGet(extension.Name, out CodecKind? kind) && kind == CodecKind.Json),
@@ -169,8 +168,6 @@ internal static class DarkroomCommands {
             Default = current,
             Entry = TextEntry.Literal,
         }).Ask(doc).Map(static entered => entered.Value.Trim());
-
-    private static IO<LookLibrary> ReadLooks(RhinoDoc doc) => LookLibrary.Of(doc).Read.Map(static rows => rows.Head.IfNone(LookLibrary.Empty));
 
     // --- [PROMPTS]
 

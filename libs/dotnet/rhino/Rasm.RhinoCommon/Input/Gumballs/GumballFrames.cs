@@ -56,9 +56,8 @@ public static class GumballFrames {
                 ReadNative(objects).BindFail(error => error.Only(RhinoReason.Unavailable) ? ReadManaged(objects) : error));
 
     private static Fin<GumballFrame> ReadManaged(GumballSource.Objects objects)
-        => from found in Calls.Each(objects.Ids, (id, index) => Conversions.Required(objects.Document.Objects.FindId(id), subject: (id, index)))
-           from frame in Bounded(objects.Plane.IfNone(Plane.WorldXY), found.Map(static item => item.Geometry))
-           select frame;
+        => Calls.Each(objects.Ids, (id, index) => Conversions.Required(objects.Document.Objects.FindId(id), subject: (id, index)))
+            .Bind(found => Bounded(objects.Plane.IfNone(Plane.WorldXY), found.Map(static item => item.Geometry)));
 
     private static Fin<GumballFrame> Bounded(Plane plane, Seq<GeometryBase> geometry) {
         BoundingBox bounds = geometry.Map(shape => shape.GetBoundingBox(plane)).Fold(BoundingBox.Empty,

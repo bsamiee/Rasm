@@ -88,6 +88,7 @@ public struct OverlayCanvasClip: Sendable {
 }
 
 @MainActor final class OverlayEntry: Identifiable {
+    let band: OverlayBand
     let layout: OverlayLayout
     let transition: OverlayReplacementTransition
     let interaction: OverlayInteraction
@@ -97,6 +98,7 @@ public struct OverlayCanvasClip: Sendable {
     private let contentStorage: @MainActor () -> AnyView
 
     init<Output, Content: View>(_ descriptor: OverlayDescriptor<Output>, context: OverlayPresentationContext, content: @escaping @MainActor () -> Content) {
+        self.band = descriptor.band
         self.layout = descriptor.layout
         self.transition = descriptor.transition
         self.interaction = descriptor.interaction

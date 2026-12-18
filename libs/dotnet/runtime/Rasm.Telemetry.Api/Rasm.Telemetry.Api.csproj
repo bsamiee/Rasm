@@ -17,6 +17,9 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
+    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+    </ItemGroup>
 
     <ItemGroup Label="Application Hosting">
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />

@@ -212,9 +212,10 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
                                 values::Rhino_error::failed);
                         })
                         .transform([&, accepted] {
-                            const std::variant<Boolean_changed, Boolean_unchanged, Boolean_declined> outcome = !accepted ? std::variant<Boolean_changed, Boolean_unchanged, Boolean_declined>{Boolean_declined{}}
-                                                                                                               : changed ? std::variant<Boolean_changed, Boolean_unchanged, Boolean_declined>{Boolean_changed{}}
-                                                                                                                         : Boolean_unchanged{};
+                            const std::variant<Boolean_changed, Boolean_unchanged, Boolean_declined> outcome =
+                                !accepted ? std::variant<Boolean_changed, Boolean_unchanged, Boolean_declined>{Boolean_declined{}}
+                                : changed ? std::variant<Boolean_changed, Boolean_unchanged, Boolean_declined>{Boolean_changed{}}
+                                          : Boolean_unchanged{};
                             const auto facts_of = [](rhino_mesh_boolean_fact_kind kind, const auto& found) { return found | std::views::transform(std::bind_front(fact_of, kind)); };
                             const auto contributors = std::views::enumerate(sources) | std::views::transform([](const auto& entry) {
                                 const auto& [output, input] = entry;
@@ -233,10 +234,8 @@ auto combine(const ON_SimpleArray<const ON_Mesh*>& first,
                                                    contributors)
                                                | std::ranges::to<std::vector>();
                             values::deliver(receiver, facts);
-                            outcome.visit(values::Overloaded{
-                                [&](const values::One_of<Boolean_changed, Boolean_unchanged> auto&) { meshes = std::move(made); },
-                                [](const Boolean_declined&) static noexcept {}
-                            });
+                            outcome.visit(
+                                values::Overloaded{[&](const values::One_of<Boolean_changed, Boolean_unchanged> auto&) { meshes = std::move(made); }, [](const Boolean_declined&) static noexcept {}});
                         });
                 });
         },
@@ -269,11 +268,9 @@ auto edge_faces_at(const ON_MeshTopology& topology, int edge_index) noexcept -> 
     return edge_index >= 0 && edge_index < topology.m_tope.Count() ? edge_faces(topology.m_tope[edge_index]) : std::span<const int>{};
 }
 
-auto vertex_fan_manifold(const ON_MeshTopology& topology,
-    const ON_MeshTopologyVertex& vertex,
-    const ankerl::unordered_dense::set<int>& incident,
-    ankerl::unordered_dense::set<int>& visited,
-    std::vector<int>& queue) -> bool {
+auto vertex_fan_manifold(
+    const ON_MeshTopology& topology, const ON_MeshTopologyVertex& vertex, const ankerl::unordered_dense::set<int>& incident, ankerl::unordered_dense::set<int>& visited, std::vector<int>& queue)
+    -> bool {
     visited.clear();
     queue.clear();
     const int seed = *incident.begin();
@@ -301,16 +298,11 @@ auto analyze_topology(const ON_Mesh& mesh) -> rhino_mesh_topology {
     const int face_count = topology.TopFaceCount();
     const auto edges = std::ranges::fold_left(topology.m_tope, Edge_counts{}, [](Edge_counts held, const ON_MeshTopologyEdge& edge) static noexcept {
         const auto attached = edge_faces(edge).size();
-        return Edge_counts{
-            .active = held.active + (attached > 0U ? 1 : 0),
-            .naked = held.naked + (attached == 1U ? 1 : 0),
-            .non_manifold = held.non_manifold + (attached > 2U ? 1 : 0)
-        };
+        return Edge_counts{.active = held.active + (attached > 0U ? 1 : 0), .naked = held.naked + (attached == 1U ? 1 : 0), .non_manifold = held.non_manifold + (attached > 2U ? 1 : 0)};
     });
     const auto vertices = std::ranges::fold_left(topology.m_topv, Vertex_scan{}, [&topology](Vertex_scan held, const ON_MeshTopologyVertex& vertex) {
         held.incident.clear();
-        std::ranges::for_each(
-            vertex_edges(vertex) | std::views::transform([&topology](int edge_index) { return edge_faces_at(topology, edge_index); }) | std::views::join,
+        std::ranges::for_each(vertex_edges(vertex) | std::views::transform([&topology](int edge_index) { return edge_faces_at(topology, edge_index); }) | std::views::join,
             [&held](int face_index) { held.incident.emplace(face_index); });
         const bool isolated = held.incident.empty();
         const bool non_manifold = !isolated && !vertex_fan_manifold(topology, vertex, held.incident, held.visited, held.queue);
@@ -339,7 +331,6 @@ auto analyze_topology(const ON_Mesh& mesh) -> rhino_mesh_topology {
 
 auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double>& result) -> std::expected<rhino_mesh_topology, values::Rhino_error> {
     ON_SimpleArray<double> samples;
-    double global_defect = ON_UNSET_VALUE;
     const auto accepted = [](bool answered) static { return values::require(answered, values::Rhino_error::declined); };
     const auto voronoi = [&](bool by_topology) {
         return values::require(mesh.QuadCount() == 0, values::Rhino_error::mismatched).and_then([&] { return accepted(MeshVoronoiAreas(mesh, samples, by_topology)); });
@@ -348,7 +339,7 @@ auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double
         values::Overloaded{
             [&](magic_enum::enum_constant<rhino_mesh_field_voronoi>) { return voronoi(false); },
             [&](magic_enum::enum_constant<rhino_mesh_field_topology_voronoi>) { return voronoi(true); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) { return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, samples, &global_defect)); },
+            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) { return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, samples)); },
             [&](magic_enum::enum_constant<rhino_mesh_field_gaussian_boundary>) { return accepted(RhinoDiscreteGaussianMeshCurvatureIncludingNaked(mesh, samples)); },
             [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean>) { return accepted(RhinoDihedralMeanMeshCurvature(mesh, samples)); },
             [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean_boundary>) { return accepted(RhinoDihedralMeanMeshCurvatureIncludingNaked(mesh, samples)); },
@@ -363,9 +354,7 @@ auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double
             std::ranges::transform(samples, samples.begin(), [](double value) static noexcept { return ON_IsValid(value) ? value : std::numeric_limits<double>::quiet_NaN(); });
             auto topology = analyze_topology(mesh);
             const bool closed_manifold = topology.faces > 0 && topology.naked_edges == 0 && topology.non_manifold_edges == 0 && topology.non_manifold_vertices == 0;
-            const double defect = field == rhino_mesh_field_gaussian && closed_manifold
-                ? (ON_IsValid(global_defect) ? global_defect : ON_2PI * static_cast<double>(topology.euler_characteristic))
-                : std::numeric_limits<double>::quiet_NaN();
+            const double defect = field == rhino_mesh_field_gaussian && closed_manifold ? ON_2PI * static_cast<double>(topology.euler_characteristic) : std::numeric_limits<double>::quiet_NaN();
             topology.invalid_samples = invalid_samples;
             topology.total_angle_defect = defect;
             topology.has_total_angle_defect = ON_IsValid(defect);

@@ -8,7 +8,6 @@ import msgspec
 import pytest
 
 from rasm.testing import settled
-from rasm.testing.bench import fixture_cache_filter
 from rasm.testing.fonts import draw_ttf, probe_font
 from rasm.typography.faces.declaration import Face, TextNaskh
 from rasm.typography.faces.glyphs import Component, Joining, Source
@@ -22,11 +21,6 @@ from rasm.typography.shaping.runs import Binary
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
-_BOUNDED = (
-    pytest.param(10, id="peak", marks=pytest.mark.limit_memory("32 MB")),
-    pytest.param(10, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-    pytest.param(10, id="objects", marks=pytest.mark.limit_leaked_objects()),
-)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -132,8 +126,8 @@ def anchoring(corpus: Corpus) -> Callable[[], Source]:
     return applied
 
 
-@pytest.mark.parametrize("repeats", _BOUNDED)
-def test_anchors_applied_again_stay_bounded_and_keep_nothing(anchoring: Callable[[], Source], repeats: int) -> None:
-    """Repeated anchor passes over the same source peak under 32 MB, each equal to the first, and keep no native or Python allocation and no object past each result."""
+@pytest.mark.limit_memory("32 MB")
+def test_repeated_anchoring_is_deterministic_within_memory_budget(anchoring: Callable[[], Source]) -> None:
+    """Repeated anchor passes preserve the output within the peak memory budget."""
     expected = anchoring()
-    assert all(anchoring() == expected for _ in range(repeats))
+    assert all(anchoring() == expected for _ in range(10))

@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Globalization;
-using System.Text;
+using System.Diagnostics;
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Engines;
@@ -40,22 +39,25 @@ internal sealed class NativeMemoryCollector() : CaseDiagnoser(nameof(NativeMemor
 
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
-    private const string StatusPath = "/proc/self/status";
     private const string ClearReferencesPath = "/proc/self/clear_refs";
-    private const int BytesPerKibibyte = 1 << 10;
 
-    private ((long? ProcessBytes, long CommittedBytes, long LiveBytes)? Start, CaseReading? Stopped, (CaseReading Reading, CancellationToken Cancellation)? Finished) _stage;
+    private abstract record Stage {
+        internal sealed record Started(long? ProcessBytes, long CommittedBytes, long LiveBytes) : Stage;
+        internal sealed record Stopped(CaseReading Reading) : Stage;
+        internal sealed record Finished(CaseReading Reading, CancellationToken Cancellation) : Stage;
+    }
 
-    public void Initialize(string? serializedConfig) => _stage = default;
+    private Stage? _stage;
+
+    public void Initialize(string? serializedConfig) => _stage = null;
 
     public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) {
-        var stage = _stage;
-        _stage = default;
+        Stage? stage = Interlocked.Exchange(ref _stage, value: null);
         cancellationToken.ThrowIfCancellationRequested();
         _stage = (signal, stage) switch {
-            (BenchmarkSignal.BeforeActualRun, (null, null, null)) => (Opened(cancellationToken), null, null),
-            (BenchmarkSignal.AfterActualRun, ({ } start, null, null)) => (null, Closed(start, cancellationToken), null),
-            (BenchmarkSignal.AfterEngine, (null, { } reading, null)) => (null, null, (reading, cancellationToken)),
+            (BenchmarkSignal.BeforeActualRun, null) => Opened(cancellationToken),
+            (BenchmarkSignal.AfterActualRun, Stage.Started start) => new Stage.Stopped(Closed(start, cancellationToken)),
+            (BenchmarkSignal.AfterEngine, Stage.Stopped stopped) => new Stage.Finished(stopped.Reading, cancellationToken),
             (BenchmarkSignal.BeforeActualRun, _) => throw new InvalidOperationException("The native memory stage received more than one actual workload start."),
             (BenchmarkSignal.AfterActualRun, _) => throw new InvalidOperationException("The native memory stage received an actual workload stop without an open stage."),
             (BenchmarkSignal.AfterEngine, _) => throw new InvalidOperationException("The native memory stage requires one actual workload start and stop before engine completion."),
@@ -65,25 +67,29 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
     }
 
     public string SerializeResults() {
-        var (reading, cancellation) = _stage.Finished ?? throw new InvalidOperationException("The native memory stage has no completed launch.");
-        cancellation.ThrowIfCancellationRequested();
-        return reading.Encode();
+        Stage.Finished finished = _stage as Stage.Finished ?? throw new InvalidOperationException("The native memory stage has no completed launch.");
+        finished.Cancellation.ThrowIfCancellationRequested();
+        return finished.Reading.Encode();
     }
 
-    private static (long? ProcessBytes, long CommittedBytes, long LiveBytes) Opened(CancellationToken cancellationToken) {
-        var (committed, live) = CollectHeap();
+    private static Stage.Started Opened(CancellationToken cancellationToken) {
+        (long committed, long live) = CollectHeap();
         cancellationToken.ThrowIfCancellationRequested();
         long? process = Sample()?.CurrentBytes;
         cancellationToken.ThrowIfCancellationRequested();
-        ResetPeak();
+        _ = OperatingSystem.IsMacOS() ? DarwinKernel.ResetFootprintInterval().ThrowIfFail()
+            : Optional(OperatingSystem.IsLinux() ? ClearReferencesPath : null).Iter(static path => {
+                using FileStream stream = new(path, FileMode.Open, FileAccess.Write, FileShare.Read, bufferSize: 0);
+                stream.Write("5"u8);
+            });
         cancellationToken.ThrowIfCancellationRequested();
-        return (process, committed, live);
+        return new(process, committed, live);
     }
 
-    private static CaseReading Closed((long? ProcessBytes, long CommittedBytes, long LiveBytes) entry, CancellationToken cancellationToken) {
+    private static CaseReading Closed(Stage.Started entry, CancellationToken cancellationToken) {
         long? peak = Sample()?.IntervalPeakBytes;
         cancellationToken.ThrowIfCancellationRequested();
-        var (committed, live) = CollectHeap();
+        (long committed, long live) = CollectHeap();
         cancellationToken.ThrowIfCancellationRequested();
         long? current = Sample()?.CurrentBytes;
         cancellationToken.ThrowIfCancellationRequested();
@@ -111,40 +117,13 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
         return (heap.TotalCommittedBytes, heap.HeapSizeBytes - heap.FragmentedBytes);
     }
 
-    private static void ResetPeak() {
-        if (OperatingSystem.IsMacOS()) {
-            _ = DarwinKernel.ResetFootprintInterval().ThrowIfFail();
-        }
-        else if (OperatingSystem.IsLinux()) {
-            using FileStream stream = new(ClearReferencesPath, FileMode.Open, FileAccess.Write, FileShare.Read, bufferSize: 0);
-            stream.Write("5"u8);
-        }
-    }
-
-    private static Footprint? Sample()
-        => OperatingSystem.IsMacOS() ? DarwinKernel.ProcessFootprint().ThrowIfFail()
-        : OperatingSystem.IsLinux() ? ReadLinuxFootprint()
-        : null;
-
-    private static Footprint ReadLinuxFootprint() {
-        ReadOnlySpan<byte> status = File.ReadAllBytes(StatusPath);
-        return new Footprint(ReadKibibytes(status, "\nVmRSS:"u8), ReadKibibytes(status, "\nVmHWM:"u8));
-    }
-
-    private static long ReadKibibytes(ReadOnlySpan<byte> status, ReadOnlySpan<byte> key) {
-        int start = status.IndexOf(key);
-        if (start < 0) {
-            throw new InvalidDataException($"Missing {Encoding.UTF8.GetString(key[1..^1])} in {StatusPath}.");
-        }
-
-        ReadOnlySpan<byte> tail = status[(start + key.Length)..];
-        ReadOnlySpan<byte> line = tail[..(tail.IndexOf((byte)'\n') switch { -1 => tail.Length, var end => end })];
-        ReadOnlySpan<byte> field = line[Ascii.Trim(line)];
-        ReadOnlySpan<byte> unitSuffix = " kB"u8;
-        return field.EndsWith(unitSuffix)
-            && long.TryParse(field[..^unitSuffix.Length], NumberStyles.None, CultureInfo.InvariantCulture, out long count)
-            && count <= long.MaxValue / BytesPerKibibyte
-                ? count * BytesPerKibibyte
-                : throw new InvalidDataException($"Invalid {Encoding.UTF8.GetString(key[1..^1])} value '{Encoding.UTF8.GetString(field)}' in {StatusPath}.");
+    private static Footprint? Sample() {
+        using Process? process = OperatingSystem.IsLinux() ? Process.GetCurrentProcess() : null;
+        return process switch {
+            { WorkingSet64: > 0 and var current, PeakWorkingSet64: > 0 and var peak } => new Footprint(current, peak),
+            not null => throw new InvalidDataException("Linux did not report current and peak resident memory for the benchmark process."),
+            _ when OperatingSystem.IsMacOS() => DarwinKernel.ProcessFootprint().ThrowIfFail(),
+            _ => null,
+        };
     }
 }

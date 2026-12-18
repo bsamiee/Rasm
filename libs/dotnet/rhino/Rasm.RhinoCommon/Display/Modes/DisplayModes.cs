@@ -52,7 +52,7 @@ public sealed record ViewportLight(Vector3d Direction, Color Diffuse, Color Spec
 
     private Color WithIntensity(Color color) => Color.FromArgb(Channel(color.R), Channel(color.G), Channel(color.B));
 
-    private int Channel(byte value) => (int)double.Round(value * Intensity);
+    private int Channel(byte value) => (int)double.Round(value * Intensity, MidpointRounding.ToEven);
 }
 
 public sealed record DisplayModeInfo(Guid Id, string Name, string EnglishName) {
@@ -138,10 +138,10 @@ public static class DisplayModes {
             from owner in Owner
             from registered in atomIO(HashMap<Guid, Owned<PipelineDefinition>>())
             let successors = toHashMap(spec.Successors.AsIterable().Map(pair => (Uuid.NewNameBased(owner, pair.Key), Id(owner, pair.Value))))
-            let register = (PipelineDefinition pipeline) => registered.Value.Find(pipeline.Id).Match<IO<Unit>>(
+            let register = fun((PipelineDefinition pipeline) => registered.Value.Find(pipeline.Id).Match<IO<Unit>>(
                 Some: held => IO.lift(Fault.Unless(held.Value == pipeline, RhinoReason.Taken, pipeline.Id)),
-                None: () => (Scopes.Owned(pipeline.Register().Map(_ => pipeline)).Scoped(Some(scope))
-                    .Bind(held => registered.SwapIO(current => current.TryAdd(pipeline.Id, held))).Map(unit)).Uninterrupted)
+                None: () => Scopes.Owned(pipeline.Register().Map(_ => pipeline)).Scoped(Some(scope))
+                    .Bind(held => registered.SwapIO(current => current.TryAdd(pipeline.Id, held))).Map(unit).Uninterrupted))
             let refresh = Serialized(from modes in spec.Modes
                                      from pipelines in IO.lift(Conversions.Unique(modes.Choose(static mode => mode.Pipeline).Distinct(), static pipeline => pipeline.Id))
                                      from added in pipelines.MapM(register)
@@ -329,7 +329,7 @@ public static class DisplayModes {
 
     /// <summary>Composes a custom light rig as display-mode profile settings for registration and import.</summary>
     public static DisplayModeAppearance CustomLighting(Seq<ViewportLight> lights) {
-        const string section = "Lighting";
+        const string Section = "Lighting";
         Fin<Seq<ViewportLight>> rig = ViewportLight.Profile(lights);
         Step<DisplayModeDescription> enabled = Step.Write<DisplayModeDescription>(mode => IO.lift(rig).Bind(_ => IO.lift(() => {
             DisplayPipelineAttributes attributes = mode.DisplayAttributes;
@@ -338,13 +338,13 @@ public static class DisplayModes {
             attributes.ShowLighting = true;
         })));
         return new([enabled], rig.Match(
-            Succ: static held => HashMap<ModeKey, ModeValue>((new(section, "LightCount"), new ModeValue.Whole(held.Count)))
+            Succ: static held => HashMap<ModeKey, ModeValue>((new(Section, "LightCount"), new ModeValue.Whole(held.Count)))
                 .AddOrUpdateRange(held.Map(static (light, index) => {
                     string name = string.Create(CultureInfo.InvariantCulture, $"Light{index + 1}");
-                    return Seq<(ModeKey, ModeValue)>((new(section, $"{name}Direction"), new ModeValue.Vector(light.Direction)),
-                        (new(section, $"{name}Color"), new ModeValue.Colour(light.Diffuse)),
-                        (new(section, $"{name}Specular"), new ModeValue.Colour(light.Specular)),
-                        (new(section, $"{name}ID"), new ModeValue.Id(Guid.Empty)));
+                    return Seq<(ModeKey, ModeValue)>((new(Section, $"{name}Direction"), new ModeValue.Vector(light.Direction)),
+                        (new(Section, $"{name}Color"), new ModeValue.Colour(light.Diffuse)),
+                        (new(Section, $"{name}Specular"), new ModeValue.Colour(light.Specular)),
+                        (new(Section, $"{name}ID"), new ModeValue.Id(Guid.Empty)));
                 }).Flatten()),
             Fail: static _ => HashMap<ModeKey, ModeValue>()));
     }

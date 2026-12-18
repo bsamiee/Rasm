@@ -70,8 +70,8 @@ TEST_CASE("A ruler is picked only on the copy that draws it while a path is pick
     CAPTURE(ruler, along);
     ON::Begin();
     const rhino_scalar end{.constant = 1.0, .program = {}};
-    std::vector<rhino_scalar> coordinates{{}, {}, {}, end, {}, {}};
-    const rhino_range line{.first = 0U, .count = static_cast<std::uint32_t>(coordinates.size())};
+    std::vector<rhino_scalar> line_coordinates{{}, {}, {}, end, {}, {}};
+    const rhino_range line{.first = 0U, .count = static_cast<std::uint32_t>(line_coordinates.size())};
     rhino_rail ruler_rail{};
     ruler_rail.to = end;
     ruler_rail.places = line;
@@ -94,7 +94,7 @@ TEST_CASE("A ruler is picked only on the copy that draws it while a path is pick
     const auto primitive = ruler ? measure() : path();
     const auto hit = picked({.offset = ON_3dVector{5.0, 0.0, 0.0}, .primitive = primitive, .copies = 2U},
         ON_3dPoint{along, 0.0, 0.0},
-        {.scalars = std::move(coordinates), .rails = ruler ? std::vector{ruler_rail} : std::vector<rhino_rail>{}});
+        {.scalars = std::move(line_coordinates), .rails = ruler ? std::vector{ruler_rail} : std::vector<rhino_rail>{}});
     CHECK(hit.has_value() == expected);
 }
 

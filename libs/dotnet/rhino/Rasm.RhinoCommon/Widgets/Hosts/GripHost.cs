@@ -70,17 +70,23 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
     }
 
     protected override GeometryBase NewGeometry()
-        => Session.Run((from dragging in IO.lift(Dragging)
-                from written in Moved(EditPhase.Preview)
-                from built in _source.Responses.Replaced.Match(
-                    Some: made => Scopes.Acquired(_draft.Bind(state => made(state, dragging ? Fidelity.Draft : Fidelity.Final)),
-                            static replacement => IO.lift(() => replacement.Document is null ? fun(replacement.Dispose)() : unit))
-                        .Bind(static replacement => Calls.Of(replacement.DuplicateGeometry)).Bracket(),
-                    None: () => Calls.Of(() => _document.Objects.FindId(OwnerObject.Id)?.Geometry.Duplicate()))
-                select (Dragging: dragging, Geometry: built)).Bind(held => held.Dragging ? IO.pure(held.Geometry)
-                    : IO.pure(held.Geometry).Ensuring(Moved(EditPhase.Cancel)))
-                .Catch(error => Moved(EditPhase.Cancel) >> IO.fail<GeometryBase>(error)))
+        => Session.Run(Rebuilt.Catch(error => Moved(EditPhase.Cancel) >> IO.fail<GeometryBase>(error)))
             .IfFail(_ => OwnerObject.Geometry.Duplicate());
+
+    private IO<GeometryBase> Rebuilt
+        => from dragging in IO.lift(Dragging)
+           from written in Moved(EditPhase.Preview)
+           from built in Replacement(dragging).Transferring(
+               duplicate => dragging ? IO.pure(duplicate) : Moved(EditPhase.Cancel).Map(_ => duplicate),
+               static duplicate => IO.lift(duplicate.Dispose))
+           select built;
+
+    private IO<GeometryBase> Replacement(bool dragging)
+        => _source.Responses.Replaced.Match(
+            Some: made => _draft.Bind(state => made(state, dragging ? Fidelity.Draft : Fidelity.Final))
+                .Using(static replacement => Calls.Of(replacement.DuplicateGeometry), static replacement =>
+                    when(replacement.Document is null, IO.lift(replacement.Dispose)).As()),
+            None: () => Calls.Of(() => _document.Objects.FindId(OwnerObject.Id)?.Geometry.Duplicate()));
 
     protected override void OnReset() => ignore(Session.Run(Moved(EditPhase.Cancel).Ensuring(IO.lift(base.OnReset))));
 

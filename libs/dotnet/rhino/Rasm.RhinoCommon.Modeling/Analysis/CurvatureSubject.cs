@@ -44,21 +44,29 @@ public closed record CurvatureSubject {
         };
 
     private static Option<SurfaceCurvature> Checked(SurfaceCurvature? curvature, bool reverse = false) {
-        SurfaceCurvature? shown = reverse && curvature is { IsSet: true } ? Reversed(curvature) : curvature;
-        return shown switch {
+        return curvature switch {
             null => None,
-            { IsSet: true } => Some(shown),
-            _ => Calls.Disposed(Seq(shown)).Return(Option<SurfaceCurvature>.None),
+            { IsSet: true } when reverse => Reversed(curvature),
+            { IsSet: true } => Some(curvature),
+            _ => fun(curvature.Dispose)().Return(Option<SurfaceCurvature>.None),
         };
 
-        static SurfaceCurvature? Reversed(SurfaceCurvature source) {
+        static Option<SurfaceCurvature> Reversed(SurfaceCurvature source) {
             using SurfaceCurvature held = source;
             double strongest = -held.Kappa(0);
             double weakest = -held.Kappa(1);
             Vector3d across = held.Direction(0);
-            return held.UVPoint.IsValid && Plane.CreateFromFrame(held.Point, across, Vector3d.CrossProduct(across, held.Normal)) is { IsValid: true } frame
-                ? SurfaceCurvature.Create(strongest, weakest, held.UVPoint, frame)
-                : SurfaceCurvature.CreateFromPrincipalCurvatures(strongest, weakest);
+            SurfaceCurvature? owned = null;
+            try {
+                owned = held.UVPoint.IsValid && Plane.CreateFromFrame(held.Point, across, Vector3d.CrossProduct(across, held.Normal)) is { IsValid: true } frame
+                    ? SurfaceCurvature.Create(strongest, weakest, held.UVPoint, frame)
+                    : SurfaceCurvature.CreateFromPrincipalCurvatures(strongest, weakest);
+                Option<SurfaceCurvature> result = Optional(owned).Filter(static value => value.IsSet);
+                owned = result.IsSome ? null : owned;
+                return result;
+            } finally {
+                owned?.Dispose();
+            }
         }
     }
 

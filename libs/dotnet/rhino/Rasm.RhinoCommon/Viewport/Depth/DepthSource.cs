@@ -18,7 +18,12 @@ public sealed record DepthObject(uint Id, GeometryBase Geometry, Option<MeshingP
 
 public closed record DepthSource {
     public sealed record Drawn(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource {
-        public bool IncludeColor { get; init; } = Size.IsSome;
+        private readonly bool? _includeColor;
+
+        public bool IncludeColor {
+            get => _includeColor ?? Size.IsSome;
+            init => _includeColor = value;
+        }
     }
 
     public sealed record Captured(ViewportTarget Viewport, Seq<Step<ZBufferCapture>> Steps, Option<Rectangle> Region = default) : DepthSource;
@@ -62,8 +67,8 @@ public closed record DepthSource {
                 from projection in use(IO.lift(() => new ViewportInfo(computed.Projection)).OnMainThread)
                 let area = new Rectangle(System.Drawing.Point.Empty, computed.Size)
                 from unproject in IO.lift(() => Unproject(projection, area)).OnMainThread
-                from held in computed.Objects.MapM(entry => entry.Geometry.IsDocumentControlled
-                    ? use(Calls.Of(entry.Geometry.Duplicate)).Map(copy => entry with { Geometry = copy })
+                from held in computed.Objects.MapM((DepthObject entry) => entry.Geometry.IsDocumentControlled
+                    ? Scopes.Acquired(Calls.Of<GeometryBase>(entry.Geometry.Duplicate)).Map(copy => entry with { Geometry = copy })
                     : IO.pure(entry)).OnMainThread
                 from rendered in Rendered(computed with { Objects = held }, projection)
                 select new DepthReading(area, computed.Size, DepthCoordinates.CameraDistance, rendered.Depths, double.IsFinite, unproject,

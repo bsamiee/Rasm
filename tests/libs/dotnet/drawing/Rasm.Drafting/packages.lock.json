@@ -176,6 +176,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NodaTime": "[3.3.7, )",
+          "PolyType": "[2.0.0-rc.4, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -186,7 +187,8 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )"
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
       "rasm.testing": {
@@ -302,6 +304,12 @@
         "dependencies": {
           "Microsoft.Testing.Platform": "[2.5.3, 3.0.0)"
         }
+      },
+      "PolyType": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0-rc.4, )",
+        "resolved": "2.0.0-rc.4",
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",

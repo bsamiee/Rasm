@@ -106,11 +106,13 @@ public closed record Notice {
            let inMenu = hasMenu && OperatingSystem.IsMacOS()
            let arranged = inMenu ? configured with { Groups = primary.Map<CommandItem<IO<Unit>>>(static run => run).ToSeq().Cons(tray.Groups) } : configured
            from menu in Conversions.Present(hasMenu, arranged).Traverse(static menu => menu.Create).As()
-           from assigned in menu.Traverse(held => Scopes.Changed(() => indicator.Menu, next => indicator.Menu = next, held)).As()
-           from activated in primary.Filter(_ => !inMenu).Traverse(run =>
-               HostEvent.Of<EventArgs>(h => indicator.Activated += h, h => indicator.Activated -= h)
-                   .Within(_ => IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(static doc => !doc.IsClosing && !doc.IsHeadless))
-                       .Bind(doc => when(Condition.Applies(run.Enabled, doc), run.Action).As()).OnMainThread, Delivery.Started)).As()
+           from assigned in menu.Match(
+               Some: held => Scopes.Changed(() => indicator.Menu, next => indicator.Menu = next, held),
+               None: static () => unitIO)
+           from activated in primary.Filter(_ => !inMenu).Match(
+               Some: run => HostEvent.Of<EventArgs>(h => indicator.Activated += h, h => indicator.Activated -= h)
+                   .Within(_ => configured.Document.Bind(doc => when(Condition.Applies(run.Enabled, doc), run.Action).As()).OnMainThread, Delivery.Started),
+               None: static () => unitIO)
            from shown in IO.lift(indicator.Show)
            select unit;
 }

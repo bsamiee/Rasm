@@ -64,10 +64,10 @@ internal sealed class CacheTiers : System.IAsyncDisposable {
                     joinableTaskFactory: null))));
         _ = address.Distributed.Iter(held => {
             AsyncLazy<ValkeyConnection> connection = Connection(held.Configuration);
-            IFusionCacheSerializer serializer = new FusionCacheSerializer(
-                new FusionCacheSystemTextJsonSerializer(new JsonSerializerOptions(address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions())) {
-                    TypeInfoResolverChain = { new DefaultJsonTypeInfoResolver() },
-                }));
+            FusionCacheSystemTextJsonSerializer json = new(new JsonSerializerOptions(address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions())) {
+                TypeInfoResolverChain = { new DefaultJsonTypeInfoResolver() },
+            });
+            IFusionCacheSerializer serializer = valkey.IsSome ? new FusionCacheSerializer(json) : json;
             _ = Cache
                 .SetupDistributedCache(new RedisCache(new RedisCacheOptions { ConnectionMultiplexerFactory = () => ConnectedAsync(connection) }), serializer)
                 .SetupDistributedLocker(new CacheLocker(connection));

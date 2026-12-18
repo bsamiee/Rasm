@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
 #include <array>
@@ -243,7 +244,7 @@ TEST_CASE("A sibling shows the highest priority state of its own group", "[rhino
     rows.presence = presence;
     List_snapshot list{.rows = std::make_shared<const Rows>(std::move(rows))};
     list.marked = {marked, {}, {}};
-    CAPTURE(presence, flags, marked.selected, marked.locked, press.has_value(), hovered, expected);
+    CAPTURE(magic_enum::enum_flags_name(presence), magic_enum::enum_flags_name(flags), marked.selected, marked.locked, press.has_value(), hovered, expected);
     REQUIRE(state_of(list, 1U, Interaction{.hovered = hovered, .pressed = press}) == expected);
 }
 
@@ -323,7 +324,7 @@ TEST_CASE("Alternate palettes resolve actual paint values for both list and view
     Evaluation evaluation{};
     evaluation.dark = dark;
     const auto look = style_look_of(list, evaluation, 1U, rhino_style_state_hover);
-    CAPTURE(presence, dark);
+    CAPTURE(magic_enum::enum_flags_name(presence), dark);
     CHECK(look.fill == expected);
 }
 

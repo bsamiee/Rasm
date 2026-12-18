@@ -1,5 +1,5 @@
 internal import Algorithms
-package import AppKit
+private import AppKit
 public import Color
 private import Containers
 public import CoreFoundation
@@ -17,8 +17,8 @@ public struct ResolvedAppearance: Hashable, Sendable {
     public let differentiateWithoutColor: Bool
 
     public init(
-        colorScheme: ColorScheme = .dark, contrast: ColorSchemeContrast = .standard, displayScale: CGFloat = 2.0, dynamicRange: SwiftUI.Image.DynamicRange? = nil,
-        reduceTransparency: Bool = false, differentiateWithoutColor: Bool = false
+        colorScheme: ColorScheme = .dark, contrast: ColorSchemeContrast = .standard, displayScale: CGFloat = 2.0, dynamicRange: SwiftUI.Image.DynamicRange? = nil, reduceTransparency: Bool = false,
+        differentiateWithoutColor: Bool = false
     ) {
         self.colorScheme = colorScheme
         self.contrast = contrast
@@ -39,7 +39,7 @@ public struct ResolvedAppearance: Hashable, Sendable {
 
     public var pixelLength: CGFloat { 1.0 / displayScale }
 
-    package var nsAppearance: NSAppearance? { NSAppearance.resolved(for: colorScheme, contrast: contrast) }
+    private var nsAppearance: NSAppearance? { NSAppearance.resolved(for: colorScheme, contrast: contrast) }
 
     var documentAppearance: ThemeDocument.Appearance { ThemeDocument.Appearance(scheme: colorScheme, contrast: contrast) }
 
@@ -54,8 +54,7 @@ public struct ResolvedAppearance: Hashable, Sendable {
 
     public func resolveHDR(_ color: SwiftUI.Color, in environment: EnvironmentValues? = nil) -> SwiftUI.Color.ResolvedHDR {
         switch environment {
-        case let live? where live.colorScheme == colorScheme && live.colorSchemeContrast == contrast && live.colorSchemeContrastOverride == nil:
-            color.resolveHDR(in: live)
+        case let live? where live.colorScheme == colorScheme && live.colorSchemeContrast == contrast && live.colorSchemeContrastOverride == nil: color.resolveHDR(in: live)
         default: resolveOverriddenHDR(color, in: environment)
         }
     }
@@ -206,9 +205,7 @@ public struct ResolvedPalette: Equatable, Hashable, Sendable {
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.colors == rhs.colors && lhs.washes == rhs.washes && lhs.chartSeries == rhs.chartSeries && lhs.unadjusted == rhs.unadjusted
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.colors == rhs.colors && lhs.washes == rhs.washes && lhs.chartSeries == rhs.chartSeries && lhs.unadjusted == rhs.unadjusted }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(colors)
@@ -492,9 +489,7 @@ public struct Palette: Equatable, Hashable, Sendable {
 
     // --- [RESOLUTION]
 
-    public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> ResolvedPalette {
-        resolved(for: ResolvedAppearance(colorScheme: colorScheme, contrast: contrast))
-    }
+    public func resolved(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> ResolvedPalette { resolved(for: ResolvedAppearance(colorScheme: colorScheme, contrast: contrast)) }
 
     public func resolved(for appearance: ResolvedAppearance) -> ResolvedPalette { resolved(in: appearance.environmentValues) }
 
@@ -570,8 +565,7 @@ public struct Palette: Equatable, Hashable, Sendable {
 
         let series = Dictionary(uniqueKeysWithValues: zip(roles.chartIndices, roles.chart))
         let chart = zip(standard.light.chartIndices, roles.chart.cycled()).map { index, repeated in series[index] ?? repeated }
-        return ResolvedPalette(
-            colors: colors, washes: washes, chartSeries: inputs.chartOverride?.map { color in color.color(in: environment) } ?? chart, unadjusted: unadjusted, revision: revision)
+        return ResolvedPalette(colors: colors, washes: washes, chartSeries: inputs.chartOverride?.map { color in color.color(in: environment) } ?? chart, unadjusted: unadjusted, revision: revision)
     }
 
     public func foreground(_ preferred: AdaptiveColor, on background: AdaptiveColor, requirement: ContrastRequirement = .text) -> SolvedForeground {

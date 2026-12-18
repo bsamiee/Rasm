@@ -82,12 +82,11 @@ struct MarkdownSourceRendering: Sendable {
         let oldUpper = range.upperBound
         let shiftedRuns: [Run] = runs.compactMap { run in
             switch (run.range.upperBound <= range.location, run.range.location >= oldUpper) {
-            case (true, _): run.range.upperBound <= documentLength ? run : nil
+            case (true, _): return run.range.upperBound <= documentLength ? run : nil
             case (_, true):
                 let next = NSRange(location: run.range.location + delta, length: run.range.length)
-                return next.location >= 0 && next.upperBound <= documentLength
-                    ? Run(range: next, intent: run.intent, level: run.level, target: run.target, role: run.role) : nil
-            default: nil
+                return next.location >= 0 && next.upperBound <= documentLength ? Run(range: next, intent: run.intent, level: run.level, target: run.target, role: run.role) : nil
+            default: return nil
             }
         }
         return Self(runs: shiftedRuns, syntax: syntax.map { CodeSyntaxSnapshot(source: $0.source, spans: $0.renderingSpans.shifted(replacing: range, delta: delta, documentLength: documentLength)) })
@@ -95,9 +94,7 @@ struct MarkdownSourceRendering: Sendable {
 
     func shifted(by edit: EditorSourceEdit, documentLength: Int) -> Self {
         let shiftedRuns: [Run] = runs.compactMap { run in
-            edit.shiftedUntouchedRange(run.range, documentLength: documentLength).map { next in
-                Run(range: next, intent: run.intent, level: run.level, target: run.target, role: run.role)
-            }
+            edit.shiftedUntouchedRange(run.range, documentLength: documentLength).map { next in Run(range: next, intent: run.intent, level: run.level, target: run.target, role: run.role) }
         }
         return Self(runs: shiftedRuns, syntax: syntax.map { CodeSyntaxSnapshot(source: $0.source, spans: $0.renderingSpans.shifted(by: edit, documentLength: documentLength)) })
     }

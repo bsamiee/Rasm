@@ -3,7 +3,6 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
-import { matchError } from '@rasm/testing-nx/match-error';
 import { Array, Formatter, Record } from 'effect';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
@@ -88,8 +87,12 @@ describe('test', () => {
         await run('passing', 'build');
         await run('failing', 'build');
 
-        await expect(run('passing', 'test')).resolves.toStrictEqual({ success: true });
-        await expect(run('failing', 'test')).rejects.toSatisfy(matchError(/^ctest .*exited/v));
+        const passed = await run('passing', 'test');
+        const failed = await run('failing', 'test');
+
+        expect(passed.success).toBe(true);
+        expect(failed.success).toBe(false);
+        expect(failed.result.terminalOutput).toMatch(/ctest .*exited/v);
         expect(Record.keys(createTaskGraph(graph, {}, ['passing'], ['test'], undefined, {}).tasks).toSorted()).toStrictEqual(['passing:build:default', 'passing:test:default']);
         expect(graph.nodes['untested']?.data.targets).not.toHaveProperty('test');
     });

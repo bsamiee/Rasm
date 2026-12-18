@@ -2,7 +2,6 @@ using System.Drawing;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
@@ -351,6 +350,10 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                     ViewScope.One { Target: ViewportTarget.Serial { ViewSerial: var serial } } => serial == view.RuntimeSerialNumber && viewport.Id == view.MainViewport.Id,
                     ViewScope.One { Target: ViewportTarget.Named { Name: var name } } =>
                         viewport.Id == view.MainViewport.Id && string.Equals(viewport.Name, name, StringComparison.OrdinalIgnoreCase),
+                    ViewScope.One { Target: ViewportTarget.Detail { Object: var owner, Layout: var layout } } =>
+                        view is RhinoPageView page && layout.ForAll(id => id == page.MainViewport.Id)
+                        && view.Document?.Objects.FindId(owner) is DetailViewObject detail && detail.ParentPageView?.MainViewport.Id == page.MainViewport.Id
+                        && viewport.Id == (detail.IsActive ? page.ActiveViewportID : detail.DetailGeometry.Viewport.Id),
                 })
             : view.Document?.RuntimeSerialNumber == _document.RuntimeSerialNumber);
 

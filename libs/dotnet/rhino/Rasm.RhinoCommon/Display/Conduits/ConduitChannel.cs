@@ -201,63 +201,63 @@ public closed record ConduitChannel {
                    from changed in HostEvent.Of(row.Figures.Shown).Within(_ => redrawn)
                    select (row.Index, Draw: draw))
                .Map(static rows => toHashMap(rows))
-           let plan = toSeq(channels.Index()).Fold(new HookPlan(), (held, row) => row.Item switch {
-               Bounds bounds => bounds.ZoomExtents
-                   ? held with { ZoomExtents = held.ZoomExtents.Add(args => bounds.Box(args).Iter(args.IncludeBoundingBox)) }
-                   : held with { Bounds = held.Bounds.Add(args => bounds.Box(args).Iter(args.IncludeBoundingBox)) },
-               Culling culling => held with {
-                   Culling = held.Culling.Add(scope.NeedsManagedSelectionCheck
-                       ? args => scope.Accepts(args.RhinoObject) && culling.Culled(args)
-                       : culling.Culled),
-               },
-               FrameStart start => held with { Starts = held.Starts.Add(start.Draw) },
-               BeforeObject before => held with {
-                   BeforeObject = held.BeforeObject.Add(scope.NeedsManagedSelectionCheck
-                       ? args => !scope.Accepts(args.RhinoObject) || before.Draws(args)
-                       : before.Draws),
-               },
-               AfterObject after => held with { AfterObjects = held.AfterObjects.Add(after.Draw) },
-               Drawn drawn => held.AddStage(drawn.Stage, drawn.Draw, drawn.IncludeInCapture),
-               Figures figures => drawnFigures.Find(row.Index).Match(
-                   Some: drawn => {
-                       Action<CalculateBoundingBoxEventArgs> includeBounds = args => Conversions.Present(drawn.Bounds()).Iter(args.IncludeBoundingBox);
-                       HookPlan bounded = figures.ZoomExtents || extents
-                           ? held with { Bounds = held.Bounds.Add(includeBounds), ZoomExtents = held.ZoomExtents.Add(includeBounds) }
-                           : held with { Bounds = held.Bounds.Add(includeBounds) };
-                       return bounded.AddStage(figures.Stage, args => drawn.Draw(args.Display), figures.IncludeInCapture);
+               let plan = toSeq(channels.Index()).Fold(new HookPlan(), (held, row) => row.Item switch {
+                   Bounds bounds => bounds.ZoomExtents
+                       ? held with { ZoomExtents = held.ZoomExtents.Add(args => bounds.Box(args).Iter(args.IncludeBoundingBox)) }
+                       : held with { Bounds = held.Bounds.Add(args => bounds.Box(args).Iter(args.IncludeBoundingBox)) },
+                   Culling culling => held with {
+                       Culling = held.Culling.Add(scope.NeedsManagedSelectionCheck
+                           ? args => scope.Accepts(args.RhinoObject) && culling.Culled(args)
+                           : culling.Culled),
                    },
-                   None: () => held),
-               Pixels pixels => held with { Pixels = held.Pixels.Add(pixels) },
-               Widget => held,
-           })
-           from starts in plan.Starts.IsEmpty
-               ? unitIO
-               : IO.lift(static () => Native.Available).Bind(available => {
-                   FrameStartHandler handler = new(contains, ComposeActions(plan.Starts));
-                   return available
-                       ? Native.Register(nameof(FrameStart), handler, static (session, context, handle) =>
-                               HostNative.rhino_frame_start_add(session, new() { on = &Beginning, released = &Native.Released, context = context }, handle))
-                           .Map(unit)
-                       : HostEvent.Of<InitFrameBufferEventArgs>(
-                               static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
-                           .Subscribe(args => ConduitSafe.Run(() => BeginManaged(handler, args), nameof(FrameStart)));
+                   FrameStart start => held with { Starts = held.Starts.Add(start.Draw) },
+                   BeforeObject before => held with {
+                       BeforeObject = held.BeforeObject.Add(scope.NeedsManagedSelectionCheck
+                           ? args => !scope.Accepts(args.RhinoObject) || before.Draws(args)
+                           : before.Draws),
+                   },
+                   AfterObject after => held with { AfterObjects = held.AfterObjects.Add(after.Draw) },
+                   Drawn drawn => held.AddStage(drawn.Stage, drawn.Draw, drawn.IncludeInCapture),
+                   Figures figures => drawnFigures.Find(row.Index).Match(
+                       Some: drawn => {
+                           Action<CalculateBoundingBoxEventArgs> includeBounds = args => Conversions.Present(drawn.Bounds()).Iter(args.IncludeBoundingBox);
+                           HookPlan bounded = figures.ZoomExtents || extents
+                               ? held with { Bounds = held.Bounds.Add(includeBounds), ZoomExtents = held.ZoomExtents.Add(includeBounds) }
+                               : held with { Bounds = held.Bounds.Add(includeBounds) };
+                           return bounded.AddStage(figures.Stage, args => drawn.Draw(args.Display), figures.IncludeInCapture);
+                       },
+                       None: () => held),
+                   Pixels pixels => held with { Pixels = held.Pixels.Add(pixels) },
+                   Widget => held,
                })
-           from transparent in plan.BeforeTransparent.IsEmpty
-               ? unitIO
-               : SubscribeTransparent(shows, ComposeActions(plan.BeforeTransparent))
-           from afterObject in plan.AfterObjects.IsEmpty
-               ? unitIO
-               : IO.lift(() => (Predicate: scope.Compile(), Frame: new FrameScope(shows), Draw: ComposeActions(plan.AfterObjects))).Bind(held =>
-                   HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawObjects += h, static h => DisplayPipeline.PreDrawObjects -= h)
-                       .Subscribe(args => held.Frame.Open(args.Viewport, Conversions.Serial(args.RhinoDoc)))
-                   >> HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
-                       .Choose(args => Conversions.Present(
-                           held.Frame.Shows(args.Viewport, Conversions.Serial(args.RhinoDoc)) && args.RhinoObject is { } drawn && held.Predicate(drawn), args))
-                       .Subscribe(args => ConduitSafe.Run(() => held.Draw(args), nameof(DisplayPipeline.PostDrawObject))))
-           select BuildConduits(plan, exclusive);
+               from starts in plan.Starts.IsEmpty
+                   ? unitIO
+                   : IO.lift(static () => Native.Available).Bind(available => {
+                       FrameStartHandler handler = new(contains, ComposeActions(plan.Starts));
+                       return available
+                           ? Native.Register(nameof(FrameStart), handler, static (session, context, handle) =>
+                                   HostNative.rhino_frame_start_add(session, new() { @on = &Beginning, released = &Native.Released, context = context }, handle))
+                               .Map(unit)
+                           : HostEvent.Of<InitFrameBufferEventArgs>(
+                                   static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
+                               .Subscribe(args => ConduitSafe.Run(() => BeginManaged(handler, args), nameof(FrameStart)));
+                   })
+               from transparent in plan.BeforeTransparent.IsEmpty
+                   ? unitIO
+                   : SubscribeTransparent(shows, ComposeActions(plan.BeforeTransparent))
+               from afterObject in plan.AfterObjects.IsEmpty
+                   ? unitIO
+                   : IO.lift(() => (Predicate: scope.Compile(), Frame: new FrameScope(shows), Draw: ComposeActions(plan.AfterObjects))).Bind(held =>
+                       HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawObjects += h, static h => DisplayPipeline.PreDrawObjects -= h)
+                           .Subscribe(args => held.Frame.Open(args.Viewport, Conversions.Serial(args.RhinoDoc)))
+                       >> HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
+                           .Choose(args => Conversions.Present(
+                               held.Frame.Shows(args.Viewport, Conversions.Serial(args.RhinoDoc)) && args.RhinoObject is { } drawn && held.Predicate(drawn), args))
+                           .Subscribe(args => ConduitSafe.Run(() => held.Draw(args), nameof(DisplayPipeline.PostDrawObject))))
+               select BuildConduits(plan, exclusive);
     }
 
-    private static Action<TArgs> ComposeActions<TArgs>(Seq<Action<TArgs>> actions) {
+    private static Action<TArgs> ComposeActions<TArgs>(Seq<Action<TArgs>> actions) where TArgs : allows ref struct {
         if (actions.Count is 1)
             return actions[0];
         Action<TArgs>[] array = [.. actions];
@@ -564,6 +564,7 @@ file sealed class PixelsConduit(ImmutableArray<ConduitChannel.Pixels> channels) 
                     if (step.IsFail)
                         return step;
                 }
+
                 return unit;
             })
             .IfFail(static error => Session.Failed(error, nameof(PostProcessFrameBuffer)));

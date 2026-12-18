@@ -1,8 +1,10 @@
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using Grasshopper2.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Rasm.Data.Files;
+using Rasm.Grasshopper.Persistence;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 
@@ -23,28 +25,18 @@ public sealed class GrasshopperLogger(string categoryName) : ILogger {
             });
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) {
-        if (!IsEnabled(logLevel))
-            return;
+        (IsEnabled(logLevel) ? (Action)Publish : null)?.Invoke();
 
-        string rendered = formatter(state, exception);
-        string message = string.IsNullOrWhiteSpace(categoryName) ? rendered : $"[{categoryName}] {rendered}";
-        Level level = DiagnosticsLog.ToGrasshopperLevel(logLevel);
-        if (exception is not null)
-            Logger.Add(exception, message);
-        else if (level is not Level.None)
-            Logger.Add(level, message);
-
-        if (Activity.Current is { } current) {
-            ActivityTagsCollection tags = new() {
-                ["gh2.log.level"] = level.ToString(),
-                ["gh2.log.category"] = categoryName,
-            };
-            if (eventId.Id is not 0)
-                tags["gh2.log.event_id"] = eventId.Id;
-
-            _ = current.AddEvent(new ActivityEvent(message, tags: tags));
-            if (logLevel is LogLevel.Error or LogLevel.Critical)
-                _ = current.SetStatus(ActivityStatusCode.Error, message);
+        void Publish() {
+            string rendered = formatter(state, exception);
+            string message = string.IsNullOrWhiteSpace(categoryName) ? rendered : $"[{categoryName}] {rendered}";
+            Level level = DiagnosticsLog.ToGrasshopperLevel(logLevel);
+            DiagnosticsLog.Emit(level, message, exception);
+            DiagnosticsLog.Record(Activity.Current, level, message, new ActivityTagsCollection([
+                new("gh2.log.level", level.ToString()),
+                new("gh2.log.category", categoryName),
+                .. Some(eventId.Id).Filter(static id => id is not 0).Map(static id => new KeyValuePair<string, object?>("gh2.log.event_id", id)).ToSeq(),
+            ]));
         }
     }
 }
@@ -79,17 +71,10 @@ public static class DiagnosticsLog {
 
     public static IO<Unit> Add(Level level, string message, Option<ILogger> logger = default, Option<Activity> activity = default)
         => IO.lift(() => {
-            Logger.Add(level, message);
-            LogLevel mapped = ToLogLevel(level);
-            logger.Iter(target => {
-                if (mapped is not LogLevel.None && target.IsEnabled(mapped))
-                    target.Log(mapped, default, message, exception: null, static (text, _) => text);
-            });
-            (activity || Optional(Activity.Current)).Iter(span => {
-                _ = span.AddEvent(new ActivityEvent(message, tags: new ActivityTagsCollection { ["gh2.log.level"] = level.ToString() }));
-                if (level is Level.Error or Level.Exception)
-                    _ = span.SetStatus(ActivityStatusCode.Error, message);
-            });
+            Emit(level, message, exception: null);
+            _ = logger.Filter(static target => target is not GrasshopperLogger).Iter(target => Forward(target, ToLogLevel(level), message));
+            _ = (activity || Optional(Activity.Current)).Iter(span =>
+                Record(span, level, message, new ActivityTagsCollection { ["gh2.log.level"] = level.ToString() }));
         });
 
     public static IO<Unit> AddException(
@@ -98,42 +83,34 @@ public static class DiagnosticsLog {
         Option<ILogger> logger = default,
         Option<Activity> activity = default)
         => IO.lift(() => {
-            _ = context.Match(
-                Some: description => fun(() => { Logger.Add(exception, description); })(),
-                None: () => fun(() => { Logger.Add(exception); })());
             string summary = context.IfNone(exception.Message);
-            logger.Iter(target => {
-                if (target.IsEnabled(LogLevel.Error))
-                    target.Log(LogLevel.Error, default, summary, exception, static (text, _) => text);
-            });
-            (activity || Optional(Activity.Current)).Iter(span => {
-                _ = span.AddEvent(new ActivityEvent(summary, tags: new ActivityTagsCollection {
-                    ["exception.type"] = exception.GetType().FullName ?? exception.GetType().Name,
-                    ["exception.message"] = exception.Message,
-                }));
-                _ = span.SetStatus(ActivityStatusCode.Error, summary);
-            });
+            Logger.Add(exception, context.IfNone(string.Empty));
+            _ = logger.Filter(static target => target is not GrasshopperLogger).Iter(target => Forward(target, LogLevel.Error, summary, exception));
+            _ = (activity || Optional(Activity.Current)).Iter(span => Record(span, Level.Exception, summary, new ActivityTagsCollection {
+                ["exception.type"] = exception.GetType().FullName ?? exception.GetType().Name,
+                ["exception.message"] = exception.Message,
+            }));
         });
 
     public static IO<Unit> ForwardTo(ILogger logger, Seq<Entry> entries)
-        => IO.lift(() => {
-            _ = entries.Iter(entry => {
-                LogLevel mapped = ToLogLevel(entry.Kind);
-                if (mapped is not LogLevel.None && logger.IsEnabled(mapped))
-                    logger.Log(mapped, default, entry.Message ?? string.Empty, exception: null, static (text, _) => text);
-            });
-        });
+        => IO.lift(() => entries.Iter(entry => Forward(logger, ToLogLevel(entry.Kind), entry.Message ?? string.Empty)));
 
-    public static void RecordOnActivity(Activity activity, Entry entry) {
-        ActivityTagsCollection tags = new() {
+    public static void RecordOnActivity(Activity activity, Entry entry)
+        => Record(activity, entry.Kind, entry.Message ?? string.Empty, new ActivityTagsCollection {
             ["gh2.log.level"] = entry.Kind.ToString(),
             ["gh2.log.timestamp"] = entry.TimeStamp.ToString("O", CultureInfo.InvariantCulture),
-        };
-        string text = entry.Message ?? string.Empty;
-        _ = activity.AddEvent(new ActivityEvent(text, tags: tags));
-        if (entry.Kind is Level.Error or Level.Exception)
-            _ = activity.SetStatus(ActivityStatusCode.Error, text);
+        });
+
+    internal static void Emit(Level level, string message, Exception? exception)
+        => (exception is { } failure ? (Action)(() => Logger.Add(failure, message)) : () => Logger.Add(level, message))();
+
+    internal static void Record(Activity? activity, Level level, string message, ActivityTagsCollection tags) {
+        _ = activity?.AddEvent(new ActivityEvent(message, tags: tags));
+        _ = (level is Level.Error or Level.Exception ? activity : null)?.SetStatus(ActivityStatusCode.Error, message);
     }
+
+    private static void Forward(ILogger target, LogLevel level, string message, Exception? exception = null)
+        => (level is not LogLevel.None && target.IsEnabled(level) ? target : null)?.Log(level, default, message, exception, static (text, _) => text);
 
     // --- [TIMING]
 
@@ -187,32 +164,12 @@ public static class DiagnosticsLog {
             .MapFail(error => Fault.Of(RhinoReason.Unreadable, typeof(Entry), inner: error)));
 
     public static IO<Unit> DumpDiagnosticsToFile(FilePath path, Option<Seq<Entry>> entries = default)
-        => from folder in IO.lift(() => Directory.CreateDirectory(path.Folder.To()))
-           let staged = path.Folder[NamePart.Create(Guid.NewGuid().ToString("N")), FileExtension.Create(".html")]
-           from dumped in IO.lift(() => Fault.Unless(
-                   Logger.DumpDiagnosticsToFile(staged.To(), ResolveEntries(entries)),
-                   RhinoReason.Unwritable,
-                   path))
-               .Bind(_ => FilePublication.Publish(staged, path))
-               .Ensuring(IO.lift(() => {
-                   if (File.Exists(staged.To()))
-                       File.Delete(staged.To());
-               }))
-           select dumped;
+        => ArchiveFiles.Staged(path.Folder, FileExtension.Create(".html"), staged => Dump(staged, entries) >> FilePublication.Publish(staged, path));
 
     public static IO<string> BuildDiagnosticsHtml(Option<Seq<Entry>> entries = default)
-        => Scopes.Acquired(
-                IO.lift(static () => Path.Join(Path.GetTempPath(), "gh2-diag-" + Guid.NewGuid().ToString("N") + ".html")),
-                static tempFile => IO.lift(() => {
-                    if (File.Exists(tempFile))
-                        File.Delete(tempFile);
-                }))
-            .Bind(tempFile => IO.lift(() => Fault.Unless(
-                    Logger.DumpDiagnosticsToFile(tempFile, ResolveEntries(entries)),
-                    RhinoReason.Unwritable,
-                    tempFile))
-                .Bind(_ => IO.liftAsync(env => File.ReadAllTextAsync(tempFile, env.Token))))
-            .Bracket();
+        => IO.lift(static () => FolderPath.From(Path.GetTempPath())).Bind(folder =>
+            ArchiveFiles.Staged(folder, FileExtension.Create(".html"), staged =>
+                Dump(staged, entries) >> IO.liftAsync(env => File.ReadAllTextAsync(staged.To(), env.Token))));
 
     public static IO<Option<FilePath>> ShowDiagnosticsInBrowser(Option<Seq<Entry>> entries = default)
         => IO.lift(() => Optional(Logger.ShowDiagnosticsInBrowser(ResolveEntries(entries)))
@@ -220,4 +177,7 @@ public static class DiagnosticsLog {
 
     private static Seq<Entry> ResolveEntries(Option<Seq<Entry>> entries)
         => entries.IfNone(static () => toSeq(Logger.Diagnostics()).Strict());
+
+    private static IO<Unit> Dump(FilePath path, Option<Seq<Entry>> entries)
+        => IO.lift(() => Fault.Unless(Logger.DumpDiagnosticsToFile(path.To(), ResolveEntries(entries)), RhinoReason.Unwritable, path));
 }

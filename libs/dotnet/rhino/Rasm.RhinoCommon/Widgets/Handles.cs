@@ -163,7 +163,7 @@ public sealed record Handle(WidgetPart Grip) {
                 from back in moved.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, moved)
                 let at = back * Center(shape)
                 from ink in shape is Point
-                    ? Fin.Succ<Primitive>(new Primitive.Path(ScalarPoint.Origin))
+                    ? new Primitive.Path(ScalarPoint.Origin)
                     : Moved(shape, Transform.Translation(Point3d.Origin - at) * back)
                         .Map<Primitive>(static held => new Primitive.Geometry(held)).ToFin(Fault.Of(RhinoReason.Declined, shape.ObjectType))
                 select this with {

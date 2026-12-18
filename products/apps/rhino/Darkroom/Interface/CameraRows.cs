@@ -127,7 +127,7 @@ internal static class CameraRows {
                 Style = new WidgetStyle { OccludedOpacity = 1d },
             })).IfFail(Widget.Empty);
 
-    internal static Widget RailHandles(WidgetState<DarkroomState> state, QueuedRender entry) {
+    internal static Widget RailHandles(WidgetState<DarkroomState> state, QueuedRender entry, bool guides) {
         return Monoid.combine(Seq(false, true).Choose(target => EntryPath(entry, target).Map(path => Draw(path, target))));
 
         Widget Draw(AnimationPath.FromPoints path, bool target) {
@@ -144,12 +144,12 @@ internal static class CameraRows {
                 });
             }).Strict();
             return Monoid.combine(points.Map(point => (Widget)Handles.Point(point).Gripped(grip => grip with {
-                Style = grip.Style with { Reveal = WidgetReveal.Always, OccludedOpacity = 0.65d },
+                Style = grip.Style with {
+                    Point = target ? Rhino.Display.PointStyle.ControlPoint : Rhino.Display.PointStyle.RoundControlPoint,
+                    Reveal = WidgetReveal.Always, OccludedOpacity = 0.65d,
+                },
                 Tooltip = point.Name,
-            }))) + (points.Count > 1 ? new Widget(new WidgetPart(new Primitive.Path(points.Map(static point => (ScalarPoint)point)) { Closed = closed }) {
-                Role = WidgetRole.Guide,
-                Style = new WidgetStyle { OccludedOpacity = 0.55d },
-            }) : Widget.Empty);
+            }))) + (guides && points.Count > 1 ? new Widget(RailStroke(points.Map(static point => (ScalarPoint)point), target, closed)) : Widget.Empty);
         }
     }
 
@@ -160,9 +160,10 @@ internal static class CameraRows {
            from rail in RailAt(series.Sequence.Kind, target).ToFin(Fault.Of(RhinoReason.Missing, entry))
            from prior in Optional(rail.Path as AnimationPath.FromPoints).ToFin(Fault.Of(RhinoReason.Mismatched, entry))
            from moved in prior.Moved(index, position, tolerance)
-           select room with { Queue = room.Queue.Replaced(selected with {
-               Series = Some(series with { Sequence = series.Sequence with { Kind = rail.Replace(moved) } }),
-           }) };
+           select room with {
+               Queue = room.Queue.Replaced(selected with { Series = Some(series with { Sequence = series.Sequence with { Kind = rail.Replace(moved) } }) }),
+               View = room.View with { PinnedPrints = [], PinnedGrade = None },
+           };
 
     private static Option<AnimationPath.FromPoints> EntryPath(QueuedRender entry, bool target)
         => entry.Series.Bind(series => RailAt(series.Sequence.Kind, target)).Bind(static rail => Optional(rail.Path as AnimationPath.FromPoints));
@@ -414,7 +415,7 @@ internal static class CameraRows {
             => ChangedKind(room, entry, keys.WithCues(next));
         IO<Guid> NamedChoice(Guid current, string key) => Choice(doc, key, current, choices, id => NamedItem(names, id));
         IO<Unit> Insertion(int index, string key) => NamedChoice(choices[0], key).Bind(next => {
-            var adjusted = stops.Map((cue, at) => (cue.View, cue.Departure,
+            Seq<(Guid View, CameraPacing Departure, Option<double> Station)> adjusted = stops.Map((cue, at) => (cue.View, cue.Departure,
                 Station: RemovalStation(cue.Station, index == stops.Count && at == index - 1)));
             return Changed(adjusted.Take(index).Add((next, CameraPacing.Linear, None)) + adjusted.Skip(index));
         });
@@ -495,6 +496,12 @@ internal static class CameraRows {
     internal static Key CueKey(QueuedRender entry, KeyPlanCue cue)
         => new Key.Ordinal((uint)cue.Frame).Under(new Key.Named(nameof(KeyPlanCue)).Under(DarkroomInterface.KeyOf(entry.Id)));
 
+    internal static Widget Traces(Seq<KeyPlanTrace> traces)
+        => new(traces.Filter(static trace => trace.World.Count > 1).Map(static trace => {
+            bool closed = trace.World.Count > 2 && trace.World[0] == trace.World[^1];
+            return RailStroke(trace.World.Take(trace.World.Count - (closed ? 1 : 0)).Map(static point => (ScalarPoint)point), trace.Aim, closed);
+        }));
+
     private static string Pace(CameraPacing pacing) => Word(pacing switch {
         CameraPacing.Linear => "Camera.PaceLinear",
         CameraPacing.EaseIn => "Camera.PaceIn",
@@ -528,7 +535,7 @@ internal static class CameraRows {
             .. path is AnimationPath.FromPoints { Points.Count: > 1 } drawn ? Seq<View>(
                 ViewRows.Setting(Word("Camera.Interpolation"), drawn.Smooth, [false, true],
                     smooth => Word(smooth ? "Camera.PathSmooth" : "Camera.PathStraight"), smooth => Changed(drawn with { Smooth = smooth })),
-                Points(room, entry, drawn, title, Changed)) : [],
+                Points(room, entry, drawn, target, Changed)) : [],
         ], None);
     }
 
@@ -543,43 +550,52 @@ internal static class CameraRows {
                 return unit;
             })).OnMainThread;
 
-    private static View Points(DarkroomState room, QueuedRender entry, AnimationPath.FromPoints path, string title, Func<AnimationPath, IO<Unit>> change) {
+    private static View Points(DarkroomState room, QueuedRender entry, AnimationPath.FromPoints path, bool target, Func<AnimationPath, IO<Unit>> change) {
         Seq<Point3d> points = path.Points;
         int last = points.Count - 1;
         bool closed = points[0] == points[last];
+        string rail = target ? "Camera.TargetPath" : "Camera.EyePath";
         return new View.Opening(new View.Text(Word("Camera.EditPoints")) { Role = TypeRole.Label },
             new Lazy<View>(() => new View.Flex(PhysicalAxis.Vertical, points.Take(closed ? last : points.Count).Map((point, index) => {
                 string label = DarkroomWords.Write(LocalText.Culture, "Camera.Point", ("index", index + 1));
                 int slot = index + 1;
-                Seq<Point3d> inserted = points.Take(slot).Add(point) + points.Skip(slot);
-                IO<Unit> Place(string key, int at, Seq<Point3d> vertices, Func<Point3d, IO<AnimationPath>> commit)
-                    => Start(room.Document, key, Picking(room.Document, Prompt.Of(Word("Camera.PlacePoint"), new PointRequest {
+                AnimationPath.FromPoints inserted = path with { Points = points.Take(slot).Add(point) + points.Skip(slot) };
+                IO<Unit> Place(string key, int at, AnimationPath.FromPoints proposed) {
+                    Fin<AnimationPath.FromPoints> Moved(Point3d position) => proposed.Moved(at, position, room.Document.ModelAbsoluteTolerance);
+                    return Start(room.Document, key, Picking(room.Document, Prompt.Of(Word("Camera.PlacePoint"), new PointRequest {
                         Base = Some(point), Guide = new() { Elevator = ElevatorMode.FromPlane },
-                        Preview = Some<Func<PointMove, Widget>>(move => RailGuide(At(vertices, at, move.At), at)),
-                    }, pick => ModelPoint(room.Document, pick).Bind(commit)).Ask(room.Document)).Bind(change));
+                        Preview = Some<Func<PointMove, Widget>>(move => RailGuide(Moved(move.At).IfFail(proposed).Points, at, target)),
+                    }, pick => ModelPoint(room.Document, pick).Bind(position => IO.lift(Moved(position).Map<AnimationPath>(static moved => moved)).OnMainThread))
+                    .Ask(room.Document)).Bind(change));
+                }
+
                 return new View.Flex(PhysicalAxis.Horizontal, [
                     new View.Text(label) { Role = TypeRole.Note }.Stretched(PhysicalAxis.Horizontal),
-                    Button("Camera.MovePoint", Place("Camera.MovePoint", index, points, at => IO.lift(path.Moved(index, at,
-                        room.Document.ModelAbsoluteTolerance).Map<AnimationPath>(static value => value)).OnMainThread)),
-                    .. Conversions.Present(index < last, Button("Camera.InsertPoint", Place("Camera.InsertPoint", slot, inserted,
-                        at => IO.pure<AnimationPath>(path with { Points = At(inserted, slot, at) })))).ToSeq(),
+                    Button("Camera.MovePoint", Place("Camera.MovePoint", index, path)),
+                    .. Conversions.Present(index < last, Button("Camera.InsertPoint", Place("Camera.InsertPoint", slot, inserted))).ToSeq(),
                     .. Conversions.Present(closed ? index > 0 && last > 3 : last > 1, Button("Camera.RemovePoint",
                         Start(room.Document, "Camera.RemovePoint", change(path with { Points = points.Take(index) + points.Skip(index + 1) })))).ToSeq(),
                 ]) { Gap = Gap.Inner };
             }).Map<View>(static row => row)) { Gap = Gap.Inner })) {
-            Key = new Key.Named(nameof(Points)).Under(new Key.Named(title).Under(DarkroomInterface.KeyOf(entry.Id))),
+            Key = new Key.Named(nameof(Points)).Under(new Key.Named(rail).Under(DarkroomInterface.KeyOf(entry.Id))),
         };
     }
 
-    private static Seq<T> At<T>(Seq<T> values, int index, T value)
-        => values.Take(index).Add(value) + values.Skip(index + 1);
-
-    private static Widget RailGuide(Seq<Point3d> points, int active)
-        => new([
-            .. points.Count > 1
-                ? Seq(new WidgetPart(new Primitive.Path(points.Map(static point => (ScalarPoint)point))) { Role = WidgetRole.Guide }) : [],
-            new WidgetPart(new Primitive.Grip(points[active])) { Role = WidgetRole.Caught },
+    private static Widget RailGuide(Seq<Point3d> points, int active, bool target) {
+        bool closed = points.Count > 2 && points[0] == points[^1];
+        return new([
+            .. points.Count > 1 ? Seq(RailStroke(points.Take(points.Count - (closed ? 1 : 0)).Map(static point => (ScalarPoint)point), target, closed)) : [],
+            new WidgetPart(new Primitive.Grip(points[active]) {
+                Marker = target ? GripUserInterfaceObjectShape.Square : GripUserInterfaceObjectShape.Circle,
+            }) { Role = WidgetRole.Caught },
         ]);
+    }
+
+    private static WidgetPart RailStroke(Seq<ScalarPoint> points, bool target, bool closed = false)
+        => new(new Primitive.Path(points) { Closed = closed, End = closed || target ? DimensionStyle.ArrowType.None : DimensionStyle.ArrowType.OpenArrow }) {
+            Role = target ? WidgetRole.Guide : WidgetRole.Rail,
+            Style = new WidgetStyle { OccludedOpacity = 0.55d },
+        };
 
     private static IO<Unit> ChangedKind(DarkroomState room, QueuedRender entry, AnimationKind kind)
         => IO.lift(entry.Series.ToFin(Fault.Of(DarkroomReason.NoAnimation, entry.Label)))

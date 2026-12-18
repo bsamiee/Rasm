@@ -51,9 +51,11 @@ internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpola
     private Vector4 Edges => new(Frame.Left, Frame.Top, Frame.Right, Frame.Bottom);
 
     public Option<Tween> Toward(Tween to, float progress) {
-        if (!float.IsFinite(progress)) return None;
-        Vector4 edges = Vector4.Lerp(Edges, to.Edges, progress);
-        return Alpha.Toward(to.Alpha, progress).Map(alpha => new Tween(new SKRect(edges.X, edges.Y, edges.Z, edges.W), alpha));
+        Vector4 edges = Edges;
+        return Alpha.Toward(to.Alpha, progress).Map(alpha => {
+            Vector4 frame = Vector4.Lerp(edges, to.Edges, progress);
+            return new Tween(new SKRect(frame.X, frame.Y, frame.Z, frame.W), alpha);
+        });
     }
 
     public float Distance(Tween to) => float.Hypot(Vector4.Distance(Edges, to.Edges), Alpha.Distance(to.Alpha));
@@ -98,24 +100,24 @@ internal readonly record struct Decomposition(Vector3 Scale, Quaternion Rotation
 internal readonly record struct TransformValue(Decomposition Affine, Vector3 Perspective, bool Projective) : IInterpolated<TransformValue> {
     private const float SingularFloor = 1e-6f;
 
-    internal static Option<TransformValue> From(SKMatrix raw) {
-        if (!Finite(raw) || float.Abs(raw.Persp2) <= SingularFloor || !raw.IsInvertible)
-            return None;
+    internal static Option<TransformValue> From(SKMatrix raw)
+        => Some(raw).Filter(Usable).Map(Normalized).Filter(Usable).Map(Decomposed);
 
+    private static SKMatrix Normalized(SKMatrix raw) {
         float inv = 1f / raw.Persp2;
-        SKMatrix normalized = new(
+        return new SKMatrix(
             raw.ScaleX * inv, raw.SkewX * inv, raw.TransX * inv,
             raw.SkewY * inv, raw.ScaleY * inv, raw.TransY * inv,
             raw.Persp0 * inv, raw.Persp1 * inv, 1f);
-        if (!Finite(normalized) || !normalized.IsInvertible)
-            return None;
+    }
 
+    private static TransformValue Decomposed(SKMatrix normalized) {
         Matrix4x4 matrix = (SKMatrix44)normalized;
         bool projective = normalized.Persp0 is not 0f || normalized.Persp1 is not 0f;
         Decomposition affine = !projective && Matrix4x4.Decompose(matrix, out Vector3 scale, out Quaternion rotation, out Vector3 translation)
             ? new Decomposition(scale, rotation, translation)
             : Decomposition.Planar(matrix);
-        return Some(new TransformValue(affine, new Vector3(normalized.Persp0, normalized.Persp1, 1f), projective));
+        return new TransformValue(affine, new Vector3(normalized.Persp0, normalized.Persp1, 1f), projective);
     }
 
     internal Matrix4x4 Matrix {
@@ -133,18 +135,18 @@ internal readonly record struct TransformValue(Decomposition Affine, Vector3 Per
         return projective && Determinant(SKMatrix) * Determinant(to.SKMatrix) <= 0f ? None
             : from affine in Affine.Toward(to.Affine, progress)
               let next = new TransformValue(affine, projective ? Vector3.Lerp(perspective, to.Perspective, progress) : Vector3.UnitZ, projective)
-              let sampled = next.SKMatrix
-              where Finite(sampled) && float.Abs(sampled.Persp2) > SingularFloor && sampled.IsInvertible
+              where Usable(next.SKMatrix)
               select next;
     }
 
     public float Distance(TransformValue to)
         => float.Hypot(Affine.Distance(to.Affine), Vector3.Distance(Perspective, to.Perspective));
 
-    private static bool Finite(SKMatrix matrix)
-        => float.IsFinite(matrix.ScaleX) && float.IsFinite(matrix.SkewX) && float.IsFinite(matrix.TransX)
+    private static bool Usable(SKMatrix matrix)
+        => float.Abs(matrix.Persp2) > SingularFloor && float.IsFinite(matrix.Persp2)
+            && float.IsFinite(matrix.ScaleX) && float.IsFinite(matrix.SkewX) && float.IsFinite(matrix.TransX)
             && float.IsFinite(matrix.SkewY) && float.IsFinite(matrix.ScaleY) && float.IsFinite(matrix.TransY)
-            && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && float.IsFinite(matrix.Persp2);
+            && float.IsFinite(matrix.Persp0) && float.IsFinite(matrix.Persp1) && matrix.IsInvertible;
 
     private static float Determinant(SKMatrix m)
         => m.ScaleX * (m.ScaleY * m.Persp2 - m.TransY * m.Persp1)

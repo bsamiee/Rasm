@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Eto.Drawing;
@@ -6,6 +5,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using GrasshopperIO;
 using GrasshopperIO.DataBase;
+using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -22,7 +22,7 @@ public sealed record ArchiveMessages(Seq<string> Notes, Seq<string> Warnings, Se
     public bool HasErrors => !Errors.IsEmpty;
 }
 
-public sealed record EmbeddedAsset(string Path, Rasm.Data.ContentDigest Digest, int ByteCount);
+public sealed record EmbeddedAsset(string Path, ContentDigest Digest, int ByteCount);
 
 public sealed record IoIdDiagnostic(Guid Id, Type Candidate, Option<Type> Registered) {
     public bool IsConflict => Registered.Exists(existing => existing != Candidate);
@@ -30,7 +30,7 @@ public sealed record IoIdDiagnostic(Guid Id, Type Candidate, Option<Type> Regist
 
 public sealed record OpaqueNode(string Name, ReadOnlyMemory<byte> Serialised) {
     public static Fin<OpaqueNode> Capture(Node node, Option<string> pathHint = default)
-        => Try.lift(() => GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint.ValueUnsafe())).Run()
+        => Try.lift(() => GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint.AsEnumerable().FirstOrDefault())).Run()
             .MapFail(error => Fault.Of(RhinoReason.Unwritable, node.Name, inner: error))
             .Map(bytes => new OpaqueNode(node.Name.ToString(), bytes));
 
@@ -44,7 +44,7 @@ public sealed record OpaqueNode(string Name, ReadOnlyMemory<byte> Serialised) {
 
     public Fin<Node> Materialise(Option<string> pathHint = default)
         => Fault.Unless(!Serialised.IsEmpty, RhinoReason.Invalid, Name)
-            .Bind(_ => Try.lift(() => GrasshopperIO.IO.ReadNodeFromByteArray(Serialised.ToArray(), pathHint.ValueUnsafe())).Run()
+            .Bind(_ => Try.lift(() => GrasshopperIO.IO.ReadNodeFromByteArray(Serialised.ToArray(), pathHint.AsEnumerable().FirstOrDefault())).Run()
                 .MapFail(error => Fault.Of(RhinoReason.Unreadable, Name, inner: error)));
 }
 
@@ -95,10 +95,7 @@ public sealed record StorableCodec<T>(
                                ? Codec.Decode(new Rasm.Data.EncodedBytes(resolved, raw.Bytes))
                                : resolved == Rasm.Data.CodecKind.Json
                                    ? from root in DictionaryCodec.Decoded(Name, () => JsonNode.Parse(raw.Bytes))
-                                     let needed = Version - stored
-                                     from enough in Fault.Unless(needed <= Migrations.Count, RhinoReason.Unreadable,
-                                         (Name, Stored: stored, Current: Version, Migrations: Migrations.Count))
-                                     from migrated in Migrations.Skip(Migrations.Count - needed).FoldM(root, static (current, step) => step(current)).As()
+                                     from migrated in StorableCodec.Migrate(Name, root, stored, Version, Migrations)
                                      from decoded in Codec.Decode(new Rasm.Data.EncodedBytes(
                                          Rasm.Data.CodecKind.Json,
                                          JsonSerializer.SerializeToUtf8Bytes(migrated, DictionaryCodec.Options)))
@@ -127,10 +124,8 @@ public sealed class LinkScope : IDisposable {
     }
 
     public static LinkScope Attach(Func<Guid, Option<Type>> resolve) {
-        EventHandler<LinkTypeEventArgs> handler = (_, args) => {
-            if (args.Type is null)
-                resolve(args.Identifier).Iter(args.AssociateType);
-        };
+        EventHandler<LinkTypeEventArgs> handler = (_, args)
+            => (args.Type is null ? resolve(args.Identifier) : None).Iter(args.AssociateType);
         return new(handler);
     }
 
@@ -178,11 +173,19 @@ public static class StorableCodec {
         int minimumVersion = 0,
         Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
         => new(name, version, DictionaryCodec.Info<T>(), minimumVersion, migrations);
+
+    internal static Fin<JsonNode> Migrate(string key, JsonNode node, int stored, int current, Seq<Func<JsonNode, Fin<JsonNode>>> migrations) {
+        int needed = current - stored;
+        return Fault.Unless(needed <= migrations.Count, RhinoReason.Unreadable, (key, Stored: stored, Current: current, Migrations: migrations.Count))
+            .Bind(_ => migrations.Skip(migrations.Count - needed).FoldM(node, static (value, step) => step(value)).As());
+    }
 }
 
 public static class ArchiveFiles {
 
     // --- [ARCHIVES]
+
+    private static readonly FileExtension s_archiveExtension = FileExtension.Create("." + Archive.FileExtension);
 
     public static IO<Archive> Read(FilePath path, Option<Func<string, bool>> filter = default)
         => IO.lift(() => Try.lift(() => filter.Match(
@@ -193,44 +196,39 @@ public static class ArchiveFiles {
                 : Fault.Of(RhinoReason.Unreadable, path, inner: error)));
 
     public static IO<int> Write(Archive archive, FilePath path, Option<Compression> compression = default)
-        => from folder in IO.lift(() => Directory.CreateDirectory(path.Folder.To()))
-           let staged = path.Folder[NamePart.Create(Guid.NewGuid().ToString("N")), FileExtension.Create("." + Archive.FileExtension)]
-           from written in IO.lift(() => Try.lift(() => {
-                   compression.Iter(level => archive.Compression = level);
+        => Staged(path.Folder, s_archiveExtension, staged =>
+            IO.lift(() => Try.lift(() => {
+                   archive.Compression = compression.IfNone(archive.Compression);
                    archive.Write(staged.To(), out int byteCount);
                    return byteCount;
                }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error)))
-               .Bind(byteCount => FilePublication.Publish(staged, path).Map(_ => byteCount))
-               .Ensuring(IO.lift(() => {
-                   if (File.Exists(staged.To()))
-                       File.Delete(staged.To());
-               }))
-           select written;
+               .Bind(byteCount => FilePublication.Publish(staged, path).Map(_ => byteCount)));
 
     public static IO<int> WriteWithSidecars(
-        Document document,
+        Grasshopper2.Doc.Document document,
         FilePath path,
         FileContents contents,
         Action<Archive> populate,
         Option<Compression> compression = default,
         BackupMethod backup = BackupMethod.Default,
         Option<string> stamp = default)
-        => from folder in IO.lift(() => Directory.CreateDirectory(path.Folder.To()))
-           let staged = path.Folder[NamePart.Create(Guid.NewGuid().ToString("N")), FileExtension.Create("." + Archive.FileExtension)]
-           from written in (
+        => Staged(path.Folder, s_archiveExtension, staged =>
                from saved in IO.lift(() => {
                    DocumentIO io = new(document, trackFiles: false, reportErrors: false);
-                   compression.Iter(level => io.Compression = level);
-                   return Fault.Unless(io.SaveCopy(staged.To(), contents, backup, stamp.ValueUnsafe()), RhinoReason.Unwritable, path);
+                   io.Compression = compression.IfNone(io.Compression);
+                   return Fault.Unless(io.SaveCopy(staged.To(), contents, backup, stamp.AsEnumerable().FirstOrDefault()), RhinoReason.Unwritable, path);
                }).OnMainThread
                from archive in Read(staged)
                from populated in IO.lift(() => Try.lift(() => populate(archive)).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error)))
                from bytes in Write(archive, path, compression)
-               select bytes).Ensuring(IO.lift(() => {
-                   if (File.Exists(staged.To()))
-                       File.Delete(staged.To());
-               }))
-           select written;
+               select bytes);
+
+    internal static IO<T> Staged<T>(FolderPath folder, FileExtension extension, Func<FilePath, IO<T>> body)
+        => Scopes.Acquired(IO.lift(() => {
+                _ = Directory.CreateDirectory(folder.To());
+                return folder[NamePart.Create(Guid.NewGuid().ToString("N")), extension];
+            }), static path => IO.lift(() => File.Delete(path.To())))
+            .Bind(body).Bracket();
 
     // --- [ENTRIES]
 
@@ -283,7 +281,7 @@ public static class ArchiveFiles {
     public static Fin<Unit> WriteRequirements(Archive archive, PluginRequirements requirements)
         => Try.lift(() => { requirements.Write(archive); }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, PluginRequirements.ArchiveEntry, inner: error));
 
-    public static IO<PluginRequirements> DocumentRequirements(Document document, bool selectedOnly = false)
+    public static IO<PluginRequirements> DocumentRequirements(Grasshopper2.Doc.Document document, bool selectedOnly = false)
         => IO.lift(() => PluginRequirements.FromDocument(document, selectedOnly)).OnMainThread;
 
     public static IO<PluginRequirements> FileRequirements(FilePath path)
@@ -307,99 +305,71 @@ public static class ArchiveFiles {
         Archive archive,
         File3dm model,
         Option<Func<string, bool>> filter = default,
-        Option<Rasm.Data.DigestKind> digestKind = default) {
-        Rasm.Data.DigestKind kind = digestKind.IfNone(Rasm.Data.DigestKind.Xxh128);
-        return Scopes.Acquired(
-                IO.lift(CreateTempDirectory),
-                static folder => IO.lift(() => {
-                    if (Directory.Exists(folder))
-                        Directory.Delete(folder, recursive: true);
-                }))
-            .Bind(staging => IO.lift(() =>
-                from existing in Conversions.Rows(model.EmbeddedFiles)
-                    .Traverse(file => ReadEmbeddedBytes(file, staging).Map(bytes => Rasm.Data.ContentDigest.Compute(kind, bytes)))
-                    .As()
-                let initial = toHashSet(existing)
-                let candidates = toSeq(archive.Paths)
-                    .Filter(entry => filter.ForAll(accept => accept(entry)))
-                    .Choose(entry => ReadEntryBytes(archive, entry).Map(bytes => (Entry: entry, Bytes: bytes)))
-                    .Strict()
-                from transferred in candidates.FoldM(
-                        (Seen: initial, Added: Seq<EmbeddedAsset>()),
-                        (state, item) => {
-                            Rasm.Data.ContentDigest digest = Rasm.Data.ContentDigest.Compute(kind, item.Bytes);
-                            if (state.Seen.Contains(digest))
-                                return Fin.Succ(state);
-
-                            string leaf = Path.GetFileName(item.Entry.Replace('\\', '/'));
-                            string fileName = string.IsNullOrWhiteSpace(leaf) ? $"{digest.Hex}.dat" : leaf;
-                            string subdir = Path.Join(staging, Guid.NewGuid().ToString("N"));
-                            string stagedPath = Path.Join(subdir, fileName);
-                            return Try.lift(() => {
-                                Directory.CreateDirectory(subdir);
-                                File.WriteAllBytes(stagedPath, item.Bytes);
-                                return model.EmbeddedFiles.Add(stagedPath);
-                            }).Run()
-                                .MapFail(error => Fault.Of(RhinoReason.Unwritable, item.Entry, inner: error))
-                                .Bind(added => Fault.Unless(added, RhinoReason.Declined, item.Entry))
-                                .Map(_ => (state.Seen.Add(digest), state.Added.Add(new EmbeddedAsset(item.Entry, digest, item.Bytes.Length))));
-                        })
-                    .As()
-                select transferred.Added))
-            .Bracket();
+        Option<DigestKind> digestKind = default) {
+        DigestKind kind = digestKind.IfNone(DigestKind.Xxh128);
+        return WithStaging(staging =>
+            from existing in Conversions.Rows(model.EmbeddedFiles)
+                .Traverse(file => ReadEmbeddedBytes(file, staging.FullName).Map(bytes => ContentDigest.Compute(kind, bytes))).As()
+            let candidates = toSeq(archive.Paths)
+                .Filter(entry => filter.ForAll(accept => accept(entry)))
+                .Choose(entry => Optional(archive.GetData(entry)).Map(bytes => (Entry: entry, Bytes: bytes)))
+                .Strict()
+            from transferred in Transfer(candidates, toHashSet(existing), kind, static item => item.Bytes,
+                (item, digest, bytes) => {
+                    string entry = item.Entry;
+                    return Try.lift(() => {
+                        DirectoryInfo holder = staging.CreateSubdirectory(Guid.NewGuid().ToString("N"));
+                        string path = Path.Join(holder.FullName, AssetLeaf(entry, digest));
+                        File.WriteAllBytes(path, bytes);
+                        return model.EmbeddedFiles.Add(path);
+                    }).Run()
+                        .MapFail(error => Fault.Of(RhinoReason.Unwritable, entry, inner: error))
+                        .Bind(added => Fault.Unless(added, RhinoReason.Declined, entry))
+                        .Map(_ => entry);
+                })
+            select transferred);
     }
 
     public static IO<Seq<EmbeddedAsset>> ImportFromEmbeddedFiles(
         File3dm model,
         Archive archive,
         string prefix = "Assets/",
-        Option<Rasm.Data.DigestKind> digestKind = default) {
-        Rasm.Data.DigestKind kind = digestKind.IfNone(Rasm.Data.DigestKind.Xxh128);
-        return Scopes.Acquired(
-                IO.lift(CreateTempDirectory),
-                static folder => IO.lift(() => {
-                    if (Directory.Exists(folder))
-                        Directory.Delete(folder, recursive: true);
-                }))
-            .Bind(staging => IO.lift(() => {
-                HashSet<Rasm.Data.ContentDigest> initial = toHashSet(toSeq(archive.Paths)
-                    .Choose(entry => ReadEntryBytes(archive, entry))
-                    .Map(bytes => Rasm.Data.ContentDigest.Compute(kind, bytes)));
-                string trimmedPrefix = prefix.Trim('/');
-                return Conversions.Rows(model.EmbeddedFiles).FoldM(
-                        (Seen: initial, Added: Seq<EmbeddedAsset>()),
-                        (state, file) => ReadEmbeddedBytes(file, staging).Bind(bytes => {
-                            Rasm.Data.ContentDigest digest = Rasm.Data.ContentDigest.Compute(kind, bytes);
-                            if (state.Seen.Contains(digest))
-                                return Fin.Succ(state);
-
-                            string leaf = Path.GetFileName(file.Filename.Replace('\\', '/'));
-                            string safeLeaf = string.IsNullOrWhiteSpace(leaf) ? $"{digest.Hex}.dat" : leaf;
-                            string extension = Path.GetExtension(safeLeaf).ToUpperInvariant();
-                            bool isText = extension is ".TXT" or ".CSV" or ".CS" or ".VB" or ".PY" or ".XML" or ".YAML" or ".JSON";
-                            bool isData = extension is ".DAT" or ".PNG" or ".JPG" or ".TIFF" or ".ZIP" or ".3DM" or ".PDF" or ".DLL";
-                            string targetLeaf = isText || isData ? safeLeaf : $"{safeLeaf}.dat";
-                            string entryPath = string.IsNullOrEmpty(trimmedPrefix) ? targetLeaf : $"{trimmedPrefix}/{targetLeaf}";
-                            Fin<Unit> stored = isText
-                                ? AddText(archive, entryPath, Encoding.UTF8.GetString(bytes))
-                                : AddData(archive, entryPath, bytes);
-                            return stored.Map(_ => (state.Seen.Add(digest), state.Added.Add(new EmbeddedAsset(entryPath, digest, bytes.Length))));
-                        }))
-                    .As()
-                    .Map(static result => result.Added);
-            }))
-            .Bracket();
+        Option<DigestKind> digestKind = default) {
+        DigestKind kind = digestKind.IfNone(DigestKind.Xxh128);
+        string root = prefix.Trim('/');
+        return WithStaging(staging => Transfer(Conversions.Rows(model.EmbeddedFiles),
+            toHashSet(toSeq(archive.Paths).Choose(entry => Optional(archive.GetData(entry))).Map(bytes => ContentDigest.Compute(kind, bytes))), kind,
+            file => ReadEmbeddedBytes(file, staging.FullName),
+            (file, digest, bytes) => {
+                string leaf = AssetLeaf(file.Filename, digest);
+                string target = Path.GetExtension(leaf).ToUpperInvariant() switch {
+                    ".TXT" or ".CSV" or ".CS" or ".VB" or ".PY" or ".XML" or ".YAML" or ".JSON" or
+                    ".DAT" or ".PNG" or ".JPG" or ".TIFF" or ".ZIP" or ".3DM" or ".PDF" or ".DLL" => leaf,
+                    _ => $"{leaf}.dat",
+                };
+                string entry = string.Join('/', Seq(root, target).Filter(static part => part.Length > 0));
+                return Try.lift(() => archive.AddDataUnsafe(entry, bytes)).Run()
+                    .MapFail(error => Fault.Of(RhinoReason.Unwritable, entry, inner: error))
+                    .Map(_ => entry);
+            }));
     }
 
-    private static string CreateTempDirectory() {
-        string directory = Path.Join(Path.GetTempPath(), "gh2-assets-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        return directory;
-    }
+    private static IO<Seq<EmbeddedAsset>> WithStaging(Func<DirectoryInfo, Fin<Seq<EmbeddedAsset>>> body)
+        => Scopes.Acquired(IO.lift(static () => Directory.CreateTempSubdirectory()),
+                static directory => IO.lift(() => directory.Delete(recursive: true)))
+            .Bind(directory => IO.lift(() => body(directory))).Bracket();
 
-    private static Option<byte[]> ReadEntryBytes(Archive archive, string entryPath)
-        => Optional(archive.GetData(entryPath))
-            || Optional(archive.GetText(entryPath)).Map(static text => Encoding.UTF8.GetBytes(text));
+    private static Fin<Seq<EmbeddedAsset>> Transfer<T>(Seq<T> candidates, HashSet<ContentDigest> seen, DigestKind kind,
+        Func<T, Fin<byte[]>> read, Func<T, ContentDigest, byte[], Fin<string>> write)
+        => candidates.FoldM((Seen: seen, Added: Seq<EmbeddedAsset>()), (state, item) => read(item).Bind(bytes => {
+            ContentDigest digest = ContentDigest.Compute(kind, bytes);
+            return state.Seen.Contains(digest)
+                ? Fin.Succ(state)
+                : write(item, digest, bytes).Map(entry => (state.Seen.Add(digest), state.Added.Add(new EmbeddedAsset(entry, digest, bytes.Length))));
+        })).As().Map(static result => result.Added);
+
+    private static string AssetLeaf(string entry, ContentDigest digest)
+        => Path.GetFileName(entry.Replace('\\', '/')) is var leaf && !string.IsNullOrWhiteSpace(leaf) && leaf is not "." and not ".." ? leaf : $"{digest.Hex}.dat";
 
     private static Fin<byte[]> ReadEmbeddedBytes(File3dmEmbeddedFile file, string staging) {
         string tempFile = Path.Join(staging, Guid.NewGuid().ToString("N") + ".bin");

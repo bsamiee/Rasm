@@ -226,13 +226,13 @@ public struct CollectionRow<Leading: View, Trailing: View, Accessory: View>: Vie
         let baseGeneration: UInt64
         let expanded: Set<Item.ID>
         let collapsedMatches: Set<Item.ID>
-        let sectionKeys: [Item.ID: UUID]
+        let sectionKeys: [Item.ID: SectionConfiguration.ID]
     }
 
     struct ViewProjection {
         let expanded: Set<Item.ID>
         let rows: [ListHierarchy<Item>.Row]
-        let sections: OrderedDictionary<UUID?, [ListHierarchy<Item>.Row]>
+        let sections: OrderedDictionary<SectionConfiguration.ID?, [ListHierarchy<Item>.Row]>
         let projected: ListSelectionProjection<Item.ID, SelectionID>
         let disclosures: Set<Item.ID>
         let navigable: OrderedSet<Item.ID>
@@ -243,8 +243,8 @@ public struct CollectionRow<Leading: View, Trailing: View, Accessory: View>: Vie
     private var view: (key: ViewKey, value: ViewProjection)?
 
     func resolveBase(
-        dataKey: DataKey, items: [Item], children: ((Item) -> [Item]?)?, isHierarchical: Bool, query: String?, locale: Locale,
-        match: (ListHierarchy<Item>) -> [ListHierarchy<Item>.Row]?, eligibleKey: (Item) -> SelectionID?
+        dataKey: DataKey, items: [Item], children: ((Item) -> [Item]?)?, isHierarchical: Bool, query: String?, locale: Locale, match: (ListHierarchy<Item>) -> [ListHierarchy<Item>.Row]?,
+        eligibleKey: (Item) -> SelectionID?
     ) -> BaseProjection {
         let key = BaseKey(data: dataKey, query: query, locale: locale, isHierarchical: isHierarchical)
         switch base {
@@ -274,7 +274,7 @@ public struct CollectionRow<Leading: View, Trailing: View, Accessory: View>: Vie
             let expanded = base.included.map { matches in matches.subtracting(collapsedMatches) } ?? expandedSelection
             let rows = isHierarchical || base.matches == nil ? base.hierarchy.visible(expanded: expanded, including: base.included) : base.matches ?? []
             let sections = OrderedDictionary(grouping: rows) { row in sectionsByItem[row.root]?.id }
-            let shown = sections.values.joined().lazy.map(\.id)
+            let shown = sections.values.joined().map(\.id)
             let projected = ListSelectionProjection(eligible: base.eligible, shown: shown)
             let disclosures = Set(shown.filter { canExpand(base.hierarchy, $0, base.included) })
             let navigable = OrderedSet(shown.filter { projected.visible[$0] != nil || disclosures.contains($0) })
@@ -399,8 +399,8 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
     ) {
         let descendants: ((Item) -> [Item]?)? = children.map { path in { $0[keyPath: path] } }
         self.init(
-            items.wrappedValue, selection: selection, selectionKey: selectionKey, revision: revision, children: descendants, expanded: expanded, isSelectable: isSelectable,
-            isExpandable: isExpandable, highlightedID: highlightedID, viewport: viewport, onActivate: onActivate, onSelectionChange: onSelectionChange, canMove: canMove, row: row, empty: empty)
+            items.wrappedValue, selection: selection, selectionKey: selectionKey, revision: revision, children: descendants, expanded: expanded, isSelectable: isSelectable, isExpandable: isExpandable,
+            highlightedID: highlightedID, viewport: viewport, onActivate: onActivate, onSelectionChange: onSelectionChange, canMove: canMove, row: row, empty: empty)
         applyMove = { sources, destination in
             let current = ListHierarchy(items.wrappedValue, children: descendants)
             switch current.moving(sources, to: destination, allows: canMove) {
@@ -487,8 +487,8 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
                                 isSelectable: key != nil, hasNativeSelection: usesNativeSelection && selectedOccurrences.contains(entry.id), rovesFocus: true, activate: activate,
                                 hover: hover.map { (suppress: !appearsActive || isScrolling || isDragging, perform: $0) })
                             row(
-                                entry, in: hierarchy, interaction: interaction, selected: selected, highlighted: highlighted == entry.id, focused: activeID == entry.id, expanded: expanded.contains(entry.id),
-                                hasDisclosure: disclosure, filtered: included, canReorder: canReorder
+                                entry, in: hierarchy, interaction: interaction, selected: selected, highlighted: highlighted == entry.id, focused: activeID == entry.id,
+                                expanded: expanded.contains(entry.id), hasDisclosure: disclosure, filtered: included, canReorder: canReorder
                             ).id(entry.id).tag(entry.id).selectionDisabled(!isEnabled || key == nil)
                         }
                     } header: {
@@ -501,8 +501,9 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
                 }
             }
             canReorder && rows.contains(where: { $0.parent != nil })
-                ? Color.clear.frame(height: theme.spacing.lg).modifier(ListDropTarget(row: nil, hierarchy: hierarchy, scope: dragScope, allows: canMove, move: { move($0, to: $1, in: hierarchy) }))
-                    .selectionDisabled().accessibilityHidden(true) : nil
+                ? Color.clear.frame(height: theme.spacing.lg).modifier(
+                    ListDropTarget(row: nil, hierarchy: hierarchy, scope: dragScope, allows: canMove, move: { source, target in move(source, to: target, in: hierarchy) })
+                ).selectionDisabled().accessibilityHidden(true) : nil
         }
 
         let host = Group {
@@ -643,7 +644,7 @@ public struct SelectableList<Item: Identifiable & Sendable, SelectionID: Hashabl
         ).padding(.leading, CGFloat(entry.depth) * theme.spacing.lg).focusVisibleRing(isFocused: isEnabled && isFocused && !usesNativeSelection && focused).onDisappear {
             hoveredID = hoveredID == item.id ? nil : hoveredID
         }
-        let drop = canReorder ? ListDropTarget(row: entry, hierarchy: hierarchy, scope: dragScope, allows: canMove, move: { move($0, to: $1, in: hierarchy) }) : nil
+        let drop = canReorder ? ListDropTarget(row: entry, hierarchy: hierarchy, scope: dragScope, allows: canMove, move: { source, target in move(source, to: target, in: hierarchy) }) : nil
         return Group {
             switch drop {
             case let drop?: content.modifier(drop)

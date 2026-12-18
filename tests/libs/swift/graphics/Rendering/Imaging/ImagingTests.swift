@@ -200,12 +200,11 @@ struct ImagingUnitTests {
     }
 
     @Test(.temporaryDirectory) func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
-        func expectSimilar(_ actual: RGBA8Raster, _ expected: RGBA8Raster, sourceLocation: SourceLocation = #_sourceLocation) {
-            #expect(actual.width == expected.width, sourceLocation: sourceLocation)
-            #expect(actual.height == expected.height, sourceLocation: sourceLocation)
-            let mismatch = zip(actual.pixels, expected.pixels).enumerated().first { _, pair in
-                pair.0.indices.contains { channel in abs(Int(pair.0[channel]) - Int(pair.1[channel])) > 2 }
-            }
+        func expectSimilar(_ actual: RGBA8Raster, _ expected: RGBA8Raster, sourceLocation: SourceLocation = #Testing::sourceLocation) {
+            let actualSize = SIMD2(actual.width, actual.height)
+            let expectedSize = SIMD2(expected.width, expected.height)
+            #expect(actualSize == expectedSize, sourceLocation: sourceLocation)
+            let mismatch = zip(actual.pixels, expected.pixels).enumerated().first { _, pair in pair.0.maximumDifference(from: pair.1) > 2 }
             #expect(mismatch == nil, sourceLocation: sourceLocation)
         }
 

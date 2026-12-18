@@ -106,6 +106,7 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
             ignore(_disposed.Swap(static _ => true));
             toSeq(_nodes.Values).Choose(static node => node.IsValueCreated ? Some(node.Value) : None).Iter(static node => node.Dispose());
         }
+
         base.Dispose(disposing);
     }
 }
@@ -163,9 +164,9 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     public override bool SetParameter(string parameterName, object value)
         => !_disposed.Value && Session.Run(Named(parameterName).Bind(static parameter => parameter.Write).Traverse(write => write(value switch {
-                Variant variant => variant.AsObject(),
-                _ => value,
-            })).As())
+            Variant variant => variant.AsObject(),
+            _ => value,
+        })).As())
             .Exists(static written => written.IsSome);
 
     public override ObjectManagerNode BeginChange() => this;
@@ -223,6 +224,7 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
                 + toSeq(_parameters.Values).Choose(static parameter => parameter.IsValueCreated ? Some<IDisposable>(parameter.Value) : None))
                 .Iter(static held => held.Dispose());
         }
+
         base.Dispose(disposing);
     }
 }

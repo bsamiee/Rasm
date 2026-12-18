@@ -41,16 +41,17 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
     private View Sized(View picture, float width) {
         View card = new View.Layers(picture.Grown() with { Style = picture.Style with {
             Opacity = Enabled || Selected ? Fraction.MaxValue : Fraction.Half,
-        } }) { Style = new(s_edge) { Rules = s_plate, States = Selected ? [StyleState.Chosen] : Near ? [StyleState.Hovered] : [] } };
+        } }) {
+            Style = new(s_edge) { Rules = s_plate, States = Selected ? [StyleState.Chosen] : Near ? [StyleState.Hovered] : [] },
+            Behavior = Behavior.None with {
+                Part = Inspection.Map<Part>(held => new Part.Press(_ => held.Run)),
+                Help = Inspection.Map<View>(static held => new View.Text(held.Name)),
+            },
+            Spoken = Inspection.Map(held => Accessible.Derived with { Role = AccessRole.Button, Label = held.Name })
+                .IfNone(Accessible.Derived),
+        };
         return ProjectedCard.Fit(Aspect, s_tilt, new SKSize(float.Max(0f, width - 2f), width))
-            .Map<View>(sheet => sheet.Drawn(card, inset: new SKSize(1f, 3f)) with {
-                Behavior = Behavior.None with {
-                    Part = Inspection.Map<Part>(held => new Part.Press(_ => held.Run)),
-                    Help = Inspection.Map<View>(static held => new View.Text(held.Name)),
-                },
-                Spoken = Inspection.Map(held => Accessible.Derived with { Role = AccessRole.Button, Label = held.Name })
-                    .IfNone(Accessible.Derived),
-            }).IfNone(static () => new View.Layers());
+            .Map<View>(sheet => sheet.Drawn(card, inset: new SKSize(1f, 3f))).IfNone(static () => new View.Layers());
     }
 }
 

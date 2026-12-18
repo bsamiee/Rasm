@@ -10,7 +10,6 @@ struct SurfaceEffectClock: Equatable, Sendable {
     private var elapsed: TimeInterval = 0
     private var resumed: TimeInterval?
     private var reachedBoundary: TimeInterval = 0
-    private var lastSampleTimestamp: TimeInterval?
 
     var isRunning: Bool { resumed != nil }
 
@@ -19,10 +18,6 @@ struct SurfaceEffectClock: Equatable, Sendable {
     func time(at timestamp: TimeInterval) -> TimeInterval { elapsed + (resumed.map { max(0, max(timestamp, reachedBoundary) - $0) } ?? 0) }
 
     func timestamp(for elapsed: TimeInterval) -> TimeInterval? { resumed.map { $0 + elapsed - self.elapsed } }
-
-    func frameTiming(at timestamp: TimeInterval, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> EffectContext.FrameTiming {
-        step(at: timestamp, previousSample: lastSampleTimestamp, maximumStep: maximumStep, nominalInterval: nominalInterval).timing
-    }
 
     func step(at timestamp: TimeInterval, previousSample: TimeInterval?, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> (
         time: TimeInterval, timing: EffectContext.FrameTiming, nextSample: TimeInterval?
@@ -46,17 +41,10 @@ struct SurfaceEffectClock: Equatable, Sendable {
 
     func hasActiveWindow(in windows: [Range<Double>], at elapsed: TimeInterval) -> Bool { windows.contains { $0.contains(elapsed) } }
 
-    mutating func sample(at timestamp: TimeInterval, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> (time: TimeInterval, timing: EffectContext.FrameTiming) {
-        let sampled = step(at: timestamp, previousSample: lastSampleTimestamp, maximumStep: maximumStep, nominalInterval: nominalInterval)
-        lastSampleTimestamp = sampled.nextSample
-        return (sampled.time, sampled.timing)
-    }
-
     mutating func setRunning(_ running: Bool, at timestamp: TimeInterval) {
         let now = max(timestamp, reachedBoundary)
         elapsed = time(at: now)
         resumed = running ? now : nil
-        lastSampleTimestamp = running ? now : nil
     }
 
     mutating func reachBoundary(_ timestamp: TimeInterval) { reachedBoundary = max(reachedBoundary, timestamp) }

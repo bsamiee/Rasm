@@ -175,10 +175,12 @@ struct SurfaceCapabilitiesAndTimingTests {
 
         let afterHitch = first.clock.advancing(presentation: 1.6, deadline: 1.592, context: .idle, configuration: configuration, budget: .full, nominalInterval: interval)
         expectNoDifference(afterHitch.context.frameTiming?.elapsed, 0.1)
-        #expect(abs(afterHitch.context.time - 0.1) < 1e-9)
+        let hitchTimingError = abs(afterHitch.context.time - 0.1)
+        #expect(hitchTimingError < 1e-9)
 
         let resumed = afterHitch.clock.paused.advancing(presentation: 5.0, deadline: 4.992, context: .idle, configuration: configuration, budget: .full)
         expectNoDifference(resumed.context.frameTiming?.elapsed, 0)
-        #expect(abs(resumed.context.time - 0.1) < 1e-9)
+        let resumedTimingError = abs(resumed.context.time - 0.1)
+        #expect(resumedTimingError < 1e-9)
     }
 }

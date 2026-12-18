@@ -260,11 +260,10 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Before frame over the shown image, redrawn on browser change and each stored render."""
         return CompareView(key=f"{self.history.key}_compare", icon=self.icon, read=lambda identity, _metrics: self.before(identity), kinds=("IMAGE",), refreshes=self.refreshes)
 
-    @staticmethod
-    def refreshes(identity: Identity) -> tuple[Refresh, ...]:
+    def refreshes(self, identity: Identity) -> tuple[Refresh, ...]:
         """Returns a refresh per browser field and the stored render signal."""
         return (
-            *((Browsing, name) for name in annotated(Browsing)),
+            *((self.browsing, name) for name in annotated(Browsing)),
             RenderHistory.signal[identity],
             HandlerRefresh(handlers=bpy.app.handlers.depsgraph_update_post, ids=(bpy.types.Scene, bpy.types.Image)),
         )

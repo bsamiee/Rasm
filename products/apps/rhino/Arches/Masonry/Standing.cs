@@ -164,9 +164,6 @@ internal sealed class Standing {
                ThrustAssessment.Departure held => new Standing(held.Trial, ring, section, None, key.Gravity, key.Fill, held.SafetyFactor, None),
            };
 
-    public static string Sentence(Arch arch) => Solve(arch).Match(
-        Succ: standing => Sentence(arch, standing), Fail: error => Unavailable(arch, error));
-
     public static string Unavailable(Arch arch, Error error)
         => arch.Ring.IsNone ? "Add stones to calculate thrust"
             : Complex.Abs(Gravity(arch)) <= ArchProfile.Tolerance ? ArchReason.GravityOutsideSection.Message

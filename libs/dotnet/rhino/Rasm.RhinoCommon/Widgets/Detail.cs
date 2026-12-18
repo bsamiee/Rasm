@@ -178,16 +178,17 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     // --- [SITING]
 
     private Option<Vector2d> Sited(RhinoViewport viewport, Point2d origin, double dpi, DetailFootprint footprint, double clearance, Option<Vector2d> prior, double hold) {
+        Option<Transform> projection = DetailProjection.ScreenTransform(viewport);
         Vector2d Offset(Point2d at) => new((at.X - origin.X) / dpi, (origin.Y - at.Y) / dpi);
         Option<Vector2d> Projected(Point3d point)
-            => DetailProjection.InFront(viewport, point) && viewport.WorldToClient(point) is { IsValid: true } at ? Some(Offset(at)) : None;
+            => projection.Bind(matrix => DetailProjection.ClientPoint(matrix, point)).Map(Offset);
         Seq<Seq<Option<Vector2d>>> outlines = Siting.Outlines.Map(outline => outline.Map(Projected).Strict()).Strict();
         Seq<Vector2d> kept = Siting.KeepClear.Filter(static point => point.IsValid).Map(Offset).Strict();
         Option<Vector2d> axis = Siting.Axis;
-        return origin.IsValid && DetailProjection.InFront(viewport, Source)
+        return origin.IsValid && Projected(Source).IsSome
             ? new DetailField(footprint, Boxed(new SKRect(0f, 0f, viewport.Size.Width, viewport.Size.Height), origin, dpi), clearance) {
                 Obstacles = (Siting.Avoid.Choose(Projected).Map(static point => (From: point, To: point))
-                    + outlines.Bind(static outline => outline.Zip(outline.Tail).Choose(static pair => from start in pair.Item1 from end in pair.Item2 select (From: start, To: end)))
+                    + outlines.Bind(static outline => outline.Zip(outline.Tail).Choose(static pair => from start in pair.First from end in pair.Second select (From: start, To: end)))
                     + outlines.Filter(static outline => outline.Count(static point => point.IsSome) is 1).Bind(static outline => outline.Choose(static point => point))
                         .Map(static point => (From: point, To: point))).Strict(),
                 Protected = kept,

@@ -42,17 +42,8 @@ public readonly record struct PassDigest(UInt128 Value) : IComparable<PassDigest
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DigestBuilder {
-    private const uint NegativeZeroSingle = 0x8000_0000u;
-    private const ulong NegativeZeroDouble = 0x8000_0000_0000_0000ul;
-    private static readonly uint s_canonicalNaNSingle = BitConverter.SingleToUInt32Bits(float.NaN);
-    private static readonly ulong s_canonicalNaNDouble = BitConverter.DoubleToUInt64Bits(double.NaN);
-    private static readonly ushort s_canonicalNaNHalf = BitConverter.HalfToUInt16Bits(Half.NaN);
-
-    private static uint CanonicalBits(float value)
-        => float.IsNaN(value) ? s_canonicalNaNSingle : value is 0f ? 0u : BitConverter.SingleToUInt32Bits(value);
-
-    private static ulong CanonicalBits(double value)
-        => double.IsNaN(value) ? s_canonicalNaNDouble : value is 0d ? 0ul : BitConverter.DoubleToUInt64Bits(value);
+    private static TBits CanonicalBits<T, TBits>(T value) where T : unmanaged, IFloatingPointIeee754<T> where TBits : unmanaged, IBinaryInteger<TBits>
+        => Unsafe.BitCast<T, TBits>(T.IsNaN(value) ? T.NaN : T.IsZero(value) ? T.Zero : value);
 
     extension(XxHash128 hash) {
         public XxHash128 Integer<T>(T value) where T : unmanaged, IBinaryInteger<T> {
@@ -64,57 +55,42 @@ public static class DigestBuilder {
 
         public XxHash128 Flag(bool value) => hash.Integer(value ? (byte)1 : (byte)0);
 
-        public XxHash128 Single(float value) => hash.Integer(CanonicalBits(value));
+        public XxHash128 Single(float value) => hash.Integer(CanonicalBits<float, uint>(value));
 
-        public XxHash128 Double(double value) => hash.Integer(CanonicalBits(value));
+        public XxHash128 Double(double value) => hash.Integer(CanonicalBits<double, ulong>(value));
 
-        public XxHash128 HalfValue(Half value)
-            => hash.Integer(Half.IsNaN(value) ? s_canonicalNaNHalf : value == Half.Zero ? (ushort)0 : BitConverter.HalfToUInt16Bits(value));
+        public XxHash128 HalfValue(Half value) => hash.Integer(CanonicalBits<Half, ushort>(value));
 
-        public XxHash128 Singles(ReadOnlySpan<float> values) {
-            hash.Integer(values.Length);
-            if (values.IsEmpty) return hash;
+        public XxHash128 Singles(ReadOnlySpan<float> values) => hash.Floating<float, uint>(values);
 
-            ReadOnlySpan<uint> raw = MemoryMarshal.Cast<float, uint>(values);
-            if (BitConverter.IsLittleEndian && !raw.Contains(NegativeZeroSingle) && !TensorPrimitives.IsNaNAny(values)) {
-                hash.Append(MemoryMarshal.AsBytes(values));
-                return hash;
-            }
+        public XxHash128 Doubles(ReadOnlySpan<double> values) => hash.Floating<double, ulong>(values);
 
-            Span<uint> scratch = stackalloc uint[256];
-            for (int offset = 0; offset < values.Length; offset += scratch.Length) {
-                int count = int.Min(scratch.Length, values.Length - offset);
-                for (int i = 0; i < count; i++) scratch[i] = CanonicalBits(values[offset + i]);
-                if (!BitConverter.IsLittleEndian) BinaryPrimitives.ReverseEndianness(scratch[..count], scratch[..count]);
-                hash.Append(MemoryMarshal.AsBytes(scratch[..count]));
-            }
+        private XxHash128 Floating<T, TBits>(ReadOnlySpan<T> values) where T : unmanaged, IFloatingPointIeee754<T> where TBits : unmanaged, IBinaryInteger<TBits>
+            => values.IsEmpty || (BitConverter.IsLittleEndian &&
+                !MemoryMarshal.Cast<T, TBits>(values).Contains(Unsafe.BitCast<T, TBits>(T.NegativeZero)) &&
+                !TensorPrimitives.IsNaNAny(values))
+                ? hash.BytesWithCount(values.Length, MemoryMarshal.AsBytes(values))
+                : hash.Integer(values.Length).Canonical<T, TBits>(values);
 
-            return hash;
-        }
-
-        public XxHash128 Doubles(ReadOnlySpan<double> values) {
-            hash.Integer(values.Length);
-            if (values.IsEmpty) return hash;
-
-            ReadOnlySpan<ulong> raw = MemoryMarshal.Cast<double, ulong>(values);
-            if (BitConverter.IsLittleEndian && !raw.Contains(NegativeZeroDouble) && !TensorPrimitives.IsNaNAny(values)) {
-                hash.Append(MemoryMarshal.AsBytes(values));
-                return hash;
-            }
-
-            Span<ulong> scratch = stackalloc ulong[128];
-            for (int offset = 0; offset < values.Length; offset += scratch.Length) {
-                int count = int.Min(scratch.Length, values.Length - offset);
-                for (int i = 0; i < count; i++) scratch[i] = CanonicalBits(values[offset + i]);
-                if (!BitConverter.IsLittleEndian) BinaryPrimitives.ReverseEndianness(scratch[..count], scratch[..count]);
-                hash.Append(MemoryMarshal.AsBytes(scratch[..count]));
+        private XxHash128 Canonical<T, TBits>(ReadOnlySpan<T> values) where T : unmanaged, IFloatingPointIeee754<T> where TBits : unmanaged, IBinaryInteger<TBits> {
+            int size = Unsafe.SizeOf<TBits>();
+            Span<byte> scratch = stackalloc byte[1024];
+            int capacity = scratch.Length / size;
+            for (int offset = 0; offset < values.Length;) {
+                int count = int.Min(capacity, values.Length - offset);
+                for (int index = 0; index < count; index++)
+                    CanonicalBits<T, TBits>(values[offset + index]).WriteLittleEndian(scratch.Slice(index * size, size));
+                hash.Append(scratch[..(count * size)]);
+                offset += count;
             }
 
             return hash;
         }
 
-        public XxHash128 Bytes(ReadOnlySpan<byte> value) {
-            hash.Integer(value.Length).Append(value);
+        public XxHash128 Bytes(ReadOnlySpan<byte> value) => hash.BytesWithCount(value.Length, value);
+
+        private XxHash128 BytesWithCount(int count, ReadOnlySpan<byte> value) {
+            hash.Integer(count).Append(value);
             return hash;
         }
 
@@ -197,6 +173,11 @@ public static class DigestBuilder {
             ReadOnlySpan2D<float> span = grid.Span;
             for (int row = 0; row < grid.Height; row++) hash.Singles(span.GetRowSpan(row));
             return hash;
+        }
+
+        internal void Rows(ReadOnlySpan2D<byte> rows) {
+            for (int row = 0; row < rows.Height; row++)
+                hash.Append(rows.GetRowSpan(row));
         }
     }
 }

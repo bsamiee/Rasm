@@ -25,7 +25,7 @@ import psutil
 import pytest
 
 from rasm.blender.commands.operators import called, Setting
-from rasm.blender.data import Declarations, Identity, Ownership, Registration, Snapshot
+from rasm.blender.data import Declarations, Identity, Registration, Snapshot
 from rasm.blender.render import CameraPose, CompositorEffect, CompositorRecord, Entry, Mix, PreviewScene
 from rasm.blender_host.archive import read_manifest
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
@@ -271,7 +271,7 @@ def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_mod
     """Samples through the supplied or a fresh preview service and releases its newly owned runtime data."""
     render = import_module("rasm.blender.render") if render_module is None else render_module
     service: PreviewScene = render.PreviewScene() if preview is None else preview
-    owners = tuple(row for row in service.acquisitions(identity) if isinstance(row, Ownership))
+    owners = tuple(row for row in service.acquisitions(identity) if isinstance(row, type(service.scene)))
 
     def held() -> dict[int, bpy.types.ID]:
         return {block.session_uid: block for owner in owners for block, _ in owner.held(identity) if block.is_runtime_data}

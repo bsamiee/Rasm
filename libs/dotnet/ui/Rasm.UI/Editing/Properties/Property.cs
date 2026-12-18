@@ -228,6 +228,8 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
             CoordinateScale = CoordinateScale * factor,
         }).IfNone(this);
 
+    public Bound<T> InBaseCoordinates() => Rescaled(1d / CoordinateScale);
+
     public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 
     public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Bound<T>? other)

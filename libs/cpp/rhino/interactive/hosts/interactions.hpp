@@ -163,7 +163,9 @@ struct Traverse {
     Direction direction;
 };
 
-struct Activate { bool space; };
+struct Activate {
+    bool space;
+};
 
 struct Adjust {
     double steps;
@@ -208,13 +210,6 @@ inline auto eligible(const scene::List& list, std::uint32_t part) -> bool {
     return part < list.rows->parts.size() && list.rows->parts[part].input.kind != rhino_input_kind_passive && !scene::is_disabled(list, part);
 }
 
-inline auto choices_of(const scene::List& list, std::uint32_t component) {
-    return scene::indices_of(list.rows->parts) | std::views::filter([&list, component](std::uint32_t part) {
-        const rhino_input& input = list.rows->parts[part].input;
-        return input.kind == rhino_input_kind_choose && input.component == component && !scene::is_disabled(list, part);
-    });
-}
-
 template <std::ranges::bidirectional_range Stops, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<Stops>> Projection = std::identity, typename Stop = std::ranges::range_value_t<Stops>>
     requires std::ranges::common_range<Stops>
 auto next_of(Stops stops, std::optional<std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<Stops>>>> current, Direction direction, Projection projection = {})
@@ -233,10 +228,6 @@ auto center_of(const CRhinoViewport& viewport) -> std::optional<ON_2iPoint>;
 auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int flags, NSEvent* _Nullable event) -> Key_stroke;
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase>;
-
-auto key_action_of(const scene::List& list, std::uint32_t part, Activate keyed) -> std::optional<Key_action>;
-
-auto key_action_of(const scene::List& list, std::uint32_t part, Adjust keyed) -> std::optional<Key_action>;
 
 auto announce(const ON_wString& text) -> void;
 
@@ -273,8 +264,13 @@ auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit>
 
 auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void;
 
-auto handle_mouse_down(Overlay& overlay, CRhinoDoc& document, const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer,
-    std::optional<Pointer_hit> hit, scene::Clock::time_point now) -> void;
+auto handle_mouse_down(Overlay& overlay,
+    CRhinoDoc& document,
+    const CRhinoViewport& viewport,
+    const CRhinoMouseEventArgs& mouse,
+    const Pointer_position& pointer,
+    std::optional<Pointer_hit> hit,
+    scene::Clock::time_point now) -> void;
 
 auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouseEventArgs& mouse, const Pointer_position& pointer, std::optional<Pointer_hit> hit, scene::Clock::time_point now)
     -> std::optional<Hover>;

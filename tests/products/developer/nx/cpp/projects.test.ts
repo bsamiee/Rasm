@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs';
+import { type } from 'node:os';
 import { join } from 'node:path';
-import { chdir, cwd } from 'node:process';
+import { chdir, cwd, platform } from 'node:process';
 import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -67,7 +68,7 @@ describe('projects', () => {
     });
 
     test('keeps the tree project that configures again after cmake refuses a list file', async ({ workspace, configured }) => {
-        await expect(configured({ ...TREE, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "refused")\n' })).rejects.toSatisfy(matchError(/^cmake --preset default .*exited/v));
+        await expect(configured({ ...TREE, 'libs/tool/CMakeLists.txt': 'message(FATAL_ERROR "refused")\n' })).rejects.toSatisfy(matchError(/cmake --preset default .*exited/v));
 
         const { nodes } = await workspace.graph(cpp);
 
@@ -83,7 +84,7 @@ describe('projects', () => {
 
 describe('platforms', () => {
     test.for([
-        { condition: { type: 'inList', string: '${hostSystemName}', list: ['Windows', 'Linux', 'Darwin'] }, platforms: ['win32', 'linux', 'darwin'] },
+        { condition: { type: 'inList', string: '${hostSystemName}', list: [type().replace(/^Windows_NT$/v, 'Windows')] }, platforms: [platform] },
         { condition: { type: 'notEquals', lhs: '${hostSystemName}', rhs: 'SunOS' }, platforms: undefined },
         { condition: true, platforms: undefined },
     ])('limits a project to $platforms where every preset adding it states $condition, and never the tree that configures all', async ({ condition, platforms }, { workspace }) => {
@@ -92,10 +93,11 @@ describe('platforms', () => {
             { name: 'conditioned', ...BINARY, condition, cacheVariables: { EXAMPLES: true } },
         ];
         const unread = await workspace.write({ ...TREE, 'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets }) }).graph(cpp);
-        await workspace.execute(runCmake, { graph: unread, project: 'kit', target: 'configure', configuration: 'conditioned' });
-
+        const configured = await workspace.execute(runCmake, { graph: unread, project: 'kit', target: 'configure', configuration: 'conditioned' });
         const { nodes } = await workspace.graph(cpp);
 
+        expect(configured.success).toBe(true);
+        expect(nodes['examples']).toBeDefined();
         expect(['kit', 'examples'].map((name): unknown => nodes[name]?.data.metadata?.['platforms'])).toStrictEqual([undefined, platforms]);
     });
 });

@@ -153,9 +153,9 @@ CheckOptions:
     readability-identifier-naming.TemplateParameterCase: CamelCase
     readability-identifier-naming.NamespaceCase: lower_case
     readability-identifier-naming.MethodCase: lower_case
-    readability-identifier-naming.VariableCase: lower_case
+    readability-identifier-naming.LocalVariableCase: lower_case
     # Clang names each binding a `template for` over a tuple declares `__u<N>`
-    readability-identifier-naming.VariableIgnoredRegexp: '^__u[0-9]+$'
+    readability-identifier-naming.LocalVariableIgnoredRegexp: '^__u[0-9]+$'
     readability-identifier-naming.ParameterCase: lower_case
     readability-identifier-naming.MemberCase: lower_case
     readability-identifier-naming.PrivateMemberCase: lower_case
@@ -282,9 +282,16 @@ CustomChecks:
           - BindName: enum
             Message: 'Unscoped enumeration outside a C declaration, declare an `enum class` over a stated underlying type'
     # The C rule reads each name where C declares it, forward declarations included, so a C++ definition of a type an `extern "C"` block declares keeps its C name, a function body inside `extern "C"` holds C++, a specialization keeps its template's name, an unnamed type prints a name ending in a parenthesis, and a protocol forward declaration holds no member; a C unit and a type-only `extern "C"` block also declare project types, as a Metal header's C view does, and each interface header declaring C functions meets the `snake_case` rule in the C++ unit including it, and a type an Objective-C category names keeps the name the runtime encodes in its method types, which a host's own declaration states
+    - Name: variable-name
+      Query: |-
+          let imported varDecl(isExternC(), hasExternalFormalLinkage(), unless(isDefinition()))
+          match varDecl(hasGlobalStorage(), unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(imported), unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("variable")
+      Diagnostic:
+          - BindName: variable
+            Message: 'Variable name off `snake_case`, rename it in `snake_case`'
     - Name: function-name
       Query: |-
-          let imported functionDecl(hasAttr("attr::WeakImport"), unless(isDefinition()))
+          let imported functionDecl(anyOf(hasAttr("attr::WeakImport"), allOf(isExternC(), hasExternalFormalLinkage())), unless(isDefinition()))
           match functionDecl(unless(isExpansionInSystemHeader()), unless(isImplicit()), unless(cxxMethodDecl()), unless(cxxDeductionGuideDecl()), unless(isTemplateInstantiation()), unless(imported), unless(hasName("::LLVMFuzzerTestOneInput")), unless(matchesName("::operator([^[:alnum:]_]|$)")), unless(matchesName("::[a-z](_?[a-z0-9]+)*$"))).bind("function")
       Diagnostic:
           - BindName: function

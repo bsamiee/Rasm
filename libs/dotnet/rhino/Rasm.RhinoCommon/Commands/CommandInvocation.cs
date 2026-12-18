@@ -43,7 +43,7 @@ public closed record InvocationOutcome {
 
 public static class CommandInvocation {
     private static readonly AsyncSemaphore s_gate = new(1);
-    private static readonly AsyncLocal<int> s_depth = new();
+    private static readonly System.Threading.AsyncLocal<int> s_depth = new();
 
     private static readonly Seq<(Func<Macro, Option<Guid>, bool, bool> When, AdmissionLimit Then)> s_limits = [
         (static (macro, _, _) => macro.FromMenu, AdmissionLimit.MenuScriptQueued),
@@ -104,7 +104,7 @@ public static class CommandInvocation {
                                         or (Correlation.Active, CommandPhase.Ended)
                                         or (Correlation.Finished or Correlation.Closed, CommandPhase.Begun or CommandPhase.Ended) => held,
                                 })))
-                            from submitted in IO.lift(() => SubmitRaw(open, macro, checkedCall.Text, display, echo))
+                            from submitted in IO.lift(bool () => SubmitRaw(open, macro, checkedCall.Text, display, echo))
                             from result in IO.lift(Fin<InvocationOutcome> () => (submitted, state.Value) switch {
                                 (true or false, Correlation.Closed) => Fault.Of(RhinoReason.Unavailable, serial),
                                 (false, Correlation.Waiting or Correlation.Active or Correlation.Finished) => Fault.Of(RhinoReason.Declined, macro.Command),
@@ -123,7 +123,7 @@ public static class CommandInvocation {
             ? resolved.Filter(id => !Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
             : None;
         return direct.Match(
-            Some: static targetId => (Route)new Route.Direct(targetId),
+            Some: static targetId => new Route.Direct(targetId),
             None: () => LimitOf(macro, resolved, Command.InScriptRunnerCommand()).Match<Route>(
                 Some: limit => new Route.Admitted(resolved, limit),
                 None: () => resolved.Match<Route>(

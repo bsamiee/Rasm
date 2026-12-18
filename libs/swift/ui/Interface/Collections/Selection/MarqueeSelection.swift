@@ -27,7 +27,8 @@ public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
 
     public func resolvedSelection(in index: SpatialIndex<ID>, filter: (SpatialEntry<ID>) -> Bool = { _ in true }) -> Set<ID> {
         let bounds = rect
-        let hitIDs = Set(index.entriesIntersecting(bounds).lazy.filter { entry in entry.bounds.intersects(bounds) && filter(entry) }.map(\.id))
+        let hits = index.entriesIntersecting(bounds).compactMap { entry in entry.bounds.intersects(bounds) && filter(entry) ? entry.id : nil }
+        let hitIDs = Set(hits)
         return combine(hits: hitIDs)
     }
 

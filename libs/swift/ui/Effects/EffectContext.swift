@@ -22,7 +22,7 @@ public struct EffectDriver: OptionSet, Hashable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct EffectContext: Equatable, Sendable {
-    private struct ResolvedColor: Equatable, Hashable, Sendable {
+    fileprivate struct ResolvedColor: Equatable, Hashable, Sendable {
         let sRGB: SIMD4<Float>
         let displayP3: SIMD4<Float>
 

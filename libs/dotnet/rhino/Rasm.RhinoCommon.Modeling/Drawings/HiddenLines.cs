@@ -142,51 +142,51 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
 
     private static IO<HiddenLineShapes> Read(HiddenLineDrawing drawing, Seq<Plane> clips, bool perspective, Option<Plane> projection)
         => (from token in cancelToken
-           let modelToDrawing = drawing.WorldToHiddenLine
-           from placement in IO.lift(() => projection.Match(
-               Some: plane => Conversions.Required(Conversions.Present(modelToDrawing.TryGetInverse(out Transform inverse), inverse), subject: modelToDrawing)
-                   .Map(undo => OnSection(plane, undo)),
-               None: static () => Transform.Identity))
-           let points = toSeq(drawing.Points).Map(point => (
-               At: projection.Match(Some: plane => plane.ClosestPoint(placement * point.Location), None: () => point.Location),
-               Visibility: point.PointVisibility, Subject: Subject(point.SourceObject), Component: point.SourceObjectComponentIndex,
-               Clip: ClipIndex(point.ClippingPlaneIndex, clips.Count, perspective)))
-               .Filter(point => projection.IsNone || (point.Clip.IsNone && point.Visibility is HiddenLineDrawingPoint.Visibility.Visible or HiddenLineDrawingPoint.Visibility.Hidden)).Strict()
-           let candidates = projection.IsNone ? toSeq(drawing.Segments) : toSeq(drawing.Segments).Filter(static segment =>
-               segment.SegmentVisibility is HiddenLineDrawingSegment.Visibility.Visible or HiddenLineDrawingSegment.Visibility.Hidden)
-           from segments in IO.lift(() => Calls.Each(candidates, static (segment, index) =>
-               Conversions.Required(segment.ParentCurve, index, nameof(segment.ParentCurve)).Map(parent => (Segment: segment, Parent: parent, parent.Index))))
-           let rows = projection.IsNone ? segments : segments.Filter(static row => !row.Parent.SilhouetteType.HasFlag(SilhouetteType.SectionCut)).Strict()
-           let parents = rows.DistinctBy(static row => row.Index).ToFrozenDictionary(static row => row.Index, row => (
-               row.Parent.SilhouetteType, Subject: Subject(row.Parent.SourceObject), row.Parent.SourceObjectComponentIndex,
-               Clip: ClipIndex(row.Parent.ClippingPlaneIndex, clips.Count, perspective),
-               Partition: (Conversions.Present(row.Parent.OriginalDomainStart), toSeq(row.Parent.Parameters).Strict(), row.Parent.IsProjecting)))
-           let lines = rows.Map(row => {
-               (SilhouetteType kind, Option<int> subject, ComponentIndex component, Option<int> clip, (Option<double>, Seq<double>, bool) _) = parents[row.Index];
-               return new HiddenLine(row.Segment.SegmentVisibility, kind, subject, component, clip, row.Segment.IsSceneSilhouette,
-                   toSeq(row.Segment.CurveSideFills).Strict());
-           }).Strict()
-           from curves in rows.MapM(row =>
-               from active in DrawingProgress.Active(token)
-               from copy in Scopes.Acquired(Calls.Of(row.Segment.CurveGeometry.DuplicateCurve))
-               from placed in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
-               select copy)
-           let boxes = projection.IsNone
-               ? (Visible: drawing.BoundingBox(includeHidden: false), All: drawing.BoundingBox(includeHidden: true))
-               : ProjectedBounds(curves.Zip(lines).Map(static row => (row.First.GetBoundingBox(accurate: true), row.Second.Visibility is HiddenLineDrawingSegment.Visibility.Visible))
-                   + points.Map(static point => (new BoundingBox(point.At, point.At), point.Visibility is HiddenLineDrawingPoint.Visibility.Visible)))
-           from ready in DrawingProgress.Active(token)
-           select new HiddenLineShapes(curves) {
-               Lines = lines,
-               Sources = lines.Map(static line => line.Subject.ToSeq()).Strict(),
-               Points = points,
-               Clips = clips,
-               Parents = rows.Map(static row => row.Index).Strict(),
-               Partitions = parents.ToFrozenDictionary(static row => row.Key, static row => row.Value.Partition),
-               WorldToDrawing = projection.Map(Transform.PlanarProjection).IfNone(modelToDrawing),
-               VisibleBounds = boxes.Visible,
-               Bounds = boxes.All,
-           }).BracketFail();
+            let modelToDrawing = drawing.WorldToHiddenLine
+            from placement in IO.lift(() => projection.Match(
+                Some: plane => Conversions.Required(Conversions.Present(modelToDrawing.TryGetInverse(out Transform inverse), inverse), subject: modelToDrawing)
+                    .Map(undo => OnSection(plane, undo)),
+                None: static () => Transform.Identity))
+            let points = toSeq(drawing.Points).Map(point => (
+                At: projection.Match(Some: plane => plane.ClosestPoint(placement * point.Location), None: () => point.Location),
+                Visibility: point.PointVisibility, Subject: Subject(point.SourceObject), Component: point.SourceObjectComponentIndex,
+                Clip: ClipIndex(point.ClippingPlaneIndex, clips.Count, perspective)))
+                .Filter(point => projection.IsNone || (point.Clip.IsNone && point.Visibility is HiddenLineDrawingPoint.Visibility.Visible or HiddenLineDrawingPoint.Visibility.Hidden)).Strict()
+            let candidates = projection.IsNone ? toSeq(drawing.Segments) : toSeq(drawing.Segments).Filter(static segment =>
+                segment.SegmentVisibility is HiddenLineDrawingSegment.Visibility.Visible or HiddenLineDrawingSegment.Visibility.Hidden)
+            from segments in IO.lift(() => Calls.Each(candidates, static (segment, index) =>
+                Conversions.Required(segment.ParentCurve, index, nameof(segment.ParentCurve)).Map(parent => (Segment: segment, Parent: parent, parent.Index))))
+            let rows = projection.IsNone ? segments : segments.Filter(static row => !row.Parent.SilhouetteType.HasFlag(SilhouetteType.SectionCut)).Strict()
+            let parents = rows.DistinctBy(static row => row.Index).ToFrozenDictionary(static row => row.Index, row => (
+                row.Parent.SilhouetteType, Subject: Subject(row.Parent.SourceObject), row.Parent.SourceObjectComponentIndex,
+                Clip: ClipIndex(row.Parent.ClippingPlaneIndex, clips.Count, perspective),
+                Partition: (Conversions.Present(row.Parent.OriginalDomainStart), toSeq(row.Parent.Parameters).Strict(), row.Parent.IsProjecting)))
+            let lines = rows.Map(row => {
+                (SilhouetteType kind, Option<int> subject, ComponentIndex component, Option<int> clip, (Option<double>, Seq<double>, bool) _) = parents[row.Index];
+                return new HiddenLine(row.Segment.SegmentVisibility, kind, subject, component, clip, row.Segment.IsSceneSilhouette,
+                    toSeq(row.Segment.CurveSideFills).Strict());
+            }).Strict()
+            from curves in rows.MapM(row =>
+                from active in DrawingProgress.Active(token)
+                from copy in Scopes.Acquired(Calls.Of(row.Segment.CurveGeometry.DuplicateCurve))
+                from placed in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
+                select copy)
+            let boxes = projection.IsNone
+                ? (Visible: drawing.BoundingBox(includeHidden: false), All: drawing.BoundingBox(includeHidden: true))
+                : ProjectedBounds(curves.Zip(lines).Map(static row => (row.First.GetBoundingBox(accurate: true), row.Second.Visibility is HiddenLineDrawingSegment.Visibility.Visible))
+                    + points.Map(static point => (new BoundingBox(point.At, point.At), point.Visibility is HiddenLineDrawingPoint.Visibility.Visible)))
+            from ready in DrawingProgress.Active(token)
+            select new HiddenLineShapes(curves) {
+                Lines = lines,
+                Sources = lines.Map(static line => line.Subject.ToSeq()).Strict(),
+                Points = points,
+                Clips = clips,
+                Parents = rows.Map(static row => row.Index).Strict(),
+                Partitions = parents.ToFrozenDictionary(static row => row.Key, static row => row.Value.Partition),
+                WorldToDrawing = projection.Map(Transform.PlanarProjection).IfNone(modelToDrawing),
+                VisibleBounds = boxes.Visible,
+                Bounds = boxes.All,
+            }).BracketFail();
 
     private static Transform OnSection(Plane plane, Transform drawingToModel) {
         Point3d origin = drawingToModel * Point3d.Origin;

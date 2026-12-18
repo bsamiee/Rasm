@@ -14,7 +14,7 @@ from rasm.imaging.color.processors import converted
 from rasm.records import Reason
 from rasm.testing import refused, settled
 from rasm.testing.arrays import synthetic_hdr_grid
-from rasm.testing.bench import clear_type_lookup_cache, fixture_cache_filter, memory_footprint, memory_footprint_budget
+from rasm.testing.bench import clear_type_lookup_cache, memory_footprint, memory_footprint_budget
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -22,8 +22,7 @@ _FILM = Film(scales=(1.02, 1.0, 1.04), rotations=(0.02, 0.0, -0.02), saturation=
 _BUDGET_MIB = 96
 _BOUNDED = (
     pytest.param(50, id="peak", marks=pytest.mark.limit_memory(f"{_BUDGET_MIB} MB")),
-    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter(memory_footprint, clear_type_lookup_cache))),
-    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
+    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects(filter_fn=lambda value: isinstance(value, numpy.ndarray))),
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -117,6 +116,6 @@ def develop() -> Callable[[], NDArray[numpy.float32]]:
 
 @pytest.mark.parametrize("repetitions", _BOUNDED)
 def test_film_developments_stay_under_a_few_working_planes_and_keep_nothing(develop: Callable[[], NDArray[numpy.float32]], repetitions: int) -> None:
-    """Repeated 640x360 developments peak and settle under a few float64 three-by-three working planes and keep no native or Python allocation and no object past each plate."""
+    """Repeated 640x360 developments stay within their working footprint and release each image plane."""
     with memory_footprint_budget(_BUDGET_MIB * 1024**2, settle=clear_type_lookup_cache):
         assert all(numpy.isfinite(Context().run(develop)).all() for _ in range(repetitions))

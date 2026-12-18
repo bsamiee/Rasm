@@ -25,13 +25,13 @@ namespace Darkroom.Looks;
 internal sealed record DarkroomSnapshot(EffectChain Stack, Option<Guid> ActiveLook) {
     internal static DictionaryCodec<Option<Guid>> Active { get; } = DictionaryCodec.Json<Option<Guid>>(nameof(ActiveLook), 1);
 
-    internal static StateSource<DarkroomSnapshot> Of(RhinoDoc doc)
+    internal static StateSource<DarkroomSnapshot> Of(RhinoDoc doc, Option<Redraw> redraw = default)
         => new(Read(doc).Map(static snapshot => Seq(snapshot)), EffectList.Changed(doc).Feed,
             commit => Commits.Commit(doc, commit.Name,
                 from prior in Read(doc)
                 from next in IO.lift(commit.Change(prior))
                 from written in prior.Edited(doc, next)
-                select written, echo: true).Map(unit));
+                select written, redraw, echo: true).Map(unit));
 
     internal static IO<DarkroomSnapshot> Read(RenderSettingsSource target)
         => RenderSettingsSource.Read(target, static settings => {

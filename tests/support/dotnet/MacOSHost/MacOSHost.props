@@ -12,7 +12,7 @@
         <EnableDiagnostics>true</EnableDiagnostics> <!-- An optimized macOS app otherwise turns EventSource and metrics off, which BenchmarkDotNet iteration events, JIT tier tracking, and dotnet-counters need -->
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
         <ValidateXcodeVersion>false</ValidateXcodeVersion>
-        <CustomAfterDirectoryBuildTargets>$(CustomAfterDirectoryBuildTargets);$(MSBuildThisFileDirectory)MacOSHost.targets</CustomAfterDirectoryBuildTargets>
+        <MacOSHostTargets>$(MSBuildThisFileDirectory)MacOSHost.targets</MacOSHostTargets>
     </PropertyGroup>
 
     <PropertyGroup Label="Unhosted Library" Condition="'$(NETCoreSdkRuntimeIdentifier)' != '$(MacOSRuntimeIdentifier)'">

@@ -56,8 +56,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
     @State private var editingCriterionID: FilterCriterion<FieldID>.ID?
 
     public init(
-        query: Binding<FilterQuery<FieldID>>, fields: [FilterFieldDescriptor<FieldID>], showsSearchField: Bool = true, searchPrompt: LocalizedStringResource? = nil,
-        now: (@Sendable () -> Date)? = nil
+        query: Binding<FilterQuery<FieldID>>, fields: [FilterFieldDescriptor<FieldID>], showsSearchField: Bool = true, searchPrompt: LocalizedStringResource? = nil, now: (@Sendable () -> Date)? = nil
     ) {
         _query = query
         self.fields = IdentifiedArray(fields, uniquingIDsWith: { first, _ in first })
@@ -100,7 +99,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
         Menu {
             ForEach(fields) { field in
                 Button {
-                    let created = FilterCriterion(fieldID: field.id, condition: field.kind.defaultCondition(referenceDate: (now ?? dateClock)()))
+                    let created = FilterCriterion(fieldID: field.id, condition: field.kind.defaultCondition(referenceDate: now?() ?? dateClock()))
                     query.add(created)
                     editingCriterionID = created.id
                 } label: {

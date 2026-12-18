@@ -45,6 +45,7 @@ struct Word {
     std::uint32_t font;
     rhino_range field{};
     std::uint32_t format{};
+    std::uint16_t accelerator{};
     bool refused{};
     bool accent{};
     bool tabular{};
@@ -59,6 +60,7 @@ struct Line {
     ON_BoundingBox box;
     rhino_range field;
     std::uint32_t format;
+    std::uint16_t accelerator;
     bool refused;
     bool accent;
     double height;
@@ -74,6 +76,7 @@ struct Field {
     std::uint32_t component;
     std::uint32_t format;
     ON_BoundingBox box;
+    std::uint16_t accelerator{};
 };
 
 struct Placed_glyph {

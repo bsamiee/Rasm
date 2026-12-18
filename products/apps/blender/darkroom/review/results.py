@@ -191,7 +191,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 
     def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
         """Returns the render read, both charts, the clipping masks, and their O and U keys."""
-        refreshes = (_SIGNAL[identity], *((Charted, name) for name in annotated(Charted)))
+        refreshes = (_SIGNAL[identity], *((self.switches, name) for name in annotated(Charted)))
         return self.switches.bound(identity).map(
             lambda attached: (
                 ResultRead(capture=partial(self.captured, identity), codes=True),

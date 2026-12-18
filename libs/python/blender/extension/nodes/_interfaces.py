@@ -115,12 +115,13 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         kind = held.refined
         base = base_socket(kind)
         properties = kind.bl_rna.properties
-        match properties["default_value"] if kind is not base and "default_value" in properties else None:
+        limited = held.min_value is not None or held.max_value is not None
+        match properties["default_value"] if (kind is not base or limited) and "default_value" in properties else None:
             case bpy.types.FloatProperty() | bpy.types.IntProperty() as prop:
-                finite = abs(prop.hard_max) < _SINGLE
-                subtype = None if prop.subtype == "NONE" else prop.subtype
-                dimensions = prop.array_length if prop.is_array else None
-                low, high = (prop.hard_min, prop.hard_max) if finite else (None, None)
+                bounded = limited or abs(prop.hard_max) < _SINGLE
+                subtype = None if kind is base or prop.subtype == "NONE" else prop.subtype
+                dimensions = prop.array_length if kind is not base and prop.is_array else None
+                low, high = (prop.hard_min, prop.hard_max) if bounded else (None, None)
             case bpy.types.StringProperty(subtype=value):
                 subtype, dimensions, low, high = None if value == "NONE" else value, None, None, None
             case _:

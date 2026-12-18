@@ -20,7 +20,7 @@ from rasm.records import accumulated, Fault, Outcome, Reason
 from ...commands.modal import Modal, Travel
 from ...commands.operators import Answer, Body, Call, Done, Empty, Operator, Unchanged
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import Acquisitions, Tier
+from ...data.lifecycle.registration import Acquisitions
 from ...errors import HostReason
 from .._drawing.canvas import Align, Canvas, FontStyle, Rect
 from .._drawing.handlers import Drawing, DrawingPart, Overlay, Refresh, refreshing
@@ -394,7 +394,7 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
         return (
             *modal.classed(msgspec.structs.replace(body, command=msgspec.structs.replace(body.command, run=accepted)), base),
             *overlay.acquisitions(identity),
-            (Tier.DRAW_HANDLERS, refreshing(identity, self.refreshes, refreshed)),
+            *refreshing(identity, self.refreshes, refreshed),
         )
 
 

@@ -129,7 +129,7 @@ public static class AppSettings {
 
     public static Preference<(UnitsNet.Length Nudge, UnitsNet.Length Ctrl, UnitsNet.Length Shift)> NudgeSteps(RhinoDoc doc) {
         uint serial = doc.RuntimeSerialNumber;
-        IO<UnitSystem> units = IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial).Map(static open => open.ModelUnits));
+        IO<LengthUnit> units = IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial).Map(static open => open.ModelUnits));
         return Of(
             from unitSystem in units
             from nudge in s_nudge.Read

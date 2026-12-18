@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
@@ -105,7 +106,8 @@ public sealed record Rail {
 
     private static PolylineCurve Stationed(Seq<(double Share, Point3d Point)> stations) {
         PolylineCurve curve = new(stations.Map(static station => station.Point));
-        return stations.ToIterable().Iter((station, index) => curve.SetParameter(index, station.Share)).Return(curve);
+        stations.ToIterable().Iter((station, index) => curve.SetParameter(index, station.Share));
+        return curve;
     }
 
     // --- [PLACES]
@@ -530,11 +532,13 @@ public sealed record Drag(params Seq<Motion> Motions) {
                     + (Rounded(y / lattice.Spacing) * lattice.Spacing - y) * lattice.Plane.YAxis;
             }),
             GuideConstraint.OnLine or GuideConstraint.OnGeometry { Geometry: Curve } when Motions is [Motion.Translate or Motion.Along]
-                && (constraint is not GuideConstraint.OnGeometry { Geometry: Curve curve } || curve.IsLinear()) => along.Bind(held.Lattice).Map<Func<Point3d, Point3d>>(line => point => {
-                double projected = line.ClosestParameter(point);
-                return point + (Rounded(projected) - projected) * line.Direction;
-            }),
-            _ => None,
+                && (constraint is not GuideConstraint.OnGeometry { Geometry: Curve curve } || curve.IsLinear())
+                => along.Bind(held.Lattice).Map<Func<Point3d, Point3d>>(line => point => {
+                    double projected = line.ClosestParameter(point);
+                    return point + (Rounded(projected) - projected) * line.Direction;
+                }),
+            GuideConstraint.OnLine or GuideConstraint.OnArc or GuideConstraint.OnCircle or GuideConstraint.OnSphere or GuideConstraint.OnCylinder
+                or GuideConstraint.OnGeometry or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane or GuideConstraint.OnVirtualPlane => None,
         }));
         static double Rounded(double value) => double.Round(value, MidpointRounding.AwayFromZero);
         Option<Func<System.Drawing.Point, EditPhase, IO<Unit>>> lanes =
@@ -571,6 +575,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 : lanes.Bind(scrub => window.Map(at => scrub(at, phase))).IfNone(() => Moved(scope, anchor,
                     gridded ? grid.Map(project => project(point)).IfNone(point) : point, phase, snapped: gridded, ruling: ruler)));
         }
+
         return (new PointRequest {
             Guide = Guide with { Constraint = path },
             Base = Some(Base.Map(place => place.Value(scope)).IfNone(anchor)),
@@ -610,7 +615,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
            let held = step.Motion.Held(outer.Scope, rows)
            from asked in step.Motion.Moved(outer.Scope, held, outer.Start, outer.End, snapped)
            let values = asked.Map((value, index) => rows.At(index).Map(row =>
-               (step.Index == Motions.Count - 1 && rows.Count == 1 ? ruling.Bind(active => Ruling.Map(rule =>
+               (step.Index == Motions.Count - 1 && rows.Count is 1 ? ruling.Bind(active => Ruling.Map(rule =>
                     Ruled(step.Motion, outer.Scope, outer.Start, row, held, value, active, rule))) : None)
                .IfNone(() => row.Scale.Nearest(value).At)).IfNone(value)).ToArray()
            from write in codec.Written(step.Motion.By, values, phase)
@@ -629,12 +634,12 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
         double Graduated() {
             bool coarse = active.Keys.HasFlag(HeldKey.Shift);
-            Option<Point3d> startLocal = from original in motion.Placed(scope, held).ToOption()
-                                     from local in Conversions.Present(original.TryGetInverse(out Transform inverse), inverse * start)
-                                     select local;
-            Point2d Project(double value) => (from local in startLocal
-                                         from trial in motion.Placed(scope, [(held[0].Range, value)]).ToOption()
-                                         select active.Viewport.WorldToClient(trial * local)).IfNone(Point2d.Unset);
+            Option<Point3d> startLocal = motion.Placed(scope, held).ToOption()
+                .Bind<Point3d>(original => original.TryGetInverse(out Transform inverse) ? Some(inverse * start) : None);
+            Point2d Project(double value)
+                => (from local in startLocal
+                    from trial in motion.Placed(scope, [(held[0].Range, value)]).ToOption()
+                    select active.Viewport.WorldToClient(trial * local)).IfNone(Point2d.Unset);
             Point2d cursor = Project(inside);
             double dpi = active.Viewport.ParentView?.DisplayPipeline.DpiScale ?? 1f;
             double Distance(double value) => cursor.IsValid && Project(value) is { IsValid: true } projected ? cursor.DistanceTo(projected) / dpi : double.PositiveInfinity;
@@ -676,9 +681,9 @@ public sealed record SnapCurve(Rail Rail) {
     public InferenceKinds Inference { get; init; }
 
     internal Seq<Point3d> Candidates(ScalarScope scope, Point3d origin, Point3d near, Plane plane)
-        => Rail.OnCurve(scope, curve => curve.ClosestPoint(near, out double seed)
-            ? Fin.Succ(Candidates(curve, origin, near, plane, seed).Strict())
-            : Fin.Succ(Seq<Point3d>())).IfFail([]);
+        => Rail.OnCurve<Seq<Point3d>>(scope, curve => curve.ClosestPoint(near, out double seed)
+            ? Candidates(curve, origin, near, plane, seed).Strict()
+            : Seq<Point3d>()).IfFail([]);
 
     private Seq<Point3d> Candidates(Curve curve, Point3d origin, Point3d near, Plane plane, double seed)
         => Seq(
@@ -699,6 +704,6 @@ public sealed record SnapCurve(Rail Rail) {
         => Seq(plane.XAxis, -plane.XAxis, plane.YAxis, -plane.YAxis)
             .Map(axis => axis - axis * arc.Plane.ZAxis * arc.Plane.ZAxis)
             .Filter(static axis => axis.Length > Rhino.RhinoMath.ZeroTolerance)
-            .Map(axis => arc.Center + (arc.Radius / axis.Length) * axis)
+            .Map(axis => arc.Center + arc.Radius / axis.Length * axis)
             .Filter(point => point.DistanceTo(arc.PointAt(arc.ClosestParameter(point))) <= Rhino.RhinoMath.ZeroTolerance * arc.Radius);
 }

@@ -563,10 +563,10 @@ internal sealed unsafe class DisplayList {
     private uint Lowered(Rail rail)
         => _railed.TryGetValue(rail, out uint at) ? at
         : _railed[rail] = _rails.Add((rail.Shape switch {
-                RailShape.Geometry { Curve: var curve } => new rhino_rail { geometry = Crossed(curve) },
-                RailShape.Path { Value: var path } => new rhino_rail { places = Lowered(path.Through, Lowered), degree = path.Degree },
-                RailShape.Circular or RailShape.Stationed => new rhino_rail { geometry = Crossed(rail.Fixed(), Some(rail.Shape)) },
-            })
+            RailShape.Geometry { Curve: var curve } => new rhino_rail { geometry = Crossed(curve) },
+            RailShape.Path { Value: var path } => new rhino_rail { places = Lowered(path.Through, Lowered), degree = path.Degree },
+            RailShape.Circular or RailShape.Stationed => new rhino_rail { geometry = Crossed(rail.Fixed(), Some(rail.Shape)) },
+        })
             with {
             from = Lowered(rail.From),
             to = Lowered(rail.To),
@@ -986,7 +986,7 @@ internal sealed unsafe class DisplayList {
         && Shapes.Zip(other.Shapes).All(static pair => pair.First.Same(pair.Second))
         && _crossings.Zip(other._crossings).All(static pair => SameGeometry(pair.First, pair.Second))
         && _laid.Zip(other._laid).All(static pair => (pair.First.Part, pair.Second.Part) switch {
-            ({ Input: PartInput.Hold } first, { Input: PartInput.Hold } second) => first.HoverKey == second.HoverKey,
+            ( { Input: PartInput.Hold } first, { Input: PartInput.Hold } second) => first.HoverKey == second.HoverKey,
             (var first, var second) => first.SharesTarget(second),
         });
 

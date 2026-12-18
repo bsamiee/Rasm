@@ -59,7 +59,6 @@ public struct FieldControlMetrics: Codable, Hashable, Sendable {
 
 extension EnvironmentValues {
     @Entry public var fieldControlMetrics = FieldControlMetrics.standard
-    @Entry var fieldReverseSubmit: (@MainActor () -> Void)?
     @Entry var fieldCompositionBinding: Binding<Bool>?
     @Entry var fieldCommandInterceptor: NativeFieldCommands?
 }
@@ -103,8 +102,6 @@ extension NSPasteboard {
 
 extension View {
     public func fieldControlMetrics(_ metrics: FieldControlMetrics) -> some View { environment(\.fieldControlMetrics, metrics) }
-
-    func fieldReverseSubmit(_ action: @escaping @MainActor () -> Void) -> some View { environment(\.fieldReverseSubmit, action) }
 
     func fieldComposing(_ binding: Binding<Bool>) -> some View { environment(\.fieldCompositionBinding, binding) }
 
@@ -258,7 +255,7 @@ struct NativeFieldCommands: Sendable {
                 case false: break
                 }
                 let canonical = parent.text
-                switch (!activeComposition && field.stringValue != canonical) {
+                switch !activeComposition && field.stringValue != canonical {
                 case true:
                     isUpdatingFromSwiftUI = true
                     let editor = activeFieldEditor
@@ -303,16 +300,11 @@ struct NativeFieldCommands: Sendable {
                 updateCompositionState(false)
                 let modifiers = NSEvent.modifierFlags.intersection([.command, .control, .option, .shift])
                 switch selector {
-                case #selector(NSResponder.insertNewline(_:)):
-                    return parent.commands.onSubmit?(modifiers.contains(.shift)) ?? false
-                case #selector(NSResponder.cancelOperation(_:)):
-                    return parent.commands.onCancel?() ?? false
-                case #selector(NSResponder.moveUp(_:)):
-                    return parent.commands.onMoveUp?(modifiers) ?? false
-                case #selector(NSResponder.moveDown(_:)):
-                    return parent.commands.onMoveDown?(modifiers) ?? false
-                case #selector(NSResponder.deleteBackward(_:)) where textView.string.isEmpty && textView.selectedRange().length == 0:
-                    return parent.commands.onDeleteWhenEmpty?() ?? false
+                case #selector(NSResponder.insertNewline(_:)): return parent.commands.onSubmit?(modifiers.contains(.shift)) ?? false
+                case #selector(NSResponder.cancelOperation(_:)): return parent.commands.onCancel?() ?? false
+                case #selector(NSResponder.moveUp(_:)): return parent.commands.onMoveUp?(modifiers) ?? false
+                case #selector(NSResponder.moveDown(_:)): return parent.commands.onMoveDown?(modifiers) ?? false
+                case #selector(NSResponder.deleteBackward(_:)) where textView.string.isEmpty && textView.selectedRange().length == 0: return parent.commands.onDeleteWhenEmpty?() ?? false
                 default: return false
                 }
             }
@@ -368,7 +360,7 @@ struct NativeFieldCommands: Sendable {
         field.onAdjustableStep = isEnabled ? commands.onAdjustableStep : nil
         field.onFocusDidChange = { [weak coordinator] focused in coordinator?.updateFocus(focused) }
 
-        switch (!coordinator.hasMarkedText && field.stringValue != text) {
+        switch !coordinator.hasMarkedText && field.stringValue != text {
         case true:
             coordinator.isUpdatingFromSwiftUI = true
             let editor = coordinator.activeFieldEditor
@@ -387,10 +379,8 @@ struct NativeFieldCommands: Sendable {
         }
 
         switch (isFocused, isEnabled, unsafe field.window) {
-        case (true, true, let host?) where host.firstResponder !== field && host.firstResponder !== field.currentEditor():
-            _ = host.makeFirstResponder(field)
-        case (false, _, let host?) where host.firstResponder === field || host.firstResponder === field.currentEditor():
-            _ = host.makeFirstResponder(nil)
+        case (true, true, let host?) where host.firstResponder !== field && host.firstResponder !== field.currentEditor(): _ = host.makeFirstResponder(field)
+        case (false, _, let host?) where host.firstResponder === field || host.firstResponder === field.currentEditor(): _ = host.makeFirstResponder(nil)
         default: break
         }
     }
@@ -532,7 +522,7 @@ struct NativeFieldCommands: Sendable {
                 updateComposition(activeComposition)
                 let currentText = field.stringValue
                 let currentSelection = (field.currentEditor() as? NSTextView)?.selectedRange() ?? NSRange(location: (currentText as NSString).length, length: 0)
-                switch (!activeComposition && currentText != historyValue) {
+                switch !activeComposition && currentText != historyValue {
                 case true:
                     let previousText = historyValue
                     let previousSelection = historySelection
@@ -586,9 +576,7 @@ struct NativeFieldCommands: Sendable {
         private func registerUndo(from previous: String, selection previousSelection: NSRange, to current: String, nextSelection: NSRange, in container: SecureRevealContainerView) {
             let manager = container.sharedUndoManager
             manager.beginUndoGrouping()
-            manager.registerUndo(withTarget: self) { target in
-                target.applyUndoTransition(to: previous, selection: previousSelection, reverseText: current, reverseSelection: nextSelection)
-            }
+            manager.registerUndo(withTarget: self) { target in target.applyUndoTransition(to: previous, selection: previousSelection, reverseText: current, reverseSelection: nextSelection) }
             manager.endUndoGrouping()
         }
 
@@ -629,8 +617,7 @@ struct NativeFieldCommands: Sendable {
         func transitionReveal(to revealed: Bool, in container: SecureRevealContainerView) {
             switch (revealed == lastAppliedReveal, container.hasMarkedText) {
             case (true, _): break
-            case (false, true):
-                parent.isRevealed = lastAppliedReveal
+            case (false, true): parent.isRevealed = lastAppliedReveal
             case (false, false):
                 let wasFocused = container.ownsFirstResponder
                 let capturedRange = container.activeEditor?.selectedRange() ?? historySelection
@@ -712,7 +699,7 @@ struct NativeFieldCommands: Sendable {
             field.setAccessibilityLabel(accessibilityLabel)
         }
 
-        switch (!container.hasMarkedText && container.activeField.stringValue != text) {
+        switch !container.hasMarkedText && container.activeField.stringValue != text {
         case true:
             coordinator.isApplyingProgrammatic = true
             let previousSelection = container.activeEditor?.selectedRange()
@@ -734,10 +721,8 @@ struct NativeFieldCommands: Sendable {
         }
 
         switch (isFocused, isEnabled, unsafe container.window) {
-        case (true, true, let host?) where !container.ownsFirstResponder:
-            _ = host.makeFirstResponder(container.activeField)
-        case (false, _, let host?) where container.ownsFirstResponder:
-            _ = host.makeFirstResponder(nil)
+        case (true, true, let host?) where !container.ownsFirstResponder: _ = host.makeFirstResponder(container.activeField)
+        case (false, _, let host?) where container.ownsFirstResponder: _ = host.makeFirstResponder(nil)
         default: break
         }
     }
@@ -766,8 +751,8 @@ struct NativeFieldCommands: Sendable {
     }
     var paletteStyle = PaletteStyle(
         surface: .controlBackgroundColor, selected: .selectedContentBackgroundColor.withAlphaComponent(0.2), accent: .controlAccentColor, border: .separatorColor, primary: .labelColor,
-        disabled: .disabledControlTextColor, cornerRadius: 6, hairlineWidth: 1, spacing: 4, verticalPadding: 6
-    ) { didSet { needsDisplay = true } }
+        disabled: .disabledControlTextColor, cornerRadius: 6, hairlineWidth: 1, spacing: 4, verticalPadding: 6)
+    { didSet { needsDisplay = true } }
     var isRightToLeft = false { didSet { needsDisplay = true } }
     var isControlEnabled = true {
         didSet {
@@ -807,7 +792,7 @@ struct NativeFieldCommands: Sendable {
         isAutomaticSpellingCorrectionEnabled = false
         isContinuousSpellCheckingEnabled = false
         textContainerInset = .zero
-        textContainer?.lineFragmentPadding = 0
+        unsafe textContainer?.lineFragmentPadding = 0
         setAccessibilityRole(.textField)
     }
 
@@ -866,18 +851,16 @@ struct NativeFieldCommands: Sendable {
         needsDisplay = true
     }
 
-    override func doCommand(by selector: Selector) {
-        switch (hasMarkedText(), selector) {
-        case (true, _): super.doCommand(by: selector)
-        case (false, #selector(NSResponder.insertNewline(_:))): onSubmit?()
-        case (false, _): super.doCommand(by: selector)
+    override func insertNewline(_ sender: Any?) {
+        switch hasMarkedText() {
+        case true: super.insertNewline(sender)
+        case false: onSubmit?()
         }
     }
 
     override func paste(_: Any?) {
         switch (isControlEnabled, NSPasteboard.general.string(forType: .string)) {
-        case (true, let pasted?) where !pasted.isEmpty:
-            insertText(pasted, replacementRange: selectedRange())
+        case (true, let pasted?) where !pasted.isEmpty: insertText(pasted, replacementRange: selectedRange())
         default: break
         }
     }
@@ -971,10 +954,7 @@ struct NativeFieldCommands: Sendable {
                 switch isActiveSlot && !hasMarkedText() {
                 case true:
                     let caretHeight = max(12, rect.height - paletteStyle.verticalPadding * 2)
-                    let caretX =
-                        characters.indices.contains(offset)
-                        ? (isRightToLeft ? rect.minX + 5 : rect.maxX - 5)
-                        : rect.midX
+                    let caretX = characters.indices.contains(offset) ? (isRightToLeft ? rect.minX + 5 : rect.maxX - 5) : rect.midX
                     let caretRect = NSRect(x: caretX - 0.75, y: rect.minY + (rect.height - caretHeight) / 2, width: 1.5, height: caretHeight)
                     paletteStyle.accent.setFill()
                     caretRect.fill()
@@ -1118,7 +1098,7 @@ struct NativeFieldCommands: Sendable {
         view.onSubmit = { [weak coordinator] in coordinator?.parent.onSubmit() }
 
         let normalized = format.normalized(text)
-        switch (!view.hasMarkedText() && view.string != normalized) {
+        switch !view.hasMarkedText() && view.string != normalized {
         case true:
             coordinator.isUpdatingFromSwiftUI = true
             let currentRange = view.selectedRange()
@@ -1132,10 +1112,8 @@ struct NativeFieldCommands: Sendable {
         }
 
         switch (isFocused, isEnabled, unsafe view.window) {
-        case (true, true, let host?) where host.firstResponder !== view:
-            _ = host.makeFirstResponder(view)
-        case (false, _, let host?) where host.firstResponder === view:
-            _ = host.makeFirstResponder(nil)
+        case (true, true, let host?) where host.firstResponder !== view: _ = host.makeFirstResponder(view)
+        case (false, _, let host?) where host.firstResponder === view: _ = host.makeFirstResponder(nil)
         default: break
         }
     }
@@ -1157,7 +1135,6 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.fieldControlMetrics) private var metrics
     @Environment(\.formFieldEvents) private var formFieldEvents
-    @Environment(\.fieldReverseSubmit) private var reverseSubmit
     @Environment(\.fieldCompositionBinding) private var externalComposition
     @Environment(\.fieldCommandInterceptor) private var commandInterceptor
     @Environment(\.fontResolutionContext) private var fontContext
@@ -1224,10 +1201,7 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
                                 formFieldEvents?.record(.submit)
                                 return true
                             }
-                        },
-                        onCancel: commandInterceptor?.onCancel,
-                        onMoveUp: commandInterceptor?.onMoveUp,
-                        onMoveDown: commandInterceptor?.onMoveDown,
+                        }, onCancel: commandInterceptor?.onCancel, onMoveUp: commandInterceptor?.onMoveUp, onMoveDown: commandInterceptor?.onMoveDown,
                         onDeleteWhenEmpty: commandInterceptor?.onDeleteWhenEmpty)
                 ).overlay(alignment: .leading) {
                     (tracked.wrappedValue.isEmpty && !isComposing ? prompt : nil).map { prompt in
@@ -1247,7 +1221,7 @@ public struct FieldControl<Leading: View, Trailing: View>: View {
             case .search(let text, let prompt, let showsClearButton, let onSubmit):
                 SearchEntry(
                     title: label, text: text.trackingEdits(formFieldEvents), prompt: prompt, showsClearButton: showsClearButton, initiallyFocused: initiallyFocused, isFocused: $nativeFocus,
-                    isComposing: composition, font: bodyFont, textColor: isEnabled ? primaryInk : disabledInk, onSubmit: onSubmit, onReverseSubmit: reverseSubmit)
+                    isComposing: composition, font: bodyFont, textColor: isEnabled ? primaryInk : disabledInk, onSubmit: onSubmit)
             case .numeric(let value, let scale, let format, let unit, let scrubbing, let onEditingChanged):
                 let draftValidation = Binding(
                     get: { numericValidation },
@@ -1309,7 +1283,6 @@ private struct SearchEntry: View {
     let font: NSFont
     let textColor: NSColor
     let onSubmit: @MainActor () -> Void
-    let onReverseSubmit: (@MainActor () -> Void)?
 
     @Environment(\.theme) private var theme
     @Environment(\.fieldControlMetrics) private var metrics
@@ -1325,14 +1298,14 @@ private struct SearchEntry: View {
                 isFocused: $isFocused, isComposing: isComposing,
                 commands: NativeFieldCommands(
                     onSubmit: { isShifted in
-                        switch (isEnabled && (formFieldEvents?.submit() ?? true), isShifted, onReverseSubmit) {
-                        case (true, true, let reverse?):
-                            reverse()
+                        switch isEnabled && (formFieldEvents?.submit() ?? true) {
+                        case true:
+                            switch commandInterceptor?.onSubmit?(isShifted) {
+                            case true?: break
+                            default: onSubmit()
+                            }
                             return true
-                        case (true, _, _):
-                            onSubmit()
-                            return true
-                        case (false, _, _): return false
+                        case false: return false
                         }
                     },
                     onCancel: {
@@ -1342,10 +1315,7 @@ private struct SearchEntry: View {
                             return true
                         default: return commandInterceptor?.onCancel?() ?? false
                         }
-                    },
-                    onMoveUp: commandInterceptor?.onMoveUp,
-                    onMoveDown: commandInterceptor?.onMoveDown,
-                    onDeleteWhenEmpty: commandInterceptor?.onDeleteWhenEmpty)
+                    }, onMoveUp: commandInterceptor?.onMoveUp, onMoveDown: commandInterceptor?.onMoveDown, onDeleteWhenEmpty: commandInterceptor?.onDeleteWhenEmpty)
             ).overlay(alignment: .leading) {
                 (text.isEmpty && !isComposing.wrappedValue ? (prompt ?? Text(.search)) : nil).map { placeholder in
                     placeholder.font(theme.typography.body).foregroundStyle(theme.colors.secondary).allowsHitTesting(false).accessibilityHidden(true)
@@ -1504,8 +1474,7 @@ private struct NumericEntry: View {
                         let eventModifiers = EventModifiers(appKitFlags: modifiers)
                         let delta = ValueScrubbingMath.keyboardDelta(key: .downArrow, modifiers: eventModifiers, axes: .vertical, layoutDirection: .leftToRight)
                         return isEnabled && delta.map { step(by: $0.y) } == true
-                    },
-                    onAdjustableStep: { direction in _ = step(by: Double(direction)) })
+                    }, onAdjustableStep: { direction in _ = step(by: Double(direction)) })
             ).onChange(of: isFocused) { previous, current in
                 switch (previous, current, draft) {
                 case (true, false, .some):
@@ -1514,8 +1483,7 @@ private struct NumericEntry: View {
                 case (false, true, .some): editingChanged(true)
                 default: ()
                 }
-            }.onChange(of: value.bitPattern) { _, bits in (draft.map { $0.expected != bits } == true ? finishDraft : nil)?() }.onChange(of: isEnabled) { _, enabled in
-                (enabled ? nil : finishDraft)?()
+            }.onChange(of: value.bitPattern) { _, bits in (draft.map { $0.expected != bits } == true ? finishDraft : nil)?() }.onChange(of: isEnabled) { _, enabled in (enabled ? nil : finishDraft)?()
             }.onChange(of: scale) { _, _ in finishDraft() }.onDisappear(perform: finishDraft)
         }.monospacedDigit().fixedSize(horizontal: scale.hasBoundedDomain, vertical: false)
 
@@ -1625,9 +1593,9 @@ private struct CodeEntry: View {
                         }
                     })
                 NativeSingleLineField(
-                    text: sanitized, accessibilityLabel: accessibilityTitle, font: codeFont,
-                    textColor: NSColor(cgColor: resolvedPalette[isEnabled ? .primary : .disabled].cgColor) ?? .labelColor, contentType: .oneTimeCode, disableAutocorrection: true,
-                    disableWritingTools: true, isEnabled: isEnabled, initiallyFocused: initiallyFocused, isFocused: $isFocused, isComposing: isComposing,
+                    text: sanitized, accessibilityLabel: accessibilityTitle, font: codeFont, textColor: NSColor(cgColor: resolvedPalette[isEnabled ? .primary : .disabled].cgColor) ?? .labelColor,
+                    contentType: .oneTimeCode, disableAutocorrection: true, disableWritingTools: true, isEnabled: isEnabled, initiallyFocused: initiallyFocused, isFocused: $isFocused,
+                    isComposing: isComposing,
                     commands: NativeFieldCommands(onSubmit: { _ in
                         onSubmit()
                         return true
@@ -1636,13 +1604,9 @@ private struct CodeEntry: View {
                 let style = SegmentedCodeTextView.PaletteStyle(
                     surface: NSColor(cgColor: resolvedPalette[.surface].cgColor) ?? .controlBackgroundColor,
                     selected: NSColor(cgColor: resolvedPalette[.selected].cgColor) ?? .selectedContentBackgroundColor,
-                    accent: NSColor(cgColor: resolvedPalette[.accent].cgColor) ?? .controlAccentColor,
-                    border: NSColor(cgColor: resolvedPalette[.borderSubtle].cgColor) ?? .separatorColor,
-                    primary: NSColor(cgColor: resolvedPalette[.primary].cgColor) ?? .labelColor,
-                    disabled: NSColor(cgColor: resolvedPalette[.disabled].cgColor) ?? .disabledControlTextColor,
-                    cornerRadius: theme.radii.control,
-                    hairlineWidth: 1.0 / max(1, displayScale),
-                    spacing: metrics.segmentedCellSpacing ?? theme.spacing.xxs,
+                    accent: NSColor(cgColor: resolvedPalette[.accent].cgColor) ?? .controlAccentColor, border: NSColor(cgColor: resolvedPalette[.borderSubtle].cgColor) ?? .separatorColor,
+                    primary: NSColor(cgColor: resolvedPalette[.primary].cgColor) ?? .labelColor, disabled: NSColor(cgColor: resolvedPalette[.disabled].cgColor) ?? .disabledControlTextColor,
+                    cornerRadius: theme.radii.control, hairlineWidth: 1.0 / max(1, displayScale), spacing: metrics.segmentedCellSpacing ?? theme.spacing.xxs,
                     verticalPadding: metrics.segmentedCellVerticalPadding ?? theme.spacing.xs)
                 SegmentedCodeFieldHost(
                     text: $text, format: format, accessibilityLabel: accessibilityTitle, font: codeFont, style: style, isRightToLeft: layoutDirection == .rightToLeft, isEnabled: isEnabled,

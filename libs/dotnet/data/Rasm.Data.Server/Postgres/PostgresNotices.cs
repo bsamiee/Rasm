@@ -78,11 +78,12 @@ internal sealed class PostgresFeed(LogicalReplicationConnection connection, stri
     internal static Source<ChangeNotice> Followed(IO<PostgresFeed> connect, Seq<string> channels, Func<Error, Error> faulted)
         => new(SourceT
             .liftIO<IO, Ref<Option<PostgresFeed>>>(use(static () => Ref(Option<PostgresFeed>.None), Closed))
-            .Bind(open => SourceT.foreverM(Next(open, connect).MapFail(faulted))
-                .Bind(found => Source.lift(found.ToSeq().Bind(notice => channels
+            .Bind(open => SourceT.foreverM(Next(open, connect).MapFail(faulted)
+                    .Map(found => found.ToSeq().Bind(notice => channels
                         .Filter(held => notice.Channel.Length is 0 || string.Equals(held, notice.Channel, StringComparison.Ordinal))
-                        .Map(held => notice with { Channel = held })))
-                    .runSource)));
+                        .Map(held => notice with { Channel = held }))))
+                .Filter(static pending => !pending.IsEmpty)
+                .Bind(static pending => pending.FoldMap(Source.pure).runSource)));
 
     private static IO<Option<ChangeNotice>> Next(Ref<Option<PostgresFeed>> open, IO<PostgresFeed> connect)
         => (from held in open.ValueIO
@@ -107,7 +108,10 @@ internal sealed class PostgresFeed(LogicalReplicationConnection connection, stri
                    (from reader in use(() => new StreamReader(data, leaveOpen: true))
                     from payload in IO.liftAsync(env => reader.ReadToEndAsync(env.Token))
                     select Some(PostgresListener.Read(payload, _committed.Value))).Bracket(),
-               CommitMessage { TransactionEndLsn: var end } => IO.lift(() => _connection.SetReplicationStatus(end)).Map(static _ => Option<ChangeNotice>.None),
+               CommitMessage { TransactionEndLsn: var end } =>
+                   from applied in IO.lift(() => _connection.SetReplicationStatus(end))
+                   from acknowledged in IO.liftAsync(env => _connection.SendStatusUpdate(env.Token).ToUnit())
+                   select Option<ChangeNotice>.None,
                _ => IO.pure(Option<ChangeNotice>.None),
            }
            select notice;

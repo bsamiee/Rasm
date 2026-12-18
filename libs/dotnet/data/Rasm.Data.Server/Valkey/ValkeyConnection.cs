@@ -19,11 +19,11 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     private readonly Option<IDisposable> _traced;
     private readonly string _keyPrefix;
-    private readonly string _channelPrefix;
+    private readonly string? _channelPrefix;
 
     private ValkeyConnection(ConnectionMultiplexer multiplexer, Option<IDisposable> traced, string keyPrefix, RedisChannel channelPrefix)
         => (Multiplexer, Database, _traced, _keyPrefix, _channelPrefix) = (
-            multiplexer, multiplexer.GetDatabase().WithKeyPrefix(keyPrefix), traced, keyPrefix, channelPrefix.ToString());
+            multiplexer, multiplexer.GetDatabase().WithKeyPrefix(keyPrefix), traced, keyPrefix, (string?)channelPrefix);
 
     internal ConnectionMultiplexer Multiplexer { get; }
 

@@ -62,6 +62,7 @@ internal static class ArchMenu {
     private static readonly Option<WidgetPaint> s_highlight = WidgetStyleSheet.Tint(s_active, 0.12d);
     private static readonly ColorBinding s_surface = GuideDrawing.Ground.With(new ColorModifier.Mix(s_ink, 0.055d));
     private static readonly TimingCurve s_choiceMotion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(170d), Easing.EaseOut);
+    private static readonly WidgetStyle s_departing = new() { Leave = ArchMotion.Leaving };
 
     private static readonly Key.Named s_trigger = new(nameof(ArchState.Menu));
     private static readonly WidgetStyle s_divider = new() { Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d };
@@ -106,7 +107,7 @@ internal static class ArchMenu {
             },
         };
         return new Widget(mark, dots).In(viewport) + state.Theme.Filter(_ => open)
-            .Map(theme => Strip(state, viewport, theme, top, dpi).While(shown)).IfNone(Widget.Empty);
+            .Map(theme => Strip(state, viewport, theme, top, dpi).Styled(s_departing).While(shown)).IfNone(Widget.Empty);
     }
 
     // --- [CHOICES]

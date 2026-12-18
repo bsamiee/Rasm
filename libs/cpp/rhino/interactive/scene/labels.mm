@@ -178,7 +178,7 @@ auto label_at(const Reader& reader, const View& view, std::uint32_t primitive, c
                 });
                 spanned(station_at(line.box.m_max.x));
                 anchor.box.Union(box);
-                const auto mark = [&] { anchor.fields.emplace_back(line.field.first, line.format, box); };
+                const auto mark = [&] { anchor.fields.emplace_back(line.field.first, line.format, box, line.accelerator); };
                 line.field.count != 0U ? mark() : skip();
             });
             anchor.box.m_min -= ON_3dVector{inset};

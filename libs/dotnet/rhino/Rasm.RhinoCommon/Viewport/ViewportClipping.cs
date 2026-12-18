@@ -1,4 +1,3 @@
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -38,26 +37,26 @@ public static class ViewportClipping {
 
     private static IO<Seq<Guid>> Planned(RhinoDoc doc, Seq<ViewportRef> rows, Func<ViewportTarget, HashSet<Guid>, HashSet<Guid>> change)
         => (from edits in IO.lift(() => rows.Bind(row => {
-               HashSet<Guid> current = Linked(doc, row);
-               HashSet<Guid> wanted = change(row.Target, current);
-               return toSeq(wanted - current).Map(plane => (Plane: plane, Viewport: row.Id, Enable: true))
-                   + toSeq(current - wanted).Map(plane => (Plane: plane, Viewport: row.Id, Enable: false));
-           }).Strict())
-           let byPlane = edits.ToLookup(static edit => edit.Plane)
-           let target = new ObjectTarget.Ids(toSeq(byPlane.Select(static edits => edits.Key)))
-           from found in target.In(doc)
-           from planes in IO.lift(Calls.Each(found, static (obj, _) => Conversions.Cast<ClippingPlaneObject>(obj, obj.Id)))
-           let changes = planes.Map(plane => {
-               HashSet<Guid> prior = toHashSet(plane.ClippingPlaneGeometry.ViewportIds());
-               return (Plane: plane, Prior: prior, Wanted: prior - toHashSet(byPlane[plane.Id].Where(static edit => !edit.Enable).Select(static edit => edit.Viewport))
-                   + toHashSet(byPlane[plane.Id].Where(static edit => edit.Enable).Select(static edit => edit.Viewport)));
-           }).Strict()
-           from changed in changes.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Commit(doc, nameof(Edit),
-               EditTransaction.Run(transaction => changes.MapM(change =>
-                   transaction.Apply(Assigned(change.Plane, change.Wanted).Map(_ => change.Plane.Id),
-                       id => ObjectTarget.Resolve<ClippingPlaneObject, ClippingPlaneSurface>(doc, id)
-                           .Bind(row => Assigned(row.Object, change.Prior))))), new Redraw.Silent()).Map(static written => written.Value)
-           select changed).OnMainThread;
+            HashSet<Guid> current = Linked(doc, row);
+            HashSet<Guid> wanted = change(row.Target, current);
+            return toSeq(wanted - current).Map(plane => (Plane: plane, Viewport: row.Id, Enable: true))
+                + toSeq(current - wanted).Map(plane => (Plane: plane, Viewport: row.Id, Enable: false));
+        }).Strict())
+            let byPlane = edits.ToLookup(static edit => edit.Plane)
+            let target = new ObjectTarget.Ids(toSeq(byPlane.Select(static edits => edits.Key)))
+            from found in target.In(doc)
+            from planes in IO.lift(Calls.Each(found, static (obj, _) => Conversions.Cast<ClippingPlaneObject>(obj, obj.Id)))
+            let changes = planes.Map(plane => {
+                HashSet<Guid> prior = toHashSet(plane.ClippingPlaneGeometry.ViewportIds());
+                return (Plane: plane, Prior: prior, Wanted: prior - toHashSet(byPlane[plane.Id].Where(static edit => !edit.Enable).Select(static edit => edit.Viewport))
+                    + toHashSet(byPlane[plane.Id].Where(static edit => edit.Enable).Select(static edit => edit.Viewport)));
+            }).Strict()
+            from changed in changes.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Commit(doc, nameof(Edit),
+                EditTransaction.Run(transaction => changes.MapM(change =>
+                    transaction.Apply(Assigned(change.Plane, change.Wanted).Map(_ => change.Plane.Id),
+                        id => ObjectTarget.Resolve<ClippingPlaneObject, ClippingPlaneSurface>(doc, id)
+                            .Bind(row => Assigned(row.Object, change.Prior))))), new Redraw.Silent()).Map(static written => written.Value)
+            select changed).OnMainThread;
 
     private static IO<Unit> Assigned(ClippingPlaneObject plane, HashSet<Guid> viewports)
         => IO.lift(() => plane.ClippingPlaneGeometry).Bind(surface => unless(toHashSet(surface.ViewportIds()) == viewports,

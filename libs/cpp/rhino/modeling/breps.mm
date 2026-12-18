@@ -302,7 +302,7 @@ auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> r
                     });
                 });
         };
-        return converge(ON_UNSET_POSITIVE_VALUE, step);
+        return converge(step(ON_UNSET_POSITIVE_VALUE), step);
     };
 
     const auto upper = rows.size() + staged.m_T.UnsignedCount();

@@ -50,7 +50,7 @@ struct CGImageAnalysisTests {
         let provider = try #require(CGDataProvider(data: bytes as CFData))
         let image = try #require(
             unsafe CGImage(
-                width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 24, bytesPerRow: bytes.count, space: space, bitmapInfo: [], provider: provider, decode: nil,
+                width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 24, bytesPerRow: bytes.count, space: space, bitmapInfo: .init(alpha: .none), provider: provider, decode: nil,
                 shouldInterpolate: false, intent: .defaultIntent))
         let key = rgb.indices.flatMap { [CGFloat(rgb[$0]), CGFloat(rgb[$0])] }
         let keyed = try #require(image.copy(maskingColorComponents: key))

@@ -121,13 +121,12 @@ public sealed record RuiFile {
             select unit).Map(unit)).As().OnMainThread.Scoped();
 
     private static bool Registered((Guid File, Guid Menu, Guid Item) key)
-        => s_registered.ContainsKey(key) || RuiUpdateUi.RegisterMenuItem(key.File, key.Menu, key.Item, static (_, ui) =>
-            s_active.Value.Find(ui.FileId).Filter(static entry => !entry.Closed).Bind(entry => entry.Items.Find((ui.MenuId, ui.MenuItemId))).Match(
+        => s_registered.ContainsKey(key) || (RuiUpdateUi.RegisterMenuItem(key.File, key.Menu, key.Item, static (_, ui) =>
+            ignore(s_active.Value.Find(ui.FileId).Filter(static entry => !entry.Closed).Bind(entry => entry.Items.Find((ui.MenuId, ui.MenuItemId))).Match(
                 Some: item => Session.Run(
-                    from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(static open => !open.IsClosing && !open.IsHeadless))
-                    from state in item.Run.Read(doc)
-                    select state, item.Run.Presentation.Name).Match(
+                    IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(static open => !open.IsClosing && !open.IsHeadless)).Bind(item.Run.Read),
+                    item.Run.Presentation.Name).Match(
                         Succ: state => ignore((ui.Text = item.Run.Presentation.Text, ui.Enabled = state.Enabled, state.Marked.Iter(held => item.Mark.Apply(ui, held)))),
                         Fail: _ => ignore((ui.Enabled = false, item.Run.Marked.Iter(_ => item.Mark.Apply(ui, false))))),
-                None: () => ignore(ui.Enabled = false))) && s_registered.TryAdd(key, unit);
+                None: () => ignore(ui.Enabled = false)))) && s_registered.TryAdd(key, unit));
 }

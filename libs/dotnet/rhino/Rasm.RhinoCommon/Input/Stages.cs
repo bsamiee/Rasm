@@ -18,6 +18,16 @@ public closed record StageStep<TState, T> {
     public sealed record Done(T Value) : StageStep<TState, T>;
 }
 
+public static class Stages {
+    public static Stages<TState, T> Edit<TState, T>(TState start, string prompt, Func<TState, T> accepted) where TState : notnull
+        => new(start, state => {
+            IO<StageStep<TState, T>> done = IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Done(accepted(state)));
+            return Prompt.Of(prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => done) with {
+                Accepts = new() { Nothing = new NothingEntry<StageStep<TState, T>>(None, done) },
+            };
+        });
+}
+
 public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageStep<TState, T>>> Prompt) where TState : notnull {
     public Seq<Property<TState>> Properties { get; init; }
     public Option<Func<TState, Seq<Property<TState>>>> PropertiesAt { get; init; }

@@ -100,7 +100,7 @@ public closed record DisplayImage {
         internal Fin<DisplayBitmap> Bitmap()
             => Stride.Bind(stride => Try.lift(() => {
                 SKImageInfo info = new(Size.Width, Size.Height, Format.Layout, SKAlphaType.Unpremul);
-                using Bitmap bitmap = new(Size.Width, Size.Height, PixelFormat.Format32bppArgb);
+                using Bitmap bitmap = new(Size.Width, Size.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 BitmapData rows = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, Size), ImageLockMode.WriteOnly, bitmap.PixelFormat);
                 bool copied;
                 try {

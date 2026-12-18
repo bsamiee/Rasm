@@ -52,7 +52,7 @@ public static class ViewportStyles {
             ViewportAppearance.Curves(Some((solarInk, 1))),
             ViewportAppearance.Shadows(75, quality: 1, blur: 1d, color: Some(solarInk)),
             ViewportAppearance.ShadowGround(visible: true),
-            ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.SceneLighting, ambient: Some(ColorTranslator.FromHtml("#8199cb")), lightColors: Some(false)));
+            ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.SceneLighting, ambient: Some(ColorTranslator.FromHtml("#8199cb")), lightColors: Some(value: false)));
         return [
             PaleGum,
             ShadedStudy("Chalk Maquette", DisplayModeDescription.AmbientOcclusionId,
@@ -128,7 +128,7 @@ public static class ViewportStyles {
                     Shine = Material.MaxShine * 0.44d, ShineIntensity = Some(62), Reflectivity = 0.16d,
                 }, ColorTranslator.FromHtml("#c9d6d7"), Some(ColorTranslator.FromHtml("#7f9ca2")),
                 ViewportAppearance.Lighting(DisplayPipelineAttributes.LightingSchema.CustomLighting,
-                    ambient: Some(ColorTranslator.FromHtml("#566567")), perPixel: Some(true)))
+                    ambient: Some(ColorTranslator.FromHtml("#566567")), perPixel: Some(value: true)))
                 .Styled(DisplayModes.CustomLighting(ceramicLights)),
             Mode("Glazing Study", DisplayModeDescription.ShadedId,
                 ViewportAppearance.Background(ColorTranslator.FromHtml("#eef2f2"), Some(ColorTranslator.FromHtml("#aac3ce"))),
@@ -143,7 +143,7 @@ public static class ViewportStyles {
                 ViewportAppearance.Background(ColorTranslator.FromHtml("#d7d9d9")),
                 ViewportAppearance.Shadows(0, quality: 0, blur: 0d), ViewportAppearance.ShadowGround(visible: false),
                 DisplayModes.Attributes(static attributes => attributes.UseAssignedObjectMaterial = true),
-                ViewportAppearance.Lighting(scheme: DisplayPipelineAttributes.LightingSchema.DefaultLighting, lightColors: Some(false))),
+                ViewportAppearance.Lighting(scheme: DisplayPipelineAttributes.LightingSchema.DefaultLighting, lightColors: Some(value: false))),
             Mode("Section Materials", DisplayModeDescription.ShadedId,
                 ViewportAppearance.Background(ColorTranslator.FromHtml("#f9f5ed")),
                 ViewportAppearance.SurfaceColor(ColorTranslator.FromHtml("#e2d8c7")),

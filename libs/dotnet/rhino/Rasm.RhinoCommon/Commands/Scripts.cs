@@ -249,7 +249,7 @@ public static class Scripts {
             Conversions.Unset(Conversions.Present(name)),
             descriptions.At(index).Bind(Conversions.Present),
             types.At(index).Bind(Conversions.Present),
-            optionals.At(index).IfNone(false))).Strict();
+            optionals.At(index).IfNone(noneValue: false))).Strict();
     }
 
     public static IO<NodeEvaluation> Evaluate(ComponentFunctionInfo node, Seq<Option<object>> inputs, NodeTree tree = NodeTree.Flattened)
@@ -264,7 +264,7 @@ public static class Scripts {
                     : Fault.Of(RhinoReason.Missing, (node.ComponentGuid, port.Name), port.Index))).As()
             let arguments = prepared.Map(static arg => arg switch {
                 NodeArgument.Provided { Value: var value } => value,
-                NodeArgument.Omitted => (object?)null,
+                NodeArgument.Omitted => null,
             }).ToArray()
             let evaluated = fun(() => {
                 object?[]? values = node.Evaluate(arguments, mode is NodeTree.Preserved, out string[]? warnings);

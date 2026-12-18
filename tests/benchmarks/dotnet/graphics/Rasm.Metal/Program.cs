@@ -7,6 +7,6 @@ namespace Rasm.Metal.Benchmarks;
 public static class Program {
     public static Task<int> Main(string[] args) {
         SynchronizationContext.SetSynchronizationContext(syncContext: null);
-        return BenchmarkEntry.RunAsync(typeof(Program).Assembly, args, BenchHost.Metal);
+        return BenchmarkEntry.RunConsoleAsync(typeof(Program).Assembly, args, BenchHost.Metal);
     }
 }

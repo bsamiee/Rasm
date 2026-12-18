@@ -54,14 +54,13 @@ public sealed class CpuCounterHandler : IInProcessDiagnoserHandler, IDisposable 
     public void Dispose() => _recorder?.Dispose();
 
     private static LevelCounts Delta((Option<int> Thread, LevelCounts Counts) start, (Option<int> Thread, LevelCounts Counts) stop)
-        => (start.Thread == stop.Thread ? stop.Counts - start.Counts
-            : throw new InvalidDataException("An actual iteration started and stopped on different threads, so its thread counters span two threads.")) switch {
+        => start.Thread == stop.Thread ? (stop.Counts - start.Counts) switch {
             { Total: { Cycles: 0 } or { Instructions: 0 } } => throw new InvalidDataException("Apple CPU counters did not advance during an actual iteration."),
             var delta when start.Thread.IsSome && delta.Performance.Cycles < CpuCounterDiagnoser.PerformanceFloor * delta.Total.Cycles =>
                 throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
                     $"Benchmark thread ran {(decimal)delta.Performance.Cycles / delta.Total.Cycles:P1} of an iteration's cycles on performance cores, below the {CpuCounterDiagnoser.PerformanceFloor:P0} floor.")),
             var delta => delta,
-        };
+        } : throw new InvalidDataException("An actual iteration started and stopped on different threads, so its thread counters span two threads.");
 
     private static CaseReading Counted(Seq<(LevelCounts Counts, long Operations)> deltas)
         => (deltas.Exists(static delta => delta.Counts.Total.Energy > 0)
@@ -72,7 +71,7 @@ public sealed class CpuCounterHandler : IInProcessDiagnoserHandler, IDisposable 
             .Placed("p_core_ratio", Share(deltas));
 
     private static double Share(Seq<(LevelCounts Counts, long Operations)> deltas) {
-        var (performance, total) = deltas.Fold((Performance: UInt128.Zero, Total: UInt128.Zero), static (sum, delta) =>
+        (UInt128 performance, UInt128 total) = deltas.Fold((Performance: UInt128.Zero, Total: UInt128.Zero), static (sum, delta) =>
             (sum.Performance + delta.Counts.Performance.Cycles, sum.Total + delta.Counts.Total.Cycles));
         return (double)performance / (double)total;
     }
@@ -177,7 +176,7 @@ public sealed class PowercapHandler : IInProcessDiagnoserHandler, IDisposable {
 
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class InteractiveEngineFactory : IEngineFactory {
-    public IEngine Create(EngineParameters parameters) => new InteractiveEngine(new IterationEngineFactory().Create(parameters));
+    public IEngine Create(EngineParameters engineParameters) => new InteractiveEngine(new IterationEngineFactory().Create(engineParameters));
 
     private sealed class InteractiveEngine(IEngine engine) : IEngine {
         public async ValueTask<RunResults> RunAsync() {

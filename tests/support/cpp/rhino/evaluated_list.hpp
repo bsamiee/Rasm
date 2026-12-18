@@ -162,8 +162,9 @@ inline auto evaluated_list(const CRhinoViewport& viewport, double pickbox_radius
         })
         .and_then(rows_of)
         .transform([&](rhino::interactive::scene::Rows rows) {
+            constexpr rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) static noexcept { return rhino_status_done; }, .released = nullptr, .context = nullptr};
             auto list = std::make_shared<rhino::interactive::scene::List>(
-                rhino::values::Registration{rhino_display_callbacks{}}, std::weak_ptr<rhino::interactive::scene::Scene>{}, rhino_handle{}, std::make_shared<const rhino::interactive::scene::Rows>());
+                rhino::values::Registration{callbacks}, std::weak_ptr<rhino::interactive::scene::Scene>{}, rhino_handle{}, std::make_shared<const rhino::interactive::scene::Rows>());
             const auto projection = std::bit_cast<std::array<std::array<double, 4>, 4>>(world_to_screen.m_xform);
             const rhino::interactive::scene::View view{
                 .viewport = camera,

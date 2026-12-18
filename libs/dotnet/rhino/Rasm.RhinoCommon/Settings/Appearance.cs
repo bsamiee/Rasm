@@ -3,12 +3,10 @@ using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
-using Rhino.Commands;
 using Rhino.Runtime;
 using Wacton.Unicolour;
 
@@ -210,7 +208,7 @@ public static class Appearance {
     private static IO<Unit> CommandMode(string option)
         => (from eligible in IO.lift(static () => (
                 Fault.Unless(!RhinoApp.IsRunningHeadless, RhinoReason.Unsupported, nameof(CommandMode)),
-                Fault.Unless(!Command.InCommand() || Command.InScriptRunnerCommand(), RhinoReason.Unavailable, nameof(CommandMode)))
+                Fault.Unless(!Rhino.Commands.Command.InCommand() || Rhino.Commands.Command.InScriptRunnerCommand(), RhinoReason.Unavailable, nameof(CommandMode)))
                 .Apply(static (_, _) => unit).As())
             from admitted in Calls.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false))
             select unit).OnMainThread;
@@ -316,7 +314,7 @@ public static class Appearance {
         Preference.Of(
             Calls.Scoped(static () => Rhino.UI.Toolbar.BitmapSize.Height).OnMainThread,
             static size => (IO.lift(() => Fault.Unless(size is >= IconMinimum and <= IconMaximum, RhinoReason.OutOfRange, size))
-                >> Calls.Scoped(() => Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size))
+                >> Calls.Scoped(() => { Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size); })
                 >> Calls.Scoped(static () => RefreshIcons(owner: null))).OnMainThread,
             Some(SettingsNode.Application.Saved));
 

@@ -15,6 +15,7 @@ using Rasm.Imaging.Tone;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -43,7 +44,7 @@ internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKin
     public Option<DocumentStamp> Scene { get; init; }
 }
 
-internal sealed record ViewportStyleKey(Option<ComparisonPage> Comparison, Guid Viewport, CameraView Camera, Guid Mode, DocumentStamp Scene, long Appearance);
+internal sealed record ViewportStyleKey(ViewportCapture Capture, DocumentStamp Scene, Option<ComparisonPage> Comparison, long Appearance);
 
 // --- [CACHE] ---------------------------------------------------------------------------
 
@@ -83,10 +84,7 @@ internal sealed class PictureCache : IDisposable {
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
 
     internal IO<TextureLease> GetOrCapture(ViewportStyleKey key, Func<IO<TextureLease>> capture)
-        => use(Lease(_styles, key, () => capture().Map(texture => {
-            Trim(_styles, texture);
-            return texture;
-        }).Uninterrupted.OnMainThread, key.Comparison))
+        => use(Lease(_styles, key, () => capture().Bind(texture => Trim(_styles, texture).Map(texture)).Uninterrupted.OnMainThread, key.Comparison))
             .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
     internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, MeasuredValue.Reach Reach)>> render, Func<TextureLease, MeasuredValue.Reach, IO<T>> read)
@@ -136,49 +134,46 @@ internal sealed class PictureCache : IDisposable {
     }
 
     internal HashMap<Guid, MeasuredValue.Reach> Reaches(Guid sourceId, long revision, EffectChain stack)
-        => toHashMap(toSeq(_pictures.Keys).Choose(key => {
-            if (key.SourceId != sourceId || key.SourceRevision != revision || key.Kind is not PictureKind.Film film || film.Stack != stack
-                || !_pictures.ScopedTryGet(key, out Lifetime<Rendered>? held)) return Option<(Guid, MeasuredValue.Reach)>.None;
+        => toHashMap(toSeq(_pictures.Keys).Choose(key => key.SourceId == sourceId && key.SourceRevision == revision
+            && key.Kind is PictureKind.Film film && film.Stack == stack && _pictures.ScopedTryGet(key, out Lifetime<Rendered>? held)
+                ? ReadingOf(film.Effect, held) : None));
 
-            using Lifetime<Rendered> picture = held;
-            return picture.Value.Reach.Map(reach => (film.Effect, reach));
-        }));
+    private static Option<(Guid, MeasuredValue.Reach)> ReadingOf(Guid effect, Lifetime<Rendered> lease) {
+        using Lifetime<Rendered> picture = lease;
+        return picture.Value.Reach.Map(reach => (effect, reach));
+    }
 
     public void InvalidateSource(Guid sourceId) {
         toSeq(_pictures.Keys).Filter(key => key.SourceId == sourceId).Strict().Iter(key => ignore(_pictures.TryRemove(key)));
         toSeq(_kept.Keys).Filter(key => key.Entry == sourceId).Strict().Iter(key => ignore(_kept.TryRemove(key)));
     }
 
-    public void Dispose() {
-        if (Interlocked.Exchange(ref _disposed, 1) is not 0) return;
-
-        Lifetime.Source.Cancel();
-        Lifetime.Dispose();
-        ignore(Reading.Writer.TryComplete());
-        ignore(_displaying.Writer.TryComplete());
-        _pictures.Clear();
-        _kept.Clear();
-        _styles.Clear();
-        ignore(_changes.Complete().RunSafe());
-    }
+    public void Dispose()
+        => ignore(when(Interlocked.Exchange(ref _disposed, 1) is 0,
+            IO.lift(Lifetime.Source.Cancel).Ensuring(Scopes.Clear(_active))
+                .Ensuring(IO.lift(() => ignore(Reading.Writer.TryComplete())))
+                .Ensuring(IO.lift(() => ignore(_displaying.Writer.TryComplete())))
+                .Ensuring(IO.lift(_pictures.Clear)).Ensuring(IO.lift(_kept.Clear)).Ensuring(IO.lift(_styles.Clear))
+                .Ensuring(_changes.Complete()).Ensuring(IO.lift(Lifetime.Dispose))).As().RunSafe());
 
     private IO<T> Used<T>(PictureKey key, Func<IO<Rendered>> create, Func<Rendered, IO<T>> read)
         => (from held in use(Lease(_pictures, key, create, key.Comparison))
             let picture = held.Value
             from first in IO.lift(picture.First)
-            from trimmed in when(first, IO.lift(() => Trim(_pictures, picture.Texture))).As()
+            from trimmed in when(first, Trim(_pictures, picture.Texture)).As()
             from posted in when(first && picture.Reach.IsSome, _changes.Post(unit)).As()
             from result in read(picture)
             select result).Bracket();
 
-    private static void Trim<TKey, T>(IScopedAsyncCache<TKey, T> cache, TextureLease texture) where TKey : notnull where T : class, IDisposable {
+    private static IO<Unit> Trim<TKey, T>(IScopedAsyncCache<TKey, T> cache, TextureLease texture) where TKey : notnull where T : class, IDisposable {
         IMTLDevice device = texture.Texture.Device;
         nuint allocated = device.CurrentAllocatedSize;
         ulong budget = device.RecommendedMaxWorkingSetSize;
         int count = cache.Count;
-        if (count > 0 && allocated > budget && budget is > 0 && texture.Texture.AllocatedSize is > 0 and var bytes
-            && cache.Policy.Eviction is { HasValue: true, Value: { } eviction })
-            eviction.Trim(int.Min(count, int.CreateSaturating((allocated - budget - 1) / bytes + 1)));
+        return count > 0 && allocated > budget && budget is > 0 && texture.Texture.AllocatedSize is > 0 and var bytes
+            && cache.Policy.Eviction is { HasValue: true, Value: { } eviction }
+            ? IO.lift(() => eviction.Trim(int.Min(count, int.CreateSaturating((allocated - budget - 1) / bytes + 1))))
+            : IO.pure(unit);
     }
 
     private IO<Lifetime<T>> Lease<TKey, T>(IScopedAsyncCache<TKey, T> cache, TKey key, Func<IO<T>> create, Option<ComparisonPage> page = default) where TKey : notnull where T : class, IDisposable
@@ -278,19 +273,8 @@ internal static class RenderPicture {
                 Some: prior => Shown(cache, room, prior, new PictureKind.Plain()),
                 None: () => _ => IO.fail<CameraFrame>(Fault.Of(DarkroomReason.Missing, nameof(PictureReading.RegisteredPrevious)))),
             CompareSide.Channel channel => Shown(cache, room, frame, new PictureKind.Channel(channel.Source)),
-            CompareSide.Model model => size =>
-                from bound in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                let extent = frame.Extent.Fitted(bound)
-                let camera = frame.Camera with { Pixels = new Size(extent.Width, extent.Height) }
-                from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
-                let capture = new ViewportCapture(new ViewportTarget.Id(model.Viewport), camera, model.Mode)
-                let key = new ViewportStyleKey(None, model.Viewport, camera, model.Mode, scene, Appearance: 0L)
-                from texture in cache.GetOrCapture(key, () =>
-                    from encoder in PassEncoder.Default
-                    from pixels in capture.Read(room.Document, view => view.Upload(encoder.Textures))
-                    from uploaded in IO.lift(pixels)
-                    select uploaded)
-                select new CameraFrame(texture) { ColorSpace = Some(s_srgb) },
+            CompareSide.Model model => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(bound =>
+                Captured(room, new ViewportCapture(new ViewportTarget.Id(model.Viewport), frame.Camera, model.Mode), frame.Extent.Fitted(bound))),
         };
 
     internal static IO<CameraFrame> Slice(DarkroomState room, GradedFrame frame, EffectChain stack, ComparisonPage page, Size size)
@@ -308,14 +292,18 @@ internal static class RenderPicture {
         => from extent in IO.lift(
                (PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height), PixelExtent.Validated(size.Width, size.Height))
                    .Apply(static (source, bound) => source.Fitted(bound)).As())
-           let framed = camera with { Pixels = new Size(extent.Width, extent.Height) }
-           from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
-           let key = new ViewportStyleKey(comparison.Comparison, comparison.ViewportId, framed, choice.Id, scene, comparison.Appearance(choice))
-           let capture = new ViewportCapture(comparison.Target, framed, choice.Id)
-           from texture in PictureCache.Of(room.Document).GetOrCapture(key, () =>
+           from picture in Captured(room, new ViewportCapture(comparison.Target, camera, choice.Id), extent,
+               choice.Style.Map(style => (comparison.Owner, style)), comparison.Comparison, comparison.Appearance(choice))
+           select picture;
+
+    private static IO<CameraFrame> Captured(DarkroomState room, ViewportCapture request, PixelExtent extent,
+        Option<(Guid Owner, DisplayModeDefinition Style)> draft = default, Option<ComparisonPage> page = default, long appearance = default)
+        => from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
+           let capture = request with { Camera = request.Camera with { Pixels = new Size(extent.Width, extent.Height) } }
+           from texture in PictureCache.Of(room.Document).GetOrCapture(new ViewportStyleKey(capture, scene, page, appearance), () =>
                from encoder in PassEncoder.Default
-               from pixels in choice.Style.Match(
-                   Some: style => capture.Read(room.Document, comparison.Owner, style, view => view.Upload(encoder.Textures)),
+               from pixels in draft.Match(
+                   Some: held => capture.Read(room.Document, held.Owner, held.Style, view => view.Upload(encoder.Textures)),
                    None: () => capture.Read(room.Document, view => view.Upload(encoder.Textures)))
                from uploaded in IO.lift(pixels)
                select uploaded)

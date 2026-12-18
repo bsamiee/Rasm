@@ -93,23 +93,23 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
     public (Option<Run> Primary, Option<Run> Alternate) DirectPresses(HostPlatforms platform)
         => Presentation.Platforms.Within(platform).Match(Some: scope => {
             bool Eligible(Run run) => run.Presentation.Platforms.Within(scope).IsSome;
-            (Option<Run> Primary, Option<Run> Alternate) declared = this switch {
+            (Option<Run> first, Option<Run> alternate) = this switch {
                 Run run => (Some(run), None),
                 Choice choice => (choice.Members.Find(Eligible), None),
                 Menu menu => (menu.Primary, menu.Alternate),
                 Link link => (link.Primary, link.Alternate),
             };
-            Option<Run> primary = declared.Primary.Filter(Eligible);
-            return (primary, declared.Alternate.Filter(Eligible) | primary.Bind(static run => run.Alternate).Filter(Eligible));
+            Option<Run> primary = first.Filter(Eligible);
+            return (primary, alternate.Filter(Eligible) | primary.Bind(static run => run.Alternate).Filter(Eligible));
         }, None: static () => (Option<Run>.None, Option<Run>.None));
 
-    internal static Seq<Run> Leading(Option<Run> primary, Option<Run> alternate, HostPlatforms scope) {
+    internal static Seq<CommandItem<TAction>.Run> Leading(Option<Run> primary, Option<Run> alternate, HostPlatforms scope) {
         Option<Run> left = primary.Bind(run => run.Presentation.Platforms.Within(scope).Map(run.Within));
         Option<Run> right = alternate.Bind(run => run.Presentation.Platforms.Within(scope).Map(run.Within));
         return right.Match(
             Some: press => left.Map(run => run with {
-                    Alternate = run.Alternate.Bind(fallback => fallback.Presentation.Platforms.Without(press.Presentation.Platforms).Map(fallback.Within)),
-                }).ToSeq().Add(left.Map(run => run.NamedAlternate(press)).IfNone(press) with { Alternate = None }),
+                Alternate = run.Alternate.Bind(fallback => fallback.Presentation.Platforms.Without(press.Presentation.Platforms).Map(fallback.Within)),
+            }).ToSeq().Add(left.Map(run => run.NamedAlternate(press)).IfNone(press) with { Alternate = None }),
             None: () => left.ToSeq());
     }
 

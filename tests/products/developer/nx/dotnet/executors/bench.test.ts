@@ -96,6 +96,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const rejected = await workspace.execute(bench, task).catch((error: unknown) => error);
         const order = lines(processOrder);
         const steps = lines(prepared).map((line) => line.split('|'));
+        const comparisons: unknown = expect.arrayContaining([expect.objectContaining({ benchmark: KERNEL, metric: 'wall_ns', baselineMedian: 1001, candidateMedian: 1401, status: 'regressed' })]);
 
         expect(order.length).toBeGreaterThan(2);
         expect({ regression: matchError(/wall_ns/v)(rejected), order, outsideWorkspace: steps.every(([at]) => at !== workspace.root), built: steps.some(([, command]) => /nx run Rhino:build\b/v.test(command ?? '')) }).toStrictEqual({
@@ -104,7 +105,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
             outsideWorkspace: true,
             built: true,
         });
-        expect(published(suiteReport)).toMatchObject({ comparisons: expect.arrayContaining([expect.objectContaining({ benchmark: KERNEL, metric: 'wall_ns', baselineMedian: 1001, candidateMedian: 1401, status: 'regressed' })]) });
+        expect(published(suiteReport)).toMatchObject({ comparisons });
     });
 
     it('refuses a candidate that recorded timings without its runtime trace', async ({ workspace, benchmarks: { folder, task } }) => {

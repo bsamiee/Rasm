@@ -50,6 +50,6 @@ extension Task where Success == Never, Failure == Never {
     package static func waitForCancellation() async throws(CancellationError) -> Never {
         var cancellation = AsyncStream<Never>.makeStream().stream.makeAsyncIterator()
         _ = await cancellation.next(isolation: #isolation)
-        throw CancellationError()
+        throw _Concurrency.CancellationError()
     }
 }

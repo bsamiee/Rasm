@@ -228,7 +228,6 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                     test: member.tested ? configuration.test : undefined,
                     builtStep: { configure: configuration.configure, ...(member.targets.length > 0 && { build: configuration.step.build }) },
                     inputs: [...configuration.outside, ...configuration.memberInputs.filter((at) => findProjectForPath(at, roots) === member.root), ...member.inputs],
-                    tidyFiles: configuration.tidy.flatMap(({ config }) => Option.match(config, { onNone: () => clangTidy, onSome: (at) => (NxWorkspace.isContained(at) ? [NxWorkspace.fileset(at)] : []) })),
                 })),
         );
         const release = releases.get(root);
@@ -252,7 +251,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             (l, r) => l.manifest === r.manifest,
         );
         const outputAt = (dir: string, fallback: string, namedSub: string) => (options.outputPath === undefined ? posix.join(dir, fallback) : posix.join(context.resolveOutput(options.outputPath, root, name), namedSub));
-        const taskInputs = (selected: readonly (typeof rows)[number][], ...filesets: readonly string[]) => [
+        const taskInputs = (selected: readonly (typeof rows)[number][], ...filesets: NonNullable<TargetConfiguration['inputs']>) => [
             ...SOURCES,
             ...Array.dedupe([...[...presetFiles, ...selected.flatMap(Struct.get('inputs'))].map((at) => NxWorkspace.fileset(at)), ...selected.flatMap(({ member }) => member.includeInputs), ...filesets]),
             ...host,
@@ -260,7 +259,13 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         ];
         const tidy = (selected: readonly (typeof rows)[number][], verb: string, target: Pick<TargetConfiguration, 'cache' | 'metadata' | 'parallelism'>, tool?: string) =>
             when(selected, (held) => {
-                const launchers = Array.dedupe(held.flatMap(({ configuration }) => configuration.tidy.flatMap(({ launcher }) => launcher.split(';', 1)))).filter((p) => !posix.isAbsolute(p));
+                const checks = held.flatMap(({ configuration, member }) => configuration.tidy.filter(({ language }) => member.languages.includes(language)));
+                const launchers = Array.dedupe(checks.flatMap(({ launcher }) => launcher.split(';', 1))).filter((p) => !posix.isAbsolute(p));
+                const configs = checks.map(Struct.get('config'));
+                const tidyFiles = [
+                    ...Array.dedupe(Array.getSomes(configs)).filter(NxWorkspace.isContained).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })),
+                    ...(configs.some(Option.isNone) ? clangTidy : ['!{projectRoot}/**/.clang-tidy', '!{workspaceRoot}/**/.clang-tidy']),
+                ];
                 const steps = Array.dedupeWith(
                     held.map(({ configuration }) => configuration.step),
                     equivalentStep,
@@ -271,7 +276,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                         ...target,
                         options: { tree, presets: steps },
                         configurations: Record.fromIterableWith(held, ({ configuration }) => [configuration.name, { presets: [configuration.step] }] as const),
-                        inputs: [...taskInputs(held, ...held.flatMap(Struct.get('tidyFiles'))), ...launchers.map((p) => ({ runtime: `${quoteShellArg(p)} --version` }))],
+                        inputs: [...taskInputs(held, ...tidyFiles), ...launchers.map((p) => ({ runtime: `${quoteShellArg(p)} --version` }))],
                     },
                     tool === undefined ? undefined : { tool },
                 );

@@ -150,7 +150,7 @@ auto capture(CRhinoDoc& document, const CRhinoViewport& source, const ON_Viewpor
                         });
                         const bool ready = same || (window && drawing.SetRenderTarget(*window));
                         drawing.SetGeometrySource(&document);
-                        const auto* attached = target.DisplayPipeline() == &drawing ? std::addressof(drawing) : target.AttachPipeline(&drawing);
+                        const auto* const attached = target.DisplayPipeline() == &drawing ? std::addressof(drawing) : target.AttachPipeline(&drawing);
                         const auto detach = boost::scope::make_scope_exit([&target] noexcept { values::contain([&target] { target.AttachPipeline(nullptr); }); });
                         std::ranges::for_each(parent, [&drawing](const CRhinoDisplayPipeline& shown) { drawing.SetDpiScale(shown.DpiScale()); });
                         CDisplayPipelineAttributes style{attributes};

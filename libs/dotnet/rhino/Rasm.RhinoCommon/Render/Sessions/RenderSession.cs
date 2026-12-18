@@ -195,9 +195,9 @@ public sealed unsafe record RenderSession {
         => from state in State
            from applied in control switch {
                SessionControl.Pause when state.Status is RenderStatus.Paused => unitIO,
-               SessionControl.Pause when state.Status.Live && state.CanPause => SetPaused(true),
+               SessionControl.Pause when state.Status.Live && state.CanPause => SetPaused(paused: true),
                SessionControl.Pause when state.Status.Live => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Id, state.Status))),
-               SessionControl.Resume when state.Status is RenderStatus.Paused => SetPaused(false),
+               SessionControl.Resume when state.Status is RenderStatus.Paused => SetPaused(paused: false),
                SessionControl.Resume when state.Status.Live => unitIO,
                SessionControl.Pause or SessionControl.Resume => IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, (Id, state.Status))),
                SessionControl.Stop => when(state.Status.Live, Stop).As(),

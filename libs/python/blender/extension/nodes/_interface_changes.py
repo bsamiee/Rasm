@@ -1,7 +1,7 @@
 """Group interface change rows that write themselves."""
 
 from collections.abc import Mapping
-from functools import partial
+from functools import partial, reduce
 from types import MappingProxyType
 
 import bpy
@@ -121,18 +121,26 @@ class Restated(msgspec.Struct, frozen=True, kw_only=True):
 
     def applied(self, keyed: OwnedNodes, identity: Identity) -> Outcome[None]:
         """Writes name, description, panel state, toggle default, and socket members."""
-        live = InterfaceKeys.of(keyed.interface.tree, identity)
+        refinements: tuple[RnaPath, ...] = (("dimensions",), ("subtype",), ("min_value",), ("max_value",))
+        members = {path: value for path, value in self.members.items() if path not in refinements}
+
+        def item() -> Outcome[bpy.types.NodeTreeInterfaceItem]:
+            return InterfaceKeys.of(keyed.interface.tree, identity).item(self.key, bpy.types.NodeTreeInterfaceItem)
 
         def rest(held: bpy.types.NodeTreeInterfaceItem) -> Outcome[None]:
             return accumulated((
                 *(written(held, ("name",), name) for name in self.name.to_list()),
                 *(written(held, ("description",), text) for text in self.description.to_list()),
                 *(written(held, ("default_closed",), closed) for closed in self.closed.to_list()),
-                *(written(toggle, ("default_value",), value) for value in self.toggle.to_list() for toggle in live.toggle(held).to_list()),
-                assigned(held, self.members),
+                *(written(toggle, ("default_value",), value) for value in self.toggle.to_list() for toggle in InterfaceKeys.toggle(held).to_list()),
+                assigned(held, members),
             )).map(lambda _: None)
 
-        return live.item(self.key, bpy.types.NodeTreeInterfaceItem).bind(rest)
+        return reduce(
+            lambda ready, path: ready.bind(lambda _: item().bind(lambda held: written(held, path, self.members[path])).map(lambda _: None)),
+            (path for path in refinements if path in self.members),
+            Ok(None),
+        ).bind(lambda _: item().bind(rest))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -62,12 +62,18 @@ package struct KeyboardLayoutFixture: Sendable {
     private let damage: [(field: String, edit: (offset: Int, replacement: [UInt8]))]
 
     package var corruptions: [(field: String, data: Data)] {
-        damage.map { field, edit in (field, data.prefix(edit.offset) + Data(edit.replacement) + data.dropFirst(edit.offset + edit.replacement.count)) }
+        damage.map { field, edit in
+            let remaining = data.dropFirst(edit.offset + edit.replacement.count)
+            return (field, Data([data.prefix(edit.offset), Data(edit.replacement), remaining].joined()))
+        }
     }
 
     package static let ansi: Self = {
-        let ordinary = Dictionary(
-            uniqueKeysWithValues: rows.flatMap { keys, base, shifted in zip(keys, zip(base.utf16, shifted.utf16)).map { key, glyphs in (key, (base: glyphs.0, shifted: glyphs.1)) } })
+        let mappings = rows.flatMap { row in
+            let glyphs = zip(row.base.utf16, row.shifted.utf16)
+            return zip(row.keys, glyphs).map { key, pair in (key, (base: pair.0, shifted: pair.1)) }
+        }
+        let ordinary = Dictionary(uniqueKeysWithValues: mappings)
         let vowels: [(key: Int, acute: String, grave: String)] = [(kVK_ANSI_A, "áÁ", "àÀ"), (kVK_ANSI_E, "éÉ", "èÈ"), (kVK_ANSI_I, "íÍ", "ìÌ"), (kVK_ANSI_O, "óÓ", "òÒ"), (kVK_ANSI_U, "úÚ", "ùÙ")]
         let triggers: [(table: Table, key: Int, bytes: [UInt8])] = [
             (.option, kVK_ANSI_E, terminalRecord(output: noOutput, next: .acute, entries: [])),
@@ -111,9 +117,9 @@ package struct KeyboardLayoutFixture: Sendable {
         let command = cmdKey >> 8
         let shift = shiftKey >> 8
         let option = optionKey >> 8
-        let tableNumbers = (0..<(controlKey >> 8)).map { modifiers in
+        let tableNumbers = (0..<(controlKey >> 8)).map { modifiers -> Table in
             switch (modifiers & command != 0, modifiers & shift != 0, modifiers & option != 0) {
-            case (false, false, false): Table.base
+            case (false, false, false): .base
             case (false, true, false): .shifted
             case (false, false, true): .option
             case (false, true, true): .shiftOption
@@ -193,8 +199,13 @@ package struct KeyboardLayoutFixture: Sendable {
     }
 
     private static func boundaries(_ sections: [[UInt8]], startingAt start: Int) -> [Int] {
-        sequence(first: (index: 0, offset: start)) { boundary in sections.indices.contains(boundary.index) ? (boundary.index + 1, boundary.offset + sections[boundary.index].count) : nil }.map(
-            \.offset)
+        let first = (index: sections.startIndex, offset: start)
+        let positions = sequence(first: first) { boundary in
+            sections.indices.contains(boundary.index)
+                ? (index: sections.index(after: boundary.index), offset: boundary.offset + sections[boundary.index].count)
+                : nil
+        }
+        return positions.map(\.offset)
     }
 
     private static func absoluteIndex(_ sections: [[UInt8]], prefix: [UInt8], at address: Int) -> (bytes: [UInt8], starts: [Int]) {

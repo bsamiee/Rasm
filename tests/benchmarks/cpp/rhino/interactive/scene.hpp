@@ -8,6 +8,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <numeric>
 #include <ranges>
@@ -189,14 +190,15 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
     };
 }
 
-inline auto with_registered_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino_session*, rhino_handle> auto work) -> void {
+inline auto with_registered_list(
+    benchmark::State& state, const Display_list& fixture, std::invocable<const std::unique_ptr<rhino_session, std::constant_wrapper<rhino_close>>&, rhino_handle> auto work) -> void {
     with_geometry_kernel(state, [&] {
         with_session(state, [&](const auto& session) {
             const auto registered = test::Display_list_registration::add(session, fixture.spec());
             verify_oracle(state, rhino_status_done, registered ? rhino_status_done : registered.error());
             const auto exercise = [&] {
                 const auto handle = registered->handle();
-                work(session.get(), handle);
+                work(session, handle);
                 const auto released = rhino_release(session.get(), handle);
                 verify_oracle(state, released == rhino_status_done && registered->await_release() == 1U, "display-list registration was not released exactly once");
             };

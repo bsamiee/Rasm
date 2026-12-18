@@ -51,13 +51,13 @@ public closed record AnimationPath {
             => from slot in Conversions.Within(index, Points.Count)
                let end = Points.Count - 1
                let closed = end > 1 && Points[0] == Points[end]
-               let seam = closed && (index == 0 || index == end)
-               let changed = Points.Map((point, at) => at == index || seam && (at == 0 || at == end) ? destination : point).Strict()
+               let seam = closed && (index is 0 || index == end)
+               let changed = Points.Map((point, at) => at == index || (seam && (at is 0 || at == end)) ? destination : point).Strict()
                from valid in Fault.Unless(destination.IsValid && tolerance is >= 0d and < double.PositiveInfinity && changed.Zip(changed.Skip(1))
                    .ForAll(pair => pair.First.DistanceTo(pair.Second) > tolerance), RhinoReason.Invalid, destination)
                select this with { Points = changed };
 
-        internal Fin<Curve> Interpolated(Seq<Point3d> vertices)
+        internal static Fin<Curve> Interpolated(Seq<Point3d> vertices)
             => Fault.Unless(vertices.ForAll(static point => point.IsValid), RhinoReason.Invalid, vertices).Bind(_ =>
                 Optional(Curve.CreateInterpolatedCurve(vertices, 3,
                     vertices[0] == vertices[^1] ? CurveKnotStyle.ChordPeriodic : CurveKnotStyle.Chord))

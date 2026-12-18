@@ -42,7 +42,7 @@ public sealed record ChannelPlan(Seq<RenderChannel> Filled, Seq<Guid> Unfilled) 
             .Bind(static channel => channel.Id.Cons(channel.Components.Map(RenderWindow.ChannelId))));
         Seq<RenderChannel> filled = toSeq((RenderChannel.Standards.Map(static RenderChannel (standard) => standard) + declared).DistinctBy(static channel => channel.Id))
             .Filter(channel => !(hostWires && channel.Wireframe)
-                && (supported.Contains(channel.Id) || channel.Components is { IsEmpty: false } components && components.ForAll(component => supported.Contains(RenderWindow.ChannelId(component))))
+                && (supported.Contains(channel.Id) || (channel.Components is { IsEmpty: false } components && components.ForAll(component => supported.Contains(RenderWindow.ChannelId(component)))))
                 && (requested.Contains(channel.Id) || initial.Exists(shown => shown.Id == channel.Id)))
             .Strict();
         return new(filled, toSeq(requested).Filter(id => !Filling(filled, id) && !(hostWires && RenderChannel.Standards.Exists(standard => standard.Wireframe && standard.Id == id))).Strict());

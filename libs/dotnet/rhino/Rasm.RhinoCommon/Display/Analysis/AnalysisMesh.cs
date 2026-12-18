@@ -41,12 +41,12 @@ public sealed partial class CurvatureQuantity {
     public static readonly CurvatureQuantity MinimumRadius = new(
         orientationDependent: false,
         static (curvature, _) => curvature.MinimumRadius,
-        static (mesh, _, destination) => ApproximateSingle(mesh, CurvatureStyle.MinRadiusOfCurvature, destination, static value => value));
+        static (mesh, _, destination) => ApproximateSingle(mesh, CurvatureStyle.MinimumCurvature, destination, static value => value));
 
     public static readonly CurvatureQuantity MaximumRadius = new(
         orientationDependent: false,
         static (curvature, _) => curvature.MaximumRadius,
-        static (mesh, _, destination) => ApproximateSingle(mesh, CurvatureStyle.MaxRadiusOfCurvature, destination, static value => value));
+        static (mesh, _, destination) => ApproximateSingle(mesh, CurvatureStyle.MaximumCurvature, destination, static value => value));
 
     public bool OrientationDependent { get; }
 
@@ -68,11 +68,12 @@ public sealed partial class CurvatureQuantity {
         });
 
     public static Fin<CurvatureQuantity> FromGeometry(CurvatureStyle style)
-        => Conversions.Known(style).Map(static known => known switch {
+        => Conversions.Known(style).Bind(static Fin<CurvatureQuantity> (known) => known switch {
             CurvatureStyle.GaussianCurvature => Gaussian,
             CurvatureStyle.MeanCurvature => UnsignedMean,
-            CurvatureStyle.MinRadiusOfCurvature => MinimumRadius,
-            CurvatureStyle.MaxRadiusOfCurvature => MaximumRadius,
+            CurvatureStyle.MinimumCurvature => MinimumRadius,
+            CurvatureStyle.MaximumCurvature => MaximumRadius,
+            CurvatureStyle.None => Fault.Of(RhinoReason.Unsupported, known),
         });
 
     public Fin<Unit> Measure(Mesh mesh, Span<double> destination, bool flipOrientation = false) {
@@ -87,8 +88,10 @@ public sealed partial class CurvatureQuantity {
                 using SurfaceCurvature? stored = mesh.PrincipalCurvatures[index];
                 destination[index] = stored is null ? double.NaN : Sample(stored, flipOrientation).IfNone(double.NaN);
             }
+
             return unit;
         }
+
         return Approximate(mesh, flipOrientation, destination);
     }
 
@@ -100,6 +103,7 @@ public sealed partial class CurvatureQuantity {
             double value = raw[index];
             destination[index] = RhinoMath.IsValidDouble(value) ? map(value) : double.NaN;
         }
+
         return unit;
     }
 
@@ -118,6 +122,7 @@ public sealed partial class CurvatureQuantity {
             double discriminant = double.Sqrt(double.Max(0d, h * h - k));
             destination[index] = minimum ? h - discriminant : h + discriminant;
         }
+
         return unit;
     }
 }
@@ -271,6 +276,7 @@ public closed record AnalysisSamples {
                 int topology = sourceMesh.TopologyVertices.TopologyVertexIndex(index);
                 target[index] = topology >= 0 && topology < source.Length ? Scaled(source[topology], scale) : double.NaN;
             }
+
             return unit;
         }
 
@@ -284,6 +290,7 @@ public closed record AnalysisSamples {
                     ? values[topology].Filter(RhinoMath.IsValidDouble).Map(value => value * scale).IfNone(double.NaN)
                     : double.NaN;
             }
+
             return unit;
         }
 
@@ -318,6 +325,7 @@ public closed record AnalysisSamples {
                 if (faces.IsFail)
                     return faces;
             }
+
             bool hasTopology = values.Keys.Exists(static key => key.ComponentIndexType is ComponentIndexType.MeshTopologyVertex);
             bool hasVertex = values.Keys.Exists(static key => key.ComponentIndexType is ComponentIndexType.MeshVertex);
             if (hasTopology || hasVertex)
@@ -328,10 +336,12 @@ public closed record AnalysisSamples {
                             && values.Find(new ComponentIndex(ComponentIndexType.MeshTopologyVertex, topology)).Bind(identity).Filter(RhinoMath.IsValidDouble) is { IsSome: true } topoValue)
                             target[vertex] = topoValue.IfNone(double.NaN) * scale;
                     }
+
                     if (hasVertex
                         && values.Find(new ComponentIndex(ComponentIndexType.MeshVertex, vertex)).Bind(identity).Filter(RhinoMath.IsValidDouble) is { IsSome: true } vertexValue)
                         target[vertex] = vertexValue.IfNone(double.NaN) * scale;
                 }
+
             return unit;
         }
 
@@ -387,9 +397,10 @@ public closed record AnalysisSamples {
                     if (face.IsQuad)
                         Accumulate(sums, counts, vertexCount, face.D, value);
                 }
+
             for (int vertex = 0; vertex < vertexCount; vertex++)
                 if (counts[vertex] > 0)
-                    destination[vertex] = (sums[vertex] / counts[vertex]) * factor;
+                    destination[vertex] = sums[vertex] / counts[vertex] * factor;
                 else if (!preserveMissing)
                     destination[vertex] = double.NaN;
             return unit;
@@ -400,7 +411,7 @@ public closed record AnalysisSamples {
     }
 
     private static void Accumulate(double[] sums, int[] counts, int limit, int vertex, double value) {
-        if ((uint)vertex < (uint)limit) {
+        if (vertex >= 0 && vertex < limit) {
             sums[vertex] += value;
             counts[vertex]++;
         }
@@ -435,14 +446,13 @@ public sealed class AnalysisDrawLease : IDisposable {
 
 internal sealed class AnalysisMeshStorage {
     private readonly Lock _gate = new();
-    private AnalysisPalette _palette;
     private int _users = 1;
     private bool _retired;
 
     internal AnalysisMeshStorage(
         AnalysisMeshKey key, AnalysisPalette palette, ImmutableArray<Mesh> meshes, ImmutableArray<Color[]> buffers, BoundingBox bounds, AnalysisFieldStats stats) {
         Key = key;
-        _palette = palette;
+        Palette = palette;
         Meshes = meshes;
         Buffers = buffers;
         Bounds = bounds;
@@ -450,7 +460,7 @@ internal sealed class AnalysisMeshStorage {
     }
 
     internal AnalysisMeshKey Key { get; }
-    internal AnalysisPalette Palette => _palette;
+    internal AnalysisPalette Palette { get; private set; }
     internal ImmutableArray<Mesh> Meshes { get; }
     internal ImmutableArray<Color[]> Buffers { get; }
     internal BoundingBox Bounds { get; }
@@ -467,12 +477,12 @@ internal sealed class AnalysisMeshStorage {
 
     internal Option<Fin<AnalysisDrawLease>> TryRecolorAndAcquire(ImmutableArray<double[]> scalars, AnalysisPalette palette, ColorLookup lookup) {
         lock (_gate) {
-            if (_retired || _users != 1)
+            if (_retired || _users is not 1)
                 return None;
             Fin<Unit> painted = AnalysisMeshOps.PaintMeshes(Meshes, scalars, Buffers, lookup);
             if (painted.IsFail)
                 return Some<Fin<AnalysisDrawLease>>((Error)painted);
-            _palette = palette;
+            Palette = palette;
             _users++;
             return Some<Fin<AnalysisDrawLease>>(new AnalysisDrawLease(this));
         }
@@ -485,8 +495,9 @@ internal sealed class AnalysisMeshStorage {
                 return;
             _retired = true;
             _users--;
-            dispose = _users == 0;
+            dispose = _users is 0;
         }
+
         if (dispose)
             DisposeMeshes();
     }
@@ -495,8 +506,9 @@ internal sealed class AnalysisMeshStorage {
         bool dispose;
         lock (_gate) {
             _users--;
-            dispose = _retired && _users == 0;
+            dispose = _retired && _users is 0;
         }
+
         if (dispose)
             DisposeMeshes();
     }
@@ -550,6 +562,7 @@ public sealed class AnalysisPrepared {
             if (painted.IsFail)
                 return painted;
         }
+
         return unit;
     }
 
@@ -570,6 +583,7 @@ public sealed class AnalysisPrepared {
             _users++;
             topology = _topology;
         }
+
         try {
             if (topology.IsDefaultOrEmpty)
                 return Fault.Of(RhinoReason.Missing, Key);
@@ -583,6 +597,7 @@ public sealed class AnalysisPrepared {
                     copies[index] = copy;
                     buffers[index] = new Color[Scalars[index].Length];
                 }
+
                 ImmutableArray<Mesh> owned = [.. copies];
                 ImmutableArray<Color[]> colorBuffers = [.. buffers];
                 return AnalysisMeshOps.PaintMeshes(owned, Scalars, colorBuffers, lookup)
@@ -595,8 +610,9 @@ public sealed class AnalysisPrepared {
             bool dispose;
             lock (_gate) {
                 _users--;
-                dispose = _retired && _users == 0;
+                dispose = _retired && _users is 0;
             }
+
             if (dispose)
                 DisposeTopology();
         }
@@ -609,8 +625,9 @@ public sealed class AnalysisPrepared {
                 return;
             _retired = true;
             _users--;
-            dispose = _users == 0;
+            dispose = _users is 0;
         }
+
         if (dispose)
             DisposeTopology();
     }
@@ -669,13 +686,17 @@ public sealed class AnalysisMeshCache : IDisposable {
                             AnalysisMeshOps.DisposeRange(copies, index);
                             return Fault.Of(RhinoReason.Declined, (obj.Id, index));
                         }
+
                         copies[index] = copy;
                     }
+
                     return copies;
                 }
+
                 using MeshingParameters? documentDefault = obj.Document?.GetAnalysisMeshingParameters();
                 return AnalysisMeshOps.Tessellate(obj.Geometry, Optional(documentDefault));
             }
+
             return AnalysisMeshOps.Tessellate(obj.Geometry, meshing);
         }, sample, units, retainTopology: true);
     }
@@ -702,6 +723,7 @@ public sealed class AnalysisMeshCache : IDisposable {
                             | existing.TryRecolorAndAcquire(prepared.Scalars, palette, lookup);
                 }
             }
+
             return hit.IfNone(() => prepared.BuildStorage(palette, lookup).Bind(fresh => {
                 AnalysisMeshStorage? stale = null;
                 Option<AnalysisDrawLease> lease;
@@ -710,16 +732,19 @@ public sealed class AnalysisMeshCache : IDisposable {
                         fresh.Retire();
                         return Fault.Of(RhinoReason.Unavailable, nameof(AnalysisMeshCache));
                     }
+
                     lease = fresh.TryAcquire();
                     if (lease.IsNone) {
                         fresh.Retire();
                         return Fault.Of(RhinoReason.Unavailable, prepared.Key);
                     }
+
                     if (_entries.TryGetValue(prepared.Key, out CachedEntry? entry))
                         stale = entry.ReplacePainted(fresh, ++_clock);
                     else
                         fresh.Retire();
                 }
+
                 stale?.Retire();
                 return lease.ToFin(Fault.Of(RhinoReason.Unavailable, prepared.Key));
             }));
@@ -748,6 +773,7 @@ public sealed class AnalysisMeshCache : IDisposable {
             retired = [.. _entries.Values];
             _entries.Clear();
         }
+
         foreach (CachedEntry entry in retired) {
             entry.Painted?.Retire();
             entry.Prepared.Retire();
@@ -764,6 +790,7 @@ public sealed class AnalysisMeshCache : IDisposable {
                 return existing.Prepared;
             }
         }
+
         return buildMeshes().Bind(meshes => {
             double[][] results = new double[meshes.Length][];
             for (int index = 0; index < meshes.Length; index++) {
@@ -773,16 +800,17 @@ public sealed class AnalysisMeshCache : IDisposable {
                         AnalysisMeshOps.DisposeRange(meshes, meshes.Length);
                     return Fault.Of(RhinoReason.Missing, index);
                 }
+
                 Fin<double[]> measuredPart = sample(mesh, index).Bind(Fin<double[]> (field) => {
                     double unitScale = field.Units
-                        .Filter(source => !LengthUnit.IsNone(source) && !LengthUnit.IsNone(units))
+                        .Filter(source => !LengthUnit.IsNone(in source) && !LengthUnit.IsNone(in units))
                         .Map(source => LengthUnit.Scale(in source, in units))
                         .IfNone(1d);
                     int vertexCount = mesh.Vertices.Count;
                     if (vertexCount is 0) {
-                        double[] empty = [];
-                        return empty;
+                        return System.Array.Empty<double>();
                     }
+
                     double[] scratch = ArrayPool<double>.Shared.Rent(vertexCount);
                     try {
                         return field.Fill(mesh, index, scratch.AsSpan(0, vertexCount), unitScale)
@@ -796,27 +824,19 @@ public sealed class AnalysisMeshCache : IDisposable {
                         AnalysisMeshOps.DisposeRange(meshes, meshes.Length);
                     return (Error)measuredPart;
                 }
-                results[index] = measuredPart.IfFail(static () => []);
+
+                results[index] = measuredPart.IfFail(static _ => []);
             }
+
             ImmutableArray<double[]> scalars = [.. results];
             BoundingBox bounds = BoundingBox.Empty;
             foreach (Mesh mesh in meshes)
                 bounds = BoundingBox.Union(bounds, mesh.GetBoundingBox(accurate: false));
-            int valid = 0;
-            int missing = 0;
-            int zeros = 0;
-            double min = double.PositiveInfinity;
-            double max = double.NegativeInfinity;
-            foreach (double[] values in scalars)
-                foreach (double value in values)
-                    if (RhinoMath.IsValidDouble(value)) {
-                        valid++;
-                        if (value == 0d)
-                            zeros++;
-                        min = double.Min(min, value);
-                        max = double.Max(max, value);
-                    } else
-                        missing++;
+            var (valid, missing, zeros, min, max) = scalars.SelectMany(static values => values).Aggregate(
+                (Valid: 0, Missing: 0, Zeros: 0, Min: double.PositiveInfinity, Max: double.NegativeInfinity),
+                static (stats, value) => RhinoMath.IsValidDouble(value)
+                    ? (stats.Valid + 1, stats.Missing, stats.Zeros + (value is 0d ? 1 : 0), double.Min(stats.Min, value), double.Max(stats.Max, value))
+                    : stats with { Missing = stats.Missing + 1 });
             AnalysisFieldStats stats = new(valid, missing, zeros, valid > 0 ? Some(new Interval(min, max)) : None);
             AnalysisPrepared created = new(key, retainTopology ? [.. meshes] : [], scalars, bounds, stats, units);
             List<CachedEntry> retired = [];
@@ -826,6 +846,7 @@ public sealed class AnalysisMeshCache : IDisposable {
                     created.Retire();
                     return Fault.Of(RhinoReason.Unavailable, nameof(AnalysisMeshCache));
                 }
+
                 if (_entries.TryGetValue(key, out CachedEntry? existing) && (!created.HasTopology || existing.Prepared.HasTopology)) {
                     existing.Touch(++_clock);
                     returned = existing.Prepared;
@@ -843,6 +864,7 @@ public sealed class AnalysisMeshCache : IDisposable {
                                 oldestUse = pair.Value.LastUsed;
                                 oldestKey = pair.Key;
                             }
+
                         if (oldestKey is null)
                             break;
                         retired.Add(_entries[oldestKey]);
@@ -850,10 +872,12 @@ public sealed class AnalysisMeshCache : IDisposable {
                     }
                 }
             }
+
             foreach (CachedEntry drop in retired) {
                 drop.Painted?.Retire();
                 drop.Prepared.Retire();
             }
+
             return returned;
         });
     }
@@ -861,12 +885,12 @@ public sealed class AnalysisMeshCache : IDisposable {
     private void RemoveWhere(Func<AnalysisMeshKey, bool> predicate) {
         List<CachedEntry> removed = [];
         lock (_gate) {
-            List<AnalysisMeshKey> keys = [.. _entries.Keys.Where(predicate)];
-            foreach (AnalysisMeshKey key in keys) {
+            foreach (AnalysisMeshKey key in _entries.Keys.Where(predicate).ToArray()) {
                 removed.Add(_entries[key]);
                 _entries.Remove(key);
             }
         }
+
         foreach (CachedEntry entry in removed) {
             entry.Painted?.Retire();
             entry.Prepared.Retire();
@@ -890,14 +914,6 @@ internal static class AnalysisMeshOps {
                     })
                 .Filter(static parts => parts.Length > 0)
                 .ToFin(Fault.Of(RhinoReason.Declined, typeof(Brep))),
-            Surface surface => meshing.Match(
-                    Some: active => Optional(Mesh.CreateFromSurface(surface, active)),
-                    None: () => {
-                        using MeshingParameters active = MeshingParameters.DefaultAnalysisMesh;
-                        return Optional(Mesh.CreateFromSurface(surface, active));
-                    })
-                .Map(static Mesh[] (built) => [built])
-                .ToFin(Fault.Of(RhinoReason.Declined, typeof(Surface))),
             SubD subd => Optional(meshing.Match(
                     Some: parameters => {
                         using SubDDisplayParameters subdParameters = parameters.SubDDisplayParameters();
@@ -922,6 +938,14 @@ internal static class AnalysisMeshOps {
                     })
                     .Filter(static parts => parts.Length > 0)
                     .ToFin(Fault.Of(RhinoReason.Declined, typeof(Extrusion))),
+            Surface surface => meshing.Match(
+                    Some: active => Optional(Mesh.CreateFromSurface(surface, active)),
+                    None: () => {
+                        using MeshingParameters active = MeshingParameters.DefaultAnalysisMesh;
+                        return Optional(Mesh.CreateFromSurface(surface, active));
+                    })
+                .Map(static Mesh[] (built) => [built])
+                .ToFin(Fault.Of(RhinoReason.Declined, typeof(Surface))),
             _ => Fault.Of(RhinoReason.Unsupported, geometry.GetType()),
         };
 
@@ -938,6 +962,7 @@ internal static class AnalysisMeshOps {
             if (painted.IsFail)
                 return painted;
         }
+
         return unit;
     }
 

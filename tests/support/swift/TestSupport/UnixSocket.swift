@@ -101,6 +101,11 @@ package enum UnixSocket: Sendable {
         case client
     }
 
+    private enum Attachment {
+        case bind
+        case connect
+    }
+
     package static func withClient(
         at path: FilePath, timeout: Duration = .seconds(5), serving serve: @escaping @Sendable (@escaping @Sendable () -> Void) async throws -> Void,
         client body: @escaping @Sendable (inout Client) async throws -> Void
@@ -140,9 +145,7 @@ package enum UnixSocket: Sendable {
                     case false: throw Errno.socketNotConnected
                     }
                 }
-                let socket = try open(at: path, timeout: timeout) { descriptor, address, length in
-                    unsafe Darwin.connect(descriptor, address, length)
-                }
+                let socket = try open(at: path, timeout: timeout, attachment: .connect)
                 let descriptor = socket.descriptor.rawValue
                 var client = Client(socket)
                 defer { withExtendedLifetime(client) {} }
@@ -166,12 +169,10 @@ package enum UnixSocket: Sendable {
     }
 
     package static func bind(to path: FilePath) throws(Errno) -> OwnedFileDescriptor {
-        try open(at: path) { descriptor, address, length in unsafe Darwin.bind(descriptor, address, length) }
+        try open(at: path, attachment: .bind)
     }
 
-    private static func open(
-        at path: FilePath, timeout: Duration = .zero, _ attach: (Int32, UnsafePointer<sockaddr>, socklen_t) -> Int32
-    ) throws(Errno) -> OwnedFileDescriptor {
+    private static func open(at path: FilePath, timeout: Duration = .zero, attachment: Attachment) throws(Errno) -> OwnedFileDescriptor {
         var address = sockaddr_un()
         let capacity = MemoryLayout.size(ofValue: address.sun_path)
         let length = unsafe path.withPlatformString { name in
@@ -204,13 +205,20 @@ package enum UnixSocket: Sendable {
             let attosecondsPerMicrosecond = Duration.microseconds(1).components.attoseconds
             let microseconds = max(seconds == 0 ? 1 : 0, attoseconds / attosecondsPerMicrosecond)
             var interval = timeval(tv_sec: Int(seconds), tv_usec: Int32(microseconds))
-            try [SO_RCVTIMEO, SO_SNDTIMEO].forEach { option throws(Errno) in
+            func setTimeout(_ option: Int32) throws(Errno) {
                 _ = try fileCall { unsafe Darwin.setsockopt(descriptor.rawValue, SOL_SOCKET, option, &interval, socklen_t(MemoryLayout<timeval>.size)) }
             }
+            try setTimeout(SO_RCVTIMEO)
+            try setTimeout(SO_SNDTIMEO)
         }
         _ = try fileCall {
             withUnsafePointer(to: address) { pointer in
-                unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { target in unsafe attach(descriptor.rawValue, target, socklen_t(address.sun_len)) }
+                unsafe pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { target in
+                    switch attachment {
+                    case .bind: unsafe Darwin.bind(descriptor.rawValue, target, socklen_t(address.sun_len))
+                    case .connect: unsafe Darwin.connect(descriptor.rawValue, target, socklen_t(address.sun_len))
+                    }
+                }
             }
         }
         return socket

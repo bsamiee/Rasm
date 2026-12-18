@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -99,7 +100,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
         Seq<RenderChannel.Custom> writes = _definition.Writes(state).Distinct().Strict();
         EffectProgress progress = new(pipeline, rect.Height);
         return (from valid in IO.lift(() => Fault.Unless(RenderRegion.Fits(rect, pipeline.Dimensions()), RhinoReason.OutOfRange, rect))
-                from native in IO.lift(() => Fault.Unless(customs.IsEmpty && writes.IsEmpty || Native.Available, RhinoReason.Unsupported, typeof(TSelf)))
+                from native in IO.lift(() => Fault.Unless((customs.IsEmpty && writes.IsEmpty) || Native.Available, RhinoReason.Unsupported, typeof(TSelf)))
                 from unique in IO.lift(Fault.Unless(writes.Map(static channel => channel.Id).Distinct().Count == writes.Count
                     && writes.ForAll(static channel => channel.Id != s_rgba.Id && channel.Id != Guid.Empty), RhinoReason.Invalid, writes))
                 from started in progress.Report(0d)
@@ -132,7 +133,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                from source in Calls.Of(read.CPU)
                from target in Calls.Of(write.CPU)
                from samples in IO.lift(RenderChannel.Samples(source, rect))
-               let output = new Memory2D<float>(samples.Span.ToArray(), samples.Height, samples.Width)
+               let output = new Memory2D<float>(samples.Span.ToArray())
                from guides in Guides(pipeline, standards, (opened, _) => Calls.Of(opened.CPU).Bind(held => IO.lift(RenderChannel.Samples(held, rect))))
                from ran in cpu(state, Framed(pipeline, rect, staging, samples, output, guides, custom, fills, progress.Report))
                from written in IO.lift(() => RenderChannel.Written(target, rect, output))
@@ -164,8 +165,8 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
            from observed in (from doc in document from located in native select (doc, located))
                .Traverse(row => RenderJob.Observed(row.doc, row.located)).As().Map(static found => found.Flatten())
            let session = observed.Map(static run => run.Session) || native
-           from camera in (session.Traverse(static found => found.Camera).As()
-               | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraView>.None))).As()
+           from camera in session.Traverse(static found => found.Camera).As()
+               | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraView>.None))
            from previous in observed.Traverse(run => run.Job.PreviousCamera.Traverse(run.Session.Reframe).As()).As()
            from workflow in document.Traverse(static doc => EffectList.Workflow(doc)).As()
            from position in IO.lift(PipelinePosition.Of(PostEffectType, Id, toSeq(pipeline.ExecutionOrder()),
@@ -205,7 +206,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                     (true, _) => unit,
                     (_, true) => _result,
                     _ => _result = Fault.Unless(fraction is >= 0d and <= 1d, RhinoReason.OutOfRange, fraction)
-                        .Bind(_ => (int)(fraction * height) is var rows && (final || rows > _rows) ? Reported(_rows = rows) : Fin.Succ(unit)),
+                        .Bind(_ => (int)(fraction * height) is var rows && (final || rows > _rows) ? Reported(_rows = rows) : unit),
                 };
         });
 

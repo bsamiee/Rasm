@@ -65,10 +65,11 @@ public sealed class CaptureRegistration {
         ActiveSpace space = Viewports.SpaceIn(viewport) == Space.Page ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace;
         Guid view = viewport.Id;
         HashSet<int> shown = toHashSet(doc.Layers.Where(layer => !layer.IsDeleted && layer.IsVisible && layer.PerViewportIsVisible(view))
-            .Select(static layer => layer.LayerIndex));
-        return (toHashSet(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-                SpaceFilter = space, ViewportFilter = viewport, NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
-            }).Where(item => shown.Contains(item.Attributes.LayerIndex)).Select(static item => item.Id)),
+            .Select(static layer => layer.Index));
+        ObjectEnumeratorSettings visible = new() {
+            SpaceFilter = space, ViewportFilter = viewport, NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
+        };
+        return (toHashSet(doc.Objects.GetObjectList(visible).Where(item => shown.Contains(item.Attributes.LayerIndex)).Select(static item => item.Id)),
             toHashMap(doc.Objects.FindClippingPlanesForViewport(viewport, includeHidden: true)
                 .Select(static clip => (clip.Id, clip.ClippingPlaneGeometry.DataCRC(0u)))));
     }

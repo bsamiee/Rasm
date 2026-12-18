@@ -28,7 +28,7 @@ internal static class QueueCommands {
     private static IO<Unit> Queued(RhinoDoc doc)
         => from menu in Reload(doc, QueuedRender.Of(new RenderView.Active()))
            from shown in Shown(menu.Queue)
-           from looks in LookLibrary.Of(doc).Read
+           from looks in LookLibrary.Read(doc)
            from act in new Stages<Menu, RunAct>(menu, static _ =>
                    Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Queue.Prompt"), new ValueRequest<Unit>(new Domain<Unit>.Any()),
                        static _ => IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled)) with {
@@ -46,7 +46,7 @@ internal static class QueueCommands {
                    Property.Of(static (Menu menu) => menu.Draft.Clay, static clay => clay.Albedo),
                    Property.Of(static (Menu menu) => menu.Draft.Clay, static clay => clay.Roughness),
                ],
-               Commands = Commands(doc, looks.Head.IfNone(LookLibrary.Empty)),
+               Commands = Commands(doc, looks),
                Changed = (menu, commit) => Changed(doc, menu, commit),
                Executed = menu => Refreshed(doc, menu.Draft),
            }.Ask(doc).Map(static chosen => Some(chosen))

@@ -465,8 +465,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @discardableResult private func triggerZoomAction(_ action: CanvasZoomAction, anchor: CGPoint? = nil) -> Bool {
         let baseViewport = zoomFlight?.targetViewport ?? viewport
         let destination = action.applying(to: baseViewport, content: contentBounds, fit: fit, step: canvasStyle.zoomStepFactor, anchor: anchor)
-        switch action {
-        case .zoomIn, .zoomOut, .fit where allowsAnimatedZoom && destination != viewport && destination.scale != viewport.scale:
+        let animates = allowsAnimatedZoom && destination != viewport && destination.scale != viewport.scale
+        switch (action, animates) {
+        case (.zoomIn, true), (.zoomOut, true), (.fit, true):
             let now = CACurrentMediaTime()
             let inheritedVelocity: Double =
                 switch zoomFlight {

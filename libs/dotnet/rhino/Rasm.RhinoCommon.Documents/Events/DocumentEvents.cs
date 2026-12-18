@@ -232,15 +232,11 @@ public static unsafe partial class DocumentEvents {
                 >> HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static h => RhinoDoc.AfterTransformObjects += h, static h => RhinoDoc.AfterTransformObjects -= h)
                     .Choose(after => pending.TryRemove(after.TransformEventId, out TransformedObjects? moved) ? Some(moved) : Option<TransformedObjects>.None)
                     .Subscribe(deliver)
-                >> Closing.WithHeadless().Marks().Subscribe(serial => EvictTransforms(pending, serial))
-                >> UndoRedone.Marks().Subscribe(serial => EvictTransforms(pending, serial)))),
+                >> (Closing.WithHeadless().Marks() + UndoRedone.Marks()).Subscribe(serial => EvictTransforms(pending, serial)))),
         static moved => moved.Document);
 
-    private static void EvictTransforms(ConcurrentDictionary<uint, TransformedObjects> pending, uint serial) {
-        foreach ((uint key, TransformedObjects value) in pending)
-            if (value.Document == Some(serial))
-                ignore(pending.TryRemove(key, out _));
-    }
+    private static void EvictTransforms(ConcurrentDictionary<uint, TransformedObjects> pending, uint serial)
+        => toSeq(pending).Filter(entry => entry.Value.Document == Some(serial)).Iter(entry => ignore(pending.TryRemove(entry)));
 
     public static DocumentEvent<RhinoModifyObjectAttributesEventArgs> AttributesChanged { get; } =
         HostEvent.Of<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
@@ -341,32 +337,31 @@ public static unsafe partial class DocumentEvents {
 
     // --- [SOURCES]
 
-    private sealed class SharedWatcher(bool includeHeadlessDocuments) : IDisposable {
+    private sealed class SharedWatcher(bool includeHeadlessDocuments) {
         private readonly Lock _gate = new();
-        private EventWatcher? _watcher;
-        private int _subscribers;
+        private (EventWatcher? Watcher, int Count) _subscription;
 
-        internal IO<EventWatcher> Acquire
-            => Scopes.Acquired(
-                IO.lift(() => {
-                    lock (_gate) {
-                        _watcher ??= new EventWatcher(includeHeadlessDocuments);
-                        _subscribers++;
-                        return _watcher;
-                    }
-                }).OnMainThread,
-                _ => IO.lift(() => Close(static count => int.Max(0, count - 1))).OnMainThread);
+        internal IO<EventWatcher> Acquire => Scopes.Acquired(IO.lift(Open).OnMainThread, _ => IO.lift(Close).OnMainThread);
 
-        public void Dispose() => Close(static _ => 0);
-
-        private void Close(Func<int, int> remaining) {
-            EventWatcher? retired = null;
+        private EventWatcher Open() {
             lock (_gate) {
-                _subscribers = remaining(_subscribers);
-                if (_subscribers is 0) (retired, _watcher) = (_watcher, null);
+                EventWatcher watcher = _subscription.Watcher ?? new EventWatcher(includeHeadlessDocuments);
+                _subscription = (watcher, _subscription.Count + 1);
+                return watcher;
             }
+        }
 
-            retired?.Dispose();
+        private void Close() => Retire()?.Dispose();
+
+        private EventWatcher? Retire() {
+            lock (_gate) {
+                ((EventWatcher? Watcher, int Count) Remaining, EventWatcher? Retired) transition = _subscription switch {
+                    (var watcher, <= 1) => (default, watcher),
+                    (var watcher, var count) => ((watcher, count - 1), null),
+                };
+                _subscription = transition.Remaining;
+                return transition.Retired;
+            }
         }
     }
 

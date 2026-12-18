@@ -170,7 +170,7 @@ auto offset_within(const ON_Surface& surface,
             return current.splits.empty() && current.max_error <= tolerance ? finish() : refine();
         });
     };
-    return converge(Refinement_state{}, step).and_then([&] { return values::adopt(std::move(accepted)); });
+    return converge(step(Refinement_state{}), step).and_then([&] { return values::adopt(std::move(accepted)); });
 }
 
 auto offset_normal(const ON_Surface& surface,

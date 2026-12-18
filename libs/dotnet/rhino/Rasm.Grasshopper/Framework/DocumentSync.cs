@@ -7,6 +7,7 @@ using Rasm.Data.Files;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Persistence;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;

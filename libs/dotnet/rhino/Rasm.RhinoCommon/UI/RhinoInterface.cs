@@ -82,7 +82,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
 
     private IO<Option<TState>> Asked(RhinoDoc doc, StateSource<TState> held, TState initial)
         => (use(ShownInterface<TState>.Opened(this, doc, held, None))
-                .Bind(_ => new WidgetRequest<TState>(new WidgetDefinition<TState>(static _ => Widget.Empty),
+                .Bind(_ => new WidgetRequest<TState>(new WidgetDefinition<TState>(static _ => Widget.Empty) { Clock = Clock },
                     initial) { Source = held }.Asked(doc).Map(static answer => Some(answer)))
             | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<TState>.None)))
             .Bracket();
@@ -90,7 +90,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored, Atom<PanelState> presence) {
+internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored, Ref<PanelState> presence) {
     internal StateSource<SessionLayout> Layout
         => Preference.Of(
             stored.Read.Map(layout => layout with { Panel = presence.Value }),
@@ -100,7 +100,7 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read
            from visible in panel.Traverse(host => host.Visible(doc, isSelectedTab: true)).As()
-           from presence in atomIO(visible.Match(
+           let presence = Ref(visible.Match(
                Some: shown => (shown, saved.Panel) switch {
                    (true, _) => PanelState.Docked,
                    (false, var state) when state == PanelState.Docked => PanelState.Closed,
@@ -108,21 +108,29 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
                },
                None: () => saved.Panel))
            let dock = new DockedPane(doc, panel, stored, presence)
-           let opened = presence.SwapMaybeIO(current => Conversions.Present(current != PanelState.Docked, PanelState.Docked)).Map(unit)
+           let opened = dock.Transition(static current => Conversions.Present(current != PanelState.Docked, PanelState.Docked)).Map(unit)
            from watched in panel.Traverse(host => host.Shown(doc).Within(selected => selected ? opened : dock.Closed)).As()
            select dock;
 
-    internal IO<Unit> Closed => presence.SwapMaybeIO(current => current == PanelState.Docked ? Some(PanelState.Closed) : None).Map(unit);
+    internal IO<Unit> Closed => Transition(static current => Conversions.Present(current == PanelState.Docked, PanelState.Closed)).Map(unit);
 
     internal IO<Unit> Change(Func<PanelState, PanelState> change) => Layout.Write(new Commit<SessionLayout>(nameof(SessionLayout.Panel), layout => layout with { Panel = change(layout.Panel) }));
 
     internal IO<Unit> Apply(PanelState next)
-        => presence.ValueIO.Bind(prior => when(prior != next, Preference.Exchange(
-                presence.SwapIO(_ => next).Bind(_ => panel.Traverse(host => (prior == PanelState.Docked, next == PanelState.Docked) switch {
+        => Transition(current => Conversions.Present(current != next, next)).Bind(changed => changed.Match(
+            Some: prior => Preference.Exchange(
+                panel.Match(Some: host => (prior == PanelState.Docked, next == PanelState.Docked) switch {
                     (false, true) => host.Show(doc),
                     (true, false) => host.Close(doc),
                     _ => unitIO,
-                }).As()).Map(unit),
-                presence.SwapMaybeIO(current => Conversions.Present(current == next, prior)).Map(unit)).Map(unit)).As())
+                }, None: static () => unitIO),
+                Transition(current => Conversions.Present(current == next, prior)).Map(unit)).Map(unit),
+            None: static () => unitIO))
             .OnMainThread;
+
+    private IO<Option<PanelState>> Transition(Func<PanelState, Option<PanelState>> change)
+        => atomicIO(() => {
+            PanelState prior = presence.Value;
+            return change(prior).Map(next => (Before: prior, After: presence.Swap(_ => next)).Before);
+        });
 }

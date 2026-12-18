@@ -38,12 +38,6 @@
         "resolved": "5.6.0",
         "contentHash": "Kcobt3pnOdO0A+6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
-      "Microsoft.Net.Compilers.Toolset": {
-        "type": "Direct",
-        "requested": "[5.15.0-1.26577.1, )",
-        "resolved": "5.15.0-1.26577.1",
-        "contentHash": "N+xu67GhD8VWxD4AE2yzx5AZ4LbHMB4/+H8yjJJewELSV6KMWHAkEb3Eq/oyV3hWXDAe7QEZCJI9ly7hh65leA=="
-      },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
         "requested": "[18.13.4, )",
@@ -55,6 +49,12 @@
         "requested": "[10.0.16, 11.0.0)",
         "resolved": "10.0.16",
         "contentHash": "DuSNAk054wSvVTSOwPdYCNYgC6hODpWStaHZPCcAb7aSG6cBae8f9LTPwnNzzFxS97iWsFiwuWu7Y3TKb19csw=="
+      },
+      "NodaTime": {
+        "type": "Direct",
+        "requested": "[3.3.7, )",
+        "resolved": "3.3.7",
+        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
       },
       "PolySharp": {
         "type": "Direct",
@@ -496,7 +496,6 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.UI": "[0.1.0, )",
           "SkiaSharp": "[4.159.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
@@ -937,12 +936,6 @@
         "dependencies": {
           "NLog": "6.2.2"
         }
-      },
-      "NodaTime": {
-        "type": "CentralTransitive",
-        "requested": "[3.3.7, )",
-        "resolved": "3.3.7",
-        "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
       },
       "NodaTime.Serialization.SystemTextJson": {
         "type": "CentralTransitive",

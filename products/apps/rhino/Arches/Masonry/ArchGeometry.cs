@@ -40,8 +40,8 @@ internal static class ArchGeometry {
              from intrados in Scopes.Acquired(arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length))
              let courses = toSeq(Range(0, section.Ring.Count).GroupBy(section.Raised))
                  .Map(static course => (Raised: course.Key, Stones: toSeq(course).Strict())).Strict()
-             let cuts = courses.Map(course => Course(conditions, arch, section, intrados, course.Raised, course.Stones))
-             from cut in Scopes.Acquired(Scopes.Transfer(cuts).Map(static made => made.Flatten().Strict()))
+             from cut in Scopes.Acquired(Scopes.Transfer(courses.Map(course =>
+                 Course(conditions, arch, section, intrados, course.Raised, course.Stones))).Map(static made => made.Flatten().Strict()))
              let outlines = toSeq(courses.Bind(static course => course.Stones).Zip(cut).OrderBy(static row => row.First))
                  .Map(static row => row.Second).Strict()
              let depth = arch.Ring.Map(static ring => ring.Depth).IfNone(0d)

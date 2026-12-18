@@ -72,7 +72,7 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
             Seq<Assignment<TState>> alternates = LastByProperty(Alternate);
             Seq<Assignment<TState>> shared = fixedSteps.Filter(step => step.Property.Key != Property.Key).Strict();
             Seq<T> values = (Stops, StateShape.Of<T>()) switch {
-                ({ IsEmpty: false }, _) => Stops,
+                ( { IsEmpty: false }, _) => Stops,
                 (_, StateShape.Choice { Items: var items }) => items.Choose(static item => Typed(item.Item)),
                 (_, StateShape.Cases { Instances: var instances }) => instances.Choose(Typed),
                 (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) => Typed(item: true).ToSeq(),
@@ -93,7 +93,7 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
             Seq<Seq<CommandItem<Macro>>> groups = Groups.Strict();
             Seq<MacroStep.Assign> assigns = groups.Flatten()
                 .Bind(static item => item.Runs)
-                .Bind(static run => run.Alternate.ToSeq().Cons(run))
+                .Bind(static run => run.Cons(run.Alternate.ToSeq()))
                 .Bind(static run => run.Action.Steps)
                 .Choose(static step => step switch {
                     MacroStep.Assign assign => Some(assign),
@@ -128,10 +128,10 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
             Marked = assigned.IsEmpty
                 ? None
                 : DocumentMarks.Map(read => new Condition<Option<RhinoDoc>>(doc =>
-                        doc.Match(Some: open => read(open).Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state))), None: static () => IO.pure(value: false))) {
-                        Changed = doc => doc.Match(Some: open => HostEvent.Of(read(open).State.Changed), None: static () => HostEvent.Empty<Unit>()),
-                        Menus = true,
-                    })
+                    doc.Match(Some: open => read(open).Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state))), None: static () => IO.pure(value: false))) {
+                    Changed = doc => doc.Match(Some: open => HostEvent.Of(read(open).State.Changed), None: static () => HostEvent.Empty<Unit>()),
+                    Menus = true,
+                })
                     | Marks.Map(marks => Condition.Over((Option<RhinoDoc> _) => marks, state => assigned.ForAll(assignment => assignment.Holds(state))) with { Menus = true }),
         };
 }

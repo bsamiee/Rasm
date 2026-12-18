@@ -72,13 +72,10 @@ internal abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
 
     public ValueTask HandleAsync(HostSignal signal, DiagnoserActionParameters parameters, CancellationToken cancellationToken) => default;
 
-    public IEnumerable<Metric> ProcessResults(DiagnoserResults results) {
-        if (!_readings.TryGetValue(results.BenchmarkCase, out var held) || held.Measurements is not null)
-            return [];
-
-        _readings[results.BenchmarkCase] = (held.Reading, results.Measurements);
-        return Metrics(held.Reading);
-    }
+    public IEnumerable<Metric> ProcessResults(DiagnoserResults results)
+        => _readings.TryGetValue(results.BenchmarkCase, out (CaseReading Reading, IReadOnlyList<Measurement>? Measurements) held)
+            && held.Measurements is null && _readings.TryUpdate(results.BenchmarkCase, (held.Reading, results.Measurements), held)
+            ? Metrics(held.Reading) : [];
 
     public void DisplayResults(ILogger logger) { }
 
@@ -101,7 +98,7 @@ internal abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
     private protected virtual IEnumerable<Metric> Metrics(CaseReading reading) => [];
 
     private Option<SampleEntry> Samples(BenchmarkReport report) {
-        if (!_readings.TryGetValue(report.BenchmarkCase, out var held) || held.Measurements is null
+        if (!_readings.TryGetValue(report.BenchmarkCase, out (CaseReading Reading, IReadOnlyList<Measurement>? Measurements) held) || held.Measurements is null
             || !ReferenceEquals(held.Measurements, report.ExecuteResults.LastOrDefault()?.Measurements))
             return GetHandlerData(report.BenchmarkCase).HandlerType is null
                 ? None
@@ -133,10 +130,8 @@ file sealed class IterationSampleExporter(string source, Func<BenchmarkReport, O
 
     public async ValueTask ExportAsync(Summary summary, ILogger logger, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
-        ImmutableSortedDictionary<string, SampleEntry> samples = (from report in summary.Reports
-            where report.Success
-            from sample in samplesFor(report).ToSeq()
-            select (Name: FullNameProvider.GetBenchmarkName(report.BenchmarkCase), Sample: sample))
+        ImmutableSortedDictionary<string, SampleEntry> samples = summary.Reports.Where(static report => report.Success)
+            .SelectMany(report => samplesFor(report).ToSeq(), static (report, sample) => (Name: FullNameProvider.GetBenchmarkName(report.BenchmarkCase), Sample: sample))
             .ToImmutableSortedDictionary(static row => row.Name, static row => row.Sample, StringComparer.Ordinal);
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -169,10 +164,10 @@ public sealed class IterationEngineFactory : IEngineFactory {
 }
 
 file sealed class IterationEngine(IEngine engine, bool usesHostThread) : IEngine {
-    private static readonly AsyncLocal<IterationEngine?> Active = new();
+    private static readonly AsyncLocal<IterationEngine?> s_active = new();
     private readonly List<IDisposable> _recorders = [];
 
-    internal static IterationEngine? Current => Active.Value;
+    internal static IterationEngine? Current => s_active.Value;
 
     internal void Track(IDisposable recorder) => _recorders.Add(recorder);
 
@@ -184,12 +179,12 @@ file sealed class IterationEngine(IEngine engine, bool usesHostThread) : IEngine
     }
 
     private async ValueTask<RunResults> RunCoreAsync() {
-        IterationEngine? parent = Active.Value;
-        Active.Value = this;
+        IterationEngine? parent = s_active.Value;
+        s_active.Value = this;
         try {
             return await engine.RunAsync().ConfigureAwait(false);
         } finally {
-            Active.Value = parent;
+            s_active.Value = parent;
             _recorders.ForEach(static recorder => recorder.Dispose());
             _recorders.Clear();
         }
@@ -235,7 +230,7 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
         };
 
     internal string SerializeResults() {
-        var (reading, cancellation) = _completed ?? throw new InvalidOperationException("The iteration recorder has no completed launch.");
+        (CaseReading reading, CancellationToken cancellation) = _completed ?? throw new InvalidOperationException("The iteration recorder has no completed launch.");
         cancellation.ThrowIfCancellationRequested();
         return reading.Encode();
     }

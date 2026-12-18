@@ -160,12 +160,13 @@ public sealed unsafe record RenderJob {
     // --- [RUNS]
 
     public static IO<Seq<JobSnapshot>> Jobs
-        => IO.lift(static () => toSeq(s_running.Value)).Bind(static rows => rows.Traverse(static row =>
-            from session in row.Value.Current
-            from state in session.Traverse(static held => held.State).As()
-                | @catch(static error => error.Only(RhinoReason.Declined, RhinoReason.Missing), static _ => IO.pure(Option<RenderSessionState>.None))
-            select Optional(RhinoDoc.FromRuntimeSerialNumber(row.Key)).Map(document => new JobSnapshot(document, row.Value.Job, session, state))).As())
-            .Map(static rows => rows.Somes().Strict());
+        => from running in s_running.ValueIO
+           from rows in toSeq(running.AsIterable()).MapM(static row =>
+               from session in row.Value.Current
+               from state in session.Traverse(static held => held.State).As()
+                   | @catch(static error => error.Only(RhinoReason.Declined, RhinoReason.Missing), static _ => IO.pure(Option<RenderSessionState>.None))
+               select Optional(RhinoDoc.FromRuntimeSerialNumber(row.Key)).Map(document => new JobSnapshot(document, row.Value.Job, session, state)))
+           select rows.Somes().Strict();
 
     public static IO<Option<RenderSessionState>> Control(RhinoDoc doc, SessionControl control)
         => from active in IO.lift(() => s_running.Value.Find(doc.RuntimeSerialNumber).ToFin(Fault.Of(RhinoReason.Missing, doc.RuntimeSerialNumber)))

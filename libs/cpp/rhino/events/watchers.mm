@@ -185,14 +185,14 @@ public:
         });
     }
 
-    static auto send(Notice notice, rhino_headless_flags origin, bool post_first) -> void {
+    static auto send(Notice notice, bool post_first) -> void {
         const Callback callback;
         const auto enqueue = [&] {
             auto& queue = instance();
             return queue.gate_.run([&] { return std::cref(queue.pending_.emplace_back(std::move(notice))); });
         };
         const auto& held = (post_first ? values::contain(std::cref(notice), enqueue) : std::cref(notice)).get();
-        Notice::send(*held.listeners, held.event.encode(held.kind), origin, Delivery::inline_only);
+        Notice::send(*held.listeners, held.event.encode(held.kind), held.origin.value(), Delivery::inline_only);
     }
 
 private:
@@ -246,10 +246,11 @@ auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhin
         origin.and_then([&](rhino_headless_flags source) { return bracket && !recipients(*listeners, kind, source, Delivery::inline_only).empty() ? std::optional{source} : std::nullopt; });
     const auto delivery = origin && bracket ? Delivery::posted_only : Delivery::all;
     const bool post = !origin || !recipients(*listeners, kind, *origin, delivery).empty();
-    auto pending = post || inline_origin ? std::optional{Notice{.listeners = listeners, .event = std::move(event), .kind = kind, .origin = origin, .delivery = delivery}} : std::nullopt;
-    std::ranges::for_each(pending, [&](Notice& notice) {
-        return inline_origin ? Queue::send(std::move(notice), *inline_origin, post) : Queue::post(std::move(notice));
-    });
+    Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .origin = origin, .delivery = delivery};
+    const auto enqueue = [](Notice message, bool) static { Queue::post(std::move(message)); };
+    const auto discard = [](Notice, bool) static {};
+    const auto deliver = inline_origin ? Queue::send : post ? +enqueue : +discard;
+    deliver(std::move(notice), post);
 }
 
 auto Watcher::vote(std::span<const std::int32_t> layers, const Event& event) -> std::optional<std::vector<std::int32_t>> {

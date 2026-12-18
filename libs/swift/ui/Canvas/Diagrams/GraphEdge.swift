@@ -412,12 +412,12 @@ public enum GraphEdgeRouter: Sendable {
         let relevantRaw = relevant.map(\.0)
         let relevantInflated = relevant.map(\.1)
 
-        let directX = [start.x, end.x] + relevantInflated.flatMap { [$0.minX, $0.maxX] }
-            + [min(start.x, end.x) - clearance * 2, max(start.x, end.x) + clearance * 2]
-        let directY = [start.y, end.y] + relevantInflated.flatMap { [$0.minY, $0.maxY] }
-            + [min(start.y, end.y) - clearance * 2, max(start.y, end.y) + clearance * 2]
-        let xs = deduplicatedCoordinates(directX)
-        let ys = deduplicatedCoordinates(directY)
+        let outerX = [min(start.x, end.x) - clearance * 2, max(start.x, end.x) + clearance * 2]
+        let outerY = [min(start.y, end.y) - clearance * 2, max(start.y, end.y) + clearance * 2]
+        let obstacleX = relevantInflated.flatMap { [ $0.minX, $0.maxX ] }
+        let obstacleY = relevantInflated.flatMap { [ $0.minY, $0.maxY ] }
+        let xs = deduplicatedCoordinates([start.x, end.x] + obstacleX + outerX)
+        let ys = deduplicatedCoordinates([start.y, end.y] + obstacleY + outerY)
 
         let startIX = nearestIndex(in: xs, to: start.x)
         let startIY = nearestIndex(in: ys, to: start.y)

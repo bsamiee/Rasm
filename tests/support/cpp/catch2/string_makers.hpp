@@ -5,7 +5,6 @@
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
-#include <concepts>
 #include <expected>
 #include <format>
 #include <string>
@@ -30,38 +29,12 @@ private:
     static auto reflected_name(Enum value) -> std::string {
         if constexpr (!magic_enum::is_magic_enum_supported) {
             return {};
+        } else if constexpr (magic_enum::enum_count<Enum>() == 0U) {
+            return {};
+        } else if constexpr (magic_enum::is_flags_enum_v<Enum>) {
+            return magic_enum::enum_flags_name<Enum, std::string>(value);
         } else {
-            const auto exact = [](Enum item) static -> magic_enum::string_view {
-                if constexpr (magic_enum::enum_count<Enum, magic_enum::as_common<>>() != 0U) {
-                    return magic_enum::enum_name<magic_enum::as_common<>>(item);
-                } else {
-                    return {};
-                }
-            }(value);
-            if constexpr (uses_flag_names()) {
-                if constexpr (magic_enum::enum_count<Enum, magic_enum::as_flags<>>() != 0U) {
-                    return exact.empty() ? magic_enum::enum_flags_name<Enum, std::string>(value) : std::string{exact};
-                }
-            }
-            return std::string{exact};
-        }
-    }
-
-    static consteval auto uses_flag_names() -> bool {
-        if constexpr (requires { magic_enum::customize::enum_range<Enum>::is_flags; }) {
-            return magic_enum::customize::enum_range<Enum>::is_flags;
-        }
-#ifndef MAGIC_ENUM_NO_AUTO_IS_FLAGS
-        else if constexpr (requires {
-                               { operator&(Enum{}, Enum{}) } -> std::same_as<Enum>;
-                           }) {
-            return requires {
-                { operator|(Enum{}, Enum{}) } -> std::same_as<Enum>;
-            };
-        }
-#endif
-        else {
-            return false;
+            return std::string{magic_enum::enum_name(value)};
         }
     }
 };

@@ -69,9 +69,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Arrangement.List list => Listed(Rows(), context, list),
             Arrangement.Form or Arrangement.Outline => Listed(Rows(), context, new Arrangement.List { Height = Sizing.Fill, ScrollChosenIntoView = true }),
             Arrangement.Frames frames => Frames(Rows(), context, frames),
-            Arrangement.Sheets sheets => ProjectedCard.Fit(sheets.Aspect, sheets.Tilt,
-                new SKSize(float.Min(context.Theme.Points(sheets.Width), context.Width * (float)sheets.WidthShare), float.PositiveInfinity))
-                .Map(projected => Sheets(Rows(), context.Theme, sheets, projected)).IfNone(static () => new Layers()),
+            Arrangement.Sheets sheets => Sheets(Rows(), context, sheets),
             Arrangement.Gallery gallery => Gallery(Rows(), context, gallery),
             Arrangement.Icons => Segmented(Rows(), static (row, _) => row.Item.Face.Icon.Map(static icon => (View)new Glyph(icon)).IfNone(() => new Text(row.Item.Face.Name))),
             Arrangement.Line or Arrangement.Sentence => Segmented(Rows(), (row, held) => Faced(context, row.Key, row.Item.Face, held, None).Stretched(PhysicalAxis.Horizontal)),
@@ -238,10 +236,11 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             ? Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.D1 + index) { Modifiers = KeyModifiers.None })
             : None;
         View name = Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 });
-        Option<View> caption = Arrangement is Arrangement.Sheets { Callouts: true } ? None : Some(name);
+        bool callout = Arrangement is Arrangement.Sheets { Callout.IsSome: true };
+        Option<View> caption = callout ? None : Some(name);
         Seq<View> body = Arrangement is Arrangement.Sheets ? [] : Bodied(face, held, row.Key, Layout, Relaid, Pictures);
         Item<T> shown = Arrangement is Arrangement.Sheets || film is { CaptionMin.IsSome: true }
-            ? face with { Actions = [], Note = Arrangement is Arrangement.Sheets { Callouts: true } ? None : face.Note }
+            ? face with { Actions = [], Note = callout ? None : face.Note }
             : face;
         View card = Card(shown, held, body, shortcut, Pictures, caption, overlay, film?.CaptionAlignment);
         return card with {
@@ -421,7 +420,21 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         }
     }
 
-    private View Sheets(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, SolvedTheme theme, Arrangement.Sheets sheets, ProjectedCard projected) {
+    private View Sheets(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context, Arrangement.Sheets sheets) {
+        SolvedTheme theme = context.Theme;
+        float rail = theme.Points(Gap.Cell);
+        float labelRoom = 7f * theme.Control;
+        Option<Side> callout = sheets.Callout.Map(side => side.Axis == PhysicalAxis.Horizontal && context.Width < labelRoom * 2f + rail
+            ? Side.Bottom : side);
+        bool beside = callout.Exists(static side => side.Axis == PhysicalAxis.Horizontal);
+        float offered = callout == sheets.Callout ? context.Width * (float)sheets.WidthShare : context.Width;
+        float width = float.Min(theme.Points(sheets.Width), beside ? float.Min(offered, context.Width - labelRoom - rail) : offered);
+        return ProjectedCard.Fit(sheets.Aspect, sheets.Tilt, new SKSize(width, float.PositiveInfinity))
+            .Map(projected => DrawSheets(rows, theme, sheets, projected, callout)).IfNone(() => Listed(rows, context, new Arrangement.List()));
+    }
+
+    private View DrawSheets(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, SolvedTheme theme, Arrangement.Sheets sheets, ProjectedCard projected,
+        Option<Side> callout) {
         float footprint = projected.Size.Height;
         float pitch = sheets.Pitch.Clamped(footprint, theme);
         float rise = sheets.Rise.Map(theme.Points).IfNone(0f);
@@ -451,25 +464,26 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Item<T> face = row.Item.Face;
             Snapshot<T> held = Held([row.Item.Item]);
             bool open = Chosen.Bind(static chosen => chosen.Value).Map(current => current.Holds(row.Key)).IfNone(() => Opened(row.Key));
-            View tile = Carded(row, index, BoxSizing.Content, new Look(StyleRole.Card) { States = open ? [StyleState.Chosen] : [] });
-            View projectedTile = projected.Drawn(tile, lift: Hover == Some(row.Key) ? rise : 0f);
-            View header = sheets.Callouts
-                ? new Flex(PhysicalAxis.Horizontal, new Layers {
-                    Style = new(face.Omitted ? StyleRole.Ring : StyleRole.Handle),
-                    BoxSizing = new BoxSizing(new Sizing.Fixed(dot), new Sizing.Fixed(dot)),
-                },
-                    new Flex(PhysicalAxis.Vertical, Seq(Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 }))
-                        + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
-                        Gap = Gap.Inner,
-                    }.Stretched(PhysicalAxis.Horizontal), rail, projectedTile) {
-                    Align = UnitPoint.Center,
-                    Gap = Gap.Inner,
-                    BoxSizing = projectedTile.BoxSizing with { Width = Sizing.Fill },
-                }
-                : projectedTile;
-            float extent = open || index == count - 1 ? float.Max(footprint, pitch) : pitch;
+            bool near = Hover.Exists(key => key.Within(row.Key));
+            View tile = Carded(row, index, BoxSizing.Content, new Look(StyleRole.Card) {
+                States = open ? [StyleState.Chosen] : near ? [StyleState.Hovered] : [],
+            });
+            View projectedTile = projected.Drawn(tile, lift: near ? rise : 0f);
+            View caption = new Flex(PhysicalAxis.Horizontal, new Layers {
+                Style = new(face.Omitted ? StyleRole.Ring : StyleRole.Handle),
+                BoxSizing = new BoxSizing(new Sizing.Fixed(dot), new Sizing.Fixed(dot)),
+            }, new Flex(PhysicalAxis.Vertical, Seq(Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label, MaxLines = 2 }))
+                + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 2 }).ToSeq()) {
+                Gap = Gap.Inner,
+            }.Stretched(PhysicalAxis.Horizontal)) { Align = UnitPoint.Center, Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
+            View header = callout.Map<View>(side => new Flex(side.Axis, side.Map(
+                near: Seq(caption, rail, projectedTile), far: Seq(projectedTile, rail, caption),
+                top: Seq(caption, projectedTile), bottom: Seq(projectedTile, caption))) { Align = UnitPoint.Center, Gap = Gap.Inner }
+                .Stretched(PhysicalAxis.Horizontal)).IfNone(projectedTile);
+            bool stackedCaption = callout.Exists(static side => side.Axis == PhysicalAxis.Vertical);
+            float extent = open || stackedCaption || index == count - 1 ? float.Max(footprint, pitch) : pitch;
             View shown = new Flex(PhysicalAxis.Vertical, header) {
-                BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(extent))),
+                BoxSizing = new BoxSizing(Sizing.Fill, stackedCaption ? Sizing.Content : new Sizing.Fixed(new Metric.Points(extent))),
             };
             Seq<View> body = open ? Bodied(face, held, row.Key, Layout, Relaid, Pictures) + Removal(row).ToSeq() : [];
             return new Flex(PhysicalAxis.Vertical, shown.Cons(body)) {

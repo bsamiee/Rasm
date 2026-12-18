@@ -62,15 +62,15 @@ int main(int count, char** words) {
 
 describe('bench executor', () => {
     it('builds the merge base through the bench task graph and lets a head matching it pass', async ({ measured }) => {
+        const comparisons: unknown = expect.arrayContaining([
+            expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'wall_ns', baselineMedian: 1000, candidateMedian: 1000, status: 'unchanged' }),
+            expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'alloc_count', baselineMedian: 0, candidateMedian: 0, status: 'unchanged' }),
+        ]);
+
         await expect(measured.run('release')).resolves.toStrictEqual({ success: true });
 
         expect(measured.restored()).toStrictEqual(['nx run kernels:build:release']);
-        expect(measured.published()).toMatchObject({
-            comparisons: expect.arrayContaining([
-                expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'wall_ns', baselineMedian: 1000, candidateMedian: 1000, status: 'unchanged' }),
-                expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'alloc_count', baselineMedian: 0, candidateMedian: 0, status: 'unchanged' }),
-            ]),
-        });
+        expect(measured.published()).toMatchObject({ comparisons });
     });
 
     it.for([

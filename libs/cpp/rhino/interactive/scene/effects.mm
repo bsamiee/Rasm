@@ -520,7 +520,7 @@ struct Capture {
                           | std::ranges::to<std::vector>();
             const auto ordered = [&] {
                 std::vector<Subject> result;
-                std::ranges::for_each(subjects_at(inset.objects, inset.geometry, std::nullopt), [&](Subject subject) { fresh(subject) ? result.push_back(std::move(subject)) : skip(); });
+                std::ranges::for_each(subjects_at(inset.objects, inset.geometry, std::nullopt), [&](Subject subject) { fresh(subject) ? result.push_back(subject) : skip(); });
                 result.append_range(styled | std::views::as_rvalue);
                 return result;
             };

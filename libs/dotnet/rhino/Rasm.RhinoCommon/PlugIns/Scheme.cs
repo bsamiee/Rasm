@@ -89,7 +89,7 @@ public sealed record SchemeDefinition {
                from applied in Layout.Match(
                    Some: layout => HostLifecycle.WhenInitialized(
                        IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-                           .Bind(document => document.Traverse(doc => layout.Restore(doc) >> recorded).As())
+                           .Bind((Option<RhinoDoc> document) => document.Traverse((RhinoDoc doc) => layout.Restore(doc) >> recorded).As())
                            .Map(unit)),
                    None: () => recorded)
                select unit).As()

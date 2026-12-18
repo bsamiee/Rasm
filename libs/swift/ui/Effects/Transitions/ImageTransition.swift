@@ -634,7 +634,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
             active = Active(
                 fromKey: flight.fromKey, fromSource: flight.fromSource, toKey: key, toSource: source, transition: flight.transition, startedAt: flight.startedAt, duration: flight.duration,
                 startProgress: flight.startProgress)
-        case let flight? where motionPolicy == .disabled || effectiveDuration <= 0:
+        case .some where motionPolicy == .disabled || effectiveDuration <= 0:
             presentedKey = key
             presentedSource = source
             active = nil

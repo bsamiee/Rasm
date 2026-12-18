@@ -93,7 +93,7 @@ public static class Details {
             from area in frame
             from detail in Added(page, title, area, projection)
             let target = new ViewportSet.One(new ViewportTarget.Detail(detail.Id, page.MainViewport.Id))
-            from configured in fit.Traverse(camera => camera.Apply(doc, target, new Redraw.Silent())).As()
+            from configured in fit.Traverse((CameraFit camera) => camera.Apply(doc, target, new Redraw.Silent())).As()
                     .Bind(_ => Written(doc, detail.Id, state.IfNone(static () => new DetailState()), boundary))
                 | @catch(error => Calls.Accepted(() => doc.Objects.Delete(detail.Id, quiet: true))
                     .MapFail(failed => Error.Many(error, failed)) >> IO.fail<Unit>(error))

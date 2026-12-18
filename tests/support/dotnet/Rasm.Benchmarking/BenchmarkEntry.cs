@@ -64,7 +64,12 @@ internal sealed partial class BenchProfile {
     public static readonly BenchProfile Smoke = new(nameof(Smoke), SmokeJobs);
     public static readonly BenchProfile Proxy = new(nameof(Proxy), ProxyJobs);
     public static readonly BenchProfile Analysis = new(nameof(Analysis), AnalysisJobs);
-    public static readonly BenchProfile Simd = new(nameof(Simd), SimdJobs);
+    public static readonly BenchProfile Simd = new(nameof(Simd), static (host, artifactsPath) => (host, RuntimeInformation.ProcessArchitecture) switch {
+        (not BenchHost.Headless, _) => throw new NotSupportedException("SIMD ablation requires a launched process that can read the DOTNET_Enable variables."),
+        (_, Architecture.Arm64) => Ablated(artifactsPath, "NoAdvSimd", "DOTNET_EnableAdvSimd"),
+        (_, Architecture.X64) => Ablated(artifactsPath, "NoAvx2", "DOTNET_EnableAvx2"),
+        (_, var architecture) => throw new PlatformNotSupportedException($"SIMD ablation names no instruction set for {architecture}."),
+    });
     public static readonly BenchProfile Trace = new(nameof(Trace), TraceJobs);
 
     [UseDelegateFromConstructor]
@@ -85,15 +90,6 @@ internal sealed partial class BenchProfile {
             ? throw new NotSupportedException("Disassembly reads a process RhinoBenchHost shares with Rhino, so Rhino suites take no analysis profile.")
             : Base(artifactsPath, Hosted(Short.WithId(nameof(Analysis)), host).AsDefault())
                 .AddDiagnoser(MemoryDiagnoser.Default, new DisassemblyDiagnoser(new DisassemblyDiagnoserConfig(maxDepth: 3, printSource: true)));
-
-    private static ManualConfig SimdJobs(BenchHost host, string artifactsPath)
-        => (host, RuntimeInformation.ProcessArchitecture) switch {
-            (not BenchHost.Headless, _) => throw new NotSupportedException(
-                "SIMD ablation sets DOTNET_Enable* variables only a launched process reads, so hosted suites take no simd profile."),
-            (_, Architecture.Arm64) => Ablated(artifactsPath, "NoAdvSimd", "DOTNET_EnableAdvSimd"),
-            (_, Architecture.X64) => Ablated(artifactsPath, "NoAvx2", "DOTNET_EnableAvx2"),
-            (_, var architecture) => throw new PlatformNotSupportedException($"SIMD ablation names no instruction set for {architecture}."),
-        };
 
     private static ManualConfig TraceJobs(BenchHost host, string artifactsPath)
         => Base(artifactsPath, Hosted(Short.WithEngineFactory(Iterations).WithId(nameof(Trace)), host).AsDefault())
@@ -156,8 +152,35 @@ file sealed class BenchmarkCases : IValidator {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class BenchmarkEntry {
-    public static Task<int> RunAsync(Assembly assembly, string[] args, BenchHost host, string? launchDirectory = null,
-        IFilter? filter = null, Func<IO<int>, IO<int>>? session = null, CancellationToken cancellationToken = default)
+    public static async Task<int> RunConsoleAsync(Assembly assembly, string[] args, BenchHost host, string? launchDirectory = null,
+        IFilter? filter = null, Func<IO<int>, IO<int>>? session = null) {
+        using CancellationTokenSource cancellation = new();
+        TaskCompletionSource<bool> interrupted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ConsoleCancelEventHandler interrupt = (_, signal) => {
+            signal.Cancel = true;
+            _ = interrupted.TrySetResult(true);
+        };
+        Task forwarding = ForwardCancellationAsync();
+        Console.CancelKeyPress += interrupt;
+        try {
+            return await RunAsync(assembly, args, host, cancellation.Token, launchDirectory, filter, session).ConfigureAwait(false);
+        } finally {
+            Console.CancelKeyPress -= interrupt;
+            _ = interrupted.TrySetResult(false);
+            await forwarding.ConfigureAwait(false);
+        }
+
+        async Task ForwardCancellationAsync() {
+            try {
+                await (await interrupted.Task.ConfigureAwait(false) ? cancellation.CancelAsync() : Task.CompletedTask).ConfigureAwait(false);
+            } catch (AggregateException error) {
+                Console.Error.WriteLine(error);
+            }
+        }
+    }
+
+    public static Task<int> RunAsync(Assembly assembly, string[] args, BenchHost host, CancellationToken cancellationToken, string? launchDirectory = null,
+        IFilter? filter = null, Func<IO<int>, IO<int>>? session = null)
         => cancellationToken.IsCancellationRequested ? Task.FromResult(130) : RunConfiguredAsync(assembly, args, host, launchDirectory, filter, session, cancellationToken);
 
     private static async Task<int> RunConfiguredAsync(Assembly assembly, string[] args, BenchHost host, string? launchDirectory,
@@ -212,11 +235,10 @@ public static class BenchmarkEntry {
 
         async ValueTask<int> MeasureAsync(IConfig commandLine, CommandLineOptions options) {
             ManualConfig? hostedConfig = host is BenchHost.Headless ? null : ManualConfig.Union(config, commandLine);
-            string? refusal = (hostedConfig?.GetJobs().FirstOrDefault(static job => !BenchProfile.UsesHostThread(job)), hostedConfig is not null && options.ApplesToApples) switch {
-                ({ } incompatible, _) => HostThreadRequired(host, incompatible.ResolvedId),
-                (_, true) => "Apples-to-apples comparison requires multiple jobs. Use a headless suite for that comparison.",
-                _ => null,
-            };
+            Job? incompatible = hostedConfig?.GetJobs().FirstOrDefault(static job => !BenchProfile.UsesHostThread(job));
+            string? refusal = incompatible is not null ? HostThreadRequired(host, incompatible.ResolvedId)
+                : hostedConfig is not null && options.ApplesToApples ? "Apples-to-apples comparison requires multiple jobs. Use a headless suite for that comparison."
+                : null;
             return refusal is null ? await MeasureConfiguredAsync(hostedConfig).ConfigureAwait(false) : Refuse(refusal);
         }
 

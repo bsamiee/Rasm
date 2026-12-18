@@ -173,13 +173,13 @@ public static class ActiveCommands {
                        select live)
                    from scope in IO.env
                    from answer in atomIO(Option<Fin<Unit>>.None)
-                   from invoked in IO.lift(() => Try.lift(() => Command.RunProxyCommand((_, _, _) => {
-                           Fin<Unit> outcome = Session.Run(body.Scoped(Some(scope)));
-                           ignore(answer.Swap(_ => Some(outcome)));
-                           return outcome.ToResult().IfFail(Result.Failure);
-                       }, open, data: null)).Run()
+                   from invoked in IO.lift(Fin<Unit> () => Try.lift(() => Command.RunProxyCommand((RhinoDoc _, RunMode _, object _) => {
+                       Fin<Unit> outcome = Session.Run(body.Scoped(Some(scope)));
+                       ignore(answer.Swap(_ => Some(outcome)));
+                       return outcome.ToResult().IfFail(Result.Failure);
+                   }, open, data: null)).Run()
                        .MapFail(error => error.HasException<ApplicationException>() ? Fault.Of(RhinoReason.Unavailable, open.RuntimeSerialNumber, inner: error) : error))
-                   from outcome in IO.lift(() => answer.Value.IfNone(() => Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber)))
+                   from outcome in IO.lift(Fin<Unit> () => answer.Value.IfNone(() => Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber)))
                    select outcome).OnMainThread
             select ran).Bracket();
 
@@ -203,7 +203,10 @@ public static class ActiveCommands {
             Conversions.Present(args.CommandHelpURL),
             Conversions.Present(args.CommandPluginName),
             args.CommandIsHiddenFromUser,
-            phase is CommandPhase.Ended ? Some(args.CommandResult) : None,
+            phase switch {
+                CommandPhase.Begun => None,
+                CommandPhase.Ended => Some(args.CommandResult),
+            },
             ReadStack());
 }
 
@@ -273,7 +276,7 @@ public abstract class SelectionHost : SelCommand {
         Option<long> frame = SelectionFrames.Current;
         Option<uint> docSerial = Conversions.Serial(rhObj.Document);
         uint objectSerial = rhObj.RuntimeSerialNumber;
-        HashSet<long> live = SelectionFrames.Live;
+        LanguageExt.HashSet<long> live = SelectionFrames.Live;
         ignore(_pending.Swap(held => (held.Entries.Filter((key, _) => key != frame && key.Exists(live.Contains)), None)));
         return Answered(rhObj) switch {
             SelectionAnswer.Whole => true,
@@ -374,7 +377,7 @@ internal static class SelectionFrames {
 
     internal static Option<long> Current => s_stack.Value.Head;
 
-    internal static HashSet<long> Live => toHashSet(s_stack.Value);
+    internal static LanguageExt.HashSet<long> Live => toHashSet(s_stack.Value);
 
     internal static Unit EnsureAttached() => HostUtils.RunningInRhino ? s_hooked.Value : unit;
 }

@@ -31,5 +31,4 @@
     <ItemGroup Label="Testing">
         <PackageReference Include="BenchmarkDotNet" />
     </ItemGroup>
-
 </Project>

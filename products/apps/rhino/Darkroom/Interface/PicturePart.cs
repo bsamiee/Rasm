@@ -103,28 +103,22 @@ internal static class PicturePart {
            select (point, sample);
 
     private static (Widget Handles, Option<PictureKind> Picture) Part(WidgetState<DarkroomState> room, GradedFrame frame, PictureTool.Part tool, Effect effect) {
-        CultureInfo culture = RhinoQuantities.Of(room.Document).Culture;
-        Coverage mask = effect.Where;
-        if (!Available(room.Value, tool.By))
-            return (Widget.Empty, Preview(room.Value, frame, effect.Id, mask));
-
-        if (tool.By == PartBy.Light) {
-            Bound<double> low = room.Of(PartLight(culture, effect.Id, first: true));
-            Bound<double> high = room.Of(PartLight(culture, effect.Id, first: false));
-            return (LightBar(frame.Camera.Sheet, low.Value.ToSeq().Map(_ => low) + high.Value.ToSeq().Map(_ => high)),
-                Preview(room.Value, frame, effect.Id, mask));
-        }
-
-        return tool.By == PartBy.Hue ? Coloring(room, frame, effect) : tool.By == PartBy.Gradient
-            ? (PartGradient(room, frame.Camera.Sheet, effect), Preview(room.Value, frame, effect.Id, mask))
-            : tool.By == PartBy.Distance
-            ? (from range in frame.DepthRange
-               let start = (range.Near + range.Far) / 2d
-               let layer = DistanceLayer(effect.Where, start)
-               select (FloorLines(frame, room.Of(PartDistance(culture, effect.Id, start)),
-                   (at, first) => PartDistanceText(RhinoQuantities.Of(room.Document), layer, at)), Preview(room.Value, frame, effect.Id, mask, dim: false)))
-              .IfNone((Widget.Empty, Preview(room.Value, frame, effect.Id, mask)))
-            : Picking(room, frame, tool.By, effect);
+        QuantityFormat quantities = RhinoQuantities.Of(room.Document);
+        (Widget, Option<PictureKind>) Isolated(Widget handles, bool dim = true)
+            => (handles, Preview(room.Value, frame, effect.Id, effect.Where, dim));
+        return tool.By switch {
+            _ when !Available(room.Value, tool.By) => Isolated(Widget.Empty),
+            var mode when mode == PartBy.Hue => Coloring(room, frame, effect),
+            var mode when mode == PartBy.Gradient => Isolated(PartGradient(room, frame.Camera.Sheet, effect)),
+            var mode when mode == PartBy.Light => Isolated(LightBar(frame.Camera.Sheet, Seq(true, false)
+                .Map(first => room.Of(PartLight(quantities.Culture, effect.Id, first))).Filter(static bound => bound.Value.IsSome))),
+            var mode when mode == PartBy.Distance => (from range in frame.DepthRange
+                let start = (range.Near + range.Far) / 2d
+                let layer = DistanceLayer(effect.Where, start)
+                select Isolated(FloorLines(frame, room.Of(PartDistance(quantities.Culture, effect.Id, start)),
+                    (at, _) => PartDistanceText(quantities, layer, at)), dim: false)).IfNone(() => Isolated(Widget.Empty)),
+            _ => Picking(room, frame, tool.By, effect),
+        };
     }
 
     private static (Widget Handles, Option<PictureKind> Picture) Coloring(WidgetState<DarkroomState> room, GradedFrame frame, Effect effect) {

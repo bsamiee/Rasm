@@ -50,7 +50,7 @@ internal static class DarkroomInterface {
         new Metric.Points(470f),
         Factor.Unit,
         new Limits(Some<Metric>(new Metric.Points(36f)), Some<Metric>(new Metric.Points(94f)))) {
-        Callouts = true,
+        Callout = Side.Far,
     };
 
     internal static Arrangement.Gallery Gallery { get; } = new() {

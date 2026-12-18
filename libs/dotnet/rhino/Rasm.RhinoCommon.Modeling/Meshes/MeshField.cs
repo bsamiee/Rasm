@@ -73,7 +73,7 @@ public sealed record MeshFieldTopology(
         int[][] adjacent = [.. Enumerable.Range(0, mesh.TopologyEdges.Count).Select(edge => mesh.TopologyEdges.GetConnectedFaces(edge) ?? [])];
         int[] fans = [.. Enumerable.Range(0, vertices).Select(vertex => {
             int[][] incident = [.. (mesh.TopologyVertices.ConnectedEdges(vertex) ?? [])
-                .Where(edge => (uint)edge < (uint)adjacent.Length).Select(edge => adjacent[edge])];
+                .Where(edge => edge >= 0 && edge < adjacent.Length).Select(edge => adjacent[edge])];
             return CountComponents(incident, incident.SelectMany(static attached => attached).Distinct());
         })];
         int naked = adjacent.Count(static attached => attached.Length is 1);

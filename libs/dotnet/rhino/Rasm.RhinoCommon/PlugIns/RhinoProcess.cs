@@ -58,27 +58,30 @@ public static class RhinoProcess {
 
     private static IO<Unit> ConfigureEnvironment(RhinoStart start, IDictionary<string, string?> target)
         => IO.lift(() => {
-            start.ProfileDirectory.Iter(folder => {
-                string profile = Directory.CreateDirectory(folder.To()).FullName;
-                if (OperatingSystem.IsMacOS()) {
-                    target["HOME"] = profile;
-                    target["CFFIXED_USER_HOME"] = profile;
-                } else if (OperatingSystem.IsWindows()) {
-                    target["USERPROFILE"] = profile;
-                    target["APPDATA"] = Directory.CreateDirectory(Path.Join(profile, "AppData", "Roaming")).FullName;
-                    target["LOCALAPPDATA"] = Directory.CreateDirectory(Path.Join(profile, "AppData", "Local")).FullName;
-                }
+            StringComparer comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            Seq<KeyValuePair<string, string?>> profile = start.ProfileDirectory.ToSeq().Bind<KeyValuePair<string, string?>>(folder => {
+                string location = Directory.CreateDirectory(folder.To()).FullName;
+                return (OperatingSystem.IsMacOS(), OperatingSystem.IsWindows()) switch {
+                    (true, _) => [new("HOME", location), new("CFFIXED_USER_HOME", location)],
+                    (_, true) => [
+                        new("USERPROFILE", location),
+                        new("APPDATA", Directory.CreateDirectory(Path.Join(location, "AppData", "Roaming")).FullName),
+                        new("LOCALAPPDATA", Directory.CreateDirectory(Path.Join(location, "AppData", "Local")).FullName),
+                    ],
+                    (false, false) => [],
+                };
             });
-            toSeq(start.Environment.AsIterable()).Iter(pair => target[pair.Key] = pair.Value);
-            if (!start.PackageDirectories.IsEmpty) {
-                Seq<string> existing = target.TryGetValue(PackageDirectoriesVariable, out string? prior) && !string.IsNullOrWhiteSpace(prior)
-                    ? toSeq(prior.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    : [];
-                Seq<string> combined = toSeq((existing + start.PackageDirectories.Map(static folder => folder.To())).Distinct(StringComparer.Ordinal)).Strict();
-                target[PackageDirectoriesVariable] = string.Join(';', combined);
-            }
-
-            ProcessEnvironment.Inject(target, Session.Activities.Map(static source => source.Name).ToOption());
+            ImmutableDictionary<string, string?> requested = target.ToImmutableDictionary(comparer).SetItems(profile)
+                .SetItems(start.Environment.AsIterable().Select(static pair => KeyValuePair.Create(pair.Key, (string?)pair.Value)));
+            Seq<string> existing = Optional(requested.GetValueOrDefault(PackageDirectoriesVariable)).ToSeq()
+                .Bind(static text => toSeq(text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+            Dictionary<string, string?> configured = new(start.PackageDirectories.IsEmpty
+                ? requested
+                : requested.SetItem(PackageDirectoriesVariable,
+                    string.Join(';', (existing + start.PackageDirectories.Map(static folder => folder.To())).AsEnumerable().Distinct(StringComparer.Ordinal))), comparer);
+            _ = ProcessEnvironment.Inject(configured, Session.Activities.Map(static source => source.Name).ToOption());
+            target.Clear();
+            return toSeq(configured).Iter(pair => target.Add(pair.Key, pair.Value));
         });
 
     // --- [MACOS]

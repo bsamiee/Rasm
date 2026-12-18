@@ -220,34 +220,31 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                     staged,
                     Seq(faceIndex),
                     new SubDCorrespondence.Exact(loop.Map(edge => (edge.ComponentIndex(), faceIndex)).Strict()))),
-            Bridge bridge => IO.lift(() => Paired(staged, bridge.From, bridge.To).Bind(pair => {
+            Bridge bridge => IO.lift(() => Paired(staged, bridge.From, bridge.To).Bind<SubDEditResult>(pair => {
                 HashSet<uint> existingEdges = report
                     ? toHashSet((pair.First + pair.Second)
-                        .Bind(static edge => Seq(edge.VertexFrom, edge.VertexTo))
+                        .SelectMany(static edge => Seq(edge.VertexFrom, edge.VertexTo))
                         .DistinctBy(static vertex => vertex.Id)
-                        .Bind(static vertex => toSeq(Enumerable.Range(0, vertex.EdgeCount).Select(vertex.EdgeAt)))
-                        .Map(static edge => edge.Id))
-                    : HashSet<uint>.Empty;
+                        .SelectMany(static vertex => Enumerable.Range(0, vertex.EdgeCount).Select(vertex.EdgeAt))
+                        .Select(static edge => edge.Id))
+                    : HashSet<uint>();
                 Seq<SubDEdge> opposite = bridge.To.Closed ? pair.Second.Take(1) + pair.Second.Tail.Rev() : pair.Second.Rev();
-                return pair.First.Map((edge, index) => (From: edge, To: opposite[index], Index: index))
-                    .TraverseM(sides => Rung(staged, sides)).As().Map(rungs => {
-                        staged.Edges.SetEdgeTags(rungs.Bind(static rung => Seq(rung.Up, rung.Down)).DistinctBy(static edge => edge.Id), bridge.EdgeTag);
-                        staged.Edges.SetEdgeTags(pair.First + pair.Second, bridge.BoundaryTag);
-                        staged.ClearEvaluationCache();
-                        if (!report)
-                            return new SubDEditResult(staged, [], new SubDCorrespondence.Exact([]));
-                        Seq<ComponentIndex> addedEdges = rungs
-                            .Bind(static rung => Seq(rung.Up, rung.Down))
-                            .DistinctBy(static edge => edge.Id)
-                            .Filter(edge => !existingEdges.Contains(edge.Id))
-                            .Map(static edge => edge.ComponentIndex())
-                            .Strict();
-                        Seq<ComponentIndex> addedFaces = rungs.Map(static rung => rung.Face.ComponentIndex()).Strict();
+                return Calls.Each(pair.First, (edge, index) => Rung(staged, (edge, opposite[index], index))).Map(rungs => {
+                    Seq<SubDEdge> bridges = toSeq(rungs.Bind(static rung => Seq(rung.Up, rung.Down)).DistinctBy(static edge => edge.Id)).Strict();
+                    staged.Edges.SetEdgeTags(bridges, bridge.EdgeTag);
+                    staged.Edges.SetEdgeTags(pair.First + pair.Second, bridge.BoundaryTag);
+                    staged.ClearEvaluationCache();
+                    return report ? Mapped() : new SubDEditResult(staged, [], new SubDCorrespondence.Exact([]));
+
+                    SubDEditResult Mapped() {
+                        Seq<ComponentIndex> added = bridges.Filter(edge => !existingEdges.Contains(edge.Id))
+                            .Map(static edge => edge.ComponentIndex()) + rungs.Map(static rung => rung.Face.ComponentIndex());
                         Seq<(ComponentIndex Source, ComponentIndex Target)> pairs = rungs
                             .Bind(static rung => Seq((rung.From.ComponentIndex(), rung.Face.ComponentIndex()), (rung.To.ComponentIndex(), rung.Face.ComponentIndex())))
                             .Strict();
-                        return new SubDEditResult(staged, addedEdges + addedFaces, new SubDCorrespondence.Exact(pairs));
-                    });
+                        return new SubDEditResult(staged, added.Strict(), new SubDCorrespondence.Exact(pairs));
+                    }
+                });
             })),
             Weld weld => IO.lift(() => Paired(staged, weld.Kept, weld.Dropped)
                     .Bind(_ => Fault.Unless(weld.Location is >= 0d and <= 1d, RhinoReason.OutOfRange, weld.Location))
@@ -391,7 +388,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                     };
                     return (added, correspondence);
                 }))
-            : Native.Value<byte>(this, _ => Apply(default, null), staged)
+            : Native.Value<byte>(this, _ => Apply(default, correspondence: null), staged)
                 .Map(static _ => (Seq<ComponentIndex>(), (SubDCorrespondence)new SubDCorrespondence.Unknown()));
     }
 }

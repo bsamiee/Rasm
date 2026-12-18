@@ -157,9 +157,9 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
         """Holds the request cell, the screen switch, the queue feed, the chart over the Viewer image refreshed by its signal and switch, and the invalidations of requests covering uncached content."""
         signal = Signal()
-        overlay = overlaid(DrawingPart(read=partial(self.chart, identity), drawn=Chart.drawn), _VIEWER, (signal, (ResponseChart, "shown")))
+        overlay = overlaid(DrawingPart(read=partial(self.chart, identity), drawn=Chart.drawn), _VIEWER, (signal, (_CHARTED, "shown")))
         with Latest.invalidating(identity, _LATEST, lambda request, _scene: not request.sampling.cached, signal.fired) as lifecycle:
-            yield Ok((*lifecycle, _CHARTED, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.drawing.area)), overlay))
+            yield Ok((*lifecycle, PreviewScene(), PreviewFeed(feed=partial(self.fed, signal, overlay.drawing.area)), overlay))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

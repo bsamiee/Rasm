@@ -83,13 +83,12 @@ public readonly record struct PixelFormat(PixelPrecision Precision, ChannelLayou
 
     public int AlignedRowStride(int width, int alignment = 16) {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(alignment, 1);
-        if (!int.IsPow2(alignment)) throw new ArgumentOutOfRangeException(nameof(alignment));
-
-        long row = (long)width * BytesPerPixel;
-        long mask = alignment - 1L;
-        return checked((int)((row + mask) & ~mask));
+        return int.IsPow2(alignment)
+            ? checked((int)AlignedRowBytes(width, alignment))
+            : throw new ArgumentOutOfRangeException(nameof(alignment));
     }
+
+    internal long AlignedRowBytes(int width, int alignment) => ((long)width * BytesPerPixel + alignment - 1L) & -(long)alignment;
 
     public long BufferByteLength(PixelExtent extent, int byteStride) {
         ArgumentOutOfRangeException.ThrowIfLessThan(byteStride, RowBytes(extent.Width));

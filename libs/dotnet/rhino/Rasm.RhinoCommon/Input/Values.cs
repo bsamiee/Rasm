@@ -49,20 +49,16 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
         => (Allowed, this, answered) switch {
             (Domain<Unit>.Any, _, _) => asked.Run(doc, static () => new GetOption(), static (getter, _) => IO.lift(getter.Get), static _ => []),
             (Domain<T>.Measured { Scale: { Notation: Notation.Spatial { Power: 1 } } scale }, _, _) when asked.Bare
-                => from space in ActiveSpace(doc)
-                   from units in DocumentUnits.Read(doc, space)
-                   from answer in asked.Closed(IO.lift(() => (RhinoGet.GetDistance(asked.Shown,
+                => ActiveSpace(doc).Bind(space => DocumentUnits.Read(doc, space).Bind(units =>
+                   asked.Closed(IO.lift(() => (RhinoGet.GetDistance(asked.Shown,
                            Conversions.Unset(Default.Bind(Domain.Number).Map(based => scale.Notation.Shown(based, units.Length))),
                            out double distance), distance)),
-                       distance => Numbered(doc, space, scale.Notation.Based(distance, units.Length), gotDefault: false).Bind(answered))
-                   select answer,
+                       distance => Numbered(doc, space, scale.Notation.Based(distance, units.Length), gotDefault: false).Bind(answered)))),
             (Domain<T>.Measured { Scale.Notation: Notation.Angle }, _, _) when asked.Bare
-                => from space in ActiveSpace(doc)
-                   from answer in asked.Closed(
+                => ActiveSpace(doc).Bind(space => asked.Closed(
                        IO.lift(() => (RhinoGet.GetAngle(asked.Shown, Point3d.Unset, Point3d.Unset,
                            Conversions.Unset(Default.Bind(static held => Domain.Number(held))), out double radians), radians)),
-                       radians => Numbered(doc, space, radians, gotDefault: false).Bind(answered))
-                   select answer,
+                       radians => Numbered(doc, space, radians, gotDefault: false).Bind(answered))),
             (Domain<T>.Measured { Scale: var scale }, _, _) => Counted(doc, asked, scale, answered),
             (Domain<T>.Offered or Domain<T>.Any, _, _) when PromptOptions.Offered(Allowed) is { IsEmpty: false } items => Offered(doc, asked, items, Default, answered),
             (Domain<T>.Text or Domain<T>.Any, ValueRequest<string> text, Func<Entered<string>, IO<TOut>> then) => Typed(doc, asked, text, then),
@@ -142,7 +138,7 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
             : None)).Match(
                 Some: mode => IO.lift(() => Conversions.Known(mode).Bind(known =>
                     Conversions.Present(scripted
-                        ? RhinoGet.GetFileNameScripted(known, request.Default.IfNone(string.Empty))
+                        ? RhinoGet.GetFileNameScripted(known, Conversions.Unset(request.Default))
                         : RhinoGet.GetFileName(known, Conversions.Unset(request.Default), asked.Shown, parent: null)).ToFin(Errors.Cancelled)))
                     .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path)))),
                 None: () => scripted

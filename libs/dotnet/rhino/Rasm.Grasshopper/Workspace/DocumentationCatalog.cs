@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.UI;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Workspace;
 
@@ -46,14 +47,10 @@ public static class DocumentationCatalog {
         return Scopes.Acquired(
                 IO.lift(() => {
                     Folders.AddCustomDocumentationFolder(path, enabled);
-                    Docs.UpdateDatabase();
                     return path;
                 }).OnMainThread,
-                static registered => IO.lift(() => {
-                    Folders.RemoveCustomDocumentationFolder(registered);
-                    Docs.UpdateDatabase();
-                }).OnMainThread)
-            .Map(unit);
+                static registered => IO.lift(() => { Folders.RemoveCustomDocumentationFolder(registered); }).OnMainThread >> UpdateDatabase())
+            .Bind(_ => UpdateDatabase());
     }
 
     public static HostEvent<FileWatchEvent> WatchedFile(FilePath path)
@@ -78,24 +75,17 @@ public static class DocumentationCatalog {
         => PlugInReload.RegisterSoft(new SoftReloadStep(name, UpdateDatabase()));
 
     public static IO<int> WipeImageCaches(Seq<string> fragments = default)
-        => IO.lift(() => {
-            string cacheFolder = Folders.DocumentationCacheFolder;
-            if (string.IsNullOrWhiteSpace(cacheFolder) || !Directory.Exists(cacheFolder))
-                return Fin.Succ(0);
-
-            Seq<string> targets = toSeq(Directory.EnumerateFiles(cacheFolder, "*", SearchOption.AllDirectories))
-                .Filter(file => {
-                    string leaf = Path.GetFileName(file);
-                    return fragments.ForAll(fragment => leaf.Contains(fragment, StringComparison.OrdinalIgnoreCase));
-                })
-                .Strict();
-            return targets.FoldM(
-                0,
-                static (deleted, file) => Try.lift(() => {
-                    File.Delete(file);
-                    return deleted + 1;
-                }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, file, inner: error))).As();
-        }).Bind(deleted => UpdateDatabase().Map(_ => deleted));
+        => from files in IO.lift(() => Optional(Folders.DocumentationCacheFolder)
+               .Filter(Directory.Exists).ToSeq()
+               .Bind(static folder => toSeq(Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)))
+               .Filter(file => {
+                   string leaf = Path.GetFileName(file);
+                   return fragments.ForAll(fragment => leaf.Contains(fragment, StringComparison.OrdinalIgnoreCase));
+               }).Strict())
+           from removed in files.IterM(static file => IO.lift(() => Try.lift(() => File.Delete(file)).Run()
+               .MapFail(error => Fault.Of(RhinoReason.Unwritable, file, inner: error))))
+           from updated in UpdateDatabase()
+           select files.Count;
 
     public static IO<bool> BrowserVisible() => IO.lift(static () => Docs.BrowserVisible).OnMainThread;
 
@@ -119,10 +109,8 @@ public static class DocumentationCatalog {
     public static IO<Unit> OnImageRequest(Func<string, Option<Bitmap>> render)
         => Scopes.Acquired(
                 IO.lift(() => {
-                    EventHandler<ImageRequestEventArgs> handler = (_, args) => {
-                        if (args.Name is { Length: > 0 } imageName)
-                            render(imageName).Iter(args.Fulfill);
-                    };
+                    EventHandler<ImageRequestEventArgs> handler = (_, args)
+                        => Optional(args.Name).Filter(static name => name.Length > 0).Bind(render).Iter(args.Fulfill);
                     Docs.ImageRequest += handler;
                     return handler;
                 }).OnMainThread,
@@ -131,13 +119,14 @@ public static class DocumentationCatalog {
 
     public static IO<Seq<ObjectProxy>> UnspecifiedObjects()
         => IO.lift(static () => {
-            Seq<string> roots = (Seq(Folders.DocumentationFolder, Folders.DocumentationAuthoringFolder) + toSeq(Folders.DocumentationCustomFolders))
-                .Filter(static folder => !string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder))
+            FrozenSet<Guid> specified = Seq(Folders.DocumentationFolder, Folders.DocumentationAuthoringFolder)
+                .Concat(Folders.DocumentationCustomFolders)
+                .Where(Directory.Exists)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Strict();
-            HashSet<Guid> specified = toHashSet(roots.Bind(static root =>
-                toSeq(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-                    .Choose(static file => Guid.TryParse(Path.GetFileNameWithoutExtension(file), out Guid id) ? Some(id) : None)));
+                .SelectMany(static root => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                .Select(static file => Guid.TryParse(Path.GetFileNameWithoutExtension(file), out Guid id) ? Some(id) : None)
+                .Somes()
+                .ToFrozenSet();
             return toSeq(ObjectProxies.Proxies)
                 .Filter(proxy => !proxy.Obsolete && !specified.Contains(proxy.Id))
                 .Strict();
@@ -146,35 +135,11 @@ public static class DocumentationCatalog {
     // --- [LOCALISATION]
 
     public static CultureInfo LanguageToCulture(Language language)
-        => CultureInfo.GetCultureInfo(language switch {
-            Language.English => "en",
-            Language.Dutch => "nl",
-            Language.Czech => "cs",
-            Language.Hungarian => "hu",
-            Language.French => "fr",
-            Language.German => "de",
-            Language.Spanish => "es",
-            Language.Italian => "it",
-            Language.Greek => "el",
-            Language.Japanese => "ja",
-            Language.Korean => "ko",
-        });
+        => CultureInfo.GetCultureInfo(Translation.LanguageCode(language));
 
     public static Option<Language> CultureToLanguage(CultureInfo culture)
-        => culture.TwoLetterISOLanguageName.ToUpperInvariant() switch {
-            "EN" => Some(Language.English),
-            "NL" => Some(Language.Dutch),
-            "CS" => Some(Language.Czech),
-            "HU" => Some(Language.Hungarian),
-            "FR" => Some(Language.French),
-            "DE" => Some(Language.German),
-            "ES" => Some(Language.Spanish),
-            "IT" => Some(Language.Italian),
-            "EL" => Some(Language.Greek),
-            "JA" => Some(Language.Japanese),
-            "KO" => Some(Language.Korean),
-            _ => None,
-        };
+        => toSeq(Translation.SupportedLanguages).Find(language =>
+            string.Equals(Translation.LanguageCode(language), culture.TwoLetterISOLanguageName, StringComparison.OrdinalIgnoreCase));
 
     public static IO<Language> CurrentLanguage()
         => IO.lift(static () => Settings.PrimaryUiLanguage).OnMainThread;
@@ -186,13 +151,9 @@ public static class DocumentationCatalog {
         => IO.lift(() => { Settings.PrimaryUiLang.Value = (int)language; }).OnMainThread;
 
     public static IO<Language> SyncLanguageFromHost()
-        => IO.lift(static () => {
-            Language target = CultureToLanguage(LocalText.Culture).IfNone(Language.English);
-            if (Settings.PrimaryUiLanguage != target)
-                Settings.PrimaryUiLang.Value = (int)target;
-
-            return target;
-        }).OnMainThread;
+        => (from target in IO.lift(static () => CultureToLanguage(LocalText.Culture).IfNone(Language.English))
+            from changed in when(Settings.PrimaryUiLanguage != target, SetLanguage(target)).As()
+            select target).OnMainThread;
 
     public static HostEvent<Language> LanguageChanged { get; } = HostEvent.Of<EventArgs>(
             static handler => Settings.PrimaryUiLang.Changed += handler,

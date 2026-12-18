@@ -250,7 +250,7 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
     protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
         => address.Owner.Match<Fin<IO<IO<WatchSubscription>>>>(
             Some: plugIn => WatchSubscription.FromSource(channel, prefix, SettingsAddress.Saves(plugIn).OpenFeed().Map(feed =>
-                feed.Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at))))
+                feed.Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at)))))
                 .Map(IO.pure),
             None: () => Fault.Of(DataReason.Unsupported, (address, Channel: channel)));
 }

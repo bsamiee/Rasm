@@ -184,24 +184,26 @@ auto valid_point(const rhino_point& point) -> bool { return std::bit_cast<ON_3dP
 
 auto orthonormal_plane(const ON_3dPoint& origin, const ON_3dVector& dx, const ON_3dVector& dy) -> std::optional<ON_Plane> {
     const ON_3dVector normal = ON_CrossProduct(dx, dy);
-    const bool spans = origin.IsValid() && dx.IsValid() && dy.IsValid() && !dx.IsTiny() && !dy.IsTiny() && normal.IsValid() && !normal.IsTiny()
-                       && normal.Length() > ON_ZERO_TOLERANCE * dx.Length() * dy.Length();
+    const bool spans =
+        origin.IsValid() && dx.IsValid() && dy.IsValid() && !dx.IsTiny() && !dy.IsTiny() && normal.IsValid() && !normal.IsTiny() && normal.Length() > ON_ZERO_TOLERANCE * dx.Length() * dy.Length();
     ON_Plane reconstructed;
     return spans && reconstructed.CreateFromFrame(origin, dx, dy) && reconstructed.IsValid() ? std::optional{reconstructed} : std::nullopt;
 }
 
 auto morph_plane(const ON_SpaceMorph& morph, const ON_Plane& source, double tolerance) -> std::expected<ON_Plane, values::Rhino_error> {
-    ON_3dPoint origin;
+    ON_3dPoint evaluated = ON_3dPoint::UnsetPoint;
     ON_3dVector dr;
     ON_3dVector ds;
     ON_3dVector dt;
+    const bool differentiated = morph.Ev1Der(source.origin, evaluated, dr, ds, dt);
+    // The default SDK derivative can leave the evaluated point unset on success.
+    const ON_3dPoint origin = differentiated && evaluated.IsValid() ? evaluated : morph.MorphPoint(source.origin);
     const auto jacobian = [&] {
         const ON_3dVector dx = source.xaxis.x * dr + source.xaxis.y * ds + source.xaxis.z * dt;
         const ON_3dVector dy = source.yaxis.x * dr + source.yaxis.y * ds + source.yaxis.z * dt;
         return orthonormal_plane(origin, dx, dy);
     };
     const auto finite_difference = [&] {
-        origin = morph.MorphPoint(source.origin);
         return orthonormal_plane(origin, morph.MorphVector(source.origin, source.xaxis), morph.MorphVector(source.origin, source.yaxis)).or_else([&] {
             const double step = std::max(tolerance, 1.0e-4);
             const ON_3dPoint tip_x = morph.MorphPoint(source.origin + step * source.xaxis);
@@ -209,7 +211,7 @@ auto morph_plane(const ON_SpaceMorph& morph, const ON_Plane& source, double tole
             return tip_x.IsValid() && tip_y.IsValid() ? orthonormal_plane(origin, tip_x - origin, tip_y - origin) : std::nullopt;
         });
     };
-    return values::present(morph.Ev1Der(source.origin, origin, dr, ds, dt) ? jacobian() : finite_difference(), values::Rhino_error::declined);
+    return values::present(differentiated ? jacobian() : finite_difference(), values::Rhino_error::declined);
 }
 
 // --- [DEFINITIONS]

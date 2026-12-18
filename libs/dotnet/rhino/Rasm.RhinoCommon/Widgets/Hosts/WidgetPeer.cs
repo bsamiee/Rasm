@@ -181,7 +181,8 @@ internal sealed unsafe class WidgetPeer<TState>(
                    Primitive.Image { Of: var raster } => Some(raster),
                    Primitive.Inset.Pixels { Picture: var raster } => Some<DisplayImage>(raster),
                    Primitive.Inset.Model { Annotations: var annotations } => annotations.Map<DisplayImage>(static raster => raster),
-                   _ => None,
+                   CameraPicture or Primitive.Geometry or Primitive.Built or Primitive.Sector or Primitive.Path or Primitive.Samples or Primitive.Ruler or Primitive.Shape
+                       or Primitive.Label or Primitive.Field or Primitive.Burst or Primitive.Inset.Texture or Primitive.Painting or Primitive.Object or Primitive.Grip => None,
                })
                + shadows.Map(static shadow => shadow.Image))
            from handles in toSeq(images).Traverse(image => _images.Value.Find(image)
@@ -355,18 +356,19 @@ internal sealed unsafe class WidgetPeer<TState>(
            let values = new ReadOnlySpan<double>(raised.values, checked((int)raised.value_count)).ToArray()
            let columns = new ReadOnlySpan<uint>(raised.parts, checked((int)raised.part_count)).ToArray()
            let pressed = toHashMap(_pressed.Value)
-           from writes in IO.lift(() => shown.Bounds.Filter(row => pressed.ContainsKey(row.Bound.Key)
+           let changed = shown.Bounds.Filter(row => pressed.ContainsKey(row.Bound.Key)
                    || (System.Array.BinarySearch(columns, row.First) switch {
                        >= 0 => true,
                        var before => ~before < columns.Length && columns[~before] - row.First < row.Codec.Count,
-                   })).Choose(row => {
-               double[] next = System.Linq.Enumerable.Range((int)row.First, row.Codec.Count)
-                   .Select(index => System.Array.BinarySearch(columns, (uint)index) is >= 0 and var at ? values[at] : shown.Values.Span[index]).ToArray();
-               return Conversions.Present(pressed.ContainsKey(row.Bound.Key) || !next.AsSpan().SequenceEqual(shown.Values.Span.Slice((int)row.First, row.Codec.Count)),
-                   (row.Bound, row.Codec, Next: next));
-           }).Traverse(row => from write in row.Codec.Written(row.Bound, row.Next, phase)
-                              from cancel in row.Codec.Written(row.Bound, row.Next, EditPhase.Cancel)
-                              select (row.Bound.Key, Write: write, Cancel: cancel)).As())
+                   })).Choose(Option<(Bound Bound, BoundComponents Codec, double[] Next)> (row) => {
+                       double[] next = [.. System.Linq.Enumerable.Range((int)row.First, row.Codec.Count)
+                   .Select(index => System.Array.BinarySearch(columns, (uint)index) is >= 0 and var at ? values[at] : shown.Values.Span[index])];
+                       return Conversions.Present(pressed.ContainsKey(row.Bound.Key) || !next.AsSpan().SequenceEqual(shown.Values.Span.Slice((int)row.First, row.Codec.Count)),
+                           (Bound: row.Bound, Codec: row.Codec, Next: next));
+                   })
+           from writes in changed.MapM(row => IO.lift(() => from write in row.Codec.Written(row.Bound, row.Next, phase)
+                                                            from cancel in row.Codec.Written(row.Bound, row.Next, EditPhase.Cancel)
+                                                            select (Key: row.Bound.Key, Write: write, Cancel: cancel)))
            from kept in when(phase == EditPhase.Preview, _pressed.Exchange(_ => writes.Map(static row => (row.Key, row.Cancel))).Map(unit)).As()
            from written in source.Together(writes.Traverse(static row => row.Write).As().Map(static _ => unit))
            from released in when(phase == EditPhase.Commit, _pressed.Exchange(static _ => []).Map(unit)).As()

@@ -311,22 +311,19 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             double reach = radius * (whole ? 0.76d : 0.55d);
             return (orthographic ? DetailProjection.Fit(State.Arch.Facing, focus, fit, reach)
                 : DetailProjection.Fit(Viewport, focus, fit, reach, new Interval(whole ? 1d : 1.25d, joint ? 36d : 12d), State.Arch.At(inner[0])))
-                .Map(projection => {
-                Point2d Face(Complex point) => projection.Project(State.Arch.At(point));
-                Option<Primitive.Inset.Model> model = State.Owner != Guid.Empty && State.Arch == State.Placed
-                    ? Some(projection.Model(radius) with { Objects = [State.Owner] })
-                    : None;
-                Option<ColorBinding> fill = model.IsNone ? Some(Faded(s_ink, 0.34d)) : None;
-                ColorBinding contextInk = Faded(s_ink, model.IsSome ? 0.32d : 0.59d);
-                Seq<DetailMark> context = ArchGeometry.Faces(State.Arch, section).Map(face => face.Map(Face).Strict())
+                .Map(Drawing).IfNone(Widget.Empty);
+
+            Widget Drawing(DetailProjection projection) {
+                Arch arch = State.Arch;
+                Point2d Face(Complex point) => projection.Project(arch.At(point));
+                Seq<Seq<Point2d>> outlines = ArchGeometry.Faces(arch, section).Map(face => face.Map(Face).Strict())
                     .Filter(points => points.Min(static point => point.X) <= radius && points.Max(static point => point.X) >= -radius
-                        && points.Min(static point => point.Y) <= radius && points.Max(static point => point.Y) >= -radius)
-                    .Map<DetailMark>(points => new DetailMark.Path(points, contextInk, 0.9d) { Closed = true, Fill = fill });
+                        && points.Min(static point => point.Y) <= radius && points.Max(static point => point.Y) >= -radius).Strict();
                 Seq<DetailMark> marks = (key, joint && k > 0, block) switch {
                     (true, _, _) => Keyed(widget.Units, section, k, Face, first, tip, radius),
                     (_, true, _) => Opened(section, k, Face, first, second, radius),
                     (_, _, true) => Blocked(section, k, Face, wide ? None : Some(ring)),
-                    _ => Bearing(State.Arch, Face, new Joint(first, second), foot ? "Foot" : "Ring", radius),
+                    _ => Bearing(arch, Face, new Joint(first, second), foot ? "Foot" : "Ring", radius),
                 };
                 Readout title = (key, joint, block, foot) switch {
                     (true, _, _, _) => "Keystone projection",
@@ -335,8 +332,13 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                     (_, _, _, true) => "Springing section",
                     _ => "Ring section",
                 };
-                return Drawn(widget, State.Arch.At(second), radius, title, projection.PointsPerUnit, context + marks, model);
-                }).IfNone(Widget.Empty);
+                Option<Primitive.Inset.Model> image = State.Owner != Guid.Empty && arch == State.Placed
+                    ? Some(projection.Model(radius) with { Objects = [State.Owner] }) : None;
+                ColorBinding ink = Faded(s_ink, image.IsSome ? 0.32d : 0.59d);
+                Option<ColorBinding> fill = image.IsNone ? Some(Faded(s_ink, 0.34d)) : None;
+                Seq<DetailMark> context = outlines.Map<DetailMark>(points => new DetailMark.Path(points, ink, 0.9d) { Closed = true, Fill = fill });
+                return Drawn(widget, arch.At(second), radius, title, projection.PointsPerUnit, context + marks, image);
+            }
         }
     }
 

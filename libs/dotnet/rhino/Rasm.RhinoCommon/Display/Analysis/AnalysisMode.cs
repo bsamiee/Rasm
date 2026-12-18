@@ -148,22 +148,21 @@ public record AnalysisMode(Guid Id) {
 
     public IO<AnalysisApplyResult> Enable(RhinoDoc doc, ObjectTarget target, Redraw redraw, Option<ObjectType> supportedKinds = default) {
         uint serial = doc.RuntimeSerialNumber;
-        return (from closed in IO.lift(static () => Ref(false))
+        return (from closed in IO.lift(static () => Ref(value: false))
                 from watched in DocumentEvents.Closing.WithHeadless(HeadlessSources.All).In(doc).Within(_ => closed.Exchange(static _ => true).Map(unit))
                 from activated in Scopes.Acquired(
                     Set(doc, target, enabled: true, redraw, supportedKinds).Map(static result => new Activation(result)),
                     held => IO.lift(() => closed.Value).Bind(isClosed => isClosed || held.Result.Changed.IsEmpty
                         ? unitIO
                         : Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
-                            .Traverse(open => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode =>
-                                IO.lift(() => held.Result.Changed.Fold(false, (any, item) =>
+                            .Traverse((RhinoDoc open) => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind((VisualAnalysisMode mode) =>
+                                IO.lift(() => held.Result.Changed.Fold(state: false, (bool any, AnalysisObjectId item) =>
                                         open.Objects.FindId(item.ObjectId) is { } current
                                         && current.Document?.RuntimeSerialNumber == serial
                                         && current.InVisualAnalysisMode(mode)
                                         && current.EnableVisualAnalysisMode(mode, enable: false)
-                                            ? true
-                                            : any))
-                                    .Bind(any => when(any, Commits.Drawn(open, redraw, unitIO)).As())))
+                                        || any))
+                                    .Bind((bool any) => when(any, Commits.Drawn(open, redraw, unitIO)).As())))
                             .As().Map(unit)).OnMainThread.Uninterrupted)
                 select activated.Result).OnMainThread;
     }
@@ -182,9 +181,7 @@ public record AnalysisMode(Guid Id) {
     public IO<Unit> AdjustMeshes(RhinoDoc doc) => Calls.Accepted(() => VisualAnalysisMode.AdjustAnalysisMeshes(doc, Id)).OnMainThread;
 
     private static Seq<RhinoObject> ActiveObjects(RhinoDoc doc, VisualAnalysisMode mode)
-        => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-                HiddenObjects = true, LockedObjects = true, ReferenceObjects = true,
-            }))
+        => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, ReferenceObjects = true }))
             .Filter(obj => obj.InVisualAnalysisMode(mode))
             .Strict();
 
@@ -194,20 +191,17 @@ public record AnalysisMode(Guid Id) {
         return Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode =>
             IO.lift(() => toSeq(objects.DistinctBy(static obj => obj.Id)).Fold(
                 (Changed: Seq<AnalysisObjectId>(), Unchanged: Seq<AnalysisObjectId>(), Unsupported: Seq<AnalysisObjectId>(), Missing: missingIds),
-                (state, obj) => {
-                    if (obj.Document?.RuntimeSerialNumber != serial)
-                        return state with { Missing = state.Missing.Add(obj.Id) };
-                    AnalysisObjectId identity = AnalysisObjectId.Of(doc, obj);
-                    bool kindAllowed = supportedKinds.ForAll(kinds => (obj.ObjectType & kinds) is not ObjectType.None);
-                    if (!kindAllowed || !mode.ObjectSupportsAnalysisMode(obj))
-                        return state with { Unsupported = state.Unsupported.Add(identity) };
-                    bool wanted = enabled(obj);
-                    if (obj.InVisualAnalysisMode(mode) == wanted)
-                        return state with { Unchanged = state.Unchanged.Add(identity) };
-                    return obj.EnableVisualAnalysisMode(mode, wanted)
-                        ? state with { Changed = state.Changed.Add(identity) }
-                        : state with { Unsupported = state.Unsupported.Add(identity) };
-                }))
+                (state, obj) => obj.Document?.RuntimeSerialNumber != serial
+                    ? state with { Missing = state.Missing.Add(obj.Id) }
+                    : (Identity: AnalysisObjectId.Of(doc, obj), Supported: supportedKinds.ForAll(kinds => (obj.ObjectType & kinds) is not ObjectType.None) && mode.ObjectSupportsAnalysisMode(obj)) switch {
+                        (var identity, false) => state with { Unsupported = state.Unsupported.Add(identity) },
+                        (var identity, true) => enabled(obj) switch {
+                            var wanted when obj.InVisualAnalysisMode(mode) == wanted => state with { Unchanged = state.Unchanged.Add(identity) },
+                            var wanted => obj.EnableVisualAnalysisMode(mode, wanted)
+                                ? state with { Changed = state.Changed.Add(identity) }
+                                : state with { Unsupported = state.Unsupported.Add(identity) },
+                        },
+                    }))
             .Map(state => new AnalysisApplyResult(serial, Id, state.Changed.Strict(), state.Unchanged.Strict(), state.Unsupported.Strict(), state.Missing.Strict()))
             .Bind(result => when(!result.Changed.IsEmpty, Commits.Drawn(doc, redraw, unitIO)).As().Map(_ => result))).OnMainThread;
     }
@@ -220,7 +214,7 @@ public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : cl
     private sealed record LeaseEntry(object Owner, TSettings Applied, TSettings Prior);
 
     private sealed class LeaseHandle {
-        public Ref<bool> Alive { get; } = Ref(true);
+        public Ref<bool> Alive { get; } = Ref(value: true);
     }
 
     private readonly Func<TSettings, TSettings, bool> _same;
@@ -262,14 +256,14 @@ public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : cl
             .Map(handle => new AnalysisSettingsLease<TSettings>(
                 IO.lift(() => handle.Alive.Value).Bind(alive => alive
                     ? Settings.Read.Map(live => _leases.Value.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied)))
-                    : IO.pure(false)).OnMainThread,
+                    : IO.pure(value: false)).OnMainThread,
                 next => IO.lift(() => handle.Alive.Value).Bind(alive => alive
                     ? Settings.Read.Bind(live => {
                         bool owns = _leases.Value.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied));
                         return when(owns, WriteAndRead(live, next).Bind(applied =>
                             _leases.Exchange(held => held.Map(entry => ReferenceEquals(entry.Owner, handle) ? entry with { Applied = applied } : entry).Strict()).Map(unit))).As().Map(_ => owns);
                     })
-                    : IO.pure(false)).OnMainThread,
+                    : IO.pure(value: false)).OnMainThread,
                 next => IO.lift(() => Fault.Unless(handle.Alive.Value, RhinoReason.Unavailable, Id)).Bind(_ =>
                     from live in Settings.Read
                     from applied in WriteAndRead(live, next)
@@ -286,15 +280,11 @@ public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : cl
     private IO<TSettings> WriteAndRead(TSettings live, TSettings target)
         => _same(live, target) ? IO.pure(live) : Settings.Store(target) >> Settings.Read;
 
-    private static Option<int> FindLeaseIndex(Seq<LeaseEntry> entries, object owner) {
-        for (int index = 0; index < entries.Count; index++)
-            if (ReferenceEquals(entries[index].Owner, owner))
-                return index;
-        return None;
-    }
+    private static Option<int> FindLeaseIndex(Seq<LeaseEntry> entries, object owner)
+        => entries.Map(static (entry, index) => (entry.Owner, Index: index))
+            .Filter(entry => ReferenceEquals(entry.Owner, owner)).Head.Map(static entry => entry.Index);
 
     private static Seq<LeaseEntry> RemoveAt(Seq<LeaseEntry> entries, int index, TSettings inheritedPrior)
-        => entries.Map((entry, i) => i == index + 1 ? entry with { Prior = inheritedPrior } : entry)
-            .Filter((_, i) => i != index)
+        => entries.Take(index).Concat(entries.Skip(index + 1).Map((entry, position) => position is 0 ? entry with { Prior = inheritedPrior } : entry))
             .Strict();
 }

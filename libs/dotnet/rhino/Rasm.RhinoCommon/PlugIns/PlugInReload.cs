@@ -2,7 +2,6 @@ using System.Text;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.PlugIns;
@@ -43,8 +42,7 @@ public static class PlugInReload {
             .Scoped();
 
     public static IO<Seq<(string Name, Fin<Unit> Outcome)>> RefreshAssets
-        => IO.lift(static () => Seq(new SoftReloadStep(nameof(Icons), Icons.ClearCache))
-                + toSeq(s_steps.Values.OrderBy(static step => step.Name, StringComparer.Ordinal)))
+        => IO.lift(static () => toSeq(s_steps.Values.AsEnumerable().OrderBy(static step => step.Name, StringComparer.Ordinal)))
             .Bind(static steps => steps.MapM(static step => step.Refresh.Try().runFin.As().Map(outcome => (step.Name, Outcome: outcome))))
             .OnMainThread;
 

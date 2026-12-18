@@ -68,28 +68,21 @@ public sealed record PlaneRole : IComparable<PlaneRole> {
         Position, ObjectId, MaterialId, Alpha, Mask, Reactive, Exposure, SpecularHitDistance, TransparencyOverlay, GainMap,
     ];
 
-    private static readonly FrozenDictionary<string, PlaneRole> s_aliases = new (string Alias, PlaneRole Role)[] {
-        ("beauty", Beauty), ("rgba", Beauty), ("color", Beauty), ("combined", Beauty),
-        ("raw", Raw),
-        ("depth", Depth), ("z", Depth), ("distance", Depth),
-        ("inverse-depth", InverseDepth), ("inversedepth", InverseDepth), ("inverse_depth", InverseDepth),
-        ("normal", Normal), ("normals", Normal), ("n", Normal),
-        ("albedo", Albedo),
-        ("diffuse-albedo", DiffuseAlbedo), ("diffusealbedo", DiffuseAlbedo), ("diffuse_albedo", DiffuseAlbedo), ("diffuse", DiffuseAlbedo),
-        ("specular-albedo", SpecularAlbedo), ("specularalbedo", SpecularAlbedo), ("specular_albedo", SpecularAlbedo), ("specular", SpecularAlbedo),
-        ("roughness", Roughness),
-        ("motion", Motion), ("velocity", Motion), ("mv", Motion), ("vector", Motion),
-        ("position", Position), ("p", Position), ("world-position", Position), ("world_position", Position),
-        ("object-id", ObjectId), ("objectid", ObjectId), ("object_id", ObjectId),
-        ("material-id", MaterialId), ("materialid", MaterialId), ("material_id", MaterialId),
-        ("alpha", Alpha), ("a", Alpha),
-        ("mask", Mask), ("matte", Mask),
-        ("reactive", Reactive),
-        ("exposure", Exposure),
-        ("specular-hit-distance", SpecularHitDistance), ("specularhitdistance", SpecularHitDistance), ("specular_hit_distance", SpecularHitDistance),
-        ("transparency-overlay", TransparencyOverlay), ("transparencyoverlay", TransparencyOverlay), ("transparency_overlay", TransparencyOverlay),
-        ("gain-map", GainMap), ("gainmap", GainMap), ("gain_map", GainMap),
-    }.ToFrozenDictionary(static row => row.Alias, static row => row.Role, StringComparer.OrdinalIgnoreCase);
+    private static readonly (string Alias, PlaneRole Role)[] s_channelAliases = [
+        ("rgba", Beauty), ("color", Beauty), ("combined", Beauty),
+        ("z", Depth), ("distance", Depth), ("normals", Normal), ("n", Normal),
+        ("diffuse", DiffuseAlbedo), ("specular", SpecularAlbedo),
+        ("velocity", Motion), ("mv", Motion), ("vector", Motion),
+        ("p", Position), ("world-position", Position), ("world_position", Position),
+        ("a", Alpha), ("matte", Mask),
+    ];
+
+    private static readonly FrozenDictionary<string, PlaneRole> s_aliases = Standard
+        .SelectMany(static role => Spellings(role.Name).Select(alias => (Alias: alias, Role: role)))
+        .Concat(s_channelAliases).ToFrozenDictionary(static row => row.Alias, static row => row.Role, StringComparer.OrdinalIgnoreCase);
+
+    private static IEnumerable<string> Spellings(string name)
+        => name.Contains('-', StringComparison.Ordinal) ? [name, name.Replace('-', '_'), name.Replace("-", "", StringComparison.Ordinal)] : [name];
 
     public static PlaneRole Custom(string name, PixelFormat? defaultFormat = null, bool isColor = false) {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -128,10 +121,8 @@ public sealed record PlaneRole : IComparable<PlaneRole> {
         : Kind.CompareTo(other.Kind) is var kind and not 0 ? kind
         : StringComparer.Ordinal.Compare(Name, other.Name);
 
-    public void AppendDigest(XxHash128 hash) {
-        hash.EnumValue(Kind);
-        if (Kind is PlaneKind.Custom) hash.Text(Name);
-    }
+    public void AppendDigest(XxHash128 hash)
+        => _ = Kind is PlaneKind.Custom ? hash.EnumValue(Kind).Text(Name) : hash.EnumValue(Kind);
 
     public static bool operator <(PlaneRole? left, PlaneRole? right) => Comparer<PlaneRole>.Default.Compare(left, right) < 0;
 

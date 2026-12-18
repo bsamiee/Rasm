@@ -161,7 +161,7 @@ public sealed class ArchTests {
     public void FacingTakesThePickedPlaneEvenInTopViewAndPointsTheStonesAwayFromTheEye() {
         Plane face = new(Point3d.Origin, -Vector3d.YAxis, Vector3d.ZAxis);
         ViewFrame view = new(new ViewportTarget.Active(), Plane.WorldXY) { Direction = new Vector3d(-1d, 0d, -4d) };
-        ArchGround ground = new(Point3d.Origin, view, new FaceHit(new ArchSolidObject(), ComponentIndex.Unset, face) { Plane = face });
+        ArchGround ground = new(Point3d.Origin, view, Some((face.Origin, face)));
         Placing placing = Placing.First(ArchFamily.Circular) with { Site = new PlacementSite.Springing(ground), Stones = true };
         Arch arch = ArchGuides.Span.Written(placing.Begun.ThrowIfFail(), 4d).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(0d, 4d, 0d), arch.Span.End, ModelGrid.Model.Absolute);

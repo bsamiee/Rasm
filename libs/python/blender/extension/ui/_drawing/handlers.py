@@ -17,7 +17,8 @@ from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Handlers, scoped, Subscription, Tier, UnitHandler
 from ...data.rna.conditions import AllOf, Setting
 from ...data.rna.descriptors import Descriptor
-from ...data.rna.paths import rna_definition, root_in, Struct
+from ...data.rna.paths import root_in, Struct
+from ...settings.attachments import Attachment
 from .._resources.theme import Metrics
 from .._screens.areas import AreaQuery
 from .canvas import Canvas, DrawType, PROGRAMS
@@ -45,7 +46,7 @@ class Part[S](Protocol):
         ...
 
 
-type Refresh = tuple[type[Struct], str] | HandlerRefresh | Signal
+type Refresh = tuple[type[Struct] | Attachment[bpy.types.PropertyGroup], str] | HandlerRefresh | Signal
 type DrawCallback = Callable[[DrawType, Option[tuple[int, int]]], None]
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -99,7 +100,7 @@ class Drawing[S](msgspec.Struct, frozen=True, kw_only=True):
                 case _:
                     pass
 
-        return (PROGRAMS, (Tier.DRAW_HANDLERS, refreshing(identity, self.refreshes, refreshed))), callback
+        return (PROGRAMS, *refreshing(identity, self.refreshes, refreshed)), callback
 
 
 class Overlay[S](msgspec.Struct, frozen=True, kw_only=True):
@@ -189,38 +190,37 @@ def draw_handler(space: type[bpy.types.Space], callback: Callable[[], None], reg
     )
 
 
-@contextmanager
-def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Callable[[], Outcome[None]]) -> Generator[Outcome[None]]:
-    """Holds the refresh sources of a drawing, refreshing on the main thread and deferring the refreshes app handlers request.
+def refreshing(identity: Identity, refreshes: tuple[Refresh, ...], refreshed: Callable[[], Outcome[None]]) -> Acquisitions:
+    """Acquires redraw sources, their attachment classes, and the main-thread refresh requests app handlers defer."""
 
-    Args:
-        identity: Extension owning the sources.
-        refreshes: Sources requesting redraw.
-        refreshed: Redraw request per source event.
+    @contextmanager
+    def opened() -> Generator[Outcome[None]]:
+        with identity.scheduler.deferred(lambda: refreshed().map(lambda _: NOTHING)) as later, ExitStack() as stack:
 
-    Yields:
-        Ok(None) while every source holds, or acquisition faults.
-    """
-    with identity.scheduler.deferred(lambda: refreshed().map(lambda _: NOTHING)) as later, ExitStack() as stack:
+            def deferring(*_: object) -> Outcome[None]:
+                later()
+                return Ok(None)
 
-        def deferring(*_: object) -> Outcome[None]:
-            """Schedules main-thread refresh from a handler."""
-            later()
-            return Ok(None)
+            def held(refresh: Refresh) -> Outcome[AbstractContextManager[Outcome[None]]]:
+                match refresh:
+                    case HandlerRefresh(handlers=handlers, ids=()):
+                        return Ok(UnitHandler(handlers=handlers, body=deferring).held(identity))
+                    case HandlerRefresh(handlers=handlers, ids=ids, changes=changes):
+                        return Ok(DepsgraphHandler(handlers=handlers, body=partial(updated, ids, deferring, changes=changes)).held(identity))
+                    case Signal() as signal:
+                        return Ok(signal.followed(refreshed))
+                    case (owner, member):
+                        form: Outcome[type[Struct]] = owner.bound(identity).map(lambda attached: attached.form) if isinstance(owner, Attachment) else Ok(owner)
+                        return form.bind(
+                            lambda kind: Descriptor.resolve(kind, (member,), bpy.types.Property).map(
+                                lambda descriptor: Subscription(owner=kind, setting=descriptor.prop, body=refreshed).held(identity)
+                            )
+                        )
 
-        def held(refresh: Refresh) -> AbstractContextManager[Outcome[None]]:
-            """Builds the scope of one source."""
-            match refresh:
-                case HandlerRefresh(handlers=handlers, ids=()):
-                    return UnitHandler(handlers=handlers, body=deferring).held(identity)
-                case HandlerRefresh(handlers=handlers, ids=ids, changes=changes):
-                    return DepsgraphHandler(handlers=handlers, body=partial(updated, ids, deferring, changes=changes)).held(identity)
-                case Signal() as signal:
-                    return signal.followed(refreshed)
-                case (owner, member):
-                    return Subscription(owner=owner, setting=rna_definition(owner).properties[member], body=refreshed).held(identity)
+            yield accumulated(held(refresh).bind(stack.enter_context) for refresh in refreshes).map(lambda _: None)
 
-        yield accumulated(stack.enter_context(held(refresh)) for refresh in refreshes).map(lambda _: None)
+    attachments = tuple(source[0] for source in refreshes if isinstance(source, tuple) and isinstance(source[0], Attachment))
+    return (*attachments, (Tier.DRAW_HANDLERS, opened()))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

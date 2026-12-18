@@ -82,8 +82,7 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock
         public override Option<Func<TState, Fin<TState>>> Read<T>(Items<TState, T> items) => Defaulted(items.Member);
 
         private static Option<Func<TState, Fin<TState>>> Defaulted<T>(Property<TState, T> member) where T : notnull
-            => from rest in member.Default
-               from write in member.Write
-               select (Func<TState, Fin<TState>>)(state => write(state, rest(state)));
+            => member.Default.Filter(_ => member.Write.IsSome).Map<Func<TState, Fin<TState>>>(read => state =>
+                read(state).Match<Fin<TState>>(Some: rest => member.Written(state, rest), None: () => state));
     }
 }

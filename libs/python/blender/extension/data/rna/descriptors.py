@@ -349,7 +349,13 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         def stored_value() -> Outcome[object]:
             match self.prop, value:
                 case bpy.types.FloatProperty() as real, _:
-                    return converted_value(value, float | tuple[float, ...], real).bind(partial(self.quantized, real)).map(lambda target: target if target.ndim else float(target))
+                    match owner, name:
+                        case bpy.types.NodeTreeInterfaceSocket() as socket, "default_value":
+                            bounds = (getattr(socket, "min_value", None), getattr(socket, "max_value", None))
+                        case _:
+                            bounds = (None, None)
+                    limits = bounds if all(isinstance(bound, float) for bound in bounds) else (real.hard_min, real.hard_max)
+                    return converted_value(value, float | tuple[float, ...], real).bind(partial(self.quantized, real, limits=limits)).map(lambda target: target if target.ndim else float(target))
                 case bpy.types.IntProperty() as integer, _:
                     bounded = Annotated[int, self.meta]
                     return converted_value(value, bounded | tuple[bounded, ...], integer)
@@ -379,18 +385,18 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
                     case _:
                         setattr(owner, name, native)
             except (AttributeError, TypeError, ValueError, ReferenceError) as error:
-                return Error(Fault.of(HostReason.REFUSED, rna(self.path), error))
+                return Error(Fault.of(HostReason.REFUSED, f"{type(owner).__name__}.{rna(self.path)}", error))
             return Ok(None)
 
         return Ok(NOTHING) if self.equal(held, value) else stored_value().bind(hosted).bind(placed).map(lambda _: Some(prior))
 
     @staticmethod
     @numpy.errstate(over="ignore")
-    def quantized(prop: bpy.types.FloatProperty, value: float | tuple[float, ...] | NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float32]]:
-        """Returns float32 storage, outside fault outside hard range."""
+    def quantized(prop: bpy.types.FloatProperty, value: float | tuple[float, ...] | NDArray[numpy.float64], *, limits: tuple[float, float] | None = None) -> Outcome[NDArray[numpy.float32]]:
+        """Returns float32 storage, with a fault outside the supplied or declared bounds."""
+        low, high = (prop.hard_min, prop.hard_max) if limits is None else limits
         return Ok(numpy.asarray(value, dtype=numpy.float32)).filter_with(
-            lambda target: not numpy.any((target < prop.hard_min) | (target > prop.hard_max)),
-            lambda _: Fault.of(Reason.OUTSIDE, prop, value, member=f"values within hard range [{prop.hard_min}, {prop.hard_max}]"),
+            lambda target: not numpy.any((target < low) | (target > high)), lambda _: Fault.of(Reason.OUTSIDE, prop, value, member=f"values within hard range [{low}, {high}]")
         )
 
     @staticmethod

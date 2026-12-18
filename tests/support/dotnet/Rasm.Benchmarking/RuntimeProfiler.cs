@@ -9,7 +9,6 @@ using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Environments;
 using BenchmarkDotNet.Exporters;
-using BenchmarkDotNet.Extensions;
 using BenchmarkDotNet.Helpers;
 using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Reports;
@@ -77,10 +76,10 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
                 DisposeAsync(),
             _ => ValueTask.CompletedTask,
         };
-        return BenchProfile.UsesHostThread(parameters.BenchmarkCase.Job) ? AwaitOnRunnerThread(handled) : handled;
+        return BenchProfile.UsesHostThread(parameters.BenchmarkCase.Job) ? CompleteOnRunnerThreadAsync(handled) : handled;
 
-        static ValueTask AwaitOnRunnerThread(ValueTask operation) {
-            AwaitHelper.GetResult(operation);
+        static ValueTask CompleteOnRunnerThreadAsync(ValueTask operation) {
+            operation.GetResult();
             return ValueTask.CompletedTask;
         }
     }
@@ -93,7 +92,7 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
 
     public void DisplayResults(ILogger logger) { }
 
-    public ValueTask DisposeAsync() => Interlocked.Exchange(ref _capture, null)?.DisposeAsync() ?? ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() => Interlocked.Exchange(ref _capture, value: null)?.DisposeAsync() ?? ValueTask.CompletedTask;
 
     private Capture For(BenchmarkCase benchmarkCase)
         => _capture is { } capture && ReferenceEquals(capture.BenchmarkCase, benchmarkCase)
@@ -102,11 +101,11 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
 
     private async ValueTask StartAsync(DiagnoserActionParameters parameters, CancellationToken cancellationToken) {
         await DisposeAsync().ConfigureAwait(false);
-        ClrTraceEventParser.Keywords runtimeKeywords = ClrTraceEventParser.Keywords.AllocationSampling | ClrTraceEventParser.Keywords.Jit
+        const ClrTraceEventParser.Keywords RuntimeKeywords = ClrTraceEventParser.Keywords.AllocationSampling | ClrTraceEventParser.Keywords.Jit
             | ClrTraceEventParser.Keywords.GC | ClrTraceEventParser.Keywords.Loader | ClrTraceEventParser.Keywords.Type;
         EventPipeProvider[] runtime = [
             new(EngineEventSource.SourceName, EventLevel.Informational, long.MaxValue),
-            new(ClrTraceEventParser.ProviderName, EventLevel.Verbose, (long)(runtimeKeywords
+            new(ClrTraceEventParser.ProviderName, EventLevel.Verbose, (long)(RuntimeKeywords
                 | (profile is EventPipeProfile.CpuSampling ? ClrTraceEventParser.Keywords.Default : ClrTraceEventParser.Keywords.None))),
         ];
         _capture = await Capture.StartAsync(parameters, profile is EventPipeProfile.CpuSampling
@@ -133,7 +132,7 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
             cancellationToken.ThrowIfCancellationRequested();
             int pid = parameters.ProcessId;
             int id = parameters.BenchmarkId.Value;
-            string directory = Path.Combine(parameters.Config.ArtifactsPath, $"trace-{id}-{Guid.NewGuid():N}");
+            string directory = Path.Combine(parameters.Config.ArtifactsPath, string.Create(CultureInfo.InvariantCulture, $"trace-{id}-{Guid.NewGuid():N}"));
             string staging = Path.Combine(parameters.Config.ArtifactsPath, $".{Path.GetFileName(directory)}.tmp");
             string trace = Path.Combine(staging, Path.ChangeExtension(Path.GetFileName(directory), "nettrace"));
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -147,7 +146,7 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
                 DeleteStaging(staging);
                 cancellationToken.ThrowIfCancellationRequested();
                 _ = error is OperationCanceledException && deadline.IsCancellationRequested
-                    ? throw new TimeoutException($"EventPipe did not start for process {pid} within {s_ipcTimeout}.", error)
+                    ? throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"EventPipe did not start for process {pid} within {s_ipcTimeout}."), error)
                     : unit;
                 throw;
             }
@@ -162,10 +161,10 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
                 deadline.Token.ThrowIfCancellationRequested();
                 Complete = true;
             } catch (OperationCanceledException error) when (deadline.IsCancellationRequested && !token.IsCancellationRequested) {
-                throw new TimeoutException($"EventPipe did not finish for process {processId} within {s_ipcTimeout}.", error);
+                throw new TimeoutException(string.Create(CultureInfo.InvariantCulture, $"EventPipe did not finish for process {processId} within {s_ipcTimeout}."), error);
             } finally {
                 session.Dispose();
-                await _drain.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await _drain.WaitAsync(CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }
 
@@ -173,7 +172,22 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
             cancellationToken.ThrowIfCancellationRequested();
             DigestValidator.Require("completed EventPipe session", Complete);
             (CaseReading reading, double count) = TraceReader.Read(trace, benchmarkId, processId, results, cancellationToken);
-            WriteCpuProfile(sampleCpu);
+            _ = Optional(sampleCpu ? trace : null).Iter(path => {
+                cancellationToken.ThrowIfCancellationRequested();
+                string etlx = Path.ChangeExtension(path, "etlx");
+                try {
+                    _ = TraceLog.CreateFromEventPipeDataFile(path, etlx);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    using TraceLog log = new(etlx);
+                    using SymbolReader symbols = new(TextWriter.Null);
+                    MutableTraceEventStackSource stacks = new(log) { OnlyManagedCodeStacks = true };
+                    new SampleProfilerThreadTimeComputer(log, symbols) { IncludeEventSourceEvents = false }.GenerateThreadTimeStacks(stacks);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    SpeedScopeStackSourceWriter.WriteStackViewAsJson(stacks, Path.ChangeExtension(path, "speedscope.json"));
+                } finally {
+                    File.Delete(etlx);
+                }
+            });
             File.WriteAllText(Path.ChangeExtension(trace, "runtime.json"), reading.Encode());
             cancellationToken.ThrowIfCancellationRequested();
             Directory.Move(staging, directory);
@@ -186,7 +200,7 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
                 await session.StopAsync(deadline.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             } finally {
                 session.Dispose();
-                await _drain.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await _drain.WaitAsync(CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 DeleteStaging(staging);
             }
         }
@@ -203,28 +217,10 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
                 await using FileStream target = new(path, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Options = FileOptions.Asynchronous });
                 await source.CopyToAsync(target, token).ConfigureAwait(false);
             } catch {
-                source.Dispose();
+                await source.DisposeAsync().ConfigureAwait(false);
                 throw;
             }
         }
-
-        private void WriteCpuProfile(bool sampleCpu)
-            => _ = Optional(sampleCpu ? trace : null).Iter(path => {
-                cancellationToken.ThrowIfCancellationRequested();
-                string etlx = Path.ChangeExtension(path, "etlx");
-                try {
-                    _ = TraceLog.CreateFromEventPipeDataFile(path, etlx);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    using TraceLog log = new(etlx);
-                    using SymbolReader symbols = new(TextWriter.Null);
-                    MutableTraceEventStackSource stacks = new(log) { OnlyManagedCodeStacks = true };
-                    new SampleProfilerThreadTimeComputer(log, symbols) { IncludeEventSourceEvents = false }.GenerateThreadTimeStacks(stacks);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    SpeedScopeStackSourceWriter.WriteStackViewAsJson(stacks, Path.ChangeExtension(path, "speedscope.json"));
-                } finally {
-                    File.Delete(etlx);
-                }
-            });
     }
 
     internal sealed class AllocationCount : IMetricDescriptor {
@@ -248,7 +244,7 @@ file sealed class TraceReader(int benchmarkId, int processId) {
 
     private (string? Benchmark, Option<long> Open, Seq<long> Operations, bool Finished) _workload;
     private ImmutableDictionary<string, Allocation> _allocations = ImmutableDictionary.Create<string, Allocation>(StringComparer.Ordinal);
-    private ImmutableDictionary<(bool Actual, OptimizationTier Tier), double> _jit = ImmutableDictionary<(bool, OptimizationTier), double>.Empty;
+    private ImmutableDictionary<(bool Actual, OptimizationTier Tier), double> _jit = [];
 
     internal static (CaseReading Details, double AllocationsPerOperation) Read(
         string path, int benchmarkId, int processId, DiagnoserResults results, CancellationToken cancellationToken
@@ -263,23 +259,24 @@ file sealed class TraceReader(int benchmarkId, int processId) {
         cancellationToken.ThrowIfCancellationRequested();
         return (complete, source.EventsLost) switch {
             (true, 0) => reader.Reading(results),
-            (_, int lost) => throw new InvalidDataException($"EventPipe trace did not finish cleanly ({lost} events lost)."),
+            (_, int lost) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"EventPipe trace did not finish cleanly ({lost} events lost).")),
         };
     }
 
     private (CaseReading Reading, double AllocationsPerOperation) Reading(DiagnoserResults results) {
         BenchmarkCase benchmarkCase = results.BenchmarkCase;
         string benchmark = FullNameProvider.GetBenchmarkName(benchmarkCase);
-        var (recorded, _, operations, finished) = _workload;
+        (string? recorded, Option<long> _, Seq<long> operations, bool finished) = _workload;
         Measurement[] measured = [.. results.Measurements.Where(CaseReading.Measured)];
         int launch = measured.FirstOrDefault().LaunchIndex;
+        bool sharedProcess = processId == Environment.ProcessId;
         DigestValidator.Require($"matching EventPipe workload iterations for {benchmark}",
             finished && recorded is { Length: > 0 } && !operations.IsEmpty
-                && (string.Equals(recorded, benchmark, StringComparison.Ordinal) || IsShortenedBenchmarkName(benchmarkCase, benchmark, recorded))
-                && (launch > 0 || launch == 0 && processId == Environment.ProcessId)
+                && (!sharedProcess || string.Equals(recorded, benchmark, StringComparison.Ordinal))
+                && (launch > 0 || (launch is 0 && sharedProcess))
                 && measured.All(measurement => measurement.LaunchIndex == launch)
                 && operations.SequenceEqual(measured.Select(static measurement => measurement.Operations)));
-        long operationCount = operations.Sum();
+        long operationCount = measured.Sum(static measurement => measurement.Operations);
         double allocationCount = _allocations.Values.Sum(static allocation => allocation.Count);
         ImmutableSortedDictionary<string, double> totals = _allocations
             .SelectMany(static row => new (string Key, double Value)[] {
@@ -300,19 +297,6 @@ file sealed class TraceReader(int benchmarkId, int processId) {
             .Placed("iterations", operations.Count)
             .Placed("sampling_mean_bytes", SamplingMeanBytes);
         return (reading, allocationCount / operationCount);
-    }
-
-    private bool IsShortenedBenchmarkName(BenchmarkCase benchmarkCase, string full, string recorded) {
-        int arguments = full.IndexOf('(');
-        ReadOnlySpan<char> qualifiedMethod = full.AsSpan(0, arguments < 0 ? full.Length : arguments);
-        ReadOnlySpan<char> qualifiedType = qualifiedMethod[..^(benchmarkCase.Descriptor.WorkloadMethod.Name.Length + 1)];
-        int typeStart = qualifiedType.LastIndexOfAny('.', '+') + 1;
-        string method = $"{qualifiedMethod[typeStart..]}(";
-        string prefix = $"{method}paramsHash_";
-        return processId != Environment.ProcessId && full.Length >= 1024 && (benchmarkCase.HasParameters
-            ? recorded.StartsWith(prefix, StringComparison.Ordinal) && recorded.EndsWith(')')
-                && uint.TryParse(recorded.AsSpan(prefix.Length, recorded.Length - prefix.Length - 1), NumberStyles.None, CultureInfo.InvariantCulture, out _)
-            : string.Equals(recorded, $"{method})", StringComparison.Ordinal));
     }
 
     private void Window(TraceEvent data)
@@ -345,10 +329,8 @@ file sealed class TraceReader(int benchmarkId, int processId) {
 
     private readonly record struct Allocation(double Count, double Bytes, long Samples) {
         internal Allocation Add(long size, long offset)
-            => (size, offset) switch {
-                (> 0, >= 0) when offset < size => Weighted(size, 0.5d + 0.5d / double.Tanh(size / (2d * SamplingMeanBytes))),
-                _ => throw new InvalidDataException($"Invalid EventPipe allocation sample with {size} bytes and offset {offset}."),
-            };
+            => size > 0 && offset >= 0 && offset < size ? Weighted(size, 0.5d + 0.5d / double.Tanh(size / (2d * SamplingMeanBytes)))
+                : throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Invalid EventPipe allocation sample with {size} bytes and offset {offset}."));
 
         private Allocation Weighted(long size, double weight) => new(Count + weight, Bytes + size * weight, Samples + 1);
     }

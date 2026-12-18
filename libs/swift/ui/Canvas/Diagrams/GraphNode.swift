@@ -1,5 +1,6 @@
 internal import Color
 public import CoreGraphics
+internal import Desktop
 public import Foundation
 public import Interface
 internal import OrderedCollections
@@ -25,7 +26,7 @@ public enum GraphNodeState: Equatable, Hashable, CaseIterable, Sendable {
     var isSelectedState: Bool { self == .selected || self == .inSelection }
 }
 
-public enum GraphConnectionRejection: Equatable, Hashable, Sendable {
+public enum GraphConnectionRejection: Error, Equatable, Hashable, Sendable {
     case missingEndpoint
     case incompatibleDirection
     case incompatibleKind
@@ -150,6 +151,11 @@ public struct GraphModel<
     private let undoLimit: Int
     private var undoStack: [Snapshot] = []
     private var redoStack: [Snapshot] = []
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.layoutDirection == rhs.layoutDirection && lhs.undoLimit == rhs.undoLimit
+            && lhs.currentSnapshot() == rhs.currentSnapshot() && lhs.undoStack == rhs.undoStack && lhs.redoStack == rhs.redoStack
+    }
 
     public init(
         nodes: [GraphNodeSpec<NodeID, PortID, PortKind>] = [], edges: [GraphEdgeSpec<EdgeID, NodeID, PortID>] = [], groups: [GraphGroup<NodeID>] = [],

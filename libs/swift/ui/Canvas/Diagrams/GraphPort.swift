@@ -269,11 +269,11 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
             }.accessibilityElement(children: .ignore).accessibilityLabel(port.title.map(Text.init) ?? Text("Port", bundle: .module)).accessibilityValue(Text(port.direction.label))
             .accessibilityAddTraits(port.isConnected || selected ? .isSelected : []).accessibilityActions {
                 switch (port.isConnected, onDetach) {
-                case (true, let detach?): Button(Text("Detach Connections", bundle: .module), action: detach)
+                case (true, let detach?): Button(action: detach) { Text("Detach Connections", bundle: .module) }
                 default: EmptyView()
                 }
                 switch (pendingConnection?.wrappedValue != nil, pendingConnection) {
-                case (true, let pending?): Button(Text("Cancel Connection", bundle: .module)) { pending.wrappedValue = nil }
+                case (true, let pending?): Button { pending.wrappedValue = nil } label: { Text("Cancel Connection", bundle: .module) }
                 default: EmptyView()
                 }
             }

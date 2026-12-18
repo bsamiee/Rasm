@@ -106,7 +106,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     private var resolvedColorOverrides: [Int: Color] {
         let declared = model.seriesStyles.compactMapValues(\.color)
-        return declared.merging(colors) { _, explicit in explicit }
+        return Dictionary(uniqueKeysWithValues: declared.merging(colors) { _, explicit in explicit })
     }
 
     private var isContinuousPlot: Bool {

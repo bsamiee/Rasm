@@ -399,7 +399,11 @@ auto Background::apply(NSString* domain, NSString* alerts, NSString* process, NS
     const auto hooks = std::make_tuple(hook<id, NSUserDefaults*>(object_getClass(NSUserDefaults.class), @selector(standardUserDefaults), [](const Config& cfg, id, auto) { return cfg.suite; }),
         hook<NSUserDefaults*, NSDictionary<NSString*, id>* _Nullable, NSString*>(NSUserDefaults.class,
             @selector(persistentDomainForName:),
-            [](const Config& cfg, NSUserDefaults*, auto original, NSString* name) { return original(redirected(cfg, name)); }),
+            [](const Config& cfg, NSUserDefaults*, auto original, NSString* name) -> NSDictionary<NSString*, id>* _Nullable {
+                NSString* const destination = redirected(cfg, name);
+                NSDictionary<NSString*, id>* const values = original(destination);
+                return destination != name && values.count == 0U ? nil : values;
+            }),
         hook<NSUserDefaults*, void, NSDictionary<NSString*, id>*, NSString*>(NSUserDefaults.class,
             @selector(setPersistentDomain:forName:),
             [](const Config& cfg, NSUserDefaults*, auto original, NSDictionary<NSString*, id>* values, NSString* name) { original(values, redirected(cfg, name)); }),

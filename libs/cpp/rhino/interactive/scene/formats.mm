@@ -444,6 +444,7 @@ auto readout_words_of(const Reader& reader, rhino_range readout, std::uint32_t f
             .font = run.font.count == 0U ? font : run.font.first,
             .field = run.field,
             .format = run.format,
+            .accelerator = run.accelerator,
             .refused = evaluate(reader, run.refused) > 0.0,
             .accent = evaluate(reader, run.accent) > 0.0,
             .tabular = run.kind != rhino_readout_kind_text,

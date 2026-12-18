@@ -201,7 +201,8 @@ public:
 
     auto fields(Part part) const [[clang::lifetimebound]] {
         const auto held = part_of(part);
-        const auto view = held.and_then([this](const Held_row<rhino_part>& row) { return row.list->evaluation(pointer.transform(&Pointer_position::viewport).value_or(binding.viewport)); });
+        const auto serial = viewport_for(*this, focus_document).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); }).value_or(binding.viewport);
+        const auto view = held.and_then([serial](const Held_row<rhino_part>& row) { return row.list->evaluation(serial); });
         const auto labels = view ? std::span<const scene::Candidate>{view->candidates} : std::span<const scene::Candidate>{};
         const auto visible = [part](const scene::Candidate& candidate) { return candidate.part == part.part && candidate.verdict == scene::Verdict::accepted; };
         return labels
@@ -215,7 +216,8 @@ public:
                      const auto& [index, field] = indexed;
                      const ON_Xform unscaled = ON_Xform::DiagonalTransformation(1.0 / dpi, 1.0 / dpi, 1.0);
                      return Indexed_field{
-                         .field = {.component = field.component, .format = field.format, .box = ON_BoundingBox{unscaled * field.box.m_min, unscaled * field.box.m_max}},
+                         .field =
+                             {.component = field.component, .format = field.format, .box = ON_BoundingBox{unscaled * field.box.m_min, unscaled * field.box.m_max}, .accelerator = field.accelerator},
                          .index = static_cast<std::size_t>(index)
                      };
                  });
