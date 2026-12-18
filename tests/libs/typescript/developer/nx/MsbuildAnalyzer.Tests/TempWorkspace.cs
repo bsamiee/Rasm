@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -40,7 +41,9 @@ public sealed class TempWorkspace : IDisposable {
 
     internal async Task<Report> AnalyzeAsync(string[] files, CancellationToken cancellation, IReadOnlyDictionary<string, string?>? environment = null)
         => Assert.IsType<Report>(JsonSerializer.Deserialize<Report>(
-            await LaunchedAsync(Path.GetTempPath(), string.Join('\n', files), [Analyzer, _root.FullName], environment ?? FrozenDictionary<string, string?>.Empty, cancellation).ConfigureAwait(false),
+            await LaunchedAsync(
+                Path.GetTempPath(), string.Join('\n', files), [typeof(Program).Assembly.Location, _root.FullName], environment ?? FrozenDictionary<string, string?>.Empty,
+                cancellation).ConfigureAwait(false),
             Program.s_json));
 
     internal async Task<ImmutableArray<string>> ChangedAsync(CancellationToken cancellation, params string[] arguments) {
@@ -57,8 +60,6 @@ public sealed class TempWorkspace : IDisposable {
                 return Convert.ToHexString(SHA256.HashData(stream));
             },
             StringComparer.Ordinal);
-
-    private static string Analyzer => Path.Combine(AppContext.BaseDirectory, "MsbuildAnalyzer.dll");
 
     private static async Task<string> LaunchedAsync(string folder, string input, string[] arguments, IReadOnlyDictionary<string, string?> environment, CancellationToken cancellation) {
         Command command = Cli.Wrap("dotnet").WithWorkingDirectory(folder).WithArguments(arguments).WithEnvironmentVariables(environment)
