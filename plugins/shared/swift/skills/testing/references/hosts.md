@@ -1,29 +1,29 @@
 # [HOSTS]
 
-Package tests run in a plain process with no bundle identifier, no entitlement, and grants of the terminal that started them. Code needing one of these is tested in the smallest host that has it, and everything it decides moves to a function tested without one.
+Choose the smallest host that exposes the behavior under test. A macOS package test uses the runner's process and login session. Give it its own inputs instead of discovering state from that session.
 
 ## [01]-[CHOICE]
 
-| [INDEX] | [NEED]                                               | [BUNDLE]                                              |
-| :-----: | :--------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Values, files, processes, Metal, views under events  | Package test target                                   |
-|  [02]   | Entitlement, bundle identifier, notification center  | Unit testing bundle hosted by the signed app          |
-|  [03]   | Whole app through its interface, launch, App Intents | UI testing bundle, its code outside the app's process |
-|  [04]   | Privacy grant (screen, Accessibility, input)         | Plan for a signed session on a machine granted ahead  |
+| [INDEX] | [NEED]                                       | [BUNDLE]                                             |
+| :-----: | :------------------------------------------- | :--------------------------------------------------- |
+|  [01]   | Values, temporary files, local peers, Metal  | Package test target                                  |
+|  [02]   | App identity or signed entitlement           | Unit testing bundle hosted by the signed fixture app |
+|  [03]   | App lifecycle, visible workflow, App Intents | UI testing bundle outside the fixture app's process  |
+|  [04]   | Live macOS Accessibility, screen, or input   | Dedicated macOS guest or test machine                |
 
-- `Bundle.main` of a package test is the toolchain's helper folder, so code reading `Info.plist` takes its values as parameters
-- `Bundle.module` finds files a test target declares as `resources`, in every runner
-- `UNUserNotificationCenter.current()` raises an exception in a process with no bundle, which ends the whole target
-- Adding an item with `kSecUseDataProtectionKeychain` returns `errSecMissingEntitlement` there, so a package test takes a closure in place of it
-- Hosted bundles launch their app first, so its startup checks for a test run or its windows and network calls join every unit test
+- Pass metadata as values because `Bundle.main` identifies the host. Load package fixtures through `Bundle.module`
+- Test notification or Keychain integration in a signed host. Pass a fixture sender or store when testing client decisions
+- Set a fixture identifier and service endpoints before launch. The app uses the identifier to create case data in its own container
+- Drive window and input decisions with fixture records, substituting only the adapter that reads or mutates the login session
+- Run the OS contract in a dedicated macOS runner. Offscreen windows and child processes still use their login session
 
 ## [02]-[VIEWS]
 
-Package tests host a view in a window beyond every screen, which takes events without activating an app or becoming key. State and decisions belong to a model tested without one, and a hosted test proves that an event reaches it:
+Test view state without a window. To exercise AppKit dispatch in the dedicated test session, send an event directly to a fixture window.
 
 ```swift
 @MainActor @Test func clickAddsOne() throws {
-    let counter = Counter(), frame = NSRect(x: -9_000, y: -9_000, width: 80, height: 40)
+    let counter = Counter(), frame = NSRect(x: 0, y: 0, width: 80, height: 40)
     let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = NSHostingView(rootView: AddButton(counter: counter))
@@ -48,12 +48,12 @@ Package tests host a view in a window beyond every screen, which takes events wi
 |  [06]   | Accessibility labels, identifiers, actions | `XCUIApplication` in a UI testing bundle                             |
 
 - Windows never ordered in drop mouse events with no report, so a test that a disabled button does nothing passes there for every button
-- `NSHostingView` returns no accessibility children in a package test, so a lookup by identifier finds nothing there
+- Use the launched app's exported accessibility tree for a test of accessibility labels, identifiers, or actions
 - Work a view starts in `.task` is awaited through its dependency or model, as the view gives a test nothing to await
 
 ## [03]-[GRANTS]
 
-Grants belong to the process macOS holds responsible, which is the terminal or editor that ran `swift test`. Preflight calls read a grant with no dialog, so they stand in an `.enabled(if:)`:
+macOS evaluates grants for the responsible code identity. Provision grants for the signed subject and actual runner used in the dedicated test session. Read availability through the nonprompting API.
 
 | [INDEX] | [GRANT]          | [PREFLIGHT]                        |
 | :-----: | :--------------- | :--------------------------------- |
@@ -63,9 +63,8 @@ Grants belong to the process macOS holds responsible, which is the terminal or e
 |  [04]   | Reading events   | `CGPreflightListenEventAccess()`   |
 
 - `LAContext` with `interactionNotAllowed` fails a Keychain read in place of asking, under `kSecUseAuthenticationContext` and for no legacy item
-- Suites passing on a developer's machine through its terminal's grants skip elsewhere, so their plan asserts how many tests ran
-- Grants hold a code signing requirement, so a host signed ad hoc loses its grant at each build and one signed by a team keeps it
-- `codesign -d --entitlements - <app>` prints what a host was signed with, as a missing entitlement reads as a failed call and no build error
+- Fail fixture setup when a required grant is absent
+- Use `codesign -d --entitlements - <app>` to inspect the actual host when a protected API fails. Entitlements and privacy grants are separate
 
 ## [04]-[APP_INTENTS]
 
@@ -73,16 +72,18 @@ Grants belong to the process macOS holds responsible, which is the terminal or e
 
 ```swift
 import AppIntentsTesting
+import Foundation
 import Testing
 import XCUIAutomation
 
 @MainActor struct OrderIntentTests {
     let definitions = IntentDefinitions(bundleIdentifier: "com.example.shop")
 
-    init() { XCUIApplication().launch() }
-
     @Test func placedOrderIsFound() async throws {
-        try await definitions.intents["ResetOrders"].makeIntent().run()
+        let app = XCUIApplication()
+        app.launchEnvironment["ORDER_FIXTURE_ID"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
         let placed: AnyAppEntity = try await definitions.intents["PlaceOrder"].makeIntent(item: "Tea", count: 2).run().value
         let found = try await definitions.entities["OrderEntity"].entities(matching: "Tea")
         #expect(found == [placed])
@@ -92,7 +93,8 @@ import XCUIAutomation
 
 - Parameter names and types are checked at run time, so a renamed parameter fails its test and no build
 - Values come back through a stated type (`let count: Int = try result.value`), and an entity through `AnyAppEntity`
-- State is prepared by intents that exist for tests, under `#if DEBUG` with `isDiscoverable` `false`, as the test shares no memory with the app
+- Select the sample app's fixture store from `ORDER_FIXTURE_ID` at launch and exercise the app's public intents
+- Serialize cases that launch the same app within a destination, as `XCUIApplication.launch()` replaces its running instance
 - Decisions of `perform()` belong to a function the intent calls, tested in the package with no launch
 
 ## [05]-[SELECTION]
@@ -111,7 +113,7 @@ xcodebuild test-without-building -testProductsPath <build>.xctestproducts -desti
 
 ## [06]-[PLANS]
 
-Test plans hold the environment a run needs (`SWIFT_BACKTRACE`, Metal validation), as a shell variable reaches no test process:
+Test plans select test targets and cases and configure the test environment. Put fixture-based unit tests in the default plan and opt into plans that launch apps or require a device or privacy grant.
 
 ```json
 {
@@ -126,11 +128,11 @@ Test plans hold the environment a run needs (`SWIFT_BACKTRACE`, Metal validation
 }
 ```
 
-- Each configuration reruns every selected test, so a plan holds one configuration with its environment in `defaultOptions`
+- Each configuration runs the selected tests under the conditions it varies. Put settings common to all configurations in `defaultOptions`
 - `testInteropMode` (`none`, `limited` by default, `complete`, `strict`) decides if XCTest API in a Swift Testing test warns, fails, or traps
-- `testTimeoutsEnabled: true` caps each test at the execution allowance (10 minutes when unset), and `.timeLimit` tightens it per test
-- `TEST_RUNNER_<NAME>=<value>` before `xcodebuild` sets `<NAME>` in the test process for one run, without an edit to a plan
-- Tests needing a grant, a device, or a person stand in a plan that a machine holding them runs, as a skip elsewhere reads as green
+- Pass one-run settings to the test runner with `TEST_RUNNER_<NAME>=<value>` on `xcodebuild`
+- Set `XCUIApplication.launchArguments` or `launchEnvironment` for per-launch app values
+- Select the dedicated simulator by UDID on a simulated platform. Select `platform=macOS` inside a guest or test machine for native desktop APIs
 - Build caches keyed by source files replay a green result, so a test reading machine state (a GPU, a grant, an installed app) runs uncached
 
 ## [07]-[RESULTS]
@@ -168,7 +170,7 @@ xcodebuild test-without-building -testProductsPath <build>.xctestproducts -desti
   -only-testing:'<Target>/<Suite>/<test>()' -test-iterations 500 -run-tests-until-failure
 ```
 
-- `-test-repetition-relaunch-enabled YES` starts a process for each repetition, so a failure that goes away came from state an earlier one left
+- `-test-repetition-relaunch-enabled YES` gives each repetition a fresh process. Files, preferences, and desktop state outlive a relaunch
 - Runs of one test hide overlap with its neighbors, so a failure seen only in whole runs repeats the suite
 - `-retry-tests-on-failure` reports a test that failed and then passed as passed, so continuous integration leaves it out
 - `-collect-test-diagnostics never` skips the system diagnosis and log archive a failure otherwise collects

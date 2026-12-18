@@ -60,11 +60,11 @@ Tests earn their place by turning red for a wrong decision. Checks of a fact tha
 - Refused inputs stand beside their nearest accepted neighbor, as code refusing everything passes a suite of refusals
 - `allCases` as `arguments:` fits a rule every case keeps, and a case added later joins it with no edit
 - Facts a type states (`Sendable`, an exhaustive `switch`, `throws(E)`, a consumed `~Copyable` value) fail to compile, so no test repeats them
-- `package` access opens one member to a package's tests, where `@testable` opens the module and fails in release builds
+- `package` exposes a declaration within its package. `@testable import` requires compiling the imported module with testability enabled
 
 ## [02]-[SUITES]
 
-Swift Testing builds a new suite value for each case and runs cases in parallel, so stored properties are fixtures and everything outside them is shared. Traits hold a fixture with async setup or a cleanup that can fail:
+Swift Testing constructs a suite instance for each invocation of an instance test method. Give parallel cases their own mutable fixtures. Use a scoping trait when setup or cleanup needs to suspend or report a failure.
 
 ```swift
 enum Workspace { @TaskLocal static var folder: URL? }
@@ -105,16 +105,17 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 - Fixtures a benchmark also reads stand in a target without `Testing`, apart from traits and snapshot strategies
 - `performing` takes `@concurrent` under `NonisolatedNonsendingByDefault`, as a type without it satisfies no requirement
 - Task locals reach `async let`, groups, and `Task { }`, while `Task.detached` and dispatch callbacks read their default, so that default is `nil`
-- `.serialized` orders cases and suites inside its suite alone, and every other suite keeps running beside them
-- Suites sharing a process value (environment, standard defaults, port) nest in one `@Suite(.serialized) enum`, each file by an `extension`
+- `.serialized` serializes a suite's descendants or a parameterized test's cases. Unrelated suites and runners can still overlap
+- Pass environment values, defaults stores, and clocks as case inputs
+- Set the fixture directory and `Process.environment` before launch. An unset environment inherits the runner's values
 - Tests share a pool of one thread per core, so cases blocking on work a task finishes (`DispatchSemaphore.wait`) stop every test once they fill it
 - `@MainActor` goes on tests that need it, as a suite under it runs its synchronous parts one after another
 - `.timeLimit` counts whole minutes and cancels the test's task, and a body ignoring cancellation keeps the run alive past it
-- `.enabled(if:)` fits a condition no test controls (GPU family, privacy grant), and a skip leaves the run green, so its job asserts a test count
+- Use `.enabled(if:)` for optional capabilities. Fail fixture setup if its required capability is absent
 - `.tags(.gpu)` on a suite reaches its tests, which `swift test --filter tag:gpu` and a plan's `selectedTags` both select
 - Socket paths hold 104 bytes, and a folder from `.itemReplacementDirectory` takes nearly all of them, so sockets stand in a short folder under `/tmp`
 - Listeners bind port 0 and yield the port they received into a stream their client reads first, as another case can take a port probed free
-- Child processes of a test end with it only when it terminates them, so a trait's `defer` does, and a trap leaves them running
+- Scope test-owned child processes to the fixture. Await their exit before removing resources they use
 
 ## [03]-[EXPECTATIONS]
 
@@ -156,7 +157,7 @@ func expectOrdered(_ keys: [Int], _ location: SourceLocation = #Testing::sourceL
 - `#require` assigned to an optional property fails to compile as redundant, so it binds a `let` the next line assigns
 - Lone method calls on a noncopyable receiver fail to expand, so a `Mutex<Bool>` reads as `#expect(closed.withLock(\.self) == true)`
 - `withKnownIssue("<reason>") { }` fails once its defect is fixed, where `.disabled` stays silent and `isIntermittent: true` accepts each outcome
-- `XCTAssertEqual` in a `@Test` loses its message and its line, while `#expect` in an `XCTestCase` method keeps both, so shared helpers use `#expect`
+- Shared assertion helpers use `#expect`. In strict interoperability mode, calling an XCTest assertion from `@Test` stops the runner
 - `CustomTestStringConvertible` in a test target names a value whose description runs long in failures and argument lists
 
 `Attachment.record(image, named: "actual.png")` keeps evidence an expectation cannot print (a rendered image, refused bytes), and an image compiles once its file imports `AppKit` or `CoreGraphics`. `xcodebuild` stores it in its result bundle, while `swift test` discards it without `--attachments-path` naming an existing folder:
@@ -275,7 +276,8 @@ extension Gateway { static let uncalled = Self(send: unimplemented("Gateway.send
 - Release test runs print library issues and pass where a test target does not link `IssueReportingTestSupport`
 - Doubles answer from their arguments, as a constant answer hides a swapped or repeated call
 - HTTP code takes `@Sendable (URLRequest) async throws -> (Data, URLResponse)`, where a `URLProtocol` class holds static state every suite shares
-- Real values stay real: pure types, a file in a temporary folder, `UserDefaults(suiteName:)`, an in-memory database, a loopback listener
+- Use the real resource with case-owned state, such as a temporary file, an in-memory database, or a loopback listener
+- Give `UserDefaults(suiteName:)` a unique suite name and remove its persistent domain at teardown
 - One suite of `arguments: [Gateway.live, .inMemory]` holds a stateful double to the system it stands for
 
 ## [08]-[EXITS]
@@ -289,7 +291,7 @@ Exit tests run their body in a child process and judge how it ends, so a precond
 ```
 
 - Errors thrown by the body end the child with `SIGTRAP` as a trap does, so the body holds no `try` and setup that can throw stays outside
-- Child processes start empty, with no suite value, task local, or static state of the parent, and captured values are `Codable & Sendable`
+- Exit tests start with fresh Swift state and inherit the runner's environment on macOS. Pass fixture data as `Codable & Sendable` captures
 - Returning from the body is success, so `.failure` turns red once an edit removes the precondition
 - Release builds trap in `precondition` with no text and keep the text of `fatalError`, so a test compares the exit and leaves the message unread
 - `observing: [\.standardErrorContent]` fills that field of its result, and an unlisted stream is empty
@@ -304,7 +306,7 @@ Packages an Xcode workspace builds run under their scheme's default test plan:
 xcodebuild test -workspace <workspace> -scheme <Package>-Package -destination 'platform=macOS' -only-testing:'<Target>/<Suite>/<test>()'
 ```
 
-Packages with no workspace run `swift test`, which builds every test target and runs each in its own process, and a filter narrows the run alone:
+Packages with no workspace run `swift test`. SwiftPM can combine test targets in one product and executes its tests in the runner's environment. A filter selects which tests to run.
 
 ```sh
 export TASK_MEGA_YIELD_COUNT=0
