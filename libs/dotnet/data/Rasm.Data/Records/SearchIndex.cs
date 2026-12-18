@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using static LanguageExt.Parsec.Char;
 
 namespace Rasm.Data.Records;
@@ -62,7 +61,7 @@ public sealed record SearchGrammar(Seq<string> Scopes = default, HashMap<string,
         };
 }
 
-public sealed partial record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTerm> Terms) {
+public sealed record SearchQuery(string Input, Seq<string> Scopes, Seq<SearchTerm> Terms) {
     private static readonly Parser<string> s_run = Prim.asString(Prim.many1(satisfy(static letter => !char.IsWhiteSpace(letter) && letter is not '"')));
     private static readonly Parser<string> s_quoted =
         from open in ch('"')
@@ -106,9 +105,6 @@ public sealed partial record SearchQuery(string Input, Seq<string> Scopes, Seq<S
             select term)
         from end in Prim.eof
         select terms;
-
-    [GeneratedRegex(@"[\p{L}\p{N}]+")]
-    private static partial Regex Token { get; }
 
     public static Fin<SearchQuery> Parse(string input, Option<SearchGrammar> grammar = default)
         => from terms in Prim.parse(s_terms, input).ToEither<Error>(message => Fault.Of(DataReason.Invalid, (Input: input, Message: message))).ToFin()
@@ -170,20 +166,19 @@ public sealed partial record SearchQuery(string Input, Seq<string> Scopes, Seq<S
             select term(value, start..end));
 
     private static Seq<(string Text, int Start, int End)> Tokens(string text) {
-        Seq<(char Folded, int Start, int End)> cells = Folded(text);
-        return toSeq(Token.Matches(string.Concat(cells.Map(static cell => cell.Folded))))
-            .Map(match => (Text: match.Value, cells[match.Index].Start, cells[match.Index + match.Length - 1].End))
+        int[] starts = StringInfo.ParseCombiningCharacters(text);
+        Seq<(Rune Rune, int Start, int End, bool IsWord)> cells = toSeq(starts.Zip(starts.Skip(1).Append(text.Length)))
+            .Bind(range => toSeq(text[range.First..range.Second].EnumerateRunes())
+                .Bind(static rune => toSeq(rune.ToString().Normalize(NormalizationForm.FormKD).EnumerateRunes()))
+                .Filter(static rune => Rune.GetUnicodeCategory(rune) is not UnicodeCategory.NonSpacingMark)
+                .Map(rune => (Rune.ToLowerInvariant(rune), range.First, range.Second, Rune.IsLetter(rune) || Rune.IsNumber(rune))))
             .Strict();
-    }
-
-    private static Seq<(char Folded, int Start, int End)> Folded(string text) {
-        Seq<Rune> runes = toSeq(text.EnumerateRunes()).Strict();
-        return runes
-            .Zip(runes.Scan(0, static (offset, rune) => offset + rune.Utf16SequenceLength), static (rune, start) => (Rune: rune, Start: start))
-            .Bind(static cell => toSeq(cell.Rune.ToString().Normalize(NormalizationForm.FormKD).EnumerateRunes())
-                .Filter(static part => Rune.GetUnicodeCategory(part) is not UnicodeCategory.NonSpacingMark)
-                .Bind(static part => toSeq(Rune.ToLowerInvariant(part).ToString()))
-                .Map(letter => (letter, cell.Start, cell.Start + cell.Rune.Utf16SequenceLength)))
+        return toSeq(cells
+            .Zip(cells.Scan(0, static (word, cell) => cell.IsWord ? word : word + 1), static (cell, word) => (Cell: cell, Word: word))
+            .Filter(static entry => entry.Cell.IsWord)
+            .AsEnumerable()
+            .GroupBy(static entry => entry.Word, static entry => entry.Cell)
+            .Select(static word => (Text: string.Concat(word.Select(static cell => cell.Rune)), word.First().Start, word.Last().End)))
             .Strict();
     }
 }
