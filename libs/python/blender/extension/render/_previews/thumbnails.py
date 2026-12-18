@@ -108,8 +108,7 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
             )
             match labeled:
                 case True:
-                    with Canvas.clipped(rect, view=Some(view)):
-                        canvas.label(item.label, at=(inner.x, inner.y), color=canvas.theme.text, style=FontStyle(size=points))
+                    canvas.clipped(rect, lambda: canvas.label(item.label, at=(inner.x, inner.y), color=canvas.theme.text, style=FontStyle(size=points)), view=Some(view))
                 case False:
                     pass
 

@@ -196,25 +196,25 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
             yield
 
     @staticmethod
-    @contextmanager
-    def clipped(rect: Rect, *, view: Option[bpy.types.View2D] = NOTHING) -> Generator[None]:
-        """Narrows an enabled scissor to a pixel or View2D rectangle, restoring its box.
-
-        The caller owns the enabled test boundary, established by Canvas.drawn.
-        """
+    def clipped(rect: Rect, draw: Callable[[], None], /, *, view: Option[bpy.types.View2D] = NOTHING) -> None:
+        """Draws inside the intersection of a pixel or View2D rectangle with the active scissor."""
         corners = ((rect.x, rect.y), (rect.x + rect.width, rect.y + rect.height))
         match view:
             case Some(held):
-                (left, bottom), (right, top) = (numpy.asarray(held.view_to_region(*corner, clip=False)) for corner in corners)
+                (left, bottom), (right, top) = (held.view_to_region(*corner, clip=False) for corner in corners)
             case _:
                 (left, bottom), (right, top) = ((round(x), round(y)) for x, y in corners)
         held_x, held_y, held_width, held_height = found = gpu.state.scissor_get()
         x, y = max(held_x, left), max(held_y, bottom)
         right, top = min(held_x + held_width, right), min(held_y + held_height, top)
-        with ExitStack() as stack:
-            stack.callback(gpu.state.scissor_set, *found)
-            gpu.state.scissor_set(x, y, max(0, right - x), max(0, top - y))
-            yield
+        match right > x and top > y:
+            case True:
+                with ExitStack() as stack:
+                    stack.callback(gpu.state.scissor_set, *found)
+                    gpu.state.scissor_set(x, y, right - x, top - y)
+                    draw()
+            case False:
+                return
 
     # --- [SHADERS]
 
@@ -267,7 +267,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
         font, x, y = style.font, *at
         with ExitStack() as stack, _typeset(self.metrics, style):
             stack.enter_context(Canvas.blended("ALPHA"))
-            reach = blf.dimensions(font, text)[0] * style.align.value
+            reach = 0.0 if style.align is Align.START else blf.dimensions(font, text)[0] * style.align.value
             blf.color(font, *color)
             blf.position(font, x - reach * math.cos(style.rotation), y - reach * math.sin(style.rotation), 0.0)
             UNCLIPPED()
@@ -275,10 +275,12 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [PRIMITIVES]
 
-    def frame(self, rect: Rect, fill: Color, edge: Color, radius: float) -> None:
-        """Draws antialiased rounded frame."""
+    def frame(self, rect: Rect, fill: Color, edge: Color, radius: float, *, edge_width: float = 1.0) -> None:
+        """Draws a rounded frame with a device-pixel radius and an interface-pixel stroke."""
         shader, quad = _rounded()
-        values = (rect.x, rect.y, rect.width, rect.height, *fill, *edge, radius, self.metrics.line(1.0), 0.0, 0.0)
+        curve = max(0.0, min(radius, 0.5 * min(rect.width, rect.height)))
+        stroke = self.metrics.line(edge_width) if edge_width > 0.0 else 0.0
+        values = (rect.x, rect.y, rect.width, rect.height, *fill, *edge, curve, stroke, 0.0, 0.0)
         box = gpu.types.GPUUniformBuf(gpu.types.Buffer("FLOAT", len(values), values))
         with Canvas.blended("ALPHA_PREMULT"):
             draw_batch(quad, configured((shader, UNCLIPPED), partial(shader.uniform_block, "box", box)))
@@ -519,7 +521,7 @@ void main() {
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - box.widths.x;
     float pixel = fwidth(d);
     float inside = clamp(0.5 - d / pixel, 0.0, 1.0);
-    float rim = clamp(0.5 + (d + box.widths.y) / pixel, 0.0, 1.0) * box.edge.a;
+    float rim = box.widths.y > 0.0 ? clamp(0.5 + (d + box.widths.y) / pixel, 0.0, 1.0) * box.edge.a : 0.0;
     float body = box.fill.a * (1.0 - rim);
     fragColor = vec4(targeted(box.edge.rgb) * rim + targeted(box.fill.rgb) * body, rim + body) * inside;
 }

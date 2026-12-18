@@ -146,6 +146,11 @@ class _CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
 
             seq.iter(stroked)(strokes)
 
+        def composed(laid: _CompareLayout, channels: str) -> None:
+            canvas.clipped(laid.clip, partial(pictured, laid.plate, channels))
+            seq.iter(ruled)(laid.rule.to_list())
+            seq.iter(lambda row: canvas.label(row[0], (row[1], row[2]), tint, FontStyle(size=style, align=row[3])))(laid.captions)
+
         match canvas.space:
             case bpy.types.SpaceImageEditor(display_channels=channels, zoom=zoom):
                 across, up = numpy.asarray(zoom)
@@ -153,10 +158,7 @@ class _CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
                     case Some(compare):
                         laid = _CompareLayout.of(compare, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
                         texture.filter_mode(min(across, up) < 1.0)
-                        with canvas.clipped(laid.clip):
-                            pictured(laid.plate, channels)
-                        seq.iter(ruled)(laid.rule.to_list())
-                        seq.iter(lambda row: canvas.label(row[0], (row[1], row[2]), tint, FontStyle(size=style, align=row[3])))(laid.captions)
+                        canvas.clipped(canvas.extent, partial(composed, laid, channels))
                     case _:
                         return
             case _:

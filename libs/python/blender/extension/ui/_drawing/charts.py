@@ -100,10 +100,14 @@ class Chart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         x = extent.x + inset + (extent.width - 2.0 * inset - self.width - 2.0) * self.corner.value
         y = extent.y + inset
         pitch = size + metrics.spaced(Spacing.BUTTON_Y)
+
+        def plotted() -> None:
+            with Canvas.mapped(Rect(x=1.0, y=1.0, width=self.width, height=self.height)):
+                seq.iter(lambda layer: layer.drawn(canvas))(self.layers)
+
         with Canvas.mapped(Rect(x=x, y=y, width=1.0, height=1.0)):
             canvas.frame(Rect(x=0.0, y=0.0, width=self.width + 2.0, height=self.height + 2.0), (0.0, 0.0, 0.0, 1.0), CLEAR, _RADIUS)
-            with canvas.clipped(Rect(x=x + 1.0, y=y + 1.0, width=self.width, height=self.height)), Canvas.mapped(Rect(x=1.0, y=1.0, width=self.width, height=self.height)):
-                seq.iter(lambda layer: layer.drawn(canvas))(self.layers)
+            canvas.clipped(Rect(x=x + 1.0, y=y + 1.0, width=self.width, height=self.height), plotted)
             labels = (
                 (label.text, (1.0 + label.x * self.width + size / 2 * (1 - 2 * label.align.value), 1.0 + label.y * self.height + size / 2), FontStyle(size=size, align=label.align))
                 for label in self.labels

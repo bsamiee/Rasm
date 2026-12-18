@@ -277,9 +277,10 @@ def framed(region: bpy.types.Region) -> Rect:
         Frame rectangle in region pixels.
     """
     view = region.view2d
-    origin = numpy.asarray(view.region_to_view(0.0, 0.0))
-    (left, bottom), (across, up) = origin, numpy.asarray(view.region_to_view(1.0, 1.0)) - origin
-    return Rect(x=-left / across, y=-bottom / up, width=1.0 / across, height=1.0 / up)
+    left, bottom = view.region_to_view(0.0, 0.0)
+    right, top = view.region_to_view(float(region.width), float(region.height))
+    width, height = region.width / (right - left), region.height / (top - bottom)
+    return Rect(x=-left * width, y=-bottom * height, width=width, height=height)
 
 
 def displayed_aspect(context: bpy.types.Context) -> Outcome[float]:
