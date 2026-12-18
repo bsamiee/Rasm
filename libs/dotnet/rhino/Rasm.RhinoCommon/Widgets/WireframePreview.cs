@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon.Documents.Host;
-using Rhino.Geometry.Collections;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -38,28 +37,22 @@ public sealed record WireframePreview {
             _ => None,
         };
 
-    private static Primitive Wire(GeometryBase geometry)
-        => geometry switch {
-            Brep or Surface or Extrusion or Mesh or SubD => new Primitive.Built((nameof(Wire), geometry),
-                _ => IO.lift(() => Edges(geometry)).OnMainThread),
-            _ => new Primitive.Geometry(geometry),
+    private static Primitive Wire(GeometryBase geometry) {
+        Option<Func<Seq<GeometryBase>>> traced = geometry switch {
+            Brep brep => Some<Func<Seq<GeometryBase>>>(() => [.. brep.DuplicateEdgeCurves()]),
+            Extrusion extrusion => Some<Func<Seq<GeometryBase>>>(() => WithBrep(extrusion.ToBrep(splitKinkyFaces: true))),
+            Surface surface => Some<Func<Seq<GeometryBase>>>(() => WithBrep(surface.ToBrep())),
+            Mesh { TopologyEdges: var edges } => Some<Func<Seq<GeometryBase>>>(() =>
+                toSeq(Range(0, edges.Count)).Map(index => (GeometryBase)new LineCurve(edges.EdgeLine(index))).Strict()),
+            SubD subd => Some<Func<Seq<GeometryBase>>>(() => [.. subd.DuplicateEdgeCurves()]),
+            _ => None,
         };
-
-    private static Seq<GeometryBase> Edges(GeometryBase geometry)
-        => geometry switch {
-            Brep brep => [.. brep.DuplicateEdgeCurves()],
-            Extrusion extrusion => WithBrep(extrusion.ToBrep(splitKinkyFaces: true)),
-            Surface surface => WithBrep(surface.ToBrep()),
-            Mesh mesh => MeshWires(mesh.TopologyEdges),
-            SubD subd => [.. subd.DuplicateEdgeCurves()],
-            _ => [],
-        };
+        return traced.Map<Primitive>(make => new Primitive.Built((nameof(Wire), geometry), _ => IO.lift(make).OnMainThread))
+            .IfNone(() => new Primitive.Geometry(geometry));
+    }
 
     private static Seq<GeometryBase> WithBrep(Brep? converted) {
         using Brep? brep = converted;
         return brep is null ? [] : [.. brep.DuplicateEdgeCurves()];
     }
-
-    private static Seq<GeometryBase> MeshWires(MeshTopologyEdgeList edges)
-        => toSeq(Range(0, edges.Count)).Map(index => (GeometryBase)new LineCurve(edges.EdgeLine(index))).Strict();
 }
