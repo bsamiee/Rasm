@@ -140,15 +140,16 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private Unit Regrouped(HashMap<Key, NSView> views) {
         Seq<Overlay> prior = _overlays;
-        prior.Iter(static held => held.Watched.Dispose());
         _overlays = toSeq(views.AsIterable().Choose(static view => Optional(view.Value.Window)
             .Map(window => (Window: window, view.Key, View: view.Value))).GroupBy(static held => held.Window))
-            .Map(group => Watched(new Overlay(
-                group.Key,
-                prior.Find(held => held.Window.Equals(group.Key)).Map(static held => held.View).IfNone(() => new AppKitHostView(this)),
-                toHashMap(group.Select(static held => (held.Key, held.View))),
-                EnvIO.New(token: CancellationToken.None))))
+            .Map(group => {
+                HashMap<Key, NSView> members = toHashMap(group.Select(static held => (held.Key, held.View)));
+                Option<Overlay> previous = prior.Find(held => held.Window.Equals(group.Key));
+                return previous.Filter(held => held.Views.Equals(members)).IfNone(() => Watched(new Overlay(
+                    group.Key, previous.Map(static held => held.View).IfNone(() => new AppKitHostView(this)), members, EnvIO.New(token: CancellationToken.None))));
+            })
             .Strict();
+        prior.Filter(held => !_overlays.Exists(next => ReferenceEquals(next, held))).Iter(static held => held.Watched.Dispose());
         _overlays.Iter(static held => Optional(held.Window.ContentView).Filter(content => !toSeq(content.Subviews).Last.Exists(top => ReferenceEquals(top, held.View)))
             .Iter(content => content.AddSubview(held.View)));
         Stacked();

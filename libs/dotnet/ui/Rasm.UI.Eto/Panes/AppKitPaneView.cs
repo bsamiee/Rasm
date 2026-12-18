@@ -138,7 +138,9 @@ internal sealed class AppKitPaneView : NSView {
 
     internal Unit Touched(Seq<TouchShape> shapes) => ignore(_touches = shapes);
 
-    internal bool Takes(CGPoint at, Touches needed) => _touches.Exists(shape => shape.Takes.HasFlag(needed) && shape.Holds(new SKPoint((float)at.X, (float)at.Y)));
+    internal bool Takes(CGPoint at, Touches needed)
+        => _opacity > 0f && _clip.Contains((float)at.X + _frame.Left, (float)at.Y + _frame.Top)
+            && _touches.Exists(shape => shape.Takes.HasFlag(needed) && shape.Holds(new SKPoint((float)at.X, (float)at.Y)));
 
     internal Unit Spoke(AccessibilityTree tree, Seq<AccessibilityNotice> notices) {
         Seq<AccessibilityNode> nodes = tree.Flattened.Strict();

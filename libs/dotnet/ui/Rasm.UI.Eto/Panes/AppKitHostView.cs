@@ -118,12 +118,15 @@ internal sealed class AppKitHostView : NSView {
             NSEventType.Magnify or NSEventType.SmartMagnify or NSEventType.Rotate or NSEventType.BeginGesture or NSEventType.EndGesture => Touches.Magnify,
             _ => Touches.None,
         };
-        NSView? Tested()
-            => base.HitTest(aPoint) switch {
-                AppKitPaneView pane => pane.Takes(pane.ConvertPointFromView(aPoint, Superview), needed) ? pane : null,
-                NSView found when Paned(found) => found,
-                _ => null,
-            };
+        NSView? Tested() {
+            CGPoint local = Content.ConvertPointFromView(aPoint, Superview);
+            return Content.Bounds.Contains(local)
+                ? Content.Subviews.OfType<AppKitPaneView>().Reverse().Select(pane => pane.HitTest(local) switch {
+                    NSView found when !ReferenceEquals(found, pane) || pane.Takes(pane.ConvertPointFromView(local, Content), needed) => found,
+                    _ => null,
+                }).FirstOrDefault(static found => found is not null)
+                : null;
+        }
 
         return current is { Type: NSEventType.ScrollWheel }
             ? _host.Match(Some: host => host.Scrolled(current, Tested), None: Tested)
@@ -131,8 +134,6 @@ internal sealed class AppKitHostView : NSView {
     }
 
     public override bool PerformKeyEquivalent(NSEvent theEvent) => _host.Exists(host => host.Chorded(theEvent, this)) || base.PerformKeyEquivalent(theEvent);
-
-    private static bool Paned(NSView found) => Optional(found.Superview).Exists(static parent => parent is AppKitPaneView || Paned(parent));
 
     // --- [RELEASE]
 
