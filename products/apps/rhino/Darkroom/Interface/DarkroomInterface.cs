@@ -98,8 +98,7 @@ internal static class DarkroomInterface {
     private static View Panel(SessionView session, Tool<DarkroomState> page, Option<View> tabs, TextField search, Form<DarkroomState> form) {
         SKSize size = session.Stage.Panel.Map(static panel => panel.Frame.Size).IfNone(session.Stage.Bounds.Size);
         bool look = page.Key == Picture;
-        PhysicalAxis axis = session.Stage.PanelAxis.IfNone(() => size.Width > size.Height * 1.6f ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical);
-        bool wide = axis == PhysicalAxis.Horizontal;
+        PhysicalAxis axis = size.Width > size.Height ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
         bool ready = look && form.State.Targets.Head.Exists(static room => !room.RenderingPreview && room.View.Naming.IsNone);
         bool finding = ready && search.Value.Value.IsSome;
         bool field = ready && (finding || form.State.Targets.Head.Exists(static room => room.Picture.Frame.IsSome));
@@ -115,16 +114,17 @@ internal static class DarkroomInterface {
         ]) {
             Style = new(s_search),
             Align = UnitPoint.Center,
-            BoxSizing = new BoxSizing(wide ? Fixed(260f) : Sizing.Fill, Fixed(31f)),
+            BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
         };
-        View rail = new View.Flex(axis,
-            tabs.Map(view => (View)new View.Flex(PhysicalAxis.Vertical,
-                view with { BoxSizing = new BoxSizing(Sizing.Fill, Fixed(36f)) },
-                Rule(PhysicalAxis.Horizontal)) {
-                BoxSizing = new BoxSizing(wide ? Fixed(260f) : Sizing.Fill, Sizing.Content),
-                Gap = Gap.Row,
-            }).ToSeq()
-                + (field ? Seq(entry) : [])) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal);
+        Seq<View> header = tabs.Map(view => (View)new View.Flex(PhysicalAxis.Vertical,
+            view with { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))) },
+            Rule(PhysicalAxis.Horizontal)) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal)).ToSeq();
+        Seq<View> controls = field ? header.Add(entry) : header;
+        View rail = new View.Fitted(
+            new View.Flex(PhysicalAxis.Horizontal, controls.Map(static view => view with {
+                BoxSizing = view.BoxSizing with { Width = Sizing.Fill with { Limits = new(new Metric.Controls(8f), None) } },
+            })) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal),
+            new View.Flex(PhysicalAxis.Vertical, controls) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal)).Stretched(PhysicalAxis.Horizontal);
         (PhysicalAxis Axis, float Height) layout = (axis, size.Height);
         View body = form.State.Targets.Head.Map(room => page.Key switch {
             var key when key == Views => ViewRows.Body(room, layout, form),
@@ -152,7 +152,7 @@ internal static class DarkroomInterface {
                     new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.EmptyHint")) { Style = new(StyleRole.Caption) }) { Gap = Gap.Inner }).Grown(),
             .. room.CanRender ? Seq(action with {
                 Style = action.Style with { Role = s_render },
-                BoxSizing = new BoxSizing(Sizing.Fill, Fixed(32f)),
+                BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
             }) : [],
         ]) { Gap = Gap.Group }.Grown();
     }
@@ -160,6 +160,7 @@ internal static class DarkroomInterface {
     internal static Sizing.Fixed Fixed(float points) => new(new Metric.Points(points));
 
     internal static View Rule(PhysicalAxis axis) => new View.Layers {
+        Spoken = Accessible.Derived with { Role = AccessRole.Separator },
         BoxSizing = new BoxSizing(axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new Metric.Stems(1f))),
             axis.Map(horizontal: new Sizing.Fixed(new Metric.Stems(1f)), vertical: Sizing.Fill)),
         Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.15f)))) })]) },
