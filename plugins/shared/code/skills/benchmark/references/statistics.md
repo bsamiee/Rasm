@@ -46,6 +46,29 @@ Wide spread takes its cause before more rounds:
 |  [05]   | Regular spikes            | Collector or timer                              | Kept when own allocation causes it, longer samples |
 |  [06]   | Few distinct values       | Clock step                                      | Larger batch                                       |
 
+Evidence beyond one series names causes a quieter session removes, and causes no quiet session does:
+
+| [INDEX] | [EVIDENCE]                                | [CAUSE]                              | [CONTROL]                                          |
+| :-----: | :---------------------------------------- | :----------------------------------- | :------------------------------------------------- |
+|  [01]   | Pair of levels, apart by core speed ratio | Efficiency cores                     | Priority class set on the working thread           |
+|  [02]   | Slower over minutes                       | Heat or power limit                  | Alternation, shorter session                       |
+|  [03]   | Fast first seconds                        | Boost clock                          | Fixed clock, or warmup until level                 |
+|  [04]   | All cases slower alike                    | Background work, battery, power mode | Work ended, then a new session                     |
+|  [05]   | Whole process faster or slower            | Address, link, or environment layout | Rounds over processes and rebuilt binaries         |
+|  [06]   | One case changed by edits elsewhere       | Code or loop alignment               | Level instruction count, shift judged as layout    |
+|  [07]   | Slower once another case runs first       | Heap, predictor, or type profile     | Process per case                                   |
+|  [08]   | Long pauses in few samples                | Interrupts, page faults, paging      | Idle core, memory touched in setup                 |
+|  [09]   | Verdict changing with each rebuild        | Operation sensitive to placement     | Counts judged, or the operation itself made steady |
+
+- Pinning a process to a core removes migration where a system offers it, and systems without it choose a core by thread priority class
+- Thread class is set on the thread doing work, as pools and dispatch queues assign their own
+- Sibling hardware threads share caches and execution units, so a sibling left busy halves a core in part
+- Timers advance in steps from under one to tens of nanoseconds by platform, whatever unit they print
+- Clock policy that scales with load charges short samples for ramp-up, so a fixed frequency or continuous load precedes the series
+- Vector width and parallel width lower the clock for neighbors and for code that follows
+- Machines index, scan, and sync for a while after a start or update, and a session waits until that work ends
+- Page cache state is part of a case: warmed by reading inputs, or cold through dropped caches or fresh files
+
 ## [03]-[COUNTS]
 
 Sampled counts come from separate groups of fresh processes with no pairing, as a stored record has no partner round:
@@ -63,6 +86,7 @@ Every case and metric judged is one more chance of a false report, and `tests` u
 - Probabilities ranked that way test shift past tolerance, so each ratio loses log tolerance toward zero before its rank
 - Intervals shown for `k` reported cases widen to level `1 - k · alpha / tests`, as cases picked for their size look larger than they are
 - Family is every case and metric collected, as choosing it after a look drops the chances already taken
+- Suite totals hide a loss in one case behind gains in others, so each case is judged before any total is read
 - Total over a suite is a geometric mean of ratios, and an arithmetic mean of ratios changes its winner with the choice of base
 
 ## [05]-[TAILS]
@@ -75,6 +99,8 @@ Every case and metric judged is one more chance of a false report, and `tests` u
 
 ## [06]-[TOLERANCE]
 
-- Builds compared with themselves in a full session read unchanged at the chosen rate, and more reports point at order, pairing, or load
+- Reports above the chosen rate over a build compared with itself point at order, pairing, or load
 - Tolerance comes from what an event's owner acts on, and noise decides rounds, as raising tolerance to silence noise hides real shifts of that size
+- Reports print the smallest shift a run's rounds could see beside each unchanged case, as a wide limit finds nothing in any code
+- Rank-based shifts answer for a typical wait, and a bill or throughput takes mean cost per round with the same rounds resampled
 - Verdicts of one host cover that host, and a claim over machines takes the interval on each machine class it names
