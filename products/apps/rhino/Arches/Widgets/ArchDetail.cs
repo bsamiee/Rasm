@@ -8,7 +8,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
 using Rhino;
 using Rhino.Display;
 using Rhino.Geometry.Intersect;
