@@ -73,7 +73,7 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rhino_frame 
     const auto channel = values::borrowed(pipeline.ChannelAttrs());
     const bool auxiliary = pipeline.InQuickDrawSurface();
     const bool overlay = channel && !channel->m_bFramebufferCleared;
-    const auto stage = channel.transform([](const CChannelAttributes& active) static { return active.m_nActiveChannel; });
+    const UINT stage = channel.transform([](const CChannelAttributes& active) static { return active.m_nActiveChannel; }).value_or(0U);
     const bool late = stage == CSupportChannels::SC_POSTPROCESSFRAMEBUFFER || stage == CSupportChannels::SC_DRAWOVERLAY;
     const bool main = stage == CSupportChannels::SC_PREDRAWOBJECTS || stage == CSupportChannels::SC_POSTDRAWOBJECTS || stage == CSupportChannels::SC_DRAWFOREGROUND;
     const auto engine = values::borrowed(pipeline.Engine());
