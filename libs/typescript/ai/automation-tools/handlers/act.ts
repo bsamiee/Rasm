@@ -183,7 +183,7 @@ const Act = {
                         Stream.mapEffect(
                             Effect.fnUntraced(function* (group) {
                                 const { operation, step } = Array.headNonEmpty(group);
-                                const drawn = yield* Option.match(operation, {
+                                const drawn: Option.Option<(typeof Action.Outcome.Type)['outcomes'][number]> = yield* Option.match(operation, {
                                     onNone: () => Effect.succeedNone,
                                     onSome: (payload) =>
                                         linked(target.row).pipe(
@@ -193,14 +193,17 @@ const Act = {
                                                     onSome: (from) => Effect.asSome(from.operate(payload)),
                                                 }),
                                             ),
-                                            Effect.match({ onSuccess: Option.map(Result.succeed), onFailure: (error) => Option.some(Result.fail(AutomationError.normalize(error))) }),
+                                            Effect.match({
+                                                onSuccess: Option.map((route) => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))),
+                                                onFailure: (error) => Option.some(Result.fail(AutomationError.normalize(error))),
+                                            }),
                                         ),
                                 });
                                 const source = recording ? Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(targetRef(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]) : Option.none();
                                 const delivered = yield* Option.isNone(drawn)
                                     ? Effect.asSome(server.act({ instance: live.instance, steps: Array.map(group, Struct.get('step')), ...policy, ...Option.match(source, { onNone: () => ({}), onSome: (from) => ({ record: { source: from, longestSide: Option.some(side), keyFrameLimit: Tools.frames } }) }) }))
                                     : Effect.succeedNone;
-                                const outcomes = Option.match(delivered, { onNone: () => Option.toArray(drawn).map(Result.map((route) => Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))), onSome: Struct.get('outcomes') });
+                                const outcomes = Option.match(delivered, { onNone: () => Option.toArray(drawn), onSome: Struct.get('outcomes') });
                                 return { entries: group, outcomes, acted: delivered, recording: Option.all({ source, frames: delivered.pipe(Option.flatMapNullishOr(Struct.get('frames'))) }) };
                             }),
                         ),
