@@ -336,6 +336,9 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
     [Range(0d, double.PositiveInfinity)] public float Core { get; init; } = 1f;
     public Unicolour Tint { get; init; } = new(ColourSpace.RgbLinear, 1d);
     [Range(0d, double.PositiveInfinity)] public float Knee { get; init; }
+    [Description("Pyramid levels that suppress isolated bright samples before spreading their light")]
+    [Range(0, int.MaxValue)]
+    public int OutlierSuppressionLevels { get; init; } = ImageFilter.Bloom.InitialOutlierSuppressionLevels;
 
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : From.Needs;
 
@@ -345,12 +348,13 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
         double octaves = double.Max(0d, double.Log2(support) - 1d);
         return Fault.Unless(Strength is >= 0f and <= 1f, ImagingReason.Range, Strength).Bind(_ =>
             context.Spread(input, From, Strength * (float)double.Min(1d, octaves), Threshold.Map(float.Exp2).IfNone(0f), Knee, (bright, size) =>
-            from valid in Fault.Unless(Falloff is >= 0f and <= 8f && Core is >= 0f and < float.PositiveInfinity && DirtGain is >= 0f and < float.PositiveInfinity,
-                ImagingReason.Range, (Falloff, Core, DirtGain))
+            from valid in Fault.Unless(Falloff is >= 0f and <= 8f && Core is >= 0f and < float.PositiveInfinity && DirtGain is >= 0f and < float.PositiveInfinity
+                && OutlierSuppressionLevels >= 0, ImagingReason.Range, (Falloff, Core, DirtGain, OutlierSuppressionLevels))
             let levels = (int)double.Ceiling(octaves)
             let glow = new PixelPass.Filtered(bright, new ImageFilter.Bloom(levels, Core, Falloff) {
                 Tint = context.Working.Linear(Tint).AsVector3(),
                 OutermostWeight = levels is 1 ? 1f : (float)(1d + octaves - levels),
+                OutlierSuppressionLevels = OutlierSuppressionLevels,
             })
             select Dirt.Fold<PixelPass>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(size), DirtGain))));
     }

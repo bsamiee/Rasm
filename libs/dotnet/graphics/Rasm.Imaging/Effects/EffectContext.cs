@@ -164,11 +164,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             _ when strength is not (>= 0f and <= 1f) || threshold is not (>= 0f and < float.PositiveInfinity) || knee is not (>= 0f and < float.PositiveInfinity)
                 => Fault.Of(ImagingReason.Range, (strength, threshold, knee)),
             _ => from size in PixelExtent.Validated(Extent.Width / step, Extent.Height / step)
-                 let sampled = step is 1 ? input : new PixelPass.Filtered(input, new ImageFilter.Scale(size, Sampling.Linear))
-                 from masks in source.Masks(sampled, this with { Extent = size })
-                 let bright = Glare.Bright(sampled, threshold, knee, masks)
-                 from light in scatter(bright, size)
-                 let spread = step is 1 && masks.IsEmpty && threshold is 0f && knee is 0f
+                 from masks in source.Masks(input, this)
+                 let bright = Glare.Bright(input, threshold, knee, masks)
+                 let sampled = size == Extent ? bright : new PixelPass.Filtered(bright, new ImageFilter.Scale(size, Sampling.Lanczos))
+                 from light in scatter(sampled, size)
+                 let spread = size == Extent && masks.IsEmpty && threshold is 0f && knee is 0f
                      ? light.WithAlpha(input)
                      : new PixelPass.Filtered(input, new ImageFilter.Residual(bright, light))
                  select BlendingMode.Normal.Mixed(input, spread, strength, []).Map(static EffectResult (mixed) => mixed),
