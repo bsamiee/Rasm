@@ -46,10 +46,8 @@ public closed record EditorExtension {
         }).Map(unit);
 
     public static IO<Unit> Opened(Func<Editor, IO<Unit>> attach)
-        => from ready in Readiness.Reached(LoadState.Editor)
-           from editor in IO.lift(static () => Conversions.Required(Editor.Instance, subject: nameof(Editor)))
-           from attached in attach(editor)
-           select unit;
+        => Readiness.Reached(LoadState.Editor)
+            >> IO.lift(static () => Conversions.Required(Editor.Instance, subject: nameof(Editor))).Bind(attach).OnMainThread;
 
     // --- [PLACES]
 

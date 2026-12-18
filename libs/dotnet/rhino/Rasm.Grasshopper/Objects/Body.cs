@@ -146,20 +146,22 @@ internal sealed class BodyLayout {
         Func<ResponseMouseArgs, Response> Pointed(Func<Responses, ResponseMouseArgs, Response> send)
             => args => (_captured || Inside(args.ContentLocation)).Map(target => send(target, args)).IfNone(Response.Ignored);
 
-        responder.MouseDownHook += args => {
-            Option<Responses> target = Inside(args.ContentLocation);
+        Response Pressed(ResponseMouseArgs args, Func<Responses, ResponseMouseArgs, Response> send) {
+            Option<Responses> target = _captured || Inside(args.ContentLocation);
             Focus(target);
-            Response response = target.Map(held => held.MouseDown(args)).IfNone(Response.Ignored);
+            Response response = target.Map(held => send(held, args)).IfNone(Response.Ignored);
             _captured = response is Response.Capture or Response.Handled ? target : None;
             return response;
-        };
+        }
+
+        responder.MouseDownHook += args => Pressed(args, static (target, held) => target.MouseDown(held));
+        responder.MouseDoubleClickHook += args => Pressed(args, static (target, held) => target.MouseDoubleClick(held));
         responder.MouseUpHook += args => {
             Option<Responses> target = _captured || Inside(args.ContentLocation);
             _captured = None;
             return target.Map(held => held.MouseUp(args)).IfNone(Response.Ignored);
         };
         responder.MouseSingleClickHook += Pointed(static (target, args) => target.MouseSingleClick(args));
-        responder.MouseDoubleClickHook += Pointed(static (target, args) => target.MouseDoubleClick(args));
         responder.MouseWheelHook += Pointed(static (target, args) => target.MouseWheel(args));
         responder.MouseDragHook += Pointed(static (target, args) => target.MouseDrag(args));
         responder.MouseOverHook += args => {

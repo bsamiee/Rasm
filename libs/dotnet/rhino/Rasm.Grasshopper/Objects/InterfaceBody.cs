@@ -249,13 +249,14 @@ public static class InterfaceBody {
 
         internal void Draw<TState>(InterfaceSession<TState> session, Context context, RectangleF box) where TState : notnull {
             _box = box;
-            Stage stage = new(SKRect.Create(box.Width, box.Height), context.Zoom);
+            Stage stage = new(SKRect.Create(box.Width, box.Height), context.Zoom * ((context.Control as Control)?.ParentWindow?.LogicalPixelSize ?? 1f));
             IO<Unit> resize = stage == _stage ? unitIO : _answer(new HostSignal.Staged(stage)).Map(_ => {
                 _stage = stage;
                 _dirty = true;
                 return unit;
             });
-            IO<Unit> tick = _frames ? _answer(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(_epoch)))).Map(unit) : unitIO;
+            IO<Unit> tick = when(_frames, _answer(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(_epoch))))
+                .Map(_ => fun(context.Invalidate)())).As();
             IO<(Bitmap Image, bool Flipped)> Capture()
                 => (from mount in session.Mounted
                     from pixels in Scopes.Acquired(session.Picture(None, stage.Scale))
@@ -341,7 +342,7 @@ public static class InterfaceBody {
 
         public override Response MouseUp(ResponseMouseArgs e) => Pointed(EditPhase.Commit, e, 0);
 
-        public override Response MouseDoubleClick(ResponseMouseArgs e) => Pointed(EditPhase.Commit, e, 2);
+        public override Response MouseDoubleClick(ResponseMouseArgs e) => Pointed(EditPhase.Begin, e, 2);
 
         public override void MouseOver(ResponseMouseArgs e) {
             Option<(Key Pane, SKPoint At)> aim = Aimed(e.ContentLocation, Touches.None);
