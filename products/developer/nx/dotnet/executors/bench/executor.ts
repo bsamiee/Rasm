@@ -4,7 +4,7 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Effect, FileSystem, Order, Record, Schema } from 'effect';
+import { Effect, FileSystem, Order, Schema } from 'effect';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,12 +13,12 @@ const PROFILES = ['default', 'smoke', 'proxy', 'analysis', 'simd', 'trace'] as c
 const FULL_REPORT = '-report-full.json';
 const SAMPLE_MARKER = '-samples-';
 const RUNTIME = ['alloc_bytes', 'alloc_count', 'gc_pause_ns', 'jit_ns', 'jit_methods'];
-const REQUIRED = { trace: RUNTIME, default: [...RUNTIME, 'live_bytes', ...(['linux', 'darwin'].includes(platform) ? ['footprint_bytes', 'footprint_growth_bytes'] : []), ...(platform === 'darwin' && arch === 'arm64' ? ['instructions', 'cycles'] : [])] };
+const REQUIRED: Partial<Record<(typeof PROFILES)[number], readonly string[]>> = { trace: RUNTIME, default: [...RUNTIME, 'live_bytes', ...(['linux', 'darwin'].includes(platform) ? ['footprint_bytes', 'footprint_growth_bytes'] : []), ...(platform === 'darwin' && arch === 'arm64' ? ['instructions', 'cycles'] : [])] };
 const STDIO = { stdout: 'inherit', stderr: 'inherit' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runnable = (host?: string) => ({ ecosystem: host ?? 'dotnet', profiles: Record.fromIterableWith(host === undefined ? PROFILES : PROFILES.filter((profile) => profile !== 'simd'), (profile) => [profile, true] as const) });
+const runnable = (host?: string) => ({ ecosystem: host ?? 'dotnet', profiles: PROFILES.filter((profile) => host === undefined || profile !== 'simd') });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -42,8 +42,8 @@ const bench = Object.assign(
             const fs = yield* FileSystem.FileSystem;
             const artifactsDir = resolve(root, outputDir);
             const { ecosystem, profiles } = runnable(benchHost);
-            yield* profiles[profile] === true ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${profile} profile runs on headless dotnet benchmarks alone` }, node.name));
-            yield* paired && (profile !== 'default' || words.length > 0) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Paired timing requires the default profile and complete benchmark coverage' }, node.name)) : Effect.void;
+            yield* profiles.includes(profile) ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${profile} profile runs on headless dotnet benchmarks alone` }, node.name);
+            yield* paired && (profile !== 'default' || words.length > 0) ? BenchmarkError.of({ _tag: 'Refused', detail: 'Paired timing requires the default profile and complete benchmark coverage' }, node.name) : Effect.void;
             const suiteName = suite ?? node.name;
             yield* fs.makeDirectory(artifactsDir, { recursive: true });
             const output = yield* fs.makeTempDirectory({ directory: artifactsDir, prefix: 'run-' });
@@ -53,19 +53,18 @@ const bench = Object.assign(
                 return { argv: [file, '--configuration', configuration, '--framework', framework] as const, cwd: dirname(file) };
             };
             const build = (at: string) =>
-                Effect.forEach(
-                    noBuild ? [] : frameworks,
-                    (framework) => {
-                        const { argv, cwd } = command(at, framework);
-                        return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
-                    },
-                    { discard: true },
-                );
+                noBuild
+                    ? Effect.void
+                    : Effect.forEach(frameworks, (framework) => {
+                          const { argv, cwd } = command(at, framework);
+                          return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
+                      }, { discard: true });
             const round = Effect.fnUntraced(function* (at: string, label: string) {
+                const directory = join(output, label);
                 const reports = yield* Effect.forEach(
                     frameworks,
                     Effect.fnUntraced(function* (framework) {
-                        const folder = join(output, label, framework);
+                        const folder = join(directory, framework);
                         yield* fs.makeDirectory(folder, { recursive: true });
                         const { argv, cwd } = command(at, framework);
                         const program = ['dotnet', 'run', '--no-build', '--project', ...argv, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...words] as const;
@@ -73,39 +72,34 @@ const bench = Object.assign(
                         yield* run(invocation, { cwd, env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
                         const paths = yield* fs.glob(`**/{*${FULL_REPORT},*${SAMPLE_MARKER}*.json}`, { root: folder });
                         const grouped = Map.groupBy(paths, (path) => path.slice(0, path.endsWith(FULL_REPORT) ? -FULL_REPORT.length : path.lastIndexOf(SAMPLE_MARKER)));
-                        yield* grouped.size > 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: `${folder}/**/*${FULL_REPORT}` }, node.name));
+                        yield* grouped.size > 0 ? Effect.void : BenchmarkError.of({ _tag: 'Missing', expected: `${folder}/**/*${FULL_REPORT}` }, node.name);
                         const read = (relative: string) => Effect.map(fs.readFileString(join(folder, relative)), (text) => ({ file: join(folder, relative), text }));
                         return yield* Effect.forEach(
                             [...grouped].toSorted(([left], [right]) => Order.String(left, right)),
                             Effect.fnUntraced(function* ([prefix, files]) {
                                 const report = `${prefix}${FULL_REPORT}`;
-                                yield* files.includes(report) ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet iteration files have no matching Full JSON report', findings: [join(folder, report)] }, node.name));
-                                const [doc, companions] = yield* Effect.all([
-                                    read(report),
-                                    Effect.forEach(
-                                        files.filter((file) => file !== report),
-                                        read,
-                                    ),
-                                ]);
+                                yield* files.includes(report) ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet iteration files have no matching Full JSON report', findings: [join(folder, report)] }, node.name);
+                                const [doc, companions] = yield* Effect.all([read(report), Effect.forEach(files.filter((file) => file !== report), read)]);
                                 return { ...doc, companions, ...(frameworks.length > 1 && { framework }) };
                             }),
                         );
                     }),
                 );
-                const required = profile === 'default' || profile === 'trace' ? REQUIRED[profile] : [];
+                const required = REQUIRED[profile] ?? [];
                 const measured = yield* decodeBdnFullJson(reports.flat(), { ecosystem, suiteName, includeJob: profile === 'simd', required });
-                yield* Effect.forEach(
-                    required.length === 0 ? [] : ['nettrace', 'runtime.json'],
-                    Effect.fnUntraced(function* (extension) {
-                        const directory = join(output, label);
-                        const files = yield* fs.glob(`**/*.${extension}`, { root: directory });
-                        const populated = yield* Effect.filter(files, (file) => fs.stat(join(directory, file)).pipe(Effect.map(({ size }) => size > 0n)));
-                        yield* files.length === measured.benchmarks.length && populated.length === files.length
-                            ? Effect.void
-                            : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `Expected ${measured.benchmarks.length} nonempty *.${extension} files, found ${populated.length} nonempty of ${files.length}` }, directory));
-                    }),
-                    { discard: true },
-                );
+                yield* required.length === 0
+                    ? Effect.void
+                    : Effect.forEach(
+                          ['nettrace', 'runtime.json'],
+                          Effect.fnUntraced(function* (extension) {
+                              const files = yield* fs.glob(`**/*.${extension}`, { root: directory });
+                              const populated = yield* Effect.filter(files, (file) => fs.stat(join(directory, file)).pipe(Effect.map(({ size }) => size > 0n)));
+                              yield* files.length === measured.benchmarks.length && populated.length === files.length
+                                  ? Effect.void
+                                  : BenchmarkError.of({ _tag: 'Refused', detail: `Expected ${measured.benchmarks.length} nonempty *.${extension} files, found ${populated.length} nonempty of ${files.length}` }, directory);
+                          }),
+                          { discard: true },
+                      );
                 return measured;
             });
             yield* build(root);

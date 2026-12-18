@@ -1,7 +1,7 @@
 import { arch, platform } from 'node:process';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { Suite } from '@rasm/benchmark/suite';
-import { Array, Effect, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Number, Predicate, Record, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -51,15 +51,15 @@ const Companion = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeBdnFullJson = (
+const decodeBdnFullJson = Effect.fnUntraced(function* (
     reports: readonly { readonly file: string; readonly text: string; readonly framework?: string; readonly companions?: readonly { readonly file: string; readonly text: string }[] }[],
     options: { readonly ecosystem: string; readonly suiteName: string; readonly includeJob?: boolean; readonly required?: readonly string[] },
-): Effect.Effect<Suite, BenchmarkError> =>
-    Effect.forEach(
+) {
+    const decoded = yield* Effect.forEach(
         reports,
         Effect.fnUntraced(function* ({ file, text, framework, companions = [] }) {
             const { HostEnvironmentInfo: host, Benchmarks } = yield* BenchmarkError.decode(Report, file)(text);
-            yield* !host.HasAttachedDebugger && host.Configuration === 'RELEASE' ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet requires an optimized assembly run without an attached debugger' }, file));
+            yield* !host.HasAttachedDebugger && host.Configuration === 'RELEASE' ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet requires an optimized assembly run without an attached debugger' }, file);
             const readings = (yield* Effect.forEach(companions, (companion) => BenchmarkError.decode(Companion, companion.file)(companion.text))).flatMap(Record.toEntries);
             const byCase = Map.groupBy(readings, ([name]) => name);
             const names = new Set(Benchmarks.map(Struct.get('FullName')));
@@ -67,8 +67,8 @@ const decodeBdnFullJson = (
                 .keys()
                 .filter((name) => !names.has(name))
                 .toArray();
-            yield* Array.isArrayNonEmpty(unmatched) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Iteration files have no corresponding benchmark in the Full JSON report', findings: unmatched }, file)) : Effect.void;
-            yield* byCase.size === 0 || names.size === Benchmarks.length ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'Iteration files cannot distinguish multiple jobs with the same benchmark name' }, file));
+            yield* Array.isArrayNonEmpty(unmatched) ? BenchmarkError.of({ _tag: 'Refused', detail: 'Iteration files have no corresponding benchmark in the Full JSON report', findings: unmatched }, file) : Effect.void;
+            yield* byCase.size === 0 || names.size === Benchmarks.length ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: 'Iteration files cannot distinguish multiple jobs with the same benchmark name' }, file);
             const benchmarks = yield* Effect.forEach(
                 Benchmarks,
                 Effect.fnUntraced(function* ({ FullName, DisplayInfo, Statistics, Measurements, Memory, Metrics }) {
@@ -86,7 +86,7 @@ const decodeBdnFullJson = (
                         ...series.flatMap(([metric, samples]) => (samples.length === rows.length ? [] : [`${metric}: got ${samples.length}, expected ${rows.length} actual workload samples`])),
                         ...(invalid ? ['Actual workload measurements contain duplicate indices or invalid operations or nanoseconds'] : []),
                     ];
-                    yield* findings.length === 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${name}: ${findings.join('. ')}` }, file));
+                    yield* findings.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${name}: ${findings.join('. ')}` }, file);
                     const wall = rows.map(({ Nanoseconds, Operations }) => Nanoseconds / Operations);
                     const rounds = (samples: Array.NonEmptyReadonlyArray<number>) => {
                         const grouped = launches.map((launch) => Array.map(launch, ([index]) => Array.getUnsafe(samples, index)));
@@ -109,7 +109,7 @@ const decodeBdnFullJson = (
                         ...memory,
                         ...metrics,
                         ...series.map(([metric, samples]) => {
-                            const contract = Record.get(ITERATIONS, metric).pipe(Option.getOrElse(() => ({ unit: metric.endsWith('_bytes') ? 'bytes' : 'ns', budget: 'latency', sampling: 'sampled' }) as const));
+                            const contract = ITERATIONS[metric] ?? ({ unit: metric.endsWith('_bytes') ? 'bytes' : 'ns', budget: 'latency', sampling: 'sampled' } as const);
                             return [metric, { ...rounds(samples), ...contract }] as const;
                         }),
                     ];
@@ -118,11 +118,11 @@ const decodeBdnFullJson = (
                         .filter(([metric, same]) => same.length > 1 || metric === 'wall_ns' || metric === 'throughput')
                         .map(([metric]) => metric)
                         .toArray();
-                    yield* repeated.length === 0 ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${name}: BenchmarkDotNet metric ids repeat: ${repeated.join(', ')}` }, file));
+                    yield* repeated.length === 0 ? Effect.void : BenchmarkError.of({ _tag: 'Refused', detail: `${name}: BenchmarkDotNet metric ids repeat: ${repeated.join(', ')}` }, file);
                     const present = new Set(entries.map(([metric]) => metric));
-                    const required = [...(options.required ?? []), ...(present.has('cycles') || present.has('instructions') ? ['cycles', 'instructions'] : [])];
+                    const required = Array.dedupe([...(options.required ?? []), ...(present.has('cycles') || present.has('instructions') ? ['cycles', 'instructions'] : [])]);
                     const missing = required.filter((metric) => !present.has(metric));
-                    yield* Array.isArrayNonEmpty(missing) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: `${name}: incomplete diagnoser readings`, findings: missing }, file)) : Effect.void;
+                    yield* Array.isArrayNonEmpty(missing) ? BenchmarkError.of({ _tag: 'Refused', detail: `${name}: incomplete diagnoser readings`, findings: missing }, file) : Effect.void;
                     return Array.isArrayNonEmpty(wall) && Statistics !== null
                         ? { name, metrics: { wall_ns: { ...rounds(wall), unit: 'ns' }, throughput: { ...rounds(Array.map(wall, (ns) => 1e9 / ns)), unit: 'ops/s', polarity: 'higher', sampling: 'context' } as const, ...Record.fromEntries(entries) } }
                         : { name, metrics: {}, error: 'BenchmarkDotNet produced no successful Actual Workload measurements' };
@@ -130,29 +130,27 @@ const decodeBdnFullJson = (
             );
             return { host, benchmarks, shares: readings.flatMap(([, reading]) => Array.fromNullishOr(reading.host.p_core_ratio)) };
         }),
-    ).pipe(
-        Effect.flatMap((decoded) => {
-            const host = decoded[0]?.host;
-            const versions = [host?.RuntimeVersion, host?.BenchmarkDotNetVersion, host?.DotNetCliVersion];
-            const shares = decoded.flatMap(Struct.get('shares'));
-            return BenchmarkError.decode(
-                Suite,
-                options.suiteName,
-            )({
-                ecosystem: options.ecosystem,
-                suite: options.suiteName,
-                host: {
-                    platform,
-                    arch,
-                    ...(Predicate.isNotNullish(host?.ProcessorName) && { cpuModel: host.ProcessorName }),
-                    ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }),
-                    ...(versions.every(Predicate.isNotNullish) && { toolchain: versions.join(' / ') }),
-                    ...(Array.isArrayNonEmpty(shares) && { pCoreRatio: Number.ReducerMin.combineAll(shares) }),
-                },
-                benchmarks: decoded.flatMap(Struct.get('benchmarks')),
-            });
-        }),
     );
+    const host = decoded[0]?.host;
+    const versions = [host?.RuntimeVersion, host?.BenchmarkDotNetVersion, host?.DotNetCliVersion];
+    const shares = decoded.flatMap(Struct.get('shares'));
+    return yield* BenchmarkError.decode(
+        Suite,
+        options.suiteName,
+    )({
+        ecosystem: options.ecosystem,
+        suite: options.suiteName,
+        host: {
+            platform,
+            arch,
+            ...(Predicate.isNotNullish(host?.ProcessorName) && { cpuModel: host.ProcessorName }),
+            ...(Predicate.isNotNullish(host?.PhysicalCoreCount) && { cpuCores: host.PhysicalCoreCount }),
+            ...(versions.every(Predicate.isNotNullish) && { toolchain: versions.join(' / ') }),
+            ...(Array.isArrayNonEmpty(shares) && { pCoreRatio: Number.ReducerMin.combineAll(shares) }),
+        },
+        benchmarks: decoded.flatMap(Struct.get('benchmarks')),
+    });
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
