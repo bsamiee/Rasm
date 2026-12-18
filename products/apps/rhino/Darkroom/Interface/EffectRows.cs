@@ -79,6 +79,7 @@ internal static class EffectRows {
 
     internal static View Picture(DarkroomState room, Form<DarkroomState> form, PhysicalAxis axis) {
         bool wide = axis == PhysicalAxis.Horizontal;
+        bool overview = !wide && room.View.Open.IsEmpty;
         CultureInfo culture = form.State.Format.Culture;
         Seq<Effect> listed = Visible(room.Stack).Strict();
         View line = DarkroomInterface.Rule(PhysicalAxis.Horizontal);
@@ -100,7 +101,7 @@ internal static class EffectRows {
 
         Bound<float> light = LightPoint.Light.In(form.State);
         Seq<View> tone = [
-            .. Some(room).Filter(_ => !wide).Map(_ => Section(DarkroomWords.Write(LocalText.Culture, "Picture.Tone"), [
+            .. Some(room).Filter(_ => overview).Map(_ => Section(DarkroomWords.Write(LocalText.Culture, "Picture.Tone"), [
                 space,
                 .. room.Picture.Levels.Map(levels => (View)new View.Text(room.View.Probe
                     .Map(at => form.State.Format.Write(s_stops, at)).IfNone(() => DarkroomWords.Write(culture, "Picture.Clipped",
@@ -108,7 +109,7 @@ internal static class EffectRows {
                 Tool("Levels", DarkroomWords.Write(LocalText.Culture, "Rail.Stops"), new PictureTool.Stops()),
                 Tool("Aim", DarkroomWords.Write(LocalText.Culture, "Rail.Light"), new PictureTool.Light()),
             ])).ToSeq(),
-            .. room.Picture.Levels.Filter(_ => !wide).Map(levels => (View)(DarkroomStrip.Histogram(levels, light,
+            .. room.Picture.Levels.Filter(_ => overview).Map(levels => (View)(DarkroomStrip.Histogram(levels, light,
                 static (range, samples) => new Figure.Bars(range, samples) { Width = Fraction.Create(0.8f) }, room.View.Probe) with {
                 Hovered = Some<Func<Option<Vector2>, IO<Unit>>>(at => DarkroomState.Write(room.Document,
                     view => view with { Probe = at.Map(static point => point.X) })),
@@ -206,9 +207,9 @@ internal static class EffectRows {
             }.Grown()).Grown()]
             : [
                 new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, [
-                    room.View.Naming.IsSome ? name : Identity(room, name),
+                    .. room.View.Naming.IsSome ? Seq(name) : overview ? Seq<View>(Identity(room, name)) : [],
                     .. tone, effects, films,
-                ]) { Gap = Gap.Row }).Grown(),
+                ]) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal)).Grown(),
                 .. Some(room.View).Filter(view => view.Open.IsEmpty && !view.Visible.IsEmpty && listed.Count > view.Visible.Count)
                     .Map(_ => Form.Button(Row.Run<DarkroomState>(below.IsEmpty
                         ? DarkroomWords.Write(culture, "Picture.Top")
@@ -503,8 +504,12 @@ internal static class EffectRows {
                     Style = new(open || range.IsSome ? None : Some(StyleRole.Actions)),
                 });
                 Key title = EffectNameKey(effect);
+                Fraction ink = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f);
                 Seq<View> label = [
-                    new View.Layers(new View.Text(effect.Kind.Name) { Key = title, Role = TypeRole.Label, MaxLines = 1 }) {
+                    new View.Layers(new View.Text(effect.Kind.Name) {
+                        Key = title, Role = TypeRole.Label, MaxLines = 1,
+                        Style = new(None) { Opacity = ink },
+                    }) {
                         Behavior = Behavior.None with {
                             Part = new Part.Choose([title]) {
                                 Activated = Some<Func<Key, IO<Unit>>>(_ => ToggleSettings(effect)),
@@ -522,7 +527,7 @@ internal static class EffectRows {
                         Control = new FieldForm<bool>.Drawn(bound => new Toggle(bound with { Name = power }) {
                             Form = ControlForm.Button, Icon = DarkroomPanes.IconFor("Power"),
                             Behavior = Behavior.None with { Help = new View.Text(power) },
-                            Style = new(None) { Opacity = Fraction.Create(effect.On ? 1f : 0.55f) },
+                            Style = new(None) { Opacity = ink },
                         }),
                     }),
                     Value = strength.Filter(_ => range.IsNone).Map(main => main.Open(new Parameter(main, effect, label, actions))),
