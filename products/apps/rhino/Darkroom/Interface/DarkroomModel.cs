@@ -5,6 +5,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
@@ -18,7 +19,9 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Mounting;
+using Rasm.UI.Styling;
 using Rhino;
+using Rhino.DocObjects;
 using Rhino.Render;
 using Wacton.Unicolour;
 
@@ -30,6 +33,7 @@ internal static class DarkroomModel {
     private static readonly ConditionalWeakTable<GradedFrame, PictureProjection.Worn> s_projections = [];
     private static readonly WidgetPaint s_white = new Unicolour(ColourSpace.Rgb, 1d);
     private static readonly WidgetPaint s_clear = new WidgetPaint.Hsv(0d, 0d, 0d, 0d);
+    private static readonly WidgetPaint s_comparisonShade = new WidgetPaint.Hsv(0d, 0d, 0d, 0.72d);
 
     public static Widget Of(WidgetState<DarkroomState> room)
         => room.Session.Filter(session => !room.Value.View.PlacingCamera && (room.Value.View.CornerHeld || (session.Panel != PanelState.Closed &&
@@ -150,17 +154,65 @@ internal static class DarkroomModel {
                 CompareSide.Channel channel => DarkroomPanes.ChannelName(channel.Source, culture).IfNone(() => DarkroomWords.Write(culture, "Pill.Model")),
             };
             Bound<UnitLine> across = Keyed<FrameKey.Line>().Of(static key => key.Across);
-            Bound<UnitPoint> middle = across.Focused(static ends => Some(new UnitPoint(
-                Fraction.Clamped(((float)ends.From.X + (float)ends.To.X) / 2f), Fraction.Half)), static (ends, point) => {
-                    float slope = ((float)ends.To.X - (float)ends.From.X) / 2f;
-                    float at = float.Clamp((float)point.X, float.Abs(slope), 1f - float.Abs(slope));
-                    return new UnitLine(ends.From with { X = Fraction.Clamped(at - slope) }, ends.To with { X = Fraction.Clamped(at + slope) });
-                });
-            double x = float.Lerp((float)line.Across.To.X, (float)line.Across.From.X, 0.05f);
-            return sheet.Line(across) + sheet.Point(middle).Gripped(static grip => grip with {
-                Readout = None,
-                Style = grip.Style with { Extent = Some<Scalar>(15d), PickboxRadius = 15d },
-            }) + Caption(name, double.Max(0d, x - 0.04d), 0.95d) + Caption(side, double.Min(1d, x + 0.04d), 0.95d);
+            float offset = ((float)line.Across.To.X - (float)line.Across.From.X) / 2f;
+            float limit = float.Abs(offset);
+            Bound<double> middle = across.Focused(static ends => Some(((double)(float)ends.From.X + (float)ends.To.X) / 2d), static (ends, point) => {
+                float slope = ((float)ends.To.X - (float)ends.From.X) / 2f;
+                float at = float.Clamp((float)point, float.Abs(slope), 1f - float.Abs(slope));
+                return new UnitLine(ends.From with { X = Fraction.Clamped(at - slope) }, ends.To with { X = Fraction.Clamped(at + slope) });
+            }).Within(limit, 1d - limit);
+            Scalar x = sheet.X.T0 + middle.Number() * sheet.Width;
+            ScalarPoint center = ScalarPoint.On(sheet.Plane, x, sheet.Y.Mid);
+            double control = room.Theme.Map(static theme => theme.Control).IfNone(28f);
+            double radius = control / 2d;
+            double inset = room.Theme.Map(static theme => theme.Points(Gap.Cell)).IfNone(5f);
+            double text = room.Theme.Map(static theme => theme.Typed(TypeRole.Label).Size).IfNone(12f);
+            LineCurve track = new(sheet.PointAt(limit, 0.5d), sheet.PointAt(1d - limit, 0.5d));
+            PartInput input = Handles.Along(middle, track).Grip.Input;
+            WidgetStyle strokes = new() {
+                Stroke = Some(s_white), Halo = Some(s_comparisonShade), HaloWidth = 1.5d,
+                Width = Some<Scalar>(1.25d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always,
+            };
+            Scalar edgeOffset = offset * sheet.Width;
+            WidgetPart seam = new(new Primitive.Path(
+                ScalarPoint.On(sheet.Plane, x - edgeOffset, sheet.Y.T1 - (float)line.Across.From.Y * sheet.Height),
+                ScalarPoint.On(sheet.Plane, x + edgeOffset, sheet.Y.T1 - (float)line.Across.To.Y * sheet.Height))) {
+                Input = input, Style = strokes with { PickboxRadius = radius / 2d },
+            };
+            WidgetPart grip = new(new Primitive.Grip(ScalarPoint.Origin)) {
+                Frame = new PartFrame.Facing(center), Input = input,
+                Role = WidgetRole.Handle,
+                Style = strokes with {
+                    Fill = Some(s_comparisonShade), Extent = Some<Scalar>(control), PickboxRadius = radius,
+                    States = HashMap(
+                        (WidgetStyleState.Hover, new WidgetStyle { Extent = Some<Scalar>(control), Width = Some<Scalar>(1.8d) }),
+                        (WidgetStyleState.Pressed, new WidgetStyle { Extent = Some<Scalar>(control), Stroke = Some(s_white), Fill = Some(s_comparisonShade) })),
+                },
+            };
+            Primitive.Path Arrow(double direction) => new(new ScalarPoint(direction * inset, inset, 0d),
+                new ScalarPoint(direction * (inset * 2d), 0d, 0d), new ScalarPoint(direction * inset, -inset, 0d));
+            WidgetPart arrows = new(Arrow(-1d), Arrow(1d)) { Frame = grip.Frame, Style = strokes with { HaloWidth = 0d } };
+            Scalar point = new Scalar.PointAt(grip);
+            Scalar drop = (control + inset) * point;
+            Scalar split = x + edgeOffset * (1d - 2d * drop / sheet.Height);
+            WidgetPart Label(string label, bool leading) {
+                WidgetStyle style = new() {
+                    Fill = Some(s_clear), Ink = Some(s_white), Halo = Some(s_comparisonShade), HaloWidth = 1.5d,
+                    FontSize = Some<Scalar>(text), Weight = Font.FontWeight.Semibold, OccludedOpacity = 1d,
+                };
+                Scalar width = room.Width(label, text, style) * point;
+                Scalar edge = split + (leading ? -inset : inset) * point;
+                return new WidgetPart(new Primitive.Label(label, ScalarPoint.On(sheet.Plane, edge, sheet.Y.T1 - drop)) {
+                    Places = [new LabelPlace(Vector2d.Zero) {
+                        Horizontal = leading ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Left,
+                    }],
+                }) {
+                    Role = WidgetRole.Label, Style = style,
+                    Shown = Some(leading ? edge - width > sheet.X.T0 : edge + width < sheet.X.T1),
+                };
+            }
+
+            return seam + grip + arrows + Label(name, leading: true) + Label(side, leading: false);
         }
 
         Widget Light(FrameKey.Light light) {
@@ -174,13 +226,12 @@ internal static class DarkroomModel {
             Bound<UnitsNet.Length> within = Keyed<FrameKey.Distance>().Of(Property.Of(static (FrameKey.Distance key) => key.Within) with {
                 Domain = _ => new Domain<UnitsNet.Length>.Measured(Scale.Length.Within(0d, depth.Far.Meters.ToDouble())),
             });
-            Point3d left = sheet.PointAt(0.22d, 0.2d);
-            Point3d right = sheet.PointAt(0.78d, 0.2d);
-            return new WidgetPart(new Primitive.Path(left, right)) { Role = WidgetRole.Line }
-                + Handles.Of(new Rasm.RhinoCommon.Widgets.Motion.Translate(within,
-                    new Rhino.Geometry.Plane(left, sheet.Plane.XAxis), Axes.Z) { Spans = [(0d, left.DistanceTo(right))] })
+            LineCurve rail = new(sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d));
+            double far = Quantities.As(depth.Far, room.Units.Length);
+            return new WidgetPart(new Primitive.Ruler(new Rail(rail, 0d, far), Graduation.Linear(room.Units)) { Ends = false }) { Role = WidgetRole.Tick }
+                + Handles.Along(within, rail)
                 + Caption(DarkroomWords.Write(culture, "Compare.WithinDistance", ("look", name),
-                    ("distance", within.Format.Write(Scale.Length.Notation, distance.Within.Meters.ToDouble()))), 0.5d, 0.26d);
+                    ("distance", room.Units.Format(distance.Within))), 0.5d, 0.26d);
         }).IfNone(Widget.Empty);
     }
 
