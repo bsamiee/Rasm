@@ -69,7 +69,7 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     protected override void Process(IDataAccess access) => _ = Host.Ran(access);
 
-    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = s_ports.IsWhole ? Host.Whole(iterations, token) : fun(() => base.Process(iterations, token))();
+    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = Host.Ran(iterations, token, base.Process);
 
     protected override void BeforeProcess(Solution solution) => _ = Host.Collecting(solution);
 
@@ -79,23 +79,15 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     protected override ITree PostProcessTree(ITree tree, int index, Solution solution) => Host.Tree(tree, index);
 
-    public override bool DisplayCapable => base.DisplayCapable || Host.Displays;
+    public override bool DisplayCapable => Host.Displays(base.DisplayCapable);
 
     public override BoundingBox DisplayBounds() => Host.Bounds(base.DisplayBounds());
 
-    protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) {
-        base.PopulateDisplay(result, bag, token);
-        _ = Host.Displayed(result, bag, token);
-    }
-
-    bool IBakeAware.BakeCapable => BakeCapable;
+    protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, token, base.PopulateDisplay);
 
     string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode) => Host.Baked(context, mode);
 
-    public override void AppendToInputPanel(InputPanel panel) {
-        base.AppendToInputPanel(panel);
-        _ = Host.Panelled(panel);
-    }
+    public override void AppendToInputPanel(InputPanel panel) => _ = Host.Panelled(panel, base.AppendToInputPanel);
 }
 
 internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCushion, IBakeAware, IDeclaredHost
@@ -144,7 +136,7 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     protected override void Process(IDataAccess access) => _ = Host.Ran(access);
 
-    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = s_ports.IsWhole ? Host.Whole(iterations, token) : fun(() => base.Process(iterations, token))();
+    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = Host.Ran(iterations, token, base.Process);
 
     protected override void BeforeProcess(Solution solution) => _ = Host.Collecting(solution);
 
@@ -154,23 +146,15 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     protected override ITree PostProcessTree(ITree tree, int index, Solution solution) => Host.Tree(tree, index);
 
-    public override bool DisplayCapable => base.DisplayCapable || Host.Displays;
+    public override bool DisplayCapable => Host.Displays(base.DisplayCapable);
 
     public override BoundingBox DisplayBounds() => Host.Bounds(base.DisplayBounds());
 
-    protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) {
-        base.PopulateDisplay(result, bag, token);
-        _ = Host.Displayed(result, bag, token);
-    }
-
-    bool IBakeAware.BakeCapable => BakeCapable;
+    protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, token, base.PopulateDisplay);
 
     string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode) => Host.Baked(context, mode);
 
-    public override void AppendToInputPanel(InputPanel panel) {
-        base.AppendToInputPanel(panel);
-        _ = Host.Panelled(panel);
-    }
+    public override void AppendToInputPanel(InputPanel panel) => _ = Host.Panelled(panel, base.AppendToInputPanel);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -356,7 +340,10 @@ internal sealed class ComponentHost {
         return Solved(new Solving(this, access, environment));
     }
 
-    internal Unit Whole(IDataAccess[] iterations, CancellationToken token) {
+    internal Unit Ran(IDataAccess[] iterations, CancellationToken token, Action<IDataAccess[], CancellationToken> process)
+        => Ports.IsWhole ? Whole(iterations, token) : fun(process)(iterations, token);
+
+    private Unit Whole(IDataAccess[] iterations, CancellationToken token) {
         Unit Gathered() {
             using EnvIO environment = EnvIO.New(token: token);
             Seq<Solving> peers = toSeq(iterations).Filter(static access => access.Index >= 0)
@@ -399,7 +386,7 @@ internal sealed class ComponentHost {
 
     // --- [DISPLAY]
 
-    internal bool Displays => _definition.Display.IsSome || !Widgets.IsEmpty;
+    internal bool Displays(bool native) => native || _definition.Display.IsSome || !Widgets.IsEmpty;
 
     internal BoundingBox Bounds(BoundingBox shown) => toSeq(Widgets.Values).Fold(shown, static (box, widget) => BoundingBox.Union(box, widget.Bounds));
 
@@ -409,7 +396,8 @@ internal sealed class ComponentHost {
             var sources => StateSource.Merged(sources),
         };
 
-    internal Unit Displayed(SolutionData result, DisplayBag bag, CancellationToken token) {
+    internal Unit Displayed(SolutionData result, DisplayBag bag, CancellationToken token, Action<SolutionData, DisplayBag, CancellationToken> populate) {
+        populate(result, bag, token);
         _ = _definition.Display.Iter(display => display(result, bag, token));
         return toSeq(Widgets.Values).Iter(widget => widget.Published(result, Optional(bag.Rules)));
     }
@@ -448,7 +436,8 @@ internal sealed class ComponentHost {
 
     // --- [PANELS]
 
-    internal Unit Panelled(InputPanel panel) {
+    internal Unit Panelled(InputPanel panel, Action<InputPanel> append) {
+        append(panel);
         _ = toSeq(Ports.Inputs.Where(static port => port.Placement is Placement.Panel)
             .GroupBy(static port => ((Placement.Panel)port.Placement).Category, StringComparer.Ordinal)).Iter(group => {
                 using IDisposable category = panel.BeginCategory(group.Key);
