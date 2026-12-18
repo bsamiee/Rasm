@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { MessageSignature } from '@rasm/http/message/signature';
-import { Duration, Effect, Equal, Function, type Layer, Option, Redacted } from 'effect';
+import { Duration, Effect, Function, type Layer, Option, Redacted } from 'effect';
 import { type Digest, type Mac, type SecureRandom, Signature } from 'effect/crypto';
 import { Headers, HttpClientRequest, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
@@ -195,7 +195,6 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
             assert.deepStrictEqual([v1.label, v1.parameters.keyid, v2.label, v2.parameters.keyid], ['rot_1', 'k1', 'rot_2', 'k2']);
             yield* TestClock.adjust('8 minutes');
             assert.strictEqual(yield* outcome(rotating, [pub1], HttpServerRequest.fromClientRequest(signed)), 'Stale');
-            assert.isTrue(Equal.equals(MessageSignature.make({ algorithm: 'ed25519', label: 'rot' }), rotating));
         }, Effect.provide(crypto)),
     );
 

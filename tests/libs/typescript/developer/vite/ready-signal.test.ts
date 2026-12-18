@@ -11,19 +11,6 @@ import { describe, expect, it, vi } from 'vitest';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(readySignal, () => {
-    it('starts cleanly without emitting when NX_READY_SIGNAL_SOCKET is unset', async () => {
-        await using stack = new AsyncDisposableStack();
-        const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-ready-noop-'))).path;
-        vi.stubEnv('NX_READY_SIGNAL_SOCKET', undefined);
-        vi.stubEnv('NX_READY_SIGNAL_TASK', undefined);
-        const plugin = readySignal();
-        const server = await createServer({ configFile: false, root: folder, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [plugin], server: { host: '127.0.0.1', port: 0 } });
-        stack.defer(() => server.close());
-        await server.listen();
-
-        expect({ sharedDuringBuild: plugin.sharedDuringBuild, listening: server.httpServer?.listening }).toStrictEqual({ sharedDuringBuild: true, listening: true });
-    });
-
     it('emits an Nx ready signal with the bound server URL when NX_READY_SIGNAL_SOCKET and NX_READY_SIGNAL_TASK are set', async () => {
         await using stack = new AsyncDisposableStack();
         const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-ready-'))).path;

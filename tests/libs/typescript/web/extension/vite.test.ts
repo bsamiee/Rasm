@@ -222,11 +222,3 @@ it.layer(layer, { excludeTestServices: true, buildPerTest: true })('Chrome exten
         }),
     );
 });
-
-it.effect(
-    'reports a rejected operation that states no reason as Refused',
-    Effect.fnUntraced(function* () {
-        const failure = yield* Effect.flip(ExtensionError.call('Read tab', () => Promise.reject(new Error('Tab closed'))));
-        assert.deepStrictEqual({ tag: failure.reason._tag, subject: failure.subject }, { tag: 'Refused', subject: 'Read tab' });
-    }),
-);

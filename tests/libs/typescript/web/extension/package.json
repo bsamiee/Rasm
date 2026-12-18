@@ -3,6 +3,9 @@
     "private": true,
     "description": "MV3 extension builds and browser content UI behavior",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",

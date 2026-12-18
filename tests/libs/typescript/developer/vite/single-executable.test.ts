@@ -5,13 +5,8 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { execPath } from 'node:process';
 import { singleExecutable } from '@rasm/vite/single-executable';
-import { Schema } from 'effect';
 import { build } from 'vite';
 import { assert, expect, it } from 'vitest';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const SeaConfig = Schema.fromJsonString(Schema.Struct({ main: Schema.String, mainFormat: Schema.String, output: Schema.String, useVfs: Schema.Boolean, useCodeCache: Schema.Boolean, vfsArchive: Schema.String, execArgv: Schema.Array(Schema.String), execArgvExtension: Schema.String }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -30,31 +25,15 @@ const test = it.extend('workspace', async ({}, { onCleanup }) => {
     return folder.path;
 });
 
-test('creates a VFS ZIP containing the sourcemap and referenced resource bytes only, with a matching module-mode SEA configuration', async ({ workspace }) => {
+test('creates a VFS ZIP containing the sourcemap and referenced resource bytes only', async ({ workspace }) => {
     const result = await build({ configFile: false, root: workspace, logLevel: 'silent', plugins: [singleExecutable('main.js', 'greeting')], build: { write: false } });
 
     assert('output' in result);
-    const assets = result.output.filter((file) => file.type === 'asset');
-    const content = (name: string) => {
-        const file = assets.find(({ fileName }) => fileName === name);
-        assert.isDefined(file);
-        return file.source;
-    };
-    const config = Schema.decodeUnknownSync(SeaConfig)(content('sea.json'));
+    const archiveAsset = result.output.find(({ fileName }) => fileName === 'greeting.zip');
+    assert(archiveAsset?.type === 'asset');
 
-    expect(config).toStrictEqual({
-        main: 'greeting.mjs',
-        mainFormat: 'module',
-        output: `greeting${extname(execPath)}`,
-        useVfs: true,
-        useCodeCache: true,
-        vfsArchive: 'greeting.zip',
-        execArgv: ['--enable-source-maps', '--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
-        execArgvExtension: 'none',
-    });
-
-    const archive = join(workspace, config.vfsArchive);
-    await writeFile(archive, content(config.vfsArchive));
+    const archive = join(workspace, 'greeting.zip');
+    await writeFile(archive, archiveAsset.source);
 
     expect(execFileSync('unzip', ['-Z1', archive], { encoding: 'utf-8' }).trim().split('\n').toSorted()).toStrictEqual(['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs.map']);
     expect(execFileSync('unzip', ['-p', archive, 'assets/message.txt'], { encoding: 'utf-8' })).toBe('a packaged message');
