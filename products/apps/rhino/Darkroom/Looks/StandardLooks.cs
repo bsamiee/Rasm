@@ -2,6 +2,7 @@ using Rasm.Data;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Darkroom.Looks;
@@ -10,35 +11,49 @@ namespace Darkroom.Looks;
 
 internal static class StandardLooks {
     public static Seq<Look.Stack> Stacks { get; } = [
-        Stack("Dusk", Light(0.15f), Warmth(6900d),
+        Stack("Dusk", Light(0.3f), Warmth(7200d),
             Stock(Bloom.Default with {
-                Strength = 0.55f, Threshold = float.Log2(1.6f), Size = ShortSideLength.Create(0.45f),
-                Tint = new Unicolour(ColourSpace.RgbLinear, 1d, 0.78d, 0.63d),
-            }, 0.6f),
-            Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Elliptical = true, Highlights = 0.6f }, 0.25f),
-            Stock(new ContrastGrade(Amount: 1.06f, Saturation: 1.04f)),
-            Stock(ImageFormation.Default), Stock(FilmGrain.Default, 0.7f)),
-        Stack("Noon", Light(0.9f), Warmth(5600d), Stock(new ContrastGrade(Amount: 0.94f, Saturation: 0.9f)), Stock(ImageFormation.Default)),
-        Stack("Film 500T", Light(0.35f), Warmth(5200d), Stock(Halation.Default, 0.8f), Stock(Bloom.Default, 0.5f),
-            Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmStock.Nostalgia))),
-            Stock(FilmGrain.Default with { Size = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d)) }, 0.7f)),
-        Stack("Mist", Light(-0.1f), Warmth(6500d), Stock(Fog.Haze with { Amount = 0.8f }), Stock(Bloom.Default, 0.8f),
-            Stock(new ContrastGrade(Amount: 0.95f, Saturation: 0.8f)), Stock(ImageFormation.Default)),
+                Strength = 0.42f, Threshold = float.Log2(1.6f), Size = ShortSideLength.Create(0.3f),
+                Tint = new Unicolour(ColourSpace.RgbLinear, 1d, 0.83d, 0.7d),
+            }, 0.65f),
+            Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Elliptical = true, Highlights = 0.6f }, 0.18f),
+            Stock(new ContrastGrade(Amount: 1.08f, Saturation: 1.05f)),
+            Stock(FilmGrain.Default with { Intensity = 0.04f, Chroma = 0.2f }, 0.55f), Stock(ImageFormation.Default)),
+        Stack("Noon", Light(1.15f), Warmth(5400d),
+            Stock(new ContrastGrade(Amount: 0.98f, Saturation: 0.95f)), Stock(ImageFormation.Default)),
+        Stack("Film 500T", Light(0.5f), Warmth(6000d),
+            Stock(Halation.Default with { Threshold = 0.9f, Radius = ShortSideLength.Create(PixelExtent.Reference.Share(9d)) }, 0.65f),
+            Stock(Bloom.Default with { Threshold = 0.7f, Size = ShortSideLength.Create(0.13f) }, 0.5f),
+            Stock(FilmGrain.Default with { Chroma = 0.18f, Shadows = 0.6f, Midtones = 0.9f, Highlights = 0.25f }, 0.85f),
+            Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmStock.Nostalgia)))),
+        Stack("Mist", Light(0.55f), Warmth(6400d),
+            Stock(Bloom.Default with { Threshold = 0.5f, Strength = 0.22f, Size = ShortSideLength.Create(0.24f) }, 0.8f),
+            Stock<Fog>(new Fog.Veil { Color = new Unicolour(ColourSpace.Rgb, 0.91d, 0.93d, 0.95d), Amount = 0.31f }),
+            Stock(new ContrastGrade(Amount: 0.96f, Saturation: 0.72f)),
+            Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast)))),
         Stack("Blueprint", Light(0.4f), Stock(ImageFormation.Default),
             Stock(EdgeDetect.Default with {
                 Perceptual = true,
-                Softening = ShortSideLength.Create(PixelExtent.Reference.Share(2d)),
+                Softening = ShortSideLength.Create(PixelExtent.Reference.Share(2.8d)),
+                LowThreshold = 0.1f,
+                HighThreshold = 0.2f,
                 Rendering = new EdgeRendering.Lines {
-                    Fill = new Unicolour(ColourSpace.RgbLinear, 0.018d, 0.06d, 0.16d),
-                    Line = new Unicolour(ColourSpace.RgbLinear, 0.75d, 0.88d, 1d),
-                    Width = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(2.2d))),
+                    Fill = new Unicolour(ColourSpace.Rgb, 0.07d, 0.16d, 0.34d),
+                    Line = new Unicolour(ColourSpace.Rgb, 0.81d, 0.89d, 0.98d),
+                    Width = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(1.8d))),
+                    WidthByStrength = 0.25f,
+                    ToneStrength = 0.14f,
+                    ToneSoftening = ShortSideLength.Create(PixelExtent.Reference.Share(5d)),
                 },
             })),
-        Stack("Newsprint", Light(1.1f), Warmth(6500d), Stock(new ContrastGrade(Amount: 1.05f, Saturation: 0f)),
+        Stack("Newsprint", Light(1.1f), Warmth(6500d), Stock(new ContrastGrade(Amount: 0.96f, Saturation: 0f)),
             Stock(ImageFormation.Default), Stock(Halftone.Default with {
-                Paper = new Unicolour(ColourSpace.Rgb, 0.93d, 0.90d, 0.84d),
-                KeyColor = new Unicolour(ColourSpace.Rgb, 0.07d, 0.07d, 0.09d),
-                Size = ShortSideLength.Create(PixelExtent.Reference.Share(6d)),
+                Paper = new Unicolour(ColourSpace.Rgb, 0.95d, 0.93d, 0.88d),
+                KeyColor = new Unicolour(ColourSpace.Rgb, 0.13d, 0.13d, 0.15d),
+                Key = Halftone.Default.Key with { Angle = Angle.FromDegrees(37d) },
+                Size = ShortSideLength.Create(PixelExtent.Reference.Share(12d)),
+                DotGain = 0.02f,
+                InkGamma = 3.5f,
             })),
         Stack("Daylight", Warmth(5600d), Stock(ImageFormation.Default)),
         Stack("Overcast", Light(0.25f), Warmth(6500d), Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumLowContrast)))),
