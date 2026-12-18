@@ -17,7 +17,7 @@ public sealed class HostingTests(PostgresCluster cluster) {
         CancellationToken token = TestContext.Current.CancellationToken;
         (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         FakeTimeProvider clock = new();
-        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(null);
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(settings: null);
         builder.Services.AddSingleton<TimeProvider>(clock).AddStore(address);
         using IHost host = builder.Build();
         await host.StartAsync(token);
@@ -36,7 +36,7 @@ public sealed class HostingTests(PostgresCluster cluster) {
     [Fact]
     public async Task HybridEvictionInvalidatesOnlyTheStoreRegisteredUnderTheSameName() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(null);
+        HostApplicationBuilder builder = Host.CreateEmptyApplicationBuilder(settings: null);
         builder.Services.AddOpenTelemetry().WithTracing();
         TieredCacheAddress local = new("local");
         TieredCacheAddress neighbor = new("neighbor");

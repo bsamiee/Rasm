@@ -14,7 +14,7 @@ public sealed class ValkeyFixture : ICollectionFixture<ValkeyServers>;
 
 [Collection<ValkeyFixture>]
 public sealed class ValkeyDocumentTests(ValkeyServers servers) : DocumentTests {
-    protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(servers.Durable);
+    protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(servers.Durable());
 }
 
 [Collection<ValkeyFixture>]
@@ -23,7 +23,7 @@ public sealed class NoticeTests(ValkeyServers servers, Fixtures fixtures) {
     public async Task ARemoteWatchStartsWithInvalidationAndFiltersChangesWithoutDroppingChannelMessages() {
         CancellationToken token = TestContext.Current.CancellationToken;
         IO<Instant> now = IO.pure(Instant.FromUnixTimeSeconds(1));
-        ValkeyAddress address = servers.Durable;
+        ValkeyAddress address = servers.Durable();
         RemoteAddress endpoint = await Wire.ServeAsync(fixtures, address, now, RemoteCatalog.Empty);
         await using Store remote = await endpoint.Open(now).RunAsync(token);
         await using Store publisher = await address.Open(now).RunAsync(token);
@@ -45,12 +45,12 @@ public sealed class NoticeTests(ValkeyServers servers, Fixtures fixtures) {
 
 [Collection<ValkeyFixture>]
 public sealed class ValkeyValueTests(ValkeyServers servers) : ValueTests {
-    protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(servers.Durable);
+    protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(servers.Durable());
 
     [Fact]
     public async Task AnEvictingServerCannotBeOpenedAsDurableStorageOrViceVersa() {
-        ValkeyAddress durable = servers.Durable;
-        ValkeyAddress cache = servers.Evicting;
+        ValkeyAddress durable = servers.Durable();
+        ValkeyAddress cache = servers.Evicting();
         _ = await Expect.FailReasonAsync((durable with { Mode = cache.Mode }).Open(Now), DataReason.Invalid);
         _ = await Expect.FailReasonAsync((cache with { Mode = durable.Mode }).Open(Now), DataReason.Invalid);
     }
@@ -58,7 +58,7 @@ public sealed class ValkeyValueTests(ValkeyServers servers) : ValueTests {
     [Fact]
     public async Task MatchingInABatchRefusesTheWholePlanBeforeAnEarlierWriteCanLand() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await servers.Durable.Open(Now).RunAsync(token);
+        await using Store store = await servers.Durable().Open(Now).RunAsync(token);
         Revision current = await store.Run(KeyValue.Set("counts", "held", 3, Number)).RunAsync(token);
         Operation<Revision> create = KeyValue.Set("counts", "new", 2, Number);
         Operation<Revision> conditional = KeyValue.Set("counts", "held", 7, Number, new Precondition.Matching(current));
@@ -72,7 +72,7 @@ public sealed class ValkeyValueTests(ValkeyServers servers) : ValueTests {
     [Fact]
     public async Task ATransactionMergesPendingRemovalsAndInsertionsBeforeLimitingThePage() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await servers.Durable.Open(Now).RunAsync(token);
+        await using Store store = await servers.Durable().Open(Now).RunAsync(token);
         _ = await store.Run(Seq("a", "b", "e", "f").Traverse(key => KeyValue.Set("counts", key, 1, Number)).As()).RunAsync(token);
         Seq<string> page = await store.Run(Operation.Transaction(tx =>
             from removed in tx.Run(KeyValue.Remove("counts", "a"))
@@ -90,7 +90,7 @@ public sealed class ValkeyValueTests(ValkeyServers servers) : ValueTests {
 public sealed class DistributedTieredCacheTests(ValkeyServers servers) : CacheTests {
     protected override StoreAddress Address {
         get {
-            ValkeyAddress backend = servers.Evicting;
+            ValkeyAddress backend = servers.Evicting();
             return new TieredCacheAddress(Guid.NewGuid().ToString("N"), (backend.Configuration, backend.KeyPrefix), backend.Configuration);
         }
     }
@@ -104,7 +104,7 @@ public sealed class DistributedTieredCacheTests(ValkeyServers servers) : CacheTe
 
 [Collection<ValkeyFixture>]
 public sealed class ValkeyCacheTests(ValkeyServers servers, Fixtures fixtures) : CacheTests {
-    protected override StoreAddress Address => servers.Evicting;
+    protected override StoreAddress Address => servers.Evicting();
 
     [Fact]
     public async Task ARemoteCacheCanEvictStringKeysInABatchWithoutAcceptingTheCallersFactory() {
