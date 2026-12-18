@@ -7,7 +7,7 @@
         { "name": "cpp", "source": "./plugins/shared/cpp" },
         {
             "name": "delegate",
-            "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.2.0/delegate.zip" },
+            "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.2.1/delegate.zip" },
             "description": "Claude Code background agents for outside agent commands, with skills for Antigravity and Codex runs, path audits, and scored reviews across models",
             "author": { "name": "Bardia Samiee" }
         },
@@ -15,7 +15,7 @@
         { "name": "dotnet", "source": "./plugins/shared/dotnet" },
         {
             "name": "dreamweave",
-            "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.2.2/dreamweave.zip" },
+            "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.2.3/dreamweave.zip" },
             "description": "Claude Code auto-memory: silent capture, standing rules promoted into CLAUDE.md, consolidation, a MEMORY.md index generated with git history, and whole skill text after compaction",
             "author": { "name": "Bardia Samiee" }
         },
@@ -28,7 +28,7 @@
         { "name": "rust", "source": "./plugins/shared/rust" },
         {
             "name": "sazandeh",
-            "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.1.1/sazandeh.zip" },
+            "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/sazandeh%400.2.0/sazandeh.zip" },
             "description": "Claude Code skills that ask the owner through dialogs and build mods on @rasm/claude-harness, with templates and a preview of every surface",
             "author": { "name": "Bardia Samiee" }
         },
