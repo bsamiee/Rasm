@@ -67,8 +67,7 @@ auto on_pointer(
         const values::Protected_region region;
         std::invoke(built_in);
         const auto owner = overlay.lock();
-        const CRhinoDisplayPipeline* const pipeline = mouse.Pipeline();
-        const CRhinoViewport* const viewport = pipeline == nullptr ? mouse.Viewport() : pipeline->GetRhinoVP();
+        const CRhinoViewport* const viewport = mouse.Viewport();
         const auto run_work = [&](const CRhinoViewport& view) {
             owner->last_at = now;
             owner->pointer = Pointer_position{.viewport = view.RuntimeSerialNumber(), .at = mouse.MousePositionLP(), .device = mouse.MousePositionDP()};
@@ -187,6 +186,7 @@ auto Canvas::IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool {
     const scene::Clock::time_point now = scene::Clock::now();
     return values::contain(false, [&] {
         const std::shared_ptr<Overlay> owner = overlay_.lock();
+        const CRhinoViewport* const viewport = mouse.Viewport();
         const auto check = [&](Overlay& shown) {
             const auto primary = [&] {
                 stage_of(shown.gesture) == Stage::idle ? approach(shown, mouse, now) : skip();
@@ -210,7 +210,7 @@ auto Canvas::IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool {
             }
             return false;
         };
-        return owner != nullptr && stage_of(owner->gesture) != Stage::commanded && check(*owner);
+        return owner != nullptr && viewport != nullptr && owner->shows(*viewport) && stage_of(owner->gesture) != Stage::commanded && check(*owner);
     });
 }
 
