@@ -66,11 +66,11 @@ struct Standing: Sendable {
     }
 }
 
-extension ActionStep.StepOutcome.Disturbance.Invariant {
+extension Set<ActionStep.StepOutcome.Disturbance.Invariant> {
     /// What a step holding foreground consent may take: the front application, key focus, and the order of the windows it brings forward.
-    static let foreground: Set<Self> = [.front, .keyFocus, .windowOrder]
+    static var foreground: Self { [.front, .keyFocus, .windowOrder] }
     /// What a step that opens a menu or popover of its target takes as its purpose: key focus moves to the opened container.
-    static let opening: Set<Self> = [.keyFocus]
+    static var opening: Self { [.keyFocus] }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -107,8 +107,9 @@ extension Standing {
         defer { connection.removeObservedWindows(added) }
         let reorders = watched.isEmpty ? nil : Result { () throws(WindowServerError) in try connection.notifications(for: [.windowReordered]) }
         let owners: [CGWindowID: pid_t] = Dictionary(stack.map { window in (window.id, window.ownerPID) }) { first, _ in first }
-        let windows: [pid_t: [AXUIElement]] = Dictionary(
-            uniqueKeysWithValues: Set(raises.compactMap { number in owners[number] }).map { pid in (pid, AXUIElementCreateApplication(pid).elements(.windows).elements) })
+        let holders: Set<pid_t> = Set(raises.compactMap { number in owners[number] })
+        let listed: [(pid_t, [AXUIElement])] = holders.map { pid in (pid, AXUIElementCreateApplication(pid).elements(.windows).elements ?? []) }
+        let windows: [pid_t: [AXUIElement]] = Dictionary(uniqueKeysWithValues: listed)
         let owner = raises.isEmpty ? nil : landed.front.map(AXUIElementCreateApplication)
         let key = { owner.flatMap { owner in AXUIElement.listed(owner.rawAttribute(.focusedWindow).value).first?.drawingWindowID } }
         let held = key()
