@@ -9,11 +9,13 @@ namespace Rasm.RhinoCommon.Display.Styles;
 
 public static class ViewportStyles {
     public static DisplayModeDefinition PaleGum
-        => Mode("Pale Gum", DisplayModeDescription.AmbientOcclusionId, Paper("#f7edef", "#ede3e6"),
-            Pigment("#f2cbd2", shine: 9d), WithoutEdges, GroundShadows, Shadows(36, quality: 8, blur: 8d),
+        => Mode("Pale Gum", DisplayModeDescription.RenderedId, Paper("#f7edef", "#ede3e6"),
+            Pigment("#f2cbd2", shine: 0.05d), WithoutEdges, GroundShadows, Shadows(36, quality: 8, blur: 8d),
             DisplayModes.Attributes(static attributes => {
                 attributes.UseCustomObjectColor = false;
                 attributes.UseCustomObjectMaterial = true;
+                attributes.LightingScheme = DisplayPipelineAttributes.LightingSchema.AmbientOcclusion;
+                attributes.AmbientLightingColor = Color.DimGray;
                 attributes.BackfaceDisplayStyle = DisplayPipelineAttributes.BackfaceStyle.UseFrontFaceSettings;
                 MaterialEffects(attributes.FrontMaterial, transparency: 0.35d, refraction: 1d, reflectivity: 0.05d);
                 attributes.ShadowColor = ColorTranslator.FromHtml("#866d77");
@@ -36,7 +38,7 @@ public static class ViewportStyles {
                     WithoutEdges, GroundShadows, Shadows(48, quality: 10, blur: 11d)),
                 Mode("Faceted Card", DisplayModeDescription.ShadedId, Paper(paper), Pigment("#e5d9c5"), WithoutEdges,
                     DisplayModes.Attributes(static attributes => attributes.FrontMaterial.FlatShaded = true)),
-                Mode("Glazed Ceramic", DisplayModeDescription.ShadedId, Paper("#e9eceb", "#adbac0"), Pigment("#dcddd3", shine: 112d), WithoutEdges,
+                Mode("Glazed Ceramic", DisplayModeDescription.ShadedId, Paper("#e9eceb", "#adbac0"), Pigment("#dcddd3", shine: 0.44d), WithoutEdges,
                     DisplayModes.Attributes(static attributes => attributes.FrontMaterial.ShineIntensity = 68)),
                 Mode("Layer Diagram", DisplayModeDescription.ShadedId, Paper(paper), Edges(ink),
                     DisplayModes.Attributes(static attributes => attributes.LightingScheme = DisplayPipelineAttributes.LightingSchema.None)),
@@ -112,7 +114,7 @@ public static class ViewportStyles {
                     })),
                 Mode("Dithered Massing", DisplayModeDescription.ShadedId, Paper(paper), Pigment("#7c9b9e"), Edges(ink),
                     DisplayModes.Attributes(static attributes => attributes.SetDitherTransparencyEffect(0.34f))),
-                Mode("Glazing Study", DisplayModeDescription.RenderedId, Paper("#ecf0ed", "#b7c8cc"), Pigment("#c0d7d8", shine: 146d), WithoutEdges,
+                Mode("Glazing Study", DisplayModeDescription.RenderedId, Paper("#ecf0ed", "#b7c8cc"), Pigment("#c0d7d8", shine: 0.57d), WithoutEdges,
                     DisplayModes.Attributes(static attributes => {
                         attributes.UseCustomObjectColor = false;
                         attributes.UseAssignedObjectMaterial = false;
@@ -183,7 +185,7 @@ public static class ViewportStyles {
             attributes.UseCustomObjectColor = true;
             attributes.ObjectColor = diffuse;
             attributes.FrontMaterial.Diffuse = diffuse;
-            attributes.FrontMaterial.Shine = shine;
+            attributes.FrontMaterial.Shine = Rhino.DocObjects.Material.MaxShine * shine;
             attributes.FrontMaterial.Transparency = 0d;
             attributes.FrontMaterial.Reflectivity = 0d;
         });
