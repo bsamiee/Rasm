@@ -420,7 +420,7 @@ internal static class ArchParts {
                 ? new ArchDetail(state.Value, active.ActiveViewport).Inspect(state) : Widget.Empty;
             return state.Value.Relatives.IsSome && !state.Held
                 ? menu
-                : outline + Pressure(state) + parts.Of(state).Styled(s_figures) + menu + inset;
+                : parts.Of(state).Styled(s_figures) + menu + outline + Pressure(state) + inset;
         });
     }
 
