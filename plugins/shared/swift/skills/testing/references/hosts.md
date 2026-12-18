@@ -12,6 +12,7 @@ Choose the smallest host that exposes the behavior under test. A macOS package t
 |  [04]   | Live macOS Accessibility, screen, or input   | Dedicated macOS guest or test machine                |
 
 - Pass metadata as values because `Bundle.main` identifies the host. Load package fixtures through `Bundle.module`
+- CFPreferences writes (PencilKit `PKDrawing(strokes:)`) trap without a bundle identifier, which `xcodebuild`'s `xctest` agent has
 - Test notification or Keychain integration in a signed host. Pass a fixture sender or store when testing client decisions
 - Set a fixture identifier and service endpoints before launch. The app uses the identifier to create case data in its own container
 - Use fixture records and a recording event transport. Check the input target and resulting state separately from delivery

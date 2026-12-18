@@ -1,8 +1,8 @@
 import { userInfo } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import process, { platform } from 'node:process';
 import { type ExecutorContext, hashArray, type ProjectGraphProjectNode } from '@nx/devkit';
-import { Array, Cause, Console, Effect, FileSystem, Function, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Console, Effect, FileSystem, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
@@ -33,10 +33,7 @@ const freshSeed = (id: string) => SecureRandom.SecureRandom.use((random) => rand
 const taskSeed = Effect.fnUntraced(function* (id: string, context: ExecutorContext) {
     const graph = yield* Effect.fromNullishOr(context.taskGraph);
     const task = yield* Effect.fromOption(Record.get(graph.tasks, id), () => new Cause.NoSuchElementError(`Missing Nx task ${id}`));
-    return yield* UndefinedOr.match(task.hash, {
-        onDefined: (hash) => Effect.map(decodeHash(hashArray([hash])), (value) => Number(BigInt.asUintN(SEED_BITS, value))),
-        onUndefined: () => freshSeed(id),
-    });
+    return yield* UndefinedOr.match(task.hash, { onDefined: (hash) => Effect.map(decodeHash(hashArray([hash])), (value) => Number(BigInt.asUintN(SEED_BITS, value))), onUndefined: () => freshSeed(id) });
 });
 
 const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>) {
@@ -49,65 +46,13 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
     const owner = platform === 'darwin' ? userInfo().homedir : undefined;
     const environment = { HOME: home, USERPROFILE: home, CFFIXED_USER_HOME: home, APPDATA: home, LOCALAPPDATA: home, TMPDIR: tmp, TMP: tmp, TEMP: tmp, BROWSER: 'true', ...(owner !== undefined && channels.includes('profile') && { HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }) };
     const ambient = Record.filter(process.env, (_, name) => allowed(name));
-    const agents = [process.env['SSH_AUTH_SOCK'], process.env['GPG_AGENT_INFO']?.split(':')[0]].filter(Predicate.isString).filter(isAbsolute);
-    const profile = [
-        // HOME does not isolate login-session services or Unix sockets. Bind user paths as parameters, never as profile source.
-        `(version 1)
-(allow default)
-(deny mach-lookup
-    (global-name-prefix "com.apple.pasteboard")
-    (local-name "com.apple.CFPasteboardClient")
-    (global-name-prefix "com.apple.coreservices.uasharedpasteboard")
-    (global-name "com.apple.coreservices.uauseractivitypasteboardclient.xpc")
-    (global-name-prefix "com.apple.pbs")
-    (global-name-prefix "com.apple.securityd")
-    (global-name "com.apple.security.KeychainStasher")
-    (global-name "com.apple.security.cloudkeychainproxy3")
-    (global-name "com.apple.security.sfkeychainserver")
-    (global-name "com.apple.keychainsharingmessagingd")
-    (global-name "com.apple.SecurityServer")
-    (global-name-prefix "com.apple.secd")
-    (global-name-prefix "com.1password.")
-    (global-name-prefix "com.agilebits."))
-(define (owner path) (subpath (string-append (param "OWNER") path)))
-(deny file-read* file-write*
-    (owner "/Library/Keychains")
-    (owner "/Library/Group Containers")
-    (owner "/Library/Preferences")
-    (owner "/Library/Containers")
-    (owner "/Library/Cookies")
-    (owner "/Library/Safari")
-    (owner "/Library/Application Support/Google")
-    (owner "/Library/Application Support/BraveSoftware")
-    (owner "/Library/Application Support/Microsoft Edge")
-    (owner "/Library/Application Support/Arc")
-    (owner "/Library/Application Support/Chromium")
-    (owner "/Library/Application Support/Firefox")
-    (owner "/Library/Application Support/1Password")
-    (owner "/.ssh") (owner "/.gnupg") (owner "/.config") (owner "/.1password"))
-(deny file-write* (owner "/Library/Application Support"))
-(deny network-outbound
-    (remote unix-socket (owner "/Library/Group Containers"))
-    (remote unix-socket (owner "/Library/Containers"))
-    (remote unix-socket (owner "/.1password"))
-    (remote unix-socket (owner "/.ssh"))
-    (remote unix-socket (owner "/.gnupg"))
-    (remote unix-socket (path-regex #"/com.apple.launchd.[^/]+/Listeners$")))`,
-        ...agents.map((_, index) => `(deny network-outbound (remote unix-socket (path-literal (param "AGENT${index}"))))`),
-        ...(channels.includes('containers') ? [] : ['(deny network-outbound (remote unix-socket (owner "/.docker")) (remote unix-socket (path-literal "/private/var/run/docker.sock")))']),
-        ...(channels.includes('display') ? [] : ['(deny appleevent-send lsopen)', '(deny mach-lookup (global-name-prefix "com.apple.windowserver") (global-name-prefix "com.apple.lsd.") (global-name-prefix "com.apple.coreservices.launchservicesd"))']),
-        ...(channels.includes('profile') ? [] : ['(deny file-read* (owner "/Library/Application Support"))']),
-    ].join('\n');
-    const confine = UndefinedOr.match(owner, { onUndefined: () => Function.identity, onDefined: (user) => ChildProcess.prefix('/usr/bin/sandbox-exec', ['-D', `OWNER=${user}`, ...agents.flatMap((socket, index) => ['-D', `AGENT${index}=${socket}`]), '-p', profile]) });
     const own = (command: ChildProcess.Command): ChildProcess.Command =>
         ChildProcess.isPipedCommand(command)
             ? own(command.left).pipe(ChildProcess.pipeTo(own(command.right), command.options))
-            : confine(
-                  ChildProcess.make(command.command, command.args, {
-                      ...Struct.omit(command.options, ['env', 'extendEnv']),
-                      env: { ...((command.options.extendEnv === true || command.options.env === undefined) && ambient), ...environment, ...Record.filter(command.options.env ?? {}, (value, name) => allowed(name) || value !== process.env[name]), ...seeded },
-                  }),
-              );
+            : ChildProcess.make(command.command, command.args, {
+                  ...Struct.omit(command.options, ['env', 'extendEnv']),
+                  env: { ...((command.options.extendEnv === true || command.options.env === undefined) && ambient), ...environment, ...Record.filter(command.options.env ?? {}, (value, name) => allowed(name) || value !== process.env[name]), ...seeded },
+              });
     return ChildProcessSpawner.make((command) => inherited.spawn(own(command)));
 });
 
@@ -134,9 +79,7 @@ const Launch = {
                   return yield* UndefinedOr.match(policy.sampling, {
                       onUndefined: () => Effect.map(spawner(channels, {}), (made) => ({ spawner: made, seed: undefined, flags: [], channels })),
                       onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
-                          const seed = yield* policy.fresh === true
-                              ? freshSeed(id)
-                              : UndefinedOr.match(override, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
+                          const seed = yield* policy.fresh === true ? freshSeed(id) : UndefinedOr.match(override, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
                           const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: String(seed) }) });
                           return { spawner: yield* spawner(channels, seeded), seed, flags: flags.map((flag) => `${flag}=${seed}`), channels };
                       }),
