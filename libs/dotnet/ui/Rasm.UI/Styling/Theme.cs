@@ -20,7 +20,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
         => new(
             host.Palette,
             new Metrics(host.ControlHeight),
-            new TypeScale(host.Face, host.TextSize) { Stated = [(TypeRole.Code, TypeRole.Code.Default with { Face = host.CodeFace })] },
+            new TypeScale(host.Face, host.TextSize).Styled(TypeRole.Code, style => style with { Face = host.CodeFace }),
             new Rounding(host.CornerShare));
 
     public static Theme Neutral(Theme host)
@@ -63,11 +63,14 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
             Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity,
                 > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity),
                 UIReason.Range, tokens),
+            Fault.Unless(types.Values.All(static style => style.Size is > 0f and < float.PositiveInfinity && float.IsFinite(style.Tracking)
+                && style.Face.LetterSpacing.ForAll(float.IsFinite) && style.Face.LineHeight.ForAll(static height => height is > 0f and < float.PositiveInfinity)),
+                UIReason.Range, TypeScale),
             Fault.Unless((Metrics.First, Metrics.Icon, Metrics.Label, Metrics.Compact) is ( >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity,
                     >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
-                && Metrics.Stated.Values.All(static points => points is >= 0f and < float.PositiveInfinity), UIReason.Range, Metrics),
-            types[TypeRole.Label].Stem(host.Shaping))
-            .Apply((_, _, _, _, stem) => new SolvedTheme(this, host, floors, types, stem)).As();
+                && Metrics.Stated.Values.All(static points => points is >= 0f and < float.PositiveInfinity), UIReason.Range, Metrics))
+            .Apply(static (_, _, _, _, _) => unit).As().Bind(_ =>
+                types[TypeRole.Label].Stem(host.Shaping).Map(stem => new SolvedTheme(this, host, floors, types, stem)));
     }
 
     internal HashMap<Ink, Unicolour> InksOver(Unicolour ink, Unicolour ground, (double Strong, double Soft, double Mark) floors) {
@@ -210,14 +213,17 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
 
     public TypeStyle Styled(TypeRole role) => Stated.Find(role).IfNone(role.Default);
 
-    internal SolvedType Solved(TypeStyle style)
-        => new(
-            Face.Combine(new TextFace { Weight = style.Weight.Map(static weight => (SKFontStyleWeight)weight) }).Combine(style.Face),
-            (float)(double.Round(Size * double.Pow(Ratio, style.Step) * 2d, MidpointRounding.ToEven) / 2d),
-            style.Ink,
-            style.Tracking,
-            style.Case,
-            style.Tabular);
+    public TypeScale Styled(TypeRole role, Func<TypeStyle, TypeStyle> change)
+        => this with { Stated = Stated.AddOrUpdate(role, change(Styled(role))) };
+
+    internal SolvedType Solved(TypeStyle style) {
+        float size = style.Face.Size.IfNone(() => (float)(Face.Size.IfNone(Size) * double.Pow(Ratio, style.Step)));
+        TextFace face = (style.Tabular ? TextFace.Tabular : TextFace.Empty)
+            .Combine(Face)
+            .Combine(new TextFace { Weight = style.Weight.Map(static weight => (SKFontStyleWeight)weight) })
+            .Combine(style.Face);
+        return new(face with { Size = size }, size, style.Ink, style.Tracking, style.Case, style.Tabular);
+    }
 }
 
 public sealed record TypeStyle(int Step, Option<int> Weight, Ink Ink) {

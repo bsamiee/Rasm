@@ -126,7 +126,7 @@ internal static class Typesetting {
             held.Marked ? resolved.Ink with { Underline = UnderlineStyle.ImeInput } : resolved.Ink);
 
     private static (TextStyle Face, GlyphInk Ink, TextCase Case) Resolved(Shaping shaping, RoleStyle style) {
-        TextFace face = (style.Type.Tabular ? TextFace.Tabular : TextFace.Empty).Combine(style.Type.Face).Combine(style.Face);
+        TextFace face = style.Type.Face.Combine(style.Face);
         TextStyle resolved = Face(shaping, face, style.Type.Size, style.Type.Tracking) with {
             Palette = toSeq(face.Palette.AsIterable()).Choose(entry => style.Color(entry.Value)
                 .Map(color => new SKFontPaletteOverride { Index = entry.Key, Color = (uint)(SKColor)color })),
@@ -246,7 +246,7 @@ internal static class Typesetting {
             .Select(group => TensorPrimitives.Sum<float>(natural.AsSpan(edges[group]..edges[group + 1])))];
         float[] snapped = style.Cell.Filter(_ => !masked).Map(cell => System.Array.ConvertAll(advances, advance => advance > 0f
             ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance)).IfNone(advances);
-        float[] pens = [.. SuperEnumerable.Scan(snapped, 0f, (pen, advance) => pen + advance + style.LetterSpacing)];
+        float[] pens = [.. SuperEnumerable.Scan(snapped, 0f, (pen, advance) => pen + float.Max(0f, advance + style.LetterSpacing))];
         using SKFont sized = new(typeface, style.FontSize * em);
         return new Typeset.Run(text, style, typeface, direction, visual,
             System.Array.ConvertAll(infos, static info => (ushort)info.Codepoint),

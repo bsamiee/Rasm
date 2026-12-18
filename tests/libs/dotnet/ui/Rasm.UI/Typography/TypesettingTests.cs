@@ -51,10 +51,10 @@ public sealed class TypesettingTests(RasterFixture raster) {
     public void CaseStylingDrawsTheDottedCapitalIInATurkishHost() {
         CultureInfo turkish = CultureInfo.GetCultureInfo("tr-TR");
         HostAppearance host = raster.Host with { Format = new QuantityFormat(turkish) };
-        Theme declared = Theme.Of(host);
-        TypeStyle uppercase = declared.TypeScale.Styled(TypeRole.Body) with { Case = TextCase.Upper };
+        Theme basis = Theme.Of(host);
+        Theme declared = basis with { TypeScale = basis.TypeScale with { Face = basis.TypeScale.Face with { Size = 16f } } };
         SolvedTheme theme = (declared with {
-            TypeScale = declared.TypeScale with { Stated = declared.TypeScale.Stated.AddOrUpdate(TypeRole.Body, uppercase) },
+            TypeScale = declared.TypeScale.Styled(TypeRole.Body, static style => style with { Case = TextCase.Upper }),
         }).Solved(host).ThrowIfFail();
         View.Text input = new(["i"]) { Role = Some(TypeRole.Body), VerticalAlignment = Fraction.Half };
         SolvedTheme plain = declared.Solved(host).ThrowIfFail();
@@ -67,6 +67,8 @@ public sealed class TypesettingTests(RasterFixture raster) {
         using SKPixmap expectedPixels = reference.PeekPixels();
         using SKPixmap undottedPixels = undotted.PeekPixels();
 
+        Assert.Equal(16f, theme.Typed(TypeRole.Body).Size);
+        Assert.Equal(18f, theme.Typed(TypeRole.Heading).Size);
         Assert.Equal(expectedPixels.GetPixelSpan().ToArray(), actualPixels.GetPixelSpan().ToArray());
         Assert.False(expectedPixels.GetPixelSpan().SequenceEqual(undottedPixels.GetPixelSpan()));
     }

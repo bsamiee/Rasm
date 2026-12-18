@@ -26,6 +26,7 @@ public sealed class ThemeTests(RasterFixture raster) {
     public static TheoryData<Func<HostAppearance, HostAppearance>, UIReason> InvalidThemes
         => new() {
             { static appearance => appearance with { Face = TextFace.Empty }, UIReason.Missing },
+            { static appearance => appearance with { Face = appearance.Face with { Size = float.NaN } }, UIReason.Range },
             { static appearance => appearance with { TextSize = 0f }, UIReason.Range },
             { static appearance => appearance with { ControlHeight = -1f }, UIReason.Range },
             { static appearance => appearance with { CornerShare = -2f }, UIReason.Range },
