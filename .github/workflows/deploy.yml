@@ -58,7 +58,8 @@ jobs:
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
-            - name: Find comparison base
+            - id: base
+              name: Find comparison base
               if: ${{ github.event_name == 'push' }}
               uses: $/.github/actions/compare-base
             - name: Set up Nix
@@ -72,16 +73,18 @@ jobs:
 
             # Applying infrastructure writes the secrets that send repository_dispatch, so that event deploys apps alone
             - id: cloud
-              name: ${{ case(github.event_name == 'push', 'Select affected stacks', github.event_name == 'repository_dispatch', 'Select hosted apps', 'Select all stacks') }}
+              name: ${{ case(github.event_name == 'repository_dispatch', 'Select hosted apps', steps.base.outputs.commit != '', 'Select affected stacks', 'Select all stacks') }}
               env:
-                  AFFECTED: ${{ github.event_name == 'push' }}
+                  AFFECTED: ${{ steps.base.outputs.commit != '' }}
                   EXCLUDE: ${{ case(github.event_name == 'repository_dispatch', env.INFRA, '') }}
+                  NX_BASE: ${{ steps.base.outputs.commit }}
+                  NX_HEAD: ${{ github.sha }}
                   OPERATION: ${{ case(inputs.preview == true, 'Preview', github.event_name == 'repository_dispatch', 'Redeploy', 'Apply') }}
               run: |-
                   disabled="$(jq -rn -L .github 'include "delivery"; disable_for(["pulumi", "typescript", "vite"])')"
                   printf 'NX_DISABLE_PLUGINS=%s\n' "${disabled}" >> "${GITHUB_ENV}"
-                  NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" --exclude="${EXCLUDE}" > "${RUNNER_TEMP}/stacks.json"
-                  jq -r -L .github 'include "delivery"; stacks($ENV.INFRA; $ENV.OPERATION)' "${RUNNER_TEMP}/stacks.json" >> "${GITHUB_OUTPUT}"
+                  NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" --exclude="${EXCLUDE}" \
+                      | jq -r -L .github 'include "delivery"; stacks($ENV.INFRA; $ENV.OPERATION)' >> "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
               if: ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0
@@ -106,7 +109,7 @@ jobs:
             # --- [REPORTS]
 
             - name: Write stack summary
-              if: ${{ always() && steps.cloud.outcome == 'success' }}
+              if: ${{ !cancelled() && steps.cloud.outcome == 'success' }}
               env:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: |-

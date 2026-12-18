@@ -3,12 +3,20 @@
 name: Nx comparison base
 description: Selects the most recent successful apply in this commit's history for Nx affected selection
 
+# --- [OUTPUTS] --------------------------------------------------------------------------
+
+outputs:
+    commit:
+        description: Latest deployed ancestor, empty when there is none
+        value: ${{ steps.base.outputs.commit }}
+
 # --- [RUNS] -----------------------------------------------------------------------------
 
 runs:
     using: composite
     steps:
-        - name: Find base commit
+        - id: base
+          name: Find base commit
           shell: bash
           env:
               GH_TOKEN: ${{ github.token }}
@@ -19,6 +27,6 @@ runs:
                   --jq '[.workflow_runs[].head_sha]')"
               base="$(git rev-list --first-parent HEAD | jq -Rs --argjson applied "${applied}" '
                   split("\n") | map(select(length > 0)) as $history
-                  | first($history[1:][] | select(IN($applied[]))) // $history[-1]
+                  | first($history[1:][] | select(IN($applied[]))) // ""
               ')"
-              printf 'NX_BASE=%s\nNX_HEAD=%s\n' "${base}" "${GITHUB_SHA}" >> "${GITHUB_ENV}"
+              printf 'commit=%s\n' "${base}" >> "${GITHUB_OUTPUT}"
