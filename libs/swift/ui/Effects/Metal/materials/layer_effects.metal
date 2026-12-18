@@ -121,7 +121,7 @@ static inline auto stroke_coverage(const float distance, const float width, cons
         const float2 reach = float2(displacement);
         const float side = held.polarity ? 1.0F : -1.0F;
         const float distance = metal::length(reach);
-        field.write(displacement.y == INT_MAX ? float4(side * edt_unbounded, float3(0.0F)) : float4(side * (distance - 0.5F), -side * reach / distance, 0.0F), uint2(line.x, row));
+        field.write(displacement.y == INT_MAX ? float4(side * edt_unbounded, float3(0.0F)) : float4(side * (distance - 0.5F), side * reach / distance, 0.0F), uint2(line.x, row));
         return row;
     });
 }
