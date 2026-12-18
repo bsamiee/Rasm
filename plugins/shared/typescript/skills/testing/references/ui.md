@@ -77,20 +77,13 @@ it.effect(
 
 ## [04]-[VITEST_BROWSER]
 
-Browser mode covers layout, focus, popovers, and accessibility in Chromium, and one shared browser preset sets each row:
-
-| [INDEX] | [OPTION]                | [VALUE]                                        | [EFFECT]                                         |
-| :-----: | :---------------------- | :--------------------------------------------- | :----------------------------------------------- |
-|  [01]   | `provider`              | `playwright()` of `@vitest/browser-playwright` | Chromium driven by Playwright                    |
-|  [02]   | `headless`, `instances` | `true`, `[{ browser: 'chromium' }]`            | One headless Chromium per project                |
-|  [03]   | `locators.errorFormat`  | `'aria'`                                       | Accessibility tree printed when a locator misses |
-|  [04]   | `trace`                 | `{ mode: 'retain-on-failure', tracesDir }`     | Playwright trace of each failed test             |
-|  [05]   | `screenshotDirectory`   | `<artifacts>/screenshots`                      | Failure screenshots outside source folders       |
-
-- Vitest `traceView` defaults to `'failure-only'` with `ariaSnapshot: true`, recording DOM and ARIA snapshots of failed tests unconfigured
+Browser mode covers layout, focus, popovers, and accessibility in Chromium, driven by `playwright()` of `@vitest/browser-playwright`:
 - Components mount through `BrowserHost.mount`, `HtmlHydrate.hydrate`, or `BrowserCase.mount`
 - `getByRole(role, { name })` finds an element as a screen reader does, and `userEvent` of `vitest/browser` sends trusted input
 - `axe-core` scans the mounted root against WCAG 2.2 AA
+- `traceView` records DOM and ARIA snapshots of failed tests unconfigured, and `trace: { mode: 'retain-on-failure' }` adds a Playwright trace
+- `locators.errorFormat: 'aria'` prints the accessibility tree alone when a locator misses
+- `screenshotDirectory` and `trace.tracesDir` move failure evidence out of source folders
 
 ## [05]-[PLAYWRIGHT]
 

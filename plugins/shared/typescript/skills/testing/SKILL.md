@@ -1,135 +1,187 @@
 ---
 name: testing
-description: "Use when writing, running, or debugging TypeScript tests, covering Vitest and @effect/vitest, isolation and diagnostics, type tests, benchmarks, TestClock, TestConsole, TestTerminal, TestSchema, contract clients, service doubles, generated inputs, UI and TUI testing, browser and Workers suites, containers, and Playwright"
+description: "Use when writing, fixing, or reviewing TypeScript tests, covering Vitest and Effect suites, real peers and doubles, controlled time, generated inputs, interfaces, and browsers"
 ---
 
 # [TYPESCRIPT_TESTING]
 
-Suites run by Vitest and Playwright. Use `code:test` for test design and `typescript:debugging` for attaching to a runner.
+Suites run by Vitest and Playwright, from the choice of what a test proves to its run.
+
+- Use `code:test` for test design
+- Use `code:benchmark` for benchmarks
+- Use `typescript:debugging` for attaching to a runner
 
 [REFERENCES]:
-- [01]-[VITEST](references/vitest.md): Isolation, projects, harness presets, diagnostics, fixtures, `makeMethods`, type tests, and benchmarks
-- [02]-[CLIENTS](references/clients.md): In-memory contract clients, ephemeral-port servers, and routed `fetch`
-- [03]-[DOUBLES](references/doubles.md): Platform service doubles, `TestTerminal`, CLI runs, model doubles, and module mocks
-- [04]-[GENERATED](references/generated.md): Schema-derived arbitraries, property checks, shrinking, replay tokens, and `TestSchema.Asserts`
-- [05]-[UI](references/ui.md): `effect/ui/testing`, `effect/ui/html/testing`, `@effect/ui-opentui/testing`, Vitest browser mode, and Playwright
-- [06]-[ENVIRONMENTS](references/environments.md): Containers and Cloudflare Workers suites
+- [01]-[VITEST](references/vitest.md): Load when setting projects, isolation, or fixtures, testing inferred types, or running inside Workers
+- [02]-[PEERS](references/peers.md): Load when a test needs a contract client, HTTP server, database, broker, or container
+- [03]-[DOUBLES](references/doubles.md): Load when no peer runs or fails as needed, or when testing a CLI, a model caller, or a fixed import
+- [04]-[GENERATED](references/generated.md): Load when a rule outgrows a table, a property fails, or a schema has its own checks
+- [05]-[UI](references/ui.md): Load when testing components, server rendering, terminal interfaces, pages, or extensions
 
-## [01]-[SELECTION]
+## [01]-[WORTH]
 
-Packages supply the harness of each domain:
+Tests earn their place by turning red for a wrong decision of the code under test. Checks in the first column stay green through every fault:
 
-| [INDEX] | [DOMAIN]                  | [MODULES]                                                                                                    |
-| :-----: | :------------------------ | :----------------------------------------------------------------------------------------------------------- |
-|  [01]   | Runner and assertions     | `vitest`, `@effect/vitest`, `@effect/vitest/utils`                                                           |
-|  [02]   | Test services             | `TestClock`, `TestConsole`, `TestTerminal`, `TestSchema.Asserts` (`effect/testing`)                          |
-|  [03]   | Generated inputs          | `Arbitrary` (`effect`) through `it.prop` and `it.effect.prop`                                                |
-|  [04]   | Contract clients          | `HttpApiTest`, `McpTest`, `RpcTest`, `GraphQLClient.makeTest`, `ChatTest`, `NodeHttpServer.layerTest`        |
-|  [05]   | Cluster and workflow      | `Entity.makeTestClient`, `TestRunner.layer`, `WorkflowEngine.layerMemory`                                    |
-|  [06]   | Platform doubles          | `FileSystem.make`, `Stdio.layerTest`, `TestTerminal.layer`, `ChildProcessSpawner.make`                       |
-|  [07]   | UI and TUI testing        | `effect/ui/testing`, `effect/ui/html/testing`, `@effect/ui-opentui/testing`                                  |
-|  [08]   | Browser and accessibility | `@vitest/browser-playwright`, `@playwright/test`, `html-validate`, `axe-core`, `@axe-core/playwright`        |
-|  [09]   | Containers and Workers    | `testcontainers`, `@testcontainers/*`, `@cloudflare/vitest-plugin` (`cloudflare:test`, `cloudflare:workers`) |
+| [INDEX] | [FOUND]                                                   | [REBUILD]                                                          |
+| :-----: | :-------------------------------------------------------- | :----------------------------------------------------------------- |
+|  [01]   | Constant, default, or literal list equal to its own text  | Case on each side of the decision that value sets                  |
+|  [02]   | Error built by the test, then its tag, fields, or message | Failure provoked through the operation raising it, its reason read |
+|  [03]   | Stub's answer read back through code that passes it on    | Request the code built, or the decision it took from that answer   |
+|  [04]   | Round trip through one codec as sole check                | Bytes a peer or an older release wrote, decoded to a literal       |
+|  [05]   | Schema accepting a value its field types already accept   | Input that a custom check or transformation refuses                |
+|  [06]   | `isFailure`, `toThrow()`, or not empty as whole verdict   | Reason and field of the failure, or exact value                    |
+|  [07]   | Call list of a mock as sole verdict                       | State at the peer: stored row, written file, received request      |
+|  [08]   | Package behavior (a decoder, a router, a query builder)   | Own mapping, retry, or classification around that package          |
 
-Runs stay narrow and fail loudly:
-- `vitest run <file> -t '<title>'` runs one case
-- `allowOnly: false` and `update: 'none'` fail a run holding a `.only` or a missing snapshot
-- `silent: 'passed-only'` prints console output of failing tests alone, and `truncateThreshold: 0` prints whole diffs
-- Waits state their own deadline inside a test, and `testTimeout` catches a hang
-- Nondeterministic tests take a controlled clock, seed, or event in place of `retry` and `flakyTest`
+- Refused inputs stand beside their nearest accepted neighbor, as code refusing everything passes a suite of refusals
+- Refusals of a stateful operation also read the state after it, as a refusal that already wrote passes on its error alone
+- One suite holds one rule, in the package owning it, and suites of callers test what they decide from its result
 
-## [02]-[EFFECT_VITEST]
+## [02]-[PEERS]
 
-`@effect/vitest` runs an effect as a test and closes its scope at the end:
+Choose the peer before writing the test:
+1. Name the decision under test and the collaborator that decision depends on, every other collaborator staying real
+2. Take the peer in that collaborator's row
+3. Provoke each failure at the peer (a 503, a closed socket, a read-only folder, a duplicate key), so the client's own error mapping runs
+4. Take a double where that peer cannot run on the test's host or cannot produce the failure
 
-| [INDEX] | [MEMBER]                               | [SERVICES]                         | [USE]                                     |
-| :-----: | :------------------------------------- | :--------------------------------- | :---------------------------------------- |
-|  [01]   | `it.effect`                            | `TestClock`, `TestConsole`         | Logic over time, retries, schedules, logs |
-|  [02]   | `it.live`                              | Live services                      | Sockets, processes, files, real deadlines |
-|  [03]   | `layer(L, options)(name, (it) => ...)` | `L`, test services unless excluded | Shared layer across a block               |
-|  [04]   | `it.effect.each(rows)`                 | Same as `it.effect`                | Parameterized cases via Vitest `it.for`   |
-|  [05]   | `it.prop`, `it.effect.prop`            | Same as tester, no fixtures        | Property checks over schemas/arbitraries  |
-|  [06]   | `makeMethods(test.extend(...))`        | Vitest fixtures                    | Effect tests reading typed fixtures       |
-|  [07]   | `beforeAll`, `beforeEach`              | Hook scope alone                   | Auto-scoped Effect setup and teardown     |
+| [INDEX] | [CODE_MEETS]                           | [PEER]                                                                                      |
+| :-----: | :------------------------------------- | :------------------------------------------------------------------------------------------ |
+|  [01]   | Arguments alone                        | Direct call                                                                                 |
+|  [02]   | Own Effect service                     | Its production layer over the peers of its own collaborators                                |
+|  [03]   | Delay, schedule, expiry, random number | `TestClock`, `Random.withSeed`                                                              |
+|  [04]   | Files                                  | Folder from `fs.makeTempDirectoryScoped()` under the platform's `FileSystem`                |
+|  [05]   | HTTP or socket                         | Server on port 0 in the test's scope                                                        |
+|  [06]   | Contract each side imports             | In-memory client of its family, a server on port 0 for what that client skips               |
+|  [07]   | Database, broker, object store         | Engine production runs: in process where production embeds it, in a container otherwise     |
+|  [08]   | Cache, limiter, or queue over a store  | `layerMemory` or `layerStoreMemory` of its module, the production store for its own queries |
+|  [09]   | Child process                          | Real executable, or `process.execPath` running a script that exits, hangs, or floods output |
+|  [10]   | Vendor service                         | Emulator or test layer its owner publishes, or a router answering recorded exchanges        |
+|  [11]   | Host application no test loads         | Double of the members reached, its cases also run in the installed host                     |
 
-Shared services, parameters, and expected failures each have a registration form:
+Servers on port 0 run the whole client stack, with one answer per case the code decides on:
 
 ```ts
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, layer } from '@effect/vitest';
-import { assertSome } from '@effect/vitest/utils';
-import { Context, Effect, HashMap, Layer, Option, Ref, Schema } from 'effect';
+import { Effect, Layer } from 'effect';
+import { HttpRouter, HttpServerResponse } from 'effect/http';
+import { findOrder } from './orders.ts';
 
-class Conflict extends Schema.TaggedError<Conflict>()('Conflict', { key: Schema.String }) {}
+const Peer = HttpRouter.add(
+    'GET',
+    '/orders/:id',
+    Effect.map(HttpRouter.params, ({ id }) =>
+        id === 'a' ? HttpServerResponse.jsonUnsafe({ id, cents: 1250 }) : HttpServerResponse.empty({ status: 404 }),
+    ),
+);
+const served = Layer.provideMerge(HttpRouter.serve(Peer, { disableListenLog: true, disableLogger: true }), layerTest);
 
-class Ledger extends Context.Service<Ledger>()('test/Ledger', {
-    make: Effect.gen(function* () {
-        const totals = yield* Ref.make(HashMap.empty<string, number>());
-        return {
-            find: (key: string) => Effect.map(Ref.get(totals), HashMap.get(key)),
-            open: (key: string, total: number) =>
-                Ref.getAndUpdate(
-                    totals,
-                    HashMap.modifyAt(
-                        key,
-                        Option.orElseSome(() => total),
-                    ),
-                ).pipe(
-                    Effect.filterOrFail(
-                        (held) => !HashMap.has(held, key),
-                        () => new Conflict({ key }),
-                    ),
-                    Effect.asVoid,
-                ),
-        };
-    }),
-}) {}
-
-layer(Layer.effect(Ledger, Ledger.make), { buildPerTest: true })('Ledger', (it) => {
-    it.effect.each([{ total: 0 }, { total: 7 }])(
-        'opens at $total and refuses the same key',
-        Effect.fnUntraced(function* ({ total }) {
-            const ledger = yield* Ledger;
-            yield* ledger.open('a', total);
-            assertSome(yield* ledger.find('a'), total);
-            assert.deepStrictEqual(yield* Effect.flip(ledger.open('a', total)), new Conflict({ key: 'a' }));
+layer(served, { excludeTestServices: true })('findOrder', (it) => {
+    it.effect(
+        'tells a missing order from a held one',
+        Effect.fnUntraced(function* () {
+            assert.deepStrictEqual(yield* findOrder('a'), { id: 'a', cents: 1250 });
+            assert.deepStrictEqual((yield* Effect.flip(findOrder('b'))).reason, { _tag: 'NotFound', id: 'b' });
         }),
     );
 });
 ```
 
-- `layer` builds once per block and fails the block when its build fails, and `buildPerTest: true` builds for each test
-- Nested `it.layer` blocks reuse parent services, and a block under a `buildPerTest` parent builds per test as well
-- `excludeTestServices: true` keeps the live clock and console for sockets, containers, and processes
-- Effect-valued `beforeAll` and `beforeEach` hooks hold their scope until teardown and take no service but `Scope`
-- `@effect/vitest/utils` assertions narrow their subject (`assertSome`, `assertSuccess`, `assertExitFailure`, `assertInstanceOf`)
-- `assertEquals` compares through `Equal.equals`, `assert.deepStrictEqual` by structure
-- `Effect.flip` turns an expected failure into a value, and `Effect.exit` keeps a defect or an interruption
-- `expect.schemaMatching(Schema.toStandardSchemaV1(S))` matches a field with a value that changes by run
+`findOrder` requests `/orders/<id>` through `HttpClient` and fails with an error holding a `reason`.
 
-## [03]-[TEST_SERVICES]
+## [03]-[EFFECT_TESTS]
 
-`TestClock` starts at epoch 0 and moves as a test advances it, so waits of any length run at once:
+`@effect/vitest` runs an effect as a test and closes its scope at the end:
+- Logic over time, retries, and logs -> `it.effect`, under `TestClock` and `TestConsole`
+- Sockets, processes, and real deadlines -> `it.live`, or `layer(L, { excludeTestServices: true })` for a shared layer
+- Rows alike except for data -> `it.effect.each(rows)`, each row passed whole and its fields named in the title (`$total`)
+- Rule over many inputs -> `it.prop` for pure code, `it.effect.prop` for effects
+- Services built once for a block -> `layer(L)(name, (it) => ...)`, and `buildPerTest: true` where tests write state
+- Tests of a service narrower than its block -> nested `it.layer(L)`, reusing services the outer block built
+
+```ts
+import { assert, layer } from '@effect/vitest';
+import { assertSome } from '@effect/vitest/utils';
+import { Effect, Layer } from 'effect';
+import { KeyValueStore } from 'effect/persistence';
+import { Ledger } from './ledger.ts';
+
+layer(Layer.provide(Ledger.layer, KeyValueStore.layerMemory), { buildPerTest: true })('Ledger', (it) => {
+    it.effect.each([{ total: 0 }, { total: 7 }])(
+        'keeps $total when its key opens again',
+        Effect.fnUntraced(function* ({ total }) {
+            const ledger = yield* Ledger;
+            yield* ledger.open('a', total);
+            assert.strictEqual((yield* Effect.flip(ledger.open('a', total + 1)))._tag, 'Conflict');
+            assertSome(yield* ledger.find('a'), total);
+        }),
+    );
+});
+```
+
+- Vitest awaits thenables alone, so an effect returned from plain `it` or `it.each` never runs and its test passes
+- `beforeAll` and `beforeEach` of `@effect/vitest` run an effect and hold its scope until teardown, with `Scope` as their one service
+- Blocks under a `buildPerTest` parent build per test as well, and a failed build fails every test of its block
+
+## [04]-[TIME]
+
+`TestClock` starts at epoch 0 and moves as a test advances it, so delays of any length run at once:
 
 ```ts
 import { assert, it } from '@effect/vitest';
-import { Effect, Fiber, Number, Ref, Schedule } from 'effect';
+import { Effect, Fiber, Number, Ref } from 'effect';
+import { HttpClient, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
+import { placeOrder } from './orders.ts';
 
 it.effect(
-    'polls each minute',
+    'tries again one second after a refusal, then two',
     Effect.fnUntraced(function* () {
-        const polls = yield* Ref.make(0);
-        const polling = yield* Effect.forkChild(Effect.repeat(Ref.update(polls, Number.increment), Schedule.spaced('1 minute')));
-        yield* TestClock.adjust('3 minutes');
-        assert.strictEqual(yield* Ref.get(polls), 4);
-        yield* Fiber.interrupt(polling);
+        const calls = yield* Ref.make(0);
+        const peer = HttpClient.make((request) =>
+            Effect.map(Ref.updateAndGet(calls, Number.increment), (call) =>
+                HttpClientResponse.fromWeb(request, new Response(null, { status: call < 3 ? 503 : 204 })),
+            ),
+        );
+        const placing = yield* Effect.forkChild(Effect.provideService(placeOrder('a'), HttpClient.HttpClient, peer));
+        yield* TestClock.adjust('1 second');
+        assert.strictEqual(yield* Ref.get(calls), 2);
+        yield* TestClock.adjust('1999 millis');
+        assert.strictEqual(yield* Ref.get(calls), 2);
+        yield* TestClock.adjust('1 millis');
+        yield* Fiber.join(placing);
+        assert.strictEqual(yield* Ref.get(calls), 3);
     }),
 );
 ```
 
 - Sleeping work runs in a forked fiber, as a test that sleeps before `TestClock.adjust` waits on itself
+- Limits take a step to just before their deadline and a step onto it, as one step past it passes for any shorter delay
 - Absence is proven by adjusting past the last scheduled deadline
+- `TestClock.adjust` waits for fibers it wakes until they suspend, and a promise or socket suspends them before its answer arrives
+- Code with a second delay takes a peer answering inside Effect (`HttpClient.make`), as a late answer starts its next delay at the advanced time
+- `TestClock.setTime` places tokens, signatures, and expiry dates in their own year
+- `Date.now()` and host timers ignore `TestClock`, and code reading them takes `vi.useFakeTimers()` with `vi.advanceTimersByTimeAsync`
 - `TestClock.withLive(effect)` runs one effect on the live clock
+- Live waits end on a signal (`Deferred`, `Queue`) the peer completes, under `Effect.timeoutOrElse`, or on `expect.poll` where nothing signals
+
+## [05]-[ASSERTIONS]
+
+- `Effect.flip` turns an expected failure into a value, and `Effect.exit` keeps a defect or an interruption
+- `assertEquals` compares through `Equal.equals`, `assert.deepStrictEqual` by structure
+- `@effect/vitest/utils` assertions narrow their subject (`assertSome`, `assertSuccess`, `assertExitFailure`, `assertInstanceOf`)
+- `expect.schemaMatching(Schema.toStandardSchemaV1(S))` matches a field with a value that changes by run
+- Callbacks and detached fibers hand what they saw to a `Ref` or `Queue` the test body asserts on, as a throw inside them misses their test
+- `expect.requireAssertions` counts calls of `expect` alone, so suites on `assert` leave it off
 - `TestConsole.logLines` and `errorLines` read captured `Console` output
-- Doubles signal through `Deferred` or `Queue`, and live waits end in `Effect.timeoutOrElse` or `expect.poll`
-- Servers listen on port 0, and files go in a scoped temporary folder
+
+## [06]-[RUNS]
+
+Runs stay narrow and fail loudly:
+- `vitest run <file> -t '<title>'` runs one case, and `vitest run --changed <ref>` the files a change reaches
+- `vitest run <file> --sequence.shuffle --repeats <n>` exposes tests leaning on order or shared state, and `--seed <seed>` replays that order
+- `allowOnly: false` and `update: 'none'` fail a run holding a `.only` or a missing snapshot
+- `silent: 'passed-only'` prints console output of failing tests alone, and `chaiConfig.truncateThreshold: 0` prints whole diffs
+- Waits state their own deadline inside a test, and `testTimeout` catches a hang
+- Nondeterministic tests take a controlled clock, seed, or event, each run giving one verdict with no second attempt

@@ -1,6 +1,6 @@
 # [DOUBLES]
 
-## [01]-[SEAMS]
+## [01]-[ENTRY]
 
 Doubles enter where code under test reads, the first matching row winning:
 
@@ -13,76 +13,55 @@ Doubles enter where code under test reads, the first matching row winning:
 |  [05]   | Global object member   | `vi.spyOn(object, member)`                                                       |
 |  [06]   | Callback parameter     | `vi.fn<Signature>()`                                                             |
 
-`ConfigProvider.fromEnv()` snapshots `process.env` on first use, so `vi.stubEnv` reaches code reading `process.env` alone.
+- `ConfigProvider.fromEnv()` snapshots `process.env` on first use, so `vi.stubEnv` reaches code reading `process.env` alone
+- Doubles answer by rule from each request and refuse what no rule covers, so a call the test did not expect fails it
+- Failures a double returns are copied from one the real collaborator gave, as an invented error proves handling of nothing
+- Members typed from the host's declaration (`Pick<Host, 'open' | 'save'>`) stop compiling when that host changes them
 
 ## [02]-[PLATFORM]
 
-Service constructors take the calls a test reaches and keep package behavior around them:
-
-| [INDEX] | [SERVICE]             | [CONSTRUCTOR]                        | [DEFAULT_BEHAVIOR]                                 |
-| :-----: | :-------------------- | :----------------------------------- | :------------------------------------------------- |
-|  [01]   | `FileSystem`          | `FileSystem.make(makeNoop(reached))` | `NotFound` for an omitted call                     |
-|  [02]   | `FileSystem`, unused  | `FileSystem.layerNoop({})`           | `NotFound` for reads, a defect for temporary paths |
-|  [03]   | `Stdio`               | `Stdio.layerTest(fields)`            | Empty args/stdin, draining sinks, non-TTY          |
-|  [04]   | `Terminal`            | `TestTerminal.layer(options)`        | Scripted keys and text, recorded output            |
-|  [05]   | `ChildProcessSpawner` | `ChildProcessSpawner.make(spawn)`    | Outcome of `spawn` for every command               |
-|  [06]   | `Path`                | `Path.layer`                         | Real POSIX path operations                         |
-
-Held text answers `readFileString` through one `readFile`:
+Service constructors take the calls a test reaches and keep package behavior around them. File doubles hold failures a temporary folder cannot produce:
 
 ```ts
 import { assert, it } from '@effect/vitest';
-import { Effect, FileSystem, PlatformError, Record } from 'effect';
-
-const holding = (files: Record.ReadonlyRecord<string, string>) =>
-    FileSystem.make(
-        FileSystem.makeNoop({
-            readFile: (path) =>
-                Effect.mapBoth(Effect.fromOption(Record.get(files, path)), {
-                    onFailure: () =>
-                        PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'readFile', pathOrDescriptor: path }),
-                    onSuccess: (text) => new TextEncoder().encode(text),
-                }),
-        }),
-    );
+import { Effect, FileSystem, PlatformError } from 'effect';
+import { Settings } from './settings.ts';
 
 it.effect(
-    'reads a held file and refuses any other',
-    Effect.fnUntraced(
-        function* () {
-            const fs = yield* FileSystem.FileSystem;
-            assert.strictEqual(yield* fs.readFileString('/a.json'), '{}');
-            assert.strictEqual((yield* Effect.flip(fs.readFileString('/b.json'))).reason._tag, 'NotFound');
-        },
-        Effect.provideService(FileSystem.FileSystem, holding({ '/a.json': '{}' })),
-    ),
+    'reports settings it cannot read in place of falling back to defaults',
+    Effect.fnUntraced(function* () {
+        const denied = PlatformError.systemError({ _tag: 'PermissionDenied', module: 'FileSystem', method: 'readFile', pathOrDescriptor: '/etc/app.json' });
+        const locked = FileSystem.make(FileSystem.makeNoop({ readFile: () => Effect.fail(denied) }));
+        assert.strictEqual(yield* Effect.flip(Effect.provideService(Settings.load('/etc/app.json'), FileSystem.FileSystem, locked)), denied);
+    }),
 );
 ```
 
-- Missing entries fail with reason `NotFound`, which `exists` reads as `false` while other reasons pass through
-- `Effect.die('<member>')` in a member the test never reaches names an unexpected call
+- `FileSystem.make` over `makeNoop` derives `readFileString`, `exists`, and `stream` from the calls given, which `makeNoop` alone leaves as stubs
+- Reads left out of `makeNoop` fail with `NotFound`, which `exists` reads as `false` while other reasons pass through, and temporary paths die
 - `Stdio.layerTest({ args, stdout })` takes a `Sink` that folds written chunks into a `Ref`
 - `TestTerminal.inputText` and `inputKey` script a prompt, `endInput` closes its input, and `output` lists what it drew
 - `TestTerminal.layer({ open: true })` keeps input open for keys sent while a prompt already runs
 
-Spawner doubles record each command and return the outcome a test picked:
+Spawner doubles stand in for commands that change the machine, and record what would have run:
 
 ```ts
 import { assert, it } from '@effect/vitest';
 import { Array, Effect, PlatformError, Ref } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-
-const refusing = (spawned: Ref.Ref<ReadonlyArray<ChildProcess.Command>>, refusal: PlatformError.PlatformError) =>
-    ChildProcessSpawner.make((command) => Effect.andThen(Ref.update(spawned, Array.append(command)), refusal));
+import { Unit } from './unit.ts';
 
 it.effect(
-    'passes a refused spawn to its caller',
+    'starts nothing once a stop fails',
     Effect.fnUntraced(function* () {
         const spawned = yield* Ref.make<ReadonlyArray<ChildProcess.Command>>([]);
-        const refusal = PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' });
-        const status = ChildProcess.make('git', ['status']);
-        assert.strictEqual(yield* Effect.flip(refusing(spawned, refusal).exitCode(status)), refusal);
-        assert.deepStrictEqual(yield* Ref.get(spawned), [status]);
+        const refusal = PlatformError.systemError({ _tag: 'PermissionDenied', module: 'ChildProcess', method: 'spawn' });
+        const refusing = ChildProcessSpawner.make((command) => Effect.andThen(Ref.update(spawned, Array.append(command)), Effect.fail(refusal)));
+        yield* Effect.flip(Effect.provideService(Unit.restart('api'), ChildProcessSpawner.ChildProcessSpawner, refusing));
+        assert.deepStrictEqual(
+            (yield* Ref.get(spawned)).filter(ChildProcess.isStandardCommand).map(({ args }) => args),
+            [['stop', 'api']],
+        );
     }),
 );
 ```
@@ -91,14 +70,15 @@ it.effect(
 
 ## [03]-[COMMANDS]
 
-`Command.runWith(command, { version })(argv)` runs a command tree on an argument list, over doubles of every service of `Command.Environment`:
+`Command.runWith(command, { version })(argv)` runs a command tree on an argument list, over a layer for every service of `Command.Environment`:
 
 ```ts
 import { assert, it } from '@effect/vitest';
 import { Effect, FileSystem, Layer, Path, Stdio } from 'effect';
-import { Argument, Command } from 'effect/cli';
+import { Command } from 'effect/cli';
 import { ChildProcessSpawner } from 'effect/process';
 import { TestConsole, TestTerminal } from 'effect/testing';
+import { deploy } from './deploy.ts';
 
 const CliTest = Layer.mergeAll(
     FileSystem.layerNoop({}),
@@ -111,17 +91,16 @@ const CliTest = Layer.mergeAll(
     ),
 );
 
-const greet = Command.make('greet', { name: Argument.String('name') }, ({ name }) => Effect.log(name));
-
 it.effect(
-    'names its argument in help text',
+    'prints its plan and runs no process on a dry run',
     Effect.fnUntraced(function* () {
-        yield* Command.runWith(greet, { version: '1.0.0' })(['--help']);
-        assert.include((yield* TestConsole.logLines).join('\n'), 'name');
+        yield* Command.runWith(deploy, { version: '1.0.0' })(['api', '--dry-run']);
+        assert.deepStrictEqual(yield* TestConsole.logLines, ['push api', 'restart api']);
     }, Effect.provide(CliTest)),
 );
 ```
 
+- `Effect.die('<member>')` in a member the test never reaches names an unexpected call
 - Help and version text goes to `TestConsole.logLines`, parse errors to `TestConsole.errorLines`
 - Parse failures end in `CliError.ShowHelp`, which holds `commandPath` and `errors`
 - Cancelled prompts interrupt their command, read through `Effect.exit`
@@ -129,12 +108,13 @@ it.effect(
 
 ## [04]-[MODELS]
 
-`LanguageModel.make` builds a model double that keeps prompt preparation, tool resolution, and output validation:
+`LanguageModel.make` builds a model double that keeps prompt preparation, tool resolution, and output validation, and its answers are the wrong ones a model gives:
 
 ```ts
 import { assert, it } from '@effect/vitest';
-import { Effect, Layer, Schema, Stream } from 'effect';
+import { Effect, Layer, Stream } from 'effect';
 import { LanguageModel, type Response } from 'effect/ai';
+import { assignTeam } from './triage.ts';
 
 const answering = (answer: (options: LanguageModel.ProviderOptions) => Array<Response.PartEncoded>) =>
     Layer.effect(
@@ -146,13 +126,12 @@ const answering = (answer: (options: LanguageModel.ProviderOptions) => Array<Res
     );
 
 it.effect(
-    'decodes an object the model wrote',
+    'hands a ticket to a person when the model names no known team',
     Effect.fnUntraced(
         function* () {
-            const { value } = yield* LanguageModel.generateObject({ prompt: 'Order a', schema: Schema.Struct({ total: Schema.Finite }) });
-            assert.deepStrictEqual(value, { total: 3 });
+            assert.strictEqual(yield* assignTeam('Card charged twice'), 'manual');
         },
-        Effect.provide(answering(() => [{ type: 'text', text: '{"total":3}' }])),
+        Effect.provide(answering(() => [{ type: 'text', text: '{"team":"finance-ops"}' }])),
     ),
 );
 ```
@@ -181,17 +160,7 @@ it('scopes each package of the manifest', async () => {
 ```
 
 `packageNames` reads `cacheDirectory` of `environment.ts` and calls `readManifest` of `registry.ts`:
+- `import('<module>')` as first argument types the factory and follows a moved file
 - `{ spy: true }` keeps every export and records its calls, and a factory replaces a constant
 - `vi.hoisted` holds values a factory shares with its tests, as Vitest moves `vi.mock` above every import
 - `using spy = vi.spyOn(object, member)` restores the member as the test ends
-
-| [INDEX] | [PREFERRED]                            | [AVOID]                                            |
-| :-----: | :------------------------------------- | :------------------------------------------------- |
-|  [01]   | `vi.mock(import('<module>'), ...)`     | Untyped `vi.mock('<module>', ...)`                 |
-|  [02]   | `Effect.provideService(Tag, double)`   | `vi.mock` on a module wrapped by an Effect service |
-|  [03]   | `ConfigProvider.fromUnknown(record)`   | `vi.stubEnv` for an Effect `Config` read           |
-|  [04]   | `FileSystem.make` over `makeNoop`      | `makeNoop` alone beside a primitive or type cast   |
-|  [05]   | `TestTerminal.layer()`                 | Hand-built `Terminal.make` double                  |
-|  [06]   | `vi.fn<Signature>()`                   | Untyped `vi.fn()`                                  |
-|  [07]   | `toHaveBeenCalledExactlyOnceWith(...)` | `toHaveBeenCalledTimes(1)` beside a `calledWith`   |
-|  [08]   | `using` or `onTestFinished` cleanup    | Spy leaking to later tests in the file             |

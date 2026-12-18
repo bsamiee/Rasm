@@ -8,76 +8,57 @@ Schemas state what inputs a property holds for, so their checks double as genera
 
 ```ts
 import { assert, it } from '@effect/vitest';
-import { Effect, Schema } from 'effect';
+import { Number, Schema } from 'effect';
+import { pack } from './parcels.ts';
 
-const Line = Schema.Struct({ sku: Schema.NonEmptyString, cents: Schema.Natural });
-const LineJson = Schema.fromJsonString(Schema.Array(Line));
+const Line = Schema.Struct({ sku: Schema.NonEmptyString, grams: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })) });
 
-it.effect.prop(
-    'lines survive their JSON form',
-    { lines: Schema.Array(Line).check(Schema.isMaxLength(10)) },
-    Effect.fnUntraced(function* ({ lines }) {
-        assert.deepStrictEqual(yield* Effect.flatMap(Schema.encodeEffect(LineJson)(lines), Schema.decodeEffect(LineJson)), lines);
-    }),
-    { arbitrary: { runs: 300 } },
+it.prop(
+    'packs every line once and no parcel past its capacity',
+    { lines: Schema.Array(Line).check(Schema.isMaxLength(20)), capacity: Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 30 })) },
+    ({ lines, capacity }) => {
+        const parcels = pack(lines, capacity);
+        assert.sameDeepMembers(parcels.flat(), [...lines]);
+        assert.isTrue(parcels.every((parcel) => Number.sumAll(parcel.map(({ grams }) => grams)) <= capacity));
+    },
 );
 ```
 
+- Bounds sit where the rule starts to bite, as a capacity far above every sum passes for code that never splits
 - Inputs join at registration, so a schema without a generator fails its file at load
 - `it.effect.prop` counts a typed failure, throw, or defect as falsified and passes an interruption on
 - Every evaluation has its own scope and shares services of an enclosing `layer`, built per evaluation under `buildPerTest: true`
 - Inputs stay unmutated and properties deterministic, as shrinking and replay run one draw again
 - `Arbitrary.checkEffect` runs a property outside a test and returns a `CheckResult`
 
-`CheckOptions` sets each run, and `Arbitrary.configureGlobal({ check, sample })` sets every run of a process:
-
-| [INDEX] | [OPTION]      | [EFFECT]                                            |
-| :-----: | :------------ | :-------------------------------------------------- |
-|  [01]   | `runs`        | Passing evaluations required                        |
-|  [02]   | `size`        | Complexity draws grow to by the last run            |
-|  [03]   | `maxDiscards` | Rejected draws before a check ends as `Exhausted`   |
-|  [04]   | `maxShrinks`  | Candidates evaluated after a failure                |
-|  [05]   | `seed`        | Fixed draws, otherwise seeded by `Random`           |
-|  [06]   | `concurrency` | Evaluations run at once, with shrinking in sequence |
-|  [07]   | `replay`      | One recorded failure, every other option ignored    |
+Options go in `{ arbitrary }` after the callback, and `Arbitrary.configureGlobal({ check, sample })` sets them for a process:
+- Fixed `seed` draws the same cases on every run, so it stays unset, and a failure's replay token reproduces its draw
+- `runs` rises for a rare target, after a schema narrowed toward that target
+- `size` bounds how complex draws grow by the last run
+- `maxDiscards` ends a check as `Exhausted` once filters refuse too many draws, which a generator building valid values avoids
+- `concurrency` runs evaluations at once, and shrinking stays in sequence
+- `replay` runs one recorded failure and ignores every other option
 
 ## [02]-[GENERATORS]
 
 Combinators keep shrinking of the generators they join:
-
-| [INDEX] | [MEMBER]                                | [DRAWS]                               | [SHRINKS]                              |
-| :-----: | :-------------------------------------- | :------------------------------------ | :------------------------------------- |
-|  [01]   | `schema(S)`, `schema(S, { shrink })`    | Decoded `Type` of `S` with all checks | Schema-derived or custom `shrink` tree |
-|  [02]   | `Constant(value)`                       | Fixed value, never cloned             | None                                   |
-|  [03]   | `array(item, { minLength, maxLength })` | Bounded length scaling with `size`    | Dropped blocks then element shrinks    |
-|  [04]   | `all(tuple)`, `all(record)`             | Composite value of input shape        | One member at a time                   |
-|  [05]   | `map(f)`                                | Transformed value                     | Source candidates mapped through `f`   |
-|  [06]   | `filter(p)`, `filterMap(f)`             | Accepted value, discarding rejects    | Accepted candidates alone              |
-|  [07]   | `flatMap(f)`                            | Dependent generator chosen by draw    | Source value then dependent value      |
-|  [08]   | `sampleEffect(a, options)`              | `count` draws (10 default)            | None                                   |
-
+- `map` builds a valid value from independent draws, and `flatMap` a draw that depends on an earlier one
+- `filter` and `filterMap` discard what they refuse, so related inputs are constructed and filters stay for rare refusals
 - Range, length, and pattern checks guide draws, and any other check filters them against `maxDiscards`
 - Early draws favor bounds, hostile strings (`''`, `'__proto__'`, lone surrogates), and records without a prototype
 - Union members draw with equal weight, so a `Schema.Literals` member raises the share of a case worth hitting
+- `Constant(value)` passes one value uncloned to every evaluation, so a mutable value leaks between them
 - `structuredClone` mapped over records restores `Object.prototype`
-
-## [03]-[PATTERNS]
+- `Arbitrary.sampleEffect(arbitrary, { count })` prints draws, showing whether a generator reaches the case its property names
 
 Pattern checks (`isPattern`, `isUUID`, `isStartingWith`) generate matches from regular expression syntax:
 - Literals, classes, ranges, escapes, quantifiers, groups, and alternation build a match directly
 - Flags `i`, `m`, and `v`, property escapes, backreferences, lookaround, and `\b` filter draws, and exhaust on a rare match
 - Unanchored patterns draw text around a match, and patterns without flag `u` draw code points of the basic plane
 
-## [04]-[SHRINKING]
+## [03]-[REPLAY]
 
-Shrinking keeps a smaller input that fails as the first one did, by `false` or by an error:
-- Results are the smallest input found within `maxShrinks`
-- Candidates satisfy every check and filter of their generator
-- `Arbitrary.schema(S, { shrink })` replaces a schema's candidates with those a domain knows to be simpler
-
-## [05]-[REPLAY]
-
-Falsifications print the shrunk input, failure cause, and replay token:
+Shrinking keeps a smaller input that fails as the first one did, by `false` or by an error. Falsifications print the smallest input found within `maxShrinks`, its cause, and a replay token:
 
 ```text
 Property falsified after <runs> run(s) and <shrinks> shrink(s)
@@ -92,35 +73,32 @@ Counterexamples become permanent cases:
 3. Fix the defect until both tests pass
 4. Delete `replay`, as its token fails `PropertyPassed` once the defect is gone
 
-## [06]-[SCHEMA_ASSERTS]
+Shrunk inputs satisfy every check and filter of their generator, and `Arbitrary.schema(S, { shrink })` replaces a schema's candidates with those a domain knows to be simpler.
 
-`TestSchema.Asserts` checks a schema by what it accepts, refuses, and returns unchanged:
+## [04]-[SCHEMAS]
+
+`TestSchema.Asserts` checks a schema's own checks and transformations by what they accept, refuse, and return unchanged:
 
 ```ts
 import { it } from '@effect/vitest';
-import { Effect, Schema } from 'effect';
+import { Effect } from 'effect';
 import { TestSchema } from 'effect/testing';
+import { Weight } from './weight.ts';
 
-const Port = new TestSchema.Asserts(Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Port)));
+const weight = new TestSchema.Asserts(Weight);
 
 it.effect(
-    'reads a port and refuses a negative one',
+    'reads grams from either unit and refuses a weight without one',
     Effect.fnUntraced(function* () {
-        yield* Port.decoding().succeedEffect('443', 443);
-        yield* Port.decoding().failEffect('-1', 'Expected a port number');
-        yield* Port.verifyRoundTripEffect();
+        yield* weight.decoding().succeedEffect('1.5 kg', 1500);
+        yield* weight.decoding().succeedEffect('250 g', 250);
+        yield* weight.decoding().failEffect('250', 'Expected a weight in g or kg');
+        yield* weight.verifyRoundTripEffect();
     }),
 );
 ```
 
-Members check one input or a drawn set:
-
-| [INDEX] | [MEMBER]                                | [CHECKS]                                      |
-| :-----: | :-------------------------------------- | :-------------------------------------------- |
-|  [01]   | `decoding()`, `encoding()`, `make()`    | One input by its result or exact message      |
-|  [02]   | `verifyRoundTrip(options)`              | Drawn values decode equal to what they encode |
-|  [03]   | `arbitrary().verifyGeneration(options)` | Drawn values satisfy `Schema.is(S)`           |
-|  [04]   | `Asserts.ast.fields.equals(a, b)`       | Struct fields hold matching ASTs              |
-|  [05]   | `Asserts.ast.elements.equals(a, b)`     | Tuple elements hold matching ASTs             |
-
+- `failEffect` compares the whole message, so it fits messages the schema states itself
+- `verifyRoundTripEffect` draws values and passes a codec wrong in both directions, so literal pairs stand beside it
 - `succeedEffect`, `failEffect`, and `verifyRoundTripEffect` keep services a schema needs in context
+- `arbitrary().verifyGeneration()` proves a custom generator or shrinker draws values its schema accepts
