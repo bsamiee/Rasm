@@ -123,8 +123,8 @@ jobs:
                   name: ${{ github.job }}-reports
                   overwrite: true
                   path: |-
-                      .artifacts/cmake/*/*.log
-                      .artifacts/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
+                      .cache/.build/cmake/*/*.log
+                      .cache/.build/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
                       .cache/.build/vcpkg/*/buildtrees/**/*.log
                       .artifacts/swift/**/*.xcresult
                       .artifacts/playwright

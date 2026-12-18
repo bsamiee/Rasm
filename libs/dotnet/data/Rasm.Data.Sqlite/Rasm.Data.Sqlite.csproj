@@ -40,7 +40,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Assets" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'win-arm64'">
-        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/llvm/vcpkg_installed/llvm/bin/vec0.dll" RuntimeIdentifier="win-arm64" NxImplicitDependency="sqlite-vec" /> <!-- Overlay port sqlite-vec builds vec0 for the one runtime the vec0 package omits -->
+        <NativeAsset Include="$(NativeTreeRoot)llvm/vcpkg_installed/llvm/bin/vec0.dll" RuntimeIdentifier="win-arm64" NxImplicitDependency="sqlite-vec" /> <!-- Overlay port sqlite-vec builds vec0 for the one runtime the vec0 package omits -->
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

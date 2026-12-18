@@ -157,8 +157,8 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [02]   | `PlugInId`                                            | Rhino plug-in GUID of a `.rhp` project                                   |
 |  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`              |
 |  [04]   | `NeedsMacOSDeploymentTarget`                          | `SupportedOSPlatform` from xcconfig deployment target                    |
-|  [05]   | `NativeLibrary` (`Member`, `Port`)                    | Native library loaded at run time from `xcode` CMake tree, Nx edge       |
-|  [06]   | `NativeMember`                                        | CMake member folder of `NativeLibrary` rows                              |
+|  [05]   | `NativeLibrary` (`Port`)                              | Library name and optional vcpkg port that supplies it                    |
+|  [06]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier and native preset          |
 |  [07]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets keyed by `MethodClassName`                       |
 |  [08]   | `FetchedResource` (`Sha256`)                          | URL downloaded once into fetched store, verified, and embedded           |
 |  [09]   | `NxImplicitDependency`                                | Implicit edge to a project (root targets derive it from `NativeLibrary`) |
@@ -245,7 +245,7 @@ Facts the files cannot show:
 |  [03]   | `fix`                | C# and Visual Basic projects               | `dotnet format` applies formatting, style, and analyzer fixes |
 |  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                         |
 |  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                            |
-|  [06]   | `bench`              | Exe referencing BenchmarkDotNet            | BenchmarkDotNet through `@rasm/nx` benchmark gate             |
+|  [06]   | `bench`              | Exe referencing BenchmarkDotNet            | BenchmarkDotNet compared with the merge base                  |
 |  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | `dotnet pack` to a `.nupkg`, or a Yak archive                 |
 |  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                      |
 |  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                             |
@@ -254,8 +254,8 @@ Facts the files cannot show:
 
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates every project in one process, registering the MSBuild of the SDK on `PATH`
-- Checkouts holding the analyzer project publish it incrementally into `msbuild/dist/`, the folder packages ship, with intermediates under `$CACHE_DIR/MsbuildAnalyzer`, and packages run their packaged DLL
-- Nx’s file lock covers each publish and each analyzer run, so no publish replaces a DLL another process runs
+- Checkouts publish the analyzer incrementally under `$CACHE_DIR/MsbuildAnalyzer` and retain each distinct runtime by its published content. Packages run the DLL shipped from `msbuild/dist/`
+- Nx locks analyzer publication. Independent graph walks and binlog readers run concurrently against the published runtime
 - `RunAnalyzers=false` drops the source-built `Taraz.CSharp` references from that build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for the lock wait, publish, and graph evaluation
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
@@ -269,7 +269,7 @@ Inference rules:
 - Build outputs include each configuration’s intermediate directories and any reference assembly outside them and the output directory. NuGet owns the shared assets file and generated imports
 - `build` runs single projects directly, batches compatible tasks, and reads a shared binary log for per-project outcomes
 - Builds needing a solution configuration map use an MSBuild traversal project
-- `bench` adds diagnostic and paired configurations beside each optimized MSBuild configuration. Use `docs/benchmarks/csharp.md` for profile support
+- `bench` depends on the project's `build` and adds `smoke` and profile configurations beside each optimized MSBuild configuration. Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
 - `nx clean rasm -c cache` stops build servers and empties the NuGet package folder
@@ -287,7 +287,7 @@ Commands:
 - `nx check <project>` -> builds the project and its dependencies, then checks C# and VB style with `dotnet format style`
 - `nx run <project>:fix -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
-- `nx bench <project>` / `nx bench <project> -c proxy` -> runs gated benchmarks, or a short diagnostic run
+- `nx bench <project>` / `nx bench <project> -c smoke` -> compares benchmarks with the merge base, or runs each case once
 - `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file
 - `nx pack <project>` / `nx install <plug-in>` -> writes a `.nupkg` or `.yak`, or installs a plug-in into Rhino
@@ -371,7 +371,7 @@ Add a Rhino plug-in:
 2. Add `icons/mark.svg`, then add the project to `Workspace.slnx` and write its lock as for a library
 
 Add a native library:
-1. Add a `NativeLibrary` row naming the library, with `Port` for a vcpkg port, and set `NativeMember` to its CMake member folder
+1. Name the library in a `NativeLibrary` row. Set `Port` only for a library that vcpkg supplies
 2. Add `BindingHeader` rows for headers ClangSharp binds, and `BindingRemap` rows for renamed declarations
 3. Run `nx build <project>`, which builds the native project first through `NxImplicitDependency`
 
@@ -399,7 +399,7 @@ Add a suite:
 
 Add a benchmark suite:
 1. Create `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`, or under `rhino/` for a Rhino-hosted one with `BuildType` rows
-2. Add it to `Workspace.slnx`, write its lock, and run `nx bench <project> -c update` to record its baseline
+2. Add it to `Workspace.slnx`, write its lock, and name the change turning each class red in `docs/benchmarks/csharp.md`
 
 ## [09]-[TRAPS]
 

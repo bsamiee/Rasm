@@ -10,10 +10,6 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
-    <PropertyGroup Label="Native Library">
-        <NativeMember>libs/cpp/rhino/session/</NativeMember>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">

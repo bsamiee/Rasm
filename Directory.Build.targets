@@ -35,12 +35,6 @@
         <_NativeRuntimeIdentifier>$([MSBuild]::ValueOrDefault('$(RuntimeIdentifier)', '$(NETCoreSdkRuntimeIdentifier)'))</_NativeRuntimeIdentifier> <!-- Native rows follow the runtime a build selects, which a Rhino host takes from Rhino's process -->
     </PropertyGroup>
 
-    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
-
-    <ItemDefinitionGroup Label="Native Libraries">
-        <NativeLibrary Member="$(NativeMember)" />
-    </ItemDefinitionGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Implicit Usings" Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
@@ -120,10 +114,10 @@
     <ItemGroup Label="Native Assets">
         <NativeLibrary Update="@(NativeLibrary)" NxImplicitDependency="%(Identity)" />
         <NativeLibrary Update="@(NativeLibrary->HasMetadata('Port'))" NxImplicitDependency="%(Port)" />
-        <NativeAsset Include="@(NativeLibrary->WithMetadataValue('Port', '')->'$(RepositoryRoot).artifacts/cmake/xcode/%(Member)lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" />
-        <NativeAsset Include="@(NativeLibrary->WithMetadataValue('Port', '')->'$(RepositoryRoot).artifacts/cmake/xcode-asan/%(Member)lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" />
-        <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(RepositoryRoot).artifacts/cmake/xcode/vcpkg_installed/xcode/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" />
-        <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(RepositoryRoot).artifacts/cmake/xcode-asan/vcpkg_installed/xcode-asan/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" />
+        <NativeAsset Include="@(NativeLibrary->WithMetadataValue('Port', '')->'$(NativeOutputRoot)xcode/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" />
+        <NativeAsset Include="@(NativeLibrary->WithMetadataValue('Port', '')->'$(NativeOutputRoot)xcode-asan/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" />
+        <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(NativeTreeRoot)xcode/vcpkg_installed/xcode/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" />
+        <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(NativeTreeRoot)xcode-asan/vcpkg_installed/xcode-asan/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" />
         <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
     </ItemGroup>
 

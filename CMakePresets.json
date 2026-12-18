@@ -6,8 +6,9 @@
             "name": "tree",
             "hidden": true,
             "generator": "Ninja",
-            "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}",
-            "installDir": "${sourceDir}/.artifacts/cmake/${presetName}/prefix",
+            "binaryDir": "${sourceDir}/.cache/.build/cmake/${presetName}",
+            "installDir": "$env{PRESET_OUTPUT_DIR}/prefix",
+            "environment": { "PRESET_OUTPUT_DIR": "${sourceDir}/.artifacts/cmake/${presetName}" },
             "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
             "errors": { "author": true, "unusedCli": true, "nonTargetDirective": true, "installAbsoluteDestination": true },
             "cacheVariables": {
@@ -15,6 +16,9 @@
                 "CMAKE_CXX_STANDARD": "26",
                 "CMAKE_CXX_SCAN_FOR_MODULES": false,
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
+                "CMAKE_RUNTIME_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}/bin",
+                "CMAKE_LIBRARY_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}/lib",
+                "CMAKE_ARCHIVE_OUTPUT_DIRECTORY": "$env{PRESET_OUTPUT_DIR}/lib",
                 "CMAKE_JOB_POOLS": "link=4;tidy=4",
                 "CMAKE_JOB_POOL_LINK": "link",
                 "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--clean-buildtrees-after-build;--clean-packages-after-build;--x-buildtrees-root=${sourceDir}/.cache/.build/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/.build/vcpkg/${presetName}/packages"
@@ -25,7 +29,7 @@
             "hidden": true,
             "inherits": "tree",
             "cacheVariables": {
-                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/llvm/vcpkg_installed",
+                "VCPKG_INSTALLED_DIR": "${sourceDir}/.cache/.build/cmake/llvm/vcpkg_installed",
                 "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;sqlite-vec",
                 "VCPKG_TARGET_TRIPLET": "llvm",
                 "VCPKG_HOST_TRIPLET": "llvm",
@@ -52,8 +56,8 @@
             "name": "tidy-fix",
             "hidden": true,
             "inherits": "tidy",
-            "environment": { "CLANG_TIDY_MODE": ";--warnings-as-errors=-*", "CLANG_TIDY_FIXES": "${sourceDir}/.artifacts/cmake/${presetName}/fixes" },
-            "cacheVariables": { "CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}", "CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}", "CMAKE_OBJC_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}", "CMAKE_OBJCXX_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}" }
+            "environment": { "CLANG_TIDY_MODE": ";--warnings-as-errors=-*" },
+            "cacheVariables": { "CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_OBJC_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes", "CMAKE_OBJCXX_CLANG_TIDY_EXPORT_FIXES_DIR": "fixes" }
         },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
         { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TOOLCHAIN_LTO_CACHE_DIR": "${sourceDir}/.cache/.build/llvm/lto" } },
@@ -71,8 +75,8 @@
                     { "type": "notEquals", "lhs": "$env{UNREAL_ENGINE_ROOT}", "rhs": "" }
                 ]
             },
-            "binaryDir": "${sourceDir}/.artifacts/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}",
-            "installDir": "${sourceDir}/.artifacts/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}/prefix",
+            "binaryDir": "${sourceDir}/.cache/.build/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}",
+            "environment": { "PRESET_OUTPUT_DIR": "${sourceDir}/.artifacts/cmake/${presetName}$env{UNREAL_ENGINE_ROOT}" },
             "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "CMAKE_CXX_STANDARD": "20", "VCPKG_TARGET_TRIPLET": "unreal", "VCPKG_HOST_TRIPLET": "unreal", "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/unreal.cmake" }
         },
         {
@@ -82,18 +86,17 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
                 "TOOLCHAIN_LTO_CACHE_DIR": "${sourceDir}/.cache/.build/llvm/lto",
-                "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode/vcpkg_installed",
                 "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;oidn;unordered-dense",
                 "VCPKG_TARGET_TRIPLET": "xcode",
                 "VCPKG_HOST_TRIPLET": "xcode",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/xcode.cmake"
             }
         },
-        { "name": "xcode-asan", "inherits": "xcode", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_LTO_CACHE_DIR": null, "TOOLCHAIN_SANITIZERS": "address;undefined;nullability;local-bounds", "VCPKG_INSTALLED_DIR": null, "VCPKG_TARGET_TRIPLET": "xcode-asan" } },
+        { "name": "xcode-asan", "inherits": "xcode", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_LTO_CACHE_DIR": null, "TOOLCHAIN_SANITIZERS": "address;undefined;nullability;local-bounds", "VCPKG_TARGET_TRIPLET": "xcode-asan" } },
         {
             "name": "xcode-tsan",
             "inherits": "xcode",
-            "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_LTO_CACHE_DIR": null, "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_INSTALLED_DIR": null, "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;unordered-dense", "VCPKG_TARGET_TRIPLET": "xcode-tsan" }
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_LTO_CACHE_DIR": null, "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;unordered-dense", "VCPKG_TARGET_TRIPLET": "xcode-tsan" }
         },
         { "name": "xcode-lint", "inherits": ["tidy", "xcode"] },
         { "name": "xcode-fix", "inherits": ["tidy-fix", "xcode"] }

@@ -102,6 +102,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Background Library" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
-        <NativeLibrary Include="rasm-background" Member="tests/support/cpp/background/" Inserted="true" />
+        <NativeLibrary Include="rasm-background" Inserted="true" />
     </ItemGroup>
 </Project>

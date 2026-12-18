@@ -2,7 +2,6 @@ import { basename, dirname, join, posix } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, globWithWorkspaceContext, quoteShellArg } from '@nx/devkit/internal';
-import { BenchGate } from '@rasm/benchmark/gate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -16,11 +15,18 @@ const SOURCES = ['default', '^default'] as const;
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'metal', CUDA: 'metal', OpenCL: 'metal', OpenGL: 'metal' };
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '-framework\\s+(?:Metal(?:FX)?|AppKit|UIKit)\\b|\\.app/Contents/+(?:Frameworks|MacOS)(?:[/;"]|$)': 'metal' };
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
+// Owner channels a harness host reads: Rhino seeds its licence from the owner's profile, Metal reads the owner's device switches
+const HOST_CHANNELS: Record.ReadonlyRecord<string, NonNullable<Plugin['TargetRow']['channels']>> = { metal: ['gpu'], rhino: ['profile'] };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Options extends Schema.Opaque<Options>()(
-    Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString), hostPackages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)), hostLinks: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_HOST_LINKS))) }),
+    Schema.Struct({
+        outputPath: Schema.optionalKey(Schema.NonEmptyString),
+        artifactSuffixes: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString))),
+        hostPackages: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString)),
+        hostLinks: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_HOST_LINKS))),
+    }),
 ) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,10 +58,10 @@ const declareMembers = (workspaceRoot: string, lists: CMakeLists, binary = '.', 
     );
 };
 
-const readPreset = Effect.fnUntraced(function* (preset: string, record: string, source: CMakeTree, testable: ReadonlySet<string>, hostPackages: Record.ReadonlyRecord<string, string>, hostLinks: Record.ReadonlyRecord<string, string>, context: Plugin<Options>['Context']) {
+const readPreset = Effect.fnUntraced(function* (preset: string, binaryDir: string, source: CMakeTree, testable: ReadonlySet<string>, hostPackages: Record.ReadonlyRecord<string, string>, hostLinks: Record.ReadonlyRecord<string, string>, context: Plugin<Options>['Context']) {
     const fs = yield* FileSystem.FileSystem;
     const { workspaceRoot } = context;
-    const reply = yield* source.reply(record);
+    const reply = yield* source.reply(binaryDir);
     const [tested, vcpkg] = yield* Effect.all([reply.failed === undefined && testable.has(preset) ? reply.tested : Effect.succeed(new Map<string, boolean>()), reply.vcpkg], UNBOUNDED);
     const { ports, triplets, tripletRoots } = Option.getOrElse(vcpkg, () => ({ ports: [], triplets: [], tripletRoots: [] }));
     const selectedTriplets = new Set(triplets);
@@ -65,6 +71,7 @@ const readPreset = Effect.fnUntraced(function* (preset: string, record: string, 
         ...ports.map((port) => ({ ...port, manifest: posix.join(port.root, 'vcpkg.json'), install: false, tested: false, appRuntimeTests: false })),
     ];
     const folder = reply.built('.');
+    const outputs = (file: string) => [file, ...(context.options.artifactSuffixes?.[posix.extname(file)] ?? []).map((suffix) => file + suffix)];
     const targets = [...reply.targets, ...reply.imported];
     const sourcePath = (at: string) => {
         const ancestors = NxWorkspace.ancestorsOrSelf(at);
@@ -119,7 +126,7 @@ const readPreset = Effect.fnUntraced(function* (preset: string, record: string, 
                 benchmarkHost: Option.getOrUndefined(Array.findFirst(benchmarks, (b) => Option.fromUndefinedOr(b.host))),
                 languages: Array.dedupe(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language')))),
                 hasAbstractTargets: own.length > buildable.length,
-                artifacts: Array.dedupe([...member.artifacts, ...buildable.flatMap(({ artifacts = [], generatedArtifacts }) => [...artifacts.map(({ path }) => reply.built(path)), ...generatedArtifacts])]),
+                artifacts: Array.dedupe([...member.artifacts, ...buildable.flatMap(({ artifacts = [], generatedArtifacts }) => [...artifacts.flatMap(({ path }) => outputs(reply.built(path))), ...generatedArtifacts])]),
                 inputs: Array.dedupe([...own.flatMap(({ files, linkFiles, backtraceGraph }) => [...files, ...linkFiles, ...backtraceGraph.files.map(reply.source)]), ...usage.flatMap(Struct.get('interfaceFiles'))]).filter((at) => held.has(at)),
                 includeInputs,
             };
@@ -140,7 +147,7 @@ const readPreset = Effect.fnUntraced(function* (preset: string, record: string, 
         tidy: reply.tidy,
         cachePatterns: reply.cachePatterns,
         vcpkg: manifest,
-        stamps: [record, join(reply.reply, reply.index), join(reply.folder, 'CMakeCache.txt'), ...Array.fromNullishOr(reply.failed), ...Option.match(manifest, { onNone: Array.empty<string>, onSome: ({ configuration, status }) => [configuration, status] })],
+        stamps: [join(reply.reply, reply.index), join(reply.folder, 'CMakeCache.txt'), ...Array.fromNullishOr(reply.failed), ...Option.match(manifest, { onNone: Array.empty<string>, onSome: ({ configuration, status }) => [configuration, status] })],
         globs: Array.dedupe(reply.globbed.filter(({ matched }) => Array.isReadonlyArrayEmpty(matched) || matched.some((at) => inputs.includes(at))).map(Struct.get('glob'))).filter((at) => NxWorkspace.isContained(at) && !NxWorkspace.ancestors(at).includes(folder)),
         edges,
         members,
@@ -162,8 +169,17 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const { configures, planned } = presets;
     const testable = new Set(planned.filter(({ test }) => test !== undefined).map(Struct.get('configure')));
     const hostPackages: Record.ReadonlyRecord<string, string> = { ...DEFAULT_HOST_PACKAGES, ...options.hostPackages };
-    const readings = Array.getSomes(yield* Effect.forEach(configures, (preset) => readPreset(preset, presets.record(preset), source, testable, hostPackages, options.hostLinks, context), UNBOUNDED));
+    const readings = Array.getSomes(yield* Effect.forEach(configures, (preset) => presets.replyFolder(preset).pipe(Effect.flatMap((folder) => readPreset(preset, folder, source, testable, hostPackages, options.hostLinks, context))), UNBOUNDED));
     const byPreset = new Map(readings.map((r) => [r.preset, r] as const));
+    const caches = readings.flatMap(({ folder, cachePatterns }) => [folder, ...cachePatterns]);
+    const claimed = new Set([...caches, ...configures.map((name) => NxWorkspace.relativize(workspaceRoot, presets.binaryDir(name)))].flatMap(NxWorkspace.ancestorsOrSelf));
+    const sourceRoots = new Set(NxWorkspace.ancestorsOrSelf(tree));
+    const disposable = (at: string) => NxWorkspace.isContained(at) && !sourceRoots.has(at);
+    const dropped = new Set(orphans.map(Struct.get('folder')).filter((at) => disposable(at) && !claimed.has(at)));
+    const cached = new Set([...caches, ...orphans.flatMap(Struct.get('cachePatterns'))].filter(disposable));
+    const outermost = (paths: ReadonlySet<string>, covering = paths) => [...paths].filter((at) => NxWorkspace.ancestors(at).every((parent) => !covering.has(parent))).map(escapeGlob);
+    const patterns = outermost(dropped);
+    const cachePatterns = outermost(cached.difference(dropped), cached.union(dropped));
     const cold = planned.flatMap(({ name, configure, build, package: preset }) =>
         preset === undefined || byPreset.has(configure)
             ? []
@@ -198,7 +214,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
     const configurePresets = Record.fromIterableWith(planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const);
     const cmake = { executor: context.executor('cmake') };
     const equivalentStep = Schema.toEquivalence(CMakeTreeCtor.PresetStep);
-    const rowOf = (verb: string, target: TargetConfiguration, extra?: { readonly tool?: string; readonly release?: true }) => ({ verb, ...extra, target: { ...cmake, ...target } });
+    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'channels'> & { readonly tool?: string; readonly release?: true }) => ({ verb, ...extra, target: { ...cmake, ...target } });
     const projects = Record.fromIterableWith(roots.keys(), (root) => {
         const clangTidy = [...NxWorkspace.ancestors(root).map((at) => NxWorkspace.fileset(at, '.clang-tidy')), NxWorkspace.fileset(root, '**', '.clang-tidy')];
         const rows = configurations.flatMap((configuration) =>
@@ -216,16 +232,21 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         const release = releases.get(root);
         const name = rows[0]?.member.name ?? release?.name ?? named;
         const contained = rows.filter(({ configuration }) => NxWorkspace.isContained(configuration.folder));
-        const runnable = contained.filter(({ configuration }) => configuration.tidy.length === 0).toSorted((l, r) => Number(r.test !== undefined) - Number(l.test !== undefined));
+        const benched = ({ member, configuration }: (typeof rows)[number]) => member.executables.length > 0 && configuration.buildType === 'Release';
+        const runnable = contained.filter(({ configuration }) => configuration.tidy.length === 0).toSorted((l, r) => Number(r.test !== undefined) - Number(l.test !== undefined) || Number(benched(r)) - Number(benched(l)));
         const building = runnable.filter(({ member }) => member.targets.length + member.artifacts.length > 0);
         const linted = contained.filter(({ member, configuration }) => configuration.tidy.length > 0 && configuration.tidy.every(({ fixesDir }) => fixesDir === undefined) && configuration.tidy.some(({ language }) => member.languages.includes(language)));
         const fixing = contained.filter(({ member, configuration }) => configuration.tidy.some(({ fixesDir, language }) => fixesDir !== undefined && member.languages.includes(language)));
         const tested = runnable.flatMap((row) => Array.fromNullishOr(row.test).map((preset) => ({ ...row, preset })));
         const testHost = Option.getOrUndefined(Array.findFirst(tested, ({ member }) => Option.fromUndefinedOr(member.testHost)));
-        const benchmarking = building.filter(({ member, configuration }) => member.executables.length > 0 && configuration.buildType === 'Release');
+        const benchmarking = building.filter(benched);
         const installing = runnable.filter(({ member, configuration }) => member.install && configuration.installRoots.has(member.root));
         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((o) => o.tested && o.targets.length > 0 && o.directory !== member.directory && NxWorkspace.ancestors(o.directory).includes(member.directory)).map(Struct.get('name'))));
         const runner = testHost ?? Option.getOrUndefined(Array.findFirst(benchmarking, ({ member }) => Option.fromUndefinedOr(member.benchmarkHost)));
+        const channels = Option.fromUndefinedOr(runner).pipe(
+            Option.flatMap((host) => Record.get(HOST_CHANNELS, host)),
+            Option.getOrElse(() => []),
+        );
         const cachedTests = testHost === undefined && !tested.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((o) => covered.includes(o.name) && o.appRuntimeTests));
         const packing = runnable.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
         const manifests = Array.dedupeWith(
@@ -309,21 +330,27 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ...tidy(linted, 'check', { cache: true, metadata: describe(`Checks ${name} with clang-tidy through CMake lint presets`, 'cmake --build', '--verbose') }, configuring ? 'clang-tidy' : undefined),
             ...tidy(fixing, 'fix', { parallelism: false, metadata: describe(`Applies clang-tidy fixes exported by CMake fix presets to ${name}`, 'clang-apply-replacements --help', '--ignore-insert-conflict') }),
             ...when(tested, (held) =>
-                rowOf(testHost === undefined ? 'test' : 'test-host', {
-                    cache: cachedTests,
-                    ...configured(held, ({ preset, member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] })),
-                    dependsOn: [`^${buildTarget}`, ...(building.length > 0 ? [buildTarget] : []), ...(covered.length > 0 ? [{ projects: covered, target: buildTarget }] : [])],
-                    inputs: [...taskInputs(held), ...Array.dedupe(held.flatMap(({ configuration }) => configuration.testEnvironment)).map((variable) => ({ env: variable })), ...(covered.length > 0 ? [{ input: 'default', projects: covered }] : [])],
-                    metadata: describe(`Runs ${testHost === undefined ? '' : `${testHost} host `}CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
-                }),
+                rowOf(
+                    testHost === undefined ? 'test' : 'test-host',
+                    {
+                        cache: cachedTests,
+                        ...configured(held, ({ preset, member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] })),
+                        dependsOn: [`^${buildTarget}`, ...(building.length > 0 ? [buildTarget] : []), ...(covered.length > 0 ? [{ projects: covered, target: buildTarget }] : [])],
+                        inputs: [...taskInputs(held), ...Array.dedupe(held.flatMap(({ configuration }) => configuration.testEnvironment)).map((variable) => ({ env: variable })), ...(covered.length > 0 ? [{ input: 'default', projects: covered }] : [])],
+                        metadata: describe(`Runs ${testHost === undefined ? '' : `${testHost} host `}CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
+                    },
+                    { channels },
+                ),
             ),
             ...when(benchmarking, (held) => {
-                const base = configured(held, ({ builtStep, member }) => ({ tree, presets: [builtStep], executables: member.executables, outputDir: outputAt(member.directory, 'bench', 'bench') }));
+                const base = configured(held, ({ configuration, member }) => ({ tree, preset: configuration.configure, executables: member.executables, outputDir: outputAt(member.directory, 'bench', 'bench') }));
                 const row = Plugin.bench(context, {
+                    channels,
                     options: base.options,
-                    configurations: { ...BenchGate.configurations, ...base.configurations, paired: { paired: true }, smoke: { smoke: true } },
+                    configurations: { ...base.configurations, smoke: { smoke: true } },
+                    dependsOn: [buildTarget],
                     inputs: taskInputs(held),
-                    description: `Runs Release Google Benchmark executables of ${name} and gates their counts against a committed baseline or the parent commit`,
+                    description: `Runs Release Google Benchmark executables of ${name} and of its merge base in interleaved rounds and compares them`,
                     help: 'cmake --build',
                 });
                 return { ...row, target: { ...row.target, defaultConfiguration: base.defaultConfiguration } };
@@ -382,15 +409,16 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         const active = [...building, ...linted, ...fixing, ...tested, ...installing, ...packing];
         const governing = configuring ? configures : Array.match(rows, { onEmpty: () => packs.map(({ step }) => step.configure), onNonEmpty: (present) => (Array.isReadonlyArrayNonEmpty(active) ? active : present).map(({ configuration }) => configuration.configure) });
         const platforms = Option.all(governing.map((preset) => presets.platforms(preset))).pipe(Option.map(Array.flatten), Option.filter(Array.isReadonlyArrayNonEmpty<typeof NxWorkspace.Platform.Type>), Option.getOrUndefined);
-        const orphaned = root === tree ? orphans : [];
-        const cleaned = Array.dedupe([...(configuring ? readings.map(Struct.get('folder')) : []), ...orphaned.map(Struct.get('folder')), ...manifests.map(Struct.get('installed'))]).filter(NxWorkspace.isContained);
-        const cached = Array.dedupe([...(configuring ? readings : []), ...orphaned].flatMap(Struct.get('cachePatterns')));
         const project = {
             name,
             ...((platforms !== undefined || runner !== undefined) && { metadata: { ...(platforms !== undefined && { platforms }), ...(runner !== undefined && { host: runner }) } }),
             ...(versioned && { release: {} }),
-            ...((configuring || orphaned.length > 0 || manifests.length > 0) && {
-                clean: { ...(cleaned.length > 0 && { patterns: cleaned }), ...(cached.length > 0 && { cachePatterns: cached }), ...(manifests.length > 0 && { cacheFolders: [{ variable: 'VCPKG_DEFAULT_BINARY_CACHE' }, { variable: 'VCPKG_DOWNLOADS' }, { variable: 'X_VCPKG_REGISTRIES_CACHE' }] }) },
+            ...((root === tree || manifests.length > 0) && {
+                clean: {
+                    ...(root === tree && patterns.length > 0 && { patterns }),
+                    ...(root === tree && cachePatterns.length > 0 && { cachePatterns }),
+                    ...(manifests.length > 0 && { cacheFolders: [{ variable: 'VCPKG_DEFAULT_BINARY_CACHE' }, { variable: 'VCPKG_DOWNLOADS' }, { variable: 'X_VCPKG_REGISTRIES_CACHE' }] }),
+                },
             }),
             targets,
         };
@@ -417,7 +445,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
         listings: Array.dedupe([...readings.flatMap(Struct.get('listed')), ...Array.difference(recorded, graphInputs).filter(NxWorkspace.isContained).map(escapeGlob)]),
         installed: Array.dedupe([
             ...Array.difference(Array.dedupe([presets.user, ...presetFiles]), presets.tracked).map((at) => join(workspaceRoot, at)),
-            ...configures.map((preset) => presets.record(preset)),
+            ...configures.flatMap((preset) => [presets.record(preset), join(presets.binaryDir(preset), 'CMakeCache.txt')]),
             ...readings.flatMap(Struct.get('stamps')),
             ...orphans.map(({ folder }) => join(workspaceRoot, folder, 'CMakeCache.txt')),
             ...recorded.filter(Predicate.not(NxWorkspace.isContained)).map((at) => join(workspaceRoot, at)),

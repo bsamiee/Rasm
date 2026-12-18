@@ -31,7 +31,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [21]   | `.clangd`                                      | Compile database per folder, editor diagnostics, index scope               |
 |  [22]   | `.config/hk.pkl` step `gersemi`                | CMake format: line length, command definitions                             |
 |  [23]   | `products/developer/nx/cpp/`                   | `@rasm/nx-cpp` plugin, executors, version actions                          |
-|  [24]   | `nx.json` `@rasm/nx-cpp` rows                  | Output path, `hostPackages`, dSYM outputs of release builds                |
+|  [24]   | `nx.json` `@rasm/nx-cpp` options               | Output path, host packages, files cached alongside each dylib              |
 |  [25]   | `flake.nix` C++ slices and `sysroot`           | Tools, environment variables, LLVM major                                   |
 |  [26]   | `flake.lock`                                   | Forge releases of every C++ tool and the Rhino C++ SDK                     |
 
@@ -39,20 +39,23 @@ Generated paths, which Git ignores:
 
 | [INDEX] | [PATH]                                                 | [HOLDS]                                           |
 | :-----: | :----------------------------------------------------- | :------------------------------------------------ |
-|  [01]   | `.artifacts/cmake/<preset>/`                           | Build tree of one configure preset                |
-|  [02]   | `.artifacts/cmake/<preset>/prefix/`                    | Install prefix of `install` without `--prefix`    |
-|  [03]   | `.artifacts/cmake/<preset>/fixes/`                     | Fixes `fix` and `xcode-fix` export                |
-|  [04]   | `.artifacts/cmake/unreal<engine root>/`                | Build tree of preset `unreal` per engine          |
-|  [05]   | `.artifacts/cmake/{llvm,xcode}/vcpkg_installed/`       | Ports used by the family’s build presets            |
-|  [06]   | `.artifacts/cmake/projects/<project>/`                 | `bench/` results and `cpack/` archives            |
-|  [07]   | `.artifacts/crashes/`                                  | Crash inputs of fuzzers                           |
-|  [08]   | `.cache/.build/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg    |
-|  [09]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`  | Port staging of one preset                        |
-|  [10]   | `.cache/.build/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links      |
-|  [11]   | `.cache/.build/nx/workspace-data/cpp/`                 | Configure records and tree lock of `@rasm/nx-cpp` |
-|  [12]   | `CMakeUserPresets.json`                                | Local presets one machine adds                    |
+|  [01]   | `.artifacts/cmake/<preset>/bin/`                       | Executables, runtime DLLs and Metal libraries      |
+|  [02]   | `.artifacts/cmake/<preset>/lib/`                       | Libraries, archives, dSYMs and interface digests   |
+|  [03]   | `.artifacts/cmake/<preset>/prefix/`                    | Default destination of `cmake --install`           |
+|  [04]   | `.artifacts/cmake/projects/<project>/`                 | `bench/` results and `cpack/` archives             |
+|  [05]   | `.artifacts/crashes/`                                  | Crash inputs of fuzzers                           |
+|  [06]   | `.cache/.build/cmake/<preset>/`                        | Ninja files, objects, File API replies and lock    |
+|  [07]   | `.cache/.build/cmake/<preset>/<member>/fixes/`         | clang-tidy replacements for one member             |
+|  [08]   | `.cache/.build/cmake/<preset>/vcpkg_installed/`        | Installed ports for one preset                     |
+|  [09]   | `.cache/.build/cmake/llvm/vcpkg_installed/`            | Ports shared by `default` and `release`            |
+|  [10]   | `.cache/.build/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg    |
+|  [11]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`  | Port staging of one preset                        |
+|  [12]   | `.cache/.build/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links      |
+|  [13]   | `.cache/.build/nx/workspace-data/cpp/`                 | Configure records of `@rasm/nx-cpp`               |
+|  [14]   | `CMakeUserPresets.json`                                | Local presets one machine adds                    |
 
 Layout rules:
+- The `unreal` preset appends the engine root to its preset name in the build tree and output paths
 - Each folder with a `project()` call that declares a target is one Nx project, named by that call
 - Root `CMakeLists.txt` sets `CMAKE_PROJECT_INCLUDE` to `package.cmake`, and each `project()` call defers `set_member_options` to its folder's end
 - Member files state no warning, hardening, or ARC flag, install rule, export, or CPack variable, and `clang.cmake` and `package.cmake` add them
@@ -90,7 +93,7 @@ Nix and vcpkg ownership:
 Environment variables the flake sets:
 - `VCPKG_FORCE_SYSTEM_BINARIES` makes vcpkg run the flake's CMake and Ninja in place of downloading its own
 - `SDKROOT` names the macOS SDK of the selected Xcode, which CMake reads and LLVM tools need for sources outside a compile database
-- `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes store paths of the C++ tools and sysroot packages, and the macOS SDK build
+- `CMAKE_SYSTEM_ENVIRONMENT_ID` hashes C++ tools and sysroot packages. On macOS it also includes the Rhino SDK, SDK build and deployment target
 - `CMAKE_SYSTEM_ENVIRONMENT_ACTION=REFRESH` configures a tree from scratch once that identity changes, discarding cached compilers and `_INIT` flags
 - `VCPKG_ABI_ENVIRONMENT_ID` hashes compiler and sysroot store paths alone, so CMake, Ninja, and vcpkg releases keep port archives
 - `CLANG_NO_DEFAULT_CONFIG` keeps clang configuration files from adding search paths to every call
@@ -198,14 +201,14 @@ Settings in force beyond tool defaults:
 Presets:
 - Hidden preset `tree` sets vcpkg's toolchain file, which chainloads the family toolchain, and writes compile databases for clangd and clang-tidy
 - `VCPKG_INSTALL_OPTIONS` stages ports per preset under `.cache/.build/vcpkg/<preset>`, and concurrent configures never share a build folder
-- Build presets in a family share installed ports. Analysis presets use their own install folders so a port upgrade during a build leaves the analyzer’s headers intact
+- `default` and `release` share LLVM ports. Each analyzer has its own install so a build cannot replace headers during analysis
 - Sanitizer presets select triplet `<family>-<sanitizer>` so instrumented ports have their own ABI hash
 - Build preset `report` passes Ninja `-k 0`, and one failing unit leaves every other unit's findings in the log
 - Test preset `report` prints output on failure, runs tests on every processor, and fails a run finding no tests
 - Test preset `asan` alone sets `LSAN_OPTIONS` `detect_leaks`, which Apple's ASan aborts under, and `xcode-tsan` inherits test preset `tsan`
 - Package preset `xcode` is the one package preset, and `pack` runs in the `xcode` tree alone
 - `lint` and `xcode-lint` inherit `tidy`, which builds `Debug` without precompiled headers, and `fix` and `xcode-fix` inherit `tidy-fix`
-- `tidy-fix` turns findings into warnings and exports fixes per preset, which `fix` applies
+- `tidy-fix` turns findings into warnings. CMake resolves `fixes` relative to each target’s binary directory
 
 Toolchain flags:
 - `clang.cmake` sets every flag through `_INIT` variables, which reach try-compiles, ports, and package consumers, and seed a tree's cache once
@@ -230,7 +233,7 @@ Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`
 - `hk check` runs clang-tidy on standalone C++ fixtures and Objective-C templates on macOS
 - `nx check <project>` runs `custom-*` on the translation units of the lint preset, and `clangd` reads the standard checks
-- `.clangd` reads `.artifacts/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.artifacts/cmake/lint` for `data`
+- `.clangd` reads `.cache/.build/cmake/xcode-lint` for `graphics`, `rhino`, test support, and benchmarks, and `.cache/.build/cmake/lint` for `data`
 - `.clangd` routes Swift package C, Objective-C++, and headers to `/usr/bin/clang` without a database, and the Swift plugin lints them
 - `nx check @rasm/darwin` runs `check--clang-tidy` on the C++ SDK generator after `codegen`, through the `.artifacts/darwin` database clangd reads
 - `.clangd` sets the fixture C++ dialect and template ARC, leaves Metal sources to metal-analyzer, and skips `.hpp` background indexing
@@ -243,13 +246,13 @@ Clang tooling:
 `@rasm/nx-cpp` matches `**/CMakePresets.json`, with `CMakeUserPresets.json` beside it, and builds the graph from CMake's File API:
 - `configure` runs `cmake --preset` with a File API query (codemodel, cmakeFiles, toolchains, cache) and records each reply under Nx workspace data
 - Each configure that runs ends with `ninja -t cleandead`, removing every output no rule of the new build file writes
-- Graph creation reads recorded replies. Before a package preset has a reply, Nx follows literal `add_subdirectory` calls and gives versioned projects an uncached `pack`. After configure, the File API and generated CPack files determine membership and inputs
+- Graph creation reads each preset's File API reply from its binary directory. A configure record can select a `-B` override for the same preset directory. Before a package preset has a reply, Nx follows literal `add_subdirectory` calls and gives versioned projects an uncached `pack`. After configure, the File API and generated CPack files determine membership and inputs
 - Projects are `project()` folders with a target and installed overlay ports named by port, and root `rasm` owns tree-wide targets
 - Each visible configure preset holding a project is one Nx configuration, and each visible workflow preset adds one running its own steps
 - Each target defaults to the first configuration holding the project, and `test` to the first with a test preset
 - Preset `condition` on `${hostSystemName}` sets project `metadata.platforms`
 - Link, compile, object, and order dependencies draw edges, and imported port targets draw an edge to their port
-- Task hashes cover presets, CMake inputs the reply lists, triplets, linked headers, `CMAKE_SYSTEM_ENVIRONMENT_ID`, `MACOSX_DEPLOYMENT_TARGET`, and tool versions
+- Task hashes cover presets, CMake inputs the reply lists, triplets, linked headers, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
 - Nx groups compatible tasks by tree, preset, and arguments. One lock covers the binary directory through configure, the combined build, and any tests, install or packaging steps. An explicit `configure` always runs CMake
 - On a configured Ninja tree, Ninja updates `build.ninja` before the executor selects targets. A new File API index replaces the earlier target list
 - Graph creation warns with the paths of a stale tree (an input vanished, changed, or newly globbed), installed ports excluded
@@ -270,12 +273,13 @@ Executables are classified once from the link graph:
 |  [08]   | `install`    | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
 |  [09]   | `pack`       | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
 |  [10]   | `upgrade`    | `rasm`                        | `vcpkg x-update-baseline`, then empties the binary cache and `git-trees`         |
-|  [11]   | `clean`      | `rasm`                        | Build trees and installed ports, `-c cache` adding port staging and vcpkg caches |
+|  [11]   | `clean`      | `rasm`                        | Target outputs, `-c cache` adding build trees, installed ports, and vcpkg caches |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
 - `bench` tags its project `bench:host` or `bench:headless` by the hosted classification
 - `install` takes `--prefix` and `--component`, and removes files an earlier install of the same prefix wrote and this one leaves out
-- `clean` removes the tree of a recorded preset no longer declared, `-c cache` its port staging, and the next graph drops its record
+- `nx clean rasm` keeps configured trees and installed ports. It removes a dropped preset’s tree only if no active preset still uses it
+- After `nx clean rasm -c cache`, run `nx run rasm:configure` to restore build targets, port projects and their dependency edges
 
 ```sh
 nx run rasm:configure
@@ -321,13 +325,15 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - Shared libraries take Mach-O versions from `PROJECT_VERSION`, publish their C standard, and verify each header as C outside lint trees
 - Every packaged member installs an SBOM through `install(SBOM)` and a stripped `TXZ` through CPack
 - Version actions write `project(VERSION)` as major.minor.patch alone, and a packed member with a version is a release project
-- Release projects add each build output's dSYM to `build` outputs through `nx.json` `targetDefaults`
+- `artifactSuffixes` in `nx.json` lets Nx cache dSYMs and interface digests alongside the dylibs that produce them
 
-Other ecosystems read the trees in place:
-- .NET `NativeLibrary` rows load member and port dylibs from the `xcode` and `xcode-asan` trees through `Directory.Build.targets`
+CMake’s File API lists binaries for dependents under `artifacts`. The separate `install` entry describes the destinations of install rules.
+
+- .NET reads `xcode` and `xcode-asan` dylibs directly from `lib/` under the preset’s output directory. The cached `build` supplies them
+- For a `NativeLibrary` with `Port`, MSBuild reads the triplet’s `lib/` under `vcpkg_installed`. Windows arm64 reads `vec0.dll` from `llvm/bin/`
 - `.config/dotnet/ClangSharp.targets` runs `digest.cmake` in script mode for the `InterfaceDigest` a C# binding compares
 - `Package.swift` C targets compile or import `libs/cpp/graphics` package folders through each package's `clang_module` file set
-- `.uplugin` `nx.packages` rows map a `Source/ThirdParty/` folder to a C++ project `@rasm/nx-unreal` builds in preset `unreal` and installs per engine
+- `.uplugin` `nx.packages` rows map a `Source/ThirdParty/` folder to a C++ project. `@rasm/nx-unreal` unsets the preset’s output directory variables with `-U` to keep each engine’s build in its temporary tree
 
 ## [08]-[CHANGES]
 
@@ -352,7 +358,7 @@ Change a setting:
 
 Add a configuration:
 1. Add a configure preset inheriting a family, and `tidy` or `tidy-fix` for a lint preset
-2. Give a sanitizer preset triplet `<family>-<sanitizer>` and `VCPKG_INSTALLED_DIR` null, adding that triplet file
+2. Add a triplet file for `<family>-<sanitizer>`. Set `VCPKG_INSTALLED_DIR` to null if the preset inherits a shared install
 3. Add a build preset inheriting `report` and a test preset inheriting `report`, `sanitizers`, or `tsan`, each named as its configure preset
 4. Limit a host-bound preset through `condition` on `${hostSystemName}`
 5. Run `nx run rasm:configure`
@@ -369,12 +375,12 @@ Add a suite or benchmark:
 1. Gate `tests/libs/cpp/<category>/<package>/CMakeLists.txt` on the member's target, or a benchmark folder on the benchmark harness target
 2. Register tests through Catch2 registration, and link benchmarks to the benchmark harness
 3. Add `add_subdirectory` under `[SUITES]` or `[BENCHMARKS]` of root `CMakeLists.txt`
-4. Run `nx run rasm:configure`, then `nx bench <project> -c update` to record a benchmark's baseline
+4. Run `nx run rasm:configure`, then `nx test <project>` for a suite or `nx bench <project>` for a benchmark
 
 ## [09]-[TRAPS]
 
 Cases that cost sessions time:
-- No C++ project in `nx show projects` -> run `nx run rasm:configure`, since graph creation reads recorded replies alone
+- Missing C++ build targets or port dependencies -> run `nx run rasm:configure` to populate the File API replies
 - Warning naming changed or vanished CMake inputs -> run `nx run rasm:configure` to replace the stale tree
 - `nx test <project>` finds no target -> run `nx test-host <project>`, where a hosted executable moves its suite
 - Member missing from a configuration -> read its gate: a feature that preset leaves out, or a target an earlier member skipped
@@ -393,4 +399,4 @@ Cases that cost sessions time:
 - Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset
 - Metal source errors in clangd -> leave `.metal` files to metal-analyzer, since `.clangd` routes none
 - `unreal` absent from `cmake --list-presets` -> set `UNREAL_ENGINE_ROOT`, which `@rasm/nx-unreal` sets for its runs
-- Renamed `xcode` or `xcode-asan` preset, or a moved tree -> update the `NativeAsset` paths of `Directory.Build.targets` in the same change
+- Moved native outputs or ports -> update `NativeOutputRoot` or `NativeTreeRoot` in `Directory.Build.props` and the affected `NativeAsset` rows

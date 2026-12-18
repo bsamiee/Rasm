@@ -67,7 +67,7 @@ const buildPlugins = Effect.fnUntraced(function* ({ root, plugin, dir, descripto
                 Effect.fnUntraced(function* ({ destination, configuration, tree, installed }) {
                     const [build, staged] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
                     const cmake = { ...shell, cwd: join(root, tree), env: variables };
-                    yield* run(['cmake', '--preset', configuration, '-B', build], cmake);
+                    yield* run(['cmake', '--preset', configuration, '-B', build, '-U', 'CMAKE_*_OUTPUT_DIRECTORY'], cmake);
                     yield* run(['cmake', '--build', build, '--preset', configuration], cmake);
                     yield* run(['cmake', '--install', join(build, installed), '--prefix', staged], cmake);
                     yield* fs.writeFileString(join(staged, '.gitignore'), '*\n');

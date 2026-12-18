@@ -97,8 +97,10 @@
         <DotNetRuntimeLineMinimum>$(DotNetRuntimeLine.TrimStart(`[`).Split(`,`)[0])</DotNetRuntimeLineMinimum> <!-- Runtime Line rows state a minimum, as a range would pass its upper bound to newer frameworks consuming the library -->
     </PropertyGroup>
 
-    <PropertyGroup Label="Native Headers">
+    <PropertyGroup Label="Native Paths">
         <NativeIncludeRoot>$(RepositoryRoot)libs/cpp/</NativeIncludeRoot>
+        <NativeOutputRoot>$(RepositoryRoot).artifacts/cmake/</NativeOutputRoot>
+        <NativeTreeRoot>$(RepositoryRoot).cache/.build/cmake/</NativeTreeRoot>
     </PropertyGroup>
 
     <PropertyGroup Label="Package Licenses">

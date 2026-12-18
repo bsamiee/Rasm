@@ -27,7 +27,7 @@
         { "plugin": "@rasm/nx-swift", "options": { "outputPath": ".artifacts/swift/{projectName}", "swiftlint": ".config/swiftlint.yml", "targetInputs": { "libs/cpp/graphics/denoising": [".config/cmake/digest.cmake"] } } },
         { "plugin": "@rasm/nx-metal", "options": { "checks": ["**/*.metal"], "includes": ["libs/cpp"], "headers": ["{libs/cpp/graphics/{effects,imaging,shading,vector},tests/libs/cpp/graphics,tests/support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"] } },
         "@rasm/nx-rust",
-        { "plugin": "@rasm/nx-cpp", "options": { "outputPath": ".artifacts/cmake/projects/{projectName}", "hostPackages": { "rhino_sdk_cpp": "rhino" } } },
+        { "plugin": "@rasm/nx-cpp", "options": { "outputPath": ".artifacts/cmake/projects/{projectName}", "artifactSuffixes": { ".dylib": [".dSYM", ".digest"] }, "hostPackages": { "rhino_sdk_cpp": "rhino" } } },
         { "plugin": "@rasm/nx-dotnet", "options": { "workloads": ".config/dotnet/workloads.json" } },
         { "plugin": "@rasm/nx-rhino", "options": { "outputPath": ".artifacts/dotnet/package/{projectName}/{version}" } },
         { "plugin": "@rasm/nx-chrome", "options": { "outputPath": ".artifacts/chrome/{projectName}" } },
@@ -70,7 +70,6 @@
         },
         "@rasm/nx-typescript:pack": { "cache": false, "inputs": ["...", "{workspaceRoot}/.config/pnpmfile.mjs", "{workspaceRoot}/LICENSE", { "json": "{workspaceRoot}/package.json", "fields": ["license", "repository"] }] },
         "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] },
-        "build": [{ "filter": { "plugin": "@rasm/nx-cpp", "projects": ["tag:release"] }, "outputs": ["...", "{options.outputs.0}.dSYM"] }],
         "test": [{ "filter": { "plugin": "@rasm/nx-python", "projects": ["rasm-blender-host"] }, "cache": false, "parallelism": false }],
         "upgrade": [{ "filter": { "projects": ["rasm"] }, "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }] }]
     },

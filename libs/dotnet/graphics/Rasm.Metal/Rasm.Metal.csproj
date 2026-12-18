@@ -16,7 +16,6 @@
 
     <PropertyGroup Label="Native Library">
         <_NativeLibrary>rasm-denoising</_NativeLibrary>
-        <NativeMember>libs/cpp/graphics/denoising/</NativeMember>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -84,7 +83,7 @@
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
         <NativeLibrary Include="oidn-metal;oidn-metal_core;oidn-metal_device_metal" Port="oidn" />
-        <BindingHeader Include="$(RepositoryRoot)$(NativeMember)denoiser.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/denoising/denoiser.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">

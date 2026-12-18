@@ -8,7 +8,7 @@ import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Data, Effect, Exit, FileSystem, Function, identity, Match, Option, Order, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Data, Effect, FileSystem, Function, identity, Match, Option, Order, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -80,7 +80,7 @@ const Presets = Schema.fromJsonString(
     }),
 );
 
-const RecordFile = Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['preset', 'folder'], Schema.String), stamp: optStr, rejected: optBool }));
+const RecordFile = Schema.fromJsonString(Schema.Struct({ ...Struct.Record(['preset', 'folder'], Schema.String), presetDirectory: optStr, stamp: optStr, rejected: optBool }));
 const encodeRecord = Schema.encodeEffect(RecordFile);
 const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.Struct(Struct.Record(KINDS, Schema.Struct({ jsonFile: Schema.String }))).pipe(Schema.optionalKey) }) }));
 const TargetRef = Schema.Struct({ jsonFile: Schema.String, projectIndex: Schema.Int });
@@ -288,8 +288,7 @@ const readVcpkg = Effect.fnUntraced(function* (stated: { readonly manifest: stri
 });
 
 const locate = Effect.fnUntraced(
-    function* (record: string) {
-        const { folder } = yield* NxWorkspace.decodeFile(RecordFile, record);
+    function* (folder: string) {
         const reply = join(folder, '.cmake/api/v1/reply');
         const names = (yield* FileSystem.FileSystem.use((fs) => fs.readDirectory(reply))).toSorted();
         const newest = (kind: string) => names.findLast(String.startsWith(`${kind}-`))?.slice(kind.length);
@@ -381,6 +380,8 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             return [allocated.union(new Set([name])), { ...w, name }] as const;
         },
     );
+    const binaryDir = (name: string) => Option.match(stated('configure', name, 'binaryDir'), { onNone: () => sourceDir, onSome: ({ entry, value }) => resolve(sourceDir, expandFor('configure', name, entry)(value)) });
+    const record = (name: string) => join(records, `${hashArray([name])}.json`);
     return {
         read,
         user,
@@ -390,12 +391,16 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
         planned: [...configures.map((configure) => workflows.find((w) => w.name === configure && w.configure === configure) ?? plainPlan(configure)), ...aliases],
         lineage: (name: string) => Array.dedupe(presetLineage(kinds.configure, name).map(({ preset }) => preset.name)),
         platforms: (name: string) => effectiveCondition('configure', name).pipe(Option.flatMap(({ condition }) => enabledPlatforms(condition))),
-        binaryDir: (name: string) => Option.match(stated('configure', name, 'binaryDir'), { onNone: () => sourceDir, onSome: ({ entry, value }) => resolve(sourceDir, expandFor('configure', name, entry)(value)) }),
+        binaryDir,
+        replyFolder: (name: string) => {
+            const expected = binaryDir(name);
+            return NxWorkspace.decodeOptionalFile(RecordFile, record(name)).pipe(Effect.map(Option.filter(({ folder, presetDirectory }) => (presetDirectory ?? folder) === expected)), Effect.map(Option.match({ onNone: () => expected, onSome: Struct.get('folder') })));
+        },
         testEnvironment: (test: string, configure: string) => {
             const effective = mergedEnv('test', test, configure);
             return externalEnv(Record.values(effective).filter(Predicate.isString), new Set(Record.keys(Record.filter(effective, Predicate.isString))));
         },
-        record: (name: string) => join(records, `${hashArray([name])}.json`),
+        record,
         environment: Array.dedupe([...externalEnv(read, new Set()), ...Record.values(OVERLAYS)]),
     };
 });
@@ -405,6 +410,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
     const read = <S extends Schema.Top>(schema: S, { jsonFile }: { readonly jsonFile: string }) => NxWorkspace.decodeFile(schema, join(located.reply, jsonFile));
     const kinds = yield* Effect.flatMap(read(Index, { jsonFile: located.index }), ({ reply }) => Effect.fromNullishOr(reply[CLIENT]));
     const [{ paths, configurations }, files, { toolchains }, { entries }] = yield* Effect.all([read(Codemodel, kinds['codemodel-v2']), read(CMakeFiles, kinds['cmakeFiles-v1']), read(Toolchains, kinds['toolchains-v1']), read(Cache, kinds['cache-v2'])], UNBOUNDED);
+    yield* resolve(paths.source) === cwd && resolve(paths.build) === located.folder ? Effect.void : Effect.fail(new Cause.NoSuchElementError(`CMake File API reply at ${located.reply} belongs to ${paths.source} and ${paths.build}`));
     const source = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(paths.source, at));
     const built = (at: string) => NxWorkspace.relativize(workspaceRoot, resolve(paths.build, at));
     const variable = (name: string) => Option.fromUndefinedOr(entries.find((e) => e.name === name && e.value.length > 0)?.value);
@@ -519,6 +525,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
             }),
         ),
         cachePatterns: [
+            ...Option.toArray(stated).map(Struct.get('installed')),
             ...Option.toArray(variable('VCPKG_INSTALL_OPTIONS'))
                 .flatMap(String.split(';'))
                 .flatMap((f) => Array.fromNullishOr(/^--x-(?:buildtrees|packages)-root=(?<dir>.+)$/v.exec(f)?.groups?.['dir'])),
@@ -542,7 +549,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tree: string }> {
-    static readonly identity = ['CMAKE_SYSTEM_ENVIRONMENT_ID', 'MACOSX_DEPLOYMENT_TARGET'] as const;
+    static readonly identity = ['CMAKE_SYSTEM_ENVIRONMENT_ID'] as const;
     static readonly PresetStep = Schema.Struct({ configure: Schema.String.annotate({ description: 'Configure preset run first' }), build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }) });
 
     get records() {
@@ -553,13 +560,13 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         return readPresets(this.workspaceRoot, this.tree, this.records);
     }
 
-    reply(record: string) {
+    reply(folder: string) {
         const { workspaceRoot, tree } = this;
         const cwd = join(workspaceRoot, tree);
         const retry = (located: Effect.Success<ReturnType<typeof locate>>): ReturnType<typeof loadReply> =>
             loadReply(workspaceRoot, cwd, located).pipe(
                 Effect.catchReason('PlatformError', 'NotFound', (_, missing) =>
-                    locate(record).pipe(
+                    locate(folder).pipe(
                         Effect.filterOrFail(
                             ({ index }) => index !== located.index,
                             () => missing,
@@ -568,7 +575,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     ),
                 ),
             );
-        return Effect.flatMap(locate(record), retry);
+        return Effect.flatMap(locate(folder), retry);
     }
 
     prune(declared: ReadonlySet<string>) {
@@ -584,7 +591,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                 ? Effect.succeedNone
                                 : fs.exists(folder).pipe(
                                       Effect.filterOrFail(identity),
-                                      Effect.andThen(this.reply(join(records, entry)).pipe(Effect.map(Struct.get('cachePatterns')), Effect.orElseSucceed(Array.empty<string>))),
+                                      Effect.andThen(this.reply(folder).pipe(Effect.map(Struct.get('cachePatterns')), Effect.orElseSucceed(Array.empty<string>))),
                                       Effect.map((cachePatterns) => Option.some({ folder: NxWorkspace.relativize(workspaceRoot, folder), cachePatterns })),
                                   ),
                         ),
@@ -605,9 +612,10 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const record = configuration.record(preset);
             const fs = yield* FileSystem.FileSystem;
             const cliBuildDir = Array.findFirst(words, (word, index) => (word.startsWith('-B') ? Option.liftPredicate(word.length > 2 ? word.slice(2) : (words[index + 1] ?? ''), String.isNonEmpty) : Option.none()));
+            const presetDirectory = configuration.binaryDir(preset);
             const binaryDir = resolve(
                 cwd,
-                Option.getOrElse(cliBuildDir, () => configuration.binaryDir(preset)),
+                Option.getOrElse(cliBuildDir, () => presetDirectory),
             );
             const path = join(binaryDir, '.cmake', CLIENT, 'build.lock');
             yield* fs.makeDirectory(dirname(path), { recursive: true });
@@ -623,20 +631,22 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const prepared = yield* requested !== undefined || stamp === undefined
                 ? Effect.succeedNone
                 : NxWorkspace.decodeFile(RecordFile, record).pipe(
-                      Effect.filterOrFail((e) => e.stamp === stamp && e.rejected !== true),
-                      Effect.flatMap(() => this.reply(record).pipe(Effect.filterOrFail((latest) => latest.failed === undefined))),
+                      Effect.filterOrFail((e) => e.folder === binaryDir && e.stamp === stamp && e.rejected !== true),
+                      Effect.andThen(this.reply(binaryDir).pipe(Effect.filterOrFail((latest) => latest.failed === undefined))),
                       Effect.tap(({ folder, manifest, ninja }) =>
                           Effect.forEach([join(folder, 'CMakeCache.txt'), join(folder, 'CMakeFiles'), ...Option.toArray(ninja).map(() => join(folder, 'build.ninja')), ...Option.toArray(manifest).map(({ installed }) => resolve(workspaceRoot, installed))], (p) => fs.access(p), { discard: true }),
                       ),
                       Effect.option,
                   );
-            const writeRecord = Effect.fnUntraced(function* (entry: typeof RecordFile.Type) {
-                const encoded = yield* encodeRecord(entry);
-                yield* fs.makeDirectory(dirname(record), { recursive: true });
-                yield* fs.writeFileString(`${record}.tmp`, encoded);
-                yield* fs.rename(`${record}.tmp`, record);
-            });
-            const regenerated = this.reply(record).pipe(
+            const writeRecord = Effect.fnUntraced(function* (state: { readonly stamp: string; readonly rejected?: true } | undefined) {
+                const encoded = yield* encodeRecord({ preset, folder: binaryDir, ...(binaryDir !== presetDirectory && { presetDirectory }), ...state });
+                const directory = dirname(record);
+                yield* fs.makeDirectory(directory, { recursive: true });
+                const staged = join(yield* fs.makeTempDirectoryScoped({ directory }), basename(record));
+                yield* fs.writeFileString(staged, encoded);
+                yield* fs.rename(staged, record);
+            }, Effect.scoped);
+            const regenerated = this.reply(binaryDir).pipe(
                 Effect.tap(({ ninja, folder }) =>
                     ninja.pipe(
                         Option.map((program) => run([program, '-C', folder, '-t', 'cleandead'], { cwd, stdout: 'inherit', stderr: 'inherit' })),
@@ -650,7 +660,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                         onNone: () => Effect.succeed(previous),
                         onSome: (program) =>
                             run([program, '-C', previous.folder, 'build.ninja'], { cwd }).pipe(
-                                Effect.andThen(locate(record)),
+                                Effect.andThen(locate(binaryDir)),
                                 Effect.flatMap(({ index }) => (index === previous.index ? Effect.succeed(previous) : regenerated)),
                             ),
                     }),
@@ -658,16 +668,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                     const queryDir = join(binaryDir, '.cmake/api/v1/query', CLIENT);
                     yield* fs.makeDirectory(queryDir, { recursive: true });
                     yield* Effect.forEach(KINDS, (kind) => fs.writeFileString(join(queryDir, kind), ''), { ...UNBOUNDED, discard: true });
-                    yield* writeRecord({ preset, folder: binaryDir });
-                    yield* run(['cmake', '--preset', preset, ...words], { cwd, stdout: 'inherit', stderr: 'inherit' }).pipe(
-                        Effect.onExit((exit) =>
-                            locate(record).pipe(
-                                Effect.flatMap((latest) => writeRecord({ preset, folder: latest.folder, ...(stamp !== undefined && { stamp, rejected: Exit.isFailure(exit) }) })),
-                                Effect.ignore,
-                            ),
-                        ),
-                    );
-                    return yield* regenerated;
+                    yield* run(['cmake', '--preset', preset, ...words], { cwd, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.onError(() => (stamp === undefined ? Effect.void : locate(binaryDir).pipe(Effect.andThen(writeRecord({ stamp, rejected: true })), Effect.ignore))));
+                    return yield* regenerated.pipe(Effect.tap(() => writeRecord(stamp === undefined ? undefined : { stamp })));
                 }),
             });
             return {
