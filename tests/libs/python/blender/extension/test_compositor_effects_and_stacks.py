@@ -4,9 +4,11 @@ from copy import replace
 
 import bpy
 from expression import NOTHING, Ok, Some
+import pytest
 
 from rasm.blender import render
 from rasm.blender.data import Snapshot
+from rasm.blender.files import length
 from rasm.blender.nodes import Interface, Socket
 from rasm.blender_host.plugin import Registered
 from rasm.records import Reason
@@ -59,6 +61,17 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
     assert scene.render.film_transparent is True
     first_entry = settled(offered.placed(active, scene, first, render.Entry(record=_FirstEffect())))
     rival_entry = settled(offered.placed(active, scene, rival_a, render.Entry(record=_RivalA())))
+
+    scene.unit_settings.scale_length = 0.5
+    scene.unit_settings.system = "IMPERIAL"
+    settled(first.refreshed(active, scene, first_entry))
+    assert settled(length(scene, "2 ft 6 in")) == pytest.approx(1.524)
+    assert render.valued(settled(render.captured(active, first_entry)))[render.FRAME_METERS.key] == 0.5
+
+    scene.unit_settings.system = "NONE"
+    settled(first.refreshed(active, scene, first_entry))
+    assert settled(length(scene, " 3 / 2 ")) == 1.5
+    assert render.valued(settled(render.captured(active, first_entry)))[render.FRAME_METERS.key] == 1.0
 
     assert [held.entry.name for held in offered.owned(active, scene)] == [first_entry.name, rival_entry.name, tail_entry.name]
     assert settled(offered.placed(active, scene, rival_b, render.Entry(record=_RivalB()))) == rival_entry

@@ -75,6 +75,14 @@ _NUMBERS: Final[Mapping[tuple[type[bpy.types.Property], bool], bpy.props._Proper
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [UNITS]
+
+
+def length_scale(units: bpy.types.UnitSettings, /) -> float:
+    """Returns meters per Blender unit, using the host's unscaled default for a unitless scene."""
+    return 1.0 if units.system == bpy.utils.units.systems.NONE else units.scale_length
+
+
 # --- [DEFINITIONS]
 
 
@@ -395,6 +403,7 @@ __all__ = [
     "enum_choices",
     "flagged",
     "hosting",
+    "length_scale",
     "nested",
     "offered",
     "pointed",

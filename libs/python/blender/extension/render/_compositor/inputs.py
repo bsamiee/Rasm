@@ -24,6 +24,7 @@ from ...data._lifecycle.identity import Identity, Key
 from ...data._lifecycle.registration import Acquisitions, Handler, Resource, Startup
 from ...data._rna.descriptors import converted_value, Descriptor, Value, written
 from ...data._rna.paths import Native, rna, RnaPath, Struct, struct_at
+from ...data._rna.properties import length_scale
 from ...data._rna.snapshots import Snapshot
 from ...nodes._addressing import interface_sockets, InterfaceKeys
 from ...nodes._desired import Choice, item_key, MenuItem
@@ -98,7 +99,7 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
                 lambda base: cls(
                     aspect=render.pixel_aspect_x / render.pixel_aspect_y,
                     scale=base.map(lambda original: original.size[0] / render.resolution_x).default_value(1.0),
-                    meters=scene.unit_settings.scale_length,
+                    meters=length_scale(scene.unit_settings),
                 )
             )
         )
@@ -466,7 +467,7 @@ FRAMING: Final = DerivedInputs(
     sockets=FRAME,
     reads=(
         *((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in ("pixel_aspect_x", "pixel_aspect_y", "resolution_x", "resolution_y", "resolution_percentage")),
-        (bpy.types.UnitSettings, bpy.types.UnitSettings.bl_rna.properties["scale_length"]),
+        *((bpy.types.UnitSettings, bpy.types.UnitSettings.bl_rna.properties[name]) for name in ("system", "scale_length")),
     ),
 )
 

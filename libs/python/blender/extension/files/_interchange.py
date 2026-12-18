@@ -24,6 +24,7 @@ from ..data._lifecycle.registration import Acquisitions
 from ..data._lifecycle.reports import Refusal
 from ..data._rna.descriptors import Descriptor, Value
 from ..data._rna.paths import rna_definition, subclass
+from ..data._rna.properties import length_scale
 from ..data._rna.snapshots import assigned
 
 if TYPE_CHECKING:
@@ -102,8 +103,8 @@ def length(scene: bpy.types.Scene, source: str) -> Outcome[float]:
     """Parses length text in the scene's unit system into scene units, a unitless number read in the scene's length unit."""
     units = scene.unit_settings
     return (
-        catch(bpy.utils.units.to_value, exception=ValueError)(units.system, bpy.utils.units.categories.LENGTH, source, str_ref_unit=f"1 {units.length_unit}")
-        .map(lambda meters: meters / units.scale_length)
+        catch(bpy.utils.units.to_value, exception=ValueError)(units.system, bpy.utils.units.categories.LENGTH, source.strip(), str_ref_unit=f"1 {units.length_unit}")
+        .map(lambda value: value / length_scale(units))
         .map_error(partial(Fault.of, Reason.UNREADABLE, source))
     )
 
