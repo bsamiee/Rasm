@@ -62,39 +62,41 @@ const build = executor.batch(
                         const cpu = Option.toArray(maxCpuCount)
                             .filter(() => ![...switches, ...__unparsed__].some((arg) => CPU_SWITCH.test(arg)))
                             .map((count) => `-m:${count}`);
-                        const entry = direct || directory === undefined
-                            ? Array.headNonEmpty(projects)
-                            : yield* Effect.gen(function* () {
-                                  yield* fs.writeFileString(join(directory, 'projects'), projects.join('\n'));
-                                  const properties = yield* Array.match(
-                                      Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: resolve(root, project) }, children: [configuration] })),
-                                      {
-                                          onEmpty: () => Effect.succeed(''),
-                                          onNonEmpty: (children) =>
-                                              Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children })).pipe(
-                                                  Stream.pipeThroughChannel(Xml.encode()),
-                                                  Stream.run(fs.sink(join(directory, 'solution'))),
-                                                  Effect.as(`CurrentSolutionConfigurationContents=$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)solution'))`),
-                                              ),
-                                      },
-                                  );
-                                  yield* fs.writeFileString(
-                                      join(directory, 'batch.proj'),
-                                      `<Project>
-                                              <PropertyGroup>
-                                                  <BatchTargets Condition="'$(BatchTargets)' == ''">Build</BatchTargets>
-                                              </PropertyGroup>
-                                              <ItemGroup>
-                                                  <ProjectReference Include="$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)projects').Split('%0A'))" />
-                                                  <RestoreGraphProjectInputItems Include="@(ProjectReference)" />
-                                              </ItemGroup>
-                                              ${['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'].map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target === 'Build' ? '$(BatchTargets)' : target}" Properties="${properties}" BuildInParallel="true" /></Target>`).join('')}
-                                              <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
-                                          </Project>`,
-                                  );
-                                  return join(directory, 'batch.proj');
-                              });
-                        const args = ['dotnet', verb, entry, ...switches, ...cpu, ...(log === undefined ? [] : [`-bl:${log}`]), ...__unparsed__] as const;
+                        const entry = direct || directory === undefined ? undefined : join(directory, 'batch.proj');
+                        yield* UndefinedOr.match(entry, {
+                            onUndefined: () => Effect.void,
+                            onDefined: Effect.fnUntraced(function* (batch) {
+                                const folder = dirname(batch);
+                                yield* fs.writeFileString(join(folder, 'projects'), projects.join('\n'));
+                                const properties = yield* Array.match(
+                                    Record.collect(solution, (project, configuration) => ({ name: 'ProjectConfiguration', attributes: { Project: project, AbsolutePath: resolve(root, project) }, children: [configuration] })),
+                                    {
+                                        onEmpty: () => Effect.succeed(''),
+                                        onNonEmpty: (children) =>
+                                            Stream.fromIterable(Xml.toEvents({ name: 'SolutionConfiguration', attributes: {}, children })).pipe(
+                                                Stream.pipeThroughChannel(Xml.encode()),
+                                                Stream.run(fs.sink(join(folder, 'solution'))),
+                                                Effect.as(`CurrentSolutionConfigurationContents=$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)solution'))`),
+                                            ),
+                                    },
+                                );
+                                yield* fs.writeFileString(
+                                    batch,
+                                    `<Project>
+                                            <PropertyGroup>
+                                                <BatchTargets Condition="'$(BatchTargets)' == ''">Build</BatchTargets>
+                                            </PropertyGroup>
+                                            <ItemGroup>
+                                                <ProjectReference Include="$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)projects').Split('%0A'))" />
+                                                <RestoreGraphProjectInputItems Include="@(ProjectReference)" />
+                                            </ItemGroup>
+                                            ${['Build', 'Rebuild', 'Clean', 'Publish', 'Pack'].map((target) => `<Target Name="${target}"><MSBuild Projects="@(ProjectReference)" Targets="${target === 'Build' ? '$(BatchTargets)' : target}" Properties="${properties}" BuildInParallel="true" /></Target>`).join('')}
+                                            <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
+                                        </Project>`,
+                                );
+                            }),
+                        });
+                        const args = ['dotnet', verb, entry ?? Array.headNonEmpty(projects), ...switches, ...cpu, ...(log === undefined ? [] : [`-bl:${log}`]), ...__unparsed__] as const;
                         const built = yield* run(args, { cwd: root, env: { DOTNET_EnableDiagnostics: '0' } }).pipe(
                             Effect.map(({ stdout, stderr }) => Result.succeed(joinLines(stdout, stderr))),
                             Effect.catchTag('ExitError', (error) => {

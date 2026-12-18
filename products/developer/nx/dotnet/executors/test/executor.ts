@@ -99,7 +99,7 @@ const runTests = executor(
                     onNone: () =>
                         Effect.findFirstFilter(NxWorkspace.ancestors(projectFile), (at) =>
                             fs.readFileString(join(at, 'global.json')).pipe(
-                                Effect.flatMap((text) => Effect.try({ try: () => parseJson(text), catch: (cause) => new Cause.UnknownError(cause, join(at, 'global.json')) })),
+                                Effect.flatMap((text) => Effect.try({ try: (): unknown => parseJson(text), catch: (cause) => new Cause.UnknownError(cause, join(at, 'global.json')) })),
                                 Effect.flatMap(decodeGlobalJson),
                                 Effect.map((decoded) => Result.succeed(decoded.test?.runner?.trim().toLowerCase())),
                                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
