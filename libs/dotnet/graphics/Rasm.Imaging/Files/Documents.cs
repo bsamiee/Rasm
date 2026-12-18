@@ -49,7 +49,8 @@ internal static class Documents {
         new(ImageSourceData, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2, TiffType.UNDEFINED, FieldBit.Custom, okToChange: true, passCount: true, "ImageSourceData"),
     ];
     private static readonly Seq<(short Id, int Component)> s_colorChannels = [(-1, 3), (0, 0), (1, 1), (2, 2)];
-    private static readonly Seq<(short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> s_groupChannels = s_colorChannels.Map(static channel => (channel.Id, Rectangle.Empty, new ReadOnlyMemory<byte>(new byte[sizeof(ushort)]))).Strict();
+    private static readonly Seq<(short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> s_groupChannels =
+        s_colorChannels.Map(static channel => (channel.Id, Rectangle.Empty, new ReadOnlyMemory<byte>(new byte[sizeof(ushort)]))).Strict();
 
     private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
 
@@ -335,8 +336,7 @@ internal static class Documents {
            from written in TiffFiles.Strips(stream, file.Merged, file.Depth, 4, Compression.ADOBE_DEFLATE, metadata, fields.Add((ImageSourceData, [block.Length, block])), s_sourceField)
            select written;
 
-    private static int Counted(Seq<DocumentLayer> layers)
-        => layers.Sum(static layer => layer switch { DocumentLayer.Raster => 1, DocumentLayer.Folder folder => 2 + Counted(folder.Children) });
+    private static int Counted(Seq<DocumentLayer> layers) => layers.Sum(static layer => layer switch { DocumentLayer.Raster => 1, DocumentLayer.Folder folder => 2 + Counted(folder.Children) });
 
     private static Seq<DocumentLayer.Raster> Rasters(Seq<DocumentLayer> layers)
         => layers.Bind(static layer => layer switch { DocumentLayer.Raster raster => Seq(raster), DocumentLayer.Folder folder => Rasters(folder.Children) });
@@ -391,7 +391,8 @@ internal static class Documents {
         }
     }
 
-    private static Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(Seq<DocumentLayer> held, ILookup<DocumentLayer.Raster, (short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> channels)
+    private static Seq<(byte[] Fields, Seq<ReadOnlyMemory<byte>> Data)> Records(
+        Seq<DocumentLayer> held, ILookup<DocumentLayer.Raster, (short Id, Rectangle Window, ReadOnlyMemory<byte> Data)> channels)
         => held.Bind(layer => layer switch {
             DocumentLayer.Raster raster => Seq(Record(toSeq(channels[raster]).Strict(), raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, raster.Name, [])),
             DocumentLayer.Folder folder => [

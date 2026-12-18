@@ -23,33 +23,38 @@ namespace Arches.Tests;
 public sealed class CommandSession : IAsyncLifetime {
     internal XDocument File => XDocument.Load(Path.ChangeExtension(RhinoPlugIn.Shell.To(), ".rui"));
 
-    public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Native(Calls.Each(ArchesPlugIn.Definition.Commands.Map(static command => command.Dynamic))));
+    public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Applied<ArchesPlugIn>([.. Registered.Registration]));
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IClassFixture<CommandSession> {
+    private static Task<Result> CompletedAsync(RhinoDoc doc, CommandDefinition command)
+        => RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Observed(
+            HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
+                .Choose<Result>(ended => ended.DocumentRuntimeSerialNumber == doc.RuntimeSerialNumber && ended.CommandEnglishName == command.EnglishName
+                    ? Some(ended.CommandResult) : None),
+            Macro.Of(command).Run(doc))));
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task TheSemicircularFlyoutUsesTheFirstPickAsTheFootOrMiddleAndEndsOnTheSecondPick(bool centered) {
-        string type = MacroStep.Of(ArchPlacement.Type, ArchType.Semicircular).Text.ThrowIfFail();
-        string both = MacroStep.Of(ArchPlacement.BothSides, value: true).Text.ThrowIfFail();
-        XElement button = Assert.Single(session.File.Descendants("macro_item"),
-            row => row.Element("script")?.Value.EndsWith(centered ? $"{type} {both}" : type, StringComparison.Ordinal) is true);
+        string options = centered ? "_Type=_Semicircular _BothSides=_Yes" : "_Type=_Semicircular";
+        XElement button = Assert.Single(session.File.Descendants("macro_item"), row => row.Element("script")?.Value.EndsWith(options, StringComparison.Ordinal) is true);
         string script = Assert.Single(button.Elements("script")).Value;
-        string help = centered ? "Semicircular, from the middle of its span" : ArchType.Semicircular.Help;
+        string help = centered ? "Semicircular, from the middle of its span" : "Half circle on the span";
         Assert.Contains(button.Descendants("help_text"), text => string.Equals(text.Value, help, StringComparison.Ordinal));
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
 
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY))).OnMainThread
+            from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY)))
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let span = new Line(new Point3d(-3d * metre, metre, 0d), new Point3d(7d * metre, metre, 0d))
             let start = centered ? span.PointAt(0.5) : span.From
             let invocation = string.Create(CultureInfo.InvariantCulture, $"{script} _{nameof(Placing.Plane)}=_{nameof(ArchPlane.CPlane)} {start} {span.To}")
-            from drawn in Calls.Script(doc, invocation).OnMainThread
+            from drawn in Calls.Script(doc, invocation)
             from placed in IO.lift(() => {
                 RhinoObject selected = Assert.Single(doc.Objects);
                 Assert.True(selected.IsSelected(checkSubObjects: false) > 0);
@@ -60,7 +65,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Contains(nameof(ArchFamily.Circular), Assert.Single(doc.GetUndoRecords()).Description, StringComparison.OrdinalIgnoreCase);
                 return selected.Id;
             }).OnMainThread
-            from undone in UndoRecords.Undo(doc).OnMainThread
+            from undone in UndoRecords.Undo(doc)
             from removed in IO.lift(() => Assert.Null(doc.Objects.FindId(placed))).OnMainThread
             select removed));
     }
@@ -84,7 +89,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     public async Task AFamilyScriptEndsOnItsLastPickAndSelectsTheNamedProfile(string family, string type, double height, bool chosen) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY))).OnMainThread
+            from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY)))
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let end = new Point3d(4d * metre, 0d, 0d)
             let top = new Point3d(2d * metre, height * metre, 0d)
@@ -106,13 +111,13 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     public async Task ReplacingTheSecondPickRecomputesTheTudorLimitsAndARefusalKeepsTheCrownPromptOpen() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY))).OnMainThread
+            from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY)))
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let history = RhinoApp.CommandHistoryWindowText.Length
             let command = Macro.Of(ArchPlacement.Definitions[ArchFamily.FourCentered],
                 MacroStep.Of(ArchPlacement.Type, ArchType.Tudor)) with { Scripted = true, Entry = MacroEntry.Input }
             let script = string.Create(CultureInfo.InvariantCulture, $"{command.Text.ThrowIfFail()} 0,0,0 {5d * metre},0,0 _Undo {4d * metre},0,0 {2d * metre} {1.5 * metre}")
-            from drawn in Calls.Script(doc, script).OnMainThread
+            from drawn in Calls.Script(doc, script)
             from corrected in IO.lift(() => {
                 Curve arch = Assert.IsType<Curve>(Assert.Single(doc.Objects).Geometry, exactMatch: false);
                 Assert.Equal(4d * metre, arch.PointAtEnd.X, doc.ModelAbsoluteTolerance);
@@ -167,7 +172,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
             let edit = Macro.Of(ArchEditing.Edit, new MacroStep.Assign(nameof(ArchRing.LeftJamb), new ScriptValue.Number(-45d)),
                 new MacroStep.Assign(nameof(ArchRing.RightJamb), new ScriptValue.Number(45d)), new MacroStep.Enter()) with { Scripted = true, Entry = MacroEntry.Input }
-            from edited in edit.Run(doc).OnMainThread
+            from edited in edit.Run(doc)
             from measured in IO.lift(() => {
                 Brep result = Assert.IsType<Brep>(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry);
                 BoundingBox back = new(result.Vertices.Select(static vertex => vertex.Location)
@@ -179,8 +184,10 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             select measured));
     }
 
-    [Fact]
-    public async Task MovingAWalledRingRecutsTheFullThicknessAndLeavesTheUncutParentHidden() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MovingAWalledRingRecutsTheFullThicknessAndLeavesTheUncutParentHidden(bool extruded) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Arch arch = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(new Point3d(-5d, 0d, 0d), new Point3d(5d, 0d, 0d), Vector3d.ZAxis)) {
             Ring = Some(new ArchRing(1d, 0.5) { Count = 5 }),
@@ -188,11 +195,12 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         await RhinoHost.RunAsync(RhinoHost.Native(
             from recording in Scopes.Changed(static () => HistorySettings.RecordingEnabled, static value => HistorySettings.RecordingEnabled = value, value: true)
             from replay in Scopes.Changed(static () => HistorySettings.UpdateEnabled, static value => HistorySettings.UpdateEnabled = value, value: true)
-            from wall in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -2d, 10d, 10d, 0d)))
-            let parent = doc.Objects.AddBrep(wall)
+            let box = new BoundingBox(-10d, -1d, -2d, 10d, 10d, 0d)
+            from wall in use<GeometryBase>(() => extruded ? Extrusion.CreateBoxExtrusion(new Box(box), cap: true) : Brep.CreateFromBox(box))
+            let parent = doc.Objects.Add(wall)
             from ring in Arch.Definition.Add(doc, arch)
             from picked in Calls.Accepted(() => doc.Objects.Select(parent))
-            from opened in Macro.Of(WallOpening.Definition).Run(doc).OnMainThread
+            from opened in Macro.Of(WallOpening.Definition).Run(doc)
             from cut in IO.lift(() => {
                 Assert.True(Assert.IsType<RhinoObject>(doc.Objects.FindId(parent), exactMatch: false).IsHidden);
                 RhinoObject child = Assert.Single(doc.Objects, obj => !obj.IsHidden && obj.Id != ring);
@@ -205,7 +213,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from selected in Calls.Accepted(() => doc.Objects.Select(ring))
             from moved in RhinoHost.Observed(
                 DocumentEvents.ObjectReplaced.In(doc).Choose<Guid>(change => change.Added.Id == cut || change.Deleted.Exists(old => old.Id == cut) ? Some(cut) : None),
-                Calls.Script(doc, "! _Move w0,0,0 w2,0,0"), TimeSpan.FromSeconds(10))
+                Calls.Script(doc, "! _Move w0,0,0 w2,0,0"))
             from recut in IO.lift(() => {
                 Brep remaining = Assert.IsType<Brep>(Assert.IsType<RhinoObject>(doc.Objects.FindId(cut), exactMatch: false).Geometry);
                 Assert.True(remaining.IsPointInside(new Point3d(-5.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
@@ -227,9 +235,8 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from picked in Calls.Accepted(() => doc.Objects.Select(id))
             select (id, added, RhinoApp.CommandHistoryWindowText.Length)).Bracket().OnMainThread);
 
-        _ = await RhinoHost.RunSafeAsync(RhinoHost.Native(Macro.Of(WallOpening.Definition).Run(doc)));
+        Assert.Equal(Result.Failure, await CompletedAsync(doc, WallOpening.Definition));
         await RhinoHost.RunAsync(IO.lift(() => {
-            Assert.Equal(Result.Failure, Command.LastCommandResult);
             Assert.Contains(ArchReason.WallMissed.Message, RhinoApp.CommandHistoryWindowText[start..], StringComparison.Ordinal);
             Assert.False(Assert.IsType<RhinoObject>(doc.Objects.FindId(parent), exactMatch: false).IsHidden);
             Assert.Equal(new[] { parent, arch }.Order(), doc.Objects.Select(static obj => obj.Id).Order());
@@ -251,11 +258,10 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from selected in Calls.Accepted(() => doc.Objects.Select(first) && doc.Objects.Select(middle) && doc.Objects.Select(last))
             select (first, middle, last, RhinoApp.CommandHistoryWindowText.Length)).OnMainThread);
 
-        _ = await RhinoHost.RunSafeAsync(RhinoHost.Native(Macro.Of(ArchEditing.Stones).Run(doc)));
+        Assert.Equal(Result.Failure, await CompletedAsync(doc, ArchEditing.Stones));
         await RhinoHost.RunAsync(IO.lift(() => {
             Assert.Equal(new[] { left, line, right }.Order(), doc.Objects.Select(static obj => obj.Id).Order());
             Assert.All(doc.Objects, static obj => Assert.True(Arch.Definition.State(obj).IsSucc));
-            Assert.Equal(Result.Failure, Command.LastCommandResult);
             Assert.Empty(doc.GetUndoRecords());
             Assert.Contains(ArchReason.Line.Message, RhinoApp.CommandHistoryWindowText[history..], StringComparison.Ordinal);
         }).OnMainThread);
@@ -270,7 +276,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, KeyProjection = metre }) }
             from id in Arch.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
-            from separated in Macro.Of(ArchEditing.Stones).Run(doc).OnMainThread
+            from separated in Macro.Of(ArchEditing.Stones).Run(doc)
             from numbered in IO.lift(() => {
                 Assert.Null(doc.Objects.FindId(id));
                 RhinoObject[] stones = [.. doc.Objects.OrderBy(static stone => stone.Geometry.GetBoundingBox(accurate: true).Center.X)];
@@ -288,7 +294,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                     Assert.True(Arch.Definition.State(stone).IsFail);
                 });
             }).OnMainThread
-            from undone in UndoRecords.Undo(doc).OnMainThread
+            from undone in UndoRecords.Undo(doc)
             from restored in IO.lift(() => {
                 RhinoObject original = Assert.Single(doc.Objects);
                 Assert.Equal(id, original.Id);

@@ -438,8 +438,7 @@ public sealed partial class LutFormat {
 
     internal static Int128 Cubed(int size) => (Int128)size * size * size;
 
-    private static Option<int> Edge(long count)
-        => Some(int.CreateSaturating(double.Round(double.Cbrt(count), MidpointRounding.ToEven))).Filter(edge => edge >= 2 && Cubed(edge) == count);
+    private static Option<int> Edge(long count) => Some(int.CreateSaturating(double.Round(double.Cbrt(count), MidpointRounding.ToEven))).Filter(edge => edge >= 2 && Cubed(edge) == count);
 
     internal static Option<int> Sized(ReadOnlySpan<float> row, int axes)
         => row is [>= 2f and var size, ..] && row.Length == axes && !row.ContainsAnyExcept(size) && float.IsInteger(size) ? Some(int.CreateSaturating(size)) : None;
@@ -488,8 +487,7 @@ public sealed partial class LutFormat {
 
     internal static Option<Vector3> Triple(string text) => Numbers(text).Bind(static values => values is [var r, var g, var b] ? Some(new Vector3(r, g, b)) : None);
 
-    private static Option<(Vector3 Low, Vector3 High)> Interval(string text)
-        => Numbers(text).Bind(static values => values is [var low, var high] ? Some((new Vector3(low), new Vector3(high))) : None);
+    private static Option<(Vector3 Low, Vector3 High)> Interval(string text) => Numbers(text).Bind(static values => values is [var low, var high] ? Some((new Vector3(low), new Vector3(high))) : None);
 
     private static unsafe void Parsed(ReadOnlySpan<char> text, ReadOnlySpan<System.Range> tokens, Span<float> values) {
         fixed (char* start = text)

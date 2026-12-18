@@ -62,8 +62,7 @@ internal sealed record PupilEnergy(int Grid) : GraphPass {
     internal override Seq<TensorImage> Feeds => [new TensorImage(PixelExtent.Validated(Grid, Grid).ThrowIfFail(), 1)];
     internal override Seq<TensorImage> Targets => [new TensorImage(PixelExtent.Validated(Grid / 2 + 1, Grid).ThrowIfFail(), 1)];
 
-    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds)
-        => [graph.RealPart(graph.AbsoluteSquare(graph.Spectrum(feeds[0]), name: null), name: null)];
+    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) => [graph.RealPart(graph.AbsoluteSquare(graph.Spectrum(feeds[0]), name: null), name: null)];
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

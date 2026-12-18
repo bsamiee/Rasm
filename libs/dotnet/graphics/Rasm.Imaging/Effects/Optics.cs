@@ -313,8 +313,7 @@ public sealed record AxialAberration : IEffect<AxialAberration>, IDomains<AxialA
 public sealed record LensDirt(float Coverage = 0.2f, int Seed = 0) {
     public ShortSideLength Scale { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.05f));
 
-    public PixelPass Soil(PixelExtent extent)
-        => new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, HashSeed.Of(NoiseSequence.StarGlare, Seed)));
+    public PixelPass Soil(PixelExtent extent) => new PixelPass.Generated(extent, new ProceduralField.Spectral(2d, Scale.Pixels(extent), Coverage, HashSeed.Of(NoiseSequence.StarGlare, Seed)));
 }
 
 public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float DirtGain = 1f) : IEffect<Bloom>, IDomains<Bloom> {

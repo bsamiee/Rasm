@@ -274,8 +274,7 @@ public closed record ImageFile {
     private static DecoderOptions Preserving { get; } = Decoding(ColorProfileHandling.Preserve);
     private static DecoderOptions Converting { get; } = Decoding(ColorProfileHandling.Convert);
 
-    private static DecoderOptions Decoding(ColorProfileHandling handling)
-        => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
+    private static DecoderOptions Decoding(ColorProfileHandling handling) => new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = handling };
 
     internal static IO<PixelFrame> Decoded(Stream stream, string path)
         => from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
@@ -321,8 +320,7 @@ public closed record ImageFile {
            select frame;
 
     private readonly struct Expanding(Vector4 gain, Vector4 offset) : IKernel<Vector4, Vector4> {
-        public static Expanding Of(int bits)
-            => new(new Vector4(new Vector3((float.ScaleB(1f, bits) - 1f) / (219f * float.ScaleB(1f, bits - 8))), 1f), new Vector4(new Vector3(-16f / 219f), 0f));
+        public static Expanding Of(int bits) => new(new Vector4(new Vector3((float.ScaleB(1f, bits) - 1f) / (219f * float.ScaleB(1f, bits - 8))), 1f), new Vector4(new Vector3(-16f / 219f), 0f));
 
         public Vector4 Invoke(Vector4 source) => source * gain + offset;
     }

@@ -17,8 +17,7 @@ namespace Rasm.Imaging.Color;
 public sealed class Lut1D {
     private readonly float[] _data;
 
-    private Lut1D(float[] rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain)
-        => (_data, DomainMinimum, DomainMaximum, HalfDomain) = (rows, domainMinimum, domainMaximum, halfDomain);
+    private Lut1D(float[] rows, Vector3 domainMinimum, Vector3 domainMaximum, bool halfDomain) => (_data, DomainMinimum, DomainMaximum, HalfDomain) = (rows, domainMinimum, domainMaximum, halfDomain);
 
     public int Length => _data.Length / 3;
     public ReadOnlySpan<float> Data => _data;
@@ -93,8 +92,7 @@ public sealed record CurveInversion {
 public sealed record LogCurve(
     float Base, Vector3 LogSideSlope, Vector3 LogSideOffset, Vector3 LinSideSlope, Vector3 LinSideOffset,
     Option<(Vector3 LinSideBreak, Vector3 LinearSlope)> Camera = default) {
-    public static LogCurve Allocation(float minimum, float maximum, float offset)
-        => new(2f, new(1f / (maximum - minimum)), new(-minimum / (maximum - minimum)), Vector3.One, new(offset));
+    public static LogCurve Allocation(float minimum, float maximum, float offset) => new(2f, new(1f / (maximum - minimum)), new(-minimum / (maximum - minimum)), Vector3.One, new(offset));
 
     public static LogCurve Of(
         float logBase, Vector3 logSideSlope, Vector3 logSideOffset, Vector3 linSideSlope, Vector3 linSideOffset, Vector3 linSideBreak, Option<Vector3> linearSlope = default)
@@ -318,8 +316,7 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
 
     public static LutSpace Of(ColorEncoding signal) => new(signal, ColorTransform.Of([]), ColorTransform.Of([]));
 
-    public static LutSpace Of(Gamut gamut, LogCurve allocation)
-        => new(new(gamut, new Transfer.Linear()), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
+    public static LutSpace Of(Gamut gamut, LogCurve allocation) => new(new(gamut, new Transfer.Linear()), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
 
     public static LutSpace Rational(Gamut gamut) {
         LogCurve forward = new(2f, Vector3.One, Vector3.Zero, Vector3.One, Vector3.One);

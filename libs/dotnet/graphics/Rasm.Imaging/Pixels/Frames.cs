@@ -38,7 +38,10 @@ public sealed partial class PixelExtent {
         => Fault.Unless(width >= 1 && height >= 1 && width <= System.Array.MaxLength / 4 / height, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
 }
 
-[ValueObject<float>(ConversionToKeyMemberType = ConversionOperatorsGeneration.None, UnsafeConversionToKeyMemberType = ConversionOperatorsGeneration.Implicit, SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
+[ValueObject<float>(
+    ConversionToKeyMemberType = ConversionOperatorsGeneration.None, UnsafeConversionToKeyMemberType = ConversionOperatorsGeneration.Implicit, SkipIParsable = true,
+    AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None,
+    DivisionOperators = OperatorsGeneration.None)]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class ShortSideLength {
     public static Fin<ShortSideLength> Of(double pixels, PixelExtent at) => Validated(at.Share(pixels));
@@ -113,7 +116,8 @@ public sealed class PixelFrame {
     public PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Action<Span<float>> fill) : this(origin, size, extent, content)
         => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
 
-    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content) : this(origin, size, extent, content, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) { }
+    private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content)
+        : this(origin, size, extent, content, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) { }
 
     internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels)
         => (Origin, Size, Extent, Content, _pixels) = (origin, size, extent, content, pixels);
@@ -148,8 +152,7 @@ public sealed class PixelFrame {
 
     public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels);
 
-    public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha)
-        => _ = Parallel.For(0, Extent.Height, y => Scanline(y, canvas.Slice(y * Extent.Width, Extent.Width).Span, alpha));
+    public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => _ = Parallel.For(0, Extent.Height, y => Scanline(y, canvas.Slice(y * Extent.Width, Extent.Width).Span, alpha));
 
     internal PixelFrame Straight
         => Content is PixelContent.Colors colors && colors.Alpha == AlphaConvention.Associated

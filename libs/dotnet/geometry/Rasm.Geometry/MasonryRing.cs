@@ -39,8 +39,7 @@ public sealed partial class ThrustBand {
     [MethodShape]
     public static Fin<ThrustBand> Validated(double value) => TryCreate(value, out ThrustBand? band, out GeometryError? fault) ? band : fault;
 
-    static partial void ValidateFactoryArguments(ref GeometryError? validationError, ref double value)
-        => validationError = value is > 0d and <= 1d ? null : new GeometryError.Range<double>(value);
+    static partial void ValidateFactoryArguments(ref GeometryError? validationError, ref double value) => validationError = value is > 0d and <= 1d ? null : new GeometryError.Range<double>(value);
 }
 
 public sealed record ThrustLine {

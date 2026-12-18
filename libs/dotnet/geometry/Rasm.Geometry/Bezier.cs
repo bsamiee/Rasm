@@ -49,8 +49,7 @@ public sealed partial class ConicRho {
     [MethodShape]
     public static Fin<ConicRho> Validated(double value) => TryCreate(value, out ConicRho? rho, out GeometryError? fault) ? rho : fault;
 
-    static partial void ValidateFactoryArguments(ref GeometryError? validationError, ref double value)
-        => validationError = value is > 0d and < 1d ? null : new GeometryError.Range<double>(value);
+    static partial void ValidateFactoryArguments(ref GeometryError? validationError, ref double value) => validationError = value is > 0d and < 1d ? null : new GeometryError.Range<double>(value);
 }
 
 public sealed record RationalQuadratic {
@@ -125,8 +124,7 @@ public sealed partial class BezierVolume {
     public int WDegree { get; }
     public Seq<Vector3D<double>> Controls { get; }
 
-    public Vector3D<double> this[int u, int v, int w]
-        => Controls.AsSpan().AsSpan2D(WDegree + 1, (VDegree + 1) * (UDegree + 1)).GetRowSpan(w).AsSpan2D(VDegree + 1, UDegree + 1)[v, u];
+    public Vector3D<double> this[int u, int v, int w] => Controls.AsSpan().AsSpan2D(WDegree + 1, (VDegree + 1) * (UDegree + 1)).GetRowSpan(w).AsSpan2D(VDegree + 1, UDegree + 1)[v, u];
 
     public Vector3D<double> At(Vector3D<double> uvw) {
         int line = UDegree + 1;

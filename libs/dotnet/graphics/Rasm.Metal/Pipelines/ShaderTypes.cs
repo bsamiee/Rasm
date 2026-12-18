@@ -34,8 +34,7 @@ public static class ShaderTypes {
     }
 
     extension(Sampling item) {
-        internal metal_sampling_code Code
-            => item.Map(nearest: metal_sampling_code.nearest, linear: metal_sampling_code.linear, cubic: metal_sampling_code.cubic, lanczos: metal_sampling_code.lanczos);
+        internal metal_sampling_code Code => item.Map(nearest: metal_sampling_code.nearest, linear: metal_sampling_code.linear, cubic: metal_sampling_code.cubic, lanczos: metal_sampling_code.lanczos);
     }
 
     extension(JpegColor item) {
@@ -110,8 +109,7 @@ public static class ShaderTypes {
     }
 
     extension(GradientKind item) {
-        internal Gradient_kind_code Code
-            => item.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial, angular: Gradient_kind_code.angular, box: Gradient_kind_code.box);
+        internal Gradient_kind_code Code => item.Map(linear: Gradient_kind_code.linear, radial: Gradient_kind_code.radial, angular: Gradient_kind_code.angular, box: Gradient_kind_code.box);
     }
 
     extension(GridPattern item) {

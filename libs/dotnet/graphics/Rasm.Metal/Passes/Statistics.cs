@@ -147,8 +147,7 @@ internal static class Statistics {
     private static IO<Seq<(MPSImage Source, Rectangle Region, Point Place)>> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts)
         => parts.MapM(part => Totaled(scope, part.Values, part.Region)).Map(Tabled);
 
-    private static Seq<(MPSImage Source, Rectangle Region, Point Place)> Tabled(Seq<MPSImage> totals)
-        => totals.Map(static (total, index) => (total, s_texel, new Point(index, 0))).Strict();
+    private static Seq<(MPSImage Source, Rectangle Region, Point Place)> Tabled(Seq<MPSImage> totals) => totals.Map(static (total, index) => (total, s_texel, new Point(index, 0))).Strict();
 
     private static IO<Unit> Averaged<T>(Target target, T samples) where T : unmanaged
         => (from values in target.Scratch
@@ -467,8 +466,7 @@ internal static class Statistics {
 
     private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, subject).Map(_ => texel);
 
-    private static ImmutableArray<int> Channels(Vector4 counts)
-        => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
+    private static ImmutableArray<int> Channels(Vector4 counts) => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
 
     private static Fin<Seq<ReadOnlyMemory2D<float>>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) {
         float[] samples = GC.AllocateUninitializedArray<float>(checked(planes * texels.Height * texels.Width));
@@ -514,8 +512,7 @@ internal static class Statistics {
 
     private static Option<double> Mean(Vector4 sums) => sums.W > 0f ? (double)sums.X / sums.W : None;
 
-    private static float Asymmetry(Vector4 positive, Vector4 negative)
-        => (from above in Mean(positive) from below in Mean(negative) select (float)((above - below) / (above + below))).IfNone(0f);
+    private static float Asymmetry(Vector4 positive, Vector4 negative) => (from above in Mean(positive) from below in Mean(negative) select (float)((above - below) / (above + below))).IfNone(0f);
 
     private static Vector2 Saturated(Vector2 cue) => cue * float.Min(1f, 1f / cue.Length());
 }

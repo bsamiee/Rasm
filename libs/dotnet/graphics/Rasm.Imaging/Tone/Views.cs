@@ -134,8 +134,7 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     public static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic)
         => Of(new(working, new Transfer.Linear()), new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working));
 
-    private static ViewTransform Of(ColorEncoding linear, params ReadOnlySpan<ColorTransform> steps)
-        => new(linear, [new ColorTransform.NegativeDesaturation(), .. steps], Some(linear));
+    private static ViewTransform Of(ColorEncoding linear, params ReadOnlySpan<ColorTransform> steps) => new(linear, [new ColorTransform.NegativeDesaturation(), .. steps], Some(linear));
 }
 
 public sealed record FilmStock(

@@ -31,8 +31,7 @@ internal readonly record struct SpareShape(
     internal static SpareShape Of(MTLTextureDescriptor texture)
         => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode);
 
-    internal static SpareShape Of(IMTLTexture texture)
-        => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode);
+    internal static SpareShape Of(IMTLTexture texture) => new(texture.ArrayLength, texture.PixelFormat, texture.TextureType, texture.Usage, texture.Width, texture.Height, texture.StorageMode);
 }
 
 public readonly record struct TextureShape(PixelExtent Extent, MTLPixelFormat Format, MTLTextureUsage Usage);

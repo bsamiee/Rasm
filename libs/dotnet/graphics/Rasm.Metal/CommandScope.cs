@@ -65,8 +65,7 @@ internal sealed class CommandScope {
             return image;
         });
 
-    internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4)
-        => Temporary(extent, int.MaxValue, channels).Bind(static image => use(() => image, static held => IO.lift(held.Free)));
+    internal IO<MPSTemporaryImage> Scratch(PixelExtent extent, int channels = 4) => Temporary(extent, int.MaxValue, channels).Bind(static image => use(() => image, static held => IO.lift(held.Free)));
 
     internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step)
         => from next in Scratch(extent)
@@ -113,8 +112,7 @@ internal sealed class CommandScope {
     internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L)
         => Tiled(destination, taps).Map(regions => MpsKernelCache.Encoded(kernel, Stream.Settled(), source, destination, regions, taps));
 
-    internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent)
-        => Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty)]);
+    internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty)]);
 
     internal IO<Unit> Copy(MPSImage destination, Seq<(MPSImage Source, Rectangle Region, Point Place)> parts)
         => Stream.Blit(blit => parts.Iter(part => blit.CopyFromTexture(
@@ -204,8 +202,7 @@ internal sealed class CommandScope {
            from dispatched in kernel.Tables.MapM(Table).Bind(tables => EncodeKernel(kernel, extent, destination, textures + tables)).Bracket()
            select destination;
 
-    private IO<MPSImage> Generated(Node node, TensorImage shape, Func<MPSImage, IO<Unit>> encode)
-        => Destination(node, shape).Bind(destination => encode(destination).Map(_ => destination));
+    private IO<MPSImage> Generated(Node node, TensorImage shape, Func<MPSImage, IO<Unit>> encode) => Destination(node, shape).Bind(destination => encode(destination).Map(_ => destination));
 
     private IO<MPSImage> Transform(Node node, PixelPass input, Func<MPSImage, MPSImage, IO<Unit>> encode) => Transform(node, input, Fin.Succ, encode);
 

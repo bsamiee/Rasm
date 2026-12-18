@@ -24,6 +24,5 @@ public sealed class FileCache<T>(Func<string, IO<T>> read, int capacity) where T
         return Removed(key => !kept.Contains(key.Path));
     }
 
-    private IO<Unit> Removed(Func<(string Path, DateTime Written, long? Length), bool> dropped)
-        => IO.lift(() => toSeq(_held.Keys.Where(dropped).ToArray()).Iter(key => ignore(_held.TryRemove(key))));
+    private IO<Unit> Removed(Func<(string Path, DateTime Written, long? Length), bool> dropped) => IO.lift(() => toSeq(_held.Keys.Where(dropped).ToArray()).Iter(key => ignore(_held.TryRemove(key))));
 }

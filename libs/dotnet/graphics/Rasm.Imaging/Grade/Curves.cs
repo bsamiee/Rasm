@@ -53,8 +53,7 @@ public sealed partial class HueCurveKind {
     [UseDelegateFromConstructor]
     public partial CurveFrame Frame(GradingStyle style);
 
-    internal ToneCurve Neutral(CurveFrame frame)
-        => ToneCurve.Validated((Periodic ? Fraction.Partition(7).Init : Fraction.Partition(3)).Map(at => new UnitPoint(at, Level(at, frame)))).ThrowIfFail();
+    internal ToneCurve Neutral(CurveFrame frame) => ToneCurve.Validated((Periodic ? Fraction.Partition(7).Init : Fraction.Partition(3)).Map(at => new UnitPoint(at, Level(at, frame)))).ThrowIfFail();
 
     internal bool IsIdentity(ToneCurve curve, CurveFrame frame) => curve.Knots.ForAll(knot => knot.Y == Level(knot.X, frame));
 
@@ -72,8 +71,7 @@ public sealed partial class HueCurveKind {
             [.. x.Select(value => (float)spline.Differentiate(Periodic ? value - double.Floor(value) : value))], Periodic ? Some(_slope) : None);
     }
 
-    private Fraction Level(Fraction at, CurveFrame frame)
-        => Fraction.Clamped((_slope * float.Lerp(frame.Low.X, frame.High.X, (float)at) + _level - frame.Low.Y) / (frame.High.Y - frame.Low.Y));
+    private Fraction Level(Fraction at, CurveFrame frame) => Fraction.Clamped((_slope * float.Lerp(frame.Low.X, frame.High.X, (float)at) + _level - frame.Low.Y) / (frame.High.Y - frame.Low.Y));
 }
 
 [ComplexValueObject]
@@ -82,8 +80,7 @@ public sealed partial class GradingHueCurve {
     public HashMap<HueCurveKind, ToneCurve> Curves { get; }
     public HashMap<HueCurveKind, CurveFrame> Frames { get; }
 
-    public static GradingHueCurve Neutral(GradingStyle style)
-        => new(toHashMap(HueCurveKind.Items.Select(kind => (kind, kind.Neutral(kind.Frame(style))))), HashMap<HueCurveKind, CurveFrame>());
+    public static GradingHueCurve Neutral(GradingStyle style) => new(toHashMap(HueCurveKind.Items.Select(kind => (kind, kind.Neutral(kind.Frame(style))))), HashMap<HueCurveKind, CurveFrame>());
 
     public GradingHueCurve Reshaped(HueCurveKind kind, ToneCurve curve) => new(Curves.SetItem(kind, curve), Frames);
 

@@ -772,8 +772,7 @@ internal static partial class ShaderCalls {
     private static PixelPass Table(ReadOnlySpan<Vector4> lights, Transfer signal)
         => PixelPass.Table(lights).Map(straight => new PixelPass.Point(straight.Opaque, signal.Encode).WithAlpha(straight)).ThrowIfFail();
 
-    private static PixelPass Table(ColorEncoding encoding, params ReadOnlySpan<Unicolour> colors)
-        => Table([.. toSeq(colors.ToArray()).Map(encoding.Gamut.Linear)], encoding.Transfer);
+    private static PixelPass Table(ColorEncoding encoding, params ReadOnlySpan<Unicolour> colors) => Table([.. toSeq(colors.ToArray()).Map(encoding.Gamut.Linear)], encoding.Transfer);
 
     private static Seq<PixelPass> Summed(RampTable ramp, ColorEncoding encoding, WaveProfile profile, float duty = 0.5f) {
         PixelPass bins = new PixelPass.Kernel(
@@ -947,8 +946,7 @@ internal static partial class ShaderCalls {
     private static (Seq<metal_field_instruction_parameters> Steps, int Depth) Leaf(DistanceField node, Matrix3x2 frame, Vector4 first, Vector4 second)
         => (Seq(new metal_field_instruction_parameters { code = node.Code, frame = frame, first = first, second = second }), 1);
 
-    private static metal_field_instruction_parameters Operator(DistanceField node, float value)
-        => new() { code = node.Code, frame = Matrix3x2.Identity, first = new Vector4(value, 0f, 0f, 0f) };
+    private static metal_field_instruction_parameters Operator(DistanceField node, float value) => new() { code = node.Code, frame = Matrix3x2.Identity, first = new Vector4(value, 0f, 0f, 0f) };
 
     // --- [CODES]
 

@@ -413,8 +413,7 @@ internal static partial class ProcessLists {
                 or ColorTransform.PbrNeutral or ColorTransform.Photoreceptor or ColorTransform.Film => None,
         };
 
-    private static Option<Seq<XElement>> Nodes(Seq<ColorTransform> steps, Dialect dialect)
-        => steps.TraverseM(step => Nodes(step, dialect)).As().Map(static nodes => nodes.Flatten());
+    private static Option<Seq<XElement>> Nodes(Seq<ColorTransform> steps, Dialect dialect) => steps.TraverseM(step => Nodes(step, dialect)).As().Map(static nodes => nodes.Flatten());
 
     private static XElement[] CorrectionNodes(XNamespace space, ColorTransform.Cdl cdl)
         => [
@@ -457,8 +456,7 @@ internal static partial class ProcessLists {
 
     private static Option<XElement> Child(XElement node, string name) => Children(node, name).Head;
 
-    private static Seq<XElement> Children(XElement node, string name)
-        => toSeq(node.Elements()).Filter(element => string.Equals(element.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
+    private static Seq<XElement> Children(XElement node, string name) => toSeq(node.Elements()).Filter(element => string.Equals(element.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
 
     private static Option<string> Attribute(XElement node, string name) => Optional(node.Attribute(name)?.Value);
 

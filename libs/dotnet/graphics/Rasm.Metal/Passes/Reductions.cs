@@ -92,7 +92,6 @@ internal sealed record FrameDifference(PixelExtent Extent) : GraphPass {
 
 internal static class Tallies {
     extension(MPSGraph graph) {
-        internal MPSGraphTensor Binned(MPSGraphTensor index, int sentinel)
-            => graph.As(graph.If(graph.LessThan(index, graph.Scalar(0d), name: null), graph.Scalar(sentinel), index), MPSDataType.Int32);
+        internal MPSGraphTensor Binned(MPSGraphTensor index, int sentinel) => graph.As(graph.If(graph.LessThan(index, graph.Scalar(0d), name: null), graph.Scalar(sentinel), index), MPSDataType.Int32);
     }
 }

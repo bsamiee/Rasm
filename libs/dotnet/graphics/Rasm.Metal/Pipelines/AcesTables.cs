@@ -37,8 +37,7 @@ internal static class AcesTables {
         float white = Compressed(adaptation);
         float gamma = SurroundC * (1.48f + float.Sqrt(Background / ReferenceLuminance));
 
-        float Lightness(float luminance)
-            => float.CopySign(ReferenceLuminance * float.Pow(Compressed(float.Abs(luminance) * adaptation / ReferenceLuminance) / white, gamma), luminance);
+        float Lightness(float luminance) => float.CopySign(ReferenceLuminance * float.Pow(Compressed(float.Abs(luminance) * adaptation / ReferenceLuminance) / white, gamma), luminance);
 
         float a = 1f / ((2f + 1f + 1f / 20f) * white);
         Matrix4x4 aabFromCone = Matrix4x4.Create(
@@ -75,8 +74,7 @@ internal static class AcesTables {
         float achromatic = float.Pow(limitJ / ReferenceLuminance, 1f / gamma);
         Vector3[] corners = [Vector3.UnitX, new(1f, 1f, 0f), Vector3.UnitY, new(0f, 1f, 1f), Vector3.UnitZ, new(1f, 0f, 1f)];
         double Margin(Vector3 corner, double scale) => Opponent(reachToCone, corner * (float)scale).X - achromatic;
-        Vector3 Reached(Vector3 corner)
-            => corner * (Margin(corner, forwardLimit) < 0d ? forwardLimit : (float)Brent.FindRoot(scale => Margin(corner, scale), 0d, forwardLimit, 1e-6, 100));
+        Vector3 Reached(Vector3 corner) => corner * (Margin(corner, forwardLimit) < 0d ? forwardLimit : (float)Brent.FindRoot(scale => Margin(corner, scale), 0d, forwardLimit, 1e-6, 100));
         float[] sorted = [.. corners.SelectMany(corner => new[] {
             HueOf(reachToCone, Reached(corner)),
             HueOf(limitToCone, corner * ceiling),

@@ -22,8 +22,7 @@ internal sealed record Parameters(Arr<byte> Bytes, Seq<(int Offset, TextureBindi
     internal static Parameters Of<T>(T value, Seq<(int Offset, TextureBinding Source)> bindings = default) where T : unmanaged
         => new(toArray(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))), bindings);
 
-    internal static Parameters Of<T>(Func<Func<TextureBinding, metal_table_texture>, T> written) where T : unmanaged
-        => Bound(written, static (value, bindings) => Of(value, bindings));
+    internal static Parameters Of<T>(Func<Func<TextureBinding, metal_table_texture>, T> written) where T : unmanaged => Bound(written, static (value, bindings) => Of(value, bindings));
 
     internal static TResult Bound<T, TSource, TResult>(
         Func<Func<TSource, metal_table_texture>, T> written, Func<T, Seq<(int Offset, TSource Source)>, TResult> build) where T : unmanaged {

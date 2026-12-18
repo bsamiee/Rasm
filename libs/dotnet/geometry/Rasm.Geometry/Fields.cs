@@ -111,8 +111,7 @@ public closed record ScalarField {
         public override double Distance(Vector3D<double> point) => Sample(point);
         internal override double Steepness => MinimumSlope is > 0d and < double.PositiveInfinity ? MinimumSlope : 0d;
 
-        public override Option<Bounds> BoundsAt(double level)
-            => level <= 0d ? Extent : Extent.Bind(extent => Steepness > 0d ? extent.Inflated(level / Steepness).ToOption() : None);
+        public override Option<Bounds> BoundsAt(double level) => level <= 0d ? Extent : Extent.Bind(extent => Steepness > 0d ? extent.Inflated(level / Steepness).ToOption() : None);
     }
 
     public sealed record Level(Func<Vector3D<DScalar3<double>>, DScalar3<double>> Field) : ScalarField {
@@ -133,8 +132,7 @@ public closed record ScalarField {
         public override double Distance(Vector3D<double> point) => Value;
 
         [MethodShape]
-        public static Fin<Uniform> Validated(double value)
-            => guard<Error>(double.IsFinite(value), () => new GeometryError.Range<double>(value)).ToFin().Map(_ => new Uniform(value));
+        public static Fin<Uniform> Validated(double value) => guard<Error>(double.IsFinite(value), () => new GeometryError.Range<double>(value)).ToFin().Map(_ => new Uniform(value));
     }
 
     // --- [COMBINATORS]

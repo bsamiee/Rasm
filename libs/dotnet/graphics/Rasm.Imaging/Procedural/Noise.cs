@@ -8,8 +8,7 @@ namespace Rasm.Imaging.Procedural;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly record struct HashSeed(int Seed, uint Period, uint Stream) {
-    public static HashSeed Of<TStream>(TStream stream, int seed, uint period = 0u) where TStream : struct, Enum
-        => new(seed, period, Convert.ToUInt32(stream, CultureInfo.InvariantCulture));
+    public static HashSeed Of<TStream>(TStream stream, int seed, uint period = 0u) where TStream : struct, Enum => new(seed, period, Convert.ToUInt32(stream, CultureInfo.InvariantCulture));
 }
 
 [ComplexValueObject]
@@ -41,7 +40,8 @@ public sealed partial class Fractal {
     public static readonly Fractal Multifractal = new("multifractal", static (folds, _, reach) => folds.Fold(1d, (product, fold) => product * (1d + fold.Weight * fold.Amplitude * reach)));
     public static readonly Fractal HeteroTerrain = new("hetero-terrain", static (folds, peak, reach) => reach * Multifractal.Bound(folds.Tail, peak, reach));
     public static readonly Fractal HybridMultifractal = new("hybrid-multifractal", static (folds, _, reach) => folds.Sum(static fold => fold.Weight * fold.Amplitude) * reach);
-    public static readonly Fractal RidgedMultifractal = new("ridged-multifractal", static (folds, _, reach) => folds.Filter(static fold => fold.Weight >= 1d).Sum(static fold => fold.Amplitude) * reach * reach);
+    public static readonly Fractal RidgedMultifractal =
+        new("ridged-multifractal", static (folds, _, reach) => folds.Filter(static fold => fold.Weight >= 1d).Sum(static fold => fold.Amplitude) * reach * reach);
 
     [UseDelegateFromConstructor]
     internal partial double Bound(Seq<(double Weight, double Amplitude)> folds, double peak, double reach);
@@ -146,7 +146,8 @@ public sealed partial class WaveNoise {
     public float DetailScale { get; }
 
     static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref WaveType waveType, ref WaveProfile profile, ref Angle phase, ref float detailScale)
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref WaveType waveType, ref WaveProfile profile,
+        ref Angle phase, ref float detailScale)
         => validationError = distortion is >= -1000f and <= 1000f && detailScale is >= -1000f and <= 1000f && phase.Radians.ToDouble() is >= -1000d and <= 1000d
             ? null
             : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));

@@ -48,8 +48,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
         _pending = None;
     }
 
-    private static Fin<Unit> Synchronized(nint denoiser, metal_denoise_kind kind)
-        => Denoiser.Called(error => (NativeMethods.metal_denoiser_sync((metal_denoiser*)denoiser, error), unit), kind);
+    private static Fin<Unit> Synchronized(nint denoiser, metal_denoise_kind kind) => Denoiser.Called(error => (NativeMethods.metal_denoiser_sync((metal_denoiser*)denoiser, error), unit), kind);
 
     private Fin<nint> Open() {
         Fin<nint> opened = _disposed
