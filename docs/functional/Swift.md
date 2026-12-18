@@ -136,33 +136,24 @@ func validated<Value, Reason: Error>(_ value: Value, by checks: [(Value) -> Reas
 
 ## [06]-[EFFECTS]
 
-Return decisions as values and execute their effects on the actor or in the task that owns them. Across suspension, retain the initiating identity for publication:
+Swift has no effect system, so a pure core returns effects as data and a shell performs them through dependencies passed as values:
 
 ```swift
-@MainActor
-final class Preview<Input: Sendable, Image: Sendable> {
-    private var revision = UUID()
-    private(set) var image: Image?
-
-    func display(_ input: Input, render: @Sendable (Input) async throws -> Image) async throws {
-        let request = UUID()
-        revision = request
-        let result = try await render(input)
-        try Task.checkCancellation()
-        if revision == request { image = result }
+struct Gateway: Sendable { let charge: @Sendable (Order) async throws(Declined) -> Receipt }
+func chargeAll(_ orders: IdentifiedArrayOf<Order>, through gateway: Gateway) async -> [Order.ID: Result<Receipt, Declined>] {
+    await withTaskGroup { group in
+        orders.forEach { order in group.addTask { (order.id, await Result { () async throws(Declined) in try await gateway.charge(order) }) } }
+        return await Dictionary(uniqueKeysWithValues: group)
     }
 }
 ```
 
-- Use `async let` for a fixed set of children and a task group for dynamic work. Return typed results when collecting each outcome
-- Bound dynamic work by the resource bottleneck. Child completion frees capacity for the next item, and cancellation closes admission
+- `async let` runs a fixed set of children, a task group any number by `addTask` in `forEach`, each a `Result`, as throwing groups widen `E`
 - Fold a stream to exhaustion or stop at a terminal element with `first(where:)`, and across isolation await the actor owning the state
-- `nonisolated(nonsending)` keeps caller isolation and is the default when `NonisolatedNonsendingByDefault` is enabled
-- Use `@concurrent` for transferable work off the actor. Apply the same revision comparison to success and failure when either updates the view
-- Release synchronous resources in `deinit`. Use async `defer` with `withTaskCancellationShield` for a cancellation-sensitive release
+- Nonisolated `async` functions run on the caller's actor, `@concurrent` moves work off it, and `Task.immediate` runs to its first suspension
+- `~Copyable` handle owners release in `deinit`, `consuming func close()` ends in `discard self`, `defer` awaits `withTaskCancellationShield` cleanup
 - `Mutex.withLock` returns the next action for its caller to perform unlocked
-- Use `makeStream(of:)` for callbacks and end the subscription on stream termination. Buffer newest for replaceable state and preserve ordered edits
-- Use `notifications(named:)` for notifications and `Observations` for changes to actor-owned observable state
+- `makeStream(of:)` bridges a callback, `notifications(named:)` an observer, and `Observations { model.isReady }.contains(true)` awaits observed state
 - AsyncAlgorithms adds `merge`, `combineLatest`, `debounce(for:)`, `removeDuplicates()`, `chunks(ofCount:or:)`, and `share()`, which replays nothing
 - `try await operation?()` runs a selected async operation, and `forEach` runs collection effects with no typed failure to forward
 
@@ -197,7 +188,7 @@ Each smell names its rebuild:
 |  [01]   | `guard test else { return a }`, `if test { return a }` chains   | One `switch` with an arm per exit, `flatMap` chain                     |
 |  [02]   | Untyped `throws`, `any Error`, `.mapError { }.get()` chains     | `throws(E)`, one generic function converting host calls                |
 |  [03]   | `try?` or `catch` answering `nil` or `false` for a typed reason | `catch where` per answered reason, `switch Result(catching: f)`        |
-|  [04]   | `Task { }` per event                                            | One scoped consumer task with a buffer policy for the event stream     |
+|  [04]   | `Task { }` per event, `AsyncStream { continuation in }`         | One consumer task over `makeStream(of:)`, `Task.immediate`             |
 |  [05]   | `addObserver` or `DispatchQueue` callbacks, `sleep` in a loop   | `notifications(named:)`, `Observations`, `actor`, `AsyncTimerSequence` |
 |  [06]   | `for`, `while`, `repeat`, `var` filled by a loop                | `map`, `first(where:)`, `group.allSatisfy(\.self)`, `forEach`          |
 |  [07]   | `enumerated()` reaching a neighbor, `while` over a cursor       | `adjacentPairs()`, `windows(ofCount:)`, `sequence(first:next:)`        |
