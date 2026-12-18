@@ -229,7 +229,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     public static StyleSheet Base { get; } = new([
         (StyleRole.Window, new ViewStyle { Fills = Solid(s_ground), Text = s_strong }),
         (StyleRole.Accent, new ViewStyle { Fills = Solid(s_accent), Text = s_onAccent }),
-        (StyleRole.Panel, ViewStyle.Unpainted with { Text = s_strong, Within = [(StyleRole.Card, s_nested)] }),
+        (StyleRole.Panel, new ViewStyle { Text = s_strong, Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Toolbar, new ViewStyle { Fills = Solid(s_fill), Lengths = [(StyleLength.Extent, s_tall), (StyleLength.Inset, Gap.Row), (StyleLength.Gap, s_halfRow)] }),
         (StyleRole.Strip, s_floating),
         (StyleRole.Actions, ViewStyle.Unpainted with { Opacity = Fraction.MinValue, States = [(StyleState.Chosen, s_visible)] }),

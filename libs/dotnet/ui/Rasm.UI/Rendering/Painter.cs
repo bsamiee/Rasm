@@ -134,6 +134,7 @@ internal sealed record PaintContext(SKMatrix Device) {
 
 internal sealed record PaintPass(PaintCache Cache, Painting Painting) {
     internal float Clock => (float)Painting.Now.TotalSeconds;
+    internal bool Capturing { get; init; }
 
     internal PaintContext Context(SKMatrix device) => new(device) { Series = Cache.Series };
 
@@ -185,7 +186,8 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     // --- [PANES]
 
     internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, Painting painting, Option<(Composition Composition, SKRect Frame, float Scale)> capture = default)
-        => cache.Retain(painting, canvas.TotalMatrix.MapRadius(1f)).Map(_ => Drawn(canvas, new PaintPass(cache, painting), capture));
+        => cache.Retain(painting, canvas.TotalMatrix.MapRadius(1f))
+            .Map(_ => Drawn(canvas, new PaintPass(cache, painting) { Capturing = capture.IsSome }, capture));
 
     private Fin<Unit> Damaged(SKCanvas canvas, Painting painting, Seq<SKRect> damage) {
         using SKAutoCanvasRestore restore = new(canvas);
@@ -211,7 +213,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     private static Unit Grounded(SKCanvas canvas, PaintPass pass, LayoutNode root)
         => (from tint in root.Style.Color(s_ground)
-            where !root.HasBackground
+            where !root.HasBackground && (root.View.Style.Role.IsNone || root.Style.Cascaded.Fills.IsNone)
             from shape in pass.Outlined(root, root.Frame, 0f)
             select (Shape: shape, Tint: tint)).Iter(held => held.Shape.Draw(canvas, pass.Cache.Solid(held.Tint, None)));
 
@@ -341,7 +343,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         RoleStyle style = layout.Style;
         Seq<Action<SKCanvas>> fills = style.Fills.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, frame, index), fill, shape)).Somes().Strict();
         Elevated(canvas, pass, layout, frame, fills.IsEmpty ? [] : Shadows(style),
-            pass.Painting.Backed.Contains(layout.Path) ? [surface => shape.Draw(surface, s_clearPaint), .. fills] : fills);
+            !pass.Capturing && pass.Painting.Backed.Contains(layout.Path) ? [surface => shape.Draw(surface, s_clearPaint), .. fills] : fills);
         style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, -style.HalfStroke))
             .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome
                 && style.Solid.Bind(value => context.Color(value,
