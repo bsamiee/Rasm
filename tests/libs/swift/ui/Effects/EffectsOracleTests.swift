@@ -5,7 +5,6 @@ internal import Foundation
 internal import Interface
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
-internal import ShadingLayout
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
@@ -77,10 +76,10 @@ struct EffectsOracleTests {
         let output = try device.makeTexture(width: source.width, height: source.height, pixelFormat: .rgba32Float)
         let color = Color(.sRGBLinear, red: red ? 1 : 0, green: 0, blue: red ? 0 : 1)
         let material = ImageTransition.Material(light: .init(direction: SIMD3(1, 0, 1), intensity: 3, color: color))
-        let pixels = PixelEncoding(space: .extendedLinearSRGB)
+        let space = PixelColorSpace.extendedLinearSRGB
         let ticket = try await ring.submit { graph throws(RenderingError) in
             try ImageTransition.panelFold(folds: 1, depth: 0, shade: 1, material: material).encode(
-                from: source, progress: 0.5, into: output, graph: &graph, pixels: (pixels, nil, pixels), budget: .full)
+                from: source, progress: 0.5, into: output, graph: &graph, pixels: (.init(space: space), nil, .init(space: space)), budget: .full)
         }
         _ = try await ticket.completion()
         let pixel = try output.texel(4, 4, as: SIMD4<Float>.self)
