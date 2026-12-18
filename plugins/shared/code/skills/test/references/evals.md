@@ -4,9 +4,7 @@ Components with a model inside (prompt, skill, agent instruction, tool descripti
 
 ## [01]-[COMPONENT_EVALS]
 
-[REACH]:
-- Prompt, skill, agent instruction, tool description, or model is added or changed
-- Claim is made that a component improves results
+Evals decide whether an added or changed component, or a new model under it, improves results.
 
 [KINDS]:
 
@@ -18,7 +16,7 @@ Components with a model inside (prompt, skill, agent instruction, tool descripti
 
 [METHOD]:
 - Write cases from realistic requests before component text grows
-- `claude plugin eval <path>` runs each case of a Claude Code plugin or skill 3 times per arm by default and prints arm scores and their difference
+- Run arms through the host's own eval runner where it has one, each run starting with no history, memory, or instructions holding the answer
 
 [FORMS]:
 

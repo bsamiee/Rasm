@@ -4,8 +4,7 @@ Test doubles are unverified claims about a real thing. Preference runs real depe
 
 ## [01]-[REAL_DEPENDENCIES]
 
-[REACH]:
-- Behavior under test is a query, transaction, serialization, timeout, or error mapping against a database, queue, file system, or HTTP peer
+Queries, transactions, serialization, timeouts, and error mapping against a database, queue, file system, or HTTP peer run against a real one.
 
 [KINDS]:
 
@@ -34,9 +33,7 @@ Test doubles are unverified claims about a real thing. Preference runs real depe
 
 ## [02]-[DOUBLES]
 
-[REACH]:
-- Neither a real engine nor a wire-level double fits a collaborator
-- Clock, random source, or scheduler decides a result
+Doubles replace a clock, random source, or scheduler that decides a result, and a collaborator neither a real engine nor a wire-level double fits.
 
 [KINDS]:
 
@@ -67,8 +64,7 @@ Test doubles are unverified claims about a real thing. Preference runs real depe
 
 ## [03]-[PACKAGES]
 
-[REACH]:
-- Code under test calls a third-party package or a remote service
+Code calling a third-party package or a remote service is tested for its own decisions, along the first route that fits.
 
 [KINDS]:
 
@@ -90,3 +86,4 @@ Test doubles are unverified claims about a real thing. Preference runs real depe
 |  [02]   | Double comes from its owner or is held to real by shared cases   | Hand-written vendor double with tests of its own alone   |
 |  [03]   | Owner's documented limits read before its double is used         | False pass from a fake that skips validation or defaults |
 |  [04]   | Small suite runs against a live service to detect contract drift | Contract drift found in production                       |
+|  [05]   | Local patch tested through own behavior that needs it            | Assertion that a patch is applied                        |

@@ -4,9 +4,7 @@ Recorded output states what code did last time. Snapshots, characterization pins
 
 ## [01]-[SNAPSHOTS]
 
-[REACH]:
-- Output is the product and too large for a literal: diagnostics, formatted source, generated queries, command output, rendered interface
-- Literals and inline annotations replace a snapshot wherever they state its fact
+Snapshots hold output that is the product and too large for a literal: diagnostics, formatted source, generated queries, command output, rendered interface. Literals and inline annotations replace a snapshot wherever they state its fact.
 
 [KINDS]:
 
@@ -40,9 +38,7 @@ Row 01 second oracles are an annotation at the line under test, idempotence, sem
 
 ## [02]-[CHARACTERIZATION]
 
-[REACH]:
-- Code with no tests and no source of truth must change
-- Rewrite or port has its old implementation available
+Characterization pins code that must change with no tests and no source of truth, and compares a rewrite or port with its old implementation.
 
 [KINDS]:
 
@@ -52,7 +48,7 @@ Row 01 second oracles are an annotation at the line under test, idempotence, sem
 |  [02]   | Classified difference | Old implementation, each difference accepted or fixed |
 
 [METHOD]:
-1. Record current behavior through its widest stable interface before any change
+1. Record current behavior through its widest stable interface before any change, each pin named as characterization
 2. Apply a break under each pin and see red
 3. Replace pins with specification tests as each behavior is decided
 
@@ -66,8 +62,7 @@ Row 01 second oracles are an annotation at the line under test, idempotence, sem
 
 ## [03]-[JOURNEYS]
 
-[REACH]:
-- Behavior exists only in an integrated system: real binary, protocol, browser, device, or remote service
+Journeys test behavior only an integrated system shows (real binary, protocol, browser, device, remote service):
 - Variants differing in pure logic go to a lower scope
 - Command-line tools take hermetic scripts of a real binary as a main style
 

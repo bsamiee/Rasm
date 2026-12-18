@@ -1,26 +1,28 @@
 # [GENERATED]
 
-Generators choose cases an author did not think of, and a property, model, or second implementation gives the verdict. Example tests stay beside generated ones for exact formats, cost limits, and documented special cases.
+Generators choose cases an author did not think of, and a property, model, or second implementation gives the verdict. Example tests stay beside generated ones for exact formats, work-count limits, and documented special cases.
 
 ## [01]-[PROPERTIES]
 
-[REACH]:
+Properties fit code where any of these holds:
 - Table rows follow a rule one sentence states (round trip, order, bound, conservation)
 - Code has an inverse, a slower obvious implementation, a previous version, or paths that must agree (fast and scalar, operator and in-place)
 - Input combinations outnumber cases a person can list
 
 [KINDS]:
 
-| [INDEX] | [KIND]         | [CHECK]                                             | [PASSES_WRONGLY]                                   |
-| :-----: | :------------- | :-------------------------------------------------- | :------------------------------------------------- |
-|  [01]   | Round trip     | Decode after encode returns its input               | Wasteful or non-canonical output an inverse undoes |
-|  [02]   | Invariant      | Every output keeps a bound, order, or conserved sum | Constant or empty output that keeps it             |
-|  [03]   | Algebraic law  | Identity, idempotence, absorption, commutativity    | Symmetric laws hold with one operation swapped     |
-|  [04]   | Reference      | Output equals a different, simpler algorithm's      | Misconception present in each implementation       |
-|  [05]   | Relation       | Related inputs (permuted, scaled, subset) relate    | Constant function                                  |
-|  [06]   | Checked answer | Answer hard to compute is verified by a cheap check | Check weaker than its contract                     |
+| [INDEX] | [KIND]         | [CHECK]                                             | [PASSES_WRONGLY]                                    |
+| :-----: | :------------- | :-------------------------------------------------- | :-------------------------------------------------- |
+|  [01]   | Round trip     | Decode after encode returns its input               | Shared misreading, wasteful or non-canonical output |
+|  [02]   | Invariant      | Every output keeps a bound, order, or conserved sum | Constant or empty output that keeps it              |
+|  [03]   | Algebraic law  | Identity, idempotence, absorption, commutativity    | Symmetric laws hold with one operation swapped      |
+|  [04]   | Reference      | Output equals a different, simpler algorithm's      | Misconception present in each implementation        |
+|  [05]   | Relation       | Related inputs (permuted, scaled, subset) relate    | Constant function                                   |
+|  [06]   | Checked answer | Answer hard to compute is verified by a cheap check | Check weaker than its contract                      |
+|  [07]   | Real peer      | Output agrees with the program it must match        | Comparison accepting every unknown or refusal       |
 
 [METHOD]:
+- Pin one direction of a round trip to outside values, as an encoder and decoder written together agree on a wrong format
 - Stack every relation one generated input can feed into one property
 - Add hostile values by hand (empty, line-ending pairs, combining marks) and each past failing shape to every draw
 - Print a seed on failure; runs before merge use a fixed or recoverable seed, scheduled runs explore with fresh ones and keep a failure store
@@ -48,7 +50,7 @@ Row 06 shapes are overlapping keys, small alphabets, and sizes on each side of a
 
 ## [02]-[MODELS]
 
-[REACH]:
+Models fit code where either holds:
 - Component holds state across calls (cache, store, queue, repository, state machine) and order of operations decides results
 - Concurrent structure has a sequential specification
 
@@ -80,7 +82,7 @@ Row 06 allowance for a cache: an evicted entry can be absent, and equals its mod
 
 ## [03]-[FUZZ_TARGETS]
 
-[REACH]:
+Fuzz targets fit code where any of these holds:
 - Code parses, decodes, or deserializes input it does not control
 - Code holds dense internal assertions a random input can trip
 - Rewrite has its previous implementation available
@@ -103,7 +105,7 @@ Row 06 allowance for a cache: an evicted entry can be absent, and equals its mod
 |  [01]   | Target checks more than a crash: round trip, model, or reference     | Body that only calls a parser                          |
 |  [02]   | Round trip compared on parsed values                                 | Failure from escaping that differs in text alone       |
 |  [03]   | Valid values built from every input                                  | Inputs ending at a first validation check              |
-|  [04]   | Fixed seeds produce every outcome class, or runs print a histogram   | Target green, fast, and never failed                   |
+|  [04]   | Fixed seeds reach every outcome class, share of abstentions capped   | Target green, fast, and never failed                   |
 |  [05]   | One seed is a run's whole input, clock and scheduling drawn from it  | One seed giving different results                      |
 |  [06]   | Differential outcomes classed equal, failed alike, or not comparable | Early return on any error from one side                |
 |  [07]   | Allowed differences listed by name with their specification          | Tolerance with no reason, unmeasured skip rate         |
