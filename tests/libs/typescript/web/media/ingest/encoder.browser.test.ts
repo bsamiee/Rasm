@@ -1,83 +1,144 @@
-import { assert, describe, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
+import { assertEquals } from '@effect/vitest/utils';
 import { Encoder } from '@rasm/web-media/ingest/encoder';
 import { Rendition } from '@rasm/web-media/rendition';
-import { ByteSize, Effect } from 'effect';
+import { Array, ByteSize, Effect } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const paintSplitCanvas = Effect.fnUntraced(function* ({ width, height, topColor, bottomColor }: { readonly width: number; readonly height: number; readonly topColor: string; readonly bottomColor: string }) {
-    const canvas = new OffscreenCanvas(width, height);
-    const context = yield* Effect.fromNullishOr(canvas.getContext('2d', { colorSpace: 'srgb' }));
-    context.fillStyle = topColor;
-    context.fillRect(0, 0, width, Math.floor(height / 2));
-    context.fillStyle = bottomColor;
-    context.fillRect(0, Math.floor(height / 2), width, height - Math.floor(height / 2));
-    return canvas;
+const redThenBlue = Effect.fnUntraced(function* (width: number, height: number) {
+    const context = yield* Effect.fromNullishOr(new OffscreenCanvas(width, height).getContext('2d'));
+    const landscape = width > height;
+    context.fillStyle = 'red';
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = 'blue';
+    context.fillRect(landscape ? width / 2 : 0, landscape ? 0 : height / 2, width, height);
+    return context.canvas;
 });
 
-const decodePixel = (blob: Blob, { x, y }: { readonly x: number; readonly y: number }) =>
-    Effect.scoped(
-        Effect.gen(function* () {
-            const bitmap = yield* Encoder.decode(blob, 'sample');
-            const surface = yield* Encoder.Surface.make({ colorSpace: 'srgb', subject: 'sample' });
-            const rgba = yield* surface.render(bitmap.width, bitmap.height, (_canvas, context) =>
-                Effect.sync(() => {
-                    context.drawImage(bitmap, 0, 0);
-                    const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(x, y, 1, 1).data;
-                    return [r, g, b, a] as const;
-                }),
-            );
-            return { width: bitmap.width, height: bitmap.height, rgba };
-        }),
-    );
+const pixelAt = Effect.fnUntraced(function* (blob: Blob, x: number, y: number, colorSpace: PredefinedColorSpace = 'srgb') {
+    const bitmap = yield* Effect.promise(() => createImageBitmap(blob));
+    const context = yield* Effect.fromNullishOr(new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { colorSpace }));
+    context.drawImage(bitmap, 0, 0);
+    return { width: bitmap.width, height: bitmap.height, rgba: [...context.getImageData(x, y, 1, 1).data] };
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('encoder', () => {
-    it.live(
-        'encodes cropped WebP and display-p3 PNG',
-        Effect.fnUntraced(function* () {
-            const formats = yield* Encoder.formats;
-            assert.isTrue(formats.has('image/webp'));
-            assert.isTrue(formats.has('image/png'));
+it.effect.each([
+    { width: 80, height: 40, focus: { x: 0, y: 0.5 }, rgba: [255, 0, 0, 255] },
+    { width: 80, height: 40, focus: { x: 1, y: 0.5 }, rgba: [0, 0, 255, 255] },
+    { width: 40, height: 80, focus: { x: 0.5, y: 0 }, rgba: [255, 0, 0, 255] },
+    { width: 40, height: 80, focus: { x: 0.5, y: 1 }, rgba: [0, 0, 255, 255] },
+])(
+    'crops a $width by $height source to a square around $focus from a bitmap, a file and a canvas alike',
+    Effect.fnUntraced(function* ({ width, height, focus, rgba }) {
+        const canvas = yield* redThenBlue(width, height);
+        const file = yield* Effect.promise(() => canvas.convertToBlob());
+        const target = { subject: 'halves.png', width: 20, mime: 'image/png', colorSpace: 'srgb', crop: { aspect: 1, focus: Rendition.Focus.make(focus) } } as const;
+        const encoded = yield* Effect.all([Effect.flatMap(Encoder.decode(file, target.subject), (bitmap) => Encoder.encode(bitmap, target)), Encoder.transcode(file, target), Encoder.transcode(canvas, target)]);
 
-            const sourceCanvas = yield* paintSplitCanvas({ width: 1600, height: 1200, topColor: 'rgb(220, 20, 40)', bottomColor: 'rgb(20, 80, 220)' });
-            const srgbSurface = yield* Encoder.Surface.make({ colorSpace: 'srgb', subject: 'srgb-surface' });
-            const p3Surface = yield* Encoder.Surface.make({ colorSpace: 'display-p3', subject: 'p3-surface' });
-            assert.strictEqual(srgbSurface.colorSpace, 'srgb');
-            assert.strictEqual(p3Surface.colorSpace, 'display-p3');
+        assert.deepStrictEqual(
+            yield* Effect.forEach(encoded, ({ blob }) => pixelAt(blob, 10, 10)),
+            Array.makeBy(encoded.length, () => ({ width: 20, height: 20, rgba })),
+        );
+    }),
+);
 
-            const croppedWebp = yield* Encoder.transcode(sourceCanvas, { width: 320, mime: 'image/webp', quality: 0.9, colorSpace: 'srgb', surface: srgbSurface, crop: { aspect: 1.6, focus: Rendition.Focus.make({ x: 0.5, y: 0 }) }, subject: 'cropped.webp' });
-            const webpBytes = new Uint8Array(yield* Effect.promise(() => croppedWebp.blob.arrayBuffer()));
-            const webpHeader = new TextDecoder().decode(webpBytes.subarray(0, 12));
-            assert.strictEqual(croppedWebp.rendition.width, 320);
-            assert.strictEqual(croppedWebp.rendition.height, 200);
-            assert.strictEqual(croppedWebp.rendition.mime, 'image/webp');
-            assert.strictEqual(ByteSize.toUnit(croppedWebp.rendition.size, 'B'), croppedWebp.blob.size);
-            assert.isTrue(webpHeader.startsWith('RIFF') && webpHeader.endsWith('WEBP'));
+it.effect.each(['image/webp', 'image/jpeg', 'image/png'] as const)(
+    'encodes %s at the requested width and reports the measured size',
+    Effect.fnUntraced(function* (mime) {
+        const { rendition, blob } = yield* Encoder.transcode(yield* redThenBlue(160, 80), { width: 40, mime, quality: 0.9, subject: 'halves' });
 
-            const topSample = yield* decodePixel(croppedWebp.blob, { x: 160, y: 40 });
-            const [topRed, , topBlue] = topSample.rgba;
-            assert.strictEqual(topSample.width, 320);
-            assert.strictEqual(topSample.height, 200);
-            assert.isAbove(topRed, 180);
-            assert.isBelow(topBlue, 80);
+        assert.strictEqual(blob.type, mime);
+        assertEquals(rendition, Rendition.make({ width: 40, height: 20, mime, size: ByteSize.bytes(blob.size) }));
+        assert.deepInclude(yield* pixelAt(blob, 10, 10), { width: 40, height: 20 });
+    }),
+);
 
-            const p3Png = yield* Encoder.transcode(sourceCanvas, { width: 160, mime: 'image/png', colorSpace: 'display-p3', surface: p3Surface, subject: 'wide.png' });
-            const pngBytes = new Uint8Array(yield* Effect.promise(() => p3Png.blob.arrayBuffer()));
-            assert.deepStrictEqual([...pngBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
-            assert.strictEqual(p3Png.rendition.width, 160);
-            assert.strictEqual(p3Png.rendition.height, 120);
+it.effect(
+    'keeps a display-p3 primary that sRGB would desaturate',
+    Effect.fnUntraced(function* () {
+        const context = yield* Effect.fromNullishOr(new OffscreenCanvas(8, 8).getContext('2d', { colorSpace: 'display-p3' }));
+        context.fillStyle = 'color(display-p3 1 0 0)';
+        context.fillRect(0, 0, 8, 8);
+        const { blob } = yield* Encoder.transcode(context.canvas, { width: 8, mime: 'image/png', subject: 'primary' });
+        const {
+            rgba: [red = 0, green = 255],
+        } = yield* pixelAt(blob, 4, 4, 'display-p3');
 
-            const bottomSample = yield* decodePixel(p3Png.blob, { x: 80, y: 100 });
-            const [bottomRed, , bottomBlue] = bottomSample.rgba;
-            assert.strictEqual(bottomSample.width, 160);
-            assert.strictEqual(bottomSample.height, 120);
-            assert.isBelow(bottomRed, 80);
-            assert.isAbove(bottomBlue, 180);
+        assert.isAbove(red, 250);
+        assert.isBelow(green, 5);
+    }),
+);
 
-            const mismatch = yield* Effect.flip(Encoder.transcode(sourceCanvas, { width: 160, mime: 'image/png', colorSpace: 'srgb', surface: p3Surface, subject: 'mismatch.png' }));
-            assert.deepStrictEqual(mismatch.reason, { _tag: 'Unsupported' });
-        }, Effect.scoped),
-    );
-});
+it.effect(
+    'leaves nothing of an opaque render under a transparent one on the same surface',
+    Effect.fnUntraced(function* () {
+        const surface = yield* Encoder.Surface.make({ colorSpace: 'srgb' });
+        const empty = yield* Effect.fromNullishOr(new OffscreenCanvas(40, 20).getContext('2d'));
+        const target = { width: 40, mime: 'image/png', colorSpace: 'srgb', surface, subject: 'reused' } as const;
+        yield* Encoder.transcode(yield* redThenBlue(40, 20), target);
+        const { blob } = yield* Encoder.transcode(empty.canvas, target);
+
+        assert.deepStrictEqual((yield* pixelAt(blob, 10, 10)).rgba, [0, 0, 0, 0]);
+    }),
+);
+
+it.effect(
+    'gives each of two concurrent renders the dimensions it asked for until it ends',
+    Effect.fnUntraced(function* () {
+        const surface = yield* Encoder.Surface.make();
+        const extents = [
+            [8, 4],
+            [4, 8],
+        ] as const;
+
+        assert.deepStrictEqual(yield* Effect.forEach(extents, ([width, height]) => surface.render(width, height, (canvas) => Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => [canvas.width, canvas.height] as const)))), { concurrency: 'unbounded' }), [...extents]);
+    }),
+);
+
+it.effect.each([
+    { max: 40, extent: [40, 20] },
+    { max: 80, extent: [80, 40] },
+    { max: 81, extent: [80, 40] },
+])(
+    'samples an 80 by 40 image within $max pixels without enlarging it',
+    Effect.fnUntraced(function* ({ max, extent }) {
+        const bitmap = yield* Encoder.decode(yield* redThenBlue(80, 40), 'halves');
+        const { width, height } = yield* Encoder.sample(bitmap, { max, subject: 'halves' });
+
+        assert.deepStrictEqual([width, height], extent);
+    }),
+);
+
+it.effect(
+    'closes a decoded bitmap when its scope ends',
+    Effect.fnUntraced(function* () {
+        const bitmap = yield* Effect.scoped(Encoder.decode(yield* redThenBlue(8, 4), 'halves'));
+
+        assert.strictEqual(bitmap.width, 0);
+    }),
+);
+
+it.effect(
+    'refuses bytes that hold no image, a surface of another color space and a format no encoder writes',
+    Effect.fnUntraced(function* () {
+        const canvas = yield* redThenBlue(8, 4);
+        const surface = yield* Encoder.Surface.make({ colorSpace: 'display-p3' });
+        const refused = yield* Effect.all([
+            Effect.flip(Encoder.decode(new Blob(['no image']), 'broken.png')),
+            Effect.flip(Encoder.transcode(canvas, { width: 8, mime: 'image/png', colorSpace: 'srgb', surface, subject: 'mismatch.png' })),
+            Effect.flip(Encoder.transcode(canvas, { width: 8, mime: 'image/jxl', subject: 'halves.jxl' })),
+        ]);
+
+        assert.deepStrictEqual(
+            refused.map(({ subject, reason }) => [subject, reason._tag]),
+            [
+                ['broken.png', 'Unreadable'],
+                ['mismatch.png', 'Unsupported'],
+                ['halves.jxl', 'Unsupported'],
+            ],
+        );
+    }),
+);

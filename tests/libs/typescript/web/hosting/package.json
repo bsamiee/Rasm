@@ -4,6 +4,7 @@
     "description": "@rasm/web-hosting suites over effect/ui HTML server rendering, head tags, serialized state, CSP nonces, and HTML validation",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/http": "workspace:*",
         "@rasm/testing": "workspace:*",

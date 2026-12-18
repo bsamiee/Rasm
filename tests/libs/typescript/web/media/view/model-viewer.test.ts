@@ -8,16 +8,7 @@ import { expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const still = {
-    image: { mime: 'image/jpeg', width: 1200, height: 800, dynamicRange: { _tag: 'High', transfer: 'pq' }, color: '#011c30' },
-    src: '/full.jpg',
-    sources: [
-        { mime: 'image/webp', width: 400, src: '/small.webp' },
-        { mime: 'image/jxl', width: 800, src: '/large.jxl' },
-        { mime: 'image/jpeg', width: 400, src: '/small.jpg' },
-    ],
-    alt: { _tag: 'Described', text: 'Courtyard' },
-} as const satisfies typeof Picture.Still.Type;
+const still = { image: { mime: 'image/jpeg', width: 1200, height: 800 }, src: '/full.jpg', sources: [], alt: { _tag: 'Described', text: 'Courtyard' } } as const satisfies typeof Picture.Still.Type;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

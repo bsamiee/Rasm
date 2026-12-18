@@ -16,16 +16,10 @@ const options = [
 
 const Material = Choice.of(Schema.Struct({ id: Schema.Int, finish: Schema.String }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeNonEmpty = Schema.decodeUnknownSync(Schema.NonEmptyString);
-
-const attribute = (node: TestHost.TestNode, name: string) => decodeNonEmpty(node.attrs?.[name]);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'round trips typed radio choices with option descriptions and path rather than returning string indices',
+    'emits the typed value of the radio clicked and describes, disables and checks options by theirs',
     Effect.fnUntraced(function* () {
         const play = yield* HtmlPlay.make(Material, { label: 'Material', path: ['surface', 'material'], required: true, options, value: { id: 4, finish: 'matt' } });
         yield* play.expect(HtmlLocator.role('group', { name: 'Material' })).toExist();
@@ -50,7 +44,7 @@ it.effect(
         const limestone = HtmlLocator.role('option', { name: /Limestone/v });
         const description = Locator.attr('data-choice-description');
         yield* play.expect(description).toHaveText('Honed matte finish');
-        yield* play.expect(limestone).toHaveAttribute('aria-describedby', attribute(play.root.get(description), 'id'));
+        yield* play.expect(limestone).toHaveAttribute('aria-describedby', yield* Schema.decodeUnknownEffect(Schema.NonEmptyString)(play.root.get(description).attrs?.['id']));
         yield* play.expect(HtmlLocator.role('option', { name: 'Marble' })).toHaveAttribute('aria-disabled', 'true');
         yield* play.click(HtmlLocator.role('option', { name: 'Steel' }));
         assert.deepStrictEqual(play.root.emitted, [{ _tag: 'Changed', value: { id: 9, finish: 'brushed' } }]);

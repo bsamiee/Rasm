@@ -1,0 +1,1 @@
+{ "extends": "../../../../tsconfig.base.json", "exclude": ["**/*.browser.test.ts"], "references": [{ "path": "../../../../../libs/typescript/web/hosting" }, { "path": "../../../../support/typescript/testing" }, { "path": "../../../../../libs/typescript/network/http" }] }

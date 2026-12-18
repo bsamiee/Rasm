@@ -1,13 +1,14 @@
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { ResponsePolicy } from '@rasm/http/policy/response';
+import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
-import { Array, Duration, Effect, FileSystem, Layer, Option, Path, pipe, PlatformError, Record, Schema, String } from 'effect';
+import { Array, Duration, Effect, FileSystem, Layer, Option, Path, pipe, Record, Schema, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Cookies, HttpEffect, HttpServerResponse } from 'effect/http';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlHydrate } from 'effect/ui/html';
-import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -112,67 +113,55 @@ it.effect(
 );
 
 it.effect(
-    'cancels unavailable asset bodies and retries failed shell reads while caching successful reads',
+    'cancels the body of an unavailable shell, retries it, and serves the first good shell from cache after the peer changes it',
     Effect.fnUntraced(function* () {
-        const cancel = vi.fn<() => void>();
-        const fetch = vi
-            .fn<(request: Request) => Promise<Response>>()
-            .mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ cancel }), { status: 503 }))
-            .mockResolvedValueOnce(new Response(SHELL));
-        yield* Effect.gen(function* () {
-            const renderer = yield* Renderer;
-            const failure = yield* Effect.flip(renderer.shell('/plans/'));
-            assert.deepStrictEqual({ reason: failure.reason, subject: failure.subject }, { reason: { _tag: 'Unavailable', status: 503 }, subject: '/plans/' });
-            assert.strictEqual(cancel.mock.calls.length, 1);
-            assert.strictEqual(yield* renderer.shell('/plans/'), SHELL);
-            assert.strictEqual(yield* renderer.shell('/plans/'), SHELL);
-            assert.deepStrictEqual(
-                fetch.mock.calls.map(([request]) => request.url),
-                ['http://localhost/plans/', 'http://localhost/plans/'],
-            );
-        }).pipe(Effect.provideServiceEffect(Renderer, Renderer.make({ fetch })));
+        const cancelled = Promise.withResolvers<void>();
+        const answers = [new Response(new ReadableStream<Uint8Array>({ cancel: () => cancelled.resolve() }), { status: 503 }), new Response('first revision'), new Response('second revision')].values();
+        const renderer = yield* Renderer.make({ fetch: (request) => Promise.resolve(request.url === 'http://localhost/plans/' ? (answers.next().value ?? new Response(null, { status: 410 })) : new Response(null, { status: 404 })) });
+        const failure = yield* Effect.flip(renderer.shell('/plans/'));
+        yield* Effect.promise(() => cancelled.promise);
+        const shells = yield* Effect.all([renderer.shell('/plans/'), renderer.shell('/plans/')]);
+
+        assert.deepStrictEqual({ reason: failure.reason, subject: failure.subject, shells }, { reason: { _tag: 'Unavailable', status: 503 }, subject: '/plans/', shells: ['first revision', 'first revision'] });
     }),
 );
 
 it.effect(
     'reads a fresh shell each time when caching is disabled',
     Effect.fnUntraced(function* () {
-        const fetch = vi.fn<(request: Request) => Promise<Response>>().mockResolvedValueOnce(new Response('first revision')).mockResolvedValueOnce(new Response('second revision'));
-        yield* Effect.gen(function* () {
-            const renderer = yield* Renderer;
-            assert.strictEqual(yield* renderer.shell('/plans/'), 'first revision');
-            assert.strictEqual(yield* renderer.shell('/plans/'), 'second revision');
-        }).pipe(Effect.provideServiceEffect(Renderer, Renderer.make({ fetch }, { cache: false })));
+        const answers = [new Response('first revision'), new Response('second revision')].values();
+        const renderer = yield* Renderer.make({ fetch: () => Promise.resolve(answers.next().value ?? new Response(null, { status: 410 })) }, { cache: false });
+
+        assert.deepStrictEqual(yield* Effect.all([renderer.shell('/plans/'), renderer.shell('/plans/')]), ['first revision', 'second revision']);
     }),
 );
 
-it.effect.each([
-    { template: '/', file: '/shell/index.html' },
-    { template: '/plans/', file: '/shell/plans/index.html' },
-    { template: '/sheet.html', file: '/shell/sheet.html' },
-])(
-    'resolves a $template shell to $file',
-    Effect.fnUntraced(function* ({ template, file }) {
-        const renderer = yield* Path.Path.pipe(
-            Effect.flatMap((path) => Renderer.make({ root: '/shell', path, fileSystem: FileSystem.makeNoop({ readFileString: (requested) => (requested === file ? Effect.succeed(SHELL) : Effect.die(`Unexpected shell path: ${requested}`)) }) })),
-            Effect.provide(Path.layer),
-        );
-        const shell = yield* renderer.shell(template);
-        assert.strictEqual(shell, SHELL);
-    }),
-);
+it.layer(layer)('shells read from a folder', (methods) => {
+    methods.effect.each([
+        { template: '/', shell: 'root index' },
+        { template: '/plans/', shell: 'plans index' },
+        { template: '/sheet.html', shell: 'sheet' },
+    ])(
+        'resolves $template to the file holding "$shell"',
+        Effect.fnUntraced(function* ({ template, shell }) {
+            const [root, path, fileSystem] = yield* Effect.all([temporaryFolder({ 'index.html': 'root index', 'plans/index.html': 'plans index', 'sheet.html': 'sheet' }), Path.Path, FileSystem.FileSystem]);
+            const renderer = yield* Renderer.make({ root, path, fileSystem });
 
-it.effect(
-    'reports a missing template as unavailable at its requested route',
-    Effect.fnUntraced(function* () {
-        const renderer = yield* Path.Path.pipe(
-            Effect.flatMap((path) => Renderer.make({ root: '/shell', path, fileSystem: FileSystem.makeNoop({ readFileString: (requested) => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'readFileString', pathOrDescriptor: requested })) }) })),
-            Effect.provide(Path.layer),
-        );
-        const failure = yield* Effect.flip(renderer.shell('/missing.html'));
-        assert.deepStrictEqual({ reason: failure.reason._tag, subject: failure.subject }, { reason: 'Unavailable', subject: '/missing.html' });
-    }),
-);
+            assert.strictEqual(yield* renderer.shell(template), shell);
+        }),
+    );
+
+    methods.effect.each(['/missing.html', '/../outside.html', '/plans/../../outside.html'])(
+        'reports %s as unavailable at its requested route',
+        Effect.fnUntraced(function* (template) {
+            const [parent, path, fileSystem] = yield* Effect.all([temporaryFolder({ 'outside.html': 'outside', 'shell/index.html': 'root index' }), Path.Path, FileSystem.FileSystem]);
+            const renderer = yield* Renderer.make({ root: path.join(parent, 'shell'), path, fileSystem });
+            const failure = yield* Effect.flip(renderer.shell(template));
+
+            assert.deepStrictEqual({ reason: failure.reason._tag, subject: failure.subject }, { reason: 'Unavailable', subject: template });
+        }),
+    );
+});
 
 it.effect(
     'emits document status, cache tags, cache policy and cookies with a caller cache override',

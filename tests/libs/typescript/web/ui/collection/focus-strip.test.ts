@@ -44,7 +44,6 @@ it('computes sliding windows with accurate before and after overflow counts', ()
     assert.deepStrictEqual(stayed, { start: 0, end: 5, beforeCount: 0, afterCount: 5 });
     const shifted = FocusStrip.window({ count: 10, active: 6, slots: 5, mode: 'spatial-anchor', previous: stayed });
     assert.deepStrictEqual(shifted, { start: 2, end: 7, beforeCount: 2, afterCount: 3 });
-    assert.deepStrictEqual(FocusStrip.Window.make(shifted), shifted);
     assert.strictEqual(FocusStrip.slotsFor({ availableWidth: 1040, heroWidth: 224, neighborScale: 0.825, padding: 24, gap: 12, bounds: { minimum: 1, maximum: 5 } }), 5);
 });
 

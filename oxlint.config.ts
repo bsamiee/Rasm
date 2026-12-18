@@ -390,6 +390,7 @@ export default defineConfig({
             plugins: ['vitest'],
             rules: {
                 'vitest/consistent-test-it': ['error', { fn: 'it' }],
+                'vitest/expect-expect': ['error', { assertFunctionNames: ['expect', 'assert*', '*.expect'] }],
                 'vitest/max-expects': 'off',
                 'vitest/max-nested-describe': 'off',
                 'vitest/no-importing-vitest-globals': 'off',

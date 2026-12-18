@@ -2,6 +2,7 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { assert, expect, it } from '@effect/vitest';
 import { Accessibility } from '@rasm/testing/web/accessibility';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Effect, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -12,42 +13,28 @@ import { page, userEvent } from 'vitest/browser';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const DialogMessage = UiSchema.TaggedEnum({ SetOpen: { open: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ SetOpen: { open: Schema.Boolean } });
 
-const DialogSurface = Html.component({ name: 'DialogSurface', model: Schema.Struct({ open: Schema.Boolean }), message: DialogMessage }).make({
+const ExportDialog = Html.component({ name: 'ExportDialog', model: Schema.Struct({ open: Schema.Boolean }), message: Message }).make({
     init: () => ({ open: false }),
     update: { SetOpen: ($, { open }) => $.evolve({ open }) },
     view: (h, model) =>
         h.div.children(
             h.button
                 .attrs({ type: 'button' })
-                .on('click', DialogMessage.SetOpen({ open: true }))
+                .on('click', Message.SetOpen({ open: true }))
                 .children('Open export'),
-            OverlayDialog(h, { props: { open: model.open, title: 'Export drawing', description: 'Choose output format' }, onEmit: { RequestedClose: () => DialogMessage.SetOpen({ open: false }), Settled: () => undefined }, slots: { body: h.p('PDF and SVG packages') } }),
+            OverlayDialog(h, { props: { open: model.open, title: 'Export drawing', description: 'Choose output format' }, onEmit: { RequestedClose: () => Message.SetOpen({ open: false }), Settled: () => undefined }, slots: { body: h.p('PDF and SVG packages') } }),
         ),
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const createMainContainer = Effect.acquireRelease(
-    Effect.sync(() => {
-        const main = document.createElement('main');
-        document.body.append(main);
-        return main;
-    }),
-    (main) =>
-        Effect.sync(() => {
-            main.remove();
-        }),
-);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.live(
-    'opens and closes OverlayDialog with Escape and restores focus to trigger',
+    'closes on Escape and returns focus to the button that opened it',
     Effect.fnUntraced(function* () {
-        const container = yield* createMainContainer;
-        yield* BrowserHost.mountEffect(DialogSurface, {}, container, { head: false });
+        const container = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(ExportDialog, {}, container, { head: false });
 
         const trigger = page.getByRole('button', { name: 'Open export' });
         yield* Effect.promise(() => userEvent.click(trigger));
@@ -58,16 +45,16 @@ it.live(
 
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
         yield* Effect.promise(() => expect.element(dialog).not.toBeInTheDocument());
-        yield* Effect.promise(() => expect.poll(() => document.activeElement === trigger.element()).toBe(true));
+        yield* Effect.promise(() => expect.element(trigger).toHaveFocus());
     }, Effect.scoped),
 );
 
 it.effect(
-    'hydrates DialogSurface via Ssr.ssr',
+    'hydrates server-rendered markup without replacing it',
     Effect.fnUntraced(
         function* () {
-            const dialogSsr = yield* Ssr.ssr(DialogSurface, {});
-            assert.include(dialogSsr.adopted, '/DialogSurface');
+            const { adopted } = yield* Ssr.ssr(ExportDialog, {});
+            assert.include(adopted, '/ExportDialog');
         },
         Effect.scoped,
         Effect.provide(TestHost.layer()),

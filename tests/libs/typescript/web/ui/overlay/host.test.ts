@@ -32,7 +32,7 @@ it.effect.each([
 );
 
 it.effect(
-    'keeps a required prompt open until validation succeeds and returns its actual edited text',
+    'keeps a required prompt open until validation succeeds and returns the edited text',
     Effect.fnUntraced(function* () {
         const play = yield* HtmlPlay.make(Overlay.Host, {});
         const result = yield* Effect.forkChild(Overlay.Prompt.open({ title: 'Name drawing', label: 'Drawing name', submit: 'Save', reject: 'Cancel', required: 'Enter a name' }));
@@ -50,7 +50,7 @@ it.effect(
 );
 
 it.effect(
-    'tolerates invalid prompt regex patterns and removes overlay stack entries on interruption',
+    'opens a prompt despite an invalid pattern and closes it when its caller is interrupted',
     Effect.fnUntraced(function* () {
         const play = yield* HtmlPlay.make(Overlay.Host, {});
         const invalidPattern = yield* Effect.forkChild(Overlay.Prompt.open({ title: 'Tag', label: 'Tag', submit: 'Save', reject: 'Cancel', pattern: { source: '[unclosed', message: 'Bad regex' } }));

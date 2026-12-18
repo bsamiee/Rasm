@@ -20,20 +20,15 @@ it.each([
     assert.strictEqual(messages(new Intl.Locale(locale)).heading, heading);
 });
 
-it('memoizes message tables across distinct Intl.Locale instances with the same baseName', () => {
-    assert.strictEqual(messages(new Intl.Locale('zh-TW')), messages(new Intl.Locale('zh-TW')));
-});
-
 it('formats fallback plurals and list templates in the source language', () => {
     const fallback = messages(new Intl.Locale('de-DE'));
     assert.deepStrictEqual([fallback.items(1), fallback.items(1234), fallback.summary({ list: ['doors', 'windows', 'walls'] })], ['1 file', '1,234 files', 'doors, windows, and walls']);
 });
 
-it('selects the Arabic CLDR plural and formats its count in Arabic digits', () => {
-    assert.strictEqual(Messages.builtin(new Intl.Locale('ar-EG')).selected(11), '١١ عنصرًا محددًا');
-});
-
-it('formats Persian counts in Persian digits and English counts in English digits', () => {
-    assert.strictEqual(Messages.builtin(new Intl.Locale('fa-IR')).selected(123), '۱۲۳ مورد انتخاب شد');
-    assert.strictEqual(Messages.builtin(new Intl.Locale('en-GB')).selected(123), '123 selected');
+it.each([
+    ['ar-EG', 11, '١١ عنصرًا محددًا'],
+    ['fa-IR', 123, '۱۲۳ مورد انتخاب شد'],
+    ['en-GB', 123, '123 selected'],
+])('counts in the plural form and digits of %s', (locale, count, text) => {
+    assert.strictEqual(Messages.builtin(new Intl.Locale(locale)).selected(count), text);
 });

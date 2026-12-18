@@ -2,79 +2,52 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { assert, expect, it } from '@effect/vitest';
 import { Accessibility } from '@rasm/testing/web/accessibility';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { FormField } from '@rasm/web-ui/form/field';
-import { Effect, Option, Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
-import { BrowserHost, Html, HtmlServer } from 'effect/ui/html';
+import { BrowserHost, Html } from 'effect/ui/html';
 import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-const FormScopeRef = Html.ref('BrowserFormScope', 'div');
+const Scope = Html.ref('NotesScope', 'div');
 
-const NotesRef = Html.ref('BrowserNotesTextarea', 'textarea');
+const Notes = Html.ref('Notes', 'textarea');
 
-const FormMessage = UiSchema.TaggedEnum({ EditedNotes: { value: Schema.String } });
+const Message = UiSchema.TaggedEnum({ Edited: { value: Schema.String } });
 
-const FormSurface = Html.component({ name: 'FormSurface', model: Schema.Struct({ notes: Schema.String }), message: FormMessage }).make({
-    init: ($) => $.set({ notes: 'Initial' }).run(FormField.Focus.make({ ref: FormScopeRef, path: ['notes'] })),
-    update: { EditedNotes: ($, { value }) => $.evolve({ notes: value }) },
-    view: (h, model) =>
-        h.div
-            .ref(FormScopeRef)
-            .children(FormField(h, { props: { label: 'Project notes', description: 'Shown on sheet header', path: ['notes'], required: true, type: 'textarea', ref: NotesRef, value: model.notes }, onEmit: { Edited: ({ value }) => FormMessage.EditedNotes({ value }), Left: () => undefined } })),
+const NotesForm = Html.component({ name: 'NotesForm', model: Schema.Struct({ notes: Schema.String }), message: Message }).make({
+    init: ($) => $.set({ notes: 'Initial' }).run(FormField.Focus.make({ ref: Scope, path: ['notes'] })),
+    update: { Edited: ($, { value }) => $.evolve({ notes: value }) },
+    view: (h, { notes }) => h.div.ref(Scope).children(FormField(h, { props: { label: 'Project notes', description: 'Shown on sheet header', path: ['notes'], required: true, type: 'textarea', ref: Notes, value: notes }, onEmit: { Edited: (event) => Message.Edited(event), Left: () => undefined } })),
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const createMainContainer = Effect.acquireRelease(
-    Effect.sync(() => {
-        const main = document.createElement('main');
-        document.body.append(main);
-        return main;
-    }),
-    (main) =>
-        Effect.sync(() => {
-            main.remove();
-        }),
-);
-
-const queryHtml = (root: ParentNode, selector: string) => Effect.fromOption(Option.fromNullishOr(root.querySelector(selector)).pipe(Option.filter((node): node is HTMLElement => node instanceof HTMLElement)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.live(
-    'focuses Field textarea, edits value, passes axe-core, and renders valid HTML',
+it.effect(
+    'focuses the field at a requested path and keeps each typed character in order',
     Effect.fnUntraced(function* () {
-        const formContainer = yield* createMainContainer;
-        yield* BrowserHost.mountEffect(FormSurface, {}, formContainer, { head: false });
-        const textarea = yield* queryHtml(formContainer, 'textarea');
+        const container = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(NotesForm, {}, container, { head: false });
+        const textarea = page.getByRole('textbox', { name: 'Project notes' });
+        yield* Effect.promise(() => expect.element(textarea).toHaveFocus());
+        yield* Accessibility.assert(container);
 
-        yield* Effect.promise(() => expect.poll(() => document.activeElement === textarea).toBe(true));
-        yield* Accessibility.assert(formContainer);
-
-        yield* Effect.promise(() => userEvent.type(page.getByRole('textbox', { name: 'Project notes' }), ' updated'));
-        yield* Effect.promise(() => expect.poll(() => formContainer.querySelector('textarea')?.value).toBe('Initial updated'));
-
-        const renderedForm = yield* HtmlServer.renderToHtml(FormSurface, {});
-        yield* validateHtml(HtmlServer.document('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Field Browser Suite</title></head><body><!--app-html--></body></html>', renderedForm));
-    }, Effect.scoped),
+        yield* Effect.promise(() => userEvent.type(textarea, ' updated'));
+        yield* Effect.promise(() => expect.element(textarea).toHaveValue('Initial updated'));
+    }),
 );
 
 it.effect(
-    'hydrates FormSurface via Ssr.ssr',
-    Effect.fnUntraced(
-        function* () {
-            const formSsr = yield* Ssr.ssr(FormSurface, {});
-            assert.include(formSsr.adopted, '/FormSurface');
-        },
-        Effect.scoped,
-        Effect.provide(TestHost.layer()),
-    ),
+    'server-renders valid HTML that hydrates without being replaced',
+    Effect.fnUntraced(function* () {
+        const { html, adopted } = yield* Ssr.ssr(NotesForm, {});
+        yield* validateHtml(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Notes</title></head><body>${html}</body></html>`);
+
+        assert.include(adopted, '/NotesForm');
+    }, Effect.provide(TestHost.layer())),
 );

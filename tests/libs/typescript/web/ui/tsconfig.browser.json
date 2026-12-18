@@ -1,1 +1,6 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"], "module": "preserve", "types": ["vite/client"] }, "include": ["**/*.browser.test.ts"], "references": [{ "path": "../../../../../libs/typescript/web/ui" }, { "path": "../../../../support/typescript/testing" }] }
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": { "lib": ["esnext", "dom"], "module": "preserve", "types": ["vite/client", "@vitest/browser-playwright"] },
+    "include": ["**/*.browser.test.ts"],
+    "references": [{ "path": "../../../../../libs/typescript/graphics/color" }, { "path": "../../../../../libs/typescript/typography/typesetting" }, { "path": "../../../../../libs/typescript/web/ui" }, { "path": "../../../../support/typescript/testing" }]
+}

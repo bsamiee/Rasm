@@ -3,15 +3,13 @@ import { SiteCases } from '@rasm/portfolio/site/page.cases';
 import { SiteState } from '@rasm/portfolio/site/state';
 import { Effect, Option, Schema } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const readProps = (props: (typeof SiteCases)[keyof typeof SiteCases]['props']) => Option.getOrThrow(Option.liftPredicate(props, (value): value is typeof SiteState.Bootstrap.Type => !Effect.isEffect(value)));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect('round-trips placements through Bootstrap schema', () =>
-    Effect.gen(function* () {
-        const roundTripped = yield* Schema.encodeEffect(SiteState.Bootstrap)(readProps(SiteCases.storedPlacements.props)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SiteState.Bootstrap)));
+it.effect(
+    'keeps the page of a placed document and the file of a placed video through an encode and decode of its bootstrap',
+    Effect.fnUntraced(function* () {
+        const bootstrap = yield* Effect.fromOption(Option.liftPredicate(SiteCases.storedPlacements.props, (value): value is typeof SiteState.Bootstrap.Type => !Effect.isEffect(value)));
+        const roundTripped = yield* Schema.encodeEffect(SiteState.Bootstrap)(bootstrap).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SiteState.Bootstrap)));
 
         expect(
             roundTripped.published.portfolio.entries

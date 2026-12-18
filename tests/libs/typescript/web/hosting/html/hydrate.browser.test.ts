@@ -1,10 +1,10 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { hydrate } from '@rasm/web-hosting/html/hydrate';
 import { Effect, Schema } from 'effect';
 import { Html } from 'effect/ui/html';
-import { vi } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -13,17 +13,16 @@ const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ title: Sche
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect.each([
-    { label: 'missing container', root: null, state: { textContent: '{}' }, reason: 'Missing', subject: '#drawing' },
-    { label: 'missing state', root: {}, state: null, reason: 'Missing', subject: '#drawing-state' },
-    { label: 'non-record JSON', root: {}, state: { textContent: '[1,2]' }, reason: 'Invalid', subject: '#drawing-state' },
+    { label: 'no element matching its container', root: 'sheet', stateId: 'drawing-state', state: '{}', reason: 'Missing', subject: '#drawing' },
+    { label: 'no state element', root: 'drawing', stateId: 'sheet-state', state: '{}', reason: 'Missing', subject: '#drawing-state' },
+    { label: 'state JSON that is an array', root: 'drawing', stateId: 'drawing-state', state: '[1,2]', reason: 'Invalid', subject: '#drawing-state' },
+    { label: 'state JSON cut short', root: 'drawing', stateId: 'drawing-state', state: '{"title":', reason: 'Invalid', subject: '#drawing-state' },
 ])(
-    'refuses hydration when the document has $label',
-    Effect.fnUntraced(function* ({ root, state, reason, subject }) {
-        yield* Effect.acquireRelease(
-            Effect.sync(() => vi.stubGlobal('document', { querySelector: (selector: string) => (selector === '#drawing' ? root : null), getElementById: (id: string) => (id === 'drawing-state' ? state : null) })),
-            () => Effect.sync(() => vi.unstubAllGlobals()),
-        );
+    'refuses to hydrate a document with $label',
+    Effect.fnUntraced(function* ({ root, stateId, state, reason, subject }) {
+        yield* Effect.all([attachElement('div', { id: root }), attachElement('script', { id: stateId, type: 'application/json', textContent: state })]);
         const failure = yield* Effect.flip(hydrate(Sheet, { container: '#drawing', stateId: 'drawing-state' }));
+
         assertInstanceOf(failure, HostingError);
         assert.deepStrictEqual({ reason: failure.reason._tag, subject: failure.subject }, { reason, subject });
     }),

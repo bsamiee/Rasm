@@ -10,12 +10,6 @@ import { TestHost } from 'effect/ui/testing';
 
 const Shell = Html.component({ name: 'Shell', model: Schema.Null, message: Schema.Never }).make({ init: () => null, update: ($) => $.model, view: (h) => AppShell(h, { props: {}, slots: { header: h.h1('Project'), main: h.p('Drawing contents'), footer: h.p('Copyright') } }) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeNonEmpty = Schema.decodeUnknownSync(Schema.NonEmptyString);
-
-const attribute = (node: TestHost.TestNode, name: string) => decodeNonEmpty(node.attrs?.[name]);
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
@@ -24,7 +18,7 @@ it.effect(
         const shell = yield* HtmlPlay.make(Shell, {});
         const main = shell.root.get(HtmlLocator.role('main'));
         yield* shell.expect(HtmlLocator.role('main')).toHaveAttributes({ tabindex: '-1' });
-        yield* shell.expect(HtmlLocator.role('link', { name: 'Skip to content' })).toHaveAttribute('href', `#${attribute(main, 'id')}`);
+        yield* shell.expect(HtmlLocator.role('link', { name: 'Skip to content' })).toHaveAttribute('href', `#${yield* Schema.decodeUnknownEffect(Schema.NonEmptyString)(main.attrs?.['id'])}`);
         yield* shell.expect(HtmlLocator.role('banner')).toHaveText('Project');
         yield* shell.expect(HtmlLocator.role('contentinfo')).toHaveText('Copyright');
     }, Effect.provide(TestHost.layer())),
