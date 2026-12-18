@@ -569,9 +569,11 @@ extern "C" rhino_status rhino_display_mode_draft_rows_read(const void* draft, rh
 }
 
 extern "C" rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
-    return values::boundary(values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)), [=](DisplayAttrsMgrListDesc& held) {
-        return values::require_main_thread().and_then([&] { return write_mode_rows(held, mode, rows, count, true); });
-    });
+    return values::boundary(
+        [=](DisplayAttrsMgrListDesc& held) {
+            return values::require_main_thread().and_then([&] { return write_mode_rows(held, mode, rows, count, true); });
+        },
+        values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));
 }
 
 extern "C" rhino_status rhino_display_mode_copy(rhino_uuid source, rhino_uuid id, bool persistent) noexcept {

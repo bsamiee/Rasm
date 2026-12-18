@@ -39,7 +39,7 @@ public closed record CaptureDestination {
 
 [SupportedOSPlatform("macos")]
 public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, Guid Mode) {
-    public IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read) => Read(doc, read, null);
+    public IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read) => Read(doc, read, draft: null);
 
     public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, ModeTable basis, Func<PixelView, T> read)
         => ModeStore.Preview(Mode, definition, basis, draft => Read(doc, read, draft));
