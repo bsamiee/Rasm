@@ -137,12 +137,9 @@ public abstract class StageBackend {
         return (Fault.Unless(staleAfter >= NodaTime.Duration.Zero, DataReason.Invalid, (Prefix: prefix, StaleAfter: staleAfter)),
                 Validate(Guid.Empty, prefix, []),
                 ValidateCondition(when))
-            .Apply((_, _, _) => now
-                .Bind(at => staleAfter switch {
-                    var age when age > at - Instant.MinValue => IO.pure(Seq<StageManifest>()),
-                    var age when age == NodaTime.Duration.Zero => Recover(None),
-                    var age => Recover(Some(at - age)),
-                })
+            .Apply((_, _, _) => (staleAfter == NodaTime.Duration.Zero
+                ? Recover(None)
+                : now.Bind(at => staleAfter > at - Instant.MinValue ? IO.pure(Seq<StageManifest>()) : Recover(Some(at - staleAfter))))
                 .Map(IO.pure))
             .As();
 

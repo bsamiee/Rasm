@@ -6,6 +6,7 @@ using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
 using Rasm.Testing;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Data.Tests;
@@ -82,6 +83,8 @@ public sealed class OperationTests(Fixtures fixtures) {
         TaskCompletionSource captured = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<Unit> resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource releasing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<Unit> released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Operation<Seq<Stored<Unit>>> read = Operation.For<StoreInterpreter, Seq<Stored<Unit>>>(Replay.Idempotent, (_, _) => IO.pure(
             from rows in store.Run(list)
             from first in IO.lift(captured.TrySetResult)
@@ -90,17 +93,29 @@ public sealed class OperationTests(Fixtures fixtures) {
         await using LiveView<Stored<Unit>> view = new(store, read, static row => row.Key,
             row => Document.Put(Collection, row.Key, 1, codec, schemaVersion: row.SchemaVersion).Map(static _ => unit),
             await store.Run(list).RunAsync(token));
-        Source<ChangeNotice> end = new(SourceT.liftIO<IO, Unit>(IO.lift(drained.SetResult)).Bind(static _ => SourceT.empty<IO, ChangeNotice>()));
-        _ = await view.Watching(Source.pure(notice).Combine(end)).RunAsync(token);
-        await captured.Task.WaitAsync(token);
+        IO<Unit> tail = IO.lift(drained.SetResult) >> IO.liftAsync(static env => Task.Delay(Timeout.InfiniteTimeSpan, env.Token).ToUnit())
+            .Ensuring(IO.lift(releasing.SetResult) >> IO.liftAsync(() => released.Task));
+        Source<ChangeNotice> end = new(SourceT.liftIO<IO, Unit>(tail).Bind(static _ => SourceT.empty<IO, ChangeNotice>()));
+        try {
+            _ = await view.Watching(Source.pure(notice).Combine(end)).RunAsync(token);
+            await captured.Task.WaitAsync(token);
 
-        _ = await store.Run(Document.Put(Collection, "b", 2, codec, schemaVersion: 3)).RunAsync(token);
-        await view.Apply(static row => row with { SchemaVersion = 2 }, "a").RunAsync(token);
-        Seq<Stored<Unit>> refreshed = await view.Read.RunAsync(token);
-        resume.SetResult(unit);
-        await drained.Task.WaitAsync(token);
-        Assert.Equal(Seq(("a", Some(2)), ("b", Some(3))), refreshed.Map(static row => (row.Key, row.SchemaVersion)));
-        Assert.Equal(refreshed, await view.Read.RunAsync(token));
+            _ = await store.Run(Document.Put(Collection, "b", 2, codec, schemaVersion: 3)).RunAsync(token);
+            await view.Apply(static row => row with { SchemaVersion = 2 }, "a").RunAsync(token);
+            Seq<Stored<Unit>> refreshed = await view.Read.RunAsync(token);
+            resume.SetResult(unit);
+            await drained.Task.WaitAsync(token);
+            Assert.Equal(Seq(("a", Some(2)), ("b", Some(3))), refreshed.Map(static row => (row.Key, row.SchemaVersion)));
+            Assert.Equal(refreshed, await view.Read.RunAsync(token));
+
+            Task stopping = view.DisposeAsync().AsTask();
+            await releasing.Task.WaitAsync(token);
+            Assert.False(stopping.IsCompleted);
+            released.SetResult(unit);
+            await stopping.WaitAsync(token);
+        } finally {
+            _ = released.TrySetResult(unit);
+        }
     }
 
     [Fact]
