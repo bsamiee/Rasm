@@ -1,5 +1,6 @@
 internal import CoreGraphics
 internal import CoreImage
+internal import CoreImage.CIFilterBuiltins
 internal import CustomDump
 internal import Foundation
 internal import ImagingLayout
@@ -12,7 +13,7 @@ internal import UniformTypeIdentifiers
 // --- [SUITES] --------------------------------------------------------------------------
 
 struct ImagingUnitTests {
-    @Test func configuresDrawableAndClampsOnlyComponentsAboveHeadroom() throws {
+    @Test func configuresDrawableAndMapsHighlightsToRequestedHeadroom() throws {
         let sdr = PixelContract.sdr
         let edr = PixelContract(dynamicRange: .edr(headroom: 4.0), prefersDisplayP3: false)
 
@@ -44,11 +45,26 @@ struct ImagingUnitTests {
         let dithered = sdr.applySubLSBDithering(to: normalized, bitDepth: 10)
         expectNoDifference(dithered.extent, overbright.extent)
 
+        let untagged = overbright.settingContentHeadroom(0)
+        #expect(throws: RenderingError(.unmet(.headroom(1...Float.greatestFiniteMagnitude)))) { _ = try edr.mapHighlights(untagged, using: .compress()) }
+        let tagged = overbright.settingContentHeadroom(8)
+        let compressed = try edr.mapHighlights(tagged, using: .compress(peakHeadroom: 3))
+        let reference = CIFilter.toneMapHeadroom()
+        reference.inputImage = overbright
+        reference.sourceHeadroom = 8
+        reference.targetHeadroom = 3
+        let expected = try #require(reference.outputImage)
         let context = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: space, .cacheIntermediates: false])
-        var rgba = SIMD4<Float>.zero
-        unsafe context.render(normalized, toBitmap: &rgba, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: space)
-        let excess = rgba - SIMD4(3, 2, 1.5, 1)
+        let pixelBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let pixels = [normalized, compressed, expected].map { image in
+            var rgba = SIMD4<Float>.zero
+            unsafe context.render(image, toBitmap: &rgba, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: pixelBounds, format: .RGBAf, colorSpace: space)
+            return rgba
+        }
+        let excess = pixels[0] - SIMD4(3, 2, 1.5, 1)
         #expect(excess.max() < 0.05 && excess.min() > -0.05)
+        let delta = pixels[1] - pixels[2]
+        #expect(delta.max() < 0.05 && delta.min() > -0.05)
     }
 
     @Test func storesMergesAndCropsSparse256x256RasterSnapshots() throws {

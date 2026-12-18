@@ -75,6 +75,12 @@ public enum DynamicRangeMode: Hashable, Sendable {
     fileprivate static func clampedHeadroom(_ headroom: Float) -> Float { headroom.isFinite ? max(headroom, 1.0) : 1.0 }
 }
 
+public enum HighlightMapping: Sendable {
+    case clip(peakHeadroom: Float? = nil)
+    /// Use the source image's HDR metadata when no source headroom is supplied.
+    case compress(sourceHeadroom: Float? = nil, peakHeadroom: Float? = nil)
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 extension PixelEncoding {
@@ -166,6 +172,30 @@ public struct PixelContract: Hashable, Sendable {
         clamp.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
         clamp.maxComponents = CIVector(x: ceiling, y: ceiling, z: ceiling, w: 1)
         return clamp.outputImage ?? image
+    }
+
+    public func mapHighlights(_ image: CIImage, using mapping: HighlightMapping) throws(RenderingError) -> CIImage {
+        switch mapping {
+        case .clip(let peak):
+            return normalizedHDRImage(image, peakHeadroom: peak)
+        case .compress(let source, let peak):
+            let sourceHeadroom = source ?? image.contentHeadroom
+            let targetHeadroom = peak ?? dynamicRange.effectiveHeadroom
+            let headroom: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
+            try RenderingError.require(headroom.contains(sourceHeadroom) && headroom.contains(targetHeadroom), .headroom(headroom))
+            switch sourceHeadroom > targetHeadroom {
+            case false: return image
+            case true:
+                let filter = CIFilter.toneMapHeadroom()
+                filter.inputImage = image
+                filter.sourceHeadroom = sourceHeadroom
+                filter.targetHeadroom = targetHeadroom
+                return switch filter.outputImage {
+                case let output?: output
+                case nil: throw .init(.renderFailed(nil))
+                }
+            }
+        }
     }
 
     public func applySubLSBDithering(to image: CIImage, bitDepth: Int = 10) -> CIImage {

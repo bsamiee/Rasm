@@ -193,10 +193,11 @@ public final class ImagingQueue: Sendable {
 
     public func render(
         _ image: CIImage, to destinationTexture: any MTLTexture, bounds: CGRect? = nil, role: ColorRole = .working, waitingFor producer: GPUSubmission? = nil, gpuWaits: [QueueEventWait] = [],
-        dithered: Bool = true
+        dithered: Bool = true, highlights: HighlightMapping? = nil
     ) async throws(RenderingError) {
         try await waitForInput(producer, gpuWaits: gpuWaits)
-        try await commit(renderCommandBuffer(image, to: destinationTexture, bounds: bounds, role: role, dithered: dithered))
+        let output = try highlights.map { mode throws(RenderingError) in try colorContract.mapHighlights(image, using: mode) } ?? image
+        try await commit(renderCommandBuffer(output, to: destinationTexture, bounds: bounds, role: role, dithered: dithered))
     }
 
     fileprivate func waitForInput(_ producer: GPUSubmission?, gpuWaits: [QueueEventWait]) async throws(RenderingError) {
@@ -271,13 +272,14 @@ public final class ImagingQueue: Sendable {
         return submission
     }
 
-    public func createCGImage(from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working) throws(RenderingError) -> CGImage {
+    public func createCGImage(from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working, highlights: HighlightMapping? = nil) throws(RenderingError) -> CGImage {
         let extent = try (bounds ?? image.extent).finitePixelExtent()
+        let mapping: HighlightMapping? = highlights ?? (role == .drawable && !colorContract.dynamicRange.isExtended ? .clip() : nil)
+        let output = try mapping.map { mode throws(RenderingError) in try colorContract.mapHighlights(image, using: mode) } ?? image
         switch role {
-        case .mask: return try maskImage(image, bounds: extent.integral, width: extent.width, height: extent.height)
+        case .mask: return try maskImage(output, bounds: extent.integral, width: extent.width, height: extent.height)
         case .working, .intermediate, .drawable:
             let space = try colorContract.colorSpace(for: role)
-            let output = role == .drawable && !colorContract.dynamicRange.isExtended ? colorContract.normalizedHDRImage(image) : image
             let format = colorContract.ciFormat(for: role)
             let bitmapFormat = format == .RGB10 && colorContract.alphaMode(for: role) != .none ? CIFormat.RGBA16 : format
             return switch ciContext.createCGImage(output, from: extent.integral, format: bitmapFormat, colorSpace: space) {
@@ -392,37 +394,39 @@ public final class ImagingQueue: Sendable {
 
 extension Renderer {
     public func image(
-        from image: CIImage, bounds: CGRect? = nil, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working,
+        from image: CIImage, bounds: CGRect? = nil, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, highlights: HighlightMapping? = nil,
         program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
     ) async throws(RenderingError) -> CGImage {
         let queue = try imageContext(color: color)
         let extent = try (bounds ?? image.extent).finitePixelExtent()
         switch program {
-        case nil: return try await queue.materialize(image, role: outputRole, bounds: extent.integral)
+        case nil: return try await queue.materialize(image, role: outputRole, bounds: extent.integral, highlights: highlights)
         case let program?:
             let texture = try queue.makeTexture(width: extent.width, height: extent.height, role: .working)
             let source = ImageTexture(texture, colorSpace: try color.colorSpace(for: .working), orientation: .downMirrored, alpha: .premultiplied)
             let evaluated = try program(source, queue)
             try await queue.render(image, to: texture, bounds: extent.integral, role: .working)
-            return try await complete(evaluated, using: queue, bundle: bundle, outputRole: outputRole)
+            return try await complete(evaluated, using: queue, bundle: bundle, outputRole: outputRole, highlights: highlights)
         }
     }
 
     public func image(
-        from image: CGImage, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working,
+        from image: CGImage, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, highlights: HighlightMapping? = nil,
         program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
-    ) async throws(RenderingError) -> CGImage { try await self.image(from: CIImage(cgImage: image), bundle: bundle, color: color, outputRole: outputRole, program: program) }
+    ) async throws(RenderingError) -> CGImage {
+        try await self.image(from: CIImage(cgImage: image), bundle: bundle, color: color, outputRole: outputRole, highlights: highlights, program: program)
+    }
 
     public func image(
-        from source: ImageTexture, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor producer: GPUSubmission? = nil, gpuWaits: [QueueEventWait] = [],
-        program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
+        from source: ImageTexture, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor producer: GPUSubmission? = nil,
+        gpuWaits: [QueueEventWait] = [], highlights: HighlightMapping? = nil, program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
     ) async throws(RenderingError) -> CGImage {
         switch ObjectIdentifier(source.texture.device) {
         case ObjectIdentifier(device):
             let queue = try imageContext(color: color)
             try await queue.waitForInput(producer, gpuWaits: gpuWaits)
             let evaluated = try program?(source, queue) ?? (source, [])
-            return try await complete(evaluated, using: queue, bundle: bundle, outputRole: outputRole)
+            return try await complete(evaluated, using: queue, bundle: bundle, outputRole: outputRole, highlights: highlights)
         default: throw .init(.unmet(.sameDevice))
         }
     }
@@ -442,7 +446,9 @@ extension Renderer {
         return ImagingQueue(ring: offscreen, colorContract: color, resources: resources)
     }
 
-    private func complete(_ program: (output: ImageTexture, passes: [Pass]), using queue: ImagingQueue, bundle: Bundle?, outputRole: ColorRole) async throws(RenderingError) -> CGImage {
+    private func complete(
+        _ program: (output: ImageTexture, passes: [Pass]), using queue: ImagingQueue, bundle: Bundle?, outputRole: ColorRole, highlights: HighlightMapping?
+    ) async throws(RenderingError) -> CGImage {
         let result: CIImage =
             switch ObjectIdentifier(program.output.texture.device) {
             case ObjectIdentifier(device): try program.output.image()
@@ -452,7 +458,7 @@ extension Renderer {
         case true: ()
         case false: _ = try await submit(program.passes, bundle: bundle).completion()
         }
-        return try await queue.materialize(result, role: outputRole)
+        return try await queue.materialize(result, role: outputRole, highlights: highlights)
     }
 }
 
@@ -484,8 +490,8 @@ private func metalFormat(for fourCC: OSType, plane: Int) -> MTLPixelFormat? {
 }
 
 extension ImagingQueue {
-    @concurrent fileprivate func materialize(_ image: CIImage, role: ColorRole, bounds: CGRect? = nil) async throws(RenderingError) -> CGImage {
+    @concurrent fileprivate func materialize(_ image: CIImage, role: ColorRole, bounds: CGRect? = nil, highlights: HighlightMapping?) async throws(RenderingError) -> CGImage {
         try RenderingError.checkCancellation()
-        return try createCGImage(from: image, bounds: bounds, role: role)
+        return try createCGImage(from: image, bounds: bounds, role: role, highlights: highlights)
     }
 }
