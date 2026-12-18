@@ -76,7 +76,11 @@ Swift also pushes a stream the Node server keeps current: installed applications
 - `Automation/Session/SessionLifecycle.swift` quits instances
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
 - `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps
+- `Automation/Actions/StepExecution.swift` delivers each step once on one route, refuses a press where the window server would start its own drag or resize, and waits for proof by receipt, then `inputTiming.settle`
 - `Automation/Input/InputRoute.swift` posts input to one window, the one a step aims at or the one its focused element is drawn in, bounded by `from` and `through`, and leaves the pointer where it is
+- `Automation/Input/InputRoute.swift` refuses every press while a hardware pointer button is held, as a posted press would join that drag
+- `Automation/Session/Standing.swift` compares pointer, front and key-focus process, and window order around each step, raises a front-application window the step covered, and lists the rest in `disturbed`
+- `Automation/Session/ForegroundGrant.swift` brings an application in front only on a `ForegroundConsent`, which `activate` and a step observing `foreground` state
 - `Automation/Interface/InterfaceTree.swift` builds interface tree records from batched concurrent Accessibility reads
 - `Automation/Session/MenuNavigation.swift` reaches menu items and leaves opened panels, popovers, and dialogs shown
 - `Automation/Session/InstanceEvent.swift` lists every event a session can send
