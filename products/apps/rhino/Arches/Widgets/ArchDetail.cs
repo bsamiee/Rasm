@@ -263,9 +263,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         ];
         Readout insideWidth = Readout.Of($"Inside  {Readout.Length(inside * State.Span)}");
         Readout outsideWidth = Readout.Of($"Outside  {Readout.Length(outside * State.Span)}");
-        return drawn + ((double.Max(inside, outside), along.Length) switch {
-            (<= ArchProfile.Tolerance, _) => Seq<DetailMark>(
-                new DetailMark.Path([Point2d.Origin, middle], s_accent, 1.45d), Lettered(new Point2d(0d, -20d), "Closed joint")),
+        Seq<DetailMark> dimensions = (double.Max(inside, outside), along.Length) switch {
+            ( <= ArchProfile.Tolerance, _) => [new DetailMark.Path([Point2d.Origin, middle], s_accent, 1.45d), Lettered(new Point2d(0d, -20d), "Closed joint")],
             (_, < 1d) => [
                 Lettered(new Point2d(0d, 10d), insideWidth),
                 Lettered(new Point2d(0d, -10d), outsideWidth),
@@ -277,7 +276,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
                     Angle = double.Atan2(along.Y, along.X),
                 },
             ],
-        });
+        };
+        return drawn + dimensions;
     }
 
     private Seq<DetailMark> Blocked(RingSection section, int k, Func<Complex, Point2d> face, Option<bool> ring) {

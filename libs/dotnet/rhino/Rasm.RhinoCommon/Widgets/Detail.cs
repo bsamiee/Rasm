@@ -191,7 +191,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
                from pins in marks.Traverse(mark => Pins(mark, ground)).As()
                select (View)new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(range), new Axis.Linear(range)), pins.Flatten()) {
                    BoxSizing = new BoxSizing(new Sizing.Fixed(side), new Sizing.Fixed(side)),
-                   Style = Styled(s_paper, ViewStyle.Unpainted with { Fills = groundShown ? [new Material.Solid(new ColorValue.Fixed(ground))] : [] }),
+                   Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(ground))) } : ViewStyle.Unpainted),
                };
 
         private Fin<Seq<Pinned>> Pins(DetailMark mark, Unicolour paper)

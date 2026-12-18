@@ -175,7 +175,7 @@ internal static class EffectRows {
         Arrangement.List rows = new() {
             ExpandSelection = true,
             ScrollChosenIntoView = true,
-            Height = Sizing.Fill,
+            Height = wide ? Sizing.Fill : Sizing.Content,
             RowHeight = wide ? s_docked : room.View.Open.IsEmpty ? s_shared : Sizing.Content,
         };
         View films = listed.IsEmpty ? Form.Button(plus, form.State) : Form.Button(Films(form.State, rows, wide ? None : Some(Detail)), form.State);
@@ -205,8 +205,10 @@ internal static class EffectRows {
                 Style = ViewRows.Spacing(22f),
             }.Grown()).Grown()]
             : [
-                room.View.Naming.IsSome ? name : Identity(room, name),
-                .. tone, effects, films,
+                new View.Scroll(PhysicalAxis.Vertical, new View.Flex(PhysicalAxis.Vertical, [
+                    room.View.Naming.IsSome ? name : Identity(room, name),
+                    .. tone, effects, films,
+                ]) { Gap = Gap.Row }).Grown(),
                 .. Some(room.View).Filter(view => view.Open.IsEmpty && !view.Visible.IsEmpty && listed.Count > view.Visible.Count)
                     .Map(_ => Form.Button(Row.Run<DarkroomState>(below.IsEmpty
                         ? DarkroomWords.Write(culture, "Picture.Top")
@@ -242,7 +244,7 @@ internal static class EffectRows {
     private static readonly Limits s_graph = new(Some<Metric>(new Metric.Points(54f)), Some<Metric>(new Metric.Points(85f)));
     private static readonly Limits s_setting = new(Some<Metric>(new Metric.Points(150f)), Some<Metric>(new Metric.Points(210f)));
     private static readonly Limits s_detail = new(Some<Metric>(new Metric.Points(410f)), None);
-    private static readonly Sizing s_shared = Sizing.Fill with { Limits = new(Some<Metric>(new Metric.Points(35f)), Some<Metric>(new Metric.Points(64f))) };
+    private static readonly Sizing s_shared = Sizing.Content with { Limits = new(Some<Metric>(new Metric.Points(35f)), None) };
     private static readonly Sizing s_docked = DarkroomInterface.Fixed(38f);
 
     private static View Title(DarkroomState room, Snapshot<DarkroomState> snapshot) {
@@ -503,7 +505,12 @@ internal static class EffectRows {
                 Key title = EffectNameKey(effect);
                 Seq<View> label = [
                     new View.Layers(new View.Text(effect.Kind.Name) { Key = title, Role = TypeRole.Label, MaxLines = 1 }) {
-                        Behavior = Behavior.None with { Part = new Part.Choose([title]) { Ordered = false } },
+                        Behavior = Behavior.None with {
+                            Part = new Part.Choose([title]) {
+                                Activated = Some<Func<Key, IO<Unit>>>(_ => ToggleSettings(effect)),
+                                Ordered = false,
+                            },
+                        },
                     },
                     .. effect.On ? [] : Seq<View>(new View.Text(DarkroomWords.Write(culture, "Picture.Inactive")) { Role = TypeRole.Note, MaxLines = 1 }),
                     .. Some(effect.Where).Filter(where => effect.On && where != Coverage.Whole).Map<View>(where =>
@@ -546,7 +553,7 @@ internal static class EffectRows {
                     Actions = [
                         .. test.ToSeq(), .. vary.ToSeq(),
                         Row.Change<Effect>(power, static held => held with { On = !held.On }),
-                        Row.Run<Effect>(disclosure, ToggleSettings),
+                        Row.Run<Effect>(disclosure, held => ToggleSettings(held)),
                         Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, "Views.Duplicate"), held
                             => room.Apply(new EffectEdit.Insert(held with { Id = Guid.CreateVersion7() },
                             Some(room.Stack.Effects.TakeWhile(film => film.Id != held.Id).Count + 1)))),
