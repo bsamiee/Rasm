@@ -39,6 +39,8 @@ public closed record Scalar {
         internal Option<WidgetStyleState> Test { get; init; }
     }
 
+    public sealed record StateWeight(WidgetPart Of, params Seq<WidgetStyleState> States) : Scalar;
+
     public sealed record Seen(WidgetPart Of) : Scalar;
 
     public sealed record Taken(WidgetPart First, WidgetPart Second) : Scalar;
@@ -125,7 +127,7 @@ public closed record Scalar {
             rhino_operation_kind.constant or rhino_operation_kind.component or rhino_operation_kind.initial or rhino_operation_kind.requested
                 or rhino_operation_kind.screen or rhino_operation_kind.placed or rhino_operation_kind.point_at or rhino_operation_kind.proximity or rhino_operation_kind.taken
                 or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier or rhino_operation_kind.projected
-                or rhino_operation_kind.point_size or rhino_operation_kind.viewport_point => None,
+                or rhino_operation_kind.point_size or rhino_operation_kind.viewport_point or rhino_operation_kind.state_weight => None,
         };
 
     public static Scalar operator +(Scalar left, Scalar right) => Folded(rhino_operation_kind.add, left, right);
@@ -178,6 +180,7 @@ public closed record Scalar {
             PointAt { Of: var part } => scope.PointAt(part),
             State { Of: var part, Test: var test } => test.Map(state => scope.In(part, state) ? 1d : 0d)
                 .IfNone(() => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Map(static state => (double)state.Lowered).Max(0d)),
+            StateWeight { Of: var part, States: var states } => states.Exists(state => scope.In(part, state)) ? 1d : 0d,
             Seen { Of: var part } => scope.Seen(part),
             Taken { First: var first, Second: var second } => scope.Taken(first, second),
             Applied { Operation: var operation, Left: var left, Right: var right } => Evaluated(operation, left.Value(scope), right.Value(scope)).IfNone(double.NaN),

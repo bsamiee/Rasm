@@ -101,6 +101,7 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
 
 public sealed record StripRow(double Height, double Gap, Seq<StripTile> Tiles) {
     public Option<WidgetStyle> Divider { get; init; }
+    public bool Uniform { get; init; }
 }
 
 public sealed record StripTile(double Width, Readout Label) {
@@ -110,6 +111,7 @@ public sealed record StripTile(double Width, Readout Label) {
     public Widget Preview { get; init; } = Widget.Empty;
     public Option<StripArtwork> Artwork { get; init; }
     public Option<double> UnderlineInset { get; init; }
+    public Option<WidgetPaint> Highlight { get; init; }
 }
 
 public sealed record StripArtwork(PhysicalAxis Axis, Vector2d Size, Vector2d Inset, double Gap, Func<Vector2d, Vector2d, Seq<Primitive>> Draw) {
@@ -522,7 +524,7 @@ public static class Handles {
                         from ink in row.First.Divider.Filter(_ => !row.First.Tiles.IsEmpty)
                         from first in frames.At(row.Second + 1).Filter(first => first.Top - whole.Top >= skip && first.Top - whole.Top < skip + body)
                         let edge = placed(first).Y + first.Height / 2d
-                        select new WidgetPart(new Primitive.Path(new Point3d(center.X - inside / 2d, edge, 0d), new Point3d(center.X + inside / 2d, edge, 0d))) {
+                        select new WidgetPart(new Primitive.Path(new Point3d(center.X - width / 2d, edge, 0d), new Point3d(center.X + width / 2d, edge, 0d))) {
                             Role = WidgetRole.Line, Frame = new PartFrame.Facing(at), Style = ink with { Reveal = WidgetReveal.Always, OccludedOpacity = 1d },
                         });
                     WidgetPart background = Plate(at, new Vector2d(center.X, center.Y - height / 2d), new Vector2d(width, height));
@@ -538,7 +540,8 @@ public static class Handles {
             ? Seq<View>()
             : from height in Metric.Points.Validated((float)row.Height)
               from gap in Metric.Points.Validated((float)row.Gap)
-              from widths in row.Tiles.Traverse(item => Metric.Points.Validated((float)double.Min(inside, item.Width))).As()
+              let widest = row.Uniform ? row.Tiles.Max(static item => item.Width) : 0d
+              from widths in row.Tiles.Traverse(item => Metric.Points.Validated((float)double.Min(inside, row.Uniform ? widest : item.Width))).As()
               select Seq<View>(
                   new View.Flex(PhysicalAxis.Horizontal, widths.Map(View (width, column) => Cell(new Key.Ordinal((uint)(start + column)), width, height))) {
                       Wraps = true, Align = UnitPoint.Center, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content), Style = Spaced(gap),
@@ -555,11 +558,14 @@ public static class Handles {
     private static Handle Tile(Point3d at, Vector2d center, Vector2d size, StripTile member, QuantityFormat format, Option<Bound> scroll) {
         WidgetPart plate = Plate(at, center, size);
         WidgetStyle style = member.Style;
+        Option<WidgetPaint> clear = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d);
+        WidgetStyle surface = member.Highlight.IsSome ? style with { Fill = clear, States = style.States.Map(ink => ink with { Fill = clear }) } : style;
+        WidgetStyle focus = surface.States.Find(WidgetStyleState.Focused).IfNone(WidgetStyle.Empty) with { Width = Some<Scalar>(0d) };
         WidgetPart tile = plate with {
             Input = member.Input,
             Role = WidgetRole.Tile,
             Scroll = scroll,
-            Style = plate.Style.Combine(style) with { Width = plate.Style.Width },
+            Style = plate.Style.Combine(surface with { States = surface.States.AddOrUpdate(WidgetStyleState.Focused, focus) }) with { Width = plate.Style.Width },
             Tooltip = member.Help.Map(help => help.Written(format, ScalarScope.Still)).Filter(static help => help.Length > 0),
         };
         (Vector2d label, Seq<Primitive> art) = member.Artwork.Map(artwork => artwork.Placed(center, size)).IfNone((center, Seq<Primitive>()));
@@ -567,10 +573,22 @@ public static class Handles {
         Seq<Primitive> underline = member.UnderlineInset.Filter(inset => size.X > 2d * inset).Map<Primitive>(inset =>
             new Primitive.Path(new Point3d(center.X - size.X / 2d + inset, bottom, 0d), new Point3d(center.X + size.X / 2d - inset, bottom, 0d))).ToSeq();
         Seq<Primitive> marks = art + underline;
-        WidgetStyle Clear(WidgetStyle ink) => ink with { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), HaloWidth = 0d, Shadow = None };
+        WidgetStyle Clear(WidgetStyle ink) => ink with { Fill = clear, HaloWidth = 0d, Shadow = None };
         WidgetStyle Text(WidgetStyle ink) => Clear(ink) with { Width = Some<Scalar>(0d) };
+        Option<WidgetPart> highlight = member.Highlight.Map(ink => {
+            Scalar rising = new Scalar.StateWeight(tile, WidgetStyleState.Hover, WidgetStyleState.Focused, WidgetStyleState.Pressed).Max(0d).Min(1d);
+            Scalar top = bottom + size.Y * (rising > 0d).Choose(rising, 1d);
+            double left = center.X - size.X / 2d;
+            double right = center.X + size.X / 2d;
+            return new WidgetPart(new Primitive.Path(new ScalarPoint(left, bottom, 0d), new ScalarPoint(right, bottom, 0d),
+                new ScalarPoint(right, top, 0d), new ScalarPoint(left, top, 0d)) { Closed = true }) {
+                Frame = tile.Frame, Role = WidgetRole.Content, Group = Some(tile), Shown = Some(rising > 0d),
+                Style = new WidgetStyle { Fill = Some(ink), Width = Some<Scalar>(0d) },
+            };
+        });
         return new Handle(tile) {
             Beside = [
+                .. highlight.ToSeq(),
                 new WidgetPart(new Primitive.Label(member.Label, new Point3d(label.X, label.Y, 0d)) { Priority = 10 }) {
                     Frame = tile.Frame, Role = WidgetRole.Content, Group = Some(tile), Style = Text(style) with { States = style.States.Map(Text) },
                 },

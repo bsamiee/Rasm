@@ -265,6 +265,9 @@ internal sealed unsafe class DisplayList {
             Scalar.State { Of: var part, Test: var test } => _operations.Add(new rhino_operation {
                 kind = rhino_operation_kind.state, component = Index(part), second = test.Map(static state => 1u + (uint)state.Lowered).IfNone(0u),
             }),
+            Scalar.StateWeight { Of: var part, States: var states } => _operations.Add(new rhino_operation {
+                kind = rhino_operation_kind.state_weight, component = Index(part), second = states.Fold(0u, static (mask, state) => mask | (1u << (int)state.Lowered)),
+            }),
             Scalar.Seen { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.seen, component = Index(part) }),
             Scalar.Taken { First: var first, Second: var second } =>
                 _operations.Add(new rhino_operation { kind = rhino_operation_kind.taken, component = Index(first), second = Index(second) }),

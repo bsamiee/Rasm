@@ -92,7 +92,7 @@ public ref struct ReadoutText {
             Scalar.Read { Of: var bound, Component: var component } => BoundComponents.For(bound).ToOption().Bind(codec => codec.Formats(bound).At(component)),
             Scalar.Applied { Left: var left, Right: var right } => FormatOf(left) || FormatOf(right),
             Scalar.Constant or Scalar.Pane or Scalar.Placed or Scalar.PointAt or Scalar.Projected or Scalar.Proximity or Scalar.State or Scalar.Seen or Scalar.Taken or Scalar.Uniform
-                or Scalar.ViewportPoint => None,
+                or Scalar.ViewportPoint or Scalar.StateWeight => None,
         };
 }
 

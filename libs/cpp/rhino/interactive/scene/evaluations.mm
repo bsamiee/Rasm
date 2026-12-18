@@ -161,6 +161,12 @@ auto placed_axis(const Reader& reader, const rhino_operation& operation) noexcep
     return along(reader.placement().frame.inverse, std::bit_cast<std::array<double, coordinates>>(reader.evaluation().placements[operation.component].frame.origin), operation.axis);
 }
 
+auto state_weight(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
+    const Placement& part = reader.evaluation().placements[operation.component];
+    const auto weight = [&](rhino_style_state state) { return (operation.second & (1U << std::to_underlying(state))) != 0U ? 1.0 : 0.0; };
+    return (1.0 - part.entry) * weight(part.previous_state) + part.entry * weight(part.state);
+}
+
 auto screen_axis(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     const auto& evaluation = reader.evaluation();
     const auto& frame = reader.placement().frame;
@@ -228,7 +234,8 @@ constexpr std::array steps{
              const ON_4iRect& port = evaluation.port;
              const auto [first, last] = operation.axis == 0U ? std::minmax(port.left, port.right) : std::minmax(port.top, port.bottom);
              return std::lerp(static_cast<double>(first), static_cast<double>(last), operation.constant) / evaluation.dpi;
-         }>}
+         }>},
+    Step{.kind = rhino_operation_kind_state_weight, .operand = Operand::part, .run = &push<state_weight>}
 };
 static_assert(indexed(steps, &Step::kind));
 
@@ -720,8 +727,12 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         evaluation.fading = false;
         std::ranges::for_each(indices_of(rows.parts), [&](std::uint32_t part) {
             const rhino_style_state state = state_of(list, part, list.interaction, evaluation.components);
-            const rhino_style_state held = std::exchange(evaluation.placements[part].state, state);
+            Placement& placed = evaluation.placements[part];
+            const rhino_style_state held = std::exchange(placed.state, state);
             std::ranges::for_each(change_of(list, part, prior && !evaluation.complete ? held : state, state, now), std::bind_front(record, std::ref(list), part));
+            const Reader reader{list, evaluation, part};
+            placed.previous_state = list.changes[part].from;
+            placed.entry = entry_of(reader, style_of(reader, rows.parts[part].style), state, now).value_or(1.0);
         });
         return resolved(due);
     };

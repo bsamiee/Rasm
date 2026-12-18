@@ -272,6 +272,8 @@ struct Placement {
     double opacity{};
     std::uint32_t copies{};
     rhino_style_state state{};
+    rhino_style_state previous_state{};
+    double entry{1.0};
     bool visible{};
     bool crowded{};
     bool seen{true};
