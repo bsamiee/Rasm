@@ -6,7 +6,7 @@ namespace Rasm.Data.Server.TieredCache;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered, Option<Func<ValueTask>> release = default, Option<CommandScope.Batch> batch = default)
+internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered, Option<Func<ValueTask>> release = default)
     : StoreInterpreter(now) {
     internal const StoreCapabilities ValkeyCapabilities =
         StoreCapabilities.Batch | StoreCapabilities.Cache | StoreCapabilities.Watch | StoreCapabilities.Publish;
@@ -17,13 +17,6 @@ internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered,
         await release.Match(Some: static dispose => dispose(), None: static () => ValueTask.CompletedTask).ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }
-
-    protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
-        => batch.IsSome
-            ? IO.fail<TResult>(Fault.Of(DataReason.Invalid, (Engine: typeof(TieredCacheInterpreter), Scope: scope)))
-            : tiered.Valkey.Filter(_ => scope is Scope.Batch).Match(
-                Some: connection => connection.RunBatch(pending => plan(new TieredCacheInterpreter(Now, tiered, batch: pending))),
-                None: () => IO.fail<TResult>(Fault.Of(DataReason.Unsupported, (Scope: scope, Capabilities))));
 
     protected override Fin<IO<IO<TValue>>> GetOrAdd<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy) {
         string scoped = CacheTiers.Scoped(region, key);
@@ -52,18 +45,14 @@ internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered,
 
     protected override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Evicted(CacheTiers.Scoped(region, tag), (name, token) => tiered.Cache.RemoveByTagAsync(name, token: token));
 
-    private IO<IO<Unit>> Evicted(string name, Func<string, CancellationToken, ValueTask> remove) {
-        IO<Unit> evict = IO.liftVAsync(env => remove(name, env.Token).ToUnit()).MapFail(ValkeyConnection.Faulted);
-        return batch.Match(
-            Some: pending => pending.Completions.SwapIO(tasks => tasks.Add(evict)).Map(static _ => IO.pure(unit)),
-            None: () => evict.Map(IO.pure));
-    }
+    private static IO<IO<Unit>> Evicted(string name, Func<string, CancellationToken, ValueTask> remove)
+        => IO.pure(IO.liftVAsync(env => remove(name, env.Token).ToUnit()).MapFail(ValkeyConnection.Faulted));
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
         => tiered.Valkey.Match(Some: connection => connection.Watch(Now, channel, prefix), None: () => base.Watch(channel, prefix));
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
         => tiered.Valkey.Match(
-            Some: connection => ValkeyConnection.Publish(batch.Map(static held => held.Target).IfNone(connection.Database), channel, message),
+            Some: connection => IO.pure(ValkeyConnection.Publish(connection.Database, channel, message).Flatten()),
             None: () => base.Publish(channel, message));
 }

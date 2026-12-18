@@ -31,13 +31,14 @@ internal sealed class CacheTiers : IAsyncDisposable {
     private CacheTiers(TieredCacheAddress address, Option<ValkeyConnection> valkey) {
         ILoggerFactory loggers = address.Telemetry.Map(static held => held.Loggers).IfNone(NullLoggerFactory.Instance);
         Option<string> prefix = address.Distributed.Bind(static held => Optional(held.KeyPrefix)).Filter(static key => key.Length > 0);
+        string scope = Scoped(prefix, Scoped(address.Name, valkey.IsSome ? CodecKind.MsgPack.Key : CodecKind.Json.Key));
         FusionCacheOptions options = new() {
             CacheName = address.Name,
-            BackplaneChannelPrefix = Scoped(prefix, address.Name),
+            CacheKeyPrefix = $"{scope}:",
+            BackplaneChannelPrefix = scope,
             DistributedCacheKeyModifierMode = CacheKeyModifierMode.Suffix,
             ReThrowOriginalExceptions = valkey.IsSome,
         };
-        _ = prefix.Iter(key => options.CacheKeyPrefix = Scoped(key, ""));
         Valkey = valkey;
         DefaultPolicy = address.DefaultPolicy;
         options.DefaultEntryOptions = DefaultPolicy.Fold(options.DefaultEntryOptions.SetDurationInfinite(), Entry);
@@ -105,7 +106,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
         return policy.EagerRefresh.Fold(entry, static (held, ratio) => held.SetEagerRefresh(ratio));
     }
 
-    internal static string Scoped(Option<string> region, string name) => string.Join(':', region.Map(static key => Uri.EscapeDataString(key)).ValueUnsafe(), name);
+    internal static string Scoped(Option<string> region, string name) => $"{region.Map(Uri.EscapeDataString).IfNone("")}:{name}";
 
     internal static TimeSpan Clamped(NodaTime.Duration span) => span >= s_maxSpan ? TimeSpan.MaxValue : span.ToTimeSpan();
 }
