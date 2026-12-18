@@ -5,7 +5,7 @@ import { SearchError } from '@rasm/search/errors';
 import { constants } from 'adobe:photoshop';
 import { Duration, Effect, Option } from 'effect';
 import { vi } from 'vitest';
-import { FakePhotoshop } from '#/fake-photoshop';
+import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ const holdPaths = ({ document }: FakePhotoshop['Service']) => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakePhotoshop.layer, { buildPerTest: true })('toolbar', (it) => {
+layer(photoshopTestLayer, { buildPerTest: true })('toolbar', (it) => {
     it.effect(
         'describes each writable option of the current tool under its full locator, nested options included, and leaves out what it cannot write',
         Effect.fnUntraced(function* () {

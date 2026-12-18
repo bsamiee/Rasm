@@ -94,7 +94,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Face table decoding and ope
             assert.isAbove(interA.aspect('ex-height'), 0.3);
 
             const bad = yield* Effect.flip(Face.open(Face.Source.make({ data: Uint8Array.of(1, 2, 3, 4) })));
-            const unreadable = yield* Effect.fromOption(Option.liftPredicate(bad, Schema.is(TypographyError)));
+            const unreadable = yield* Option.liftPredicate(bad, Schema.is(TypographyError)).pipe(Effect.fromOption);
             assert.deepStrictEqual([unreadable.reason._tag, unreadable[ErrorReporter.severity], unreadable[ErrorReporter.ignore]], ['Unreadable', 'Warn', false]);
 
             const missing = yield* Effect.flip(Face.open(Face.Source.make({ data: INTER_WOFF2, postscriptName: Option.some('NoSuchInstance-Bold') })));

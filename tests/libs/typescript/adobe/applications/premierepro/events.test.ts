@@ -3,11 +3,11 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { events } from '@rasm/premierepro/events';
 import { Effect, Fiber, Stream, Struct } from 'effect';
 import { vi } from 'vitest';
-import { FakePremierePro } from '#/fake-premiere-pro';
+import { FakePremierePro, premiereProTestLayer } from '#/fake-premiere-pro';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakePremierePro.layer, { buildPerTest: true })('events', (it) => {
+layer(premiereProTestLayer, { buildPerTest: true })('events', (it) => {
     it.effect(
         'reports every project and sequence event by its name, a numeric one as text, then stops listening',
         Effect.fnUntraced(function* () {

@@ -3,11 +3,11 @@ import { assertSome } from '@effect/vitest/utils';
 import { Illustrator } from '@rasm/illustrator/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Array, Effect, Option, Struct } from 'effect';
-import { FakeIllustrator } from '#/fake-illustrator';
+import { FakeIllustrator, illustratorTestLayer } from '#/fake-illustrator';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeIllustrator.layer, { buildPerTest: true })('Illustrator', (it) => {
+layer(illustratorTestLayer, { buildPerTest: true })('Illustrator', (it) => {
     it.effect(
         'resolves documents by path, artboards and layers by index, and page items by UUID',
         Effect.fnUntraced(function* () {

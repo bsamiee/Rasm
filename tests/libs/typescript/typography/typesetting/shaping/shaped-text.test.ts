@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { Digits } from '@rasm/format/digits';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
@@ -167,15 +167,16 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('ShapedText', (methods) => {
 
     methods.effect(
         'moves a mark below its base down and a mark above it up by the mark offset, both along x',
-        Effect.fnUntraced(function* () {
+        Effect.fnUntraced(function* (context) {
             const face = yield* Face.open(RECTANGLES);
             const run = ShapedText.Run.make({ text: 'a\u0323\u0301' });
             const placed = ShapedText.of(face, run, CharacterStyle.make({ size: 20 })).glyphs;
             const moved = ShapedText.of(face, run, CharacterStyle.make({ size: 20, marks: { x: 0.125, y: 0.25 } })).glyphs;
-            expect(Array.zipWith(moved, placed, (after, before) => [after.xOffset - before.xOffset, after.yOffset - before.yOffset])).toEqual([
+
+            context.expect(Array.zipWith(moved, placed, (after, before) => [after.xOffset - before.xOffset, after.yOffset - before.yOffset])).toStrictEqual([
                 [0, 0],
-                [expect.closeTo(2.5, 12), expect.closeTo(-5, 12)],
-                [expect.closeTo(2.5, 12), expect.closeTo(5, 12)],
+                [context.expect.closeTo(2.5, 12), context.expect.closeTo(-5, 12)],
+                [context.expect.closeTo(2.5, 12), context.expect.closeTo(5, 12)],
             ]);
         }),
     );

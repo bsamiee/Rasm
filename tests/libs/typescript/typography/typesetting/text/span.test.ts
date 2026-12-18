@@ -8,7 +8,7 @@ it.each([
     { start: 3, end: 3, decoded: Option.some(Span.make({ start: 3, end: 3 })) },
     { start: 3, end: 2, decoded: Option.none() },
 ])('decodes a span from $start to $end only when its start does not pass its end', ({ start, end, decoded }) => {
-    assert.deepStrictEqual(Schema.decodeUnknownOption(Span)({ start, end }), decoded);
+    assert.deepStrictEqual(Schema.decodeOption(Span)({ start, end }), decoded);
 });
 
 it.each([

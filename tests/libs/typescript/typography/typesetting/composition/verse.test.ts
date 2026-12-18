@@ -50,8 +50,8 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
 
     methods.effect.each([
         { direction: 'left-to-right', texts: ['AAA', 'A A'] as const, offsets: [6, 22] },
-        { direction: 'right-to-left', texts: ['\u05d0\u05d0\u05d0', '\u05d0 \u05d0'] as const, offsets: [22, 6] },
-        { direction: 'left-to-right with a right-to-left second hemistich', texts: ['AAA', '\u05d0 \u05d0'] as const, offsets: [6, 22] },
+        { direction: 'right-to-left', texts: ['\u05D0\u05D0\u05D0', '\u05D0 \u05D0'] as const, offsets: [22, 6] },
+        { direction: 'left-to-right with a right-to-left second hemistich', texts: ['AAA', '\u05D0 \u05D0'] as const, offsets: [6, 22] },
     ])(
         'puts the first hemistich of a $direction verse on its starting side',
         Effect.fnUntraced(function* ({ texts, offsets }) {

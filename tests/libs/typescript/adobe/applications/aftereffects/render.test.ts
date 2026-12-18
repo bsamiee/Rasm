@@ -6,7 +6,7 @@ import { SearchError } from '@rasm/search/errors';
 import { hostValue } from '@rasm/testing/adobe/host-value';
 import { Effect } from 'effect';
 import { vi } from 'vitest';
-import { FakeAfterEffects } from '#/fake-after-effects';
+import { FakeAfterEffects, afterEffectsTestLayer } from '#/fake-after-effects';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ const WRITTEN = hostValue<Parameters<typeof render>[1]>({ nativePath: '/plugin/f
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeAfterEffects.layer, { buildPerTest: true })('render', (it) => {
+layer(afterEffectsTestLayer, { buildPerTest: true })('render', (it) => {
     it.effect(
         'saves the frame at the current time in full resolution, then restores the preview resolution',
         Effect.fnUntraced(function* () {

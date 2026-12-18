@@ -9,7 +9,7 @@ import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { UxpHost } from '@rasm/uxp/host';
 import { Effect, Layer, Path } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign } from '#/fake-indesign';
+import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -17,7 +17,7 @@ const FILES = UxpHost.of({ uxp: hostValue<UxpHost['Service']['uxp']>({}), fs: ho
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(Layer.merge(FakeInDesign.layer, nodeLayer), { buildPerTest: true })('render', (it) => {
+layer(Layer.merge(inDesignTestLayer, nodeLayer), { buildPerTest: true })('render', (it) => {
     it.effect(
         'refuses a master spread page before exporting anything',
         Effect.fnUntraced(function* () {

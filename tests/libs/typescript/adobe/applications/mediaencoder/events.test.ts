@@ -4,11 +4,11 @@ import { events } from '@rasm/mediaencoder/events';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
-import { FakeMediaEncoder } from '#/fake-media-encoder';
+import { FakeMediaEncoder, mediaEncoderTestLayer } from '#/fake-media-encoder';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeMediaEncoder.layer, { buildPerTest: true })('events', (it) => {
+layer(mediaEncoderTestLayer, { buildPerTest: true })('events', (it) => {
     it.effect.each([
         { event: 'ENCODE_COMPLETE_EVENT', payload: { jobId: 'j1', isOkToMoveFile: true }, target: Option.some('/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]'), detail: Option.some({ isOkToMoveFile: true }) },
         { event: 'MEDIA_ITEM_CREATED_EVENT', payload: { jobId: 'removed', status: 5 }, target: Option.none(), detail: Option.some({ status: 5 }) },

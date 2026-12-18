@@ -50,10 +50,10 @@ class FakePremierePro extends Context.Service<FakePremierePro>()('@rasm/test-pre
         vi.stubGlobal('require', hostRequire({ premierepro: module }));
         return { ...module, sequences, emitter };
     }),
-}) {
-    static readonly layer = Layer.effect(PremierePro, PremierePro.make).pipe(Layer.merge(Path.layer), Layer.provideMerge(Layer.effect(FakePremierePro, FakePremierePro.make)));
-}
+}) {}
+
+const premiereProTestLayer = Layer.effect(PremierePro, PremierePro.make).pipe(Layer.merge(Path.layer), Layer.provideMerge(Layer.effect(FakePremierePro, FakePremierePro.make)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakePremierePro };
+export { FakePremierePro, premiereProTestLayer };

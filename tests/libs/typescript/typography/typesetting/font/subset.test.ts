@@ -9,7 +9,7 @@ import { Digest } from 'effect/crypto';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
-const SERVICES = Layer.merge(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), Layer.effect(Subset, Subset.make));
+const SERVICES = Face.layer(32).pipe(Layer.provideMerge(Digest.layerWebCrypto), Layer.merge(Layer.effect(Subset, Subset.make)));
 const DIGITS_AV = [0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x41, 0x56];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

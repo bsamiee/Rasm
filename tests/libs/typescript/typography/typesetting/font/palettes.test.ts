@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
@@ -8,7 +8,11 @@ import { Digest } from 'effect/crypto';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SRGB = Color.gamuts.sRGB.space;
-const [RED, BLUE, GREEN, YELLOW, WHITE] = [Color.of(SRGB, [1, 0, 0]), Color.of(SRGB, [0, 0, 1]), Color.of(SRGB, [0, 1, 0]), Color.of(SRGB, [1, 1, 0]), Color.of(SRGB, [1, 1, 1])];
+const RED = Color.of(SRGB, [1, 0, 0]);
+const BLUE = Color.of(SRGB, [0, 0, 1]);
+const GREEN = Color.of(SRGB, [0, 1, 0]);
+const YELLOW = Color.of(SRGB, [1, 1, 0]);
+const WHITE = Color.of(SRGB, [1, 1, 1]);
 const LABELLED = Face.Source.make({
     data: syntheticFont(
         {},
@@ -57,14 +61,16 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Palettes', (methods) => {
     );
 
     methods.effect.each([
-        { mix: [{ palette: { base: 0 }, weight: 0.75 }, { palette: { base: 1 }, weight: 0.25 }] as const, gray: 0.131_499_4, alpha: 1 },
-        { mix: [{ palette: { base: 0 }, weight: 0.75 }, { palette: { base: 1 } }] as const, gray: 0.131_499_4, alpha: 1 },
-        { mix: [{ palette: { base: 0 }, weight: 0.3 }, { palette: { base: 1 }, weight: 0.2 }] as const, gray: 0.280_604_2, alpha: 0.5 },
+        { mix: [{ palette: { base: 0 }, weight: 0.75 }, { palette: { base: 1 }, weight: 0.25 }] as const, gray: 0.1314994, alpha: 1 },
+        { mix: [{ palette: { base: 0 }, weight: 0.75 }, { palette: { base: 1 } }] as const, gray: 0.1314994, alpha: 1 },
+        { mix: [{ palette: { base: 0 }, weight: 0.3 }, { palette: { base: 1 }, weight: 0.2 }] as const, gray: 0.2806042, alpha: 0.5 },
     ])(
         'mixes black into white by $mix in OKLab as palette-mix() does, a weight sum under 1 scaling alpha',
-        Effect.fnUntraced(function* ({ mix, gray, alpha }) {
+        Effect.fnUntraced(function* ({ mix, gray, alpha }, context) {
             const mixed = (yield* Face.open(GRAYS)).palettes.select({ mix });
-            expect(mixed.map((color) => ({ coords: color.to(SRGB).coords, alpha: color.alpha }))).toEqual([{ coords: [expect.closeTo(gray, 6), expect.closeTo(gray, 6), expect.closeTo(gray, 6)], alpha }]);
+            const nearGray = context.expect.closeTo(gray, 6);
+
+            context.expect(mixed.map((color) => ({ coords: color.to(SRGB).coords, alpha: color.alpha }))).toStrictEqual([{ coords: [nearGray, nearGray, nearGray], alpha }]);
         }),
     );
 });

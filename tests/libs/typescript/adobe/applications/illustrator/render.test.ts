@@ -5,7 +5,7 @@ import { SearchError } from '@rasm/search/errors';
 import { hostValue } from '@rasm/testing/adobe/host-value';
 import type { File } from 'adobe:uxp';
 import { Array, Effect, Option } from 'effect';
-import { FakeIllustrator } from '#/fake-illustrator';
+import { FakeIllustrator, illustratorTestLayer } from '#/fake-illustrator';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ const WRITTEN = hostValue<File>({ nativePath: '/tmp/preview.png' });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeIllustrator.layer, { buildPerTest: true })('render', (it) => {
+layer(illustratorTestLayer, { buildPerTest: true })('render', (it) => {
     it.effect.each([
         { target: '/document[0]/artboard[1]', captured: ['/art/A.ai', [11, 230, 510, 25]] },
         { target: '/document[1]/pageItem[@uuid="item-b"]', captured: ['/art/B.ai', [-20, 65, 25, -10]] },

@@ -4,7 +4,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { render } from '@rasm/premierepro/render';
 import { SearchError } from '@rasm/search/errors';
 import { Effect } from 'effect';
-import { FakePremierePro } from '#/fake-premiere-pro';
+import { FakePremierePro, premiereProTestLayer } from '#/fake-premiere-pro';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ const WRITTEN = { name: 'rendered.png', nativePath: '/plugin-temp/rendered.png' 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakePremierePro.layer, { buildPerTest: true })('render', (it) => {
+layer(premiereProTestLayer, { buildPerTest: true })('render', (it) => {
     it.effect(
         'exports the frame at the player position, in the size of its sequence, to the written file',
         Effect.fnUntraced(function* () {

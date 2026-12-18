@@ -3,11 +3,11 @@ import { Handlers } from '@rasm/indesign/requests/handlers';
 import { RequestPayloads } from '@rasm/indesign/requests/payloads';
 import { Effect, Exit, Option, Schema } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign } from '#/fake-indesign';
+import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeInDesign.layer, { buildPerTest: true })('Handlers.findChange', (it) => {
+layer(inDesignTestLayer, { buildPerTest: true })('Handlers.findChange', (it) => {
     it.effect.each([
         { outcome: 'a match', search: () => [FakeInDesign.domObject('Text', '/story[0]/text[2]', { contents: 'needle', parentTextFrames: [] })], matches: Option.some([{ specifier: '/story[0]/text[2]', text: Option.some('needle'), page: Option.none() }]) },
         {

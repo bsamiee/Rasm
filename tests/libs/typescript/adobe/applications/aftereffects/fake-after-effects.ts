@@ -46,10 +46,10 @@ class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-a
         vi.stubGlobal('require', hostRequire({ aftereffects: { app, CompItem, FolderItem, FootageItem, ToolType: { Tool_Pen: 7, Tool_Arrow: 13 } } }));
         return { app, comp, other, folder, footage };
     }),
-}) {
-    static readonly layer = Layer.effect(AfterEffects, AfterEffects.make).pipe(Layer.provideMerge(Layer.effect(FakeAfterEffects, FakeAfterEffects.make)));
-}
+}) {}
+
+const afterEffectsTestLayer = Layer.effect(AfterEffects, AfterEffects.make).pipe(Layer.provideMerge(Layer.effect(FakeAfterEffects, FakeAfterEffects.make)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakeAfterEffects };
+export { FakeAfterEffects, afterEffectsTestLayer };

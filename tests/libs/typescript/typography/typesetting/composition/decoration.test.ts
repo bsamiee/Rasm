@@ -49,8 +49,8 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
         { text: 'ApA', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'none' as const, segments: [{ start: 0, end: 12, position: -1.5, thickness: 1 }] },
         { text: 'ApA', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'auto' as const, segments: [{ start: 0, end: 4, position: -1.5, thickness: 1 }, { start: 8, end: 12, position: -1.5, thickness: 1 }] },
         { text: 'ApA', name: 'line-through', kind: Decoration.Kind.LineThrough({ offset: 0 }), skipInk: 'all' as const, segments: [{ start: 0, end: 12, position: 2.5, thickness: 1 }] },
-        { text: '\u4e00', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'auto' as const, segments: [{ start: 0, end: 8, position: -1.5, thickness: 1 }] },
-        { text: '\u4e00', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'all' as const, segments: [{ start: 0, end: 2, position: -1.5, thickness: 1 }, { start: 6, end: 8, position: -1.5, thickness: 1 }] },
+        { text: '\u4E00', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'auto' as const, segments: [{ start: 0, end: 8, position: -1.5, thickness: 1 }] },
+        { text: '\u4E00', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'all' as const, segments: [{ start: 0, end: 2, position: -1.5, thickness: 1 }, { start: 6, end: 8, position: -1.5, thickness: 1 }] },
     ])(
         'draws the $name of $text with text-decoration-skip-ink $skipInk, leaving one thickness of gap on each side of crossed ink',
         Effect.fnUntraced(function* ({ text, kind, skipInk, segments }) {

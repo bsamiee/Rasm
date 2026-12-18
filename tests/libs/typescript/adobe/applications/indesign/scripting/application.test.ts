@@ -3,11 +3,11 @@ import { InDesign } from '@rasm/indesign/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Array, Effect, Option } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign } from '#/fake-indesign';
+import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeInDesign.layer, { buildPerTest: true })('InDesign', (it) => {
+layer(inDesignTestLayer, { buildPerTest: true })('InDesign', (it) => {
     it.effect(
         'refuses an id path InDesign resolves to an object of another kind',
         Effect.fnUntraced(function* () {

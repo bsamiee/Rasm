@@ -67,10 +67,10 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
         vi.stubGlobal('require', hostRequire({ photoshop: { app, action, core } }));
         return { app, action, core, context, document, ready: Deferred.await(ready), listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
     }),
-}) {
-    static readonly layer = Layer.effect(Photoshop, Photoshop.make).pipe(Layer.provideMerge(Layer.effect(FakePhotoshop, FakePhotoshop.make)));
-}
+}) {}
+
+const photoshopTestLayer = Layer.effect(Photoshop, Photoshop.make).pipe(Layer.provideMerge(Layer.effect(FakePhotoshop, FakePhotoshop.make)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakePhotoshop };
+export { FakePhotoshop, photoshopTestLayer };

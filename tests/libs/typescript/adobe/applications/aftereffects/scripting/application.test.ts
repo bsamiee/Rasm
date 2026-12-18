@@ -4,11 +4,11 @@ import { AfterEffects } from '@rasm/aftereffects/scripting/application';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Effect, Option, Struct } from 'effect';
-import { FakeAfterEffects } from '#/fake-after-effects';
+import { FakeAfterEffects, afterEffectsTestLayer } from '#/fake-after-effects';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeAfterEffects.layer, { buildPerTest: true })('AfterEffects', (it) => {
+layer(afterEffectsTestLayer, { buildPerTest: true })('AfterEffects', (it) => {
     it.effect(
         'resolves zero-based specifier indexes over the one-based items and layers of a project',
         Effect.fnUntraced(function* () {

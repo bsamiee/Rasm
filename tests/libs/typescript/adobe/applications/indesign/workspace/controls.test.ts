@@ -2,11 +2,11 @@ import { assert, layer } from '@effect/vitest';
 import { Controls } from '@rasm/indesign/workspace/controls';
 import { Effect } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign } from '#/fake-indesign';
+import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeInDesign.layer, { buildPerTest: true })('Controls', (it) => {
+layer(inDesignTestLayer, { buildPerTest: true })('Controls', (it) => {
     it.effect(
         'reads the tool hint as text, decoding entities, collapsing whitespace, and keeping its line breaks',
         Effect.fnUntraced(function* () {

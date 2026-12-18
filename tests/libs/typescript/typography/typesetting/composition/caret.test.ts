@@ -42,9 +42,9 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     methods.effect.each([
         { text: 'ABA', positions: [{ offset: 0, x: 0, level: 0 }, { offset: 1, x: 4, level: 0 }, { offset: 2, x: 10, level: 0 }, { offset: 3, x: 14, level: 0 }] },
         { text: 'A\u0301B', positions: [{ offset: 0, x: 0, level: 0 }, { offset: 2, x: 4, level: 0 }, { offset: 3, x: 10, level: 0 }] },
-        { text: 'A\u03b1', positions: [{ offset: 0, x: 0, level: 0 }, { offset: 1, x: 4, level: 0 }, { offset: 2, x: 6, level: 0 }] },
+        { text: 'A\u03B1', positions: [{ offset: 0, x: 0, level: 0 }, { offset: 1, x: 4, level: 0 }, { offset: 2, x: 6, level: 0 }] },
         {
-            text: 'AB \u05d0\u05d1',
+            text: 'AB \u05D0\u05D1',
             positions: [
                 { offset: 0, x: 0, level: 0 },
                 { offset: 1, x: 4, level: 0 },
@@ -86,7 +86,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     ] as const)(
         'resolves a hit at x $x on a left-to-right line ending in right-to-left text to the nearest grapheme edge',
         Effect.fnUntraced(function* ({ x, hit }) {
-            assert.deepStrictEqual((yield* caretOf('AB \u05d0\u05d1')).hit(x), hit);
+            assert.deepStrictEqual((yield* caretOf('AB \u05D0\u05D1')).hit(x), hit);
         }),
     );
 
@@ -97,7 +97,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     ])(
         'highlights the logical selection [$start, $end) as visual ranges across a UAX #9 direction change',
         Effect.fnUntraced(function* ({ start, end, ranges }) {
-            assert.deepStrictEqual((yield* caretOf('AB \u05d0\u05d1')).selection(Span.make({ start, end })), ranges);
+            assert.deepStrictEqual((yield* caretOf('AB \u05D0\u05D1')).selection(Span.make({ start, end })), ranges);
         }),
     );
 

@@ -3,11 +3,11 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Photoshop } from '@rasm/photoshop/scripting/application';
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Schema } from 'effect';
-import { FakePhotoshop } from '#/fake-photoshop';
+import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakePhotoshop.layer, { buildPerTest: true })('Photoshop', (it) => {
+layer(photoshopTestLayer, { buildPerTest: true })('Photoshop', (it) => {
     it.effect(
         'refuses a batch under the command whose reply is an Action Manager error, not the first command',
         Effect.fnUntraced(function* () {

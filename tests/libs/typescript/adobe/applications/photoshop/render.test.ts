@@ -4,7 +4,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { render } from '@rasm/photoshop/render';
 import { hostValue } from '@rasm/testing/adobe/host-value';
 import { Effect } from 'effect';
-import { FakePhotoshop } from '#/fake-photoshop';
+import { FakePhotoshop, photoshopTestLayer } from '#/fake-photoshop';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ const nest = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhot
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakePhotoshop.layer, { buildPerTest: true })('render', (it) => {
+layer(photoshopTestLayer, { buildPerTest: true })('render', (it) => {
     it.effect(
         'hides every layer outside a nested layer and its ancestors in a duplicate, crops it to the layer, and saves a PNG copy',
         Effect.fnUntraced(function* () {

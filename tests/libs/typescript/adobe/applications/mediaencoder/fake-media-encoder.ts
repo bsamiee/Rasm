@@ -45,10 +45,10 @@ class FakeMediaEncoder extends Context.Service<FakeMediaEncoder>()('@rasm/test-m
         vi.stubGlobal('require', hostRequire({ mediaencoder: module }));
         return { ...module, queue, folder, job, progressItems, presets };
     }),
-}) {
-    static readonly layer = Layer.effect(MediaEncoder, MediaEncoder.make).pipe(Layer.provideMerge(Layer.effect(FakeMediaEncoder, FakeMediaEncoder.make)));
-}
+}) {}
+
+const mediaEncoderTestLayer = Layer.effect(MediaEncoder, MediaEncoder.make).pipe(Layer.provideMerge(Layer.effect(FakeMediaEncoder, FakeMediaEncoder.make)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakeMediaEncoder };
+export { FakeMediaEncoder, mediaEncoderTestLayer };

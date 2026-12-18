@@ -101,7 +101,10 @@ it.effect(
     'releases a subset face, input, and plan once each however often each is destroyed',
     Effect.fnUntraced(function* () {
         const { wasm } = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const counted = { ...wasm, hb_face_destroy: vi.fn(wasm.hb_face_destroy), hb_subset_input_destroy: vi.fn(wasm.hb_subset_input_destroy), hb_subset_plan_destroy: vi.fn(wasm.hb_subset_plan_destroy) };
+        const counted = { ...wasm };
+        const destroyFace = vi.spyOn(counted, 'hb_face_destroy');
+        const destroyInput = vi.spyOn(counted, 'hb_subset_input_destroy');
+        const destroyPlan = vi.spyOn(counted, 'hb_subset_plan_destroy');
         const face = new SubsetFace(counted, SOURCE, 0);
         const input = new SubsetInput(counted, counted.hb_subset_input_create_or_fail());
         const plan = new SubsetPlan(counted, counted.hb_subset_plan_create_or_fail(face.ptr, input.ptr));
@@ -111,7 +114,7 @@ it.effect(
         input.destroy();
         face.destroy();
         face.destroy();
-        assert.deepStrictEqual([counted.hb_face_destroy.mock.calls, counted.hb_subset_input_destroy.mock.calls, counted.hb_subset_plan_destroy.mock.calls], [[[face.ptr]], [[input.ptr]], [[plan.ptr]]]);
+        assert.deepStrictEqual([destroyFace.mock.calls, destroyInput.mock.calls, destroyPlan.mock.calls], [[[face.ptr]], [[input.ptr]], [[plan.ptr]]]);
     }),
 );
 

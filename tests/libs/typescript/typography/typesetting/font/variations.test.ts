@@ -30,7 +30,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Variations', (methods) => {
         { weight: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 })) },
         Effect.fnUntraced(function* ({ weight }) {
             const inter = yield* Face.open(INTER);
-            assert.deepStrictEqual(Variations.resolve(inter, CharacterStyle.make({ weight })), { wght: Math.min(900, Math.max(100, weight)) });
+            assert.deepStrictEqual(Variations.resolve(inter, CharacterStyle.make({ weight })), { wght: weight < 100 ? 100 : weight > 900 ? 900 : weight });
         }),
     );
 

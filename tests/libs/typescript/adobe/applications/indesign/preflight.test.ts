@@ -2,11 +2,11 @@ import { assert, layer } from '@effect/vitest';
 import { preflight } from '@rasm/indesign/preflight';
 import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
-import { FakeInDesign } from '#/fake-indesign';
+import { FakeInDesign, inDesignTestLayer } from '#/fake-indesign';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeInDesign.layer, { buildPerTest: true })('preflight', (it) => {
+layer(inDesignTestLayer, { buildPerTest: true })('preflight', (it) => {
     it.effect(
         'nests each error under the nearest row above it one level shallower, and removes the process it added',
         Effect.fnUntraced(function* () {

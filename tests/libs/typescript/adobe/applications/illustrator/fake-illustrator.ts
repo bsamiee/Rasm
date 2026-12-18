@@ -46,10 +46,10 @@ class FakeIllustrator extends Context.Service<FakeIllustrator>()('@rasm/test-ill
         vi.stubGlobal('ImageCaptureOptions', Object);
         return { app, documents };
     }),
-}) {
-    static readonly layer = Layer.effect(Illustrator, Illustrator.make).pipe(Layer.provideMerge(Layer.effect(FakeIllustrator, FakeIllustrator.make)));
-}
+}) {}
+
+const illustratorTestLayer = Layer.effect(Illustrator, Illustrator.make).pipe(Layer.provideMerge(Layer.effect(FakeIllustrator, FakeIllustrator.make)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { FakeIllustrator };
+export { FakeIllustrator, illustratorTestLayer };

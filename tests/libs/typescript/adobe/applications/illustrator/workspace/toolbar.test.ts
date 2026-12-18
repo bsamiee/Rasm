@@ -3,11 +3,11 @@ import { toolbar } from '@rasm/illustrator/workspace/toolbar';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Effect, Schema } from 'effect';
 import { vi } from 'vitest';
-import { FakeIllustrator } from '#/fake-illustrator';
+import { FakeIllustrator, illustratorTestLayer } from '#/fake-illustrator';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(FakeIllustrator.layer, { buildPerTest: true })('toolbar', (it) => {
+layer(illustratorTestLayer, { buildPerTest: true })('toolbar', (it) => {
     it.effect(
         'reads the tool it selected',
         Effect.fnUntraced(function* () {
