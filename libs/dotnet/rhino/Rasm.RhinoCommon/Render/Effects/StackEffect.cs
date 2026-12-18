@@ -63,7 +63,6 @@ public static class StackEffect {
 
     public static IO<Unit> Write<TSelf>(RhinoDoc doc, EffectChain stack, params Seq<Step<RenderSettings>> steps)
         where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new()
-        => from edit in IO.lift(ListEdit.State<TSelf, EffectChain>(stack))
-           from written in RenderSettingsSource.Edit(doc, [EffectList.Staged(edit), ChannelRequest.Including(stack.Channels), .. steps])
-           select written;
+        => IO.lift(ListEdit.State<TSelf, EffectChain>(stack))
+            .Bind(edit => RenderSettingsSource.Edit(doc, [EffectList.Staged(edit), ChannelRequest.Including(stack.Channels), .. steps]));
 }
