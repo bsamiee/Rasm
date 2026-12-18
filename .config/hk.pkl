@@ -595,6 +595,7 @@ local configured: Mapping<String, Step> = new {
         ".editorconfig",
         ".config/dotnet/.globalconfig",
         ".config/dotnet/Analyzers.targets",
+        ".config/dotnet/MemberRoles.Workspace.txt",
         "products/developer/roslyn/taraz/**",
       )
     batch = true

@@ -71,14 +71,22 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
     );
 
     methods.effect(
-        'handles nowrap, tabs with decimal alignment and dot leaders, drop caps, optical margins, and hyphenateLimitChars',
+        'keeps a nowrap paragraph on one line however narrow the measure',
         Effect.fnUntraced(function* () {
             const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-
             const nowrap = yield* makeParagraph('alpha beta gamma delta', inter, { paragraph: ParagraphStyle.make({ whiteSpace: { collapse: 'collapse', wrap: 'nowrap' } }) });
-            assert.strictEqual(nowrap.compose(60).length, 1);
 
-            const tabbed = yield* makeParagraph('Item\t12.50\tEnd', inter, {
+            assert.strictEqual(nowrap.compose(60).length, 1);
+        }),
+    );
+
+    methods.effect(
+        'aligns the decimal point of a tabbed figure on its character stop and ends the line at the end stop',
+        Effect.fnUntraced(function* () {
+            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+            const text = 'Item\t12.50\tEnd';
+            const point = text.indexOf('.');
+            const tabbed = yield* makeParagraph(text, inter, {
                 paragraph: ParagraphStyle.make({
                     whiteSpace: { collapse: 'preserve', wrap: 'wrap' },
                     tabs: {
@@ -90,73 +98,112 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
                     },
                 }),
             });
-            const [tabLine] = tabbed.compose(260);
-            assert.closeTo(tabLine.advance(), 220, 1e-6);
-            const decimal = tabLine
-                .placed()
-                .filter(({ run }) => run.span.contains('Item\t12'.length))
-                .flatMap(({ glyphs }) => glyphs)
-                .find(({ cluster }) => cluster === 'Item\t12'.length);
-            assert.isDefined(decimal);
+            const [line] = tabbed.compose(260);
+            const decimal = yield* Effect.fromNullishOr(
+                line
+                    .placed()
+                    .flatMap(({ glyphs }) => glyphs)
+                    .find(({ cluster }) => cluster === point),
+            );
+
+            assert.closeTo(line.advance(), 220, 1e-6);
             assert.closeTo(decimal.pen.x + decimal.xOffset, 120, 1e-6);
-
-            const dropCap = yield* makeParagraph(PROSE, inter, { paragraph: ParagraphStyle.make({ initialLetter: Option.some({ size: 3, sink: Option.some(3) }) }) });
-            const dropLines = dropCap.compose(200);
-            assert.isAbove(dropLines.length, 3);
-            const [firstDrop, secondDrop] = dropLines;
-            assert.isDefined(secondDrop);
-            assert.isAbove(secondDrop.offset, firstDrop.offset);
-
-            const optical = yield* makeParagraph('"Typography," said the printer.', inter, { paragraph: ParagraphStyle.make({ margins: { _tag: 'Optical', hanging: 'all-line-edges' } }) });
-            const [opticalLine] = optical.compose(400);
-            assert.isAbove(opticalLine.hang.start, 0);
-
-            const limited = yield* makeParagraph('internationalization', inter, { paragraph: ParagraphStyle.make({ hyphens: 'auto', hyphenateLimitChars: { word: Option.some(25), before: Option.none(), after: Option.none() } }) });
-            assert.isFalse(limited.breaks.breaks.some((point) => point._tag === 'Hyphenation'));
         }),
     );
 
     methods.effect(
-        'justifies prose with word/letter/glyph/wdth mechanisms, elongates Arabic with Tatweel and Stretched kashida, and applies French punctuation autospace',
+        'indents the lines an initial letter sinks into and no line after them',
+        Effect.fnUntraced(function* () {
+            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+            const dropCap = yield* makeParagraph(PROSE, inter, { paragraph: ParagraphStyle.make({ initialLetter: Option.some({ size: 3, sink: Option.some(3) }) }) });
+            const [, second, third, fourth] = dropCap.compose(200);
+
+            assert.isAbove(yield* Effect.fromNullishOr(second?.offset), 0);
+            assert.strictEqual(third?.offset, second?.offset);
+            assert.strictEqual(fourth?.offset, 0);
+        }),
+    );
+
+    methods.effect.each([
+        { margins: { _tag: 'Optical', hanging: 'all-line-edges' }, hangs: true },
+        { margins: { _tag: 'Flush' }, hangs: false },
+    ] as const)(
+        'hangs an opening quote past the start edge only under $margins._tag margins',
+        Effect.fnUntraced(function* ({ margins, hangs }) {
+            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+            const quoted = yield* makeParagraph('"Typography," said the printer.', inter, { paragraph: ParagraphStyle.make({ margins }) });
+            const [line] = quoted.compose(400);
+
+            assert.strictEqual(line.hang.start > 0, hangs);
+        }),
+    );
+
+    methods.effect.each([
+        { word: 20, hyphenates: true },
+        { word: 21, hyphenates: false },
+    ])(
+        'hyphenates the 20-letter word internationalization only when the word limit is at most its length, here $word',
+        Effect.fnUntraced(function* ({ word, hyphenates }) {
+            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+            const limited = yield* makeParagraph('internationalization', inter, { paragraph: ParagraphStyle.make({ hyphens: 'auto', hyphenateLimitChars: { word: Option.some(word), before: Option.none(), after: Option.none() } }) });
+
+            assert.strictEqual(
+                limited.breaks.breaks.some((point) => point._tag === 'Hyphenation'),
+                hyphenates,
+            );
+        }),
+    );
+
+    methods.effect(
+        'fills a justified line of prose to its measure',
         Effect.fnUntraced(function* () {
             const flex = yield* Face.open(Face.Source.make({ data: GOOGLE_SANS_WOFF2 }));
             const justified = yield* makeParagraph(PROSE, flex, { paragraph: ParagraphStyle.make({ alignment: { _tag: 'Justified', last: 'start', single: 'justified' }, spacing: { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } }) });
-            const [firstJustified] = justified.compose(200);
-            assert.closeTo(firstJustified.advance(), 200, 4);
+            const [first] = justified.compose(200);
 
-            const arabicData = syntheticFont({
-                family: 'ArabicProbe',
-                glyphs: [
-                    { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
-                    { name: 'alef', unicode: 0x06_27, advance: 400, right: 300, top: 700 },
-                    { name: 'beh', unicode: 0x06_28, advance: 600, right: 500, top: 500 },
-                    { name: 'teh', unicode: 0x06_2a, advance: 600, right: 500, top: 500 },
-                    { name: 'seen', unicode: 0x06_33, advance: 700, right: 600, top: 500 },
-                    { name: 'tatweel', unicode: 0x06_40, advance: 200, right: 200, top: 150 },
-                    { name: 'lam', unicode: 0x06_44, advance: 500, right: 400, top: 700 },
-                    { name: 'meem', unicode: 0x06_45, advance: 600, right: 500, top: 500 },
-                ],
-            });
-            const arabicFace = yield* Face.open(Face.Source.make({ data: arabicData }));
-            const arabicText = 'سلام بسلام';
-            const { Tatweel, Stretched } = ParagraphStyle.fields.kashida.schema.cases;
-            const character = CharacterStyle.make({ size: 20, language: Option.some('ar') });
-            const paragraphs = yield* Effect.forEach([Tatweel, Stretched], ({ make }) =>
-                makeParagraph(arabicText, arabicFace, { paragraph: ParagraphStyle.make({ direction: Option.some('RTL'), alignment: { _tag: 'Justified', last: 'justified', single: 'justified' }, kashida: make({ lower: 1, upper: 6 }) }), character }),
+            assert.closeTo(first.advance(), 200, 4);
+        }),
+    );
+
+    methods.effect.each(['Tatweel', 'Stretched'] as const)(
+        'elongates Arabic letters with %s kashida to fill a justified line',
+        Effect.fnUntraced(function* (kashida) {
+            const arabic = yield* Face.open(
+                Face.Source.make({
+                    data: syntheticFont({
+                        family: 'ArabicProbe',
+                        glyphs: [
+                            { name: 'space', unicode: 0x20, advance: 250, right: 0, top: 0 },
+                            { name: 'alef', unicode: 0x06_27, advance: 400, right: 300, top: 700 },
+                            { name: 'beh', unicode: 0x06_28, advance: 600, right: 500, top: 500 },
+                            { name: 'seen', unicode: 0x06_33, advance: 700, right: 600, top: 500 },
+                            { name: 'tatweel', unicode: 0x06_40, advance: 200, right: 200, top: 150 },
+                            { name: 'lam', unicode: 0x06_44, advance: 500, right: 400, top: 700 },
+                            { name: 'meem', unicode: 0x06_45, advance: 600, right: 500, top: 500 },
+                        ],
+                    }),
+                }),
             );
-            const [natural] = paragraphs;
-            assert.isDefined(natural);
-            const measure = natural.measure(Infinity).width + 32;
-            paragraphs.forEach((paragraph) => {
-                const [line] = paragraph.compose(measure);
-                assert.isAbove(line.addedWidths.kashida, 0);
+            const paragraph = yield* makeParagraph('سلام بسلام', arabic, {
+                paragraph: ParagraphStyle.make({ direction: Option.some('RTL'), alignment: { _tag: 'Justified', last: 'justified', single: 'justified' }, kashida: ParagraphStyle.fields.kashida.schema.cases[kashida].make({ lower: 1, upper: 6 }) }),
+                character: CharacterStyle.make({ size: 20, language: Option.some('ar') }),
             });
+            const measure = paragraph.measure(Infinity).width + 32;
+            const [line] = paragraph.compose(measure);
 
+            assert.isAbove(line.addedWidths.kashida, 0);
+            assert.closeTo(line.advance(), measure, 1e-6);
+        }),
+    );
+
+    methods.effect(
+        'spaces French punctuation by an eighth of an em before each of its two marks and English not at all',
+        Effect.fnUntraced(function* () {
             const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-            const frenchAutospace = { spacing: { _tag: 'Spaced', contexts: ['punctuation'], existing: 'insert' }, size: 0.125 } as const;
-            const frPara = yield* makeParagraph('bonjour; monde!', inter, { character: CharacterStyle.make({ size: 20, language: Option.some('fr'), autospace: frenchAutospace }) });
-            const enPara = yield* makeParagraph('bonjour; monde!', inter, { character: CharacterStyle.make({ size: 20, language: Option.some('en'), autospace: frenchAutospace }) });
-            assert.isAbove(frPara.compose(400)[0].advance(), enPara.compose(400)[0].advance());
+            const autospace = { spacing: { _tag: 'Spaced', contexts: ['punctuation'], existing: 'insert' }, size: 0.125 } as const;
+            const [french = 0, english = 0] = yield* Effect.forEach(['fr', 'en'], (language) => Effect.map(makeParagraph('bonjour; monde!', inter, { character: CharacterStyle.make({ size: 20, language: Option.some(language), autospace }) }), (paragraph) => paragraph.compose(400)[0].advance()));
+
+            assert.closeTo(french - english, 2 * 0.125 * 20, 1e-6);
         }),
     );
 });

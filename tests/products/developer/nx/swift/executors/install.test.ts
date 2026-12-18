@@ -1,13 +1,13 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { constants, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { execPath } from 'node:process';
+import swiftPlugin from '@rasm/nx-swift';
 import { install } from '@rasm/nx-swift/executors/install/executor';
-import { Workspace } from '@rasm/testing-nx/workspace';
+import { Array } from 'effect';
 import { describe, expect, vi } from 'vitest';
-
-const { it } = Workspace;
+import { test } from '#/xcode-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,17 +16,17 @@ const VIEWER = { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const installing = (applications: string) => ({ run: ['sh', '-c', 'for setting; do case $setting in DSTROOT=*) bundle="${setting#DSTROOT=}$0/Viewer.app/Contents/MacOS";; esac; done; mkdir -p "$bundle" && printf new > "$bundle/Viewer"', applications], folder: 'installation' });
+const located = (path: string): string => (existsSync(path) ? realpathSync(path) : join(located(dirname(path)), basename(path)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('install executor', () => {
-    it.for([
+describe(install, () => {
+    test.for([
         { case: 'runs from inside its bundle', bundle: 'Viewer.app', notices: ['stale until relaunch: Viewer'] },
         { case: 'runs from a bundle whose name ends in its name', bundle: 'MyViewer.app', notices: [] },
     ])('asks for a relaunch after an install only where the installed application $case', async ({ bundle, notices }, { workspace, onTestFinished }) => {
-        const installed = join(workspace.root, 'Applications');
         const launched = join(workspace.root, 'Applications', bundle, 'Contents', 'MacOS', 'Viewer');
-        mkdirSync(join(launched, '..'), { recursive: true });
+        mkdirSync(dirname(launched), { recursive: true });
         copyFileSync(execPath, launched, constants.COPYFILE_FICLONE);
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
         const child = spawn(launched, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
@@ -35,13 +35,13 @@ describe('install executor', () => {
         });
         await once(child, 'spawn');
 
-        const { success } = await install({ runs: [installing(installed)] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }));
+        const { success } = await install({ runs: [installing(join(workspace.root, 'Applications'))] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }));
 
         expect({ success, notices: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({ success: true, notices });
     });
 
-    it.for([
-        { case: 'later invocation fails after bundle was written', prior: ['old'], failing: true, executable: 'old' },
+    test.for([
+        { case: 'a later invocation fails after the bundle was written', prior: ['old'], failing: true, executable: 'old' },
         { case: 'every invocation succeeds', prior: ['old'], failing: false, executable: 'new' },
         { case: 'every invocation succeeds with no bundle installed before', prior: [], failing: false, executable: 'new' },
     ])('installs the bundle its invocations archive only as a whole, where $case', async ({ prior, failing, executable }, { workspace }) => {
@@ -54,5 +54,28 @@ describe('install executor', () => {
         const [{ status }] = await Promise.allSettled([install({ runs: [installing(join(workspace.root, 'Applications')), ...(failing ? [{ run: ['false'], folder: 'installation' }] : [])] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }))]);
 
         expect({ status, executable: readFileSync(join(contents, 'Viewer'), 'utf-8') }).toStrictEqual({ status: failing ? 'rejected' : 'fulfilled', executable });
+    });
+
+    test('installs a built application and its symbols into the folders it is given without changing user preferences', async ({ workspace, xcode, onTestFinished }) => {
+        const applications = join(workspace.root, 'installed');
+        const symbols = join(workspace.root, 'symbols');
+        onTestFinished(() => {
+            const registered = readdirSync(workspace.root, { recursive: true, withFileTypes: true })
+                .filter((entry) => entry.isFile() && entry.name === 'registered-launchservices.txt')
+                .flatMap((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf-8').split('\n').filter(Boolean).map(located));
+            Array.match(Array.dedupe(registered), { onEmpty: () => undefined, onNonEmpty: (bundles) => execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-u', ...bundles]) });
+        });
+        vi.stubEnv('CFFIXED_USER_HOME', workspace.root);
+        vi.stubEnv('XDG_CONFIG_HOME', join(workspace.root, '.config'));
+        const graph = await workspace.write(xcode).graph(swiftPlugin, { outputPath: 'dist' });
+
+        const { success } = await workspace.execute(install, { graph, project: 'Viewer', target: 'install' }, { symbols, __unparsed__: [`LOCAL_APPS_DIR=${applications}`, 'DEBUG_INFORMATION_FORMAT=dwarf-with-dsym'] });
+
+        expect({ success, installed: readdirSync(applications), symbols: readdirSync(symbols), preferences: existsSync(join(workspace.root, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist')) }).toStrictEqual({
+            success: true,
+            installed: ['Viewer.app'],
+            symbols: ['Viewer.app.dSYM'],
+            preferences: false,
+        });
     });
 });

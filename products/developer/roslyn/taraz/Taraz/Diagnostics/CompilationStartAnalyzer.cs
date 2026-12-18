@@ -75,10 +75,9 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
             start.RegisterOperationBlockAction(block => Report(action.Find(block), block.ReportDiagnostic));
         foreach (AnalyzerAction.SyntaxTree action in actions.OfType<AnalyzerAction.SyntaxTree>())
             start.RegisterSyntaxTreeAction(tree => Report(action.Find(tree), tree.ReportDiagnostic));
-        foreach (AnalyzerAction.NamedType action in actions.OfType<AnalyzerAction.NamedType>()) {
-            ConcurrentDictionary<ISymbol, ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>>> scopes = new(SymbolEqualityComparer.Default);
+        foreach ((AnalyzerAction.NamedType action, ConcurrentDictionary<ISymbol, ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>>> scopes) in actions
+            .OfType<AnalyzerAction.NamedType>().Select(static action => (action, new ConcurrentDictionary<ISymbol, ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>>>(SymbolEqualityComparer.Default))))
             start.RegisterSymbolStartAction(type => Register(type, action, scopes), SymbolKind.NamedType);
-        }
 
         foreach (AnalyzerAction.CompilationEnd action in actions.OfType<AnalyzerAction.CompilationEnd>()) Register(start, action.Open());
     }
@@ -99,10 +98,8 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
         if (open.IsEmpty) return;
 
         scopes.TryAdd(start.Symbol, open);
-        foreach (ScopeAnalyzer<SymbolAnalysisContext> scope in open) {
-            if (!scope.Kinds.IsEmpty) start.RegisterOperationAction(scope.Collect, scope.Kinds);
-            if (scope.ReadsBlocks) start.RegisterOperationBlockAction(scope.Collect);
-        }
+        foreach (ScopeAnalyzer<SymbolAnalysisContext> scope in open.Where(static scope => !scope.Kinds.IsEmpty)) start.RegisterOperationAction(scope.Collect, scope.Kinds);
+        foreach (ScopeAnalyzer<SymbolAnalysisContext> scope in open.Where(static scope => scope.ReadsBlocks)) start.RegisterOperationBlockAction(scope.Collect);
 
         start.RegisterSymbolEndAction(end => {
             scopes.TryRemove(end.Symbol, out _);

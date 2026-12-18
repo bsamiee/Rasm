@@ -918,28 +918,32 @@ diff --git a/src/helpers.ts b/src/helpers.ts
 index 02db097..97cc9bc 100644
 --- a/src/helpers.ts
 +++ b/src/helpers.ts
-@@ -43,15 +43,27 @@ export function init(module: HarfBuzzModule) {
+@@ -43,15 +43,29 @@ export function init(module: HarfBuzzModule) {
    }, "vi");
  }
  
 +/**
-+ * Convert a tag string to its number, padding a tag shorter than four
-+ * characters with spaces as OpenType requires, like `hb_tag_from_string`.
++ * Convert a tag string to its number like `hb_tag_from_string`: the
++ * characters before the first NUL, at most four, padded with spaces as
++ * OpenType requires, or 0 (`HB_TAG_NONE`) for an empty tag.
 + * @param s The tag string.
 + * @returns The tag number.
 + */
  export function hb_tag(s: string): number {
-+  const t = s.padEnd(4, " ");
-   return (
+-  return (
 -    ((s.charCodeAt(0) & 0xff) << 24) |
 -    ((s.charCodeAt(1) & 0xff) << 16) |
 -    ((s.charCodeAt(2) & 0xff) << 8) |
 -    ((s.charCodeAt(3) & 0xff) << 0)
-+    ((t.charCodeAt(0) & 0xff) << 24) |
-+    ((t.charCodeAt(1) & 0xff) << 16) |
-+    ((t.charCodeAt(2) & 0xff) << 8) |
-+    ((t.charCodeAt(3) & 0xff) << 0)
-   );
+-  );
++  const t = s.slice(0, 4).split("\0", 1)[0];
++  const padded = t.padEnd(4, " ");
++  return t
++    ? ((padded.charCodeAt(0) & 0xff) << 24) |
++        ((padded.charCodeAt(1) & 0xff) << 16) |
++        ((padded.charCodeAt(2) & 0xff) << 8) |
++        ((padded.charCodeAt(3) & 0xff) << 0)
++    : 0;
  }
  
 +/**
@@ -950,7 +954,7 @@ index 02db097..97cc9bc 100644
  export function hb_untag(tag: number): string {
    return String.fromCharCode(
      (tag >> 24) & 0xff,
-@@ -131,10 +143,17 @@ export function language_from_string(str: string): number {
+@@ -131,10 +145,17 @@ export function language_from_string(str: string): number {
    return languagePtr;
  }
  
@@ -970,7 +974,7 @@ index 02db097..97cc9bc 100644
   */
  export function typed_array_from_set(setPtr: number): Uint32Array {
    const setCount = exports.hb_set_get_population(setPtr);
-@@ -146,10 +165,54 @@ export function typed_array_from_set(setPtr: number): Uint32Array {
+@@ -146,10 +167,54 @@ export function typed_array_from_set(setPtr: number): Uint32Array {
      arrayPtr,
      setCount,
    );
@@ -1031,7 +1035,7 @@ new file mode 100644
 index 0000000..0c5559c
 --- /dev/null
 +++ b/src/subset.ts
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,483 @@
 +import { hb_tag, type ValueOf } from "./helpers";
 +
 +/**
@@ -1073,7 +1077,7 @@ index 0000000..0c5559c
 +} as const;
 +export type SubsetSets = ValueOf<typeof SubsetSets>;
 +
-+const HB_MEMORY_MODE_WRITABLE = 2;
++const HB_MEMORY_MODE_DUPLICATE = 0;
 +const HB_SET_VALUE_INVALID = 0xffffffff;
 +
 +interface SubsetExports {
@@ -1241,7 +1245,8 @@ index 0000000..0c5559c
 +}
 +
 +/**
-+ * A face of the subset module, holding a copy of its font file.
++ * A face of the subset module, holding a copy of its font file that HarfBuzz
++ * frees once neither the face nor a plan made from it references the copy.
 + */
 +export class SubsetFace {
 +  readonly ptr: number;
@@ -1253,17 +1258,15 @@ index 0000000..0c5559c
 +    const blob = wasm.hb_blob_create(
 +      dataPtr,
 +      data.byteLength,
-+      HB_MEMORY_MODE_WRITABLE,
++      HB_MEMORY_MODE_DUPLICATE,
 +      0,
 +      0,
 +    );
++    wasm.free(dataPtr);
 +    const ptr = wasm.hb_face_create(blob, index);
 +    wasm.hb_blob_destroy(blob);
 +    this.ptr = ptr;
-+    this.destroy = owned(this, () => {
-+      wasm.hb_face_destroy(ptr);
-+      wasm.free(dataPtr);
-+    });
++    this.destroy = owned(this, () => wasm.hb_face_destroy(ptr));
 +  }
 +}
 +

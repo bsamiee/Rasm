@@ -1,18 +1,20 @@
 import { getEventListeners } from 'node:events';
-import { Deferred, Effect, Function, Number } from 'effect';
+import { Deferred, Effect, Number } from 'effect';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class HostEmitter extends EventTarget {
-    readonly subscribeToEvent: (event: string) => boolean;
     readonly #events: readonly string[];
     readonly #heard = Deferred.makeUnsafe<void>();
     readonly ready = Deferred.await(this.#heard);
 
-    constructor(events: readonly string[], accepts: (event: string) => boolean = Function.constTrue) {
+    constructor(events: readonly string[]) {
         super();
         this.#events = events;
-        this.subscribeToEvent = accepts;
+    }
+
+    subscribeToEvent(event: string) {
+        return this.#events.includes(event);
     }
 
     override addEventListener(...registration: Parameters<EventTarget['addEventListener']>) {

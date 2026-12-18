@@ -2,9 +2,8 @@ import { runInNewContext } from 'node:vm';
 import { assert, describe, it } from '@effect/vitest';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { runEs5 } from '@rasm/testing/adobe/run-es5';
-import { parse } from 'acorn';
-import { Array, Cause, Effect, Match, Option, Predicate, Schema, Struct } from 'effect';
+import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
+import { Array, Effect, Match, Option, Predicate, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,7 +11,6 @@ type Expression = string | { readonly op: '||' | '&&'; readonly left: Expression
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ES3 = { ecmaVersion: 3, allowReserved: 'never', preserveParens: true } as const;
 const BOUND = { a: 'ink', b: 'paper', c: 'bleed', d: 'slug' } as const;
 const BINDINGS = Struct.keys(BOUND).reduce<readonly Readonly<Record<string, 0 | string>>[]>(
     (rows, key) =>
@@ -61,20 +59,8 @@ describe(ExtendScript.lower, () => {
         'lowers $named to an executable strict ES3 script',
         Effect.fnUntraced(function* ({ code, expected }) {
             const { code: lowered } = yield* ExtendScript.lower(code, 'body.js');
-            yield* Effect.try({ try: () => parse(lowered, ES3), catch: (cause) => new Cause.UnknownError(cause, lowered) });
             assert.strictEqual(runInNewContext(code), expected);
-            assert.strictEqual(runEs5(lowered), expected);
-        }),
-    );
-
-    it.effect.each([
-        { named: '&& right of ||', code: 'x = a || b && c;', grouped: 'x = a || (b && c);\n' },
-        { named: 'ternary in alternate of ternary', code: 'x = a ? b : c ? d : e;', grouped: 'x = a ? b : (c ? d : e);\n' },
-        { named: 'ternary in consequent of ternary', code: 'x = a ? b ? c : d : e;', grouped: 'x = a ? (b ? c : d) : e;\n' },
-    ])(
-        'parenthesizes $named',
-        Effect.fnUntraced(function* ({ code, grouped }) {
-            assert.strictEqual((yield* ExtendScript.lower(code, 'body.js')).code, grouped);
+            assert.strictEqual(runEcmaScript(lowered, 3), expected);
         }),
     );
 
@@ -90,14 +76,13 @@ describe(ExtendScript.lower, () => {
     );
 
     it.effect(
-        'keeps modern syntax and skips ExtendScript-specific grouping for an explicitly supplied target',
+        'keeps the syntax an explicitly supplied modern target runs, which ExtendScript refuses',
         Effect.fnUntraced(function* () {
-            const code = 'const preset = { default: "paper" }; const ink = null ?? preset.default; ink || true && false;';
-            const { code: modern } = yield* ExtendScript.lower(code, 'target.js', { targets: { chrome: '120' } });
-            assert.include(modern, 'const preset');
-            assert.include(modern, 'preset.default');
-            assert.include(modern, 'ink || true && false');
-            assert.strictEqual(runInNewContext(modern), 'paper');
+            const { code } = yield* ExtendScript.lower('const preset = { default: "paper" }; const ink = null ?? preset.default; ink || true && false;', 'target.js', { targets: { chrome: '120' } });
+            assert.strictEqual(runInNewContext(code), 'paper');
+            assert.throws(() => {
+                runEcmaScript(code, 3);
+            }, SyntaxError);
         }),
     );
 

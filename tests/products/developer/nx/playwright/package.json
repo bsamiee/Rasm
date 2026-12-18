@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-playwright",
     "private": true,
-    "description": "@rasm/nx-playwright suites over projects, webServer task dependencies, and inference cache in temporary workspaces",
+    "description": "@rasm/nx-playwright tests for Playwright projects, their test, pack, and clean targets, webServer waits, and task inputs",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -14,7 +14,6 @@
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "nx": "catalog:",
         "vitest": "catalog:"
     }
 }

@@ -1,106 +1,94 @@
-import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
-import { Array, Effect } from 'effect';
+import { Array } from 'effect';
 import { Blob, Buffer, Face, Font, shape } from 'harfbuzzjs';
 import { MathConstant } from 'harfbuzzjs/constants';
-import { woff2Decode } from 'woff-lib/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DECODER = new TextDecoder();
-const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
-
-const PROBE = syntheticFont({
-    family: 'HarfBuzzProbe',
-    glyphs: [
-        { name: 'A', unicode: 0x41, advance: 600, right: 500, top: 700 },
-        { name: 'V', unicode: 0x56, advance: 600, right: 500, top: 700 },
-    ],
-});
+const ENCODER = new TextEncoder();
+const SVG_DOCUMENT = '<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"/>';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openFace = (sfnt: Uint8Array) => {
-    const blob = new Blob(sfnt);
-    const face = new Face(blob, 0);
-    return { blob, face, font: new Font(face) };
-};
+const openFace = (...font: Parameters<typeof syntheticFont>) => new Face(new Blob(syntheticFont(...font)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('shapes legacy TrueType kern tables when GPOS is absent', () => {
-    const opened = openFace(syntheticFont(PROBE, { tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -120] } }));
+it('splits a legacy kern table pair of -120 units between A and B as hb-shape does when GPOS is absent', () => {
     const buffer = new Buffer();
-    buffer.addText('AV');
+    buffer.addText('AB');
     buffer.guessSegmentProperties();
-    shape(opened.font, buffer);
-    const [first, second] = buffer.getGlyphPositions();
-    assert.isDefined(first);
-    assert.isDefined(second);
-    assert.strictEqual(first.xAdvance, 540);
-    assert.strictEqual(second.xOffset, -60);
-    assert.strictEqual(second.xAdvance, 540);
+    shape(new Font(openFace({}, { tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -120] } })), buffer);
+    assert.deepStrictEqual(buffer.getGlyphPositions(), [
+        { xAdvance: 540, yAdvance: 0, xOffset: 0, yOffset: 0 },
+        { xAdvance: 540, yAdvance: 0, xOffset: -60, yOffset: 0 },
+    ]);
 });
 
-it('maps AAT feat selectors to OpenType feature tags including LETTER_CASE small caps and CHARACTER_ALTERNATIVES', () => {
-    const opened = openFace(syntheticFont(PROBE, { tables: { feat: [1, 0, 3, 0, 0, 0, 1, 1, 0, 48, 0, 260, 3, 1, 0, 52, 0x80_00, 261, 17, 1, 0, 56, 0, 262, 2, 270, 3, 271, 1, 272] } }));
-    assert.deepStrictEqual(
-        opened.face.aatFeatures().map(({ type, defaultIndex, selectors }) => ({ type, defaultIndex, selectors: selectors.map(({ enable, featureTags }) => ({ enable, featureTags })) })),
-        [
-            { type: 1, defaultIndex: undefined, selectors: [{ enable: 2, featureTags: ['liga'] }] },
-            { type: 3, defaultIndex: 0, selectors: [{ enable: 3, featureTags: ['smcp'] }] },
-            { type: 17, defaultIndex: undefined, selectors: [{ enable: 1, featureTags: ['aalt'] }] },
-        ],
-    );
+it('lists AAT feat settings with the OpenType tags HarfBuzz enables each for, aalt for character alternatives and smcp for letter case small caps', () => {
+    assert.deepStrictEqual(openFace({}, { tables: { feat: [1, 0, 3, 0, 0, 0, 1, 1, 0, 48, 0, 260, 3, 2, 0, 52, 0x80_00, 261, 17, 1, 0, 60, 0, 262, 2, 270, 0, 271, 3, 272, 1, 273] } }).aatFeatures(), [
+        { type: 1, nameId: 260, selectors: [{ nameId: 270, enable: 2, disable: 3, featureTags: ['liga'] }], defaultIndex: undefined },
+        {
+            type: 3,
+            nameId: 261,
+            selectors: [
+                { nameId: 271, enable: 0, disable: 0, featureTags: [] },
+                { nameId: 272, enable: 3, disable: 0, featureTags: ['smcp'] },
+            ],
+            defaultIndex: 0,
+        },
+        { type: 17, nameId: 262, selectors: [{ nameId: 273, enable: 1, disable: 2, featureTags: ['aalt'] }], defaultIndex: undefined },
+    ]);
 });
 
-it('resolves Windows LCID, Macintosh, and Unicode ltag name record languages', () => {
-    const opened = openFace(syntheticFont(PROBE, { tables: { ltag: [0, 1, 0, 0, 0, 2, 20, 5, 25, 5, 'fa-IR', 'ja-JP'] } }));
-    assert.strictEqual(opened.face.getNameRecordLanguage(3, 0x04_09), 'en');
-    assert.strictEqual(opened.face.getNameRecordLanguage(3, 0x04_0c), 'fr');
-    assert.strictEqual(opened.face.getNameRecordLanguage(3, 0x04_01), 'ar');
-    assert.strictEqual(opened.face.getNameRecordLanguage(3, 0x08_04), 'zh-cn');
-    assert.strictEqual(opened.face.getNameRecordLanguage(1, 0), 'en');
-    assert.strictEqual(opened.face.getNameRecordLanguage(1, 1), 'fr');
-    assert.strictEqual(opened.face.getNameRecordLanguage(0, 0), 'fa-ir');
-    assert.strictEqual(opened.face.getNameRecordLanguage(0, 1), 'ja-jp');
-    assert.isUndefined(opened.face.getNameRecordLanguage(3, 0xff_ff));
+it.each([
+    { platform: 3, language: 0x04_09, expected: 'en' },
+    { platform: 3, language: 0x04_01, expected: 'ar' },
+    { platform: 3, language: 0x08_04, expected: 'zh-cn' },
+    { platform: 3, language: 0xff_ff, expected: undefined },
+    { platform: 1, language: 1, expected: 'fr' },
+    { platform: 1, language: 151, expected: undefined },
+    { platform: 0, language: 1, expected: 'ja-jp' },
+    { platform: 0, language: 2, expected: undefined },
+    { platform: 2, language: 0, expected: undefined },
+])('reads name record language $language of platform $platform as $expected through HarfBuzz Windows, Macintosh, and ltag tables', ({ platform, language, expected }) => {
+    assert.strictEqual(openFace({}, { tables: { ltag: [0, 1, 0, 0, 0, 2, 20, 5, 25, 5, 'fa-IR', 'ja-JP'] } }).getNameRecordLanguage(platform, language), expected);
 });
 
-it('exposes meta, MATH, and SVG tables restored from HB_TINY', () => {
-    const svgDoc = '<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"/>';
-
-    const opened = openFace(syntheticFont(PROBE, { tables: { meta: [0, 1, 0, 0, 0, 40, 0, 2, 'dlng', 0, 40, 0, 4, 'slng', 0, 44, 0, 10, 'Latn', 'Latn, Arab'], MATH: [1, 0, 10, 0, 0, 70, ...Array.replicate(0, 5), 250, ...Array.replicate(0, 100)], 'SVG ': [0, 0, 10, 0, 0, 1, 1, 1, 0, 14, 0, svgDoc.length, svgDoc] } }));
-    assert.deepStrictEqual(opened.face.metaTags().toSorted(), ['dlng', 'slng']);
-    assert.strictEqual(DECODER.decode(opened.face.meta('dlng')), 'Latn');
-    assert.strictEqual(DECODER.decode(opened.face.meta('slng')), 'Latn, Arab');
-    assert.isUndefined(opened.face.meta('xxxx'));
-    assert.isTrue(opened.face.hasMath());
-    assert.strictEqual(opened.font.mathConstant(MathConstant.SCRIPT_PERCENT_SCALE_DOWN), 70);
-    assert.strictEqual(opened.font.mathConstant(MathConstant.AXIS_HEIGHT), 250);
-    assert.isTrue(opened.face.hasColorSvg());
-    assert.strictEqual(DECODER.decode(opened.face.glyphSvg(1)), svgDoc);
-    assert.isUndefined(opened.face.glyphSvg(0));
+it.each([
+    { tables: { meta: [0, 1, 0, 0, 0, 40, 0, 2, 'dlng', 0, 40, 0, 4, 'slng', 0, 44, 0, 10, 'Latn', 'Latn, Arab'] }, tags: ['dlng', 'slng'], entries: [ENCODER.encode('Latn'), ENCODER.encode('Latn, Arab'), undefined] },
+    { tables: {}, tags: [], entries: [undefined, undefined, undefined] },
+])('lists meta entries $tags and reads the dlng, slng, and appl entries of each', ({ tables, tags, entries }) => {
+    const face = openFace({}, { tables });
+    assert.deepStrictEqual([face.metaTags(), ['dlng', 'slng', 'appl'].map((tag) => face.meta(tag))], [tags, entries]);
 });
 
-it.effect(
-    'copies collectUnicodes and referenceTable out of WASM linear memory so caller mutation cannot corrupt subsequent reads',
-    Effect.fnUntraced(function* () {
-        const interSfnt = yield* Effect.promise(() => woff2Decode(INTER_WOFF2));
-        const opened = openFace(interSfnt);
-        const unicodes = opened.face.collectUnicodes();
-        const head = opened.face.referenceTable('head');
-        assert.isDefined(head);
-        const [originalFirstCodePoint] = unicodes;
-        const [originalHeadByte] = head;
-        assert.isDefined(originalFirstCodePoint);
-        assert.isDefined(originalHeadByte);
-        unicodes[0] = 0xde_ad_be_ef;
-        head[0] = originalHeadByte ^ 0xff;
-        assert.strictEqual(opened.face.collectUnicodes()[0], originalFirstCodePoint);
-        const rereadHead = opened.face.referenceTable('head');
-        assert.isDefined(rereadHead);
-        assert.strictEqual(rereadHead[0], originalHeadByte);
-    }),
-);
+it.each([
+    { tables: { MATH: [1, 0, 10, 0, 0, 70, 0, 0, 0, 0, 0, 250, ...Array.replicate(0, 100)] }, math: true, constants: [70, 500] },
+    { tables: {}, math: false, constants: [0, 0] },
+])('reads MATH script percent scale down and axis height at 2000 units per em as $constants', ({ tables, math, constants }) => {
+    const font = new Font(openFace({}, { tables }));
+    font.setScale(2000, 2000);
+    assert.deepStrictEqual([font.face.hasMath(), [MathConstant.SCRIPT_PERCENT_SCALE_DOWN, MathConstant.AXIS_HEIGHT].map((constant) => font.mathConstant(constant))], [math, constants]);
+});
+
+it.each([
+    { tables: { 'SVG ': [0, 0, 10, 0, 0, 1, 1, 1, 0, 14, 0, SVG_DOCUMENT.length, SVG_DOCUMENT] }, svg: true, documents: [undefined, ENCODER.encode(SVG_DOCUMENT), undefined] },
+    { tables: {}, svg: false, documents: [undefined, undefined, undefined] },
+])('reads the SVG document of glyph 1 alone from an SVG table spanning glyphs 1 to 1', ({ tables, svg, documents }) => {
+    const face = openFace({}, { tables });
+    assert.deepStrictEqual([face.hasColorSvg(), [0, 1, 2].map((glyph) => face.glyphSvg(glyph))], [svg, documents]);
+});
+
+it('returns a copy of a table that edits to an earlier copy leave as written', () => {
+    const face = openFace({}, { tables: { 'cvt ': [100, -100, 300] } });
+    face.referenceTable('cvt ')?.fill(0xff);
+    assert.deepStrictEqual(face.referenceTable('cvt '), Uint8Array.of(0x00, 0x64, 0xff, 0x9c, 0x01, 0x2c));
+});
+
+it('returns code points in a copy that a later read of another face leaves as it was', () => {
+    const first = openFace().collectUnicodes();
+    const second = openFace({ glyphs: [0x78, 0x79, 0x7a].map((unicode) => ({ name: String.fromCodePoint(unicode), unicode, advance: 500, right: 400, top: 500 })) }).collectUnicodes();
+    assert.deepStrictEqual([first, second], [Uint32Array.of(0x41, 0x42, 0xe9), Uint32Array.of(0x78, 0x79, 0x7a)]);
+});

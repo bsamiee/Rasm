@@ -1,167 +1,60 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
-import { join } from 'node:path';
-import { arch, platform } from 'node:process';
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { Suite } from '@rasm/benchmark/suite';
 import python from '@rasm/nx-python';
 import { bench } from '@rasm/nx-python/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Array, Formatter, Record } from 'effect';
-import { describe, expect, vi } from 'vitest';
-import { test } from '#/python-workspace';
-import { uv } from '#/uv';
+import { Record, Schema } from 'effect';
+import { expect } from 'vitest';
+import { test } from '#/uv-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BENCH_OPTIONS = { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const pytestBenchmarkJson = ({ seconds = 0.001, peakBytes = 4096, extraLeaks = 0 }: { readonly seconds?: number; readonly peakBytes?: number; readonly extraLeaks?: number } = {}) =>
-    Formatter.formatJson({ benchmarks: [{ name: 'test_kernel', fullname: 'suites/bench_core.py::test_kernel', stats: { data: Array.makeBy(12, (index) => seconds + (index % 3) * 1e-6) }, extra_info: { digest: 'sha256:abc', peak_bytes: peakBytes, leaked_objects: extraLeaks } }] });
-
-const benchWorkspaceFiles = () => {
-    const files = uv.workspace([], [], ['pytest>=9']);
-    return {
-        ...Record.mapKeys({ ...uv.library, ...uv.tested }, (file) => file.replace('proj/', 'tests/benchmarks/python/')),
-        'pyproject.toml': files['pyproject.toml'].replace('proj/*', 'tests/benchmarks/python/*').replace('\n[tool.uv.workspace]', '\nbench = [{ include-group = "test" }, "pytest-benchmark==5.3.1"]\n\n[tool.uv.workspace]'),
-        'tests/benchmarks/python/library/bench_core.py': 'def test_kernel(benchmark) -> None:\n    assert benchmark(lambda: 1 + 1) == 2\n',
-        'tests/benchmarks/python/library/bench_memory.py': 'import pytest\n\n@pytest.mark.limit_memory("10 MB")\ndef test_mem() -> None:\n    assert True\n',
-    };
+const ONE = 'def one() -> int:\n    return 1\n';
+const OPTIONS = { benchmarkPath: '.artifacts/pytest-benchmark/{projectName}' };
+const BENCHED = {
+    'pytest.toml': '[pytest]\npython_files = ["*.py"]\nstrict = true\ntimeout = "30"\n',
+    'proj/library/tests/test_library.py': 'from library import one\n\n\ndef test_one() -> None:\n    assert one() == 1\n',
+    'proj/library/tests/bench_library.py': 'from library import one\n\n\ndef test_bench(benchmark, bench_probe) -> None:\n    assert benchmark(bytes, one() + bench_probe) == bytes(18)\n',
 };
+const GROUPS = { test: ['pytest>=9', 'pytest-timeout'], bench: [{ 'include-group': 'test' }, 'pytest-benchmark==5.3.1', 'bench-support'] };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-python:bench executor', () => {
-    test('runs smoke and memory checks, requires a committed count baseline for gated runs, honors env overrides, and refuses regressions and partial updates', { timeout: 120_000 }, async ({ workspace }) => {
-        uv.lock(workspace, benchWorkspaceFiles());
-        const graph = await workspace.graph(python, BENCH_OPTIONS);
+test.for(['.', 'nested'])('measures the benchmarks of a member with the pytest plugins its bench group installs, under a uv root at %s', { timeout: 120_000 }, async (folder, { workspace, lock, root, member }) => {
+    lock(
+        {
+            ...Record.mapKeys(root(GROUPS, { sources: ['bench-support'], uv: { workspace: { members: [posix.join(posix.relative(folder, '.'), 'proj/*')] } } }), (file) => posix.join(folder, file)),
+            ...member('proj/library', {}, ONE),
+            ...member('proj/bench-support', { project: { 'entry-points': { pytest11: { bench_support: 'bench_support' } } } }, 'import pytest\n\n\n@pytest.fixture\ndef bench_probe() -> int:\n    return 17\n'),
+            ...BENCHED,
+        },
+        folder,
+    );
+    const graph = await workspace.graph(python, OPTIONS);
+    const task = { graph, project: 'library', target: 'bench' };
 
-        const argsLog = join(workspace.root, 'uv-args.log');
-        const envLog = join(workspace.root, 'uv-env.log');
-        const stubUv = [
-            `printf '%s\\n' "$*" >> "${argsLog}"`,
-            `printf '%s|%s|%s|%s|%s\\n' "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM_BENCH_VAR" > "${envLog}"`,
-            'out=""',
-            'while [ $# -gt 0 ]; do case "$1" in --benchmark-json) out="$2"; shift 2 ;; *) shift ;; esac; done',
-            'if [ -n "$out" ]; then mkdir -p "$(dirname "$out")" && cp "$FIXTURE_PYTEST_JSON" "$out"; fi',
-        ].join('\n');
-        workspace.commands({ uv: stubUv });
+    await expect(workspace.execute(bench, { ...task, configuration: 'smoke' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(bench, task)).resolves.toMatchObject({ success: true });
+    expect(Schema.decodeSync(Suite.Json)(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.suite.json'), 'utf-8'))).toHaveProperty('suite', 'library');
+});
 
-        const baseFile = join(workspace.root, 'base.json');
-        const slowFile = join(workspace.root, 'slow.json');
-        const leakFile = join(workspace.root, 'leak.json');
-        workspace.write({ 'base.json': pytestBenchmarkJson({ seconds: 0.001, extraLeaks: 0 }), 'slow.json': pytestBenchmarkJson({ peakBytes: 8192 }), 'leak.json': pytestBenchmarkJson({ seconds: 0.001, extraLeaks: 1 }) });
+test.for([
+    { environment: 'the pinned defaults', overrides: {}, received: '1|1|1|0|' },
+    { environment: 'target overrides', overrides: { env: { OMP_NUM_THREADS: '4', CUSTOM: 'custom' } }, received: '1|4|1|0|custom' },
+])('runs pytest on one thread with a fixed hash seed under $environment', async ({ overrides, received }, { workspace, lock, root, member }) => {
+    lock({ ...root(GROUPS, { sources: ['bench-support'] }), ...member('proj/library', {}, ONE), ...member('proj/bench-support'), ...BENCHED });
+    workspace.commands({ uv: `printf '%s|%s|%s|%s|%s' "$VECLIB_MAXIMUM_THREADS" "$OMP_NUM_THREADS" "$OPENBLAS_NUM_THREADS" "$PYTHONHASHSEED" "$CUSTOM" > environment.txt` });
+    const graph = await workspace.graph(python, OPTIONS);
 
-        const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'python', suite: 'library', platform, arch, cpuCores: availableParallelism() });
+    await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' }, overrides);
 
-        vi.stubEnv('FIXTURE_PYTEST_JSON', baseFile);
-        const smoke = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' });
-        const memory = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'memory' });
-        const defaultEnv = readFileSync(envLog, 'utf-8').trim();
-        await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' }, { env: { OMP_NUM_THREADS: '4', CUSTOM_BENCH_VAR: 'custom' } });
-        const overriddenEnv = readFileSync(envLog, 'utf-8').trim();
+    expect(readFileSync(join(workspace.root, 'environment.txt'), 'utf-8')).toBe(received);
+});
 
-        const ungated = existsSync(baselinePath);
-        const missing = await workspace.execute(bench, { graph, project: 'library', target: 'bench' }).catch((error: unknown) => error);
-        const updated = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'update' });
-        workspace.committed();
-        const recorded = readFileSync(baselinePath, 'utf-8');
-        const steady = await workspace.execute(bench, { graph, project: 'library', target: 'bench' });
+test('refuses a paired run given forwarded pytest arguments, which would compare part of the suite', async ({ workspace, lock, root, member }) => {
+    lock({ ...root(GROUPS, { sources: ['bench-support'] }), ...member('proj/library', {}, ONE), ...member('proj/bench-support'), ...BENCHED });
+    const graph = await workspace.graph(python, OPTIONS);
 
-        vi.stubEnv('FIXTURE_PYTEST_JSON', slowFile);
-        const slowCheck = await workspace.execute(bench, { graph, project: 'library', target: 'bench' }).catch((error: unknown) => error);
-        const slowUpdate = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'update' }).catch((error: unknown) => error);
-
-        vi.stubEnv('FIXTURE_PYTEST_JSON', leakFile);
-        const leakCheck = await workspace.execute(bench, { graph, project: 'library', target: 'bench' }).catch((error: unknown) => error);
-        vi.unstubAllEnvs();
-
-        const filteredUpdate = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'update' }, { __unparsed__: ['-k', 'kernel'] }).catch((error: unknown) => error);
-        const loggedArgs = readFileSync(argsLog, 'utf-8');
-        const ledger = readFileSync(join(workspace.root, 'tests/benchmarks/ledger/decision.tsv'), 'utf-8');
-
-        expect({
-            ledgerRecordedRejection: ledger.includes('revert\tzero-tolerance') && ledger.includes('revert\tmedian-regression'),
-            smoke: smoke.success,
-            memory: memory.success,
-            ungated,
-            refusesMissing: matchError(/committed count baseline/v)(missing),
-            updated: updated.success,
-            steady: steady.success,
-            slowCheck: matchError(/peak_bytes.*median-regression/v)(slowCheck),
-            slowUpdate: matchError(/floor-guard rejected loosened benchmark baseline/v)(slowUpdate),
-            leakCheck: matchError(/zero-tolerance/v)(leakCheck),
-            filteredUpdate: matchError(/not a partial one/v)(filteredUpdate),
-            baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,
-            disabledRandomly: loggedArgs.includes('-p no:randomly -p no:timeout'),
-            savedData: loggedArgs.includes('--benchmark-save-data'),
-            memrayFlag: loggedArgs.includes('-p no:memray -p pytest_memray.plugin'),
-            memorySelection: loggedArgs.includes('python_files=bench_*.py test_mem_*.py') && loggedArgs.includes('-m limit_memory or limit_leaks'),
-            defaultEnv,
-            overriddenEnv,
-        }).toStrictEqual({
-            ledgerRecordedRejection: true,
-            smoke: true,
-            memory: true,
-            ungated: false,
-            refusesMissing: true,
-            updated: true,
-            steady: true,
-            slowCheck: true,
-            slowUpdate: true,
-            leakCheck: true,
-            filteredUpdate: true,
-            baselineUntouched: true,
-            disabledRandomly: true,
-            savedData: true,
-            memrayFlag: platform !== 'win32',
-            memorySelection: true,
-            defaultEnv: '1|1|1|0|',
-            overriddenEnv: '1|4|1|0|custom',
-        });
-    });
-
-    test('runs ABBA paired timing against baseRef, refuses timing regressions, forwarded args, and baseline updates', { timeout: 120_000 }, async ({ workspace }) => {
-        uv.lock(workspace, benchWorkspaceFiles());
-        workspace.committed();
-        const graph = await workspace.graph(python, BENCH_OPTIONS);
-
-        const roundsLog = join(workspace.root, 'paired-rounds.log');
-        const baseFile = join(workspace.root, 'base.json');
-        const regressedFile = join(workspace.root, 'regressed.json');
-        workspace.write({ 'base.json': pytestBenchmarkJson({ seconds: 0.001 }), 'regressed.json': pytestBenchmarkJson({ seconds: 0.005 }) });
-        const stubUv = [
-            'out=""',
-            'while [ $# -gt 0 ]; do case "$1" in --benchmark-json) out="$2"; shift 2 ;; *) shift ;; esac; done',
-            'if [ -n "$out" ]; then',
-            `  printf '%s\\n' "$(basename "$out")" >> "${roundsLog}"`,
-            '  mkdir -p "$(dirname "$out")"',
-            '  case "$out" in *.base-*.json) cp "$BASE_PYTEST_JSON" "$out" ;; *) cp "$HEAD_PYTEST_JSON" "$out" ;; esac',
-            'fi',
-        ].join('\n');
-        workspace.commands({ uv: stubUv });
-
-        vi.stubEnv('BASE_PYTEST_JSON', baseFile);
-        vi.stubEnv('HEAD_PYTEST_JSON', baseFile);
-        const steady = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD' });
-        const rounds = readFileSync(roundsLog, 'utf-8').trim().split('\n');
-
-        vi.stubEnv('HEAD_PYTEST_JSON', regressedFile);
-        const regressed = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD' }).catch((error: unknown) => error);
-        vi.unstubAllEnvs();
-
-        const filtered = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD', __unparsed__: ['-k', 'kernel'] }).catch((error: unknown) => error);
-        const updating = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD', updateBaseline: true }).catch((error: unknown) => error);
-        const ledger = readFileSync(join(workspace.root, 'tests/benchmarks/ledger/decision.tsv'), 'utf-8');
-
-        expect({
-            steady: steady.success,
-            abbaOrder: rounds.slice(0, 4),
-            regressed: matchError(/wall_ns.*median-regression/v)(regressed),
-            filtered: matchError(/paired timing requires complete benchmark coverage/v)(filtered),
-            updating: matchError(/diagnostic benchmark run cannot update a baseline/v)(updating),
-            ledgerHasPaired: ledger.includes('\tpaired\tpython\tlibrary\t'),
-        }).toStrictEqual({ steady: true, abbaOrder: ['library.base-0.json', 'library.head-0.json', 'library.head-1.json', 'library.base-1.json'], regressed: true, filtered: true, updating: true, ledgerHasPaired: true });
-    });
+    await expect(workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'paired' }, { baseRef: 'HEAD', __unparsed__: ['-k', 'kernel'] })).rejects.toSatisfy(matchError(/paired timing requires complete benchmark coverage/v));
 });

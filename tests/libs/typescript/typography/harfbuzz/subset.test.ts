@@ -1,152 +1,149 @@
-import { readFileSync } from 'node:fs';
 import { assert, it, vi } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Effect } from 'effect';
 import { Blob, Face, Font } from 'harfbuzzjs';
 import { SubsetSets } from 'harfbuzzjs/constants';
 import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
-import { SubsetFace, SubsetInput, SubsetPlan, SubsetSet, Subsetter } from 'harfbuzzjs/subset';
-import { woff2Decode } from 'woff-lib/decode';
+import { SubsetFace, SubsetInput, SubsetPlan, Subsetter } from 'harfbuzzjs/subset';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
-
-const GLYPHS = [
-    { name: 'A', unicode: 0x41, advance: 600, right: 500, top: 700 },
-    { name: 'V', unicode: 0x56, advance: 600, right: 500, top: 700 },
-];
-const PROBE = syntheticFont({ family: 'HarfBuzzProbe', glyphs: GLYPHS });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const openFace = (sfnt: Uint8Array) => {
-    const blob = new Blob(sfnt);
-    const face = new Face(blob, 0);
-    return { blob, face, font: new Font(face) };
-};
-
-const acquireSubset = <A extends { readonly destroy: () => void }>(create: () => A | undefined) => Effect.acquireRelease(Effect.sync(create).pipe(Effect.flatMap(Effect.fromNullishOr)), (held) => Effect.sync(held.destroy));
+const SOURCE = syntheticFont();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'produces exact old/new/unicode SubsetPlan bijections',
+    'maps glyphs 0 and 3 of a plan keeping é to 0 and 1, and é to source glyph 3, as hb-subset does',
     Effect.fnUntraced(function* () {
         const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const interSfnt = yield* Effect.promise(() => woff2Decode(INTER_WOFF2));
-        const original = openFace(interSfnt);
-        const face = yield* acquireSubset(() => subsetter.createFace(interSfnt));
-        const input = yield* acquireSubset(() => subsetter.createInput());
-        const wanted = [0x41, 0x42, 0x43];
-        wanted.forEach((cp) => {
-            input.set(SubsetSets.UNICODE).add(cp);
-        });
-        const plan = yield* acquireSubset(() => subsetter.createPlan(face, input));
-        const oldToNew = plan.oldToNewGlyphMapping();
-        const newToOld = plan.newToOldGlyphMapping();
-        const unicodeToOld = plan.unicodeToOldGlyphMapping();
-        assert.strictEqual(oldToNew.size, newToOld.size);
-        oldToNew.forEach((newGid, oldGid) => {
-            assert.strictEqual(newToOld.get(newGid), oldGid);
-        });
-        wanted.forEach((cp) => {
-            assert.strictEqual(unicodeToOld.get(cp), original.font.nominalGlyph(cp));
-        });
-        const subsetBytes = plan.execute();
-        assert.isDefined(subsetBytes);
-        const sub = openFace(subsetBytes);
-        assert.deepStrictEqual([...sub.face.collectUnicodes()], wanted);
-        wanted.forEach((cp) => {
-            const originalGlyph = original.font.nominalGlyph(cp);
-            const subsetGlyph = sub.font.nominalGlyph(cp);
-            assert.isDefined(originalGlyph);
-            assert.isDefined(subsetGlyph);
-            assert.strictEqual(oldToNew.get(originalGlyph), subsetGlyph);
-            assert.strictEqual(newToOld.get(subsetGlyph), originalGlyph);
-        });
+        const input = yield* Effect.fromNullishOr(subsetter.createInput());
+        input.set(SubsetSets.UNICODE).add(0xe9);
+        const plan = yield* Effect.fromNullishOr(subsetter.createPlan(subsetter.createFace(SOURCE), input));
+        assert.deepStrictEqual(
+            [plan.oldToNewGlyphMapping(), plan.newToOldGlyphMapping(), plan.unicodeToOldGlyphMapping()],
+            [
+                new Map([
+                    [0, 0],
+                    [3, 1],
+                ]),
+                new Map([
+                    [0, 0],
+                    [1, 3],
+                ]),
+                new Map([[0xe9, 3]]),
+            ],
+        );
     }),
 );
 
 it.effect(
-    'retains COLR and CPAL tables when subsetting a colored glyph',
+    'executes a plan after the face it planned from is destroyed and another face of its size is made',
     Effect.fnUntraced(function* () {
         const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const sfnt = syntheticFont({
-            family: 'HarfBuzzProbe',
-            glyphs: GLYPHS,
+        const face = subsetter.createFace(SOURCE);
+        const input = yield* Effect.fromNullishOr(subsetter.createInput());
+        input.set(SubsetSets.UNICODE).add(0xe9);
+        const plan = yield* Effect.fromNullishOr(subsetter.createPlan(face, input));
+        face.destroy();
+        subsetter.createFace(new Uint8Array(SOURCE.byteLength));
+        const subset = new Font(new Face(new Blob(yield* Effect.fromNullishOr(plan.execute()))));
+        assert.deepStrictEqual([subset.face.collectUnicodes(), [0, 1].map((glyph) => subset.glyphHAdvance(glyph))], [Uint32Array.of(0xe9), [500, 550]]);
+    }),
+);
+
+it.effect(
+    'keeps the COLR layer glyph and CPAL palette of a kept color glyph, renumbered past a dropped glyph as hb-subset does',
+    Effect.fnUntraced(function* () {
+        const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
+        const input = yield* Effect.fromNullishOr(subsetter.createInput());
+        input.set(SubsetSets.UNICODE).add(0x41);
+        const colored = syntheticFont({
+            glyphs: [
+                { name: 'A', unicode: 0x41, advance: 600, right: 500, top: 700 },
+                { name: 'B', unicode: 0x42, advance: 650, right: 550, top: 700 },
+                { name: 'V', unicode: 0x56, advance: 700, right: 600, top: 700 },
+            ],
             palettes: [['#cc2233', '#114488']],
             layers: new Map([
                 [
                     1,
                     [
                         { glyph: 1, paletteIndex: 0 },
-                        { glyph: 2, paletteIndex: 1 },
+                        { glyph: 3, paletteIndex: 1 },
                     ],
                 ],
             ]),
         });
-        const colorFace = yield* acquireSubset(() => subsetter.createFace(sfnt));
-        const colorInput = yield* acquireSubset(() => subsetter.createInput());
-        colorInput.set(SubsetSets.UNICODE).add(0x41);
-        const colorSubset = subsetter.subset(colorFace, colorInput);
-        assert.isDefined(colorSubset);
-        const openedColor = openFace(colorSubset);
-        assert.isTrue(openedColor.face.hasColorLayers());
-        assert.includeMembers(openedColor.face.tableTags(), ['COLR', 'CPAL']);
+        const subset = new Font(new Face(new Blob(yield* Effect.fromNullishOr(subsetter.subset(subsetter.createFace(colored), input)))));
+        assert.deepStrictEqual(
+            [[0, 1, 2].map((glyph) => subset.glyphHAdvance(glyph)), subset.face.getGlyphColorLayers(1), subset.face.getColorPalettes()],
+            [
+                [500, 600, 700],
+                [
+                    { glyph: 1, colorIndex: 0 },
+                    { glyph: 2, colorIndex: 1 },
+                ],
+                [
+                    {
+                        colors: [
+                            { red: 0xcc, green: 0x22, blue: 0x33, alpha: 0xff },
+                            { red: 0x11, green: 0x44, blue: 0x88, alpha: 0xff },
+                        ],
+                        flags: 0,
+                    },
+                ],
+            ],
+        );
     }),
 );
 
 it.effect(
-    'makes SubsetFace, SubsetInput, and SubsetPlan destroy idempotent without double-freeing WASM pointers',
+    'releases a subset face, input, and plan once each however often each is destroyed',
     Effect.fnUntraced(function* () {
-        const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const countedWasm = {
-            ...subsetter.wasm,
-            hb_face_destroy: vi.fn<typeof subsetter.wasm.hb_face_destroy>(subsetter.wasm.hb_face_destroy),
-            free: vi.fn<typeof subsetter.wasm.free>(subsetter.wasm.free),
-            hb_subset_input_destroy: vi.fn<typeof subsetter.wasm.hb_subset_input_destroy>(subsetter.wasm.hb_subset_input_destroy),
-            hb_subset_plan_destroy: vi.fn<typeof subsetter.wasm.hb_subset_plan_destroy>(subsetter.wasm.hb_subset_plan_destroy),
-        };
-        const face = yield* acquireSubset(() => new SubsetFace(countedWasm, PROBE, 0));
-        const input = yield* acquireSubset(() => new SubsetInput(countedWasm, countedWasm.hb_subset_input_create_or_fail()));
-        input.set(SubsetSets.UNICODE).add(0x41);
-        const plan = yield* acquireSubset(() => new SubsetPlan(countedWasm, countedWasm.hb_subset_plan_create_or_fail(face.ptr, input.ptr)));
-
+        const { wasm } = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
+        const counted = { ...wasm, hb_face_destroy: vi.fn(wasm.hb_face_destroy), hb_subset_input_destroy: vi.fn(wasm.hb_subset_input_destroy), hb_subset_plan_destroy: vi.fn(wasm.hb_subset_plan_destroy) };
+        const face = new SubsetFace(counted, SOURCE, 0);
+        const input = new SubsetInput(counted, counted.hb_subset_input_create_or_fail());
+        const plan = new SubsetPlan(counted, counted.hb_subset_plan_create_or_fail(face.ptr, input.ptr));
         plan.destroy();
         plan.destroy();
         input.destroy();
         input.destroy();
         face.destroy();
         face.destroy();
+        assert.deepStrictEqual([counted.hb_face_destroy.mock.calls, counted.hb_subset_input_destroy.mock.calls, counted.hb_subset_plan_destroy.mock.calls], [[[face.ptr]], [[input.ptr]], [[plan.ptr]]]);
+    }),
+);
 
-        assert.deepStrictEqual(countedWasm.hb_face_destroy.mock.calls, [[face.ptr]]);
-        assert.deepStrictEqual(countedWasm.hb_subset_input_destroy.mock.calls, [[input.ptr]]);
-        assert.deepStrictEqual(countedWasm.hb_subset_plan_destroy.mock.calls, [[plan.ptr]]);
-        assert.lengthOf(countedWasm.free.mock.calls, 1);
+it.effect.each([
+    { values: [], expected: Uint32Array.of() },
+    { values: [0x42, 0x41, 0x42], expected: Uint32Array.of(0x41, 0x42) },
+    { values: ['kern', 'cvt'], expected: Uint32Array.of(0x63_76_74_20, 0x6b_65_72_6e) },
+])(
+    'reads a cleared set given $values as its values ascending, and as undefined while inverted',
+    Effect.fnUntraced(function* ({ values, expected }) {
+        const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
+        const set = (yield* Effect.fromNullishOr(subsetter.createInput())).set(SubsetSets.DROP_TABLE_TAG);
+        set.clear();
+        values.forEach((value) => set.add(value));
+        const plain = set.values();
+        set.invert();
+        const inverted = set.values();
+        set.invert();
+        assert.deepStrictEqual([plain, inverted, set.values()], [expected, undefined, expected]);
     }),
 );
 
 it.effect(
-    'does not allocate while reading inverted SubsetSets, with or without exceptions',
+    'grows its memory for a face larger than that memory and keeps set values read before',
     Effect.fnUntraced(function* () {
         const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const input = yield* acquireSubset(() => subsetter.createInput());
-        const unicodes = input.set(SubsetSets.UNICODE);
-        assert.deepStrictEqual(unicodes.values(), new Uint32Array([]));
-        unicodes.add(0x42);
-        unicodes.add(0x41);
-        assert.deepStrictEqual(unicodes.values(), new Uint32Array([0x41, 0x42]));
-        const allocate = vi.fn<typeof unicodes.wasm.malloc>(() => 0);
-        const read = new SubsetSet({ ...unicodes.wasm, malloc: allocate }, unicodes.ptr);
-        unicodes.invert();
-        assert.isUndefined(read.values());
-        assert.deepStrictEqual(allocate.mock.calls, []);
-        unicodes.invert();
-        assert.deepStrictEqual(unicodes.values(), new Uint32Array([0x41, 0x42]));
-        unicodes.clear();
-        unicodes.invert();
-        assert.isUndefined(read.values());
-        assert.deepStrictEqual(allocate.mock.calls, []);
+        const set = (yield* Effect.fromNullishOr(subsetter.createInput())).set(SubsetSets.UNICODE);
+        set.add(0x42);
+        set.add(0x41);
+        const values = set.values();
+        const held = subsetter.wasm.memory.buffer.byteLength;
+        subsetter.createFace(new Uint8Array(held));
+        assert.deepStrictEqual([subsetter.wasm.memory.buffer.byteLength > held, values], [true, Uint32Array.of(0x41, 0x42)]);
     }),
 );

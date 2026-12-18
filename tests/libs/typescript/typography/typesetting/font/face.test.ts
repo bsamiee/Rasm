@@ -4,7 +4,7 @@ import { SearchError } from '@rasm/search/errors';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { TypographyError } from '@rasm/typography/errors';
 import { Face } from '@rasm/typography/font/face';
-import { Effect, Layer, Option, Record, Schema, Array } from 'effect';
+import { Array, Effect, ErrorReporter, Layer, Option, Record, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { woff2Decode } from 'woff-lib/decode';
 
@@ -94,7 +94,8 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Face table decoding and ope
             assert.isAbove(interA.aspect('ex-height'), 0.3);
 
             const bad = yield* Effect.flip(Face.open(Face.Source.make({ data: Uint8Array.of(1, 2, 3, 4) })));
-            assert.strictEqual(Option.liftPredicate(bad, Schema.is(TypographyError)).pipe(Option.getOrThrow).reason._tag, 'Unreadable');
+            const unreadable = yield* Effect.fromOption(Option.liftPredicate(bad, Schema.is(TypographyError)));
+            assert.deepStrictEqual([unreadable.reason._tag, unreadable[ErrorReporter.severity], unreadable[ErrorReporter.ignore]], ['Unreadable', 'Warn', false]);
 
             const missing = yield* Effect.flip(Face.open(Face.Source.make({ data: INTER_WOFF2, postscriptName: Option.some('NoSuchInstance-Bold') })));
             assert.isTrue(Schema.is(SearchError)(missing));

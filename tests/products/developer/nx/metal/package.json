@@ -1,11 +1,14 @@
 {
     "name": "@rasm/test-nx-metal",
     "private": true,
-    "description": "@rasm/nx-metal suites over Metal shader static analysis, AIR recursion checks, and plugin inference in temporary workspaces",
+    "description": "@rasm/nx-metal suites over Metal shader analysis of Swift packages and loose shaders, its AIR recursion check, and the projects and targets it infers",
     "os": [
         "darwin"
     ],
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
@@ -21,7 +24,6 @@
             "test": {
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/.config/metal.cfg",
                     {
                         "runtime": "xcrun metal --version"
                     }

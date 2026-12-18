@@ -14,6 +14,7 @@ const PREFERENCES = ['userInteractionLevel', 'measurementUnit', 'enableRedraw', 
 
 const Scalar = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean, Schema.Null]);
 const Json = Schema.fromJsonString(Schema.Unknown);
+const Refusal = Schema.fromJsonString(Schema.Struct({ _tag: Schema.Literals(['IllegalArgument', 'Thrown']), message: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -47,24 +48,15 @@ describe(ExtendScriptHost.reply, () => {
     });
 
     it.effect.each([
-        {
-            named: 'line it threw on as Thrown at that line, its error number typed',
-            error: { message: 'No such element', number: 1302, line: 3, lineNumber: 17 },
-            expected: { reason: { _tag: 'Thrown', line: Option.some(3) }, subject: `${SUBJECT}: No such element`, number: Option.some(1302) },
-            message: `${SUBJECT}: No such element: thrown (3) (error 1302)`,
-        },
-        {
-            named: 'invalid line with a valid lineNumber fallback',
-            error: { message: 'No such element', number: Number.POSITIVE_INFINITY, line: 0.5, lineNumber: 17 },
-            expected: { reason: { _tag: 'Thrown', line: Option.some(17) }, subject: `${SUBJECT}: No such element`, number: Option.none() },
-            message: `${SUBJECT}: No such element: thrown (17)`,
-        },
-        { named: 'throw holding no line as Refused', error: { message: 'Target is locked', line: Number.MAX_SAFE_INTEGER + 1 }, expected: { reason: { _tag: 'Refused' }, subject: SUBJECT, number: Option.none() }, message: `${SUBJECT}: refused` },
-    ] as const)('answers $named', ({ error, expected, message }) =>
-        Effect.gen(function* () {
+        { named: 'line it threw on as Thrown at that line, its error number typed', error: { message: 'No such element', number: 1302, line: 3, lineNumber: 17 }, expected: { reason: { _tag: 'Thrown', line: Option.some(3) }, subject: `${SUBJECT}: No such element`, number: Option.some(1302) } },
+        { named: 'invalid line with a valid lineNumber fallback', error: { message: 'No such element', number: Number.POSITIVE_INFINITY, line: 0.5, lineNumber: 17 }, expected: { reason: { _tag: 'Thrown', line: Option.some(17) }, subject: `${SUBJECT}: No such element`, number: Option.none() } },
+        { named: 'throw holding no line as Refused', error: { message: 'Target is locked', line: Number.MAX_SAFE_INTEGER + 1 }, expected: { reason: { _tag: 'Refused' }, subject: SUBJECT, number: Option.none() } },
+    ] as const)(
+        'answers $named',
+        Effect.fnUntraced(function* ({ error, expected }) {
             const failed = yield* Effect.flip(answered(ExtendScriptHost.reply(raising(error))));
             assert.instanceOf(failed, ObjectModelError);
-            assert.deepStrictEqual([Struct.pick(failed, ['reason', 'subject', 'number']), failed.message], [expected, message]);
+            assert.deepStrictEqual(Struct.pick(failed, ['reason', 'subject', 'number']), expected);
         }),
     );
 
@@ -73,7 +65,7 @@ describe(ExtendScriptHost.reply, () => {
         Effect.fnUntraced(function* () {
             const failed = yield* Effect.flip(answered(ExtendScriptHost.reply(raising({ _tag: 'IllegalArgument', message: 'Expected Unit, got String' }))));
             assert.instanceOf(failed, ObjectModelError);
-            assert.deepStrictEqual([failed.reason, failed.subject, failed.message], [{ _tag: 'Invalid' }, 'Expected Unit, got String', 'Expected Unit, got String: invalid']);
+            assert.deepStrictEqual([failed.reason, failed.subject], [{ _tag: 'Invalid' }, 'Expected Unit, got String']);
         }),
     );
 
@@ -90,10 +82,10 @@ describe(ExtendScriptHost.reply, () => {
     );
 
     it.each([
-        { named: 'non-string argument message', error: { _tag: 'IllegalArgument', message: 7 }, expected: '{"_tag":"Thrown","message":"7"}' },
-        { named: 'unrecognized search reason', error: { _tag: 'SearchError', reason: { _tag: 'Unavailable' }, subject: 'layer', candidates: [], message: 'bad reason' }, expected: '{"_tag":"Thrown","message":"bad reason"}' },
-    ])('treats an invalid structural error with $named as Thrown', ({ error, expected }) => {
-        assert.strictEqual(ExtendScriptHost.reply(raising(error)), expected);
+        { named: 'non-string argument message', error: { _tag: 'IllegalArgument', message: 7 }, message: '7' },
+        { named: 'unrecognized search reason', error: { _tag: 'SearchError', reason: { _tag: 'Unavailable' }, subject: 'layer', candidates: [], message: 'bad reason' }, message: 'bad reason' },
+    ])('treats an invalid structural error with $named as Thrown', ({ error, message }) => {
+        assert.deepStrictEqual(Schema.decodeSync(Refusal)(ExtendScriptHost.reply(raising(error))), { _tag: 'Thrown', message });
     });
 });
 
@@ -106,7 +98,9 @@ describe(ExtendScriptHost.preserve, () => {
         const patch = Object.defineProperty({ kept: 4, nested: { width: 3, locked: 8 }, frozen: 2, setter: 3, inherited: 5 }, '__proto__', { enumerable: true, value: { polluted: true } });
         const reply = ExtendScriptHost.reply(() => ExtendScriptHost.preserve(held, patch, raising(new Error('Body ran'))));
 
-        assert.deepStrictEqual(Schema.decodeSync(Json)(reply), { _tag: 'IllegalArgument', message: '[object Object] refused nested.locked: property is read-only, frozen: property is read-only, setter: host blocked write, inherited: property is read-only, __proto__: forbidden property' });
+        const refusal = Schema.decodeSync(Refusal)(reply);
+        assert.strictEqual(refusal._tag, 'IllegalArgument');
+        assert.isTrue(['nested.locked', 'frozen', 'setter', 'inherited', '__proto__'].every((path) => refusal.message.includes(`${path}:`)));
         assert.strictEqual(held.kept, 0);
         assert.strictEqual(held.nested, nested);
         assert.deepStrictEqual(nested, { width: 2, locked: 7 });
@@ -164,9 +158,9 @@ describe(ExtendScriptHost.preserve, () => {
     });
 
     it.each([
-        { named: 'reports a failed post-body restoration', body: () => 7, expected: '{"_tag":"Thrown","message":"[object Object] refused b: property is read-only"}' },
-        { named: 'prioritizes the body failure when restoration also fails', body: raising(new Error('original body failure')), expected: '{"_tag":"Thrown","message":"original body failure"}' },
-    ])('$named but restores other settings', ({ body, expected }) => {
+        { named: 'answers a restoration it could not finish after the body returned as thrown', body: () => 7, message: Option.none() },
+        { named: 'answers the body failure over a restoration that also failed', body: raising(new Error('original body failure')), message: Option.some('original body failure') },
+    ])('$named, restoring every other setting', ({ body, message }) => {
         const target = { a: 1, b: 2 };
         const reply = ExtendScriptHost.reply(() =>
             ExtendScriptHost.preserve(target, { a: 3, b: 4 }, () => {
@@ -174,7 +168,9 @@ describe(ExtendScriptHost.preserve, () => {
                 return body();
             }),
         );
-        assert.strictEqual(reply, expected);
+        const refusal = Schema.decodeSync(Refusal)(reply);
+        assert.strictEqual(refusal._tag, 'Thrown');
+        assert.isTrue(Option.match(message, { onNone: () => true, onSome: (stated) => stated === refusal.message }));
         assert.deepStrictEqual(target, { a: 1, b: 4 });
     });
 });

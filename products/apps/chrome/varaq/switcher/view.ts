@@ -100,7 +100,7 @@ const PortSubscription = Subscription.make('varaq-port', Stream.unwrap(VaraqPort
 
 const indexOf = Function.memoize(Rank.index);
 const searchModel = (m: (typeof Model)['Type']) => Rank.query(indexOf(m.pool), m.query);
-const msg = (key: keyof typeof messages): string => browser.i18n.getMessage(key);
+const msg = (key: keyof typeof messages, ...substitutions: readonly string[]): string => browser.i18n.getMessage(key, [...substitutions]);
 const slotsFor = (mode: typeof Message.Mode.Type, w: number): number => (mode === 'popup' ? STRIP.popupSlots : FocusStrip.slotsFor({ availableWidth: w, heroWidth: STRIP.heroWidth, neighborScale: STRIP.neighborScale, padding: STRIP.padding, gap: STRIP.outerGap, bounds: STRIP.bounds }));
 const targetOf = Rank.Entry.match({ Open: ({ tab }) => Message.Target.cases.Tab.make({ tabId: tab.id, windowId: tab.windowId }), Closed: ({ closed }) => Message.Target.cases.Closed.make({ sessionId: closed.sessionId }) });
 const splitIdOf = Rank.Entry.match({ Open: ({ tab }) => tab.splitViewId, Closed: () => Rank.SPLIT_VIEW_ID_NONE });
@@ -299,7 +299,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
         const sep = h.span.attrs({ class: 'telemetry-sep', ...HIDDEN }).children('·');
         const chip = (edge: 'prev' | 'next', count: number, direction: -1 | 1) =>
             h.button
-                .attrs({ class: `overflow-chip ${edge}`, type: 'button', 'aria-label': msg(edge === 'prev' ? 'previous_tabs' : 'next_tabs'), 'aria-hidden': count === 0 ? 'true' : undefined, tabindex: count === 0 ? '-1' : '0' })
+                .attrs({ class: `overflow-chip ${edge}`, type: 'button', 'aria-label': msg(edge === 'prev' ? 'previous_tabs' : 'next_tabs', `${count}`), 'aria-hidden': count === 0 ? 'true' : undefined, tabindex: count === 0 ? '-1' : '0' })
                 .disabled(count === 0)
                 .on('click', Msg.StripAction({ action: FocusStrip.Action.Paged({ direction }) }))
                 .children(h.span.children((edge === 'prev') === rtl ? `${count} ›` : `‹ ${count}`));

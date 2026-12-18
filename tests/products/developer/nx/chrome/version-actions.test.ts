@@ -1,99 +1,84 @@
-import type { ProjectGraph, Tree } from '@nx/devkit';
-import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
+import { FsTree } from '@nx/devkit/internal';
+import chrome from '@rasm/nx-chrome';
 import ChromeVersionActions from '@rasm/nx-chrome/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record, Schema } from 'effect';
-import { FsTree } from 'nx/src/generators/tree';
-import { describe, expect, vi } from 'vitest';
+import { Formatter, type Record } from 'effect';
+import { expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FILE = 'clipper/manifest.json';
+const MANIFEST = 'clipper/manifest.json';
 const ITEM = 'jpignaibiiemhngfjkcpokkamffknabf';
-const LISTING = { category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] };
-const GRAPH: ProjectGraph = { nodes: { clipper: { name: 'clipper', type: 'app', data: { root: 'clipper', release: { version: { versionActions: '@rasm/nx-chrome/version-actions' } } } } }, dependencies: {} };
+const LISTING = Formatter.formatJson({ item: ITEM, category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const manifestText = (version: string, versionName?: string) => `${Formatter.formatJson({ manifest_version: 3, name: 'Clipper', version, key: 'dGVzdA==', ...(versionName !== undefined && { version_name: versionName }) }, { space: 4 })}\n`;
+const manifest = (version: string, name?: string) => `${Formatter.formatJson({ manifest_version: 3, name: 'Clipper', version, ...(name !== undefined && { version_name: name }), key: 'dGVzdA==' }, { space: 4 })}\n`;
+const revision = (state: string, version: string) => ({ state, distributionChannels: [{ crxVersion: version }] });
 
-const revision = (state: string, crxVersion: string) => ({ state, distributionChannels: [{ crxVersion }] });
-
-const StoredManifest = Schema.fromJsonString(Schema.Struct({ version: Schema.String, version_name: Schema.optionalKey(Schema.String) }));
-
-const test = Workspace.it.extend('versioned', ({}) => async (files: Record.ReadonlyRecord<string, string>) => {
-    const tree: Tree = createTreeWithEmptyWorkspace();
-    Record.toEntries(files).forEach(([path, text]) => tree.write(path, text));
-    const actions = await Workspace.versionActions(ChromeVersionActions, { tree, graph: GRAPH, project: 'clipper' });
-    return { actions, tree };
+const test = Workspace.it.extend('versioned', ({ workspace }) => async (files: Record.ReadonlyRecord<string, string>) => {
+    vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
+    vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
+    const graph = await workspace.write(files).graph(chrome);
+    const tree = new FsTree(workspace.root, false);
+    return { tree, actions: await Workspace.versionActions(ChromeVersionActions, { tree, graph, project: 'clipper' }) };
 });
 
-describe('@rasm/nx-chrome version actions', () => {
-    test('writes strictly increasing integer version and version_name across prereleases, removing version_name on final release', async ({ versioned }) => {
-        const { actions, tree } = await versioned({ [FILE]: manifestText('0.1.0') });
-        const steps = [
-            { next: '0.2.0-alpha.0', chromeVersion: '0.1.0.1', versionName: '0.2.0-alpha.0' },
-            { next: '0.2.0-alpha.1', chromeVersion: '0.1.0.2', versionName: '0.2.0-alpha.1' },
-            { next: '0.2.0-rc.0', chromeVersion: '0.1.0.3', versionName: '0.2.0-rc.0' },
-            { next: '0.2.0', chromeVersion: '0.2.0', versionName: undefined },
-            { next: '0.2.1', chromeVersion: '0.2.1', versionName: undefined },
-        ] as const;
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-        const observed = await steps.reduce(async (prior, { next }) => {
-            const held = await prior;
-            await actions.updateProjectVersion(tree, next);
-            const parsed = Schema.decodeSync(StoredManifest)(tree.read(FILE, 'utf-8') ?? '{}');
-            const found = await actions.readCurrentVersionFromSourceManifest(tree);
-            return [...held, { read: found?.currentVersion, version: parsed.version, versionName: parsed.version_name }];
-        }, Promise.resolve<readonly object[]>([]));
+test.for([
+    { release: 'a first prerelease takes the next build number of the stable version', held: manifest('0.1.0'), next: '0.2.0-alpha.0', written: manifest('0.1.0.1', '0.2.0-alpha.0') },
+    { release: 'a later prerelease takes the build number after it', held: manifest('0.1.0.1', '0.2.0-alpha.0'), next: '0.2.0-rc.0', written: manifest('0.1.0.2', '0.2.0-rc.0') },
+    { release: 'the stable release after prereleases drops the build number and name', held: manifest('0.1.0.2', '0.2.0-rc.0'), next: '0.2.0', written: manifest('0.2.0') },
+    { release: 'a stable release no greater than the prerelease builds before it takes the next build number', held: manifest('0.2.0.3', '0.2.0-rc.2'), next: '0.2.0', written: manifest('0.2.0.4', '0.2.0') },
+])('writes a version Chrome orders above the last: $release', async ({ held, next, written }, { versioned }) => {
+    const { tree, actions } = await versioned({ [MANIFEST]: held });
 
-        expect(observed).toStrictEqual(steps.map(({ next, chromeVersion, versionName }) => ({ read: next, version: chromeVersion, versionName })));
+    await actions.updateProjectVersion(tree, next);
+
+    expect(tree.read(MANIFEST, 'utf-8')).toBe(written);
+    await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toHaveProperty('currentVersion', next);
+});
+
+test.for([
+    { version: '1.1.0+build.1', input: 'build metadata' },
+    { version: '70000.0.0', input: 'a part above 65535' },
+])('refuses $version, with $input, leaving the manifest alone', async ({ version }, { versioned }) => {
+    const { tree, actions } = await versioned({ [MANIFEST]: manifest('1.0.0') });
+
+    await expect(actions.updateProjectVersion(tree, version)).rejects.toThrow(`not ${version}`);
+    expect(tree.listChanges()).toStrictEqual([]);
+});
+
+test.for([
+    { store: 'holding the local build under review', held: manifest('0.1.0.1', '0.2.0-beta.0'), status: { publishedItemRevisionStatus: revision('PUBLISHED', '0.1.0'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '0.1.0.1') }, current: '0.2.0-beta.0' },
+    { store: 'lacking the local build', held: manifest('0.1.0.2', '0.2.0-beta.1'), status: { publishedItemRevisionStatus: revision('PUBLISHED', '0.1.0'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '0.1.0.1') }, current: '0.1.0.1' },
+    { store: 'holding only a rejected build', held: manifest('0.1.0'), status: { submittedItemRevisionStatus: revision('REJECTED', '0.1.0') }, current: null },
+])('reads the registry version from a Web Store $store', async ({ held, status, current }, { versioned }) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        const { method, url, headers } = new Request(input, init);
+        const asked = [method, url, headers.get('authorization')].join(' ');
+        return Promise.resolve(asked === `GET https://chromewebstore.googleapis.com/v2/publishers/publisher-7/items/${ITEM}:fetchStatus Bearer access-9` ? Response.json(status) : Response.json({ error: asked }, { status: 404 }));
     });
+    const { tree, actions } = await versioned({ [MANIFEST]: held, 'clipper/store.json': LISTING });
 
-    test.for(['1.1.0+build.1', '70000.0.0'])('refuses invalid Chrome SemVer %s without modifying the manifest', async (invalid, { versioned }) => {
-        const initial = manifestText('1.0.0');
-        const { actions, tree } = await versioned({ [FILE]: initial });
+    await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toHaveProperty('currentVersion', current);
+});
 
-        await expect(actions.updateProjectVersion(tree, invalid)).rejects.toThrow(`not ${invalid}`);
-        expect(tree.read(FILE, 'utf-8')).toBe(initial);
-    });
+test.for([
+    { listing: 'no store.json', files: {} },
+    { listing: 'a store.json naming no item', files: { 'clipper/store.json': LISTING.replace(`"item": "${ITEM}",`, '') } },
+])('reads no registry version for $listing, asking the Web Store nothing', async ({ files }, { versioned }) => {
+    const asked = vi.spyOn(globalThis, 'fetch');
+    const { tree, actions } = await versioned({ [MANIFEST]: manifest('1.0.0'), ...files });
 
-    test('reads live crxVersion from :fetchStatus and matches prerelease version_name to local integer version', async ({ versioned }) => {
-        vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
-        vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
-        vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-            const { method, url, headers } = new Request(input, init);
-            return Promise.resolve(
-                method === 'GET' && url === `https://chromewebstore.googleapis.com/v2/publishers/publisher-7/items/${ITEM}:fetchStatus` && headers.get('authorization') === 'Bearer access-9'
-                    ? Response.json({ publishedItemRevisionStatus: revision('PUBLISHED', '0.1.0'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '0.1.0.1') })
-                    : Response.json({ error: 'unexpected' }, { status: 404 }),
-            );
-        });
-        const { actions, tree } = await versioned({ [FILE]: manifestText('0.1.0.1', '0.2.0-beta.0'), 'clipper/store.json': Formatter.formatJson({ item: ITEM, ...LISTING }) });
+    await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toHaveProperty('currentVersion', null);
+    expect(asked).not.toHaveBeenCalled();
+});
 
-        const result = await actions.readCurrentVersionFromRegistry(tree, {});
+test('refuses a released archive whose manifest is cut short', async ({ workspace, versioned }) => {
+    await workspace.zip('out/clipper.zip', { 'manifest.json': '{ "manifest_version": 3, "version":' });
+    const { tree, actions } = await versioned({ [MANIFEST]: manifest('1.0.0'), 'clipper/store.json': LISTING });
 
-        expect(result?.currentVersion).toBe('0.2.0-beta.0');
-    });
-
-    test('returns null currentVersion from registry when store.json is absent or lacks an item ID', async ({ versioned }) => {
-        const withoutStore = await versioned({ [FILE]: manifestText('1.0.0') });
-        const withoutItem = await versioned({ [FILE]: manifestText('1.0.0'), 'clipper/store.json': Formatter.formatJson(LISTING) });
-
-        const missingStore = await withoutStore.actions.readCurrentVersionFromRegistry(withoutStore.tree, {});
-        const missingItem = await withoutItem.actions.readCurrentVersionFromRegistry(withoutItem.tree, {});
-
-        expect([missingStore?.currentVersion, missingItem?.currentVersion]).toStrictEqual([null, null]);
-    });
-
-    test('refuses a corrupt archive when reading registry status for a release file', async ({ workspace }) => {
-        vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
-        vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
-        workspace.write({ [FILE]: manifestText('1.0.0'), 'clipper/store.json': Formatter.formatJson({ item: ITEM, ...LISTING }) });
-        await workspace.zip('out/clipper.zip', { 'manifest.json': '{ "manifest_version": 3, "version":' });
-        const tree = new FsTree(workspace.root, false);
-        const actions = await Workspace.versionActions(ChromeVersionActions, { tree, graph: GRAPH, project: 'clipper' });
-
-        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/clipper.zip' })).rejects.toThrow(/clipper\.zip\/manifest\.json: undecodable/v);
-    });
+    await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/clipper.zip' })).rejects.toThrow(/clipper\.zip\/manifest\.json: undecodable/v);
 });

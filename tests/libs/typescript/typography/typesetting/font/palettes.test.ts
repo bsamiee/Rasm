@@ -1,49 +1,70 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
+import { Color } from '@rasm/color/color';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, Option } from 'effect';
 import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FACE_LAYER = Layer.provideMerge(Face.layer(64), Digest.layerWebCrypto);
+const SRGB = Color.gamuts.sRGB.space;
+const [RED, BLUE, GREEN, YELLOW, WHITE] = [Color.of(SRGB, [1, 0, 0]), Color.of(SRGB, [0, 0, 1]), Color.of(SRGB, [0, 1, 0]), Color.of(SRGB, [1, 1, 0]), Color.of(SRGB, [1, 1, 1])];
+const LABELLED = Face.Source.make({
+    data: syntheticFont(
+        {},
+        {
+            names: { 1: 'Palettes', 2: 'Regular', 6: 'Palettes-Regular', 256: 'Daylight', 257: 'Ink', 258: 'Accent' },
+            tables: { CPAL: [1, 2, 2, 4, 0, 28, 0, 2, 0, 44, 0, 52, 0, 56, Uint8Array.of(0, 0, 0xff, 0xff, 0xff, 0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0xff, 0xff), 0, 1, 0, 2, 256, 0xff_ff, 257, 258] },
+        },
+    ),
+});
+const GRAYS = Face.Source.make({ data: syntheticFont({ palettes: [['#000000'], ['#ffffff']] }) });
+const FACE_LAYER = Layer.provideMerge(Face.layer(2), Digest.layerWebCrypto);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(FACE_LAYER, { excludeTestServices: true })('CPAL palettes', (methods) => {
+it.layer(FACE_LAYER, { excludeTestServices: true })('Palettes', (methods) => {
     methods.effect(
-        'selects and mixes CPAL palettes',
+        'decodes CPAL version 1 palette labels, entry labels, and light and dark background flags, a 0xFFFF label naming nothing',
         Effect.fnUntraced(function* () {
-            const colorFace = yield* Face.open(
-                Face.Source.make({
-                    data: syntheticFont({
-                        palettes: [
-                            ['#ff0000', '#0000ff'],
-                            ['#00ff00', '#ffff00'],
-                        ],
-                        layers: new Map([
-                            [
-                                1,
-                                [
-                                    { glyph: 1, paletteIndex: 0 },
-                                    { glyph: 2, paletteIndex: 1 },
-                                ],
-                            ],
-                        ]),
-                    }),
-                }),
+            const { palettes, entries } = (yield* Face.open(LABELLED)).palettes;
+            assert.deepStrictEqual(
+                { palettes, entries },
+                {
+                    palettes: [
+                        { name: Option.some('Daylight'), colors: [RED, BLUE], usable: { light: true, dark: false } },
+                        { name: Option.none(), colors: [GREEN, YELLOW], usable: { light: false, dark: true } },
+                    ],
+                    entries: [{ name: Option.some('Ink') }, { name: Option.some('Accent') }],
+                },
             );
-            assert.strictEqual(colorFace.palettes.palettes.length, 2);
-            const [firstEntry] = colorFace.palettes.select({ base: 0 });
-            const [mixedEntry] = colorFace.palettes.select({
-                mix: [
-                    { palette: { base: 0 }, weight: 0.5 },
-                    { palette: { base: 1 }, weight: 0.5 },
-                ],
-            });
-            assert.isDefined(firstEntry);
-            assert.isDefined(mixedEntry);
-            assert.isFalse(mixedEntry.equals(firstEntry));
+        }),
+    );
+
+    methods.effect.each([
+        { selection: {}, colors: [RED, BLUE] },
+        { selection: { base: 1 }, colors: [GREEN, YELLOW] },
+        { selection: { base: 2 }, colors: [RED, BLUE] },
+        { selection: { base: 'dark' as const }, colors: [GREEN, YELLOW] },
+        { selection: { base: 'light' as const }, colors: [RED, BLUE] },
+        { selection: { base: 1, overrides: new Map([[0, WHITE]]) }, colors: [WHITE, YELLOW] },
+        { selection: { base: 1, overrides: new Map([[2, WHITE]]) }, colors: [GREEN, YELLOW] },
+    ])(
+        'selects the CPAL colors font-palette $selection names, palette 0 past the last palette and overrides past the last entry ignored',
+        Effect.fnUntraced(function* ({ selection, colors }) {
+            assert.deepStrictEqual((yield* Face.open(LABELLED)).palettes.select(selection), colors);
+        }),
+    );
+
+    methods.effect.each([
+        { mix: [{ palette: { base: 0 }, weight: 0.75 }, { palette: { base: 1 }, weight: 0.25 }] as const, gray: 0.131_499_4, alpha: 1 },
+        { mix: [{ palette: { base: 0 }, weight: 0.75 }, { palette: { base: 1 } }] as const, gray: 0.131_499_4, alpha: 1 },
+        { mix: [{ palette: { base: 0 }, weight: 0.3 }, { palette: { base: 1 }, weight: 0.2 }] as const, gray: 0.280_604_2, alpha: 0.5 },
+    ])(
+        'mixes black into white by $mix in OKLab as palette-mix() does, a weight sum under 1 scaling alpha',
+        Effect.fnUntraced(function* ({ mix, gray, alpha }) {
+            const mixed = (yield* Face.open(GRAYS)).palettes.select({ mix });
+            expect(mixed.map((color) => ({ coords: color.to(SRGB).coords, alpha: color.alpha }))).toEqual([{ coords: [expect.closeTo(gray, 6), expect.closeTo(gray, 6), expect.closeTo(gray, 6)], alpha }]);
         }),
     );
 });

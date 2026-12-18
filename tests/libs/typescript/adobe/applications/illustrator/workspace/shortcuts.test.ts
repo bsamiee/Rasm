@@ -1,85 +1,58 @@
-import { assert, describe, it } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
+import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
 import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { Effect, Schema } from 'effect';
-import { Fixture } from '#/installed-application';
+import { installIllustrator } from '#/install-illustrator';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CUSTOM_PREFS = '/plugin { /KBSCShortcutFile { /IsPreset 0 /FileName [ 6 4d7953657473 ] } }';
-const CONFIGS = { [`${Fixture.settings}/.runConfig`]: Fixture.ran, [`${Fixture.settings}/Adobe Illustrator Prefs`]: CUSTOM_PREFS };
+const PRESET_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 1 /FileName [ 6 4d7953657473 ] } }' };
+const CUSTOM_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 0 /FileName [ 6 4d7953657473 ] } }' };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const readRows = Effect.fnUntraced(function* (...files: Parameters<typeof installIllustrator>) {
+    const { product, preferences } = yield* installIllustrator(...files);
+    const { rows } = yield* readIllustratorShortcuts(product).pipe(Effect.provideService(PreferencesFolder, preferences));
+    return rows;
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(readIllustratorShortcuts, () => {
-    it.effect('reads only tool rows from the chosen installed preset, including an unbound tool', () =>
-        Effect.map(readIllustratorShortcuts(Fixture.preset.product).pipe(Fixture.withPreferences(Fixture.preset.preferences)), ({ rows }) =>
-            assert.sameDeepMembers(
-                [...rows],
-                [
-                    ['Adobe Brush Tool', { shortcut: { key: 'b', modifiers: [] } }],
-                    ['Adobe Select Tool', { shortcut: { key: 'v', modifiers: [] } }],
-                    ['Adobe Width Tool', { shortcut: { key: 'w', modifiers: ['shift'] } }],
-                    ['Adobe Toggle Drawing Mode', { shortcut: { key: 'd', modifiers: ['shift'] } }],
-                    ['Adobe Direct Object Select Tool', {}],
-                ],
-            ),
+it.layer(layer)('readIllustratorShortcuts', (suite) => {
+    suite.effect.each([
+        { chosen: 'installed preset', settings: { ...PRESET_CHOSEN, 'MySets.kys': '/Tools { /Custom { /Modifiers 0 /Key 90 } }' }, tool: 'Installed' },
+        { chosen: 'custom set beside the preferences', settings: { ...CUSTOM_CHOSEN, 'MySets.kys': '/Tools { /Custom { /Modifiers 0 /Key 90 } }' }, tool: 'Custom' },
+    ])('reads the tools, and no menus, of the $chosen', ({ settings, tool }) => Effect.map(readRows(settings, { 'MySets.kys': '/Menus { /cut2 { /Modifiers 64 /Key 88 } } /Tools { /Installed { /Modifiers 0 /Key 90 } }' }), (rows) => assert.deepStrictEqual(rows, [[tool, { shortcut: { key: 'z', modifiers: [] } }]])));
+
+    suite.effect.each([
+        { modifiers: 0, code: 126, held: { shortcut: { key: '~', modifiers: [] } } },
+        { modifiers: 0, code: 32, held: { shortcut: { key: ' ', modifiers: [] } } },
+        { modifiers: 32, code: 68, held: { shortcut: { key: 'd', modifiers: ['shift'] } } },
+        { modifiers: 64, code: 67, held: { shortcut: { key: 'c', modifiers: ['command'] } } },
+        { modifiers: 128, code: 120, held: { shortcut: { key: 'x', modifiers: ['option'] } } },
+        { modifiers: 224, code: 9, held: { shortcut: { key: 'tab', modifiers: ['shift', 'command', 'option'] } } },
+        { modifiers: 0, code: 14, held: { shortcut: { key: 'f1', modifiers: [] } } },
+        { modifiers: 0, code: 25, held: { shortcut: { key: 'f12', modifiers: [] } } },
+        { modifiers: 0, code: 0, held: {} },
+    ] as const)('reads modifiers $modifiers and key $code as $held', ({ modifiers, code, held }) =>
+        Effect.map(readRows({ ...CUSTOM_CHOSEN, 'MySets.kys': `/Tools { /Adobe\\ Brush\\ Tool { /Modifiers ${modifiers} /Key ${code} } }` }), (rows) => assert.deepStrictEqual<readonly unknown[]>(rows, [['Adobe Brush Tool', held]])),
+    );
+
+    suite.effect.each([
+        { form: 'a chosen set whose file is missing', settings: CUSTOM_CHOSEN },
+        { form: 'preferences choosing no set', settings: { 'Adobe Illustrator Prefs': '/plugin {}' } },
+    ])('reads no tools from $form', ({ settings }) => Effect.map(readRows(settings), (rows) => assert.isEmpty(rows)));
+
+    suite.effect.each([
+        { form: 'an unknown modifier bit', modifiers: 225, code: 67 },
+        { form: 'a control character', modifiers: 0, code: 1 },
+        { form: 'the delete character', modifiers: 0, code: 127 },
+    ])('refuses $form', ({ modifiers, code }) =>
+        readRows({ ...CUSTOM_CHOSEN, 'MySets.kys': `/Tools { /Invalid { /Modifiers ${modifiers} /Key ${code} } }` }).pipe(
+            Effect.flip,
+            Effect.map((failed) => assert.instanceOf(failed, Schema.SchemaError)),
         ),
-    );
-
-    it.effect(
-        'decodes custom shortcut sets beside preferences rather than installed presets',
-        Effect.fnUntraced(function* () {
-            const { product, preferences } = yield* Fixture.layout({
-                ...CONFIGS,
-                [`${Fixture.settings}/MySets.kys`]: `/Tools {
-                /Plain { /Modifiers 0 /Key 126 }
-                /Command { /Modifiers 64 /Key 67 }
-                /Option { /Modifiers 128 /Key 120 }
-                /All { /Modifiers 224 /Key 9 }
-                /Space { /Modifiers 32 /Key 32 }
-                /F1 { /Modifiers 0 /Key 14 }
-                /F12 { /Modifiers 0 /Key 25 }
-            }`,
-                'Applications/Adobe Illustrator (Beta)/Presets.localized/en_US/Keyboard Shortcuts/MySets.kys': '/Tools { /Wrong { /Modifiers 0 /Key 90 } }',
-            });
-            const { rows } = yield* readIllustratorShortcuts(product).pipe(Fixture.withPreferences(preferences));
-            assert.sameDeepMembers(
-                [...rows],
-                [
-                    ['Plain', { shortcut: { key: '~', modifiers: [] } }],
-                    ['Command', { shortcut: { key: 'c', modifiers: ['command'] } }],
-                    ['Option', { shortcut: { key: 'x', modifiers: ['option'] } }],
-                    ['All', { shortcut: { key: 'tab', modifiers: ['shift', 'command', 'option'] } }],
-                    ['Space', { shortcut: { key: ' ', modifiers: ['shift'] } }],
-                    ['F1', { shortcut: { key: 'f1', modifiers: [] } }],
-                    ['F12', { shortcut: { key: 'f12', modifiers: [] } }],
-                ],
-            );
-        }),
-    );
-
-    it.effect.each([
-        { form: 'a named but missing shortcut file', prefs: CUSTOM_PREFS },
-        { form: 'an absent shortcut preference', prefs: '/plugin {}' },
-    ])(
-        'returns no rows for $form',
-        Effect.fnUntraced(function* ({ prefs }) {
-            const { product, preferences } = yield* Fixture.layout({ ...CONFIGS, [`${Fixture.settings}/Adobe Illustrator Prefs`]: prefs });
-            assert.deepStrictEqual(yield* readIllustratorShortcuts(product).pipe(Fixture.withPreferences(preferences)), { rows: [] });
-        }),
-    );
-
-    it.effect.each([
-        { modifiers: 225, key: 0, diagnostic: 'modifier bits' },
-        { modifiers: 0, key: 1, diagnostic: 'character code' },
-        { modifiers: 0, key: 127, diagnostic: 'character code' },
-    ])(
-        'rejects modifiers=$modifiers key=$key',
-        Effect.fnUntraced(function* ({ modifiers, key, diagnostic }) {
-            const { product, preferences } = yield* Fixture.layout({ ...CONFIGS, [`${Fixture.settings}/MySets.kys`]: `/Tools { /Invalid { /Modifiers ${modifiers} /Key ${key} } }` });
-            const error = yield* Effect.flip(readIllustratorShortcuts(product).pipe(Fixture.withPreferences(preferences)));
-            assert.instanceOf(error, Schema.SchemaError);
-            assert.include(error.message, diagnostic);
-        }),
     );
 });

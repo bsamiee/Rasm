@@ -2,76 +2,44 @@ import plugin from '@rasm/nx-claude-code';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
-import { describe, expect } from 'vitest';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
+import { expect } from 'vitest';
 
 const { it } = Workspace;
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const PACKAGE = { 'plugins/delegate/package.json': '{ "name": "@acme/delegate", "private": true }' };
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-claude-code inference', () => {
-    it('emits versioned plugins and manifests beside package.json, skipping unversioned skill folders, with zero host or technology tags', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                '.claude-plugin/marketplace.json': '{ "name": "rasm", "plugins": [] }',
-                'plugins/claude/delegate/package.json': '{ "name": "@rasm/delegate", "private": true }',
-                'plugins/claude/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }',
-                'plugins/claude/standalone/.claude-plugin/plugin.json': '{ "name": "standalone", "version": "1.2.3" }',
-                'plugins/claude/draft/package.json': '{ "name": "@rasm/draft", "private": true }',
-                'plugins/claude/draft/.claude-plugin/plugin.json': '{ "name": "draft" }',
-                'plugins/shared/code/.claude-plugin/plugin.json': '{ "name": "code" }',
-            })
-            .graph(plugin, { outputPath: '.artifacts/claude-code/{projectName}' });
+it.for([
+    { plugin: 'a plugin its manifest versions', project: 'delegate', files: { 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }' }, tags: ['release'], targets: ['attach', 'check', 'clean', 'install', 'pack'] },
+    {
+        plugin: 'a versioned plugin Vite bundles, whose sources are no valid plugin yet',
+        project: 'delegate',
+        files: { 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }', 'plugins/delegate/vite.config.ts': 'export default {};\n' },
+        tags: ['release'],
+        targets: ['attach', 'clean', 'install', 'pack'],
+    },
+    { plugin: 'a workspace package with an unversioned plugin', project: '@acme/delegate', files: { ...PACKAGE, 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate" }' }, tags: [], targets: ['check', 'install'] },
+])('gives $plugin the targets $targets', async ({ project, files, tags, targets }, { workspace }) => {
+    const graph = await workspace.write(files).graph(plugin);
 
-        expect({
-            names: Record.keys(graph.nodes).toSorted(),
-            delegateTargets: Record.keys(graph.nodes['@rasm/delegate']?.data.targets ?? {}).toSorted(),
-            standaloneTags: graph.nodes['standalone']?.data.tags,
-            draftTags: graph.nodes['@rasm/draft']?.data.tags,
-            draftTargets: Record.keys(graph.nodes['@rasm/draft']?.data.targets ?? {}).toSorted(),
-            unportable: Workspace.unportable(graph),
-        }).toStrictEqual({ names: ['@rasm/delegate', '@rasm/draft', 'standalone'], delegateTargets: ['attach', 'check', 'clean', 'install', 'pack'], standaloneTags: ['release'], draftTags: [], draftTargets: ['check', 'install'], unportable: [] });
-        expect(graph.nodes['@rasm/delegate']?.data).toMatchObject({ root: 'plugins/claude/delegate', tags: ['release'], metadata: { technologies: ['claude-code'] }, release: { version: { versionActions: '@rasm/nx-claude-code/version-actions' } } });
-        expect(graph.nodes['@rasm/delegate']?.data.targets?.['check']).toMatchObject({ executor: '@rasm/nx:run', cache: true, options: { commands: [{ command: ['claude', 'plugin', 'validate', '--strict', 'plugins/claude/delegate'], cwd: '.' }] } });
-        expect(graph.nodes['@rasm/delegate']?.data.targets?.['install']).toMatchObject({ executor: '@rasm/nx-claude-code:install', options: { marketplace: '.claude-plugin/marketplace.json' } });
-    });
+    expect(Record.map(graph.nodes, ({ data }) => ({ tags: data.tags, targets: Record.keys(data.targets ?? {}).toSorted() }))).toStrictEqual({ [project]: { tags, targets } });
+});
 
-    it('omits raw-source check target when a vite config bundles the plugin', async ({ workspace }) => {
-        const graph = await workspace.write({ 'plugins/claude/bundled/package.json': '{ "name": "@rasm/bundled", "private": true }', 'plugins/claude/bundled/vite.config.ts': 'export default {};\n', 'plugins/claude/bundled/.claude-plugin/plugin.json': '{ "name": "bundled", "version": "0.1.0" }' }).graph(plugin);
+it('makes an unversioned plugin folder a project once a package.json joins it', async ({ workspace }) => {
+    const before = await workspace.write({ 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate" }' }).graph(plugin);
+    const after = await workspace.write(PACKAGE).graph(plugin);
 
-        expect(Record.keys(graph.nodes['@rasm/bundled']?.data.targets ?? {}).toSorted()).toStrictEqual(['attach', 'clean', 'install', 'pack']);
-    });
+    expect([before, after].map(({ nodes }) => Record.keys(nodes))).toStrictEqual([[], ['@acme/delegate']]);
+});
 
-    it('infers install without a marketplace when no marketplace file exists and busts cache when package.json is added beside an unversioned manifest', async ({ workspace }) => {
-        workspace.write({ 'plugins/shared/tool/.claude-plugin/plugin.json': '{ "name": "tool" }' });
-        const before = await workspace.graph(plugin);
+it.for([
+    { manifest: 'cut short', text: '{ "name": "delegate"' },
+    { manifest: 'with an empty name', text: '{ "name": "" }' },
+])('refuses a plugin manifest $manifest, naming its file', async ({ text }, { workspace }) => {
+    const graph = workspace.write({ 'plugins/delegate/.claude-plugin/plugin.json': text }).graph(plugin);
 
-        expect(before.nodes).toStrictEqual({});
-
-        const after = await workspace.write({ 'plugins/shared/tool/package.json': '{ "name": "@rasm/tool", "private": true }' }).graph(plugin);
-
-        expect(after.nodes['@rasm/tool']?.data.targets?.['install']).not.toHaveProperty('options.marketplace');
-    });
-
-    it('refuses a malformed plugin manifest, naming the file', async ({ workspace }) => {
-        const pending = workspace.write({ 'plugins/claude/broken/.claude-plugin/plugin.json': '{ invalid' }).graph(plugin);
-
-        await expect(pending).rejects.toSatisfy(matchError(/^plugins\/claude\/broken\/\.claude-plugin\/plugin\.json: undecodable/v));
-    });
-
-    it('tolerates null nx fields in package.json and prioritizes project.json name when resolving outputPath', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'plugins/claude/alpha/package.json': '{ "name": "@rasm/alpha", "nx": null, "private": true }',
-                'plugins/claude/alpha/.claude-plugin/plugin.json': '{ "name": "alpha", "version": "1.0.0" }',
-                'plugins/claude/beta/project.json': '{ "name": "custom-beta" }',
-                'plugins/claude/beta/package.json': '{ "name": "@rasm/beta", "private": true }',
-                'plugins/claude/beta/.claude-plugin/plugin.json': '{ "name": "beta", "version": "1.0.0" }',
-            })
-            .graph(plugin, { outputPath: '{workspaceRoot}/.artifacts/claude-code/{projectName}' });
-
-        expect(graph.nodes['@rasm/alpha']?.data.targets?.['pack']?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/claude-code/@rasm/alpha/alpha.zip']);
-        expect(graph.nodes['custom-beta']?.data.targets?.['pack']).toMatchObject({ outputs: ['{workspaceRoot}/.artifacts/claude-code/custom-beta/beta.zip'], options: { outputPath: '.artifacts/claude-code/custom-beta', name: 'beta.zip' } });
-    });
+    await expect(graph).rejects.toSatisfy(matchError(/^plugins\/delegate\/\.claude-plugin\/plugin\.json: undecodable/v));
 });

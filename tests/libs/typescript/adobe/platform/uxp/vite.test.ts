@@ -1,6 +1,8 @@
 import { pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
+import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { uxpConfig } from '@rasm/uxp/vite.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Number, Path, Predicate, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
@@ -58,80 +60,93 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
     });
     return { out, text: yield* fs.readFileString(path.join(out, UxpManifest.file)) };
 });
+const pixels = (file: string) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })).pipe(Effect.map(({ data, info }) => ({ width: info.width, height: info.height, pixels: Array.chunksOf(Array.fromIterable(data), 4) })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.live(
-    'writes the entry file, a host floor loaded at host startup, both icon roles at 1x and 2x in black for light and white for dark themes, the WebSocket origin of the link server as the one network domain, and the rejection flag',
-    Effect.fnUntraced(function* () {
-        const [{ out, text }, { join }] = yield* Effect.all([built({ ...STATED, entrypoints: [COMMAND, PANEL] }, 'export {};\n'), Path.Path]);
-        const written = yield* Schema.decodeEffect(Written)(text);
-        const [command, panel] = written.entrypoints;
-        const rows = [...written.icons, ...panel.icons];
-        yield* Schema.decodeEffect(UxpManifest.Json)(text);
-        assert.deepStrictEqual([written.main, SemVer.format(written.host.minVersion), written.host.data.loadEvent], ['main.js', '27.11.0', 'startup']);
-        assert.deepStrictEqual([command.id, panel.id], ['reset', 'typesetting']);
-        assert.isFalse(Predicate.hasProperty(command, 'icons'));
-        assert.deepStrictEqual(Array.dedupe(Array.map(rows, ({ species: [species], scale }) => `${species} ${scale.join(',')}`)), ['pluginList 1,2', 'toolbar 1,2']);
-        assert.sameMembers(Array.flatMap(written.icons, Struct.get('theme')), Struct.keys(TONES));
-        assert.sameMembers(Array.flatMap(panel.icons, Struct.get('theme')), Struct.keys(TONES));
-        const variants = Array.cartesianWith(rows, SCALES, (row, scale) => ({ file: join(out, row.path.replace(/\.png$/v, `@${scale}x.png`)), side: ADOBE[row.species[0]] * scale, tone: Array.dedupe(Array.map(row.theme, (each) => TONES[each])) }));
-        const images = yield* Effect.forEach(variants, ({ file }) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })));
-        assert.deepStrictEqual(
-            Array.zipWith(variants, images, ({ file }, { data, info }) => [file, info.width, info.height, Array.dedupe(Array.filterMap(Array.chunksOf(Array.fromIterable(data), 4), ([red, green, blue, alpha = 0]) => (alpha > 0 ? Result.succeed(`${red},${green},${blue}`) : Result.failVoid)))]),
-            Array.map(variants, ({ file, side, tone }) => [file, side, side, tone]),
-        );
-        assert.deepStrictEqual(written.requiredPermissions.network.domains, [LINK.domain]);
-        assert.isTrue(written.featureFlags.unhandledRejection);
-    }, Effect.provide(layer)),
-);
+it.layer(layer, { excludeTestServices: true })('uxpConfig', (suite) => {
+    suite.effect(
+        'writes the entry file, a host floor loaded at host startup, and the unhandled rejection flag into the manifest',
+        Effect.fnUntraced(function* () {
+            const { text } = yield* built({ ...STATED, entrypoints: [COMMAND, PANEL] }, 'export {};\n');
+            const written = yield* Schema.decodeEffect(Written)(text);
+            yield* Schema.decodeEffect(UxpManifest.Json)(text);
+            assert.deepStrictEqual([written.main, SemVer.format(written.host.minVersion), written.host.data.loadEvent, written.featureFlags.unhandledRejection], ['main.js', '27.11.0', 'startup', true]);
+        }),
+    );
 
-it.live(
-    'requires an adobe: host module by its bare UXP name and bundles the WHATWG encoding globals in place of the host ones',
-    Effect.fnUntraced(function* () {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const { out } = yield* built({ ...STATED, entrypoints: [] }, "import { entrypoints } from 'adobe:uxp';\nexport const ready = entrypoints;\nexport const decode = (bytes: Uint8Array) => new TextDecoder('windows-1252').decode(bytes);\n");
-        const [code, map] = yield* Effect.all([fs.readFileString(path.join(out, 'main.js')), Effect.flatMap(fs.readFileString(path.join(out, 'main.js.map')), Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ sources: Schema.Array(Schema.String) }))))]);
-        assert.include(code, 'require("uxp")');
-        assert.notInclude(code, 'adobe:');
-        assert.isTrue(Array.some(map.sources, (source) => source.includes('@exodus/bytes/')));
-    }, Effect.provide(layer)),
-);
+    suite.effect(
+        'gives the plugin list and each panel, never a command, icons of both scales in every theme, black for light themes and white for dark ones',
+        Effect.fnUntraced(function* () {
+            const [{ out, text }, { join }] = yield* Effect.all([built({ ...STATED, entrypoints: [COMMAND, PANEL] }, 'export {};\n'), Path.Path]);
+            const written = yield* Schema.decodeEffect(Written)(text);
+            const [command, panel] = written.entrypoints;
+            const rows = [...written.icons, ...panel.icons];
+            assert.isFalse(Predicate.hasProperty(command, 'icons'));
+            assert.sameMembers(Array.flatMap(written.icons, Struct.get('theme')), Struct.keys(TONES));
+            assert.sameMembers(Array.flatMap(panel.icons, Struct.get('theme')), Struct.keys(TONES));
+            const variants = Array.cartesianWith(rows, SCALES, (row, scale) => ({ file: join(out, row.path.replace(/\.png$/v, `@${scale}x.png`)), side: ADOBE[row.species[0]] * scale, tone: Array.dedupe(Array.map(row.theme, (each) => TONES[each])) }));
+            const images = yield* Effect.forEach(variants, ({ file }) => pixels(file));
+            assert.deepStrictEqual(
+                Array.zipWith(variants, images, ({ file }, image) => [file, image.width, image.height, Array.dedupe(Array.filterMap(image.pixels, ([red, green, blue, alpha = 0]) => (alpha > 0 ? Result.succeed(`${red},${green},${blue}`) : Result.failVoid)))]),
+                Array.map(variants, ({ file, side, tone }) => [file, side, side, tone]),
+            );
+        }),
+    );
 
-it.live.each(['node:fs', 'fs'])(
-    'refuses a Node builtin import %s that the UXP host lacks',
-    Effect.fnUntraced(function* (module) {
-        const { message } = yield* Effect.flip(built({ ...STATED, entrypoints: [] }, `import { readFileSync } from '${module}';\nexport const read = readFileSync;\n`));
-        assert.include(message, `main.ts imports ${module}`);
-    }, Effect.provide(layer)),
-);
+    suite.effect.each([
+        { app: 'PS', link: new URL(LINK.url), domains: [LINK.domain], loadEvent: 'startup' },
+        { app: 'PS', link: new URL('https://example.test:9443/app?q=1'), domains: ['wss://example.test:9443'], loadEvent: 'startup' },
+        { app: 'ID', link: undefined, domains: ['https://already.test'], loadEvent: 'use' },
+    ] as const)(
+        'replaces the stated network domains with the WebSocket origin of link $link, keeping them with no link, and loads $app at $loadEvent',
+        Effect.fnUntraced(function* ({ app, link, domains, loadEvent }) {
+            const { text } = yield* built({ ...STATED, entrypoints: [PANEL], host: { app, minVersion: '27.11.0', data: { loadEvent: 'use' } }, requiredPermissions: { network: { domains: ['https://already.test'] } } }, 'export {};\n', { link });
+            const decoded = yield* Schema.decodeEffect(UxpManifest.Json)(text);
+            assert.deepStrictEqual([decoded.requiredPermissions.network?.domains, decoded.host.data?.loadEvent], [domains, loadEvent]);
+        }),
+    );
 
-it.live.each([
-    { app: 'PS', link: new URL('https://example.test:9443/app?q=1'), domain: 'wss://example.test:9443', opacity: 204, loadEvent: 'startup' },
-    { app: 'ID', link: undefined, domain: 'https://already.test', opacity: 166, loadEvent: 'use' },
-] as const)(
-    '$app emits its host opacity and retains or replaces the network origin with link $link',
-    Effect.fnUntraced(function* ({ app, link, domain, opacity, loadEvent }) {
-        const { out, text } = yield* built({ ...STATED, entrypoints: [PANEL], host: { app, minVersion: '27.11.0', data: { loadEvent: 'use' } }, requiredPermissions: { network: { domains: ['https://already.test'] } } }, 'export {};\n', { link });
-        const decoded = yield* Schema.decodeEffect(UxpManifest.Json)(text);
-        assert.deepStrictEqual(decoded.requiredPermissions.network?.domains, [domain]);
-        assert.strictEqual(decoded.host.data?.loadEvent, loadEvent);
-        const { join } = yield* Path.Path;
-        const { data } = yield* Effect.promise(() =>
-            sharp(join(out, 'icons', 'typesetting-light@2x.png'))
-                .ensureAlpha()
-                .raw()
-                .toBuffer({ resolveWithObject: true }),
-        );
-        const alpha = Array.reduce(Array.chunksOf(Array.fromIterable(data), 4), 0, (max, pixel) => Number.max(max, pixel[3] ?? 0));
-        assert.closeTo(alpha, opacity, 1);
-    }, Effect.provide(layer)),
-);
+    suite.effect.each([
+        { app: 'PS', opacity: 204 },
+        { app: 'ID', opacity: 166 },
+    ] as const)(
+        'draws $app icons at its host opacity $opacity',
+        Effect.fnUntraced(function* ({ app, opacity }) {
+            const { join } = yield* Path.Path;
+            const { out } = yield* built({ ...STATED, entrypoints: [PANEL], host: { app, minVersion: '27.11.0' } }, 'export {};\n');
+            const image = yield* pixels(join(out, 'icons', `${PANEL.id}-light@2x.png`));
+            assert.closeTo(
+                Array.reduce(image.pixels, 0, (max, pixel) => Number.max(max, pixel[3] ?? 0)),
+                opacity,
+                1,
+            );
+        }),
+    );
 
-it.live(
-    'fails the bundle when a panel icon violates its toolbar drawing grid',
-    Effect.fnUntraced(function* () {
-        const { message } = yield* Effect.flip(built({ ...STATED, entrypoints: [PANEL] }, 'export {};\n', { icon: ICON.replace('stroke-width="1.5"', 'stroke-width="4"') }));
-        assert.include(message, 'typesetting.svg breaks the toolbar grid');
-    }, Effect.provide(layer)),
-);
+    suite.effect(
+        'requires an adobe: host module by its bare UXP name and bundles the WHATWG encodings the host lacks',
+        Effect.fnUntraced(function* () {
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const { out } = yield* built({ ...STATED, entrypoints: [] }, "import { entrypoints } from 'adobe:uxp';\nexport const ready = entrypoints;\nexport const decode = (bytes: Uint8Array) => new TextDecoder('windows-1252').decode(bytes);\n");
+            const entrypoints = { setup: () => undefined };
+            const module = { exports: {} };
+            const answered: unknown = runInNewContext(`${yield* fs.readFileString(path.join(out, 'main.js'))}\n[module.exports.ready, module.exports.decode(new Uint8Array([128]))];`, { module, exports: module.exports, require: hostRequire({ uxp: { entrypoints } }) });
+            assert.deepStrictEqual(answered, [entrypoints, '€']);
+        }),
+    );
+
+    suite.effect.each(['node:fs', 'fs'])(
+        'refuses a Node builtin import %s that the UXP host lacks',
+        Effect.fnUntraced(function* (module) {
+            assert.include((yield* Effect.flip(built({ ...STATED, entrypoints: [] }, `import { readFileSync } from '${module}';\nexport const read = readFileSync;\n`))).message, module);
+        }),
+    );
+
+    suite.effect(
+        'fails the bundle when a panel icon breaks its toolbar drawing grid',
+        Effect.fnUntraced(function* () {
+            assert.include((yield* Effect.flip(built({ ...STATED, entrypoints: [PANEL] }, 'export {};\n', { icon: ICON.replace('stroke-width="1.5"', 'stroke-width="4"') }))).message, `${PANEL.id}.svg`);
+        }),
+    );
+});

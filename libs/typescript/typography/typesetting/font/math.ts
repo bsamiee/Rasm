@@ -6,9 +6,9 @@ import type { Face } from '#/font/face';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const AXES = {
-    horizontal: { direction: Direction.LTR, reach: ({ width }) => width, start: Function.constant(0), lift: Function.constant(0), advance: ({ size }) => size },
-    vertical: { direction: Direction.BTT, reach: ({ height }) => -height, start: ({ yBearing, height }) => yBearing + height, lift: Function.identity, advance: ({ widest }) => widest },
-} as const satisfies Record.ReadonlyRecord<string, { readonly direction: Direction; reach(ink: GlyphExtents): number; start(ink: GlyphExtents): number; lift(offset: number): number; advance(extent: Record<'size' | 'widest', number>): number }>;
+    horizontal: { direction: Direction.LTR, reach: ({ advance }) => advance, start: Function.constant(0), lift: Function.constant(0), advance: ({ size }) => size },
+    vertical: { direction: Direction.BTT, reach: ({ ink }) => -ink.height, start: ({ yBearing, height }) => yBearing + height, lift: Function.identity, advance: ({ widest }) => widest },
+} as const satisfies Record.ReadonlyRecord<string, { readonly direction: Direction; reach(base: { readonly ink: GlyphExtents; readonly advance: number }): number; start(ink: GlyphExtents): number; lift(offset: number): number; advance(extent: Record<'size' | 'widest', number>): number }>;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -52,14 +52,14 @@ class MathTable extends Data.Class<{ readonly face: Face; readonly constants: Re
                 glyphs: glyphs.map((placed) => ({ glyph: placed.glyph, offset: face.em(placed.offset) })),
                 advance: face.em(advance({ size: extent, widest: Array.max(Array.map(boxes, Struct.get('width')), Order.Number) })),
                 ascent: face.em(Array.max(Array.map(boxes, Struct.get('top')), Order.Number)),
-                descent: -face.em(Array.min(Array.map(boxes, Struct.get('bottom')), Order.Number)),
+                descent: face.em(Number.subtract(0, Array.min(Array.map(boxes, Struct.get('bottom')), Order.Number))),
                 italicCorrection: face.em(italicCorrection),
             };
         };
         const single = (held: number) => stretched([{ glyph: held, offset: 0 }], face.font.glyphHAdvance(held), face.font.mathItalicsCorrection(held));
-        const candidates = Array.prepend(face.font.mathVariants(glyph, direction).map(Struct.get('glyph')), glyph);
-        return Array.findFirst(candidates, (held) => reach(ink(held)) >= target).pipe(
-            Option.map(single),
+        const candidates = Array.prepend(face.font.mathVariants(glyph, direction), { glyph, advance: reach({ ink: ink(glyph), advance: face.font.glyphHAdvance(glyph) }) });
+        return Array.findFirst(candidates, ({ advance: measure }) => measure >= target).pipe(
+            Option.map(({ glyph: held }) => single(held)),
             Option.orElse(() =>
                 Option.gen(function* () {
                     const least = face.font.mathMinConnectorOverlap(direction);
@@ -77,7 +77,7 @@ class MathTable extends Data.Class<{ readonly face: Face; readonly constants: Re
                     return stretched(glyphs, full - overlap * (placed.length - 1), italicsCorrection);
                 }),
             ),
-            Option.getOrElse(() => single(Array.lastNonEmpty(candidates))),
+            Option.getOrElse(() => single(Array.lastNonEmpty(candidates).glyph)),
         );
     }
 }

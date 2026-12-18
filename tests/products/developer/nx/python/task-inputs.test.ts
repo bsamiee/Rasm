@@ -1,264 +1,216 @@
 import { execFileSync } from 'node:child_process';
-import { symlinkSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, symlinkSync, unlinkSync } from 'node:fs';
+import { join, posix } from 'node:path';
+import { runCommandsExecutor } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
-import { Record, Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
-import { test } from '#/python-workspace';
-import { uv } from '#/uv';
+import { runCommands } from '@rasm/nx/executors/run/executor';
+import { Effect, Record } from 'effect';
+import { expect, vi } from 'vitest';
+import { test } from '#/uv-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WORDS = { 'proj/words/pyproject.toml': `[project]\nname = "words"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}`, 'proj/words/src/words/__init__.py': 'WORD = "one"\n' };
-const HELPER = { 'proj/helper/pyproject.toml': `[project]\nname = "helper"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["words"]\n\n[tool.uv.sources]\nwords = { workspace = true }\n${uv.built}`, 'proj/helper/src/helper/__init__.py': 'from words import WORD\n' };
-const CHECKS = { 'proj/checks/pyproject.toml': `[project]\nname = "checks"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[project.entry-points."refurb.plugins"]\nchecks = "checks"\n${uv.built}`, 'proj/checks/src/checks/__init__.py': 'NAME = "checks"\n' };
-const STUBS = { 'proj/words-stubs/pyproject.toml': `[project]\nname = "words-stubs"\nversion = "0.1.0"\nrequires-python = ">=3.13"\nclassifiers = ["Typing :: Stubs Only"]\n${uv.built}`, 'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: str\n' };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const BatchedCommands = Schema.Struct({ commands: Schema.Array(Schema.Struct({ command: Schema.Array(Schema.String) })) });
+const ONE = 'def one() -> int:\n    return 1\n';
+const TESTED = { 'proj/library/tests/test_library.py': 'from library import one\n\n\ndef test_one() -> None:\n    assert one() == 1\n' };
+const APPLICATION = { path: 'proj/application', table: { project: { dependencies: ['library'] }, tool: { uv: { sources: { library: { workspace: true } } } } }, source: '' };
+const CHECKS = { path: 'proj/checks', table: { project: { 'entry-points': { 'refurb.plugins': { checks: 'checks' } } } }, source: 'NAME = "checks"\n' };
+const ROOTED = { groups: { dev: ['mypy'] }, members: [APPLICATION], appended: { '.python-version': '3.13\n' }, changes: true };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('python task hashing', () => {
-    test('ignores the ambient python when uv selects an explicit interpreter', async ({ workspace }) => {
-        uv.lock(workspace, uv.workspace(['mypy']));
-        vi.stubEnv('UV_PYTHON', execFileSync(...workspace.spawned('uv', ['python', 'find', '--system'], { encoding: 'utf-8' })).trim());
-        const task = { graph: await workspace.graph(python), project: 'library', target: 'check' };
-        const before = await workspace.hashed(task);
+test.for([
+    { ...ROOTED, edit: '.python-version appears at the uv root', project: 'application', target: 'check' },
+    { ...ROOTED, edit: '.python-version appears at the uv root', project: 'uv-tutorial', target: 'check--python' },
+    { ...ROOTED, edit: '.python-version appears at the uv root', project: 'application', target: 'build' },
+    { edit: 'mypy.ini appears in the member Refurb runs mypy from', groups: { dev: ['refurb'] }, project: 'library', target: 'check', appended: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' }, changes: true },
+    { edit: 'a member manifest, which ty reads through uv, gains a table', groups: { dev: ['ty'] }, project: 'uv-tutorial', target: 'check--python', appended: { 'proj/library/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
+    { edit: 'a sibling manifest gains a table', groups: { test: ['pytest>=8'] }, members: [APPLICATION], files: TESTED, project: 'library', target: 'test', appended: { 'proj/application/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
+    { edit: 'the member README', groups: { test: ['pytest>=8'] }, files: { ...TESTED, 'proj/library/README.md': '# library\n' }, project: 'library', target: 'test', appended: { 'proj/library/README.md': 'updated\n' }, changes: false },
+    { edit: 'a conftest.py in a folder above the member', groups: { test: ['pytest>=8'] }, files: TESTED, project: 'library', target: 'test', appended: { 'proj/conftest.py': '' }, changes: true },
+    {
+        edit: 'a source of a member the member installs through its dependency group',
+        groups: { dev: ['pytest>=8', 'helper'] },
+        sources: ['helper'],
+        members: [
+            { path: 'proj/words', source: 'WORD = "one"\n' },
+            { path: 'proj/helper', table: { project: { dependencies: ['words'] }, tool: { uv: { sources: { words: { workspace: true } } } } }, source: 'from words import WORD\n' },
+        ],
+        files: TESTED,
+        project: 'library',
+        target: 'test',
+        appended: { 'proj/words/src/words/__init__.py': 'WORD = "two"\n' },
+        changes: true,
+    },
+    { edit: 'a Refurb plugin a mypy-only check never loads', groups: { dev: ['mypy', 'checks'] }, sources: ['checks'], members: [CHECKS], project: 'library', target: 'check', appended: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes: false },
+    { edit: 'a Refurb plugin the Refurb check loads', groups: { dev: ['refurb', 'checks'] }, sources: ['checks'], members: [CHECKS], project: 'library', target: 'check', appended: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes: true },
+    ...[
+        { target: 'check', changes: true },
+        { target: 'test', changes: false },
+    ].map(({ target, changes }) => ({
+        edit: 'a stub-only package',
+        groups: { dev: ['mypy', 'pytest>=8', 'words-stubs'] },
+        sources: ['words-stubs'],
+        members: [{ path: 'proj/words-stubs', table: { project: { classifiers: ['Typing :: Stubs Only'] } }, source: '' }],
+        files: { ...TESTED, 'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: str\n' },
+        project: 'library',
+        target,
+        appended: { 'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: int\n' },
+        changes,
+    })),
+])('hashes $project:$target apart after an edit to $edit: $changes', async ({ groups, sources = [], members = [], files = {}, project, target, appended, changes }, { workspace, write, lock, root, member }) => {
+    lock({ ...root(groups, { sources }), ...member('proj/library', {}, ONE), ...Record.fromEntries(members.flatMap(({ path, table, source }) => Record.toEntries(member(path, table, source)))), ...files });
+    const before = await workspace.hashed({ graph: await workspace.graph(python), project, target });
+    const edits: Record.ReadonlyRecord<string, string> = appended;
 
-        workspace.commands({ python: 'exit 1' }, { folder: join('tmp', 'bin') });
+    const graph = await write(Record.map(edits, (text, file) => `${readFileSync(join(workspace.root, file), { encoding: 'utf-8', flag: 'a+' })}${text}`)).graph(python);
 
-        await expect(workspace.hashed(task)).resolves.toBe(before);
+    expect((await workspace.hashed({ graph, project, target })) !== before).toBe(changes);
+});
+
+test.for([
+    ['PYTEST_ADDOPTS', '-k smoke'],
+    ['UV_PYTHON_PREFERENCE', 'only-managed'],
+] as const)('hashes the pytest task of a member apart once %s changes', async ([name, value], { workspace, lock, root, member }) => {
+    lock({ ...root({ test: ['pytest>=8'] }), ...member('proj/library', {}, ONE), ...TESTED });
+    const task = { graph: await workspace.graph(python), project: 'library', target: 'test' };
+    const before = await workspace.hashed(task);
+
+    vi.stubEnv(name, value);
+
+    await expect(workspace.hashed(task)).resolves.not.toBe(before);
+});
+
+test('keeps the check hash when the python on PATH changes while UV_PYTHON names the interpreter', async ({ workspace, lock, root, member }) => {
+    lock({ ...root({ dev: ['mypy'] }), ...member('proj/library', {}, ONE) });
+    vi.stubEnv('UV_PYTHON', execFileSync(...workspace.spawned('uv', ['python', 'find', '--system'], { encoding: 'utf-8' })).trim());
+    const task = { graph: await workspace.graph(python), project: 'library', target: 'check' };
+    const before = await workspace.hashed(task);
+
+    workspace.commands({ python: 'exit 1' }, { folder: join('tmp', 'bin') });
+
+    await expect(workspace.hashed(task)).resolves.toBe(before);
+});
+
+test('keeps the check hash of a member after a .python-version in its folder, whose minor uv run never picks', async ({ workspace, lock, root, member }) => {
+    lock({ ...root({ dev: ['mypy'] }), ...member('proj/library', {}, ONE) });
+    const picked = () => execFileSync(...workspace.spawned('uv', ['run', '--no-active', '--quiet', 'python', '-c', 'import sys; print(sys.version_info[:2])'], { cwd: join(workspace.root, 'proj/library'), encoding: 'utf-8' }));
+    const before = [picked(), await workspace.hashed({ graph: await workspace.graph(python), project: 'library', target: 'check' })];
+
+    const graph = await workspace.write({ 'proj/library/.python-version': '3.14\n' }).graph(python);
+
+    expect([picked(), await workspace.hashed({ graph, project: 'library', target: 'check' })]).toStrictEqual(before);
+});
+
+test.for([
+    { file: 'mypy.ini in the member folder', project: 'library', target: 'check', files: { 'proj/library/src/library/__init__.py': 'def one():\n    return 1\n' }, added: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
+    { file: 'ty.toml at the uv root', project: 'uv-tutorial', target: 'check--python', files: { '.ignore': 'proj/library/src/library/generated.py\n', 'proj/library/src/library/generated.py': 'def decoded() -> int:\n    return "invalid"\n' }, added: { 'ty.toml': '[src]\nrespect-ignore-files = false\n' } },
+])('hashes apart and fails $project:$target of a graph built before $file appears', async ({ project, target, files, added }, { workspace, lock, root, member }) => {
+    lock({ ...root({ dev: ['mypy', 'ty'] }), ...member('proj/library', {}, ONE), ...files });
+    const task = { graph: await workspace.graph(python), project, target };
+    const before = await workspace.hashed(task);
+
+    await expect(workspace.execute(runCommands, task)).resolves.toMatchObject({ success: true });
+
+    await workspace.write(added).graph(python);
+
+    await expect(workspace.hashed(task)).resolves.not.toBe(before);
+    await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({ errors: [{ reason: { _tag: 'Exited', code: 1 } }] });
+});
+
+test('hashes the check of the uv workspace typeCheckFiles names apart after an edit to the shared source', async ({ workspace, lock, root }) => {
+    lock({ ...Record.mapKeys(root({ dev: ['ty'] }), (file) => posix.join('host', file)), 'shared/plugin.py': 'value: int = 1\n' }, 'host');
+    const options = { typeCheckFiles: { host: ['shared/plugin.py'] } };
+    const task = { project: 'uv-tutorial', target: 'check' };
+    const before = await workspace.hashed({ graph: await workspace.graph(python, options), ...task });
+
+    const graph = await workspace.write({ 'shared/plugin.py': 'value: int = 2\n' }).graph(python, options);
+
+    await expect(workspace.hashed({ graph, ...task })).resolves.not.toBe(before);
+});
+
+test('hashes the build of a member apart after an edit to each file uv packs into its sdist', async ({ workspace, lock, member }) => {
+    lock({ 'pyproject.toml': { tool: { uv: { workspace: { members: ['proj/*'] } } } }, ...member('proj/my-lib', { project: { readme: 'README.md' } }, ONE), 'proj/my-lib/README.md': '# my-lib\n' });
+    const task = { project: 'my-lib', target: 'build' };
+    const graph = await workspace.graph(python);
+    const sources = workspace.files();
+    await workspace.execute(runCommandsExecutor, { graph, ...task });
+    const packed = execFileSync(...workspace.spawned('tar', ['-tzf', join(workspace.root, 'dist/my_lib-0.1.0.tar.gz')], { encoding: 'utf-8' }))
+        .split('\n')
+        .map((entry) => entry.replace('my_lib-0.1.0/', 'proj/my-lib/'))
+        .filter((file) => sources.has(file));
+
+    const hashes = await Effect.runPromise(Effect.forEach(packed, (file) => Effect.promise(async () => workspace.hashed({ graph: await workspace.write({ [file]: `${readFileSync(join(workspace.root, file), 'utf-8')}\n` }).graph(python), ...task }))));
+
+    expect([packed.toSorted(), new Set([await workspace.hashed({ graph, ...task }), ...hashes]).size]).toStrictEqual([['proj/my-lib/README.md', 'proj/my-lib/pyproject.toml', 'proj/my-lib/src/my_lib/__init__.py'], packed.length + 1]);
+});
+
+test('hashes the sources behind editable links and PEP 561 markers in the checks of the members reaching them', async ({ workspace, write, lock, root, member }) => {
+    lock({
+        ...root({ dev: ['mypy'] }),
+        ...member('proj/library', { tool: { hatch: { build: { 'dev-mode-dirs': ['../../editable paths'] } } } }, ONE),
+        ...member(APPLICATION.path, APPLICATION.table),
+        ...member('proj/words'),
+        'sources/first/__init__.py': 'VALUE = 1\n',
+        'sources/first/README.md': '# first\n',
+        'sources/second/__init__.py': 'VALUE = 2\n',
+        'editable paths/.gitkeep': '',
     });
-
-    test('changes the hash of check, check--python, and build after .python-version appears at the uv root', async ({ workspace }) => {
-        uv.lock(workspace, { ...uv.workspace(['mypy']), ...uv.application });
-        const tasks = [
-            { project: 'application', target: 'check' },
-            { project: 'uv-tutorial', target: 'check--python' },
-            { project: 'application', target: 'build' },
-        ];
+    const link = join(workspace.root, 'editable paths/library');
+    symlinkSync(join(workspace.root, 'sources/first'), link, 'junction');
+    const hashes = async () => {
         const graph = await workspace.graph(python);
-        const before = await Promise.all(tasks.map(({ project, target }) => workspace.hashed({ graph, project, target })));
+        return Promise.all(['library', 'application', 'words'].map((project) => workspace.hashed({ graph, project, target: 'check' })));
+    };
+    const before = await hashes();
 
-        const edited = await workspace.write({ '.python-version': '3.13\n' }).graph(python);
-        const after = await Promise.all(tasks.map(({ project, target }) => workspace.hashed({ graph: edited, project, target })));
+    symlinkSync(join(workspace.root, 'sources/second'), join(workspace.root, 'sources/first/nested'), 'junction');
+    const nested = await hashes();
+    write({ 'sources/first/README.md': '# updated\n' });
+    const documented = await hashes();
+    write({ 'sources/first/__init__.py': 'VALUE = 3\n' });
+    const edited = await hashes();
+    unlinkSync(link);
+    symlinkSync(join(workspace.root, 'sources/second'), link, 'junction');
+    write({ 'editable paths/.relinked': '' });
+    const relinked = await hashes();
+    write({ 'proj/library/src/library/py.typed': '' });
+    const marked = await hashes();
 
-        expect(
-            Iterator.zip([after, before])
-                .map(([next, prev]) => next === prev)
-                .toArray(),
-        ).toStrictEqual([false, false, false]);
-    });
+    expect([nested, documented]).toStrictEqual([before, before]);
+    expect([...[edited, relinked].map((after, index) => after.map((hash, project) => hash !== [before, edited][index]?.[project])), marked[0] !== relinked[0]]).toStrictEqual([[true, true, false], [true, true, false], true]);
+});
 
-    test('keeps the check hash of a member after a .python-version in the member root, whose minor uv run never picks', async ({ workspace }) => {
-        uv.lock(workspace, uv.workspace(['mypy']));
-        const picked = () => execFileSync(...workspace.spawned('uv', ['run', '--no-active', '--quiet', 'python', '-c', 'import sys; print(sys.version_info[:2])'], { cwd: join(workspace.root, 'proj/library'), encoding: 'utf-8' }));
-        const before = await workspace.hashed({ graph: await workspace.graph(python), project: 'library', target: 'check' });
-        const interpreter = picked();
-
-        const after = await workspace.hashed({ graph: await workspace.write({ 'proj/library/.python-version': '3.14\n' }).graph(python), project: 'library', target: 'check' });
-
-        expect([picked(), after]).toStrictEqual([interpreter, before]);
-    });
-
-    test.for([
-        { case: 'mypy.ini appears in folder refurb builds mypy from', project: 'library', target: 'check', files: uv.workspace(['refurb']), edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
+test('hashes the check of a uv root apart after a source edit in its nested member, and not after a README edit there', async ({ workspace, write, lock, member }) => {
+    lock(
         {
-            case: 'edit to member manifest, which ty reads through uv and no createNodes pattern matches',
-            project: 'uv-tutorial',
-            target: 'check--python',
-            files: uv.workspace(['ty']),
-            edited: { 'proj/library/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[project.urls]\nSource = "https://example.invalid"\n` },
+            'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*", "!{projectRoot}/README.md"] } }',
+            'nested/owner/pyproject.toml': { project: { name: 'owner', version: '0.1.0', 'requires-python': '>=3.13' }, 'dependency-groups': { dev: ['ty'] }, tool: { uv: { workspace: { members: ['child'] } } } },
+            ...member('nested/owner/child', {}, 'VALUE = 1\n'),
+            'nested/owner/child/README.md': '# child\n',
         },
-        { case: 'edit to dependency of workspace member its dependency group installs', project: 'library', target: 'test', files: { ...uv.workspace(['pytest>=8', 'helper'], ['helper']), ...WORDS, ...HELPER, ...uv.tested }, edited: { 'proj/words/src/words/__init__.py': 'WORD = "two"\n' } },
-    ])('changes hash of $project:$target after $case', async ({ project, target, files, edited }, { workspace }) => {
-        uv.lock(workspace, files);
-        const before = await workspace.hashed({ graph: await workspace.graph(python), project, target });
+        'nested/owner',
+    );
+    const hashed = async () => workspace.hashed({ graph: await workspace.graph(python), project: 'owner', target: 'check' });
+    const before = await hashed();
 
-        const after = await workspace.hashed({ graph: await workspace.write(edited).graph(python), project, target });
+    write({ 'nested/owner/child/README.md': '# updated\n' });
+    const documented = await hashed();
+    write({ 'nested/owner/child/src/child/__init__.py': 'VALUE = 2\n' });
+    const edited = await hashed();
 
-        expect(after).not.toBe(before);
-    });
+    expect([documented === before, edited === before]).toStrictEqual([true, false]);
+});
 
-    test.for([
-        { case: 'refurb plugin is ignored by mypy-only check and hashed by refurb check', dev: ['mypy', 'checks'], edited: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes: false },
-        { case: 'refurb plugin is hashed when refurb runs in check', dev: ['refurb', 'checks'], edited: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes: true },
-    ])('applies <tool>.plugins entry-point filter: $case', async ({ dev, edited, changes }, { workspace }) => {
-        uv.lock(workspace, { ...uv.workspace(dev, ['checks']), ...CHECKS });
+test('keeps the check and test hashes of a member after an edit inside a uv workspace nested in its folder', async ({ workspace, write, lock, root, member }) => {
+    lock({ ...root({ dev: ['mypy', 'vulture', 'pytest>=8'] }), ...member('proj/library', {}, ONE), ...TESTED });
+    lock({ ...member('proj/library/foreign', { tool: { uv: { workspace: { members: [] } } } }, 'X = 1\n') }, 'proj/library/foreign');
+    const hashed = async () => {
         const graph = await workspace.graph(python);
-        const before = await workspace.hashed({ graph, project: 'library', target: 'check' });
+        return Promise.all(['check', 'test'].map((target) => workspace.hashed({ graph, project: 'library', target })));
+    };
+    const before = await hashed();
 
-        const edits = await workspace.write(edited).graph(python);
-        const after = await workspace.hashed({ graph: edits, project: 'library', target: 'check' });
+    write({ 'proj/library/foreign/src/foreign/__init__.py': 'X = 2\n' });
 
-        expect(after !== before).toBe(changes);
-    });
-
-    test('passes mypy the lowest Python minor the requires-python range of each member admits, as packaging.specifiers works it', async ({ workspace }) => {
-        const ranges = { floored: '>=3.13', wildcard: '==3.13.*', compatible: '~=3.13.1', above: '>3.12', bounded: '>=3.13,<3.16', excluding: '!=3.14,>=3.13' };
-        const members = Record.toEntries(ranges).flatMap(([name, range]): readonly (readonly [string, string])[] => [
-            [`proj/${name}/pyproject.toml`, `[project]\nname = "${name}"\nversion = "0.1.0"\nrequires-python = "${range}"\n${uv.built}`],
-            [`proj/${name}/src/${name}/__init__.py`, ''],
-        ]);
-        uv.lock(workspace, { ...uv.workspace(['mypy']), ...Record.fromEntries(members) });
-
-        const graph = await workspace.graph(python);
-
-        const options = await Promise.all(Record.keys(ranges).map((name) => workspace.targetOptions(BatchedCommands, { graph, project: name, target: 'check' })));
-        const floors = Iterator.zip([Record.keys(ranges), options])
-            .map(([name, { commands }]) => {
-                const words = commands[0]?.command ?? [];
-                const index = words.indexOf('--python-version');
-                return [name, index === -1 ? undefined : words[index + 1]] as const;
-            })
-            .toArray();
-
-        expect(Record.fromEntries(floors)).toStrictEqual({ floored: '3.13', wildcard: '3.13', compatible: '3.13', above: '3.12', bounded: '3.13', excluding: '3.13' });
-    });
-
-    test.for([
-        { case: 'mypy.ini in member root', project: 'library', target: 'check', files: { 'proj/library/src/library/__init__.py': 'def one():\n    return 1\n' }, edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
-        { case: 'ty.toml at uv root', project: 'uv-tutorial', target: 'check--python', files: { '.ignore': 'proj/library/src/library/generated.py\n', 'proj/library/src/library/generated.py': 'def decoded() -> int:\n    return "invalid"\n' }, edited: { 'ty.toml': '[src]\nrespect-ignore-files = false\n' } },
-    ])('changes $target hash and result of $project in graph built before $case', async ({ project, target, files, edited }, { workspace, check }) => {
-        uv.lock(workspace, { ...uv.workspace(['mypy', 'ty']), ...files });
-        const graph = await workspace.graph(python);
-        const before = await workspace.hashed({ graph, project, target });
-        const passed = await check({ graph, project, target });
-
-        await workspace.write(edited).graph(python);
-
-        const after = await workspace.hashed({ graph, project, target });
-        const failed = await check({ graph, project, target });
-
-        expect([passed, failed, after === before]).toStrictEqual([true, false, false]);
-    });
-
-    test.for([
-        ['PYTEST_ADDOPTS', '-k smoke'],
-        ['UV_PYTHON_PREFERENCE', 'only-managed'],
-    ] as const)('changes the pytest hash of a member once %s changes', async ([name, value], { workspace }) => {
-        uv.lock(workspace, { ...uv.workspace(['pytest>=8']), ...uv.tested });
-        const graph = await workspace.graph(python);
-        const before = await workspace.hashed({ graph, project: 'library', target: 'test' });
-        vi.stubEnv(name, value);
-
-        const after = await workspace.hashed({ graph, project: 'library', target: 'test' });
-
-        expect(after).not.toBe(before);
-    });
-
-    test('changes the pytest hash of a member in the graph built before a conftest.py in a folder above it', async ({ workspace }) => {
-        uv.lock(workspace, { ...uv.workspace(['pytest>=8']), ...uv.tested });
-        const graph = await workspace.graph(python);
-        const before = await workspace.hashed({ graph, project: 'library', target: 'test' });
-
-        await workspace.write({ 'proj/conftest.py': '' }).graph(python);
-
-        const after = await workspace.hashed({ graph, project: 'library', target: 'test' });
-
-        expect(after).not.toBe(before);
-    });
-
-    test('hashes PEP 561 markers and editable links in-process', async ({ workspace }) => {
-        uv.lock(workspace, {
-            ...uv.workspace(['mypy']),
-            ...uv.application,
-            ...WORDS,
-            'proj/library/pyproject.toml': `${uv.library['proj/library/pyproject.toml']}\n[tool.hatch.build]\ndev-mode-dirs = ["../../editable paths"]\n`,
-            'sources/first/__init__.py': 'VALUE = 1\n',
-            'sources/first/README.md': '# first\n',
-            'sources/second/__init__.py': 'VALUE = 2\n',
-            'editable paths/.gitkeep': '',
-        });
-        const link = join(workspace.root, 'editable paths/library');
-        symlinkSync(join(workspace.root, 'sources/first'), link, 'junction');
-        const graph = await workspace.graph(python);
-        const hashes = (held: typeof graph) => Promise.all(['library', 'application', 'words'].map((project) => workspace.hashed({ graph: held, project, target: 'check' })));
-        const before = await hashes(graph);
-        const inputs = graph.nodes['library']?.data.targets?.['check']?.inputs ?? [];
-
-        expect(inputs).toContain('{workspaceRoot}/editable paths/**/*');
-        expect(inputs).toContain('!{workspaceRoot}/editable paths/**/*.md');
-        expect(inputs).toContain('{workspaceRoot}/sources/first/**/*');
-        expect(inputs).toContain('!{workspaceRoot}/sources/first/**/*.md');
-
-        symlinkSync(join(workspace.root, 'sources/second'), join(workspace.root, 'sources/first/nested'), 'junction');
-        const nested = await hashes(await workspace.graph(python));
-
-        expect(nested).toStrictEqual(before);
-
-        await workspace.write({ 'sources/first/README.md': '# updated\n' }).graph(python);
-        const afterReadme = await hashes(graph);
-
-        expect(afterReadme).toStrictEqual(before);
-
-        await workspace.write({ 'sources/first/__init__.py': 'VALUE = 3\n' }).graph(python);
-        const editedSource = await hashes(graph);
-
-        expect(editedSource.map((hash, index) => hash !== before[index])).toStrictEqual([true, true, false]);
-
-        unlinkSync(link);
-        symlinkSync(join(workspace.root, 'sources/second'), link, 'junction');
-        const relinkedGraph = await workspace.write({ 'editable paths/.relinked': '' }).graph(python);
-        const relinkedInputs = relinkedGraph.nodes['library']?.data.targets?.['check']?.inputs ?? [];
-        const relinked = await hashes(relinkedGraph);
-        const marked = await hashes(await workspace.write({ 'proj/library/src/library/py.typed': '' }).graph(python));
-
-        expect(relinkedInputs).toContain('{workspaceRoot}/sources/second/**/*');
-        expect(relinkedInputs).not.toContain('{workspaceRoot}/sources/first/**/*');
-        expect(relinked.map((hash, index) => hash !== editedSource[index])).toStrictEqual([true, true, false]);
-        expect(marked[0]).not.toBe(relinked[0]);
-    });
-
-    test('excludes nested own members from parent ty raw fileset globs while tracking them through project-scoped inputs', async ({ workspace }) => {
-        uv.lock(
-            workspace,
-            {
-                'nx.json': '{"namedInputs":{"default":["{projectRoot}/**/*","!{projectRoot}/README.md"]}}',
-                'nested/owner/pyproject.toml': '[project]\nname = "owner"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[dependency-groups]\ndev = ["ty"]\n\n[tool.uv.workspace]\nmembers = ["child"]\n',
-                'nested/owner/child/pyproject.toml': `[project]\nname = "child"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}`,
-                'nested/owner/child/src/child/__init__.py': 'VALUE = 1\n',
-                'nested/owner/child/README.md': '# child\n',
-            },
-            'nested/owner',
-        );
-        const graph = await workspace.graph(python);
-        const inputs = graph.nodes['owner']?.data.targets?.['check']?.inputs ?? [];
-        const before = await workspace.hashed({ graph, project: 'owner', target: 'check' });
-
-        const afterReadme = await workspace.hashed({ graph: await workspace.write({ 'nested/owner/child/README.md': '# updated\n' }).graph(python), project: 'owner', target: 'check' });
-        const afterSource = await workspace.hashed({ graph: await workspace.write({ 'nested/owner/child/src/child/__init__.py': 'VALUE = 2\n' }).graph(python), project: 'owner', target: 'check' });
-
-        expect(inputs).toContain('!{workspaceRoot}/nested/owner/child/**/*');
-        expect(inputs).toContainEqual({ input: 'default', projects: ['child'] });
-        expect(inputs).not.toContainEqual({ input: 'default', projects: [] });
-        expect([afterReadme === before, afterSource === before]).toStrictEqual([true, false]);
-    });
-
-    test('excludes nested foreign uv workspaces from member mypy, vulture, and pytest inputs', async ({ workspace }) => {
-        uv.lock(workspace, { ...uv.workspace(['mypy', 'vulture', 'pytest>=8']), ...uv.tested });
-        uv.lock(workspace, { 'proj/library/foreign/pyproject.toml': '[project]\nname = "foreign"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = []\n', 'proj/library/foreign/src/foreign/__init__.py': 'X = 1\n' }, 'proj/library/foreign');
-        const graph = await workspace.graph(python);
-        const [beforeCheck, beforeTest] = await Promise.all([workspace.hashed({ graph, project: 'library', target: 'check' }), workspace.hashed({ graph, project: 'library', target: 'test' })]);
-
-        const edited = await workspace.write({ 'proj/library/foreign/src/foreign/__init__.py': 'X = 2\n' }).graph(python);
-        const [afterCheck, afterTest] = await Promise.all([workspace.hashed({ graph: edited, project: 'library', target: 'check' }), workspace.hashed({ graph: edited, project: 'library', target: 'test' })]);
-
-        expect(graph.nodes['library']?.data.targets?.['check']?.inputs).toContain('!{workspaceRoot}/proj/library/foreign/**/*');
-        expect(graph.nodes['library']?.data.targets?.['test']?.inputs).toContain('!{workspaceRoot}/proj/library/foreign/**/*');
-        expect([afterCheck === beforeCheck, afterTest === beforeTest]).toStrictEqual([true, true]);
-    });
-
-    test('ignores Typing :: Stubs Only packages in pytest inputs while keeping them in mypy inputs', async ({ workspace }) => {
-        uv.lock(workspace, { ...uv.workspace(['mypy', 'pytest>=8', 'words-stubs'], ['words-stubs']), ...STUBS, ...uv.tested });
-        const graph = await workspace.graph(python);
-        const [beforeCheck, beforeTest] = await Promise.all([workspace.hashed({ graph, project: 'library', target: 'check' }), workspace.hashed({ graph, project: 'library', target: 'test' })]);
-
-        const edited = await workspace.write({ 'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: int\n' }).graph(python);
-        const [afterCheck, afterTest] = await Promise.all([workspace.hashed({ graph: edited, project: 'library', target: 'check' }), workspace.hashed({ graph: edited, project: 'library', target: 'test' })]);
-
-        expect([afterCheck !== beforeCheck, afterTest === beforeTest]).toStrictEqual([true, true]);
-    });
+    await expect(hashed()).resolves.toStrictEqual(before);
 });

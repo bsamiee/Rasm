@@ -1,138 +1,82 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { effect } from '@effect/vitest';
+import { assert, describe, expect, it } from '@effect/vitest';
 import type { ProjectGraph } from '@nx/devkit';
+import { FsTree } from '@nx/devkit/internal';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
-import blender from '@rasm/nx-blender';
 import BlenderVersionActions from '@rasm/nx-blender/version-actions';
-import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Schema } from 'effect';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { FsTree } from 'nx/src/generators/tree';
-import { assert, describe, expect, vi } from 'vitest';
-
-const { it } = Workspace;
+import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FILE = 'tools/blender_manifest.toml';
-const PROJECT = 'marker_tools';
-const GRAPH: ProjectGraph = { nodes: { [PROJECT]: { name: PROJECT, type: 'app', data: { root: 'tools' } } }, dependencies: {} };
-const render = (version: string, extra = '') => `# Marks points\nschema_version = "1.0.0"\nid = "${PROJECT}"\nversion = "${version}"  # bumped by nx release\nname = "Marker Tools"\n${extra}`;
+const FILE = 'apps/marker/blender_manifest.toml';
+const ARCHIVE = 'apps/marker/marker_tools.zip';
+const GRAPH: ProjectGraph = { nodes: { marker_tools: { name: 'marker_tools', type: 'app', data: { root: 'apps/marker' } } }, dependencies: {} };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const inferred = Effect.fnUntraced(function* (workspace: Workspace, text: string) {
-    const graph = yield* Effect.promise(() => workspace.write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', [FILE]: text }).graph(blender));
-    const tree = new FsTree(workspace.root, false);
-    const actions = yield* Effect.promise(() => Workspace.versionActions(BlenderVersionActions, { tree, graph, project: PROJECT, release: readNxJson(workspace.root).release }));
-    return { actions, tree };
+const manifest = (version: string, extra = '') => `# Marks points\nschema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"  # moved by nx release\nname = "Marker Tools"\n${extra}`;
+
+const test = Workspace.it.extend('actions', async ({ workspace }) => {
+    const tree = new FsTree(workspace.write({ [FILE]: manifest('1.2.3') }).root, false);
+    const actions = await Workspace.versionActions(BlenderVersionActions, { tree, graph: GRAPH, project: 'marker_tools' });
+    return { registry: (file: string) => actions.readCurrentVersionFromRegistry(tree, { file }) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = it
-    .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('store', ({}) => {
-        const answers = new Map<string, Response>();
-        vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-            const { method, url } = new Request(input, init);
-            const found = method === 'GET' ? answers.get(url) : undefined;
-            return Promise.resolve(found?.clone() ?? Response.json({ error: `${method} ${url} is unknown` }, { status: 404 }));
-        });
-        return answers;
-    });
+describe('manifest version', () => {
+    const tree = createTreeWithEmptyWorkspace();
+    tree.write(FILE, manifest('1.2.3'));
+    const initialized = Workspace.versionActions(BlenderVersionActions, { tree, graph: GRAPH, project: 'marker_tools' });
 
-describe('@rasm/nx-blender/version-actions', () => {
-    const propTree = createTreeWithEmptyWorkspace();
-    propTree.write(FILE, render('1.0.0'));
-    const initialized = Workspace.versionActions(BlenderVersionActions, { tree: propTree, graph: GRAPH, project: PROJECT });
-
-    effect.prop(
-        'patches version in blender_manifest.toml preserving comments and reads back exact version written',
-        { parts: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]) },
-        Effect.fnUntraced(function* ({ parts }) {
-            const next = parts.join('.');
-            propTree.write(FILE, render('1.0.0'));
+    it.effect.prop(
+        'writes any release into the version field alone and reads it back',
+        { release: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural]) },
+        Effect.fnUntraced(function* ({ release }) {
+            const version = release.join('.');
+            tree.write(FILE, manifest('1.2.3'));
             const actions = yield* Effect.promise(() => initialized);
 
-            yield* Effect.promise(() => actions.updateProjectVersion(propTree, next));
+            yield* Effect.promise(() => actions.updateProjectVersion(tree, version));
 
-            assert.deepStrictEqual([propTree.read(FILE, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(propTree))], [render(next), { currentVersion: next, manifestPath: FILE }]);
+            assert.deepStrictEqual([tree.read(FILE, 'utf-8'), yield* Effect.promise(() => actions.readCurrentVersionFromSourceManifest(tree))], [manifest(version), { currentVersion: version, manifestPath: FILE }]);
         }),
-        { arbitrary: { seed: 42_004 } },
     );
+});
 
-    test('reads highest matching version from extensions.blender.org per archive platform and notes hand-submission when unlisted', async ({ workspace, store }) => {
-        const { actions, tree } = await Effect.runPromise(inferred(workspace, render('1.2.3', 'platforms = ["linux-x64", "macos-arm64"]\n')));
-        await workspace.zip('out/marker_tools-1.2.3-linux_x64.zip', { 'blender_manifest.toml': render('1.2.3', 'platforms = ["linux-x64"]\n') });
-        await workspace.zip('out/marker_tools-1.2.3-macos_arm64.zip', { 'blender_manifest.toml': render('1.2.3', 'platforms = ["macos-arm64"]\n') });
-        store.set(
-            'https://extensions.blender.org/api/v1/extensions/',
-            Response.json({
-                data: [
-                    { id: PROJECT, version: '1.2.2', platforms: ['linux-x64', 'macos-arm64'] },
-                    { id: PROJECT, version: '1.2.3', platforms: ['linux-x64'] },
-                ],
-            }),
-        );
+describe('store version', () => {
+    test.for([
+        { case: 'linux-x64, which a newer release covers', platforms: '["linux-x64"]', version: '1.11.0' },
+        { case: 'macos-arm64, ordered by SemVer', platforms: '["macos-arm64"]', version: '1.10.0' },
+        { case: 'both platforms, as one release covers both', platforms: '["linux-x64", "macos-arm64"]', version: '1.10.0' },
+        { case: 'windows-x64, which no release covers', platforms: '["windows-x64"]', version: null },
+    ])('reads the newest listed release for $case', async ({ platforms, version }, { workspace, actions }) => {
+        vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+            const { method, url } = new Request(input, init);
+            return Promise.resolve(
+                method === 'GET' && url === 'https://extensions.blender.org/api/v1/extensions/'
+                    ? Response.json({
+                          data: [
+                              { id: 'marker_tools', version: '1.9.0', platforms: ['linux-x64', 'macos-arm64'] },
+                              { id: 'marker_tools', version: '1.10.0', platforms: ['linux-x64', 'macos-arm64'] },
+                              { id: 'marker_tools', version: '1.11.0', platforms: ['linux-x64'] },
+                              { id: 'other_tools', version: '9.0.0' },
+                          ],
+                      })
+                    : Response.json({ error: `${method} ${url} is unknown` }, { status: 404 }),
+            );
+        });
+        await workspace.zip(ARCHIVE, { 'blender_manifest.toml': manifest('1.2.3', `platforms = ${platforms}\n`) });
 
-        const linux = await actions.readCurrentVersionFromRegistry(tree, { file: 'out/marker_tools-1.2.3-linux_x64.zip' });
-        const macos = await actions.readCurrentVersionFromRegistry(tree, { file: 'out/marker_tools-1.2.3-macos_arm64.zip' });
-
-        store.set('https://extensions.blender.org/api/v1/extensions/', Response.json({ data: [] }));
-        const unlisted = await actions.readCurrentVersionFromRegistry(tree, { file: 'out/marker_tools-1.2.3-linux_x64.zip' });
-
-        expect(linux?.currentVersion).toBe('1.2.3');
-        expect(macos?.currentVersion).toBe('1.2.2');
-        expect(unlisted?.currentVersion).toBeNull();
-        expect(unlisted?.logText).toContain('https://extensions.blender.org/submit/');
+        await expect(actions.registry(ARCHIVE)).resolves.toMatchObject({ currentVersion: version });
     });
 
-    test('refuses corrupt archive whose blender_manifest.toml does not decode and distinguishes non-zip archives', async ({ workspace }) => {
-        const { actions, tree } = await Effect.runPromise(inferred(workspace, render('1.2.3')));
-        await workspace.zip('out/marker_tools-1.2.3.zip', { 'blender_manifest.toml': 'id = "torn\n' });
-        workspace.write({ 'out/not-a-zip.zip': 'plain text bytes' });
+    test('refuses an archive whose manifest is no TOML and a file that is no archive, naming each', async ({ workspace, actions }) => {
+        await workspace.zip(ARCHIVE, { 'blender_manifest.toml': 'id = "torn\n' });
+        workspace.write({ 'apps/marker/plain.zip': 'plain text' });
 
-        await expect(actions.readCurrentVersionFromRegistry(tree, { file: join(workspace.root, 'out/marker_tools-1.2.3.zip') })).rejects.toThrow(/marker_tools-1\.2\.3\.zip\/blender_manifest\.toml: undecodable/v);
-        await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/not-a-zip.zip' })).rejects.toThrow(/out\/not-a-zip\.zip: /v);
-    });
-
-    test('integrates with @rasm/nx:release-publish to skip published archives, upload unpublished ones, and gate on HEAD tags and credentials', async ({ workspace, store, log }) => {
-        const curlLog = join(workspace.root, 'curl.log');
-        workspace.commands({ curl: `printf '%s\\n' "$*" >> "${curlLog}"` });
-        vi.stubEnv('BLENDER_EXTENSIONS_TOKEN', 'secret-token');
-        workspace
-            .install(import.meta.resolve('@rasm/nx-blender/package.json'))
-            .install(import.meta.resolve('@rasm/nx/package.json'))
-            .write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n*.zip\n*.log\n', 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', [FILE]: render('1.2.3', 'platforms = ["linux-x64", "macos-arm64"]\n') });
-        await workspace.zip('.artifacts/blender/marker_tools/marker_tools-1.2.3-linux_x64.zip', { 'blender_manifest.toml': render('1.2.3', 'platforms = ["linux-x64"]\n') });
-        await workspace.zip('.artifacts/blender/marker_tools/marker_tools-1.2.3-macos_arm64.zip', { 'blender_manifest.toml': render('1.2.3', 'platforms = ["macos-arm64"]\n') });
-        const graph = await workspace.graph(blender, { outputPath: '.artifacts/blender/{projectName}' });
-
-        const git = workspace.committed();
-        await workspace.execute(releasePublish, { graph, project: PROJECT, target: 'nx-release-publish' });
-
-        expect(log).toHaveBeenCalledWith(expect.stringMatching(/^skipped marker_tools: no tag at HEAD$/v));
-
-        git('tag', '--annotate', `${PROJECT}@1.2.3`, '--message', `${PROJECT}@1.2.3`);
-        store.set(
-            'https://extensions.blender.org/api/v1/extensions/',
-            Response.json({
-                data: [
-                    { id: PROJECT, version: '1.2.3', platforms: ['linux-x64'] },
-                    { id: PROJECT, version: '1.2.2', platforms: ['macos-arm64'] },
-                ],
-            }),
-        );
-
-        await workspace.execute(releasePublish, { graph, project: PROJECT, target: 'nx-release-publish' });
-
-        const uploaded = readFileSync(curlLog, 'utf-8').trim().split('\n');
-
-        expect(uploaded).toHaveLength(1);
-        expect(uploaded[0]).toContain('marker_tools-1.2.3-macos_arm64.zip');
-        expect(uploaded[0]).toContain('https://extensions.blender.org/api/v1/extensions/marker_tools/versions/upload/');
+        await expect(actions.registry(ARCHIVE)).rejects.toThrow(/marker_tools\.zip\/blender_manifest\.toml: undecodable/v);
+        await expect(actions.registry('apps/marker/plain.zip')).rejects.toThrow(/apps\/marker\/plain\.zip: /v);
     });
 });

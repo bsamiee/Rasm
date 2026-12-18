@@ -136,7 +136,19 @@ const vitestConfig = (
             ...(benchmarks !== undefined && { seed: 'bench' }),
             projects: discovered
                 ? members.flatMap((member) =>
-                      (benchmarks?.(member) ?? [{ test: { name: member.name, dir: member.root, fsModuleCachePath: member.vitestCacheDir, ...(existsSync(join(member.root, 'global-setup.ts')) && { globalSetup: [join(member.root, 'global-setup.ts')] }) } }]).map((declared) => project(member, declared)),
+                      (
+                          benchmarks?.(member) ?? [
+                              {
+                                  test: {
+                                      name: member.name,
+                                      dir: member.root,
+                                      fsModuleCachePath: member.vitestCacheDir,
+                                      ...(existsSync(join(member.root, 'global-setup.ts')) && { globalSetup: [join(member.root, 'global-setup.ts')] }),
+                                      ...(existsSync(join(member.root, 'setup.ts')) && { setupFiles: [join(member.root, 'setup.ts')] }),
+                                  },
+                              },
+                          ]
+                      ).map((declared) => project(member, declared)),
                   )
                 : Record.collect(parts, (label, declared) => project(suite, mergeConfig(declared, { test: { name: `${suite.name} ${label}`, ...(declared.test?.include === undefined && { exclude: owned }) } }))),
         },

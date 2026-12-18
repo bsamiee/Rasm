@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-uxp",
     "private": true,
-    "description": "@rasm/uxp suites over manifests, plugin builds, script bodies, and dialog suppression",
+    "description": "@rasm/uxp suites over manifests, install plans and registries, plugin builds, developer tool sessions, host script bodies and files, logs, and dialog suppression",
     "type": "module",
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

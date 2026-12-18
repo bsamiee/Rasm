@@ -1,4 +1,4 @@
-import { Array, Effect, Function, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Tuple } from 'effect';
+import { Array, Effect, Function, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Tuple } from 'effect';
 import { Csv } from 'effect/encoding';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
@@ -7,7 +7,7 @@ import type { Face } from '#/font/face';
 
 const Character = Schema.String.check(Schema.isPattern(/^(?:(?:0x|u\+)?[\da-f]{1,6}(?: |$))+$/iv)).pipe(
     Schema.decodeTo(Schema.NonEmptyString.check(Schema.makeFilter((text: string) => text.isWellFormed(), { expected: 'well-formed Unicode string' })), {
-        decode: SchemaGetter.transformEffect((cell: string, options) => Effect.try({ try: () => cell.replaceAll(/(?:0x|u\+)?(?<hex>[\da-f]{1,6}) ?/giv, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))), catch: () => new SchemaIssue.InvalidValue({ expected: 'Unicode code points' }, cell, options) })),
+        decode: SchemaGetter.transformEffect((cell: string, options) => Effect.try({ try: () => cell.replaceAll(/(?:0x|u\+)?(?<hex>[\da-f]{1,6}) ?/giv, (_, hex: string) => Option.getOrThrow(Option.liftPredicate(String.fromCodePoint(Number.parseInt(hex, 16)), (character) => character.isWellFormed()))), catch: () => new SchemaIssue.InvalidValue({ expected: 'Unicode code points' }, cell, options) })),
         encode: SchemaGetter.transform((text: string) =>
             Array.fromIterable(text)
                 .map((character) => (character.codePointAt(0) ?? 0).toString(16))

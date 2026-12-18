@@ -1,126 +1,121 @@
-import { assert, describe, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { TypeScale } from '@rasm/typography/scale';
-import { Option, Schema } from 'effect';
+import { Effect, Option, Schema, SchemaIssue } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BASE = {
-    range: { negative: 1, positive: 2 },
+const LEADING_AND_TRACKING = {
     leading: [
-        { size: 12, ratio: 1.5 },
-        { size: 32, ratio: 1.2 },
+        { size: 12, ratio: 1.75 },
+        { size: 44, ratio: 1.25 },
     ],
     tracking: [
-        { size: 12, em: 0.01 },
-        { size: 32, em: -0.02 },
+        { size: 12, em: 0 },
+        { size: 44, em: -0.0625 },
     ],
 } as const;
 
-const REM_PATTERN = /^-?\d+(?:\.\d+)?rem$/v;
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-// --- [TESTS] ---------------------------------------------------------------------------
+it('steps a static scale by its ratio and holds leading and tracking at the outer point sizes past either end', () => {
+    assert.deepStrictEqual(TypeScale.make({ ...LEADING_AND_TRACKING, progression: { _tag: 'Static', size: 16, ratio: 2 }, range: { negative: 1, positive: 2 } }).steps(), [
+        { step: -1, size: { min: 8, max: 8 }, clamp: '0.5rem', leading: { min: 1.75, max: 1.75, clamp: '0.875rem' }, tracking: { min: 0, max: 0, clamp: '0rem' }, violation: Option.none() },
+        { step: 0, size: { min: 16, max: 16 }, clamp: '1rem', leading: { min: 1.6875, max: 1.6875, clamp: '1.6875rem' }, tracking: { min: -0.0078125, max: -0.0078125, clamp: '-0.0078rem' }, violation: Option.none() },
+        { step: 1, size: { min: 32, max: 32 }, clamp: '2rem', leading: { min: 1.4375, max: 1.4375, clamp: '2.875rem' }, tracking: { min: -0.0390625, max: -0.0390625, clamp: '-0.0781rem' }, violation: Option.none() },
+        { step: 2, size: { min: 64, max: 64 }, clamp: '4rem', leading: { min: 1.25, max: 1.25, clamp: '5rem' }, tracking: { min: -0.0625, max: -0.0625, clamp: '-0.25rem' }, violation: Option.none() },
+    ]);
+});
 
-describe('@rasm/typography TypeScale fluid and static scales', () => {
-    it('emits static rem values without NaN, Infinity, or -0rem for Static progression and zero range', () => {
-        const steps = TypeScale.make({ ...BASE, progression: { _tag: 'Static', size: 16, ratio: 1.25 } }).steps();
-        assert.deepStrictEqual(
-            steps.map(({ step, size, clamp }) => ({ step, size, clamp })),
-            [
-                { step: -1, size: { min: 12.8, max: 12.8 }, clamp: '0.8rem' },
-                { step: 0, size: { min: 16, max: 16 }, clamp: '1rem' },
-                { step: 1, size: { min: 20, max: 20 }, clamp: '1.25rem' },
-                { step: 2, size: { min: 25, max: 25 }, clamp: '1.5625rem' },
-            ],
-        );
-        steps.forEach(({ clamp, leading, tracking, violation }) => {
-            assert.isTrue(Option.isNone(violation));
-            [clamp, leading.clamp, tracking.clamp].forEach((token) => assert.match(token, REM_PATTERN));
-            assert.strictEqual(leading.min, leading.max);
-            assert.strictEqual(tracking.min, tracking.max);
-        });
-
-        const zeroRange = TypeScale.make({ progression: { _tag: 'Static', size: 16, ratio: 1.25 }, range: { negative: 0, positive: 0 }, leading: [{ size: 16, ratio: 1.4 }], tracking: [{ size: 16, em: -1e-6 }] }).steps();
-        assert.deepStrictEqual(
-            zeroRange.map(({ step, tracking }) => ({ step, tracking: tracking.clamp })),
-            [{ step: 0, tracking: '0rem' }],
-        );
-    });
-
-    it.each([
-        { label: 'equal fluid width bounds', patch: { progression: { _tag: 'Fluid', width: { min: 640, max: 640 }, size: { min: 16, max: 16 }, ratio: { min: 1.25, max: 1.25 } } } },
-        { label: 'inverted fluid width bounds', patch: { progression: { _tag: 'Fluid', width: { min: 800, max: 640 }, size: { min: 16, max: 18 }, ratio: { min: 1.2, max: 1.25 } } } },
-        { label: 'non-growing static ratio', patch: { progression: { _tag: 'Static', size: 16, ratio: 1 } } },
-        {
-            label: 'non-ascending leading stops',
-            patch: {
-                progression: { _tag: 'Static', size: 16, ratio: 1.25 },
-                leading: [
-                    { size: 24, ratio: 1.4 },
-                    { size: 16, ratio: 1.5 },
-                ],
+it('interpolates a fluid scale between its viewport widths in container query units, leading and tracking following each end size', () => {
+    assert.deepStrictEqual(
+        TypeScale.make({ ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 32 }, ratio: { min: 1.25, max: 2 }, relativeTo: 'container' }, range: { negative: 0, positive: 1 } }).steps(),
+        [
+            {
+                step: 0,
+                size: { min: 16, max: 32 },
+                clamp: 'clamp(1rem, 0.6667rem + 1.6667cqi, 2rem)',
+                leading: { min: 1.6875, max: 1.4375, clamp: 'clamp(1.6875rem, 1.2917rem + 1.9792cqi, 2.875rem)' },
+                tracking: { min: -0.0078125, max: -0.0390625, clamp: 'clamp(-0.0781rem, 0.0156rem + -0.1172cqi, -0.0078rem)' },
+                violation: Option.none(),
             },
-        },
-    ] as const)('rejects $label', ({ patch }) => {
-        assert.throws(() => {
-            TypeScale.make({ ...BASE, ...patch });
-        });
-    });
-
-    it('interpolates fluid sizes and metrics, honors relativeTo, and reports WCAG resize violations', () => {
-        const steps = TypeScale.make({
-            ...BASE,
-            progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'container' },
-            leading: [
-                { size: 14, ratio: 1.6 },
-                { size: 32, ratio: 1.2 },
-            ],
-            tracking: [
-                { size: 14, em: 0.01 },
-                { size: 32, em: -0.02 },
-            ],
-        }).steps();
-        assert.deepStrictEqual(
-            steps.map(({ step, size }) => ({ step, size })),
-            [
-                { step: -1, size: { min: 13.3333, max: 16 } },
-                { step: 0, size: { min: 16, max: 20 } },
-                { step: 1, size: { min: 19.2, max: 25 } },
-                { step: 2, size: { min: 23.04, max: 31.25 } },
-            ],
-        );
-        steps.forEach(({ clamp, leading, tracking }) => {
-            assert.include(clamp, 'cqi');
-            [clamp, leading.clamp, tracking.clamp].forEach((token) => assert.include(token, 'clamp('));
-        });
-
-        const [below, base] = steps;
-        assert.isDefined(below);
-        assert.isDefined(base);
-        assert.strictEqual(below.leading.min, 1.6);
-        assert.strictEqual(below.tracking.min, 0.01);
-        assert.closeTo(base.leading.min, 1.5555555556, 1e-6);
-        assert.closeTo(base.leading.max, 1.4666666667, 1e-6);
-        assert.closeTo(base.tracking.min, 0.0066666667, 1e-6);
-        assert.closeTo(base.tracking.max, 0, 1e-6);
-
-        const extreme = TypeScale.make({ ...BASE, progression: { _tag: 'Fluid', width: { min: 320, max: 1920 }, size: { min: 12, max: 60 }, ratio: { min: 1.1, max: 1.2 } }, range: { negative: 0, positive: 1 } }).steps();
-        assert.isTrue(extreme.some(({ violation }) => Option.isSome(violation)));
-    });
-
-    it.prop(
-        'emits finite static rem tokens across arbitrary Static TypeScale parameters',
-        { size: Schema.Finite.check(Schema.isBetween({ minimum: 10, maximum: 32 })), ratio: Schema.Finite.check(Schema.isBetween({ minimum: 1.05, maximum: 1.5 })) },
-        ({ size, ratio }) => {
-            const steps = TypeScale.make({ ...BASE, progression: { _tag: 'Static', size, ratio }, range: { negative: 2, positive: 3 } }).steps();
-            assert.strictEqual(steps.length, 6);
-            steps.forEach(({ size: stepSize, clamp, leading, tracking, violation }) => {
-                assert.isTrue(Number.isFinite(stepSize.min) && stepSize.min === stepSize.max && Option.isNone(violation));
-                [clamp, leading.clamp, tracking.clamp].forEach((token) => {
-                    assert.notStrictEqual(token, '-0rem');
-                    assert.match(token, REM_PATTERN);
-                });
-            });
-        },
-        { arbitrary: { seed: 42, runs: 25 } },
+            {
+                step: 1,
+                size: { min: 20, max: 64 },
+                clamp: 'clamp(1.25rem, 0.3333rem + 4.5833cqi, 4rem)',
+                leading: { min: 1.625, max: 1.25, clamp: 'clamp(2.0313rem, 1.0417rem + 4.9479cqi, 5rem)' },
+                tracking: { min: -0.015625, max: -0.0625, clamp: 'clamp(-0.25rem, 0.0573rem + -0.3841cqi, -0.0195rem)' },
+                violation: Option.some({ from: 975, to: 2211 }),
+            },
+        ],
     );
 });
+
+it.each([
+    { max: 40, violations: [Option.none()] },
+    { max: 41.6, violations: [Option.some({ from: 1220, to: 1720 })] },
+])('reports the viewport widths where a fluid step from 16px to $max px across 320 to 1280 fails WCAG 1.4.4 resize at 500% zoom', ({ max, violations }) => {
+    assert.deepStrictEqual(
+        TypeScale.make({ ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max }, ratio: { min: 1.25, max: 1.25 } }, range: { negative: 0, positive: 0 } })
+            .steps()
+            .map(({ violation }) => violation),
+        violations,
+    );
+});
+
+it.prop(
+    'flags a fluid step as failing WCAG 1.4.4 resize exactly when it grows past 2.5 times across widths under 5 times apart',
+    {
+        width: Schema.Finite.check(Schema.isBetween({ minimum: 240, maximum: 800 })),
+        widthRatio: Schema.Finite.check(Schema.isBetween({ minimum: 1.1, maximum: 4.9 })),
+        size: Schema.Finite.check(Schema.isBetween({ minimum: 12, maximum: 24 })),
+        growth: Schema.Union([Schema.Finite.check(Schema.isBetween({ minimum: 1.05, maximum: 2.4 })), Schema.Finite.check(Schema.isBetween({ minimum: 2.6, maximum: 4 }))]),
+    },
+    ({ width, widthRatio, size, growth }) => {
+        assert.deepStrictEqual(
+            TypeScale.make({ ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: width, max: width * widthRatio }, size: { min: size, max: size * growth }, ratio: { min: 1.25, max: 1.25 } }, range: { negative: 0, positive: 0 } })
+                .steps()
+                .map(({ violation }) => Option.isSome(violation)),
+            [growth > 2.5],
+        );
+    },
+);
+
+it.effect.each([
+    {
+        scale: { ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 640, max: 640 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 } }, range: { negative: 0, positive: 0 } },
+        issues: [{ path: ['progression', 'width'], message: 'Expected min < max' }],
+    },
+    {
+        scale: { ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 800, max: 640 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 } }, range: { negative: 0, positive: 0 } },
+        issues: [{ path: ['progression', 'width'], message: 'Expected min < max' }],
+    },
+    {
+        scale: {
+            ...LEADING_AND_TRACKING,
+            progression: { _tag: 'Static', size: 16, ratio: 1.25 },
+            range: { negative: 0, positive: 0 },
+            leading: [
+                { size: 16, ratio: 1.5 },
+                { size: 16, ratio: 1.4 },
+            ],
+        },
+        issues: [{ path: ['leading'], message: 'Expected point sizes in ascending order' }],
+    },
+    {
+        scale: {
+            ...LEADING_AND_TRACKING,
+            progression: { _tag: 'Static', size: 16, ratio: 1.25 },
+            range: { negative: 0, positive: 0 },
+            tracking: [
+                { size: 24, em: 0 },
+                { size: 16, em: 0.01 },
+            ],
+        },
+        issues: [{ path: ['tracking'], message: 'Expected point sizes in ascending order' }],
+    },
+] as const)(
+    'refuses a scale at $issues.0.path: $issues.0.message',
+    Effect.fnUntraced(function* ({ scale, issues }) {
+        assert.deepStrictEqual(SchemaIssue.makeFormatterStandardSchemaV1()(yield* Effect.flip(TypeScale.makeEffect(scale))).issues, issues);
+    }),
+);

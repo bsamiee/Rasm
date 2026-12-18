@@ -1,0 +1,95 @@
+import { readNxJson } from '@nx/devkit';
+import { FsTree } from '@nx/devkit/internal';
+import pulumi from '@rasm/nx-pulumi';
+import { Formatter } from 'effect';
+import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
+import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
+import { expect } from 'vitest';
+import { test } from '#/import-closure';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const WORKSPACES = { 'package.json': '{ "name": "root", "workspaces": ["packages/*"] }' };
+const PROJECT = '{ "name": "infra", "runtime": "nodejs" }';
+const HOSTING = { nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } };
+const PROGRAM = {
+    ...WORKSPACES,
+    'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', ...HOSTING }),
+    'packages/infra/Pulumi.json': PROJECT,
+    'packages/infra/stacks.mjs': 'export {};\n',
+    'packages/site/hosting.config.ts': 'export default {};\n',
+    'shared/runtime.json': '{}',
+    'shared/storybook.json': '{}',
+};
+const RELEASED = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0', '@typescript/native': '7.0.0' };
+const BUILT = { command: 'true', cache: true, inputs: ['{workspaceRoot}/shared/runtime.json'], outputs: ['{projectRoot}/dist'] };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+test.for([
+    { file: 'an input of its build', build: { build: BUILT }, touched: 'shared/runtime.json', affected: ['site:deploy'] },
+    { file: 'an input of a build no deploy waits on', build: { build: BUILT, 'build-storybook': { ...BUILT, inputs: ['{workspaceRoot}/shared/storybook.json'] } }, touched: 'shared/storybook.json', affected: [] },
+    { file: 'an input of a build an Nx noop build aggregates', build: { build: { executor: 'nx:noop', dependsOn: [{ target: 'build--*' }] }, 'build--vite': BUILT }, touched: 'shared/runtime.json', affected: ['site:deploy'] },
+])('affects the deploy of a hosted package after an edit to $file: $affected', async ({ build, touched, affected }, { workspace }) => {
+    const graph = await workspace.write({ ...PROGRAM, 'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: build } }) }).graph(pulumi);
+
+    const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: graph, nxJson: readNxJson(new FsTree(workspace.root, false)) ?? {}, targets: ['deploy'], touchedFiles: calculateFileChanges([touched]) });
+
+    expect([...affectedTaskIds].filter((id) => id.startsWith('site:'))).toStrictEqual(affected);
+});
+
+test('hashes for a hosted package the import closure of its hosting config and the packages its program imports, and no other package source', async ({ stacks: { workspace, graph }, released }) => {
+    const { files } = await workspace.planned({ graph: released(graph, RELEASED), project: 'site', target: 'dry-run' });
+
+    expect(['packages/shared/package.json', 'packages/shared/hosting.ts', 'packages/source/util.ts'].map((file) => files.includes(file))).toStrictEqual([true, true, false]);
+});
+
+test('hashes the program of a hosted package held in a folder with glob characters, and not the program its folder pattern also matches', async ({ workspace }) => {
+    const graph = await workspace
+        .write({
+            ...WORKSPACES,
+            'packages/[infra]/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', nx: { name: 'stacks', ...HOSTING.nx } }),
+            'packages/[infra]/Pulumi.json': PROJECT,
+            'packages/[infra]/stacks.mjs': 'export {};\n',
+            'packages/i/package.json': Formatter.formatJson({ name: 'other', bin: './stacks.mjs' }),
+            'packages/i/Pulumi.json': PROJECT,
+            'packages/i/stacks.mjs': 'export {};\n',
+            'packages/site/package.json': Formatter.formatJson({ name: 'site', nx: { targets: { build: { command: 'true' } } } }),
+            'packages/site/hosting.config.ts': 'export default {};\n',
+        })
+        .graph(pulumi);
+
+    const { files } = await workspace.planned({ graph, project: 'site', target: 'install' });
+
+    expect(['packages/[infra]/stacks.mjs', 'packages/i/stacks.mjs'].map((file) => files.includes(file))).toStrictEqual([true, false]);
+});
+
+test.for([
+    { release: 'a package the program its host runs imports', project: 'site', moved: '@pulumi/cloudflare', changes: true },
+    { release: 'a package the program imports', project: 'infra', moved: '@pulumi/cloudflare', changes: true },
+    { release: 'a package another project declares', project: 'infra', moved: 'react', changes: false },
+])('hashes the dry-run of $project apart after a release of $release: $changes', async ({ project, moved, changes }, { stacks: { workspace, graph }, released }) => {
+    const [held, moving] = await Promise.all([RELEASED, { ...RELEASED, [moved]: '7.0.0' }].map((versions) => workspace.hashed({ graph: released(graph, versions), project, target: 'dry-run' }, {})));
+
+    expect(held !== moving).toBe(changes);
+});
+
+test.for([
+    { release: 'the installed compiler package', moved: '@typescript/native', changes: true },
+    { release: 'a package codegen never runs', moved: 'react', changes: false },
+])('hashes codegen apart after a release of $release: $changes', async ({ moved, changes }, { workspace, released }) => {
+    const graph = await workspace
+        .write({
+            ...WORKSPACES,
+            'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', devDependencies: { '@typescript/native': '*' } }),
+            'packages/infra/Pulumi.json': Formatter.formatJson({ name: 'infra', runtime: 'nodejs', packages: { provider: { source: 'terraform-provider', version: '1.0.0' } } }),
+            'packages/infra/stacks.mjs': 'export {};\n',
+            'packages/infra/node_modules/@typescript/native/package.json': '{ "name": "typescript", "version": "7.0.0", "exports": "./index.js", "bin": { "tsc": "./bin/tsc" } }',
+            'packages/infra/node_modules/@typescript/native/index.js': 'export {};\n',
+        })
+        .graph(pulumi);
+
+    const [held, moving] = await Promise.all([RELEASED, { ...RELEASED, [moved]: '8.0.0' }].map((versions) => workspace.hashed({ graph: released(graph, versions), project: 'infra', target: 'codegen' }, {})));
+
+    expect(held !== moving).toBe(changes);
+});

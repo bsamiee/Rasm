@@ -1,7 +1,7 @@
 import plugin from '@rasm/nx-dotnet';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { expect, vi } from 'vitest';
-import { test } from '#/analyzer';
+import { test } from '#/msbuild-analyzer';
 
 vi.mock(import('node:path'), async (actual) => {
     const { win32Path } = await import('@rasm/testing-nx/win32-path');

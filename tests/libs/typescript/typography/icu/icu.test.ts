@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Array } from 'effect';
-import { CodePointSetBuilder, CodePointSetData, GraphemeClusterSegmenter, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, SentenceSegmenter, WordSegmenter } from 'icu';
+import { CaseMapper, CodePointSetBuilder, CodePointSetData, GraphemeClusterSegmenter, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, SentenceSegmenter, WordSegmenter } from 'icu';
 import { dictionaries } from 'icu/dictionaries';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -41,6 +41,18 @@ describe('icu', () => {
         { kind: 'sentence', segmenter: new SentenceSegmenter(), text: 'First. Second!', expected: [0, 7, 14] },
     ])('iterates $kind boundaries as UTF-16 offsets', ({ segmenter, text, expected }) => {
         assert.deepStrictEqual([...segmenter.segment(text)], expected);
+    });
+
+    it.for([
+        { block: 'Greek and Coptic', last: '\u{3FF}' },
+        { block: 'Cyrillic', last: '\u{400}' },
+        { block: 'Hebrew', last: '\u{5D0}' },
+        { block: 'Arabic', last: '\u{645}' },
+        { block: 'NKo', last: '\u{7FF}' },
+        { block: 'Samaritan', last: '\u{800}' },
+    ])('uppercases a sentence ending in a $block character through its last character', ({ last }) => {
+        const text = `the revised drawings show the east elevation of the archive ${last}`;
+        assert.strictEqual(CaseMapper.uppercaseWithCompiledData(text, Locale.fromString('und')), text.toUpperCase());
     });
 
     it.for([

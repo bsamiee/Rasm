@@ -1,294 +1,157 @@
-import { assert, it } from '@effect/vitest';
-import { assertTrue } from '@effect/vitest/utils';
-import { suppressDialogs } from '@rasm/acrobat/suppress-dialogs.es5';
-import { Completion } from '@rasm/extendscript/completion';
-import { Array, Predicate, Record, Result, Schema } from 'effect';
-import { vi } from 'vitest';
+import { assert, layer } from '@effect/vitest';
+import { bundleScript } from '@rasm/extendscript/vite';
+import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
+import { Cause, Context, Effect, Function, Layer, Record } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const REQUIRED_CASES = [
-    { method: 'importDataObject', index: 1, name: 'cDIPath' },
-    { method: 'addEmbeddedFile', index: 0, name: 'cDIPath' },
-    { method: 'readFileIntoStream', index: 0, name: 'cDIPath' },
-] as const;
+const REACHED = 'reached Acrobat';
 
-const FLAGGED_CASES = [
-    { method: 'saveAs', index: 4, name: 'bPromptToOverwrite' },
-    { method: 'submitForm', index: 12, name: 'cPassword' },
-    { method: 'certifyInvisibleSign', index: 3, name: 'bUI' },
-    { method: 'timestampSign', index: 2, name: 'bUI' },
-    { method: 'encryptForRecipients', index: 2, name: 'bUI' },
-    { method: 'encryptUsingPolicy', index: 3, name: 'bUI' },
-    { method: 'embedDocAsDataObject', index: 3, name: 'bUI' },
-    { method: 'getDataObjectContents', index: 1, name: 'bAllowAuth' },
-    { method: 'signatureValidate', index: 1, name: 'bUI' },
-    { method: 'login', index: 3, name: 'bUI' },
-    { method: 'newUser', index: 4, name: 'bUI' },
-    { method: 'connect', index: 1, name: 'bUI' },
-    { method: 'search', index: 3, name: 'bUI' },
-    { method: 'getSecurityPolicies', index: 0, name: 'bUI' },
-    { method: 'importFromFile', index: 2, name: 'bUI' },
-] as const;
+// --- [SERVICES] ------------------------------------------------------------------------
 
-const REFUSED_OBJECT_CASES = [
-    { method: 'checkText', phrase: 'spelling dialog' },
-    { method: 'customDictionaryExport', phrase: 'folder picker' },
-    { method: 'chooseRecipientsDialog', phrase: 'recipients dialog' },
-    { method: 'chooseSecurityPolicy', phrase: 'security policy dialog' },
-] as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isRecord = (value: unknown): value is Record<string, unknown> => (typeof value === 'object' || typeof value === 'function') && value !== null;
-
-const prop = (owner: unknown, key: string): unknown => (isRecord(owner) ? Reflect.get(owner, key) : undefined);
-
-const positional = (index: number, value: unknown): unknown[] => Array.makeBy(index + 1, (slot) => (slot === index ? value : undefined));
-
-const makeTrackedHost = (methods: readonly string[], extra: Record<string, unknown> = {}) => {
-    const call = vi.fn<(method: string, ...args: readonly unknown[]) => { readonly called: string; readonly count: number }>((method, ...args) => ({ called: method, count: args.length }));
-    const target: Record<string, unknown> = { ...extra, ...Record.fromEntries(methods.map((method) => [method, (...args: readonly unknown[]) => call(method, ...args)])) };
-    return { target, calls: () => call.mock.calls.map(([method]) => method) };
-};
-
-const catchRefusal = (run: () => unknown) => Result.match(Result.try({ try: run, catch: Schema.decodeUnknownSync(Completion.cases.IllegalArgument) }), { onSuccess: () => assert.fail('expected refusal'), onFailure: (error) => error });
-
-const invokeMethod = (receiver: unknown, method: string, args: readonly unknown[]): unknown => {
-    const fn = prop(receiver, method);
-    assertTrue(Predicate.isFunction(fn), method);
-    return Reflect.apply(fn, receiver, args);
-};
+class Acrobat extends Context.Service<Acrobat>()('@rasm/test-acrobat/suppress-dialogs.test/Acrobat', {
+    make: Effect.map(
+        Effect.promise(() => bundleScript.call({ id: import.meta.filename }, '@rasm/acrobat/suppress-dialogs.es5', 'dialogs')),
+        (dialogs) => (script: string) =>
+            Effect.try({
+                try: () => {
+                    const called = (methods: readonly string[]) => Record.fromIterableWith(methods, (method) => [method, () => REACHED]);
+                    class Report {
+                        readonly title: string;
+                        constructor(title: string) {
+                            this.title = title;
+                        }
+                    }
+                    const doc = {
+                        ...called(['addAnnot', 'addEmbeddedFile', 'applyRedactions', 'buttonImportIcon', 'checkText', 'closeDoc', 'exportDataObject', 'importDataObject', 'importIcon', 'importTextData', 'print', 'saveAs', 'signatureSign', 'submitForm']),
+                        dirty: false,
+                        parent: null,
+                        pages: (): readonly unknown[] => [doc],
+                        isReceiver(this: unknown) {
+                            return this === doc;
+                        },
+                        isOwnParent: () => Object.is(doc.parent, doc),
+                        receives: (left: unknown, right: unknown) => left === 'left' && right === 42,
+                        receivesCycle: (node: { readonly self: unknown; readonly target: unknown }) => node.self === node && node.target === doc,
+                        receivesReport: (report: unknown) => report instanceof Report && report.title === 'Q4',
+                        visit: (callback: (this: unknown, page: unknown) => unknown) => callback.call(doc, doc) === doc,
+                    };
+                    const draft = { ...called(['closeDoc']), dirty: true, path: '/draft.pdf' };
+                    const app = called(['alert', 'browseForDoc', 'execDialog', 'execMenuItem', 'mailMsg', 'popUpMenu', 'response']);
+                    return runEcmaScript(`${dialogs}\n(function (root) { return (function (app, doc, draft, Report) { return ${script}; })(root.app, root.doc, root.draft, root.Report); })(dialogs.suppressDialogs(function () { return this; }()).root);`, 5, { app, doc, draft, Report });
+                },
+                catch: (cause) => new Cause.UnknownError(cause, 'script threw'),
+            }),
+    ),
+}) {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('app.alert maps nType return codes and populates oCheckbox.bAfterValue without invoking host', () => {
-    const tracked = makeTrackedHost(['alert']);
-    const { root } = suppressDialogs({ app: tracked.target });
-    const wrappedApp = prop(root, 'app');
-
-    assert.deepStrictEqual(
-        [0, 1, 2, 3, 99, undefined].map((nType) => invokeMethod(wrappedApp, 'alert', ['msg', 0, nType])),
-        [1, 2, 3, 2, 1, 1],
+layer(Layer.effect(Acrobat, Acrobat.make))('suppressDialogs', (it) => {
+    it.effect.each([
+        { script: 'app.alert("Saved")', cancelled: 1 },
+        { script: 'app.alert("Saved", 0, 0)', cancelled: 1 },
+        { script: 'app.alert("Save?", 0, 1)', cancelled: 2 },
+        { script: 'app.alert("Save?", 0, 2)', cancelled: 3 },
+        { script: 'app.alert("Save?", 0, 3)', cancelled: 2 },
+        { script: 'app.alert({ cMsg: "Save?", nType: 2 })', cancelled: 3 },
+        { script: 'app.response("Name?")', cancelled: null },
+        { script: 'app.popUpMenu("Ink", "Paper")', cancelled: null },
+        { script: 'app.execDialog({})', cancelled: 'cancel' },
+        { script: 'app.browseForDoc()', cancelled: undefined },
+        { script: 'app.mailMsg()', cancelled: undefined },
+        { script: 'app.mailMsg(true, "a@b.test")', cancelled: undefined },
+        { script: 'app.mailMsg({ bUI: true, cTo: "a@b.test" })', cancelled: undefined },
+        { script: 'doc.importTextData()', cancelled: -1 },
+        { script: 'doc.importTextData("/rows.tsv")', cancelled: -2 },
+        { script: 'doc.importTextData({ cPath: "/rows.tsv" })', cancelled: -2 },
+        { script: 'doc.importIcon("Stamp")', cancelled: 1 },
+        { script: 'doc.buttonImportIcon()', cancelled: 1 },
+        { script: 'doc.exportDataObject({ cName: "sheet" })', cancelled: undefined },
+        { script: 'doc.print(true)', cancelled: undefined },
+        { script: 'doc.print({ interactive: 1, constants: { interactionLevel: { automatic: 0, full: 1, silent: 2 } } })', cancelled: undefined },
+        { script: 'doc.signatureSign({ bUI: true })', cancelled: false },
+        { script: 'doc.signatureSign({ nUI: 1 })', cancelled: false },
+        { script: 'doc.applyRedactions({ bShowConfirmation: true })', cancelled: false },
+    ])('answers $script as its cancelled dialog does', ({ script, cancelled }) =>
+        Acrobat.pipe(
+            Effect.flatMap(Function.apply(script)),
+            Effect.map((answer) => assert.strictEqual(answer, cancelled)),
+        ),
     );
 
-    const checkbox = { cMsg: 'remember', bInitialValue: true };
-    assert.strictEqual(invokeMethod(wrappedApp, 'alert', [{ cMsg: 'hello', nType: 2, oCheckbox: checkbox }]), 3);
-    assert.strictEqual(prop(checkbox, 'bAfterValue'), true);
+    it.effect.each([true, false])(
+        'leaves the checkbox of an alert at its initial value %s',
+        Effect.fnUntraced(function* (initial) {
+            const evaluate = yield* Acrobat;
+            assert.strictEqual(yield* evaluate(`(function (checkbox) { app.alert({ cMsg: "Save?", oCheckbox: checkbox }); return checkbox.bAfterValue; })({ cMsg: "Always", bInitialValue: ${initial} })`), initial);
+        }),
+    );
 
-    const unchecked = { cMsg: 'remember', bInitialValue: false };
-    assert.strictEqual(invokeMethod(wrappedApp, 'alert', ['hello', 0, 1, 'title', undefined, unchecked]), 2);
-    assert.strictEqual(prop(unchecked, 'bAfterValue'), false);
-    assert.deepStrictEqual(tracked.calls(), []);
-});
+    it.effect.each([
+        'app.execMenuItem("SaveAs")',
+        'app.execMenuItem({ cMenuItem: "Open" })',
+        'draft.closeDoc()',
+        'draft.closeDoc({ bNoSave: false })',
+        'doc.saveAs("/a.pdf", "com.adobe.acrobat.docx", "", false, true)',
+        'doc.saveAs({ cPath: "/a.pdf", bPromptToOverwrite: true })',
+        'doc.submitForm({ cURL: "https://a.test", cPassword: true })',
+        'doc.importDataObject("sheet")',
+        'doc.addEmbeddedFile()',
+        'doc.addEmbeddedFile({})',
+        'doc.exportDataObject("sheet", "/sheet.csv", true)',
+        'doc.addAnnot({ type: "FileAttachment" })',
+        'doc.checkText("ink")',
+    ])(
+        'refuses %s, whose dialog has no cancelled answer',
+        Effect.fnUntraced(function* (script) {
+            const evaluate = yield* Acrobat;
+            assert.deepInclude((yield* evaluate(script).pipe(Effect.asVoid, Effect.flip)).cause, { _tag: 'IllegalArgument' });
+        }),
+    );
 
-it('app.mailMsg suppresses by default and forwards when bUI is false', () => {
-    const tracked = makeTrackedHost(['mailMsg']);
-    const { root } = suppressDialogs({ app: tracked.target });
-    const wrappedApp = prop(root, 'app');
+    it.effect.each([
+        'app.execMenuItem("Copy")',
+        'app.execMenuItem("toString")',
+        'app.mailMsg(false, "a@b.test")',
+        'app.mailMsg({ bUI: false, cTo: "a@b.test" })',
+        'doc.closeDoc()',
+        'draft.closeDoc(true)',
+        'draft.closeDoc({ bNoSave: true })',
+        'doc.saveAs("/a.pdf")',
+        'doc.saveAs({ cPath: "/a.pdf", bPromptToOverwrite: false })',
+        'doc.submitForm("https://a.test")',
+        'doc.importTextData("/rows.tsv", 0)',
+        'doc.importDataObject("sheet", "/sheet.csv")',
+        'doc.addEmbeddedFile({ cDIPath: "/sheet.csv" })',
+        'doc.exportDataObject({ cName: "sheet", cDIPath: "/sheet.csv", bAllowAuth: false })',
+        'doc.addAnnot({ type: "FileAttachment", cAttachmentPath: "/sheet.csv" })',
+        'doc.addAnnot({ type: "Text" })',
+        'doc.buttonImportIcon("/icon.pdf")',
+        'doc.buttonImportIcon({ nPage: 0 })',
+        'doc.print(false)',
+        'doc.print({ interactive: 2, constants: { interactionLevel: { automatic: 0, full: 1, silent: 2 } } })',
+        'doc.print({ printParams: { interactive: 2, constants: { interactionLevel: { automatic: 0, full: 1, silent: 2 } } } })',
+        'doc.signatureSign({ bUI: false, nUI: 0 })',
+    ])('passes %s, which opens no dialog, to Acrobat', (script) =>
+        Acrobat.pipe(
+            Effect.flatMap(Function.apply(script)),
+            Effect.map((answer) => assert.strictEqual(answer, REACHED)),
+        ),
+    );
 
-    assert.isUndefined(invokeMethod(wrappedApp, 'mailMsg', []));
-    assert.isUndefined(invokeMethod(wrappedApp, 'mailMsg', [true, 'a@b.test']));
-    assert.isUndefined(invokeMethod(wrappedApp, 'mailMsg', [{ bUI: true, cTo: 'a@b.test' }]));
-    assert.deepStrictEqual(tracked.calls(), []);
-
-    assert.deepStrictEqual(invokeMethod(wrappedApp, 'mailMsg', [false, 'a@b.test']), { called: 'mailMsg', count: 2 });
-    assert.deepStrictEqual(invokeMethod(wrappedApp, 'mailMsg', [{ bUI: false, cTo: 'a@b.test' }]), { called: 'mailMsg', count: 1 });
-    assert.deepStrictEqual(tracked.calls(), ['mailMsg', 'mailMsg']);
-});
-
-it('app.execMenuItem refuses SaveAs and Open and forwards Copy and Object.prototype names', () => {
-    const tracked = makeTrackedHost(['execMenuItem']);
-    const { root } = suppressDialogs({ app: tracked.target });
-    const wrappedApp = prop(root, 'app');
-
-    assert.include(catchRefusal(() => invokeMethod(wrappedApp, 'execMenuItem', ['SaveAs'])).message, 'SaveAs opens a dialog');
-    assert.include(catchRefusal(() => invokeMethod(wrappedApp, 'execMenuItem', [{ cMenuItem: 'Open' }])).message, 'Open opens a dialog');
-    assert.deepStrictEqual(tracked.calls(), []);
-
-    assert.deepStrictEqual(invokeMethod(wrappedApp, 'execMenuItem', ['Copy']), { called: 'execMenuItem', count: 1 });
-    assert.deepStrictEqual(invokeMethod(wrappedApp, 'execMenuItem', ['toString']), { called: 'execMenuItem', count: 1 });
-    assert.deepStrictEqual(tracked.calls(), ['execMenuItem', 'execMenuItem']);
-});
-
-it('doc.closeDoc refuses dirty document unless bNoSave is true and forwards clean documents', () => {
-    const dirty = makeTrackedHost(['closeDoc'], { dirty: true, path: '/tmp/draft.pdf' });
-    const clean = makeTrackedHost(['closeDoc'], { dirty: false, path: '/tmp/clean.pdf' });
-    const { root } = suppressDialogs({ app: {}, dirtyDoc: dirty.target, cleanDoc: clean.target });
-    const wrappedDirty = prop(root, 'dirtyDoc');
-    const wrappedClean = prop(root, 'cleanDoc');
-
-    assert.include(catchRefusal(() => invokeMethod(wrappedDirty, 'closeDoc', [])).message, '/tmp/draft.pdf');
-    assert.include(catchRefusal(() => invokeMethod(wrappedDirty, 'closeDoc', [{ bNoSave: false }])).message, 'bNoSave');
-    assert.deepStrictEqual(dirty.calls(), []);
-
-    assert.deepStrictEqual(invokeMethod(wrappedDirty, 'closeDoc', [true]), { called: 'closeDoc', count: 1 });
-    assert.deepStrictEqual(invokeMethod(wrappedDirty, 'closeDoc', [{ bNoSave: true }]), { called: 'closeDoc', count: 1 });
-    assert.deepStrictEqual(dirty.calls(), ['closeDoc', 'closeDoc']);
-
-    assert.deepStrictEqual(invokeMethod(wrappedClean, 'closeDoc', []), { called: 'closeDoc', count: 0 });
-    assert.deepStrictEqual(clean.calls(), ['closeDoc']);
-});
-
-it('object.importTextData and object.exportDataObject enforce composed rules', () => {
-    const tracked = makeTrackedHost(['importTextData', 'exportDataObject']);
-    const { root } = suppressDialogs({ app: {}, doc: tracked.target });
-    const wrappedDoc = prop(root, 'doc');
-
-    assert.strictEqual(invokeMethod(wrappedDoc, 'importTextData', []), -1);
-    assert.strictEqual(invokeMethod(wrappedDoc, 'importTextData', ['/tmp/rows.tsv']), -2);
-    assert.strictEqual(invokeMethod(wrappedDoc, 'importTextData', [{ cPath: '/tmp/rows.tsv' }]), -2);
-    assert.deepStrictEqual(tracked.calls(), []);
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, 'importTextData', ['/tmp/rows.tsv', 0]), { called: 'importTextData', count: 2 });
-
-    assert.include(catchRefusal(() => invokeMethod(wrappedDoc, 'exportDataObject', ['a', '/tmp/a', true])).message, 'bAllowAuth');
-    assert.isUndefined(invokeMethod(wrappedDoc, 'exportDataObject', [{ cName: 'a', bAllowAuth: false }]));
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, 'exportDataObject', [{ cName: 'a', cDIPath: '/tmp/a', bAllowAuth: false }]), { called: 'exportDataObject', count: 1 });
-    assert.deepStrictEqual(tracked.calls(), ['importTextData', 'exportDataObject']);
-});
-
-it.each(REQUIRED_CASES)('object.$method refuses missing $name and forwards when supplied', ({ method, index, name }) => {
-    const tracked = makeTrackedHost([method]);
-    const { root } = suppressDialogs({ app: {}, doc: tracked.target });
-    const wrappedDoc = prop(root, 'doc');
-
-    assert.include(catchRefusal(() => invokeMethod(wrappedDoc, method, [])).message, name);
-    assert.include(catchRefusal(() => invokeMethod(wrappedDoc, method, [{}])).message, name);
-    assert.deepStrictEqual(tracked.calls(), []);
-
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, method, positional(index, '/tmp/file.bin')), { called: method, count: index + 1 });
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, method, [{ [name]: '/tmp/file.bin' }]), { called: method, count: 1 });
-    assert.deepStrictEqual(tracked.calls(), [method, method]);
-});
-
-it.each(FLAGGED_CASES)('object.$method refuses $name=true and forwards false or omitted', ({ method, index, name }) => {
-    const tracked = makeTrackedHost([method]);
-    const { root } = suppressDialogs({ app: {}, doc: tracked.target });
-    const wrappedDoc = prop(root, 'doc');
-
-    assert.include(catchRefusal(() => invokeMethod(wrappedDoc, method, positional(index, true))).message, name);
-    assert.include(catchRefusal(() => invokeMethod(wrappedDoc, method, [{ [name]: true }])).message, name);
-    assert.deepStrictEqual(tracked.calls(), []);
-
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, method, positional(index, false)), { called: method, count: index + 1 });
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, method, [{ [name]: false }]), { called: method, count: 1 });
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, method, []), { called: method, count: 0 });
-    assert.deepStrictEqual(tracked.calls(), [method, method, method]);
-});
-
-it.each(REFUSED_OBJECT_CASES)('object.$method unconditionally refuses ($phrase)', ({ method, phrase }) => {
-    const tracked = makeTrackedHost([method]);
-    const { root } = suppressDialogs({ app: {}, doc: tracked.target });
-    const wrappedDoc = prop(root, 'doc');
-
-    assert.include(catchRefusal(() => invokeMethod(wrappedDoc, method, [])).message, phrase);
-    assert.deepStrictEqual(tracked.calls(), []);
-});
-
-it('object.addAnnot refuses file attachments requiring a picker and permits ordinary text annotation', () => {
-    const tracked = makeTrackedHost(['addAnnot']);
-    const { root } = suppressDialogs({ app: {}, doc: tracked.target });
-    const wrappedDoc = prop(root, 'doc');
-
-    assert.include(catchRefusal(() => invokeMethod(wrappedDoc, 'addAnnot', [{ type: 'FileAttachment' }])).message, 'cAttachmentPath');
-    assert.deepStrictEqual(tracked.calls(), []);
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, 'addAnnot', [{ type: 'FileAttachment', cAttachmentPath: '/tmp/a.txt' }]), { called: 'addAnnot', count: 1 });
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, 'addAnnot', [{ type: 'Text' }]), { called: 'addAnnot', count: 1 });
-    assert.deepStrictEqual(tracked.calls(), ['addAnnot', 'addAnnot']);
-});
-
-it.each([
-    { label: 'icon picker', method: 'buttonImportIcon', args: [], expected: 1 },
-    { label: 'interactive print', method: 'print', args: [true], expected: undefined },
-    { label: 'full print parameters', method: 'print', args: [{ interactive: 0, constants: { interactionLevel: { full: 0, silent: 2 } } }], expected: undefined },
-    { label: 'signature UI', method: 'signatureSign', args: [{ bUI: true }], expected: false },
-    { label: 'numeric signature UI', method: 'signatureSign', args: [{ nUI: 1 }], expected: false },
-])('suppresses $label without calling the host', ({ method, args, expected }) => {
-    const tracked = makeTrackedHost([method]);
-    const { root } = suppressDialogs({ app: {}, doc: tracked.target });
-
-    assert.strictEqual(invokeMethod(prop(root, 'doc'), method, args), expected);
-    assert.deepStrictEqual(tracked.calls(), []);
-});
-
-it.each([
-    { label: 'icon path', method: 'buttonImportIcon', args: ['/tmp/icon.pdf'] },
-    { label: 'icon page', method: 'buttonImportIcon', args: [{ nPage: 0 }] },
-    { label: 'non-interactive print', method: 'print', args: [false] },
-    { label: 'silent print parameters', method: 'print', args: [{ interactive: 2, constants: { interactionLevel: { full: 0, silent: 2 } } }] },
-    { label: 'named silent print parameters', method: 'print', args: [{ printParams: { interactive: 2, constants: { interactionLevel: { full: 0, silent: 2 } } } }] },
-    { label: 'non-interactive signature', method: 'signatureSign', args: [{ bUI: false, nUI: 0 }] },
-])('forwards $label to the host', ({ method, args }) => {
-    const tracked = makeTrackedHost([method]);
-    const { root } = suppressDialogs({ app: {}, doc: tracked.target });
-
-    assert.deepStrictEqual(invokeMethod(prop(root, 'doc'), method, args), { called: method, count: 1 });
-    assert.deepStrictEqual(tracked.calls(), [method]);
-});
-
-it('preserves membrane identity, unwraps setters and cyclic plain objects, bridges callbacks, and supports constructors', () => {
-    const accept = vi.fn<(payload: unknown) => unknown>((payload) => payload);
-    class Report {
-        readonly title: string;
-        constructor(title: string) {
-            this.title = title;
-        }
-    }
-    const doc: { value: unknown; readonly accept: (payload: unknown) => unknown; readonly runCallback: (cb: (arg: unknown) => unknown) => unknown; readonly list: () => readonly unknown[] } = { value: undefined, accept, runCallback: (cb: (arg: unknown) => unknown) => cb(doc), list: () => [doc] };
-    const { root, wrap, unwrap } = suppressDialogs({ app: {}, doc, Report });
-    const wrappedDoc = prop(root, 'doc');
-    const wrappedReport = prop(root, 'Report');
-
-    assert.strictEqual(wrap(doc), wrappedDoc);
-    assert.strictEqual(unwrap(wrappedDoc), doc);
-    assert.strictEqual(unwrap('primitive'), 'primitive');
-
-    assertTrue(isRecord(wrappedDoc));
-    Reflect.set(wrappedDoc, 'value', wrappedDoc);
-    assert.strictEqual(doc.value, doc);
-
-    const cyclic: Record<string, unknown> = { label: 'node', target: wrappedDoc };
-    cyclic['self'] = cyclic;
-    invokeMethod(wrappedDoc, 'accept', [cyclic]);
-    assert.strictEqual(accept.mock.calls.length, 1);
-    const [[passed] = []] = accept.mock.calls;
-    assert.notStrictEqual(passed, cyclic);
-    assert.strictEqual(prop(passed, 'label'), 'node');
-    assert.strictEqual(prop(passed, 'target'), doc);
-    assert.strictEqual(prop(passed, 'self'), passed);
-
-    const callbackResult = invokeMethod(wrappedDoc, 'runCallback', [(seen: unknown) => seen === wrappedDoc]);
-    assert.strictEqual(callbackResult, true);
-
-    assert.deepStrictEqual(invokeMethod(wrappedDoc, 'list', []), [wrappedDoc]);
-
-    assertTrue(Predicate.isFunction(wrappedReport));
-    const constructed: unknown = Reflect.construct(wrappedReport, ['Q4']);
-    assert.strictEqual(prop(constructed, 'title'), 'Q4');
-    assert.instanceOf(unwrap(constructed), Report);
-});
-
-it('preserves native receiver, forwards distinct arguments and returns callback results to the host', () => {
-    const outer = vi.fn<(this: unknown, left: unknown, right: unknown) => unknown>(function combine(this: unknown, left, right) {
-        return { receiver: this, left, right };
-    });
-    const callback = vi.fn<(this: unknown, received: unknown) => unknown>(function receive(this: unknown, received) {
-        return { receiver: this, received };
-    });
-    const doc = { name: 'layout.pdf', combine: outer, call: (cb: (this: unknown, value: unknown) => unknown) => cb.call(doc, doc) };
-    const { root, unwrap } = suppressDialogs({ app: {}, doc });
-    const wrappedDoc = prop(root, 'doc');
-
-    const result = invokeMethod(wrappedDoc, 'combine', ['left', 42]);
-    assert.deepStrictEqual(outer.mock.calls, [['left', 42]]);
-    assert.strictEqual(outer.mock.contexts[0], doc);
-    assert.strictEqual(prop(result, 'receiver'), wrappedDoc);
-    assert.strictEqual(prop(result, 'left'), 'left');
-    assert.strictEqual(prop(result, 'right'), 42);
-
-    const returned = unwrap(invokeMethod(wrappedDoc, 'call', [callback]));
-    assert.strictEqual(callback.mock.contexts[0], wrappedDoc);
-    assert.deepStrictEqual(callback.mock.calls, [[wrappedDoc]]);
-    assert.strictEqual(prop(returned, 'receiver'), doc);
-    assert.strictEqual(prop(returned, 'received'), doc);
+    it.effect.each([
+        { kept: 'one identity per object', script: 'doc.pages()[0] === doc' },
+        { kept: 'the receiver of a native method', script: 'doc.isReceiver()' },
+        { kept: 'the order of arguments', script: 'doc.receives("left", 42)' },
+        { kept: 'the native object behind an assigned one', script: '(doc.parent = doc, doc.isOwnParent())' },
+        { kept: 'a cycle inside an argument', script: '(function (node) { node.self = node; return doc.receivesCycle(node); })({ target: doc })' },
+        { kept: 'the receiver, argument and result of a callback', script: 'doc.visit(function (page) { return this === doc && page === doc ? page : null; })' },
+        { kept: 'the class of a constructed object', script: 'doc.receivesReport(new Report("Q4"))' },
+    ])('keeps $kept between script and Acrobat', ({ script }) =>
+        Acrobat.pipe(
+            Effect.flatMap(Function.apply(script)),
+            Effect.map((answer) => assert.isTrue(answer)),
+        ),
+    );
 });

@@ -1,40 +1,37 @@
-import { assert, it } from '@effect/vitest';
+import { assert, layer } from '@effect/vitest';
+import { preflight } from '@rasm/indesign/preflight';
 import { Effect, Option } from 'effect';
 import { vi } from 'vitest';
-import { Host } from '#/fake-application';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const { collection, dom, hosted } = Host;
-const { preflight } = await import('@rasm/indesign/preflight');
-
-const profile = dom('PreflightProfile', '/preflightProfile[0]', { name: 'Press' });
+import { FakeInDesign } from '#/fake-indesign';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect('nests preflight errors by sibling boundaries and always removes the temporary process', () => {
-    const target = dom('Document', '/document[@id=7]', { createTOC: () => undefined, preflightOptions: { preflightOff: false, preflightWorkingProfile: profile }, preflightProfiles: collection([]) });
-    const remove = vi.fn<() => void>();
-    const add = vi.fn<(...args: readonly unknown[]) => unknown>(() => ({
-        aggregatedResults: [
-            'Draft',
-            'Press',
-            [
-                [0, 'Text', '', '', []],
-                [1, 'Overset', '4', 'Story', [['Characters', '12']]],
-                [2, 'Frame', '4', '', [['Name', 'Lead']]],
-                [1, 'Missing font', '9', '', []],
-                [0, 'Images', '', '', []],
-                [3, 'Low resolution', '11', 'Image', [['DPI', '72']]],
-            ],
-        ],
-        waitForProcess: () => undefined,
-        remove,
-    }));
-    return hosted(
-        Effect.gen(function* () {
-            const result = yield* preflight({ document: Option.none(), profile: Option.some('Press') });
-            assert.deepStrictEqual(result, [
+layer(FakeInDesign.layer, { buildPerTest: true })('preflight', (it) => {
+    it.effect(
+        'nests each error under the nearest row above it one level shallower, and removes the process it added',
+        Effect.fnUntraced(function* () {
+            const { app } = yield* FakeInDesign;
+            const profile = FakeInDesign.domObject('PreflightProfile', '/preflightProfile[0]', { name: 'Press' });
+            const document = FakeInDesign.domObject('Document', '/document[@id=7]', { createTOC: () => undefined, preflightOptions: { preflightOff: false, preflightWorkingProfile: profile }, preflightProfiles: FakeInDesign.collection([]) });
+            const remove = vi.fn<() => void>();
+            const add = vi.fn<(target: unknown, chosen: unknown) => unknown>(() => ({
+                aggregatedResults: [
+                    'Draft',
+                    'Press',
+                    [
+                        [0, 'Text', '', '', []],
+                        [1, 'Overset', '4', 'Story', [['Characters', '12']]],
+                        [2, 'Frame', '4', '', [['Name', 'Lead']]],
+                        [1, 'Missing font', '9', '', []],
+                        [0, 'Images', '', '', []],
+                        [3, 'Low resolution', '11', 'Image', [['DPI', '72']]],
+                    ],
+                ],
+                waitForProcess: () => undefined,
+                remove,
+            }));
+            Object.assign(app, { documents: FakeInDesign.collection([document]), preflightProfiles: FakeInDesign.collection([profile]), preflightProcesses: { add } });
+            assert.deepStrictEqual(yield* preflight({ document: Option.none(), profile: Option.some('Press') }), [
                 {
                     targetObject: { type: 'Document', specifier: '/document[@id=7]', valid: true, name: Option.none() },
                     appliedProfile: { type: 'PreflightProfile', specifier: '/preflightProfile[0]', valid: true, name: Option.some('Press') },
@@ -51,9 +48,8 @@ it.effect('nests preflight errors by sibling boundaries and always removes the t
                     ],
                 },
             ]);
-            assert.deepStrictEqual(add.mock.calls, [[target, profile]]);
+            assert.deepStrictEqual(add.mock.calls, [[document, profile]]);
             assert.strictEqual(remove.mock.calls.length, 1);
         }),
-        { documents: collection([target]), preflightProfiles: collection([profile]), preflightProcesses: { add } },
     );
 });

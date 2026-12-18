@@ -19,7 +19,6 @@ const FEATURES = ['--all-features'] as const;
 const SOURCES = ['default', '^default'];
 const CONFIGS = { toolchain: ['rust-toolchain.toml', 'rust-toolchain'], clippy: ['.clippy.toml', 'clippy.toml'], nextest: ['.config/nextest.toml'], mutants: ['.cargo/mutants.toml'], insta: ['.config/insta.yaml', 'insta.yaml', '.insta.yaml'] };
 const TOOLCHAIN_ENVS = ['RUSTC', 'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'RUSTDOC', 'RUSTFLAGS', 'RUSTDOCFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_ENCODED_RUSTDOCFLAGS'] as const;
-const HOST_TRIPLES: Record.ReadonlyRecord<string, string> = { 'darwin:arm64': 'aarch64-apple-darwin', 'darwin:x64': 'x86_64-apple-darwin', 'linux:x64': 'x86_64-unknown-linux-gnu', 'linux:arm64': 'aarch64-unknown-linux-gnu', 'win32:x64': 'x86_64-pc-windows-msvc', 'win32:arm64': 'aarch64-pc-windows-msvc' };
 const ARTIFACTS: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, readonly [prefix: string, suffix: string]>> = {
     win32: { bin: ['', '.exe'], cdylib: ['', '.dll'], dylib: ['', '.dll'], staticlib: ['', '.lib'] },
     darwin: { bin: ['', ''], cdylib: ['lib', '.dylib'], dylib: ['lib', '.dylib'], staticlib: ['lib', '.a'] },
@@ -294,7 +293,7 @@ const plugin = Plugin({
             const shearInputs = [...graphInputs, ...roots.map((root) => NxWorkspace.fileset(root, '**/*.rs')), { runtime: 'cargo shear --version' }];
             const shear = (fix: readonly string[]) => ({ executor: nxExecutor('run'), options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...fix)] }, inputs: shearInputs, metadata: { help: Plugin.help('cargo shear --help', '--expand') } });
             const lintInputs = [{ env: 'CLIPPY_CONF_DIR' }, ...(dylint ? [...localLints.flatMap(Struct.get('inputs')), { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [])];
-            const targetScopes = Array.dedupe([...Array.fromNullishOr(HOST_TRIPLES[`${process.platform}:${process.arch}`]), ...config.targets.flatMap(Struct.get('folder'))]).map((triple) => `CARGO_TARGET_${triple.toUpperCase().replaceAll(/[\-.]/gv, '_')}`);
+            const targetScopes = Array.dedupe([...Option.toArray(CargoConfig.hostTriple()), ...config.targets.flatMap(Struct.get('folder'))]).map((triple) => `CARGO_TARGET_${triple.toUpperCase().replaceAll(/[\-.]/gv, '_')}`);
             const envList = Array.dedupe([...TOOLCHAIN_ENVS, ...CargoConfig.envVars.filter((v) => !v.endsWith('_DIR')), ...Array.cartesianWith(targetScopes, ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS'], (s, k) => `${s}_${k}`)]);
             const workspaceNamedInputs = [...Array.dedupe([lockfile, manifest, ...configs]).map((at) => NxWorkspace.fileset(at)), { runtime: 'rustc -vV' }, ...envList.map((env) => ({ env }))];
             const drivers = linted ? [{ variable: 'DYLINT_HOME', directory: 'drivers' }] : [];

@@ -1,10 +1,11 @@
 {
     "name": "@rasm/test-nx-vite",
     "private": true,
-    "description": "@rasm/nx-vite suites over build and server targets and server readiness in temporary workspaces, and the ready signal a listening server sends",
+    "description": "@rasm/nx-vite tests for Vite projects, their build, server, and clean targets, readiness, and task inputs",
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
         "@rasm/nx-vite": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",

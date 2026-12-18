@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-unreal",
     "private": true,
-    "description": "@rasm/nx-unreal suites over Unreal Engine projects, plugins, engine identity hashing, Fab packaging, and version actions",
+    "description": "@rasm/nx-unreal suites over Unreal projects and plug-ins, the engines they associate, the targets building, checking against Fab rules, packing, installing, and testing them, and their version actions",
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",

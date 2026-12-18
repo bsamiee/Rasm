@@ -1,78 +1,47 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
-import { Workspace } from '@rasm/testing-nx/workspace';
-import { Record } from 'effect';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { describe, expect } from 'vitest';
-import { Fixtures } from '#/configured-graph';
-
-const { it } = Workspace;
-const { configuredGraph, presets, tree } = Fixtures;
+import { test } from '#/configured-tree';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const nested = Record.mapKeys({ ...tree, 'CMakePresets.json': presets({ default: { CMAKE_INSTALL_PREFIX: `\${sourceDir}/stage` } }) }, (file) => posix.join('nested/proj', file));
-const clangTree = { 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES CXX)\nadd_subdirectory(libs/core)\n', 'libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES CXX)\nadd_library(fixture_core STATIC core.cpp)\n', 'libs/core/core.cpp': 'int *none() { return 0; }\n' };
+const TREE = { 'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(kit LANGUAGES CXX)\nadd_subdirectory(core)\n', 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\nadd_library(extra STATIC core.cpp)\n', 'core/core.cpp': 'int *none() { return 0; }\n' };
+const LAUNCHER = 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=-*';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('cmake build', () => {
-    it('builds the targets its own configure lists once a list file drops a target the graph read', async ({ workspace }) => {
-        const graph = await configuredGraph(workspace.write(nested));
-        workspace.write({ 'nested/proj/libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES CXX)\nfixture_library(fixture_core core.cpp)\n' });
+describe('cmake executor', () => {
+    test.for([
+        { case: 'a list file dropped a target since', change: (root: string) => rmSync(join(root, 'unused'), { force: true }), files: { 'core/CMakeLists.txt': 'project(core LANGUAGES CXX)\nadd_library(core STATIC core.cpp)\n' } },
+        { case: 'the build folder is gone, as a restored graph leaves it', change: (root: string) => rmSync(join(root, 'build'), { recursive: true }), files: {} },
+    ])('builds from the graph an earlier configure gave where $case', async ({ change, files }, { workspace, configured }) => {
+        const graph = await configured(TREE);
+        workspace.write(files);
+        change(workspace.root);
 
-        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_core', target: 'build' });
+        const { success } = await workspace.execute(runCmake, { graph, project: 'core', target: 'build' });
 
-        expect([success, existsSync(join(workspace.root, 'nested/proj/build/default/libs/core/libfixture_core.a'))]).toStrictEqual([true, true]);
+        expect([success, existsSync(join(workspace.root, 'build/default/core/libcore.a'))]).toStrictEqual([true, true]);
     });
 
-    it('configures the tree of its preset where the workspace holds none, as a restored graph cache leaves it', async ({ workspace }) => {
-        const graph = await configuredGraph(workspace.write(nested));
-        rmSync(join(workspace.root, 'nested/proj/build'), { recursive: true });
+    test('refuses a check whose configure adds a project the graph lacks, naming its folder', async ({ workspace, configured }) => {
+        const graph = await configured(TREE);
+        workspace.write({ 'CMakeLists.txt': `${TREE['CMakeLists.txt']}add_subdirectory(added)\n`, 'added/CMakeLists.txt': 'project(added LANGUAGES CXX)\nadd_library(added STATIC ../core/core.cpp)\n' });
 
-        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_tool', target: 'build' });
-
-        expect([success, existsSync(join(workspace.root, 'nested/proj/build/default/libs/tool/fixture_tool'))]).toStrictEqual([true, true]);
-    });
-});
-
-describe('clang-tidy fix', () => {
-    it('fix rewrites the project source from the fix preset export dir without removing change description files or mutating lint', async ({ workspace }) => {
-        const graph = await configuredGraph(
-            workspace.write({
-                ...clangTree,
-                'CMakePresets.json': presets({
-                    lint: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=*' },
-                    fix: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=-*', CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes' },
-                }),
-            }),
-        );
-
-        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_core', target: 'fix' });
-        const fixesDir = join(workspace.root, 'build/fix/fixes');
-
-        expect([success, readFileSync(join(workspace.root, 'libs/core/core.cpp'), 'utf-8'), readFileSync(join(workspace.root, 'build/lint/CMakeCache.txt'), 'utf-8').includes('EXPORT_FIXES_DIR'), existsSync(fixesDir) && readdirSync(fixesDir, { recursive: true }).length > 0]).toStrictEqual([
-            true,
-            'int *none() { return nullptr; }\n',
-            false,
-            true,
-        ]);
+        await expect(workspace.execute(runCmake, { graph, project: 'kit', target: 'check--cpp' })).rejects.toSatisfy(matchError(/added projects to the graph[\s\S]*added/v));
     });
 
-    it('fix applies the fixes of a language whose launcher and export dir the preset gains after the graph was read', async ({ workspace }) => {
-        const launcher = 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=-*';
-        const graph = await configuredGraph(
-            workspace.write({
-                ...clangTree,
-                'libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES C CXX)\nadd_library(fixture_core STATIC core.cpp none.c)\n',
-                'libs/core/none.c': 'int *none(void) { return 0; }\n',
-                'CMakePresets.json': presets({ fix: { CMAKE_CXX_CLANG_TIDY: launcher, CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes' } }),
-            }),
-        );
-        workspace.write({ 'CMakePresets.json': presets({ fix: { CMAKE_CXX_CLANG_TIDY: launcher, CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes', CMAKE_C_CLANG_TIDY: `${launcher};--extra-arg=-std=c23`, CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes-c' } }) });
+    test('applies the fixes the fix preset exports to the sources, for a language it learned to check since the graph', async ({ workspace, configured }) => {
+        const fixing = { CMAKE_CXX_CLANG_TIDY: LAUNCHER, CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes' };
+        const files = { ...TREE, 'core/CMakeLists.txt': 'project(core LANGUAGES C CXX)\nadd_library(core STATIC core.cpp none.c)\n', 'core/none.c': 'int *none_of_c(void) { return 0; }\n' };
+        const graph = await configured(files, { presets: { fix: fixing } });
+        await configured({}, { presets: { fix: { ...fixing, CMAKE_C_CLANG_TIDY: `${LAUNCHER};--extra-arg=-std=c23`, CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes-c' } } });
 
-        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_core', target: 'fix' });
+        const { success } = await workspace.execute(runCmake, { graph, project: 'core', target: 'fix' });
 
-        expect([success, readFileSync(join(workspace.root, 'libs/core/none.c'), 'utf-8')]).toStrictEqual([true, 'int *none(void) { return nullptr; }\n']);
+        expect(success).toBe(true);
+        expect(['core/core.cpp', 'core/none.c'].map((file) => readFileSync(join(workspace.root, file), 'utf-8'))).toStrictEqual(['int *none() { return nullptr; }\n', 'int *none_of_c(void) { return nullptr; }\n']);
     });
 });

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-claude-code",
     "private": true,
-    "description": "@rasm/nx-claude-code suites over Claude Code plugin manifests, version actions, and marketplace sync",
+    "description": "@rasm/nx-claude-code tests for Claude Code plugin projects, targets, marketplace sync, installs, and release version actions",
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",
@@ -9,7 +9,6 @@
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "nx": "catalog:",
         "vitest": "catalog:"
     }
 }

@@ -1,12 +1,13 @@
 {
     "name": "@rasm/test-nx-python",
     "private": true,
-    "description": "@rasm/nx-python tests for uv workspaces, inferred targets, and release version actions",
+    "description": "@rasm/nx-python tests for uv workspace projects, inferred targets and their inputs, benchmarks, and release version actions",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@decimalturn/toml-patch": "catalog:",
         "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
         "@rasm/benchmark": "workspace:*",

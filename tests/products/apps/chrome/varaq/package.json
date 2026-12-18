@@ -7,7 +7,6 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
-        "@axe-core/playwright": "catalog:",
         "@effect/vitest": "catalog:",
         "@fontsource-variable/inter": "catalog:",
         "@playwright/test": "catalog:",
@@ -16,6 +15,7 @@
         "@rasm/varaq": "workspace:*",
         "@types/chrome": "catalog:",
         "@types/node": "catalog:",
+        "axe-core": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
     },

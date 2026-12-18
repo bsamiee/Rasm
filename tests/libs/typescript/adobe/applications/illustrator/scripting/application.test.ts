@@ -1,50 +1,46 @@
-import { assert, describe, it } from '@effect/vitest';
+import { assert, layer } from '@effect/vitest';
+import { assertSome } from '@effect/vitest/utils';
 import { Illustrator } from '@rasm/illustrator/scripting/application';
-import { SearchError } from '@rasm/search/errors';
-import { Effect, Option } from 'effect';
-import { Host } from '#/fake-application';
+import { Specifier } from '@rasm/object-model/specifier';
+import { Array, Effect, Option, Struct } from 'effect';
+import { FakeIllustrator } from '#/fake-illustrator';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(Illustrator, () => {
+layer(FakeIllustrator.layer, { buildPerTest: true })('Illustrator', (it) => {
     it.effect(
-        'resolves documents by path, their artboards and layers by index, and page items by UUID',
+        'resolves documents by path, artboards and layers by index, and page items by UUID',
         Effect.fnUntraced(function* () {
-            const {
-                documents: [first, second],
-            } = yield* Host.hosted();
-            yield* Illustrator.use(({ containment }) =>
-                Effect.gen(function* () {
-                    const targets = [
-                        { path: '/document[@fullName="/art/B.ai"]', found: second },
-                        { path: '/document[0]/artboard[1]', found: first.artboards[1] },
-                        { path: '/document[1]/layer[1]', found: second.layers[1] },
-                        { path: '/document[1]/pageItem[@uuid="item-b"]', found: second.pageItems[0] },
-                    ];
-                    yield* Effect.forEach(
-                        targets,
-                        Effect.fnUntraced(function* ({ path, found }) {
-                            assert.strictEqual(yield* containment.resolve(yield* Host.requested(path)), found);
-                        }),
-                        { discard: true },
-                    );
-                    const pageItem = yield* containment.resolve(yield* Host.requested('/document[1]/pageItem[@uuid="item-b"]'));
-                    const reference = containment.reference(pageItem);
-                    assert.strictEqual(Option.map(reference, (held) => held.specifier).pipe(Option.getOrThrow), '/document[@fullName="/art/B.ai"]/pageItem[@uuid="item-b"]');
-                }),
-            ).pipe(Effect.provideServiceEffect(Illustrator, Illustrator.make));
+            const [{ containment }, { documents }] = yield* Effect.all([Illustrator, FakeIllustrator]);
+            const resolved = yield* Effect.forEach(['/document[@fullName="/art/B.ai"]', '/document[0]/artboard[1]', '/document[1]/layer[1]', '/document[1]/pageItem[@uuid="item-b"]'], (path) => Specifier.parse(path).pipe(Effect.flatMap(containment.resolve)));
+            assert.deepStrictEqual<readonly unknown[]>(resolved, [documents[1], documents[0].artboards[1], documents[1].layers[1], documents[1].pageItems[0]]);
         }),
     );
 
     it.effect(
-        'does not resolve a page item through a document it is not in',
+        'references a page item by UUID inside its document path',
         Effect.fnUntraced(function* () {
-            yield* Host.hosted();
-            const target = '/document[0]/pageItem[@uuid="item-b"]';
-            const specifier = yield* Host.requested(target);
-            const error = yield* Effect.flip(Illustrator.use(({ containment }) => containment.resolve(specifier)).pipe(Effect.provideServiceEffect(Illustrator, Illustrator.make)));
-            assert.instanceOf(error, SearchError);
-            assert.deepStrictEqual([error.reason._tag, error.subject, error.query], ['Missing', 'pageItem', Option.some(target)]);
+            const [{ containment }, { documents }] = yield* Effect.all([Illustrator, FakeIllustrator]);
+            assertSome(Option.map(containment.reference(yield* Effect.fromOption(Array.head(documents[1].pageItems))), Struct.get('specifier')), '/document[@fullName="/art/B.ai"]/pageItem[@uuid="item-b"]');
+        }),
+    );
+
+    it.effect(
+        'finds a page item in its own document alone',
+        Effect.fnUntraced(function* () {
+            const { containment } = yield* Illustrator;
+            const target = yield* Specifier.parse('/document[0]/pageItem[@uuid="item-b"]');
+            const failed = yield* Effect.flip(containment.resolve(target));
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'pageItem', Option.some(target.path)]);
+        }),
+    );
+
+    it.effect(
+        'hides alerts until the scope that suppressed them fails',
+        Effect.fnUntraced(function* () {
+            const { app } = yield* FakeIllustrator;
+            const suppressed = yield* Illustrator.suppressDialogs.pipe(Effect.andThen(Effect.failSync(() => app.userInteractionLevel)), Effect.scoped, Effect.flip);
+            assert.deepStrictEqual([suppressed, app.userInteractionLevel], ['silent', 'interactive']);
         }),
     );
 });

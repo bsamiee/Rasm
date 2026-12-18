@@ -1,79 +1,79 @@
-import { arch, platform } from 'node:process';
+import { it } from '@effect/vitest';
 import { Report } from '@rasm/nx-cpp/executors/bench/report';
-import { Effect, Formatter } from 'effect';
-import { describe, expect, it } from 'vitest';
+import { Effect, Formatter, Record } from 'effect';
+import { describe, expect } from 'vitest';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decode = (benchmarks: readonly object[], context: object = {}) => Effect.map(Report.decode(Formatter.formatJson({ context, benchmarks }), 'kernels', 'kernels.json'), ({ suite }) => suite);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('google benchmark decoder', () => {
-    it('decodes time units, PMU counters, zero-tolerance allocs, GPU time, errors, skips, and drops aggregates into canonical Suite', async () => {
-        const raw = Formatter.formatJson({
-            context: {
-                date: '2026-12-10T00:00:00Z',
-                num_cpus: 16,
-                'metrics/measurement': Formatter.formatJson({ p_core_ratio: { polarity: 'higher', sampling: 'context' }, instructions: { budget: 'instructions' }, alloc_count: { budget: 'zero-tolerance' } }),
-                'metrics/gpu': Formatter.formatJson({ '*_ms': { unit: 'ms' }, mpix_per_sec: { unit: 'MPix/s' } }),
-            },
-            benchmarks: [
-                { name: 'BM_Op/repeats:2', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1.5, real_time: 2, time_unit: 'us', alloc_count: 0, instructions: 4200, p_core_ratio: 0.99, gpu_execute_ms: 0.4, kernel_submit_ms: 0.1, mpix_per_sec: 20 },
-                { name: 'BM_Op/repeats:2', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1600, real_time: 2100, time_unit: 'ns', alloc_count: 0, instructions: 4210, p_core_ratio: 1, gpu_execute_ms: 0.42, kernel_submit_ms: 0.12, mpix_per_sec: 22 },
+describe('Google Benchmark report', () => {
+    it.effect('scales every time unit to nanoseconds, in the order of the repetitions', () =>
+        Effect.gen(function* () {
+            const { benchmarks } = yield* decode([
+                { name: 'BM_Op/repeats:4', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1.5, real_time: 2, time_unit: 'us' },
+                { name: 'BM_Op/repeats:4', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 1600, real_time: 2100, time_unit: 'ns' },
+                { name: 'BM_Op/repeats:4', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 0.25, real_time: 0.5, time_unit: 'ms' },
+                { name: 'BM_Op/repeats:4', run_name: 'BM_Op', run_type: 'iteration', cpu_time: 0.5, real_time: 2, time_unit: 's' },
                 { name: 'BM_Op_mean', run_name: 'BM_Op', run_type: 'aggregate', cpu_time: 999, time_unit: 'us' },
-                { name: 'BM_Err', run_name: 'BM_Err', run_type: 'iteration', error_occurred: true, error_message: 'OOM' },
-                { name: 'BM_Skip', run_name: 'BM_Skip', run_type: 'iteration', skipped: true, skip_message: 'unsupported' },
-                { name: 'BM_Incomplete', run_type: 'iteration', cpu_time: 100, alloc_count: 0 },
-                { name: 'BM_Incomplete', run_type: 'iteration', cpu_time: 101 },
+            ]);
+
+            expect(benchmarks.map(({ name, metrics }) => [name, Record.map(metrics, ({ samples }) => samples)])).toStrictEqual([['BM_Op', { cpu_ns: [1500, 1600, 250_000, 500_000_000], wall_ns: [2000, 2100, 500_000, 2_000_000_000] }]]);
+        }),
+    );
+
+    it.effect('reads the time of a manually timed case as GPU time', () =>
+        Effect.gen(function* () {
+            const { benchmarks } = yield* decode([{ name: 'BM_Dispatch/manual_time', real_time: 0.5, cpu_time: 1, time_unit: 'ms' }]);
+
+            expect(benchmarks.map(({ metrics }) => Record.map(metrics, ({ samples }) => samples))).toStrictEqual([{ cpu_ns: [1_000_000], gpu_ns: [500_000] }]);
+        }),
+    );
+
+    it.effect('gives each counter the class its name or a pattern states, and gates none a class calls context', () =>
+        Effect.gen(function* () {
+            const classes = { 'metrics/measurement': '{"alloc_count":{"budget":"zero-tolerance"},"heap_growth":{"sampling":"context","unit":"bytes"}}', 'metrics/gpu': '{"*_ms":{"unit":"ms"}}' };
+            const suite = yield* decode(
+                [
+                    { name: 'BM_Counted', alloc_count: 2, heap_growth: -64, blur_ms: 0.4 },
+                    { name: 'BM_Context', heap_growth: 80 },
+                ],
+                classes,
+            );
+
+            expect(suite.benchmarks[0]?.metrics).toMatchObject({ alloc_count: { samples: [2], budget: 'zero-tolerance' }, heap_growth: { samples: [-64], unit: 'bytes', sampling: 'context' }, blur_ms: { samples: [0.4], unit: 'ms' } });
+            expect(suite.forGate('stored').benchmarks.map(({ name }) => name)).toStrictEqual(['BM_Counted']);
+        }),
+    );
+
+    it.effect.each([
+        { case: 'a case that reports an error', rows: [{ name: 'BM', error_occurred: true, error_message: 'out of memory' }], message: 'out of memory' },
+        { case: 'a case that skips itself', rows: [{ name: 'BM', skipped: true, skip_message: 'no device' }], message: 'no device' },
+        { case: 'a row without a sample', rows: [{ name: 'BM', run_type: 'iteration' }], message: 'benchmark recorded no metrics' },
+        {
+            case: 'a counter some repetitions lack',
+            rows: [
+                { name: 'BM', cpu_time: 100, items_per_second: 1 },
+                { name: 'BM', cpu_time: 101 },
             ],
-        });
+            message: 'incomplete repetitions for items_per_second',
+        },
+        { case: 'a counter no class covers', rows: [{ name: 'BM', cpu_time: 100, mystery: 1 }], message: 'unclassified counter mystery' },
+    ])('marks $case as errored', ({ rows, message }) =>
+        Effect.gen(function* () {
+            const suite = yield* decode(rows);
 
-        const { suite } = await Effect.runPromise(Report.decode(raw, 'kernel_bench', 'out.json'));
+            expect(suite.erroredEntries()).toStrictEqual([{ benchmark: 'BM', message }]);
+        }),
+    );
 
-        expect({ ecosystem: suite.ecosystem, host: suite.host, opMetrics: suite.benchmarks[0]?.metrics, errored: suite.erroredEntries() }).toStrictEqual({
-            ecosystem: 'cpp',
-            host: { platform, arch, pCoreRatio: 0.99, capturedAt: '2026-12-10T00:00:00Z', cpuCores: 16 },
-            opMetrics: {
-                cpu_ns: { samples: [1500, 1600], unit: 'ns', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
-                wall_ns: { samples: [2000, 2100], unit: 'ns', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
-                gpu_execute_ms: { samples: [0.4, 0.42], unit: 'ms', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
-                kernel_submit_ms: { samples: [0.1, 0.12], unit: 'ms', polarity: 'lower', budget: 'latency', sampling: 'sampled' },
-                mpix_per_sec: { samples: [20, 22], unit: 'MPix/s', polarity: 'higher', budget: 'latency', sampling: 'sampled' },
-                instructions: { samples: [4200, 4210], polarity: 'lower', budget: 'instructions', sampling: 'sampled' },
-                alloc_count: { samples: [0, 0], polarity: 'lower', budget: 'zero-tolerance', sampling: 'sampled' },
-                p_core_ratio: { samples: [0.99, 1], polarity: 'higher', budget: 'latency', sampling: 'context' },
-            },
-            errored: [
-                { benchmark: 'BM_Err', message: 'OOM' },
-                { benchmark: 'BM_Skip', message: 'unsupported' },
-                { benchmark: 'BM_Incomplete', message: 'incomplete repetitions for alloc_count' },
-            ],
-        });
-    });
+    it.effect('refuses a file that is no report, naming it', () =>
+        Effect.gen(function* () {
+            const failure = yield* Effect.flip(Report.decode('{"benchmarks":[{"run_type":"iteration"}]}', 'kernels', 'kernels.json'));
 
-    it('scales manual time to nanoseconds and keeps allocator totals out of count comparisons', async () => {
-        const { suite } = await Effect.runPromise(
-            Report.decode(
-                Formatter.formatJson({
-                    context: { 'metrics/measurement': Formatter.formatJson({ alloc_count: { budget: 'zero-tolerance' }, total_allocated_bytes: { sampling: 'context', unit: 'bytes' }, net_heap_growth: { sampling: 'context', unit: 'bytes' } }) },
-                    benchmarks: [
-                        { name: 'native/manual_time', real_time: 0.5, time_unit: 'ms', alloc_count: 2, total_allocated_bytes: 256, net_heap_growth: -64 },
-                        { name: 'unscaled', total_allocated_bytes: 500, net_heap_growth: 80 },
-                    ],
-                }),
-                'memory',
-                'out.json',
-            ),
-        );
-
-        const [native, aggregate] = suite.benchmarks.map(({ metrics }) => metrics);
-
-        expect(native?.['gpu_ns']?.samples).toStrictEqual([500_000]);
-        expect(aggregate?.['total_allocated_bytes']?.sampling).toBe('context');
-        expect(suite.forGate('stored').benchmarks.map(({ name }) => name)).toStrictEqual(['native/manual_time']);
-    });
-
-    it('reports iteration rows without measured samples as errored', async () => {
-        const raw = Formatter.formatJson({ benchmarks: [{ name: 'BM_Empty', run_type: 'iteration' }] });
-        const { suite } = await Effect.runPromise(Report.decode(raw, 'kernel_bench', 'out.json'));
-
-        expect(suite.erroredEntries()).toStrictEqual([{ benchmark: 'BM_Empty', message: 'benchmark recorded no metrics' }]);
-    });
+            expect(failure.message).toContain('kernels.json');
+        }),
+    );
 });

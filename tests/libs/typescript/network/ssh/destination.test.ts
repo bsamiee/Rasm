@@ -1,18 +1,16 @@
-import { Buffer } from 'node:buffer';
-import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
+import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
-import { Array, Cause, Duration, Effect, FileSystem, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Deferred, Duration, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Host } from 'effect/net';
 import { ChildProcess } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl';
-const sunPath: Partial<Record.ReadonlyRecord<NodeJS.Platform, number>> = { darwin: 104, linux: 108 };
 const baseHost = { name: 'somehost', host: '192.0.2.7', port: 2222, user: 'remuser', identity: { _tag: 'Agent', socket: '/run/agent.sock' }, trust: { _tag: 'HostKeys', keys: [key] }, route: { _tag: 'Direct', preferred: [] }, persist: 90_000 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -39,9 +37,9 @@ const setupHost = Effect.fnUntraced(function* (fields: Readonly<Record<string, u
     return { folder, host, config: host.configPath(path, folder) };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(layer, { excludeTestServices: true })('config', (methods) => {
+it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
     methods.effect(
         'writes a config the OpenSSH client resolves to the dial, user, key, certificate, shared connection, and timings of its host',
         Effect.fnUntraced(function* () {
@@ -118,7 +116,7 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
             });
             assert.deepStrictEqual(refused, { user: true, file: true, socket: true, folder: true });
         }),
-        { arbitrary: { runs: 15, concurrency: 8, seed: 2026 } },
+        { arbitrary: { runs: 15, concurrency: 8 } },
     );
 
     methods.effect(
@@ -220,37 +218,63 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
     );
 
     methods.effect.prop(
-        'writes every user name, identity file, certificate file, and folder it accepts so the OpenSSH client reads it back unchanged, and refuses a folder whose control socket an OpenSSH master cannot bind',
-        { user: Destination.fields.user, file: Destination.fields.user, certificate: Destination.fields.user, inside: Destination.fields.user },
+        'writes every user name, identity file, certificate file, and folder name it accepts so the OpenSSH client reads it back unchanged',
+        { user: Destination.fields.user, file: Destination.fields.user, certificate: Destination.fields.user, inside: Destination.fields.user.check(Schema.isMaxLength(8)) },
         Effect.fnUntraced(function* ({ user, file, certificate, inside }) {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const folder = path.join(yield* fs.makeTempDirectoryScoped(), 'in', inside);
+            const folder = path.join(yield* fs.makeTempDirectoryScoped({ directory: '/tmp' }), inside);
             const [ssh, host] = yield* Effect.all([SshClient.make(folder), Schema.decodeEffect(Destination)({ ...baseHost, user, identity: { _tag: 'Key', file, certificate } })]);
-            const control = host.controlPath(path, folder);
-            const configResult = yield* Effect.option(ssh.configure(host));
-            const read = yield* configResult.pipe(Option.as(resolveConfig(['-F', host.configPath(path, folder), 'somehost'])), Effect.transposeOption);
-            const sunPathLimit = sunPath[process.platform] ?? 0;
-            assert.deepStrictEqual(
-                Option.map(read, Struct.pick(['user', 'identityfile', 'certificatefile', 'controlpath', 'userknownhostsfile'])),
-                Buffer.byteLength(control) + 17 < sunPathLimit ? Option.some({ user: [user], identityfile: [file], certificatefile: [certificate], controlpath: [control], userknownhostsfile: [path.join(folder, 'somehost', 'known_hosts')] }) : Option.none(),
-            );
+            yield* ssh.configure(host);
+            assert.deepStrictEqual(Struct.pick(yield* resolveConfig(['-F', host.configPath(path, folder), 'somehost']), ['user', 'identityfile', 'certificatefile', 'controlpath', 'userknownhostsfile']), {
+                user: [user],
+                identityfile: [file],
+                certificatefile: [certificate],
+                controlpath: [host.controlPath(path, folder)],
+                userknownhostsfile: [path.join(folder, 'somehost', 'known_hosts')],
+            });
         }),
-        { arbitrary: { runs: 15, concurrency: 8, seed: 2026 } },
+        { arbitrary: { runs: 15, concurrency: 8 } },
     );
 
-    methods.prop(
-        'accepts a duration in every timing field exactly when it is a whole number of seconds above zero, the unit OpenSSH reads',
-        { seconds: Schema.Int.check(Schema.isBetween({ minimum: -2, maximum: 9 })), offset: Schema.Union([Schema.Literal(0), Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 999 }))]) },
-        ({ seconds, offset }) => {
-            const millis = seconds * 1000 + offset;
-            const fields = { persist: { persist: millis }, timeout: { timeout: millis }, interval: { keepalive: { interval: millis, count: 1 } }, timeoutPreferred: { route: { _tag: 'Direct', preferred: [{ host: '192.0.2.8', timeout: millis }] } } } as const;
-            const accepted = millis > 0 && millis % 1000 === 0;
-            assert.deepStrictEqual(
-                Record.map(fields, (field) => Result.isSuccess(Schema.decodeResult(Destination)({ ...baseHost, ...field }))),
-                Record.map(fields, () => accepted),
-                `${millis} ms`,
+    methods.effect(
+        'configures a folder exactly when OpenSSH reaches a socket at its control path with the suffix a master appends, on both sides of the socket path limit',
+        Effect.fnUntraced(function* () {
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const base = yield* fs.makeTempDirectoryScoped({ directory: '/tmp' });
+            const host = yield* Schema.decodeEffect(Destination)(baseHost);
+            const outcomes = yield* Effect.forEach(Array.range(80, 112), (length) =>
+                Effect.gen(function* () {
+                    const folder = path.join(base, 'f'.repeat(length - base.length - path.join('', host.name, 'control').length - 2));
+                    const control = host.controlPath(path, folder);
+                    const listening = `${control}.${'x'.repeat(16)}`;
+                    const reached = yield* Deferred.make<void>();
+                    yield* fs.makeDirectory(path.dirname(control), { recursive: true });
+                    yield* make({ path: listening }).pipe(
+                        Effect.flatMap((server) => Effect.forkScoped(server.run(() => Deferred.succeed(reached, undefined)))),
+                        Effect.ignore,
+                    );
+                    yield* Effect.flatMap(ChildProcess.make('ssh', ['-F', 'none', '-o', 'ProxyCommand=false', '-S', listening, '-O', 'check', host.name], { stdin: 'ignore' }), Struct.get('exitCode'));
+                    const configured = yield* Effect.flatMap(SshClient.make(folder), (ssh) => ssh.configure(host)).pipe(Effect.isSuccess);
+                    return { length: new TextEncoder().encode(control).length, reached: yield* Deferred.isDone(reached), configured };
+                }).pipe(Effect.scoped),
             );
-        },
-        { arbitrary: { seed: 2026 } },
+            assert.deepStrictEqual([Array.sort(Array.dedupe(outcomes.map(Struct.get('reached'))), Order.Boolean), outcomes.filter(({ reached, configured }) => reached !== configured)], [[false, true], []]);
+        }),
     );
+
+    methods.for([
+        { millis: -1000, accepted: false },
+        { millis: 0, accepted: false },
+        { millis: 999, accepted: false },
+        { millis: 1000, accepted: true },
+        { millis: 1001, accepted: false },
+        { millis: 2_147_483_647_000, accepted: true },
+        { millis: 2_147_483_648_000, accepted: false },
+    ])('decides $millis ms in every timing field by the whole seconds from 1 to 2^31 - 1 that OpenSSH reads', ({ millis, accepted }) => {
+        const fields = { persist: { persist: millis }, timeout: { timeout: millis }, interval: { keepalive: { interval: millis, count: 1 } }, preferred: { route: { _tag: 'Direct', preferred: [{ host: '192.0.2.8', timeout: millis }] } } } as const;
+        assert.deepStrictEqual(
+            Record.map(fields, (field) => Result.isSuccess(Schema.decodeResult(Destination)({ ...baseHost, ...field }))),
+            Record.map(fields, () => accepted),
+        );
+    });
 });

@@ -1,151 +1,98 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:process';
 import { Suite } from '@rasm/benchmark/suite';
 import rust from '@rasm/nx-rust';
 import { bench } from '@rasm/nx-rust/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
-import { Schema } from 'effect';
+import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/rust-workspace';
+import { test } from '#/cargo-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const sources = {
-    '.gitignore': '/target/\n/.artifacts/\n/node_modules/\n/.nx/\n/.cargo-home/\n',
-    'Cargo.toml': '[workspace]\nmembers = ["benchmarks/bench_fixture"]\nresolver = "3"\n',
-    'benchmarks/bench_fixture/Cargo.toml':
-        '[package]\nname = "bench-fixture"\nedition = "2024"\npublish = false\nautobenches = false\n\n[lib]\nbench = false\n\n[package.metadata.nx]\nhost = "metal"\n\n[[bench]]\nname = "timing"\nharness = false\n\n[[bench]]\nname = "alloc"\nharness = false\n\n[[bench]]\nname = "counters"\nharness = false\n\n[[bench]]\nname = "paired"\nharness = false\n',
-    'benchmarks/bench_fixture/src/lib.rs': '',
-    'benchmarks/bench_fixture/benches/timing.rs': [
-        'fn main() {',
-        '    if std::env::args().any(|arg| arg == "--test") { return; }',
-        '    let root = std::path::PathBuf::from(std::env::var("CRITERION_HOME").unwrap());',
-        '    let folder = root.join("sanitized/new");',
-        '    std::fs::create_dir_all(&folder).unwrap();',
-        '    std::fs::write(folder.join("benchmark.json"), r#"{"full_id":"kernel / easy"}"#).unwrap();',
-        '    std::fs::write(folder.join("sample.json"), r#"{"iters":[2,4,8,16,32,64],"times":[20,40,80,160,320,640]}"#).unwrap();',
-        '}',
-    ].join('\n'),
-    'benchmarks/bench_fixture/benches/alloc.rs': [
-        'fn main() {',
-        '    let args: Vec<String> = std::env::args().collect();',
-        '    let path = args.iter().position(|arg| arg == "--output").map(|index| &args[index + 1]).unwrap();',
-        '    let leaked = std::env::var("FIXTURE_LEAK").unwrap_or("0".to_string());',
-        '    let output = format!(r#"[{{"name":"kernel","digest":"checked","threads":"one","alloc_count":[3],"alloc_bytes":[32],"peak_bytes":[32],"live_bytes":[{}]}}]"#, leaked);',
-        '    std::fs::write(path, output).unwrap();',
-        '}',
-    ].join('\n'),
-    'benchmarks/bench_fixture/benches/counters.rs': [
-        'fn main() {',
-        '    let args: Vec<String> = std::env::args().collect();',
-        '    let path = args.iter().position(|arg| arg == "--output").map(|index| &args[index + 1]).unwrap();',
-        '    let count = std::env::var("FIXTURE_INSTRUCTIONS").unwrap_or("100".to_string());',
-        '    let samples = vec![count; 10].join(",");',
-        '    let output = format!(r#"[{{"name":"kernel","digest":"checked","threads":"one","instructions":[{}],"cycles":[50],"phys_footprint":[1000]}}]"#, samples);',
-        '    std::fs::write(path, output).unwrap();',
-        '}',
-    ].join('\n'),
-    'benchmarks/bench_fixture/benches/paired.rs': [
-        'fn main() {',
-        '    let args: Vec<String> = std::env::args().collect();',
-        '    if args[1] == "list" { println!("kernel"); return; }',
-        '    assert_eq!(&args[1], "compare");',
-        '    assert!(std::path::Path::new(&args[2]).is_file());',
-        '    let path = args.iter().position(|arg| arg == "--dump").unwrap();',
-        '    let folder = std::path::PathBuf::from(&args[path + 1]);',
-        '    let value = std::env::var("FIXTURE_PAIRED").unwrap_or("1000".to_string());',
-        String.raw`    let row = format!("1000,{},100\n", value);`,
-        '    std::fs::write(folder.join("kernel.csv"), row.repeat(500)).unwrap();',
-        '}',
-    ].join('\n'),
+const COPYING = 'fn main() {\n    let args: Vec<String> = std::env::args().collect();\n    let output = args.iter().position(|arg| arg == "--output").unwrap() + 1;\n    std::fs::copy(concat!("reports/", env!("CARGO_CRATE_NAME"), ".json"), &args[output]).unwrap();\n}\n';
+const MEASURED = { name: 'kernel', digest: 'checked', threads: 'one' };
+const ALLOCATED = { ...MEASURED, alloc_count: [3], alloc_bytes: [32], peak_bytes: [32], live_bytes: [0] };
+const COUNTED = { ...MEASURED, instructions: [100], cycles: [100], p_cycles: [98] };
+const SOURCES = {
+    '.gitignore': '/target/\n/.artifacts/\n/.bin/\n/.cache/\n/.cargo-home/\n/node_modules/\n',
+    'Cargo.toml': '[workspace]\nmembers = ["benchmarks/*"]\nresolver = "3"\n',
+    'benchmarks/kernels/Cargo.toml': `[package]\nname = "kernels"\nedition = "2024"\npublish = false\nautobenches = false\n${['timing', 'alloc', 'counters', 'paired'].map((name) => `\n[[bench]]\nname = "${name}"\nharness = false\n`).join('')}`,
+    'benchmarks/kernels/src/lib.rs': '',
+    'benchmarks/kernels/benches/alloc.rs': COPYING,
+    'benchmarks/kernels/benches/counters.rs': COPYING,
+    'benchmarks/kernels/benches/timing.rs':
+        'fn main() {\n    if std::env::args().any(|arg| arg == "--test") { return; }\n    let folder = std::path::PathBuf::from(std::env::var("CRITERION_HOME").unwrap()).join("kernel/easy/new");\n    std::fs::create_dir_all(&folder).unwrap();\n    for report in ["benchmark.json", "sample.json"] { std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reports").join(report), folder.join(report)).unwrap(); }\n}\n',
+    'benchmarks/kernels/benches/cases.txt': 'kernel\n',
+    'benchmarks/kernels/benches/paired.rs':
+        'fn main() {\n    let args: Vec<String> = std::env::args().collect();\n    if args[1] == "list" { print!("{}", include_str!("cases.txt")); return; }\n    let folder = args.iter().position(|arg| arg == "--dump").unwrap() + 1;\n    std::fs::copy("reports/paired.csv", std::path::Path::new(&args[folder]).join("kernel.csv")).unwrap();\n}\n',
+    'reports/alloc.json': Formatter.formatJson([ALLOCATED]),
+    'reports/counters.json': Formatter.formatJson([COUNTED]),
+    'reports/benchmark.json': '{"group_id":"kernel","function_id":"easy","value_str":null,"throughput":null,"full_id":"kernel/easy","directory_name":"kernel/easy","title":"kernel/easy"}',
+    'reports/sample.json': '{"sampling_mode":"Linear","iters":[2.0,4.0,8.0],"times":[20.0,44.0,96.0]}',
+    'reports/paired.csv': '1000,1000,100\n'.repeat(500),
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const it = test.extend('measured', async ({ workspace, cargo }) => {
+    const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot'], { encoding: 'utf-8' })).trim();
+    vi.stubEnv('RUSTC', join(sysroot, 'bin', platform === 'win32' ? 'rustc.exe' : 'rustc'));
+    vi.stubEnv('CARGO_HOME', join(workspace.root, '.cargo-home'));
+    const graph = await workspace.write(SOURCES).graph(rust);
+    cargo('generate-lockfile');
+    workspace.committed();
+    return (configuration: string, overrides: object = {}) => workspace.execute(bench, { graph, project: 'kernels', target: 'bench', configuration }, { baseRef: 'main', ...overrides });
+});
+
 describe('bench executor', () => {
-    test.beforeEach(({ workspace }) => {
-        const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot']))
-            .toString()
-            .trim();
-        vi.stubEnv('RUSTC', join(sysroot, 'bin', platform === 'win32' ? 'rustc.exe' : 'rustc'));
-        vi.stubEnv('CARGO_HOME', join(workspace.root, '.cargo-home'));
+    it('divides each Criterion measurement by its iterations, and keeps no report of a smoke run', async ({ workspace, measured }) => {
+        await measured('smoke');
+        const smoked = globSync('**/suite.json', { cwd: join(workspace.root, 'target/bench') });
+
+        await measured('timing');
+
+        const [report = ''] = globSync('**/suite.json', { cwd: join(workspace.root, 'target/bench') });
+
+        expect(smoked).toStrictEqual([]);
+        expect(Schema.decodeSync(Suite.Json)(readFileSync(join(workspace.root, 'target/bench', report), 'utf-8')).benchmarks).toStrictEqual([{ name: 'kernel/easy', metrics: { wall_ns: { samples: [10, 11, 12], unit: 'ns', polarity: 'lower', budget: 'latency' } } }]);
     });
 
-    test.afterEach(() => vi.unstubAllEnvs());
+    it.for([
+        { harness: 'alloc', case: 'one byte kept past the call against a baseline of none', changed: { 'reports/alloc.json': Formatter.formatJson([{ ...ALLOCATED, live_bytes: [1] }]) }, refusal: /live_bytes/v },
+        { harness: 'counters', case: 'two percent more instructions', changed: { 'reports/counters.json': Formatter.formatJson([{ ...COUNTED, instructions: [102] }]) }, refusal: /instructions/v },
+        { harness: 'counters', case: 'a one-thread run with 97 of 100 cycles on performance cores', changed: { 'reports/counters.json': Formatter.formatJson([{ ...COUNTED, p_cycles: [97] }]) }, refusal: /P-core residency/v },
+    ])('refuses $case from the $harness harness, after passing the recorded counts', async ({ harness, changed, refusal }, { workspace, measured }) => {
+        await measured(`update-${harness}`);
 
-    test('isolates timing artifacts, explicitly records exact and sampled counts, and rejects retained bytes and instruction regressions', { timeout: 120_000 }, async ({ workspace }) => {
-        const graph = await workspace.write(sources).graph(rust);
-        execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
-        const git = workspace.committed();
+        await expect(measured(harness)).resolves.toMatchObject({ success: true });
 
-        const task = { graph, project: 'bench_fixture', target: 'bench' };
-        const toolchain = execFileSync(...workspace.spawned('rustc', ['--version']))
-            .toString()
-            .trim();
-        const output = Schema.decodeUnknownSync(Schema.Struct({ outputDir: Schema.String }))(graph.nodes['bench_fixture']?.data.targets?.['bench']?.options).outputDir;
-        const timing = join(workspace.root, output, 'timing/timing/suite.json');
-        const baseline = (name: string) => Suite.resolvePath({ directory: join(workspace.root, 'benchmarks/baselines'), ecosystem: 'rust', suite: `bench_fixture-${name}`, cpuCores: availableParallelism(), toolchain });
-        const alloc = baseline('alloc');
-        const smoke = await workspace.execute(bench, { ...task, configuration: 'smoke' });
-        const smokeUpdated = existsSync(timing);
-        const measured = await workspace.execute(bench, { ...task, configuration: 'timing' });
-        const decoded = Schema.decodeSync(Suite.Json)(readFileSync(timing, 'utf-8'));
-        const updatedAlloc = await workspace.execute(bench, { ...task, configuration: 'update-alloc' });
-        const updatedCounters = await workspace.execute(bench, { ...task, configuration: 'update-counters' });
-        git('add', '.');
-        git('commit', '--quiet', '--message', 'record count baselines');
-        const prior = readFileSync(alloc, 'utf-8');
-        const steady = await workspace.execute(bench, { ...task, configuration: 'alloc' });
-        vi.stubEnv('FIXTURE_LEAK', '1');
-        const leaked = await workspace.execute(bench, { ...task, configuration: 'alloc' }).catch((error: unknown) => error);
-        const loosened = await workspace.execute(bench, { ...task, configuration: 'update-alloc' }).catch((error: unknown) => error);
-        vi.stubEnv('FIXTURE_LEAK', '0');
-        vi.stubEnv('FIXTURE_INSTRUCTIONS', '102');
-        const counterRegression = await workspace.execute(bench, { ...task, configuration: 'counters' }).catch((error: unknown) => error);
+        workspace.write(changed);
 
-        expect({
-            smoke: smoke.success,
-            smokeUpdated,
-            measured: measured.success,
-            timingStored: existsSync(baseline('timing')),
-            updatedAlloc: updatedAlloc.success,
-            updatedCounters: updatedCounters.success,
-            steady: steady.success,
-            decoded: decoded.benchmarks,
-            leaked: matchError(/zero-tolerance/v)(leaked),
-            loosened: matchError(/floor-guard rejected loosened benchmark baseline/v)(loosened),
-            counterRegression: matchError(/instructions/v)(counterRegression),
-            unchanged: readFileSync(alloc, 'utf-8') === prior,
-            recorded: readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8').includes('zero-tolerance'),
-        }).toStrictEqual({
-            smoke: true,
-            smokeUpdated: false,
-            measured: true,
-            timingStored: false,
-            updatedAlloc: true,
-            updatedCounters: true,
-            steady: true,
-            decoded: [{ name: 'kernel / easy', metrics: { wall_ns: { samples: [10, 10, 10, 10, 10, 10], unit: 'ns', polarity: 'lower', budget: 'latency' } } }],
-            leaked: true,
-            loosened: true,
-            counterRegression: true,
-            unchanged: true,
-            recorded: true,
-        });
+        await expect(measured(harness)).rejects.toSatisfy(matchError(refusal));
     });
 
-    test('builds the merge-base Tango binary and compares raw CSV samples against the head build', { timeout: 240_000 }, async ({ workspace }) => {
-        const graph = await workspace.write(sources).graph(rust);
-        execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
-        workspace.committed();
-        const task = { graph, project: 'bench_fixture', target: 'bench', configuration: 'paired' };
-        const steady = await workspace.execute(bench, task, { baseRef: 'main' });
-        vi.stubEnv('FIXTURE_PAIRED', '1500');
-        const regressed = await workspace.execute(bench, task, { baseRef: 'main' }).catch((error: unknown) => error);
+    it('counts a pooled run on any mix of cores', async ({ workspace, measured }) => {
+        workspace.write({ 'reports/counters.json': Formatter.formatJson([{ ...COUNTED, threads: 'pool', p_cycles: [50] }]) });
 
-        expect({ steady: steady.success, regressed: matchError(/regression/v)(regressed) }).toStrictEqual({ steady: true, regressed: true });
+        await expect(measured('update-counters')).resolves.toMatchObject({ success: true });
+        expect(existsSync(join(workspace.root, 'benchmarks/baselines'))).toBe(true);
+    });
+
+    it('compares the head binary with the merge-base binary over every sample', async ({ measured }) => {
+        await expect(measured('paired')).resolves.toMatchObject({ success: true });
+    });
+
+    it.for([
+        { case: 'a head half again as slow', changed: { 'reports/paired.csv': '1000,1500,100\n'.repeat(500) }, overrides: {}, refusal: /regression/v },
+        { case: 'fewer samples than it asked for', changed: { 'reports/paired.csv': '1000,1000,100\n'.repeat(499) }, overrides: {}, refusal: /499/v },
+        { case: 'a case the merge base measures and the head dropped', changed: { 'benchmarks/kernels/benches/cases.txt': 'another\n' }, overrides: {}, refusal: /coverage dropped/v },
+        { case: 'a filter that would measure part of the cases', changed: {}, overrides: { __unparsed__: ['kernel'] }, refusal: /unfiltered/v },
+    ])('refuses a paired run with $case', async ({ changed, overrides, refusal }, { workspace, measured }) => {
+        workspace.write(changed);
+
+        await expect(measured('paired', overrides)).rejects.toSatisfy(matchError(refusal));
     });
 });

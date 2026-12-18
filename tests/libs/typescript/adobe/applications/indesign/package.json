@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-indesign",
     "private": true,
-    "description": "@rasm/indesign suites over do script bodies against a host double, and shortcut sets",
+    "description": "@rasm/indesign suites over object resolution, property reads and writes, find/change, text settings and adjustments, preflight, PNG renders, workspace controls, do script bodies, and shortcut sets",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -12,6 +12,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/extendscript": "workspace:*",
         "@rasm/indesign": "workspace:*",
+        "@rasm/object-model": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "@types/node": "catalog:",

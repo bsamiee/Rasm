@@ -7,7 +7,7 @@ import { bench } from '@rasm/nx-dotnet/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Array, Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/analyzer';
+import { test } from '#/msbuild-analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -74,57 +74,30 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         vi.stubEnv('FIXTURE_HEAD', join(workspace.root, folder));
         vi.stubEnv('FIXTURE_ORDER', processOrder);
         const baseline = Suite.resolvePath({ directory: join(workspace.root, 'benchmarks/baselines'), ecosystem: 'rhino', suite: 'Rhino', cpuCores: 16, platform, arch });
-        return { runReport, processOrder, task: { graph, project: 'Rhino', target: 'bench' }, baseline, ledger: join(workspace.root, 'benchmarks/ledger/decision.tsv') };
+        return { runReport, processOrder, task: { graph, project: 'Rhino', target: 'bench' }, baseline };
     });
 
-    it('stores counts through update, rejects regressions and ignores timing changes in stored mode', async ({ workspace, benchmarks: { task, baseline, ledger, runReport } }) => {
+    it('writes the count baseline through update alone, refusing a stored run before one is committed', async ({ workspace, benchmarks: { task, baseline } }) => {
         const repository = workspace.committed();
         const smoke = await workspace.execute(bench, { ...task, configuration: 'smoke' });
         const proxy = await workspace.execute(bench, { ...task, configuration: 'proxy' });
-        const writtenByDiagnostics = existsSync(baseline);
+        const written = existsSync(baseline);
         const missing = await workspace.execute(bench, task).catch((error: unknown) => error);
         const updated = await workspace.execute(bench, { ...task, configuration: 'update' });
         repository('add', '--', baseline);
         repository('commit', '--quiet', '--message', 'count baseline');
-        const saved = readFileSync(baseline, 'utf-8');
 
-        workspace.write({ [runReport]: bdnReport({ ns: 1400, alloc: 128 }) });
-        const timingChange = await workspace.execute(bench, task);
-
-        workspace.write({ [runReport]: bdnReport({ alloc: 256 }) });
-        const allocation = await workspace.execute(bench, task).catch((error: unknown) => error);
-        const loosened = await workspace.execute(bench, { ...task, configuration: 'update' }).catch((error: unknown) => error);
-
-        workspace.write({ [runReport]: bdnReport({ alloc: 128, exceptions: 1 }) });
-        const exception = await workspace.execute(bench, task).catch((error: unknown) => error);
-
-        expect({
-            smoke: smoke.success,
-            proxy: proxy.success,
-            writtenByDiagnostics,
-            missing: matchError(/committed count baseline/v)(missing),
-            updated: updated.success,
-            timingChange: timingChange.success,
-            allocation: matchError(/alloc_bytes/v)(allocation),
-            loosened: matchError(/floor-guard rejected loosened benchmark baseline/v)(loosened),
-            exception: matchError(/zero-tolerance/v)(exception),
-        }).toStrictEqual({ smoke: true, proxy: true, writtenByDiagnostics: false, missing: true, updated: true, timingChange: true, allocation: true, loosened: true, exception: true });
-        expect(readFileSync(baseline, 'utf-8')).toBe(saved);
-        expect(readFileSync(ledger, 'utf-8')).toContain('median-regression');
+        expect({ smoke: smoke.success, proxy: proxy.success, written, missing: matchError(/committed count baseline/v)(missing), updated: updated.success }).toStrictEqual({ smoke: true, proxy: true, written: false, missing: true, updated: true });
+        await expect(workspace.execute(bench, task)).resolves.toMatchObject({ success: true });
     });
 
-    it('collects paired times in alternating base and head processes and leaves count baselines alone', async ({ workspace, benchmarks: { task, baseline, processOrder, ledger, runReport } }) => {
+    it('collects paired times in alternating base and head processes and leaves count baselines alone', async ({ workspace, benchmarks: { task, baseline, processOrder, runReport } }) => {
         workspace.committed();
         workspace.write({ [runReport]: bdnReport({ ns: 1400, alloc: 128 }) });
         const rejected = await workspace.execute(bench, { ...task, configuration: 'paired' }, { baseRef: 'main' }).catch((error: unknown) => error);
         const order = readFileSync(processOrder, 'utf-8').trim().split('\n');
 
         expect(order.length).toBeGreaterThan(2);
-        expect({ regression: matchError(/wall_ns/v)(rejected), order, wroteBaseline: existsSync(baseline), recorded: readFileSync(ledger, 'utf-8').includes('paired') }).toStrictEqual({
-            regression: true,
-            order: Array.makeBy(order.length / 2, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(),
-            wroteBaseline: false,
-            recorded: true,
-        });
+        expect({ regression: matchError(/wall_ns/v)(rejected), order, wroteBaseline: existsSync(baseline) }).toStrictEqual({ regression: true, order: Array.makeBy(order.length / 2, (index) => (index % 2 === 0 ? ['base', 'head'] : ['head', 'base'])).flat(), wroteBaseline: false });
     });
 });

@@ -1,48 +1,37 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import chrome from '@rasm/nx-chrome';
 import { install } from '@rasm/nx-chrome/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { describe, expect, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { it } = Workspace;
+const MANIFEST = '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }';
+const BUILT = '{ "name": "clipper", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/clipper"] } } }';
 
-const CLIPPER = {
-    '.gitignore': '.artifacts\n',
-    'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3", "background": { "service_worker": "worker.ts" } }',
-    'clipper/worker.ts': 'chrome.runtime.id;\n',
-    'clipper/project.json': '{ "name": "Clipper", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/vite/clipper"] } } }',
-};
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const test = Workspace.it.extend('installs', ({ workspace }) => async (files: Parameters<typeof workspace.write>[0]) => {
+    vi.spyOn(console, 'log').mockReturnValue(undefined);
+    workspace.commands({ 'chrome-devtools': `printf '%s\\n' "$*" >> devtools.txt\ncase "$1" in status) echo '--auto-connect' ;; install_extension) echo '{}' ;; esac` });
+    const graph = await workspace
+        .install(import.meta.resolve('@rasm/nx-chrome/package.json'))
+        .write({ '.gitignore': '.artifacts\n.bin\nnode_modules\n*.txt\n', 'clipper/manifest.json': MANIFEST, ...files })
+        .graph(chrome);
+    await workspace.execute(install, { graph, project: 'clipper', target: 'install' });
+    return readFileSync(join(workspace.root, 'devtools.txt'), 'utf-8').trimEnd().split('\n');
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-chrome:install', () => {
-    it('loads the canonical unpacked build once through chrome-devtools', async ({ workspace }) => {
-        vi.spyOn(console, 'log').mockReturnValue(undefined);
-        const log = join(workspace.root, 'devtools.log');
-        const builtFolder = join(workspace.root, '.artifacts/vite/clipper');
-        const devtoolsScript = [`printf '%s\\n' "$*" >> "${log}"`, `case "$1" in`, `  status) printf '%s\\n' '--auto-connect' ;;`, `  install_extension) printf '{}' ;;`, `esac`].join('\n');
-        workspace.commands({ 'chrome-devtools': devtoolsScript });
-        const graph = await workspace
-            .install(import.meta.resolve('@rasm/nx-chrome/package.json'))
-            .write({ ...CLIPPER, '.artifacts/vite/clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }', '.artifacts/vite/clipper/worker.js': 'chrome.runtime.id;\n' })
-            .graph(chrome);
+test.for([
+    { extension: 'its build', files: { 'clipper/project.json': BUILT, '.artifacts/clipper/manifest.json': MANIFEST }, folder: '.artifacts/clipper' },
+    { extension: 'its own folder when nothing builds it', files: {}, folder: 'clipper' },
+])('loads $extension into the running Chrome', async ({ files, folder }, { workspace, installs }) => {
+    await expect(installs(files)).resolves.toStrictEqual(['status', `install_extension ${join(workspace.root, folder)} --output-format json`]);
+});
 
-        await workspace.execute(install, { graph, project: 'Clipper', target: 'install' });
-
-        const calls = readFileSync(log, 'utf-8').trim().split('\n');
-
-        expect(calls).toStrictEqual(['status', `install_extension ${realpathSync(builtFolder)} --output-format json`]);
-    });
-
-    it('refuses to install when upstream build wrote no MV3 manifest.json', async ({ workspace }) => {
-        const graph = await workspace
-            .install(import.meta.resolve('@rasm/nx-chrome/package.json'))
-            .write({ ...CLIPPER, '.artifacts/vite/clipper/worker.js': 'chrome.runtime.id;\n' })
-            .graph(chrome);
-
-        await expect(workspace.execute(install, { graph, project: 'Clipper', target: 'install' })).rejects.toThrow('Clipper:install finds no manifest.json it takes in what its builds wrote');
-    });
+test('refuses a build that wrote no manifest.json Chrome takes', async ({ installs }) => {
+    await expect(installs({ 'clipper/project.json': BUILT, '.artifacts/clipper/manifest.json': '{ "manifest_version": 2 }' })).rejects.toThrow('clipper:install finds no manifest.json it takes in what its builds wrote');
 });

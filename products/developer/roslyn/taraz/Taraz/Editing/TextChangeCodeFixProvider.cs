@@ -23,15 +23,13 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
     public sealed override FixAllProvider GetFixAllProvider() => s_fixAllProvider;
 
     public sealed override Task RegisterCodeFixesAsync(CodeFixContext context) {
-        foreach (Diagnostic diagnostic in context.Diagnostics) {
-            if (CreateAction(context.Document.Project.Solution, [diagnostic]) is { } action)
-                context.RegisterCodeFix(action, diagnostic);
-        }
-
+        foreach ((Diagnostic diagnostic, CodeAction action) in
+            from diagnostic in context.Diagnostics from action in CreateActions(context.Document.Project.Solution, [diagnostic]) select (diagnostic, action))
+            context.RegisterCodeFix(action, diagnostic);
         return Task.CompletedTask;
     }
 
-    private static CodeAction? CreateAction(Solution solution, IEnumerable<Diagnostic> findings) {
+    private static IEnumerable<CodeAction> CreateActions(Solution solution, IEnumerable<Diagnostic> findings) {
         ImmutableArray<(Diagnostic Finding, ImmutableArray<Edit> Edits)> fixes = [
             .. from finding in findings.OrderBy(static finding => finding.Location.SourceTree?.FilePath, StringComparer.Ordinal)
                    .ThenBy(static finding => finding.Location.SourceSpan)
@@ -40,9 +38,8 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
                select (finding, edits),
         ];
         return fixes is [(var first, _), ..]
-            ? CodeAction.Create(first.Descriptor.Title.ToString(CultureInfo.InvariantCulture),
-                token => Task.FromResult(ApplyEdits(solution, fixes.Select(static row => row.Edits), token)), first.Id)
-            : null;
+            ? [CodeAction.Create(first.Descriptor.Title.ToString(CultureInfo.InvariantCulture), token => Task.FromResult(ApplyEdits(solution, fixes.Select(static row => row.Edits), token)), first.Id)]
+            : [];
     }
 
     private static Solution ApplyEdits(Solution solution, IEnumerable<ImmutableArray<Edit>> groups, CancellationToken token) {
@@ -76,7 +73,7 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
                 _ => [],
             };
             ImmutableArray<Diagnostic>[] diagnostics = await Task.WhenAll(requests).ConfigureAwait(false);
-            return CreateAction(fixAllContext.Solution, diagnostics.SelectMany(static project => project).Where(finding => IsSelected(fixAllContext, finding)));
+            return CreateActions(fixAllContext.Solution, diagnostics.SelectMany(static project => project).Where(finding => IsSelected(fixAllContext, finding))).FirstOrDefault();
         }
 
         private static bool IsSelected(FixAllContext context, Diagnostic finding) => string.Equals(finding.Id, context.CodeActionEquivalenceKey, StringComparison.Ordinal);

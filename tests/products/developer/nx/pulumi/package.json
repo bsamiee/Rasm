@@ -1,8 +1,11 @@
 {
     "name": "@rasm/test-nx-pulumi",
     "private": true,
-    "description": "@rasm/nx-pulumi suites over project and task graphs in temporary workspaces, with inferred commands run, import closure tracing, and upgrades",
+    "description": "@rasm/nx-pulumi tests for Pulumi program projects, their runs, task order, and inputs, and pin upgrades",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@nx/devkit": "catalog:",
         "@rasm/nx-pulumi": "workspace:*",

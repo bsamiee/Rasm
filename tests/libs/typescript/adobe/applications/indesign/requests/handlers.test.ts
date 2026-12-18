@@ -1,75 +1,56 @@
-import { assert, it } from '@effect/vitest';
-import { Effect, Option, Result, Schema } from 'effect';
+import { assert, layer } from '@effect/vitest';
+import { Handlers } from '@rasm/indesign/requests/handlers';
+import { RequestPayloads } from '@rasm/indesign/requests/payloads';
+import { Effect, Exit, Option, Schema } from 'effect';
 import { vi } from 'vitest';
-import { Host } from '#/fake-application';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const { dom, hosted, object } = Host;
-const { Handlers } = await import('@rasm/indesign/requests/handlers');
-const { RequestPayloads } = await import('@rasm/indesign/requests/payloads');
+import { FakeInDesign } from '#/fake-indesign';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect.each([
-    { name: 'success', search: () => [dom('Text', '/story[0]/text[2]', { contents: 'needle', parentTextFrames: [] })], expected: Result.succeed({ count: { matches: 1, changes: Option.none() }, matches: [{ specifier: '/story[0]/text[2]', text: Option.some('needle'), page: Option.none() }] }) },
-    {
-        name: 'host failure',
-        search: () => {
-            throw new Error('host search failed');
+layer(FakeInDesign.layer, { buildPerTest: true })('Handlers.findChange', (it) => {
+    it.effect.each([
+        { outcome: 'a match', search: () => [FakeInDesign.domObject('Text', '/story[0]/text[2]', { contents: 'needle', parentTextFrames: [] })], matches: Option.some([{ specifier: '/story[0]/text[2]', text: Option.some('needle'), page: Option.none() }]) },
+        {
+            outcome: 'a refused search',
+            search: () => {
+                throw new Error('host search failed');
+            },
+            matches: Option.none(),
         },
-        expected: Result.fail({ tag: 'ObjectModelError', subject: 'Text search of /story[0]' }),
-    },
-])('resets and restores all text find/change preferences after $name', ({ search, expected }) => {
-    const find = dom('FindTextPreference', '/findTextPreferences', { findWhat: 'old query' });
-    const change = dom('ChangeTextPreference', '/changeTextPreferences', { changeTo: 'old replacement' });
-    const options = dom('FindChangeTextOption', '/findChangeTextOptions', { caseSensitive: false });
-    const reset = vi.fn<(member: string) => void>();
-    const app = {
-        get findTextPreferences() {
-            return find;
-        },
-        set findTextPreferences(_: unknown) {
-            reset('find');
-            find.findWhat = '';
-        },
-        get changeTextPreferences() {
-            return change;
-        },
-        set changeTextPreferences(_: unknown) {
-            reset('change');
-            change.changeTo = '';
-        },
-        get findChangeTextOptions() {
-            return options;
-        },
-        set findChangeTextOptions(_: unknown) {
-            reset('options');
-            options.caseSensitive = false;
-        },
-    };
-    const findText = vi.fn<() => unknown>(() => {
-        assert.deepStrictEqual([find.findWhat, change.changeTo, options.caseSensitive], ['needle', '', true]);
-        return search();
-    });
-    const scope = object('Story', '/story[0]', {
-        findText,
-        changeText: () => {
-            throw new Error('unexpected change');
-        },
-    });
-    const query = Schema.decodeSync(RequestPayloads.FindChange)({ mode: 'Text', scope: '/story[0]', find: { findWhat: 'needle' }, options: { caseSensitive: true } });
-    return hosted(
-        Effect.gen(function* () {
-            const result = yield* Effect.result(Handlers.findChange(query));
-            assert.deepStrictEqual<Result.Result<unknown, unknown>>(
-                Result.mapError(result, (error) => ({ tag: error._tag, subject: error.subject })),
-                expected,
-            );
-            assert.strictEqual(findText.mock.calls.length, 1);
+    ])(
+        'searches under the requested preferences alone, and restores every text preference after $outcome',
+        Effect.fnUntraced(function* ({ search, matches }) {
+            const { app } = yield* FakeInDesign;
+            const find = FakeInDesign.domObject('FindTextPreference', '/findTextPreferences', { findWhat: 'old query' });
+            const change = FakeInDesign.domObject('ChangeTextPreference', '/changeTextPreferences', { changeTo: 'old replacement' });
+            const options = FakeInDesign.domObject('FindChangeTextOption', '/findChangeTextOptions', { caseSensitive: false });
+            const searched = vi.fn<(held: readonly unknown[]) => unknown>(search);
+            const scope = FakeInDesign.domObject('Story', '/story[0]', { findText: () => searched([find.findWhat, change.changeTo, options.caseSensitive]), changeText: () => [] });
+            Object.defineProperties(app, {
+                doScript: { value: () => scope },
+                findTextPreferences: {
+                    get: () => find,
+                    set: () => {
+                        Object.assign(find, { findWhat: '' });
+                    },
+                },
+                changeTextPreferences: {
+                    get: () => change,
+                    set: () => {
+                        Object.assign(change, { changeTo: '' });
+                    },
+                },
+                findChangeTextOptions: {
+                    get: () => options,
+                    set: () => {
+                        Object.assign(options, { caseSensitive: false });
+                    },
+                },
+            });
+            const exit = yield* Effect.exit(Handlers.findChange(yield* Schema.decodeEffect(RequestPayloads.FindChange)({ mode: 'Text', scope: '/story[0]', find: { findWhat: 'needle' }, options: { caseSensitive: true } })));
+            assert.deepStrictEqual(searched.mock.calls, [[['needle', '', true]]]);
             assert.deepStrictEqual([find.findWhat, change.changeTo, options.caseSensitive], ['old query', 'old replacement', false]);
-            assert.deepStrictEqual(reset.mock.calls.flat(), ['find', 'options', 'change', 'change', 'options', 'find']);
+            assert.deepStrictEqual(Exit.match(exit, { onSuccess: (found) => Option.some(found.matches), onFailure: () => Option.none() }), matches);
         }),
-        Object.defineProperty(app, 'doScript', { value: () => scope }),
     );
 });

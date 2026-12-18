@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-ssh",
     "private": true,
-    "description": "@rasm/ssh suites against the OpenSSH client and a shared sshd container",
+    "description": "@rasm/ssh suites against the OpenSSH client, an sshd container, and an in-process control master",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -10,7 +10,6 @@
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/process": "workspace:*",
-        "@rasm/rpc": "workspace:*",
         "@rasm/ssh": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
@@ -18,5 +17,10 @@
         "testcontainers": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "vitestLong": true
+        }
     }
 }

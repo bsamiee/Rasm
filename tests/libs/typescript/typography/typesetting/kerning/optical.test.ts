@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
+import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { OpticalKerning } from '@rasm/typography/kerning/optical';
 import { CharacterStyle } from '@rasm/typography/style/character';
@@ -10,50 +10,53 @@ import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const SOURCE_SERIF_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2')));
-const FACE_LAYER = Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto);
+const LOWERCASE = [
+    { name: 'o', unicode: 0x6f, advance: 500, left: 50, right: 450, top: 500 },
+    { name: 'x', unicode: 0x78, advance: 500, left: 50, right: 450, top: 500 },
+];
+const REFERENCED = Face.Source.make({
+    data: syntheticFont({
+        glyphs: [...LOWERCASE, { name: 'n', unicode: 0x6e, advance: 500, left: 50, right: 450, top: 500 }, { name: 'H', unicode: 0x48, advance: 750, left: 100, right: 650, top: 750 }, { name: 'O', unicode: 0x4f, advance: 750, left: 100, right: 650, top: 750 }],
+    }),
+});
+const UNREFERENCED = Face.Source.make({ data: syntheticFont({ glyphs: LOWERCASE }) });
+const PRIOR = { depth: 0.25, scale: 0.5, residual: 0 };
+const FACE_LAYER = Layer.provideMerge(Face.layer(2), Digest.layerWebCrypto);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const kerned = (face: Face, kerning: 'optical' | 'metrics', prior: Option.Option<typeof PRIOR>) =>
+    OpticalKerning.make({ prior })
+        .kerns(BidiInfo.of('xo', Option.some('LTR')), [{ span: Span.make({ start: 0, end: 2 }), face, synthesis: Face.Synthesis.make({}), style: CharacterStyle.make({ size: 20, kerning, language: Option.some('en') }) }], Option.none())
+        .pipe(Stream.runCollect);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('OpticalKerning', (methods) => {
     methods.effect(
-        'computes upright and slanted OpticalKerning across mismatched font sizes',
+        'calibrates a face with no kerned pairs from the prior, its depth in x-heights, and adds nothing between rectangles of equal sidebearings',
         Effect.fnUntraced(function* () {
-            const serif = yield* Face.open(Face.Source.make({ data: SOURCE_SERIF_WOFF2 }));
-            const kerner = OpticalKerning.make({ prior: Option.some({ depth: 0.25, scale: 0.5, residual: 0 }) });
-            const bidi = BidiInfo.of('AV', Option.some('LTR'));
-            const largeOptical = CharacterStyle.make({ size: 24, kerning: 'optical', language: Option.some('en') });
-            const smallOptical = CharacterStyle.make({ size: 14, kerning: 'optical', language: Option.some('en') });
-            const [upright] = yield* kerner
-                .kerns(
-                    bidi,
-                    [
-                        { span: Span.make({ start: 0, end: 1 }), face: serif, synthesis: Face.Synthesis.make({}), style: largeOptical },
-                        { span: Span.make({ start: 1, end: 2 }), face: serif, synthesis: Face.Synthesis.make({}), style: smallOptical },
-                    ],
-                    Option.none(),
-                )
-                .pipe(Stream.runCollect);
-            assert.isDefined(upright);
-            assert.deepStrictEqual(
-                upright.rows.map(({ index, length }) => ({ index, length })),
-                [{ index: 1, length: 1 }],
-            );
-            const [slanted] = yield* kerner
-                .kerns(
-                    bidi,
-                    [
-                        { span: Span.make({ start: 0, end: 1 }), face: serif, synthesis: Face.Synthesis.make({ slant: Option.some(14) }), style: largeOptical },
-                        { span: Span.make({ start: 1, end: 2 }), face: serif, synthesis: Face.Synthesis.make({ slant: Option.some(14) }), style: smallOptical },
-                    ],
-                    Option.none(),
-                )
-                .pipe(Stream.runCollect);
-            assert.isDefined(slanted);
-            assert.deepStrictEqual(
-                slanted.rows.map(({ index, length }) => ({ index, length })),
-                [{ index: 1, length: 1 }],
-            );
+            const face = yield* Face.open(REFERENCED);
+            assert.deepStrictEqual(yield* kerned(face, 'optical', Option.some(PRIOR)), [{ span: Span.make({ start: 0, end: 2 }), rows: [], across: 0, calibrated: [{ face, script: 'Latn', language: 'en-Latn', pairs: 0, ...PRIOR }] }]);
+        }),
+    );
+
+    methods.effect.each([
+        { missing: 'kerned pairs and a prior', source: REFERENCED, prior: Option.none() },
+        { missing: 'the n, o, H, and O references', source: UNREFERENCED, prior: Option.some(PRIOR) },
+    ])(
+        'refuses optical kerning as unsupported for a face missing $missing',
+        Effect.fnUntraced(function* ({ source, prior }) {
+            const face = yield* Face.open(source);
+            assert.strictEqual((yield* Effect.flip(kerned(face, 'optical', prior))).reason._tag, 'Unsupported');
+        }),
+    );
+
+    methods.effect(
+        'leaves a run kerned by font metrics uncalibrated, even in a face that refuses optical kerning',
+        Effect.fnUntraced(function* () {
+            const face = yield* Face.open(UNREFERENCED);
+            assert.deepStrictEqual(yield* kerned(face, 'metrics', Option.none()), [{ span: Span.make({ start: 0, end: 2 }), rows: [], across: 0, calibrated: [] }]);
         }),
     );
 });

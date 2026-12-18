@@ -2,7 +2,7 @@ import rust from '@rasm/nx-rust';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/rust-workspace';
+import { test } from '#/cargo-workspace';
 
 vi.mock(import('node:path'), async (actual) => {
     const { win32Path } = await import('@rasm/testing-nx/win32-path');

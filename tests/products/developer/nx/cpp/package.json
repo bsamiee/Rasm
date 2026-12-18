@@ -7,6 +7,7 @@
         "#/*": "./*.ts"
     },
     "devDependencies": {
+        "@effect/vitest": "catalog:",
         "@nx/devkit": "catalog:",
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx-cpp": "workspace:*",

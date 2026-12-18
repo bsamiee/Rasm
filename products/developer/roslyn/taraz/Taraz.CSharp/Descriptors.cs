@@ -584,7 +584,7 @@ internal static partial class Descriptors {
         "TRZ3119", nameof(CSharp),
         "Imperative statement, write the expression form",
         "`{0}` is a {1}, write {2}",
-        "Use expressions for decisions and folds for accumulation. Preserve loops that write buffers or pass each item to a host call, including calls through other source files.");
+        "Use expressions for decisions and folds for accumulation. Preserve loops that write buffers, pass each item to a host call or a delegate, including calls through other source files, or only yield their state.");
 
     public static readonly DiagnosticDescriptor Suppression = Create(
         "TRZ3120", nameof(CSharp),

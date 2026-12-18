@@ -2,96 +2,106 @@ import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
-import { Workspace } from '@rasm/testing-nx/workspace';
+import type { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
-import { describe, expect, vi } from 'vitest';
-import { PlaywrightFixture } from '#/playwright-workspace';
-
-const { it } = Workspace;
+import { expect, vi } from 'vitest';
+import { test } from '#/playwright-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INSTALLED = { '@playwright/test': '1.66.0', unread: '1.0.0' } as const;
+const INSTALLED = { '@playwright/test': '1.66.0', unread: '1.0.0' };
+const CI = { CI: 'true' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashed = (workspace: Workspace, graph: ProjectGraph, { versions = INSTALLED, env = { CI: 'true' } }: { readonly versions?: Record.ReadonlyRecord<string, string>; readonly env?: Record.ReadonlyRecord<string, string> } = {}) =>
-    workspace.hashed({ graph: { ...graph, externalNodes: Record.fromEntries(Record.toEntries(versions).map(([name, version]) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }])) }, project: 'e2e', target: 'test' }, { ...env });
+const hashed = (workspace: Workspace, graph: ProjectGraph, variables: NodeJS.ProcessEnv = CI, versions: Record.ReadonlyRecord<string, string> = INSTALLED) =>
+    workspace.hashed({ graph: { ...graph, externalNodes: Record.mapEntries(versions, (version, name) => [`npm:${name}`, { type: 'npm', name: `npm:${name}`, data: { packageName: name, version, hash: `${name}@${version}` } }]) }, project: 'e2e', target: 'test' }, variables);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.beforeEach(({ workspace }) => {
-    PlaywrightFixture.install(workspace).write({
-        'package.json': '{"name":"repo","workspaces":["apps/*","libs/*"]}',
+test.beforeEach(({ workspace }) => {
+    workspace.write({
+        'package.json': '{ "name": "repo", "workspaces": ["apps/*", "libs/*"] }',
         'tools/pw/base.js': 'module.exports = {};\n',
         'tools/pw/setup.js': 'module.exports = async () => {};\n',
         'suites/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('passes', () => {});\n",
-        'libs/shared/package.json': '{"name":"shared","main":"index.js"}',
+        'libs/shared/package.json': '{ "name": "shared", "main": "index.js" }',
         'libs/shared/index.js': 'module.exports = {};\n',
-        'apps/e2e/package.json': '{"name":"e2e"}',
+        'apps/e2e/package.json': '{ "name": "e2e" }',
         'apps/e2e/playwright.config.js': "require('../../tools/pw/base.js');\nrequire('shared');\nmodule.exports = { testDir: '../../suites/e2e', globalSetup: '../../tools/pw/setup.js' };\n",
     });
     symlinkSync(join(workspace.root, 'libs/shared'), join(workspace.root, 'node_modules/shared'), 'dir');
 });
 
-describe('what test hashes', () => {
-    it.for([
-        { case: 'test file in testDir outside project', edit: { 'suites/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('still passes', () => {});\n" }, changes: true },
-        { case: 'global setup script outside project', edit: { 'tools/pw/setup.js': 'module.exports = async () => {\n    await Promise.resolve();\n};\n' }, changes: true },
-        { case: 'workspace file config requires from outside project', edit: { 'tools/pw/base.js': 'module.exports = { changed: true };\n' }, changes: true },
-        { case: 'source of workspace package config requires', edit: { 'libs/shared/index.js': 'module.exports = { changed: true };\n' }, changes: true },
-        { case: 'file of workspace package config never loads', edit: { 'libs/shared/README.md': '# shared\n' }, changes: false },
-        { case: 'markdown doc inside outside testDir', edit: { 'suites/e2e/README.md': '# e2e\n' }, changes: false },
-    ])('hashes again after edit to $case: $changes', async ({ edit, changes }, { workspace }) => {
-        const before = await hashed(workspace, await workspace.graph(plugin));
+test.for([
+    { file: 'a test file in a testDir outside the project', edit: { 'suites/e2e/smoke.spec.js': "const { test } = require('@playwright/test');\n\ntest('still passes', () => {});\n" }, changes: true },
+    { file: 'a global setup script outside the project', edit: { 'tools/pw/setup.js': 'module.exports = async () => {\n    await Promise.resolve();\n};\n' }, changes: true },
+    { file: 'a workspace module the config requires from outside the project', edit: { 'tools/pw/base.js': 'module.exports = { changed: true };\n' }, changes: true },
+    { file: 'the source of a workspace package the config requires', edit: { 'libs/shared/index.js': 'module.exports = { changed: true };\n' }, changes: true },
+    { file: 'a file of that package the config never loads', edit: { 'libs/shared/README.md': '# shared\n' }, changes: false },
+    { file: 'a Markdown file in the outside testDir', edit: { 'suites/e2e/README.md': '# e2e\n' }, changes: false },
+])('hashes test apart after an edit to $file: $changes', async ({ edit, changes }, { workspace }) => {
+    const before = await hashed(workspace, await workspace.graph(plugin));
 
-        const after = await hashed(workspace, await workspace.write(edit).graph(plugin));
+    const after = await hashed(workspace, await workspace.write(edit).graph(plugin));
 
-        expect(before !== after).toBe(changes);
-    });
+    expect(before !== after).toBe(changes);
+});
 
-    it('hashes @playwright/test version changes while ignoring unrelated packages and CI environment toggles', async ({ workspace }) => {
-        const graph = await workspace.graph(plugin);
+test.for([
+    { change: 'a release of @playwright/test', variables: { CI: 'true' }, versions: { ...INSTALLED, '@playwright/test': '1.67.0' }, changes: true },
+    { change: 'a release of a package nothing loads', variables: { CI: 'true' }, versions: { ...INSTALLED, unread: '2.0.0' }, changes: false },
+    { change: 'CI, which --forbid-only pins', variables: {}, versions: INSTALLED, changes: false },
+])('hashes test apart after $change: $changes', async ({ variables, versions, changes }, { workspace }) => {
+    const graph = await workspace.graph(plugin);
 
-        const [base, playwrightMoved, unreadMoved, outsideCi] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, { versions: { ...INSTALLED, '@playwright/test': '1.67.0' } }), hashed(workspace, graph, { versions: { ...INSTALLED, unread: '2.0.0' } }), hashed(workspace, graph, { env: {} })]);
+    const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, variables, versions)]);
 
-        expect({ playwrightChanged: base !== playwrightMoved, unreadChanged: base !== unreadMoved, outsideCiChanged: base !== outsideCi }).toStrictEqual({ playwrightChanged: true, unreadChanged: false, outsideCiChanged: false });
-    });
+    expect(before !== after).toBe(changes);
+});
 
-    it('hashes a variable the config reads, and neither CI, which --forbid-only pins, nor a variable it never reads', async ({ workspace }) => {
-        vi.stubEnv('PW_BASE_URL', 'http://one.example');
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': 'module.exports = { forbidOnly: !!process.env.CI, use: { baseURL: process.env.PW_BASE_URL } };\n' }).graph(plugin);
+test.for([
+    { variable: 'PW_BASE_URL', read: 'the config reads', changes: true },
+    { variable: 'PW_UNREAD', read: 'the config never reads', changes: false },
+])('hashes test apart after a change to $variable, which $read: $changes', async ({ variable, changes }, { workspace }) => {
+    vi.stubEnv('PW_BASE_URL', 'http://one.example');
+    const graph = await workspace.write({ 'apps/e2e/playwright.config.js': 'module.exports = { forbidOnly: !!process.env.CI, use: { baseURL: process.env.PW_BASE_URL } };\n' }).graph(plugin);
 
-        const [before, after, outside, unread] = await Promise.all([
-            hashed(workspace, graph, { env: { CI: 'true', PW_BASE_URL: 'http://one.example' } }),
-            hashed(workspace, graph, { env: { CI: 'true', PW_BASE_URL: 'http://two.example' } }),
-            hashed(workspace, graph, { env: { PW_BASE_URL: 'http://one.example' } }),
-            hashed(workspace, graph, { env: { CI: 'true', PW_BASE_URL: 'http://one.example', PW_UNREAD: 'changed' } }),
-        ]);
+    const [before, after] = await Promise.all([hashed(workspace, graph, { CI: 'true', PW_BASE_URL: 'http://one.example' }), hashed(workspace, graph, { CI: 'true', PW_BASE_URL: 'http://one.example', [variable]: 'http://two.example' })]);
 
-        expect({ changed: before !== after, outside: before !== outside, unread: before !== unread }).toStrictEqual({ changed: true, outside: false, unread: false });
-    });
+    expect(before !== after).toBe(changes);
+});
 
-    it('hashes proxy and NODE_EXTRA_CA_CERTS variables when webServer is configured, and skips them when absent', async ({ workspace }) => {
-        const withoutServer = await workspace.graph(plugin);
-        const withServer = await workspace.write({ 'apps/e2e/playwright.config.js': "module.exports = { webServer: { command: 'nx run app1:serve', url: 'https://localhost:4200', reuseExistingServer: true } };\n" }).graph(plugin);
+test.for([
+    { variable: 'HTTPS_PROXY', server: "{ command: 'nx run app1:serve', url: 'https://localhost:4200', reuseExistingServer: true }", changes: true },
+    { variable: 'NODE_EXTRA_CA_CERTS', server: "{ command: 'nx run app1:serve', url: 'https://localhost:4200', reuseExistingServer: true }", changes: true },
+    { variable: 'HTTPS_PROXY', server: 'undefined', changes: false },
+])('hashes test apart after a change to $variable under webServer $server: $changes', async ({ variable, server, changes }, { workspace }) => {
+    const graph = await workspace.write({ 'apps/e2e/playwright.config.js': `module.exports = { webServer: ${server} };\n` }).graph(plugin);
 
-        const [plainBase, plainProxy, serverBase, serverProxy, serverCa] = await Promise.all([
-            hashed(workspace, withoutServer, { env: { CI: 'true' } }),
-            hashed(workspace, withoutServer, { env: { CI: 'true', HTTPS_PROXY: 'http://proxy.local:8080', NODE_EXTRA_CA_CERTS: '/etc/ssl/custom.pem' } }),
-            hashed(workspace, withServer, { env: { CI: 'true' } }),
-            hashed(workspace, withServer, { env: { CI: 'true', HTTPS_PROXY: 'http://proxy.local:8080' } }),
-            hashed(workspace, withServer, { env: { CI: 'true', NODE_EXTRA_CA_CERTS: '/etc/ssl/custom.pem' } }),
-        ]);
+    const [before, after] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, { CI: 'true', [variable]: '/etc/ssl/custom.pem' })]);
 
-        expect({ plainUnchanged: plainBase === plainProxy, proxyChanged: serverBase !== serverProxy, caChanged: serverBase !== serverCa }).toStrictEqual({ plainUnchanged: true, proxyChanged: true, caChanged: true });
-    });
+    expect(before !== after).toBe(changes);
+});
 
-    it('hashes external packages imported by globalSetup scripts', async ({ workspace }) => {
-        const graph = await workspace.write({ 'node_modules/setup-dep/package.json': '{"name":"setup-dep","main":"index.js"}', 'node_modules/setup-dep/index.js': 'module.exports = {};\n', 'tools/pw/setup.js': "require('setup-dep');\nmodule.exports = async () => {};\n" }).graph(plugin);
+test('hashes test apart after a release of an external package a globalSetup script requires', async ({ workspace }) => {
+    const graph = await workspace.write({ 'node_modules/setup-dep/package.json': '{ "name": "setup-dep", "main": "index.js" }', 'node_modules/setup-dep/index.js': 'module.exports = {};\n', 'tools/pw/setup.js': "require('setup-dep');\nmodule.exports = async () => {};\n" }).graph(plugin);
 
-        const [before, after] = await Promise.all([hashed(workspace, graph, { versions: { ...INSTALLED, 'setup-dep': '1.0.0' } }), hashed(workspace, graph, { versions: { ...INSTALLED, 'setup-dep': '2.0.0' } })]);
+    const [before, after] = await Promise.all([hashed(workspace, graph, CI, { ...INSTALLED, 'setup-dep': '1.0.0' }), hashed(workspace, graph, CI, { ...INSTALLED, 'setup-dep': '2.0.0' })]);
 
-        expect(after).not.toBe(before);
-    });
+    expect(after).not.toBe(before);
+});
+
+test('leaves out of each target the files of the other, escaping bracketed paths', async ({ workspace }) => {
+    const graph = await workspace
+        .write({
+            'apps/[web]/package.json': '{ "name": "web" }',
+            'apps/[web]/playwright.config.js': "module.exports = { projects: [{ name: 'suite', testIgnore: '**/*.media.js' }, { name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/web/media' }] };\n",
+            'apps/[web]/routes/[id].spec.js': 'module.exports = {};\n',
+            'apps/[web]/routes/[id].media.js': 'module.exports = {};\n',
+        })
+        .graph(plugin, { outputPath: '{workspaceRoot}/.artifacts/playwright/{projectName}' });
+    const excluded = (target: string) => graph.nodes['web']?.data.targets?.[target]?.inputs?.filter((input) => typeof input === 'string' && input.startsWith('!{projectRoot}/routes/'));
+
+    expect([excluded('test'), excluded('pack')]).toStrictEqual([[String.raw`!{projectRoot}/routes/\[id\].media.js`], [String.raw`!{projectRoot}/routes/\[id\].spec.js`]]);
 });

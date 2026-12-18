@@ -1,42 +1,73 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-claude-code';
 import { install } from '@rasm/nx-claude-code/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { expect, vi } from 'vitest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const { it } = Workspace;
+const test = Workspace.it.extend('installer', ({ workspace }) => {
+    vi.spyOn(console, 'log').mockReturnValue(undefined);
+    workspace
+        .install(import.meta.resolve('@rasm/nx-claude-code/package.json'))
+        .write({ '.gitignore': '.bin\nnode_modules\nhome\n', 'plugins/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }', 'plugins/delegate/skills/review.md': '# review\n', 'home/delegate/removed.md': '# earlier\n', 'home/delegate/.in_use': 'session-1\n' });
+    const held = join(workspace.root, 'home/delegate');
+    return {
+        held,
+        received: () => readFileSync(join(workspace.root, 'home/arguments'), 'utf-8').trimEnd().split('\n'),
+        installs: async (scope: string, rows: readonly object[], options: Parameters<typeof workspace.graph<{ readonly marketplace?: string }>>[1] = {}) => {
+            workspace
+                .write({ 'home/installed.json': Formatter.formatJson({ pluginId: 'delegate@acme', scope }), 'home/list.json': Formatter.formatJson(rows) })
+                .commands({ claude: `case "$2" in install) printf '%s\\n' "$@" > home/arguments; echo 'Installing delegate'; cat home/installed.json ;; list) cat home/list.json ;; esac` });
+            const graph = await workspace.graph(plugin, options);
+            return workspace.execute(install, { graph, project: 'delegate', target: 'install' });
+        },
+    };
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-claude-code:install', () => {
-    it('passes --marketplace directly to claude plugin install and preserves .in_use while replacing files', async ({ workspace }) => {
-        vi.spyOn(console, 'log').mockReturnValue(undefined);
-        const log = join(workspace.root, 'claude.log');
-        const installDir = join(workspace.root, 'installed-delegate');
-        mkdirSync(installDir, { recursive: true });
-        writeFileSync(join(installDir, 'stale.txt'), 'old');
-        writeFileSync(join(installDir, '.in_use'), 'session-1\n');
-        workspace.commands({
-            claude: [`printf '%s\\n' "$*" >> "${log}"`, 'case "$2" in', `  install) printf '%s\\n' '${Formatter.formatJson({ pluginId: 'delegate@rasm', scope: 'user' })}' ;;`, `  list) printf '%s\\n' '${Formatter.formatJson([{ id: 'delegate@rasm', scope: 'user', installPath: installDir }])}' ;;`, 'esac'].join('\n'),
-        });
-        const graph = await workspace
-            .install(import.meta.resolve('@rasm/nx-claude-code/package.json'))
-            .write({
-                '.gitignore': '.bin\nnode_modules\ninstalled-delegate\n*.log\n',
-                '.claude-plugin/marketplace.json': '{ "name": "rasm", "plugins": [] }',
-                'plugins/claude/delegate/package.json': '{ "name": "@rasm/delegate", "private": true }',
-                'plugins/claude/delegate/.claude-plugin/plugin.json': '{ "name": "delegate", "version": "0.1.0" }',
-                'plugins/claude/delegate/skills/demo.md': '# demo\n',
-            })
-            .graph(plugin);
+test.for([
+    {
+        scope: 'user',
+        rows: (root: string, installPath: string) => [
+            { id: 'delegate@other', scope: 'user', installPath: root },
+            { id: 'delegate@acme', scope: 'user', installPath },
+        ],
+    },
+    {
+        scope: 'project',
+        rows: (root: string, installPath: string) => [
+            { id: 'delegate@acme', scope: 'project', projectPath: join(root, 'elsewhere'), installPath: root },
+            { id: 'delegate@acme', scope: 'project', projectPath: root, installPath },
+        ],
+    },
+])('replaces the files Claude Code installed in $scope scope with the workspace ones, keeping its record of running sessions', async ({ scope, rows }, { workspace, installer }) => {
+    await installer.installs(scope, rows(workspace.root, installer.held));
 
-        await workspace.execute(install, { graph, project: '@rasm/delegate', target: 'install' });
+    const installed = [...workspace.files()].filter((file) => file.startsWith('home/delegate/')).toSorted();
 
-        expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual([`plugin install delegate --marketplace ${workspace.root} --json`, 'plugin list --json']);
-        expect([existsSync(join(installDir, 'stale.txt')), readFileSync(join(installDir, '.in_use'), 'utf-8'), readFileSync(join(installDir, 'skills/demo.md'), 'utf-8')]).toStrictEqual([false, 'session-1\n', '# demo\n']);
-    });
+    expect(installed).toStrictEqual(['.claude-plugin/plugin.json', '.in_use', 'skills/review.md'].map((file) => join('home/delegate', file)));
+    expect(readFileSync(join(installer.held, '.in_use'), 'utf-8')).toBe('session-1\n');
+});
+
+test.for([
+    { marketplace: 'the default marketplace by its root', files: { '.claude-plugin/marketplace.json': '{ "name": "acme", "plugins": [] }' }, options: {}, selected: (root: string) => ['--marketplace', root] },
+    { marketplace: 'a configured marketplace by its file', files: { 'catalog/plugins.json': '{ "name": "acme", "plugins": [] }' }, options: { marketplace: 'catalog/plugins.json' }, selected: (root: string) => ['--marketplace', join(root, 'catalog/plugins.json')] },
+    { marketplace: 'no marketplace for a workspace holding none', files: {}, options: {}, selected: () => [] },
+])('names $marketplace to Claude Code', async ({ files, options, selected }, { workspace, installer }) => {
+    workspace.write(files);
+
+    await installer.installs('user', [{ id: 'delegate@acme', scope: 'user', installPath: installer.held }], options);
+
+    expect(installer.received()).toStrictEqual(['plugin', 'install', 'delegate', ...selected(workspace.root), '--json']);
+});
+
+test.for([
+    { row: 'it loads in place from a folder', rows: [{ id: 'delegate@acme', scope: 'user', readFromFolder: '/work/delegate' }], refusal: 'delegate@acme: refused (Claude Code loads this plugin in place from /work/delegate)' },
+    { row: 'it lists nowhere', rows: [], refusal: 'delegate@acme: missing (installPath)' },
+])('refuses a plugin Claude Code reports $row', async ({ rows, refusal }, { installer }) => {
+    await expect(installer.installs('user', rows)).rejects.toThrow(refusal);
 });

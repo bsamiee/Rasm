@@ -1,7 +1,8 @@
-import { expect, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import mezrab from '@rasm/mezrab/package.json' with { type: 'json' };
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { storeMedia } from '@rasm/testing/playwright/store-media';
+import { ToastPage } from '#/toast-page';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,10 +17,9 @@ const JOURNAL = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const shared = async (page: Page, extension: ChromeExtension) => {
-    await extension.act(page);
-    await expect(page.getByRole('status')).toBeVisible();
-    await extension.evaluate(page, 'navigator.canShare = () => true; navigator.share = () => Promise.resolve();');
-    await extension.act(page);
+    const toast = new ToastPage(page, extension);
+    await toast.acceptShares();
+    await toast.show();
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -29,14 +29,12 @@ storeMedia({ color: mezrab.config.brand, font: FONT }, [
     {
         name: 'copy-dark',
         colorScheme: 'dark',
-
         after: shared,
         url: 'https://docs.example/guides/streams',
         body: `<!doctype html><html lang="en"><title>Streams</title><link rel="stylesheet" href="${new URL(FONT).pathname}"><style>:root { color-scheme: light dark; background: Canvas; color: color-mix(in lab, CanvasText 82%, Canvas); font: 14px / 1.6 'Inter Variable' } body { display: grid; grid-template-columns: 150px 1fr; margin: 0; min-height: 100vh } aside { padding: 64px 18px; border-inline-end: 1px solid color-mix(in lab, CanvasText 12%, Canvas); font-size: 12.5px; line-height: 2.1; color: color-mix(in lab, CanvasText 55%, Canvas) } aside b { color: CanvasText; font-weight: 600 } main { padding: 64px 32px 0 } h1 { margin: 0 0 10px; color: CanvasText; font-size: 26px; font-weight: 650; letter-spacing: -0.01em }</style><aside><div>Overview</div><div>Install</div><div><b>Streams</b></div><div>Sinks</div><div>Schedules</div></aside><main><h1>Streams</h1><p>A stream describes values that arrive over time, with one failure channel and the services it reads.</p><p>Pull every value it holds into a collection, or fold it into a sink that keeps a running total.</p></main>`,
     },
     {
         name: 'paste',
-
         url: JOURNAL.url,
         body: `${JOURNAL.head}<article>${JOURNAL.lede}<form aria-label="Email this article"><label>To <span>reading-group@example.com</span></label><div role="textbox" aria-label="Message" contenteditable>Worth a read before Thursday: </div></form></article>`,
         after: async (page, extension) => {

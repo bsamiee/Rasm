@@ -1,0 +1,91 @@
+import plugin from '@rasm/nx-unreal';
+import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
+import { Workspace } from '@rasm/testing-nx/workspace';
+import { Formatter, Record } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
+import { describe, expect } from 'vitest';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { it } = Workspace;
+const PLUGIN = '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0" }';
+const enabling = (engine: string, ...plugins: readonly string[]) => Formatter.formatJson({ FileVersion: 3, EngineAssociation: engine, Plugins: plugins.map((Name) => ({ Name, Enabled: true })) });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+describe('build', () => {
+    it.for([
+        {
+            case: 'the Binaries folders of a project and of its AdditionalPluginDirectories',
+            files: { 'games/Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "AdditionalPluginDirectories": ["../Shared"] }', 'games/Game/Binaries/Mac/Game.dylib': 'library', 'games/Shared/Lights/Binaries/Mac/Lights.dylib': 'library', 'games/Shared/Lights/Source/Lights.cpp': 'source' },
+            project: 'Game',
+            cached: ['games/Game/Binaries/Mac/Game.dylib', 'games/Shared/Lights/Binaries/Mac/Lights.dylib'],
+        },
+        {
+            case: 'the package of a plug-in in a folder whose name holds glob characters',
+            files: { 'games[1]/Game/Game.uproject': enabling('../../Engine', 'Marker'), 'games[1]/Plugins/Marker/Marker.uplugin': PLUGIN, 'games[1]/Plugins/Marker/Saved/package/5.6/Marker/Binaries/Mac/Marker.dylib': 'library', 'games[1]/Plugins/Marker/Source/Marker.cpp': 'source' },
+            project: 'Marker',
+            cached: ['games[1]/Plugins/Marker/Saved/package/5.6/Marker/Binaries/Mac/Marker.dylib'],
+        },
+    ])('caches $case and no source', async ({ files, project, cached }, { workspace }) => {
+        const graph = await workspace.write(files).graph(plugin);
+
+        expect([...workspace.cached({ graph, project, target: 'build' })].toSorted()).toStrictEqual(cached);
+    });
+
+    it('builds a project after installing each enabled plug-in from outside it, and links none it disables', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }, { "Name": "Tools", "Enabled": true }, { "Name": "Retired", "Enabled": false }] }',
+                'Game/Plugins/Marker/Marker.uplugin': PLUGIN,
+                'Game/Plugins/Retired/Retired.uplugin': PLUGIN,
+                'plugins/Tools/Tools.uplugin': PLUGIN,
+            })
+            .graph(plugin);
+
+        const { dependencies } = createTaskGraph(graph, {}, ['Game'], ['build'], undefined, {});
+
+        expect(graph.dependencies['Game']?.map(({ target }) => target).toSorted()).toStrictEqual(['Marker', 'Tools']);
+        expect(dependencies['Game:build']?.map(({ id }) => id)).toStrictEqual(['Tools:install']);
+    });
+});
+
+describe('install', () => {
+    it('installs each plug-in a chain of plug-ins enables into the project that enables the first', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'Game/Game.uproject': enabling('../Engine', 'Lights'),
+                'Game/Plugins/Lights/Lights.uplugin': '{ "FileVersion": 3, "Plugins": [{ "Name": "Shared", "Enabled": true }] }',
+                'Shared/Shared.uplugin': '{ "FileVersion": 3, "Plugins": [{ "Name": "Core", "Enabled": true }] }',
+                'Core/Core.uplugin': '{ "FileVersion": 3 }',
+            })
+            .graph(plugin);
+
+        const users = await Promise.all(['Shared', 'Core'].map((project) => workspace.targetOptions(unreal.options, { graph, project, target: 'install' })));
+
+        expect(users.map(({ users: each }) => each)).toStrictEqual([['Game/Game.uproject'], ['Game/Game.uproject']]);
+    });
+
+    it('installs a plug-in into a project that comes to enable it after an earlier graph', async ({ workspace }) => {
+        const previous = await workspace.write({ 'Game/Game.uproject': enabling('../Engine', 'Marker'), 'plugins/Marker/Marker.uplugin': PLUGIN }).graph(plugin);
+        const graph = await workspace.write({ 'Other/Other.uproject': enabling('../Engine', 'Marker') }).graph(plugin, undefined, previous);
+
+        const { users } = await workspace.targetOptions(unreal.options, { graph, project: 'Marker', target: 'install' });
+
+        expect(users).toStrictEqual(['Game/Game.uproject', 'Other/Other.uproject']);
+    });
+});
+
+describe('release', () => {
+    it.for([
+        { versionName: '1.2.3', released: true },
+        { versionName: '', released: false },
+        { versionName: undefined, released: false },
+    ])('releases and attaches a plug-in whose VersionName is $versionName: $released', async ({ versionName, released }, { workspace }) => {
+        const { nodes } = await workspace.write({ 'Game/Game.uproject': enabling('../Engine', 'Lights'), 'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, Version: 1, ...(versionName !== undefined && { VersionName: versionName }) }) }).graph(plugin);
+
+        const { release, targets = {} } = nodes['Lights']?.data ?? {};
+
+        expect([release !== undefined, Record.has(targets, 'attach')]).toStrictEqual([released, released]);
+    });
+});

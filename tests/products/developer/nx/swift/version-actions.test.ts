@@ -4,10 +4,11 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import SwiftVersionActions from '@rasm/nx-swift/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Record, Schema, Struct } from 'effect';
-import { Fixture } from '#/swift-workspace';
+import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const FEED = 'https://updates.example.com/Viewer/appcast.xml';
 const MANIFESTS = {
     'Info.plist': {
         stated: '<string>1.0.0</string>',
@@ -120,35 +121,33 @@ describe(SwiftVersionActions, () => {
         await expect(actions.readCurrentVersionFromSourceManifest(tree)).rejects.toThrow(/^Cannot read the version of packages\/my-lib\/Viewer\.xcodeproj\/project\.xcproj: .*no MARKETING_VERSION/sv);
     });
 
-    it('reads the highest semver version from a Sparkle appcast RSS feed, supporting both elements and enclosure attributes', async () => {
-        const { port } = await Fixture.serve((_, response) => {
-            response.setHeader('content-type', 'application/xml');
-            response.end(`<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <item><sparkle:shortVersionString>0.9.0</sparkle:shortVersionString></item>
-    <item><enclosure url="https://example.com/app-1.2.0.dmg" sparkle:shortVersionString="1.2.0" /></item>
-    <item><sparkle:shortVersionString>1.1.0</sparkle:shortVersionString></item>
-  </channel>
-</rss>`);
-        });
+    it.each([
+        {
+            case: 'the highest version an appcast lists by element or enclosure attribute',
+            response: new Response(
+                '<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:shortVersionString>0.9.0</sparkle:shortVersionString></item><item><enclosure url="https://example.com/app-1.2.0.dmg" sparkle:shortVersionString="1.2.0" /></item><item><sparkle:shortVersionString>1.1.0</sparkle:shortVersionString></item></channel></rss>',
+                { headers: { 'content-type': 'application/xml' } },
+            ),
+            version: { currentVersion: '1.2.0', logText: `Sparkle appcast at ${FEED}` },
+        },
+        { case: 'no version from a feed answering 404', response: new Response(null, { status: 404 }), version: null },
+    ])('reads $case', async ({ response, version }) => {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(response);
         const tree = createTreeWithEmptyWorkspace();
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', MANIFESTS['Viewer.xcodeproj/project.xcproj'].text);
-        const feed = `http://127.0.0.1:${port}/Viewer/appcast.xml`;
-        const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj', feed });
+        const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj', feed: FEED });
 
-        await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toStrictEqual({ currentVersion: '1.2.0', logText: `Sparkle appcast at ${feed}` });
+        await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toStrictEqual(version);
     });
 
-    it('returns null from readCurrentVersionFromRegistry on HTTP 404 or when no feed is configured', async () => {
-        const { port } = await Fixture.serve((_, response) => {
-            response.writeHead(404).end();
-        });
+    it('reads no registry version and requests nothing where no feed is configured', async () => {
+        const fetched = vi.spyOn(globalThis, 'fetch');
         const tree = createTreeWithEmptyWorkspace();
         tree.write('packages/my-lib/Viewer.xcodeproj/project.xcproj', MANIFESTS['Viewer.xcodeproj/project.xcproj'].text);
-        const [missing, unconfigured] = await Promise.all([createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj', feed: `http://127.0.0.1:${port}/missing.xml` }), createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' })]);
+        const actions = await createVersionActions(tree, { manifest: 'Viewer.xcodeproj/project.xcproj' });
 
-        await expect(Promise.all([missing.readCurrentVersionFromRegistry(tree, {}), unconfigured.readCurrentVersionFromRegistry(tree, {})])).resolves.toStrictEqual([null, null]);
+        await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toBeNull();
+        expect(fetched).not.toHaveBeenCalled();
     });
 
     it('names the missing manifest file when reading or updating an absent manifest', async () => {

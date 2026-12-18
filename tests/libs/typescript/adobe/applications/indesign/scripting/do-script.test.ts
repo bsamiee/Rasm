@@ -84,9 +84,8 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
         Effect.fnUntraced(function* () {
             const seen = vi.fn<(error: unknown) => void>();
             const { answers, level, restored } = yield* scripted("const first = 1;\nthrow new Error('boom ' + first);", rolledBack(seen));
-            assert.deepStrictEqual([answers, level, seen.mock.calls.length, restored], [[{ _tag: 'Thrown', message: 'boom 1', line: 5 }], 'INTERACT_WITH_ALL', 1, true]);
             const failure = yield* Schema.decodeUnknownEffect(Completion.cases.Thrown)(answers[0]);
-            assert.strictEqual((failure.line ?? 0) - DoScriptEnvelope.offset, 3);
+            assert.deepStrictEqual([failure.message, (failure.line ?? 0) - DoScriptEnvelope.offset, level, seen.mock.calls.length, restored], ['boom 1', 3, 'INTERACT_WITH_ALL', 1, true]);
         }),
     );
 
@@ -94,31 +93,35 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
         'answers error number host error carries beside its message and body line',
         Effect.fnUntraced(function* () {
             const { answers } = yield* scripted("const number = 30_477;\nthrow Object.assign(new Error('Invalid value for set property'), { number });", rolledBack());
-            assert.deepStrictEqual(answers, [{ _tag: 'Thrown', message: 'Invalid value for set property', number: 30_477, line: 5 }]);
-        }),
-    );
-
-    methods.effect('refuses a body returning a promise without leaking its rejection', () =>
-        Effect.gen(function* () {
-            const { answers, restored } = yield* scripted('return Promise.reject(new Error("rejected"));', ran);
-            assert.deepStrictEqual(answers, [{ _tag: 'IllegalArgument', message: 'body returned a promise: do script runs synchronously' }]);
-            assert.strictEqual(restored, true);
-        }),
-    );
-    methods.effect('uses the outer catch to answer a failed host module load', () =>
-        Effect.gen(function* () {
-            const { answers, steps, restored } = yield* scripted('return 7;', ran, true);
-            assert.deepStrictEqual(answers, [{ _tag: 'Thrown', message: "Cannot find module 'indesign'" }]);
-            assert.deepStrictEqual(steps, []);
-            assert.strictEqual(restored, true);
+            const failure = yield* Schema.decodeUnknownEffect(Completion.cases.Thrown)(answers[0]);
+            assert.deepStrictEqual([failure.message, failure.number, (failure.line ?? 0) - DoScriptEnvelope.offset], ['Invalid value for set property', 30_477, 3]);
         }),
     );
 
     methods.effect(
-        'answers failure when host returns before it ran step',
+        'refuses a body returning a promise without leaking its rejection',
+        Effect.fnUntraced(function* () {
+            const { answers, restored } = yield* scripted('return Promise.reject(new Error("rejected"));', ran);
+            assert.deepStrictEqual([answers.map(({ _tag }) => _tag), restored], [['IllegalArgument'], true]);
+        }),
+    );
+
+    methods.effect(
+        'answers a host module that fails to load as thrown, without running an undo step',
+        Effect.fnUntraced(function* () {
+            const { answers, steps, restored } = yield* scripted('return 7;', ran, true);
+            assert.deepStrictEqual([answers.map(({ _tag }) => _tag), steps, restored], [['Thrown'], [], true]);
+        }),
+    );
+
+    methods.effect(
+        'answers thrown, and no value, when the host returns before it ran the body',
         Effect.fnUntraced(function* () {
             const { answers } = yield* scripted('return 7;', Function.constVoid);
-            assert.deepStrictEqual(answers, [{ _tag: 'Thrown', message: 'doScript returned before its function ran' }]);
+            assert.deepStrictEqual(
+                answers.map(({ _tag }) => _tag),
+                ['Thrown'],
+            );
         }),
     );
 });

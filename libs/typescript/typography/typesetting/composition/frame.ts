@@ -85,7 +85,7 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                     ),
                 );
                 const blocked = (left: number, { slot, baseline }: Pick<Placed, 'slot' | 'baseline'>) => {
-                    const strip = Box.make({ x: left, y: box.y + baseline - slot.line.ascent - slot.line.descent, width, height: slot.line.ascent + slot.line.descent });
+                    const strip = Box.make({ x: left, y: box.y + baseline - slot.line.ascent, width, height: slot.line.ascent + slot.line.descent });
                     return Array.sortWith(
                         obstacles.filter(({ bounds }) => bounds.intersects(strip)).flatMap(({ exclusion }) => Option.toArray(exclusion.combine(Region.of(Path.fromShape(Path.Shape.cases.Rect.make(strip))), 'intersection').bounds())),
                         Struct.get('minX'),
@@ -208,7 +208,7 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                                                 Option.match({
                                                     onNone: () => total,
                                                     onSome: (at) => {
-                                                        const ceiling = Array.match(blocked(left, Array.getUnsafe(spread(total), at)), { onEmpty: () => Array.getUnsafe(lines, at).baseline, onNonEmpty: (spans) => Array.min(Array.map(spans, Struct.get('minY')), Order.Number) - box.y });
+                                                        const ceiling = Array.match(blocked(left, Array.getUnsafe(spread(total), at)), { onEmpty: () => Array.getUnsafe(lines, at).baseline, onNonEmpty: (spans) => Array.min(Array.map(spans, Struct.get('minY')), Order.Number) - box.y - Array.getUnsafe(lines, at).slot.line.descent });
                                                         return fit(greatest(total, (amount) => Array.getUnsafe(spread(amount), at).baseline > ceiling));
                                                     },
                                                 }),

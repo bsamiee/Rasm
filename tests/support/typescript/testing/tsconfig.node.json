@@ -1,1 +1,1 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "emitDeclarationOnly": true, "lib": ["esnext", "dom"], "types": ["node", "chrome"] }, "include": ["**/*", "package.json"], "exclude": ["dist", "web/accessibility.ts"] }
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "emitDeclarationOnly": true, "lib": ["esnext", "dom"], "types": ["node", "chrome"] }, "include": ["**/*", "package.json"], "exclude": ["dist", "web/accessibility.ts", "web/attach-element.ts"], "references": [{ "path": "./tsconfig.browser.json" }] }

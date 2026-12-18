@@ -434,6 +434,21 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
                 return rows;
             }
 
+            internal static void Handed(IEnumerable<string> lines, System.Action<string> sink) {
+                foreach (string line in lines)
+                    sink(line);
+            }
+
+            internal static IEnumerable<string> Unfolded(string? seed, System.Func<string, string?> next) {
+                for (string? item = seed; item is not null; item = next(item))
+                    yield return item;
+            }
+
+            internal static IEnumerable<string> Trimmed(string[] lines) {
+                {|TRZ3119:foreach|} (string line in lines)
+                    yield return line.Trim();
+            }
+
             internal static void Repeated(string[] lines, TextWriter writer) {
                 {|TRZ3119:foreach|} (string line in lines) {
                     writer.WriteLine(line);

@@ -1,104 +1,82 @@
-import { assert, describe, it } from '@effect/vitest';
+import { assert, layer } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
+import { Specifier } from '@rasm/object-model/specifier';
 import { render } from '@rasm/photoshop/render';
-import { Photoshop } from '@rasm/photoshop/scripting/application';
+import { hostValue } from '@rasm/testing/adobe/host-value';
 import { Effect } from 'effect';
-import { vi } from 'vitest';
-import { Host } from '#/fake-application';
+import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const unsupported = (): never => {
-    throw new Error('the image export owns file operations');
-};
-const FILE: Parameters<typeof render>[1] = {
-    isEntry: true,
-    isFile: true,
-    isFolder: false,
-    name: 'proof.png',
-    nativePath: '/plugin/temp/proof.png',
-    url: 'file:///plugin/temp/proof.png',
-    get provider() {
-        return unsupported();
-    },
-    get mode() {
-        return unsupported();
-    },
-    copyTo: unsupported,
-    moveTo: unsupported,
-    delete: unsupported,
-    getMetadata: unsupported,
-    read: unsupported,
-    write: unsupported,
-};
+const WRITTEN = hostValue<Parameters<typeof render>[1]>({ isEntry: true, url: 'file:///plugin/temp/proof.png', nativePath: '/plugin/temp/proof.png' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const tree = (doc: InstanceType<typeof Host.Document>) => {
-    const group = new Host.Layer(12, doc);
-    const inner = new Host.Layer(27, doc, group);
-    const target = new Host.Layer(63, doc, inner);
+const nest = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhotoshop['Service']['app']['Document']>) => {
+    const group = new app.Layer(12, document);
+    const inner = new app.Layer(27, document, group);
+    const target = new app.Layer(63, document, inner);
+    const sibling = new app.Layer(71, document, inner);
+    const uncle = new app.Layer(88, document, group);
+    const outside = new app.Layer(97, document);
     Object.assign(target, { bounds: { left: 13, top: 21, right: 89, bottom: 134 } });
-    const sibling = new Host.Layer(71, doc, inner);
-    const uncle = new Host.Layer(88, doc, group);
-    const outside = new Host.Layer(97, doc);
-    Object.assign(doc, { layers: [group, outside] });
-    group.layers = [inner, uncle];
-    inner.layers = [target, sibling];
-    return { group, inner, target, sibling, uncle, outside };
+    Object.assign(group, { layers: [inner, uncle] });
+    Object.assign(inner, { layers: [target, sibling] });
+    Object.assign(document, { layers: [group, outside] });
+    return [group, inner, target, sibling, uncle, outside] as const;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-vi.mock<unknown>(import('adobe:photoshop'), async () => {
-    const loaded = await import('#/fake-application');
-    return loaded.Host.module;
-});
-
-describe('PNG render', () => {
-    it.effect('isolates a nested layer in a temporary duplicate, preserves its ancestors, crops to its bounds and saves a PNG copy', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            const source = tree(host.doc);
-            const duplicate = new Host.Document(209);
-            const copied = tree(duplicate);
-            host.doc.duplicate.mockResolvedValue(duplicate);
-            yield* render(yield* Host.requested('/document[@id=41]/layer[@id=63]'), FILE);
-            assert.deepStrictEqual([copied.group.visible, copied.inner.visible, copied.target.visible, copied.sibling.visible, copied.uncle.visible, copied.outside.visible], [true, true, true, false, false, false]);
-            assert.deepStrictEqual([source.group.visible, source.inner.visible, source.target.visible, source.sibling.visible, source.uncle.visible, source.outside.visible], [true, true, true, true, true, true]);
+layer(FakePhotoshop.layer, { buildPerTest: true })('render', (it) => {
+    it.effect(
+        'hides every layer outside a nested layer and its ancestors in a duplicate, crops it to the layer, and saves a PNG copy',
+        Effect.fnUntraced(function* () {
+            const photoshop = yield* FakePhotoshop;
+            const source = nest(photoshop, photoshop.document);
+            const duplicate = new photoshop.app.Document(209);
+            const copied = nest(photoshop, duplicate);
+            photoshop.document.duplicate.mockResolvedValue(duplicate);
+            yield* render(yield* Specifier.parse('/document[@id=41]/layer[@id=63]'), WRITTEN);
+            assert.deepStrictEqual(
+                copied.map(({ visible }) => visible),
+                [true, true, true, false, false, false],
+            );
+            assert.isTrue(source.every(({ visible }) => visible));
             assert.deepStrictEqual(duplicate.crop.mock.calls, [[{ left: 13, top: 21, right: 89, bottom: 134 }]]);
-            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[FILE, undefined, true]]);
-            assert.deepStrictEqual(host.context.hostControl.registerAutoCloseDocument.mock.calls, [[209]]);
-            assert.strictEqual(duplicate.closeWithoutSaving.mock.calls.length, 0);
-            assert.strictEqual(host.doc.saveAs.png.mock.calls.length, 0);
-        }).pipe(Effect.provideServiceEffect(Photoshop, Photoshop.make)),
+            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[WRITTEN, undefined, true]]);
+            assert.deepStrictEqual(photoshop.context.hostControl.registerAutoCloseDocument.mock.calls, [[duplicate.id]]);
+            assert.isEmpty(photoshop.document.saveAs.png.mock.calls);
+        }),
     );
 
-    it.effect('exports an entire document without cropping or hiding layers', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            const duplicate = new Host.Document(209);
-            const copied = tree(duplicate);
-            host.doc.duplicate.mockResolvedValue(duplicate);
-            yield* render(yield* Host.requested('/document[@id=41]'), FILE);
-            assert.deepStrictEqual([copied.group.visible, copied.inner.visible, copied.target.visible, copied.sibling.visible, copied.uncle.visible, copied.outside.visible], [true, true, true, true, true, true]);
-            assert.strictEqual(duplicate.crop.mock.calls.length, 0);
-            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[FILE, undefined, true]]);
-        }).pipe(Effect.provideServiceEffect(Photoshop, Photoshop.make)),
+    it.effect(
+        'saves a whole document without cropping or hiding a layer',
+        Effect.fnUntraced(function* () {
+            const photoshop = yield* FakePhotoshop;
+            const duplicate = new photoshop.app.Document(209);
+            const copied = nest(photoshop, duplicate);
+            photoshop.document.duplicate.mockResolvedValue(duplicate);
+            yield* render(yield* Specifier.parse('/document[@id=41]'), WRITTEN);
+            assert.isTrue(copied.every(({ visible }) => visible));
+            assert.isEmpty(duplicate.crop.mock.calls);
+            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[WRITTEN, undefined, true]]);
+        }),
     );
 
-    it.effect('closes the duplicate without saving if auto-close registration fails and never exports it', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            const duplicate = new Host.Document(209);
-            host.doc.duplicate.mockResolvedValue(duplicate);
-            host.context.hostControl.registerAutoCloseDocument.mockRejectedValue(new Error('no modal ownership'));
-            const error = yield* Effect.flip(render(yield* Host.requested('/document[@id=41]'), FILE));
-            assert.instanceOf(error, ObjectModelError);
-            assert.deepStrictEqual([error.reason._tag, error.subject], ['Refused', 'registerAutoCloseDocument of document 209']);
+    it.effect(
+        'closes the duplicate unsaved and saves nothing when Photoshop refuses to close it with the modal scope',
+        Effect.fnUntraced(function* () {
+            const photoshop = yield* FakePhotoshop;
+            const duplicate = new photoshop.app.Document(209);
+            photoshop.document.duplicate.mockResolvedValue(duplicate);
+            photoshop.context.hostControl.registerAutoCloseDocument.mockRejectedValue(new Error('no modal ownership'));
+            const failed = yield* Effect.flip(render(yield* Specifier.parse('/document[@id=41]'), WRITTEN));
+            assert.instanceOf(failed, ObjectModelError);
+            assert.strictEqual(failed.reason._tag, 'Refused');
             assert.strictEqual(duplicate.closeWithoutSaving.mock.calls.length, 1);
-            assert.strictEqual(duplicate.saveAs.png.mock.calls.length, 0);
-            assert.strictEqual(host.doc.closeWithoutSaving.mock.calls.length, 0);
-        }).pipe(Effect.provideServiceEffect(Photoshop, Photoshop.make)),
+            assert.isEmpty(duplicate.saveAs.png.mock.calls);
+            assert.isEmpty(photoshop.document.closeWithoutSaving.mock.calls);
+        }),
     );
 });

@@ -1,37 +1,34 @@
 import { assert, it } from '@effect/vitest';
+import { assertSome } from '@effect/vitest/utils';
+import { Specifier } from '@rasm/object-model/specifier';
 import { PremierePro } from '@rasm/premierepro/scripting/application';
-import { SearchError } from '@rasm/search/errors';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
-import { Effect, Option, Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { vi } from 'vitest';
-import { Fixture } from '#/fake-application';
+import { FakePremierePro } from '#/fake-premiere-pro';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect('answers sequence body returns by its guid', () =>
-    Fixture.hosted(true).run(
-        Effect.map(PremierePro.execute("(function body() {\n    return resolve('/project/sequence[1]');\n})"), (result) => {
-            assert.deepStrictEqual(result, Option.some({ type: 'Sequence', specifier: '/project/sequence[@guid="b2"]', valid: true, name: 'Final' }));
-        }),
-    ),
-);
+it.layer(FakePremierePro.layer, { buildPerTest: true })('PremierePro', (suite) => {
+    suite.effect('answers a script returning a sequence with its guid', () => Effect.map(PremierePro.execute("(function () { return resolve('/project/sequence[1]'); })"), (answer) => assertSome(answer, { type: 'Sequence', specifier: '/project/sequence[@guid="b2"]', valid: true, name: 'Final' })));
 
-it.effect('exposes no sequences and refuses project resolution when no project is open', () =>
-    Fixture.hosted(true, { activeProject: () => Promise.resolve(null) }).run(
-        Effect.gen(function* () {
-            const snapshot = yield* PremierePro.snapshot;
-            assert.deepStrictEqual(snapshot.sequences, []);
-            const failed = yield* Effect.flip(snapshot.containment.resolve(yield* Fixture.requested('/project')));
-            assert.instanceOf(failed, SearchError);
-            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'project', Option.some('/project')]);
+    suite.effect(
+        'finds no project and no sequences while none is open',
+        Effect.fnUntraced(function* () {
+            const { Project } = yield* FakePremierePro;
+            vi.spyOn(Project, 'getActiveProject').mockResolvedValue(null);
+            const { sequences, containment } = yield* PremierePro.snapshot;
+            assert.isEmpty(sequences);
+            const failed = yield* Effect.flip(containment.resolve(yield* Specifier.parse('/project')));
+            assert.deepStrictEqual([failed.reason._tag, failed.subject], ['Missing', 'project']);
         }),
-    ),
-);
+    );
+});
 
-it.effect('rejects a host module missing a member', () =>
-    Effect.gen(function* () {
+it.effect(
+    'refuses an application module missing a member',
+    Effect.fnUntraced(function* () {
         vi.stubGlobal('require', hostRequire({ premierepro: { Project: {}, Exporter: {}, EventManager: {} } }));
-        const failed = yield* Effect.flip(PremierePro.make);
-        assert.instanceOf(failed, Schema.SchemaError);
+        assert.instanceOf(yield* Effect.flip(PremierePro.make), Schema.SchemaError);
     }),
 );

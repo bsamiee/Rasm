@@ -1,0 +1,49 @@
+diff --git a/build/wire/certificate.js b/build/wire/certificate.js
+index e0aa9fa..3c83fbf 100644
+--- a/build/wire/certificate.js
++++ b/build/wire/certificate.js
+@@ -64,7 +64,7 @@ function parseCertificateData(keyData) {
+ 		while (optionsReader.getOffset() < criticalData.length) try {
+ 			const name = optionsReader.readString();
+ 			const valueData = optionsReader.readBytes(optionsReader.readUint32());
+-			criticalOptions[name] = valueData.length === 0 ? "" : decoder.decode(valueData);
++			criticalOptions[name] = valueData.length === 0 ? "" : new SshReader(valueData).readString();
+ 		} catch {
+ 			break;
+ 		}
+@@ -77,7 +77,7 @@ function parseCertificateData(keyData) {
+ 		while (extReader.getOffset() < extensionsData.length) try {
+ 			const name = extReader.readString();
+ 			const valueData = extReader.readBytes(extReader.readUint32());
+-			extensions[name] = valueData.length === 0 ? "" : decoder.decode(valueData);
++			extensions[name] = valueData.length === 0 ? "" : new SshReader(valueData).readString();
+ 		} catch {
+ 			break;
+ 		}
+@@ -135,18 +135,20 @@ function createCertificateData(params) {
+ 	const optionsWriter = new SshWriter();
+ 	for (const [name, value] of Object.entries(criticalOptions)) {
+ 		optionsWriter.writeString(name);
+-		const valueBytes = encoder.encode(value);
+-		optionsWriter.writeUint32(valueBytes.length);
+-		optionsWriter.writeBytes(valueBytes);
++		const valueWriter = new SshWriter();
++		if (value !== "") valueWriter.writeString(value);
++		optionsWriter.writeUint32(valueWriter.getOffset());
++		optionsWriter.writeBytes(valueWriter.toUint8Array());
+ 	}
+ 	writer.writeUint32(optionsWriter.getOffset());
+ 	writer.writeBytes(optionsWriter.toUint8Array());
+ 	const extensionsWriter = new SshWriter();
+ 	for (const [name, value] of Object.entries(extensions)) {
+ 		extensionsWriter.writeString(name);
+-		const valueBytes = encoder.encode(value);
+-		extensionsWriter.writeUint32(valueBytes.length);
+-		extensionsWriter.writeBytes(valueBytes);
++		const valueWriter = new SshWriter();
++		if (value !== "") valueWriter.writeString(value);
++		extensionsWriter.writeUint32(valueWriter.getOffset());
++		extensionsWriter.writeBytes(valueWriter.toUint8Array());
+ 	}
+ 	writer.writeUint32(extensionsWriter.getOffset());
+ 	writer.writeBytes(extensionsWriter.toUint8Array());

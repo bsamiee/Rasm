@@ -3,7 +3,7 @@ import { assert, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { FontFallback } from '@rasm/typography/font/fallback';
-import { Effect, Layer } from 'effect';
+import { Effect, ErrorReporter, Layer } from 'effect';
 import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -38,7 +38,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontFallback overrides', (m
             assert.closeTo(fallback.lineGapOverride * fallback.sizeAdjust, lineGap, 1e-6);
 
             const unmapped = yield* Effect.flip(FontFallback.of(inter, probe, { language: 'en', text: 'xyz', size: 16 }));
-            assert.strictEqual(unmapped.reason._tag, 'Unmapped');
+            assert.deepStrictEqual([unmapped.reason._tag, unmapped[ErrorReporter.severity], unmapped[ErrorReporter.ignore]], ['Unmapped', 'Info', true]);
         }),
     );
 });

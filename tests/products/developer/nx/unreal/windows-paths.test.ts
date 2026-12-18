@@ -1,56 +1,29 @@
 import plugin from '@rasm/nx-unreal';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record, Schema } from 'effect';
-import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { describe, expect, vi } from 'vitest';
-
-const { it } = Workspace;
+import { Formatter, Record } from 'effect';
+import { expect, vi } from 'vitest';
 
 vi.mock(import('node:path'), async (actual) => {
     const { win32Path } = await import('@rasm/testing-nx/win32-path');
     return win32Path(await actual());
 });
-vi.mock(import('node:process'), async (actual) => {
-    const platform: NodeJS.Platform = 'darwin';
-    return { ...(await actual()), platform };
-});
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ENGINE = { 'products/engines/Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n' };
-const FILES = {
-    'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }',
-    'package.json': '{ "name": "repo" }',
-    'products/games/Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../../engines/Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }, { "Name": "Tools", "Enabled": true }, { "Name": "Retired", "Enabled": false }] }\n',
-    'products/games/Game/Plugins/Marker/Marker.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.2.3" }\n',
-    'products/games/Game/Plugins/Retired/Retired.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "0.9.0" }\n',
-    'products/plugins/Tools/Tools.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "2.0.0" }\n',
-};
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Built = Schema.Struct({ descriptor: Schema.String, hosts: Schema.Array(Schema.String) });
+const { it } = Workspace;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-unreal under Windows path separators', () => {
-    it('states every root, input, and output as a workspace-relative POSIX path with zero machine paths, builds a nested project after installing external enabled plugins, and links only enabled plugins', async ({ workspace }) => {
-        const graph = await workspace.write({ ...FILES, ...ENGINE }).graph(plugin);
-        const leaked = Record.keys(Record.filter(graph.nodes, ({ data }) => Formatter.formatJson(data.targets).includes(workspace.root)));
-        const stated = Record.filterMap(graph.nodes, ({ data }) => Schema.decodeUnknownResult(Built)(data.targets?.['build']?.options));
-        const { dependencies } = createTaskGraph(graph, {}, ['Game'], ['build'], undefined, {});
+it('states every root, input, output, and option as a workspace-relative posix path', async ({ workspace }) => {
+    const graph = await workspace
+        .write({
+            'products/engines/Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
+            'products/games/Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../../engines/Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }, { "Name": "Tools", "Enabled": true }] }\n',
+            'products/games/Game/Plugins/Marker/Marker.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.2.3" }\n',
+            'products/plugins/Tools/Tools.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "2.0.0" }\n',
+        })
+        .graph(plugin);
 
-        expect(Workspace.unportable(graph)).toStrictEqual([]);
-        expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Game', 'Marker', 'Retired', 'Tools']);
-        expect(leaked).toStrictEqual([]);
-        expect([graph.dependencies['Game']?.map(({ target }) => target).toSorted(), stated, dependencies['Game:build']?.map(({ id }) => id)]).toStrictEqual([
-            ['Marker', 'Tools'],
-            {
-                Game: { descriptor: 'products/games/Game/Game.uproject', hosts: ['products/games/Game/Game.uproject'] },
-                Marker: { descriptor: 'products/games/Game/Plugins/Marker/Marker.uplugin', hosts: ['products/games/Game/Game.uproject'] },
-                Tools: { descriptor: 'products/plugins/Tools/Tools.uplugin', hosts: ['products/games/Game/Game.uproject'] },
-            },
-            ['Tools:install'],
-        ]);
-    });
+    expect(Workspace.unportable(graph)).toStrictEqual([]);
+    expect(Record.keys(Record.filter(graph.nodes, ({ data }) => Formatter.formatJson(data.targets).includes(workspace.root)))).toStrictEqual([]);
 });

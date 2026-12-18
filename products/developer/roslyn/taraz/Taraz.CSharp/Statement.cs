@@ -304,6 +304,7 @@ public sealed class StatementRule() : CompilationStartAnalyzer(Descriptors.State
         internal bool PassesEachItem(IForEachLoopOperation loop, CancellationToken token)
             => (loop.Body is IBlockOperation { Operations: var steps } ? steps : [loop.Body]) is { IsEmpty: false } body && body.All(step
                 => Locals(step).Intersect(loop.Locals, SymbolEqualityComparer.Default).Any() && step switch {
+                    IExpressionStatementOperation { Operation: IInvocationOperation { TargetMethod: { MethodKind: MethodKind.DelegateInvoke, ReturnsVoid: true } } } => true,
                     IExpressionStatementOperation { Operation: IInvocationOperation { TargetMethod: { MethodKind: MethodKind.Ordinary, ReturnsVoid: true } method } call }
                         => !_mutations.IsMutator(method) && IsAction(call, token),
                     IForEachLoopOperation nested => PassesEachItem(nested, token),
@@ -378,6 +379,7 @@ public sealed class StatementRule() : CompilationStartAnalyzer(Descriptors.State
         internal (string Name, string Kind, string Replacement)? Find(IOperation operation, CancellationToken token)
             => operation switch {
                 ILoopOperation loop => FindBufferLoop(loop, token) is not null || (loop is IForEachLoopOperation iteration && _effects.PassesEachItem(iteration, token))
+                    || (loop is not IForEachLoopOperation && OnlyStep(loop.Body) is IReturnOperation { Kind: OperationKind.YieldReturn })
                     ? null
                     : (loop.Syntax.GetFirstToken().ValueText, "loop", "a query or `Fold`"),
                 IConditionalOperation { Type: null } conditional => HasNoExpression(conditional, token)

@@ -1,0 +1,16 @@
+import { Function, Option, Predicate } from 'effect';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const hostValue = <T extends object>(stated: Partial<T>): T =>
+    new Proxy(Function.cast<Partial<T>, T>(stated), {
+        get: (target, name): unknown =>
+            Option.liftPredicate(name, (each) => Predicate.isSymbol(each) || each in target).pipe(
+                Option.map((each): unknown => Reflect.get(target, each)),
+                Option.getOrThrowWith(() => new Error(`${String(name)} is not stated on this host value`)),
+            ),
+    });
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { hostValue };

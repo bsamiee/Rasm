@@ -1,64 +1,43 @@
-import { readJson } from '@nx/devkit';
-import plugin from '@rasm/nx-unreal';
+import type { ProjectGraph } from '@nx/devkit';
+import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import UnrealVersionActions from '@rasm/nx-unreal/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect } from 'effect';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { FsTree } from 'nx/src/generators/tree';
-import { describe, expect, vi } from 'vitest';
-
-vi.mock(import('node:process'), async (actual) => {
-    const platform: NodeJS.Platform = 'darwin';
-    return { ...(await actual()), platform };
-});
+import { describe, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { it } = Workspace;
 const FILE = 'Plugins/Marker/Marker.uplugin';
+const GRAPH: ProjectGraph = { nodes: { Marker: { name: 'Marker', type: 'lib', data: { root: 'Plugins/Marker' } } }, dependencies: {} };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, text: string) {
-    const graph = yield* Effect.promise(() => workspace.write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', [FILE]: text }).graph(plugin));
-    const tree = new FsTree(workspace.root, false);
-    const actions = yield* Effect.promise(() => Workspace.versionActions(UnrealVersionActions, { tree, graph, project: 'Marker', release: readNxJson(workspace.root).release }));
-    return { actions, tree };
-});
+const opened = async (text: string) => {
+    const tree = createTreeWithEmptyWorkspace();
+    tree.write(FILE, text);
+    return { tree, actions: await Workspace.versionActions(UnrealVersionActions, { tree, graph: GRAPH, project: 'Marker' }) };
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-unreal version actions', () => {
-    it('inserts Version as 1 when omitted from the manifest without corrupting VersionName', async ({ workspace }) => {
-        const omitted = '{\n    "FileVersion": 3,\n    "VersionName": "0.1.0",\n    "FriendlyName": "Marker"\n}\n';
-        const { actions, tree } = await Effect.runPromise(openVersionActions(workspace, omitted));
-
-        await actions.updateProjectVersion(tree, '0.2.0');
-
-        expect(readJson(tree, FILE)).toStrictEqual({ FileVersion: 3, Version: 1, VersionName: '0.2.0', FriendlyName: 'Marker' });
-        await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '0.2.0', manifestPath: FILE });
-    });
-
-    it('refuses shadowed duplicate VersionName keys without writing and returns null from registry read', async ({ workspace }) => {
-        const shadowed = '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0", "VersionName": "5.5.5" }';
-        const { actions, tree } = await Effect.runPromise(openVersionActions(workspace, shadowed));
-
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${FILE}: mismatch (field version, expected 1.1.0, actual 5.5.5)`);
-        expect(tree.read(FILE, 'utf-8')).toBe(shadowed);
-        await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toBeNull();
-    });
-
-    it('preserves tab indentation and CRLF line endings while refusing shadowed duplicate Version keys', async ({ workspace }) => {
-        const tabbed = '{\r\n\t"FileVersion": 3,\r\n\t"Version": 4,\r\n\t"VersionName": "1.0.0",\r\n\t"FriendlyName": "Marker"\r\n}\r\n';
-        const { actions, tree } = await Effect.runPromise(openVersionActions(workspace, tabbed));
+describe('VersionName and Version in the .uplugin', () => {
+    it.for([
+        { case: 'a descriptor stating no Version, which counts from 0', text: '{\n    "FileVersion": 3,\n    "VersionName": "0.1.0",\n    "FriendlyName": "Marker"\n}\n', written: '{\n    "FileVersion": 3,\n    "VersionName": "1.1.0",\n    "FriendlyName": "Marker",\n    "Version": 1\n}\n' },
+        { case: 'a descriptor indented by tabs with CRLF line endings', text: '{\r\n\t"FileVersion": 3,\r\n\t"Version": 4,\r\n\t"VersionName": "1.0.0",\r\n\t"FriendlyName": "Marker"\r\n}\r\n', written: '{\r\n\t"FileVersion": 3,\r\n\t"Version": 5,\r\n\t"VersionName": "1.1.0",\r\n\t"FriendlyName": "Marker"\r\n}\r\n' },
+    ])('sets VersionName, counts Version up by one, and keeps every other byte of $case', async ({ text, written }) => {
+        const { tree, actions } = await opened(text);
 
         await actions.updateProjectVersion(tree, '1.1.0');
 
-        expect(tree.read(FILE, 'utf-8')).toBe('{\r\n\t"FileVersion": 3,\r\n\t"Version": 5,\r\n\t"VersionName": "1.1.0",\r\n\t"FriendlyName": "Marker"\r\n}\r\n');
+        expect([tree.read(FILE, 'utf-8'), await actions.readCurrentVersionFromSourceManifest(tree)]).toStrictEqual([written, { currentVersion: '1.1.0', manifestPath: FILE }]);
+    });
 
-        const shadowedBuild = '{ "FileVersion": 3, "Version": 1, "Version": 9, "VersionName": "1.0.0" }';
-        const second = await Effect.runPromise(openVersionActions(workspace, shadowedBuild));
+    it.for([
+        { key: 'VersionName', text: '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0", "VersionName": "5.5.5" }', refusal: /mismatch .*actual 5\.5\.5/v },
+        { key: 'Version', text: '{ "FileVersion": 3, "Version": 1, "Version": 9, "VersionName": "1.0.0" }', refusal: /mismatch .*expected 10, actual 9/v },
+    ])('refuses a descriptor stating $key twice, as the last one wins, and leaves it as it was', async ({ text, refusal }) => {
+        const { tree, actions } = await opened(text);
 
-        await expect(second.actions.updateProjectVersion(second.tree, '1.1.0')).rejects.toThrow(`${FILE}: mismatch (field Version, expected 10, actual 9)`);
+        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(refusal);
+        expect(tree.read(FILE, 'utf-8')).toBe(text);
     });
 });

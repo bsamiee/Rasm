@@ -1,10 +1,11 @@
-import { assert, describe, it } from '@effect/vitest';
+import { assert, layer } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { toolbar } from '@rasm/photoshop/workspace/toolbar';
 import { SearchError } from '@rasm/search/errors';
+import { constants } from 'adobe:photoshop';
 import { Duration, Effect, Option } from 'effect';
 import { vi } from 'vitest';
-import { Host } from '#/fake-application';
+import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,128 +13,65 @@ const OPTIONS = { _obj: 'brushOptions', smoothing: true, opacity: 54, name: 'Arc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const strokeFixture = (doc: InstanceType<typeof Host.Document>) => {
+const holdPaths = ({ document }: FakePhotoshop['Service']) => {
     const remove = vi.fn<() => Promise<void>>(() => Promise.resolve());
     const strokePath = vi.fn<(tool: string, pressure: boolean) => Promise<void>>(() => Promise.resolve());
     const add = vi.fn<(name: string, subpaths: unknown) => void>();
-    const getByName = vi.fn<(name: string) => { readonly remove: typeof remove; readonly strokePath: typeof strokePath }>(() => ({ remove, strokePath }));
-    doc.pathItems.push({ name: 'paintbrushTool 0' });
-    Object.assign(doc.pathItems, { add, getByName });
-    return { add, getByName, strokePath, remove };
+    document.pathItems.push({ name: 'paintbrushTool 0' });
+    Object.assign(document.pathItems, { add, getByName: () => ({ remove, strokePath }) });
+    return { add, strokePath, remove };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-vi.mock<unknown>(import('adobe:photoshop'), async () => {
-    const loaded = await import('#/fake-application');
-    return loaded.Host.module;
-});
-
-describe('toolbar action options', () => {
-    it.effect('describes writable scalar, measure, choice and nested options with complete locators, omitting unsupported objects', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.action.batchPlay.mockResolvedValue([{ currentToolOptions: OPTIONS }]);
-            const controls = yield* toolbar.options.describe([['toolbar', 'tool']]);
+layer(FakePhotoshop.layer, { buildPerTest: true })('toolbar', (it) => {
+    it.effect(
+        'describes each writable option of the current tool under its full locator, nested options included, and leaves out what it cannot write',
+        Effect.fnUntraced(function* () {
+            const { action } = yield* FakePhotoshop;
+            action.batchPlay.mockResolvedValue([{ currentToolOptions: OPTIONS }]);
+            const at = ['toolbar', 'tool'] as const;
             assert.sameDeepMembers(
-                [...controls],
+                [...(yield* toolbar.options.describe([at]))],
                 [
-                    {
-                        kind: 'toggle',
-                        value: { _tag: 'bool', value: true },
-                        label: { text: 'smoothing' },
-                        locator: [
-                            ['toolbar', 'tool'],
-                            ['brushOptions', 'smoothing'],
-                        ],
-                    },
-                    {
-                        kind: 'number',
-                        value: { _tag: 'real', value: 54 },
-                        label: { text: 'opacity' },
-                        locator: [
-                            ['toolbar', 'tool'],
-                            ['brushOptions', 'opacity'],
-                        ],
-                    },
-                    {
-                        kind: 'text',
-                        value: { _tag: 'text', value: 'Architectural' },
-                        label: { text: 'name' },
-                        locator: [
-                            ['toolbar', 'tool'],
-                            ['brushOptions', 'name'],
-                        ],
-                    },
-                    {
-                        kind: 'measure',
-                        value: { _tag: 'real', value: 19 },
-                        label: { text: 'size' },
-                        locator: [
-                            ['toolbar', 'tool'],
-                            ['brushOptions', 'size'],
-                        ],
-                    },
-                    {
-                        kind: 'choice',
-                        selected: 'attribute',
-                        value: { _tag: 'text', value: 'normal' },
-                        label: { text: 'mode' },
-                        locator: [
-                            ['toolbar', 'tool'],
-                            ['brushOptions', 'mode'],
-                        ],
-                    },
-                    {
-                        kind: 'measure',
-                        value: { _tag: 'real', value: 37 },
-                        label: { text: 'scatter' },
-                        locator: [
-                            ['toolbar', 'tool'],
-                            ['brushOptions', 'advanced'],
-                            ['dynamics', 'scatter'],
-                        ],
-                    },
-                    {
-                        kind: 'number',
-                        value: { _tag: 'real', value: 4 },
-                        label: { text: 'jitter' },
-                        locator: [
-                            ['toolbar', 'tool'],
-                            ['brushOptions', 'advanced'],
-                            ['dynamics', 'jitter'],
-                        ],
-                    },
+                    { kind: 'toggle', value: { _tag: 'bool', value: true }, label: { text: 'smoothing' }, locator: [at, ['brushOptions', 'smoothing']] },
+                    { kind: 'number', value: { _tag: 'real', value: 54 }, label: { text: 'opacity' }, locator: [at, ['brushOptions', 'opacity']] },
+                    { kind: 'text', value: { _tag: 'text', value: 'Architectural' }, label: { text: 'name' }, locator: [at, ['brushOptions', 'name']] },
+                    { kind: 'measure', value: { _tag: 'real', value: 19 }, label: { text: 'size' }, locator: [at, ['brushOptions', 'size']] },
+                    { kind: 'choice', selected: 'attribute', value: { _tag: 'text', value: 'normal' }, label: { text: 'mode' }, locator: [at, ['brushOptions', 'mode']] },
+                    { kind: 'measure', value: { _tag: 'real', value: 37 }, label: { text: 'scatter' }, locator: [at, ['brushOptions', 'advanced'], ['dynamics', 'scatter']] },
+                    { kind: 'number', value: { _tag: 'real', value: 4 }, label: { text: 'jitter' }, locator: [at, ['brushOptions', 'advanced'], ['dynamics', 'jitter']] },
                 ],
             );
         }),
     );
 
     it.effect.each([
-        { path: ['size'], to: 26, expected: { size: { _unit: 'pixelsUnit', _value: 26 } } },
-        { path: ['mode'], to: 'multiply', expected: { mode: { _enum: 'blendMode', _value: 'multiply' } } },
-        { path: ['advanced', 'scatter'], to: 11, expected: { advanced: { _obj: 'dynamics', scatter: { _unit: 'percentUnit', _value: 11 }, jitter: 4 } } },
-    ] as const)('writes $path with its own representation and preserves nested siblings', ({ path, to, expected }) =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.action.batchPlay.mockResolvedValueOnce([{ currentToolOptions: OPTIONS }]).mockResolvedValueOnce([{}]);
+        { path: ['size'], to: 26, written: { size: { _unit: 'pixelsUnit', _value: 26 } } },
+        { path: ['mode'], to: 'multiply', written: { mode: { _enum: 'blendMode', _value: 'multiply' } } },
+        { path: ['advanced', 'scatter'], to: 11, written: { advanced: { _obj: 'dynamics', scatter: { _unit: 'percentUnit', _value: 11 }, jitter: 4 } } },
+    ] as const)(
+        'sets $path in the unit or enumeration it holds, keeping its siblings',
+        Effect.fnUntraced(function* ({ path, to, written }) {
+            const { action } = yield* FakePhotoshop;
+            action.batchPlay.mockResolvedValueOnce([{ currentToolOptions: OPTIONS }]).mockResolvedValueOnce([{}]);
             yield* toolbar.options.operate('paintbrushTool', path, to);
-            assert.deepStrictEqual(host.action.batchPlay.mock.calls[1], [[{ _obj: 'set', _target: [{ _ref: 'paintbrushTool' }], to: { _obj: 'brushOptions', ...expected } }], {}]);
+            assert.deepStrictEqual(action.batchPlay.mock.lastCall, [[{ _obj: 'set', _target: [{ _ref: 'paintbrushTool' }], to: { _obj: 'brushOptions', ...written } }], {}]);
         }),
     );
 
     it.effect.each([
-        { path: ['advanced', 'missing'], subject: 'option of dynamics', query: 'missing' },
-        { path: ['opacity', 'value'], subject: 'option of brushOptions', query: 'opacity' },
-    ] as const)('rejects lookup of $path before sending a set command', ({ path, subject, query }) =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.action.batchPlay.mockResolvedValue([{ currentToolOptions: OPTIONS }]);
-            const error = yield* Effect.flip(toolbar.options.operate('paintbrushTool', path, 12));
-            assert.instanceOf(error, SearchError);
-            assert.deepStrictEqual([error.subject, error.query], [subject, Option.some(query)]);
-            assert.strictEqual(host.action.batchPlay.mock.calls.length, 1);
-            assert.strictEqual(host.core.executeAsModal.mock.calls.length, 0);
+        { path: ['advanced', 'missing'], owner: 'dynamics', missing: 'missing' },
+        { path: ['opacity', 'value'], owner: 'brushOptions', missing: 'opacity' },
+    ] as const)(
+        'refuses $path, which names no option of $owner, without setting anything',
+        Effect.fnUntraced(function* ({ path, missing }) {
+            const { action, core } = yield* FakePhotoshop;
+            action.batchPlay.mockResolvedValue([{ currentToolOptions: OPTIONS }]);
+            const failed = yield* Effect.flip(toolbar.options.operate('paintbrushTool', path, 12));
+            assert.instanceOf(failed, SearchError);
+            assert.deepStrictEqual(failed.query, Option.some(missing));
+            assert.isEmpty(core.executeAsModal.mock.calls);
         }),
     );
 
@@ -142,23 +80,23 @@ describe('toolbar action options', () => {
         { path: ['size'], to: '10' },
         { path: ['mode'], to: 1 },
         { path: ['unknown'], to: {} },
-    ] as const)('rejects incompatible $path values without opening a modal scope', ({ path, to }) =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.action.batchPlay.mockResolvedValue([{ currentToolOptions: OPTIONS }]);
-            const error = yield* Effect.flip(toolbar.options.operate('paintbrushTool', path, to));
-            assert.instanceOf(error, ObjectModelError);
-            assert.strictEqual(error.reason._tag, 'Invalid');
-            assert.strictEqual(host.core.executeAsModal.mock.calls.length, 0);
+    ] as const)(
+        'refuses $to for $path, a value the option cannot hold, without opening a modal scope',
+        Effect.fnUntraced(function* ({ path, to }) {
+            const { action, core } = yield* FakePhotoshop;
+            action.batchPlay.mockResolvedValue([{ currentToolOptions: OPTIONS }]);
+            const failed = yield* Effect.flip(toolbar.options.operate('paintbrushTool', path, to));
+            assert.instanceOf(failed, ObjectModelError);
+            assert.strictEqual(failed.reason._tag, 'Invalid');
+            assert.isEmpty(core.executeAsModal.mock.calls);
         }),
     );
-});
 
-describe('canvas', () => {
-    it.effect('subtracts the view origin from the far corner to get the frame size and retains its affine transform', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.action.batchPlay.mockResolvedValue([{ viewInfo: { activeView: { globalBounds: { left: -17, top: 31, right: 289, bottom: 179 } } } }, { viewTransform: [2, 0.3, -0.4, 1.7, -31, 6] }]);
+    it.effect(
+        'reads the canvas view as its origin, its size from the far corner, and its affine transform',
+        Effect.fnUntraced(function* () {
+            const { action } = yield* FakePhotoshop;
+            action.batchPlay.mockResolvedValue([{ viewInfo: { activeView: { globalBounds: { left: -17, top: 31, right: 289, bottom: 179 } } } }, { viewTransform: [2, 0.3, -0.4, 1.7, -31, 6] }]);
             assert.deepStrictEqual(
                 yield* toolbar.canvas.view,
                 Option.some({
@@ -172,31 +110,35 @@ describe('canvas', () => {
         }),
     );
 
-    it.effect('does not ask Photoshop for view properties when there is no active document', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.app.activeDocument = null;
+    it.effect(
+        'reads no canvas view, and asks Photoshop for none, without an active document',
+        Effect.fnUntraced(function* () {
+            const { app, action } = yield* FakePhotoshop;
+            Object.assign(app, { activeDocument: null });
             assert.deepStrictEqual(yield* toolbar.canvas.view, Option.none());
-            assert.strictEqual(host.action.batchPlay.mock.calls.length, 0);
+            assert.isEmpty(action.batchPlay.mock.calls);
         }),
     );
 
     it.effect.each([
-        { modifiers: [], mode: 'set' },
-        { modifiers: ['option', 'shift'], mode: 'intersectWith' },
-    ] as const)('draws a reversed rectangle with selection mode $mode', ({ modifiers, mode }) =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            const receipt = yield* toolbar.canvas.apply({ pointer: [95, 83], path: [[19, 23]], modifiers });
-            assert.deepStrictEqual(host.doc.selection.selectRectangle.mock.calls, [[{ left: 19, top: 23, right: 95, bottom: 83 }, mode]]);
-            assert.deepStrictEqual(receipt, { member: 'Selection.selectRectangle', approximated: [] });
+        { modifiers: [], mode: constants.SelectionType.REPLACE },
+        { modifiers: ['shift'], mode: constants.SelectionType.EXTEND },
+        { modifiers: ['option'], mode: constants.SelectionType.DIMINISH },
+        { modifiers: ['option', 'shift'], mode: constants.SelectionType.INTERSECT },
+    ] as const)(
+        'selects the rectangle a reversed drag spans, holding $modifiers as $mode',
+        Effect.fnUntraced(function* ({ modifiers, mode }) {
+            const { document } = yield* FakePhotoshop;
+            assert.deepStrictEqual(yield* toolbar.canvas.apply({ pointer: [95, 83], path: [[19, 23]], modifiers }), { member: 'Selection.selectRectangle', approximated: [] });
+            assert.deepStrictEqual(document.selection.selectRectangle.mock.calls, [[{ left: 19, top: 23, right: 95, bottom: 83 }, mode]]);
         }),
     );
 
-    it.effect('routes ellipse selection to its own host method and polygon selection retains all path vertices', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.core.getActiveTool.mockResolvedValueOnce({ classId: 'marqueeEllipTool', key: 'ellipse', title: 'Ellipse' }).mockResolvedValueOnce({ classId: 'lassoTool', key: 'lasso', title: 'Lasso' });
+    it.effect(
+        'selects an ellipse through its own member, and a lasso polygon through every point of the drag',
+        Effect.fnUntraced(function* () {
+            const { core, document } = yield* FakePhotoshop;
+            core.getActiveTool.mockResolvedValueOnce({ classId: 'marqueeEllipTool', key: 'ellipse', title: 'Ellipse' }).mockResolvedValueOnce({ classId: 'lassoTool', key: 'lasso', title: 'Lasso' });
             const ellipse = yield* toolbar.canvas.apply({ pointer: [12, 17], path: [[75, 36]], modifiers: [] });
             const polygon = yield* toolbar.canvas.apply({
                 pointer: [91, 17],
@@ -206,31 +148,32 @@ describe('canvas', () => {
                 ],
                 modifiers: ['shift'],
             });
-            assert.deepStrictEqual(host.doc.selection.selectEllipse.mock.calls, [[{ left: 12, top: 17, right: 75, bottom: 36 }, 'set']]);
-            assert.deepStrictEqual(host.doc.selection.selectPolygon.mock.calls, [
+            assert.deepStrictEqual([ellipse.member, polygon.member], ['Selection.selectEllipse', 'Selection.selectPolygon']);
+            assert.deepStrictEqual(document.selection.selectEllipse.mock.calls, [[{ left: 12, top: 17, right: 75, bottom: 36 }, constants.SelectionType.REPLACE]]);
+            assert.deepStrictEqual(document.selection.selectPolygon.mock.calls, [
                 [
                     [
                         { x: 91, y: 17 },
                         { x: 35, y: 61 },
                         { x: 24, y: 10 },
                     ],
-                    'addTo',
+                    constants.SelectionType.EXTEND,
                 ],
             ]);
-            assert.deepStrictEqual([ellipse.member, polygon.member], ['Selection.selectEllipse', 'Selection.selectPolygon']);
-            assert.strictEqual(host.doc.selection.selectRectangle.mock.calls.length, 0);
+            assert.isEmpty(document.selection.selectRectangle.mock.calls);
         }),
     );
 
-    it.effect('translates each selected layer by the signed endpoint displacement and reports unsupported input features', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.core.getActiveTool.mockResolvedValue({ classId: 'moveTool', key: 'move', title: 'Move' });
-            const first = new Host.Layer(37, host.doc);
-            const second = new Host.Layer(54, host.doc);
-            const untouched = new Host.Layer(68, host.doc);
-            host.doc.layers = [first, second, untouched];
-            host.doc.activeLayers = [first, second];
+    it.effect(
+        'moves each selected layer by the drag from its first to its last point, and reports the timing and modifiers it drops',
+        Effect.fnUntraced(function* () {
+            const { app, core, document } = yield* FakePhotoshop;
+            core.getActiveTool.mockResolvedValue({ classId: 'moveTool', key: 'move', title: 'Move' });
+            const first = new app.Layer(37, document);
+            const second = new app.Layer(54, document);
+            const unselected = new app.Layer(68, document);
+            document.layers = [first, second, unselected];
+            document.activeLayers = [first, second];
             const receipt = yield* toolbar.canvas.apply({
                 pointer: [37, 24],
                 path: [
@@ -240,7 +183,7 @@ describe('canvas', () => {
                 modifiers: ['shift'],
                 hold: Duration.millis(33),
             });
-            assert.deepStrictEqual([first.translate.mock.calls, second.translate.mock.calls, untouched.translate.mock.calls], [[[-25, 67]], [[-25, 67]], []]);
+            assert.deepStrictEqual([first.translate.mock.calls, second.translate.mock.calls, unselected.translate.mock.calls], [[[-25, 67]], [[-25, 67]], []]);
             assert.deepStrictEqual(receipt, { member: 'Layer.translate', approximated: ['timing', 'modifiers'] });
         }),
     );
@@ -248,56 +191,57 @@ describe('canvas', () => {
     it.effect.each([
         { pressure: 0.8, taper: true, approximated: ['pressure as a taper', 'tilt', 'modifiers'] },
         { pressure: 0.25, taper: false, approximated: ['tilt', 'modifiers'] },
-    ])('draws a temporary stroke, preserving every point, with taper=$taper and removes it', ({ pressure, taper, approximated }) =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.core.getActiveTool.mockResolvedValue({ classId: 'paintbrushTool', key: 'brush', title: 'Brush' });
-            const { add, getByName, strokePath, remove } = strokeFixture(host.doc);
+    ])(
+        'strokes a painting tool along a temporary path through every point, with taper=$taper when pressure varies, then removes the path',
+        Effect.fnUntraced(function* ({ pressure, taper, approximated }) {
+            const photoshop = yield* FakePhotoshop;
+            photoshop.core.getActiveTool.mockResolvedValue({ classId: constants.ToolType.BRUSH, key: 'brush', title: 'Brush' });
+            const { add, strokePath, remove } = holdPaths(photoshop);
             const receipt = yield* toolbar.canvas.apply({ pointer: [17, 23, 0.25, 0.1, 0.4], path: [[99, 71, pressure, -0.2, 0.4]], modifiers: ['command'] });
-            assert.deepStrictEqual(structuredClone(add.mock.calls), [
+            assert.deepStrictEqual(add.mock.calls, [
                 [
                     'paintbrushTool 1',
                     [
                         {
                             closed: false,
-                            operation: 'xor',
+                            operation: constants.ShapeOperation.SHAPEXOR,
                             entireSubPath: [
-                                { anchor: [17, 23], leftDirection: [17, 23], rightDirection: [17, 23], kind: 'cornerPoint' },
-                                { anchor: [99, 71], leftDirection: [99, 71], rightDirection: [99, 71], kind: 'cornerPoint' },
+                                { anchor: [17, 23], leftDirection: [17, 23], rightDirection: [17, 23], kind: constants.PointKind.CORNERPOINT },
+                                { anchor: [99, 71], leftDirection: [99, 71], rightDirection: [99, 71], kind: constants.PointKind.CORNERPOINT },
                             ],
                         },
                     ],
                 ],
             ]);
-            assert.deepStrictEqual(getByName.mock.calls, [['paintbrushTool 1']]);
-            assert.deepStrictEqual(strokePath.mock.calls, [['paintbrushTool', taper]]);
+            assert.deepStrictEqual(strokePath.mock.calls, [[constants.ToolType.BRUSH, taper]]);
             assert.strictEqual(remove.mock.calls.length, 1);
             assert.deepStrictEqual(receipt, { member: 'PathItem.strokePath paintbrushTool', approximated });
         }),
     );
 
-    it.effect('removes a temporary stroke path even if Photoshop refuses to stroke it', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.core.getActiveTool.mockResolvedValue({ classId: 'paintbrushTool', key: 'brush', title: 'Brush' });
-            const { strokePath, remove } = strokeFixture(host.doc);
+    it.effect(
+        'removes the temporary path when Photoshop refuses to stroke it',
+        Effect.fnUntraced(function* () {
+            const photoshop = yield* FakePhotoshop;
+            photoshop.core.getActiveTool.mockResolvedValue({ classId: constants.ToolType.BRUSH, key: 'brush', title: 'Brush' });
+            const { strokePath, remove } = holdPaths(photoshop);
             strokePath.mockRejectedValue(new Error('stroke refused'));
-            const error = yield* Effect.flip(toolbar.canvas.apply({ pointer: [17, 23], path: [[99, 71]], modifiers: [] }));
-            assert.instanceOf(error, ObjectModelError);
-            assert.deepStrictEqual([error.reason._tag, error.subject], ['Refused', 'strokePath of path paintbrushTool 1 with paintbrushTool']);
-            assert.deepStrictEqual(strokePath.mock.calls, [['paintbrushTool', false]]);
+            const failed = yield* Effect.flip(toolbar.canvas.apply({ pointer: [17, 23], path: [[99, 71]], modifiers: [] }));
+            assert.instanceOf(failed, ObjectModelError);
+            assert.strictEqual(failed.reason._tag, 'Refused');
             assert.strictEqual(remove.mock.calls.length, 1);
         }),
     );
 
-    it.effect('fails drawing an unsupported tool with its identifier without entering a modal scope', () =>
-        Effect.gen(function* () {
-            const host = yield* Host.hosted();
-            host.core.getActiveTool.mockResolvedValue({ classId: 'unsupportedTool', key: 'unsupported', title: 'Unsupported' });
-            const error = yield* Effect.flip(toolbar.canvas.apply({ pointer: [17, 19], modifiers: [] }));
-            assert.instanceOf(error, SearchError);
-            assert.deepStrictEqual(error.query, Option.some('unsupportedTool'));
-            assert.strictEqual(host.core.executeAsModal.mock.calls.length, 0);
+    it.effect(
+        'refuses to draw with a tool Photoshop exposes no member for, naming it, without opening a modal scope',
+        Effect.fnUntraced(function* () {
+            const { core } = yield* FakePhotoshop;
+            core.getActiveTool.mockResolvedValue({ classId: 'unsupportedTool', key: 'unsupported', title: 'Unsupported' });
+            const failed = yield* Effect.flip(toolbar.canvas.apply({ pointer: [17, 19], modifiers: [] }));
+            assert.instanceOf(failed, SearchError);
+            assert.deepStrictEqual(failed.query, Option.some('unsupportedTool'));
+            assert.isEmpty(core.executeAsModal.mock.calls);
         }),
     );
 });

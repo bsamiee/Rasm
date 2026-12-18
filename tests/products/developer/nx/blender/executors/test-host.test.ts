@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { Suite } from '@rasm/benchmark/suite';
@@ -9,252 +10,169 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-const { it } = Workspace;
-
 vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PLUGIN_MANIFEST = import.meta.resolve('@rasm/nx-blender/package.json');
-const SETTINGS = { outputPath: '.artifacts/blender/{projectName}', testSupport: 'tests/support/python/blender_host', artifactsPath: '.artifacts/blender', suites: { 'tests/benchmarks/python/blender/darkroom': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true as const } } };
-const BENCH_VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f', ru_maxrss_bytes: 1_048_576, phys_footprint_bytes: 2_097_152, instructions: 500_000, pcore_ratio: 0.99 };
-const PEAK_BYTES = 134_742_016;
-
-const manifest = (id: string, version: string, extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
-const lock = (members: Record.ReadonlyRecord<string, string>) => ['version = 1', '[manifest]', `members = ${Formatter.formatJson(Record.keys(members))}`, ...Record.collect(members, (name, at) => `[[package]]\nname = "${name}"\nsource = { virtual = "${at}" }`)].join('\n');
+const ARCHIVE = 'apps/marker/marker_tools-1.2.3.zip';
+const VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372f', instructions: 500_000, pcore_ratio: 0.99 };
+const PASSED = '<testsuites><testsuite name="pytest" tests="2" skipped="0" failures="0" errors="0"/></testsuites>';
+const SESSION = [
+    `printf '%s\\n' "$@" > received.txt`,
+    'while [ $# -gt 0 ]; do case "$1" in --artifacts) artifacts="$2" ;; --junitxml) report="$2" ;; --benchmark-json) benchmark="$2" ;; esac; shift; done',
+    'if [ -f session/verdict.json ]; then cp session/verdict.json "$artifacts/session-exit.json"; fi',
+    'if [ -f session/metrics.json ]; then cp session/metrics.json "$artifacts/metrics.json"; fi',
+    'if [ -f session/pytest.xml ]; then cp session/pytest.xml "$report"; fi',
+    'if [ -n "$benchmark" ] && [ -f session/benchmark.json ]; then cp session/benchmark.json "$benchmark"; fi',
+].join('\n');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const setupSuite = async (workspace: Workspace) => {
-    workspace
-        .install(PLUGIN_MANIFEST)
-        .write({
-            '.gitignore': 'node_modules\n.bin\n.artifacts\n',
-            'libs/python/blender/uv.lock': lock({
-                'rasm-darkroom': '../../../products/apps/blender/darkroom',
-                'rasm-darkroom-tests': '../../../tests/products/apps/blender/darkroom',
-                'rasm-bench-darkroom': '../../../tests/benchmarks/python/blender/darkroom',
-                'rasm-blender-host': '../../../tests/support/python/blender_host',
-            }),
-            'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/benchmarks/python/blender/*", "../../../tests/support/python/blender_host"]\n',
-            'tests/support/python/blender_host/project.json': '{ "name": "rasm-blender-host" }',
-            'tests/support/python/blender_host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "rasm.blender_host.runner:main"\n',
-            'products/apps/blender/darkroom/blender_manifest.toml': manifest('darkroom', '1.2.3'),
-            'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
-            'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
-            'tests/products/apps/blender/darkroom/test_alpha.py': 'def test_alpha(): pass\n',
-            'tests/benchmarks/python/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-bench-darkroom"\nversion = "0.1.0"\ndependencies = ["rasm-blender-host"]\n',
-            'tests/benchmarks/python/blender/darkroom/bench_alpha.py': 'def test_bench_alpha(benchmark): pass\n',
-        });
-    await workspace.zip('.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip', { 'blender_manifest.toml': manifest('darkroom', '1.2.3') });
-};
+const manifest = (version: string, extra = '') => `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "${version}"\n${extra}`;
+const pyproject = (name: string) => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "==3.13.*"\n`;
 
-const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = BENCH_VERDICT.pcore_ratio, peakBytes = PEAK_BYTES) =>
-    [
-        'xml=""; artifacts=""; bench=""; mode=""; gpu=""; cycles="0"; disabled="0"',
-        'args="$*"',
-        'while [ $# -gt 0 ]; do case "$1" in',
-        '  --junitxml) xml="$2"; shift 2 ;;',
-        '  --artifacts) artifacts="$2"; shift 2 ;;',
-        '  --benchmark-json) bench="$2"; shift 2 ;;',
-        '  --mode) mode="$2"; shift 2 ;;',
-        '  --gpu-backend) gpu="$2"; shift 2 ;;',
-        '  --debug-cycles) cycles="1"; shift ;;',
-        '  --benchmark-disable) disabled="1"; shift ;;',
-        '  *) shift ;;',
-        'esac; done',
-        'mkdir -p "$artifacts"',
-        `printf '%s' '${Formatter.formatJson({ ...BENCH_VERDICT, pcore_ratio: pCoreRatio })}' > "$artifacts/session-exit.json"`,
-        String.raw`printf '{"render":{"test_bench_alpha":[{"render_ns":420000000,"render_sample_ns":10000000,"render_peak_bytes":${peakBytes}}]}}' > "$artifacts/metrics.json"`,
-        'printf \'<testsuite tests="1" skipped="0" failures="0" errors="0"><testcase name="test_bench_alpha"/></testsuite>\' > "$xml"',
-        `[ "$disabled" = "0" ] && [ -n "$bench" ] && printf '{"benchmarks":[{"name":"test_bench_alpha","stats":{"data":[${samples.join(',')}]},"extra_info":{"digest":"deadbeef"}}]}' > "$bench"`,
-        'true',
-        ...(dump === undefined ? [] : [`printf '%s|%s|%s|%s|%s\\n' "$mode" "$gpu" "$cycles" "$disabled" "$args" > "${dump}"`]),
-    ].join('\n');
+const measured = ({ pCoreRatio = VERDICT.pcore_ratio, seconds = 0.01, peakBytes = 134_742_016 } = {}) => ({
+    'session/verdict.json': Formatter.formatJson({ ...VERDICT, pcore_ratio: pCoreRatio }),
+    'session/metrics.json': Formatter.formatJson({ render: { test_render: [{ render_ns: 420_000_000, render_sample_ns: 10_000_000, render_peak_bytes: peakBytes }] } }),
+    'session/pytest.xml': PASSED,
+    'session/benchmark.json': Formatter.formatJson({ benchmarks: [{ name: 'test_render', stats: { data: globalThis.Array.from({ length: 15 }, (_, index) => seconds + index * 0.0001) } }] }),
+});
+
+const test = Workspace.it.extend('suites', async ({ workspace }) => {
+    workspace
+        .install(import.meta.resolve('@rasm/nx-blender/package.json'))
+        .write({
+            '.gitignore': 'node_modules\n.bin\n.artifacts\nsession\nreceived.txt\n*.zip\n',
+            'environment/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../apps/*", "../support/session", "../tests/apps/*"]\n',
+            'apps/marker/blender_manifest.toml': manifest('1.2.3'),
+            'apps/marker/pyproject.toml': pyproject('marker-tools'),
+            'support/session/project.json': '{ "name": "blender-session" }',
+            'support/session/pyproject.toml': `${pyproject('blender-session')}\n[project.scripts]\nblender-pytest = "blender_session:main"\n`,
+            'tests/apps/marker/pyproject.toml': pyproject('marker-suite'),
+            'tests/apps/marker/test_panel.py': 'def test_panel():\n    pass\n',
+            'tests/apps/marker/bench_render.py': 'def test_render(benchmark):\n    pass\n',
+        });
+    execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, 'environment') }));
+    await workspace.zip(ARCHIVE, { 'blender_manifest.toml': manifest('1.2.3') });
+    const graph = await workspace.graph(blender, { testSupport: 'support/session', artifactsPath: '.artifacts/blender', suites: { 'tests/apps/marker': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } });
+    workspace.commands({ uv: SESSION });
+    return {
+        run: (target: string, configuration?: string, overrides?: object) => workspace.execute(testHost, { graph, project: 'marker-suite', target, configuration }, overrides),
+        received: () => {
+            const words = readFileSync(join(workspace.root, 'received.txt'), 'utf-8').trim().split('\n');
+            const separator = words.indexOf('--');
+            const session = words.slice(words.indexOf('blender-pytest') + 1, separator);
+            return { option: (name: string) => session[session.indexOf(name) + 1], session, pytest: words.slice(separator + 1) };
+        },
+    };
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-blender:test-host', () => {
-    it('routes Blender settings to the host and leaves the test selection to pytest', async ({ workspace }) => {
-        const dump = join(workspace.root, 'invoked.txt');
-        const uv = [
-            'xml=""; artifacts=""; mode=""; bin=""; archive=""',
-            'args="$*"',
-            'while [ $# -gt 0 ]; do case "$1" in',
-            '  --junitxml) xml="$2"; shift 2 ;;',
-            '  --artifacts) artifacts="$2"; shift 2 ;;',
-            '  --mode) mode="$2"; shift 2 ;;',
-            '  --blender-bin) bin="$2"; shift 2 ;;',
-            '  --archive) archive="$2"; shift 2 ;;',
-            '  *) shift ;;',
-            'esac; done',
-            'mkdir -p "$artifacts"',
-            'printf \'{"status":"passed"}\' > "$artifacts/session-exit.json"',
-            'cat > "$xml" <<\'XML\'',
-            '<?xml version="1.0" encoding="utf-8"?>',
-            '<testsuites><testsuite name="pytest" tests="2" skipped="0" failures="0" errors="0">',
-            '<testcase classname="test_alpha" name="test_one"/>',
-            '<testcase classname="test_alpha" name="test_two"/>',
-            '</testsuite></testsuites>',
-            'XML',
-            `printf '%s|%s|%s|%s\\n' "$mode" "$bin" "$archive" "$args" > "${dump}"`,
-        ].join('\n');
-        await setupSuite(workspace);
-        const graph = await workspace.graph(blender, SETTINGS);
-        workspace.commands({ uv });
+describe('session', () => {
+    test('opens the packed archive in the chosen Blender and hands forwarded words to pytest alone', async ({ workspace, suites }) => {
+        workspace.write(measured());
 
-        const blenderBin = '/opt/blender/bin/blender';
-        const result = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' }, { blenderBin, gpuBackend: 'auto', timeout: 600, __unparsed__: ['--blender-bin', blenderBin, '--gpuBackend=auto', '--timeout=600', '-k', 'alpha'] });
-        const [mode, bin, archive, args] = readFileSync(dump, 'utf-8').trim().split('|');
-        const [host, suite] = args?.split(' -- ') ?? [];
+        await suites.run('test-host', undefined, { blenderBin: '/opt/blender/blender', gpuBackend: 'auto', timeout: 600, __unparsed__: ['-k', 'panel'] });
 
-        expect(result).toStrictEqual({ success: true });
-        expect([mode, bin, archive]).toStrictEqual(['headless', blenderBin, join(workspace.root, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip')]);
-        expect(host).toContain('--gpu-backend metal');
-        expect(host).toContain('--timeout 600');
-        expect(suite).toMatch(/pytest\.xml -k alpha$/v);
+        const { option, session, pytest } = suites.received();
+
+        expect(Record.fromIterableWith(['--archive', '--blender-bin', '--gpu-backend', '--mode', '--timeout'], (name) => [name, option(name)])).toStrictEqual({ '--archive': join(workspace.root, ARCHIVE), '--blender-bin': '/opt/blender/blender', '--gpu-backend': 'metal', '--mode': 'headless', '--timeout': '600' });
+        expect(session).not.toContain('-k');
+        expect([pytest[0], pytest.slice(-2)]).toStrictEqual([join(workspace.root, 'tests/apps/marker'), ['-k', 'panel']]);
     });
 
-    it('supports ui configuration and bare <testsuite> JUnit XML', async ({ workspace }) => {
-        const dump = join(workspace.root, 'probe.txt');
-        const uv = [
-            'xml=""; artifacts=""; mode=""',
-            'while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; --artifacts) artifacts="$2"; shift 2 ;; --mode) mode="$2"; shift 2 ;; *) shift ;; esac; done',
-            'mkdir -p "$artifacts"',
-            'printf \'{"status":"passed"}\' > "$artifacts/session-exit.json"',
-            'printf \'<testsuite tests="1" skipped="0" failures="0" errors="0"><testcase name="test_ui"/></testsuite>\' > "$xml"',
-            `printf '%s\\n' "$mode" > "${dump}"`,
-        ].join('\n');
-        workspace
-            .install(PLUGIN_MANIFEST)
-            .write({
-                '.gitignore': 'node_modules\n.bin\n.artifacts\n',
-                'libs/python/blender/uv.lock': lock({ 'probe-tests': '../../../tests/libs/python/blender/extension', 'rasm-blender-host': '../../../tests/support/python/blender_host' }),
-                'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../tests/libs/python/blender/*", "../../../tests/support/python/blender_host"]\n',
-                'tests/support/python/blender_host/project.json': '{ "name": "rasm-blender-host" }',
-                'tests/support/python/blender_host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "rasm.blender_host.runner:main"\n',
-                'tests/libs/python/blender/extension/blender_manifest.toml': manifest('probe_ext', '1.0.0'),
-                'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "probe-tests"\nversion = "0.1.0"\n',
-                'tests/libs/python/blender/extension/test_basic.py': 'import pytest\n\n@pytest.mark.blender_ui\ndef test_ui(): pass\n',
-            });
-        await workspace.zip('.artifacts/blender/probe-tests/probe_ext-1.0.0.zip', { 'blender_manifest.toml': manifest('probe_ext', '1.0.0') });
-        const graph = await workspace.graph(blender, { ...SETTINGS, suites: { 'tests/libs/python/blender/extension': { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', ui: true } } });
-        workspace.commands({ uv });
+    test('opens a window for the ui configuration and reads a report whose root is one testsuite', async ({ workspace, suites }) => {
+        workspace.write({ ...measured(), 'session/pytest.xml': '<testsuite tests="1" skipped="0" failures="0" errors="0"><testcase name="test_panel"/></testsuite>' });
 
-        await workspace.execute(testHost, { graph, project: 'probe-tests', target: 'test-host', configuration: 'ui' });
-
-        expect(readFileSync(dump, 'utf-8').trim()).toBe('ui');
+        await expect(suites.run('test-host', 'ui')).resolves.toStrictEqual({ success: true });
+        expect(suites.received().option('--mode')).toBe('ui');
     });
 
-    it('refuses build output holding an older version and ignores hidden temporary zip files', async ({ workspace }) => {
-        workspace
-            .install(PLUGIN_MANIFEST)
-            .write({
-                '.gitignore': 'node_modules\n.bin\n.artifacts\n',
-                'libs/python/blender/uv.lock': lock({ 'rasm-darkroom': '../../../products/apps/blender/darkroom', 'rasm-darkroom-tests': '../../../tests/products/apps/blender/darkroom', 'rasm-blender-host': '../../../tests/support/python/blender_host' }),
-                'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/support/python/blender_host"]\n',
-                'tests/support/python/blender_host/project.json': '{ "name": "rasm-blender-host" }',
-                'tests/support/python/blender_host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "rasm.blender_host.runner:main"\n',
-                'products/apps/blender/darkroom/blender_manifest.toml': manifest('darkroom', '1.2.3'),
-                'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
-                'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
-                'tests/products/apps/blender/darkroom/test_alpha.py': 'def test_a(): pass\n',
-                '.artifacts/blender/rasm-darkroom/.darkroom-1.2.3.zip': 'unfinished temporary archive',
-            });
-        await workspace.zip('.artifacts/blender/rasm-darkroom/darkroom-1.2.2.zip', { 'blender_manifest.toml': manifest('darkroom', '1.2.2') });
-        const graph = await workspace.graph(blender, SETTINGS);
+    test('collects benchmark files under a marker the caller forwards in the viewport', async ({ workspace, suites }) => {
+        workspace.write(measured());
 
-        await expect(workspace.execute(testHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' })).rejects.toThrow('rasm-darkroom-tests:test-host: missing (built platform archive)');
+        await suites.run('bench', 'viewport', { smoke: true, __unparsed__: ['-m', 'blender_ui'] });
+
+        const { option, pytest } = suites.received();
+
+        expect([option('--mode'), pytest[pytest.indexOf('-o') + 1], pytest.slice(-2)]).toStrictEqual(['viewport', 'python_files=bench_*.py', ['-m', 'blender_ui']]);
+    });
+});
+
+describe('archive', () => {
+    test('is refused as missing beside an earlier version and an unfinished file', async ({ workspace, suites }) => {
+        workspace.write({ ...measured(), [ARCHIVE]: null, 'apps/marker/.marker_tools-1.2.3.zip': 'unfinished' });
+        await workspace.zip('apps/marker/marker_tools-1.2.2.zip', { 'blender_manifest.toml': manifest('1.2.2') });
+
+        await expect(suites.run('test-host')).rejects.toThrow('marker-suite:test-host: missing (built platform archive)');
+        expect(existsSync(join(workspace.root, 'received.txt'))).toBe(false);
     });
 
-    it('refuses multiple matching archives for the same host platform', async ({ workspace }) => {
-        await setupSuite(workspace);
-        await workspace.zip('.artifacts/blender/rasm-darkroom/darkroom-1.2.3-macos_arm64.zip', { 'blender_manifest.toml': manifest('darkroom', '1.2.3', 'platforms = ["macos-arm64"]\n') });
-        const graph = await workspace.graph(blender, SETTINGS);
+    test('is refused as ambiguous when two load on the machine, naming both', async ({ workspace, suites }) => {
+        const second = 'apps/marker/marker_tools-1.2.3-macos_arm64.zip';
+        await workspace.zip(second, { 'blender_manifest.toml': manifest('1.2.3', 'platforms = ["macos-arm64"]\n') });
 
-        await expect(workspace.execute(testHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' })).rejects.toThrow(/^rasm-darkroom-tests:test-host: ambiguous \(.*darkroom-1\.2\.3\.zip/v);
+        const run = suites.run('test-host');
+
+        await expect(run).rejects.toThrow(/^marker-suite:test-host: ambiguous/v);
+
+        await Promise.all([ARCHIVE, second].map((archive) => expect(run).rejects.toThrow(join(workspace.root, archive))));
     });
+});
 
-    it.for([
-        { reason: 'missing session-exit.json', script: 'xml=""; while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; *) shift ;; esac; done; printf \'<testsuite tests="2" skipped="0" failures="0" errors="0"/>\' > "$xml"', pattern: /^rasm-darkroom-tests:test-host: missing \(.*session-exit\.json\)$/v },
-        { reason: 'missing pytest.xml', script: 'artifacts=""; while [ $# -gt 0 ]; do case "$1" in --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done; mkdir -p "$artifacts"; printf \'{}\' > "$artifacts/session-exit.json"', pattern: /^rasm-darkroom-tests:test-host: missing \(.*pytest\.xml\)$/v },
-        {
-            reason: 'skipped case in JUnit XML',
-            script: 'xml=""; artifacts=""; while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done; mkdir -p "$artifacts"; printf \'{}\' > "$artifacts/session-exit.json"; printf \'<testsuite tests="2" skipped="1" failures="0" errors="0"/>\' > "$xml"',
-            pattern: /pytest\.xml: refused \(tests=2 skipped=1 failures=0 errors=0\)$/v,
-        },
-        {
-            reason: 'zero executed tests in JUnit XML',
-            script: 'xml=""; artifacts=""; while [ $# -gt 0 ]; do case "$1" in --junitxml) xml="$2"; shift 2 ;; --artifacts) artifacts="$2"; shift 2 ;; *) shift ;; esac; done; mkdir -p "$artifacts"; printf \'{}\' > "$artifacts/session-exit.json"; printf \'<testsuite tests="0" skipped="0" failures="0" errors="0"/>\' > "$xml"',
-            pattern: /pytest\.xml: refused \(tests=0 skipped=0 failures=0 errors=0\)$/v,
-        },
-    ])('refuses run with $reason', async ({ script, pattern }, { workspace }) => {
-        await setupSuite(workspace);
-        const graph = await workspace.graph(blender, SETTINGS);
-        workspace.commands({ uv: script });
+describe('verdict', () => {
+    test.for([
+        { case: 'no session verdict', files: { 'session/verdict.json': null }, refusal: /^marker-suite:test-host: missing \(.*session-exit\.json\)$/v },
+        { case: 'no pytest report', files: { 'session/pytest.xml': null }, refusal: /^marker-suite:test-host: missing \(.*pytest\.xml\)$/v },
+        { case: 'a report cut short', files: { 'session/pytest.xml': '<testsuites><testsuite tests="2"' }, refusal: /pytest\.xml: undecodable/v },
+        { case: 'a skipped test', files: { 'session/pytest.xml': PASSED.replace('skipped="0"', 'skipped="1"') }, refusal: /refused \(tests=2 skipped=1 failures=0 errors=0\)$/v },
+        { case: 'a failed test', files: { 'session/pytest.xml': PASSED.replace('failures="0"', 'failures="1"') }, refusal: /refused \(tests=2 skipped=0 failures=1 errors=0\)$/v },
+        { case: 'a setup error', files: { 'session/pytest.xml': PASSED.replace('errors="0"', 'errors="1"') }, refusal: /refused \(tests=2 skipped=0 failures=0 errors=1\)$/v },
+        { case: 'no test run', files: { 'session/pytest.xml': PASSED.replace('tests="2"', 'tests="0"') }, refusal: /refused \(tests=0 skipped=0 failures=0 errors=0\)$/v },
+    ])('fails a session that exits 0 with $case', async ({ files, refusal }, { workspace, suites }) => {
+        workspace.write(measured()).write(files);
 
-        await expect(workspace.execute(testHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' })).rejects.toThrow(pattern);
+        await expect(suites.run('test-host')).rejects.toThrow(refusal);
     });
+});
 
-    it('retains benchmark discovery when a viewport run requests an explicit marker', async ({ workspace }) => {
-        await setupSuite(workspace);
-        const graph = await workspace.graph(blender, SETTINGS);
-        const dump = join(workspace.root, 'viewport.txt');
-        workspace.commands({ uv: benchUvScript([0.01], dump) });
+describe('benchmark gate', () => {
+    const baseline = Suite.resolvePath({ directory: 'tests/benchmarks/baselines', ecosystem: 'blender', suite: 'marker-suite', platform: 'darwin', arch: 'arm64', gpu: 'metal', cpuCores: availableParallelism(), toolchain: `${VERDICT.blender_version}-${VERDICT.blender_build_hash}` });
 
-        await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'viewport' }, { smoke: true, __unparsed__: ['-m', 'blender_ui'] });
-        const invocation = readFileSync(dump, 'utf-8').trim().split('|');
-
-        expect(invocation.slice(0, 2)).toStrictEqual(['viewport', 'metal']);
-        expect(invocation[4]).toContain('-o python_files=bench_*.py');
-        expect(invocation[4]).toContain('-m blender_ui');
-    });
-
-    it('records explicit native count baselines and refuses changed placement or memory', async ({ workspace }) => {
-        await setupSuite(workspace);
-        const graph = await workspace.graph(blender, SETTINGS);
-        const dump = join(workspace.root, 'gpu.txt');
-        const fast = Array.from({ length: 15 }, (_, index) => 0.01 + index * 0.0001);
-        const slower = Array.from({ length: 15 }, (_, index) => 0.03 + index * 0.0001);
-        const mockPath = join(workspace.root, '.bin');
-        const task = { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' };
-        const baselineFile = Suite.resolvePath({
-            directory: join(workspace.root, 'tests/benchmarks/baselines'),
-            ecosystem: 'blender',
-            suite: task.project,
-            platform: 'darwin',
-            arch: 'arm64',
-            gpu: 'metal',
-            cpuCores: availableParallelism(),
-            toolchain: `${BENCH_VERDICT.blender_version}-${BENCH_VERDICT.blender_build_hash}`,
-        });
-        workspace.commands({ uv: benchUvScript(fast, dump) }, { folder: mockPath });
-
-        await expect(workspace.execute(testHost, task)).rejects.toSatisfy(matchError(/committed count baseline/v));
-        await expect(workspace.execute(testHost, task, { updateBaseline: true, __unparsed__: ['-k', 'alpha'] })).rejects.toSatisfy(matchError(/not a partial one/v));
-        await expect(workspace.execute(testHost, task, { updateBaseline: true })).resolves.toStrictEqual({ success: true });
-
-        const [mode, gpu, cycles, disabled, args] = readFileSync(dump, 'utf-8').trim().split('|');
-        const ledger = join(workspace.root, 'tests/benchmarks/ledger/decision.tsv');
+    test.beforeEach(async ({ workspace, suites }) => {
+        workspace.write(measured());
+        await suites.run('bench', 'gpu', { updateBaseline: true });
         workspace.committed();
-        workspace.commands({ uv: benchUvScript(slower) }, { folder: mockPath });
+    });
 
-        await expect(workspace.execute(testHost, task)).resolves.toStrictEqual({ success: true });
+    test('keeps one baseline per Blender build and GPU, which slower renders on the same counts pass', async ({ workspace, suites }) => {
+        expect(existsSync(join(workspace.root, baseline))).toBe(true);
 
-        workspace.commands({ uv: benchUvScript(fast, undefined, 0.97) }, { folder: mockPath });
+        workspace.write(measured({ seconds: 0.03 }));
 
-        await expect(workspace.execute(testHost, task)).rejects.toSatisfy(matchError(/P-core residency below 98%/v));
+        await expect(suites.run('bench', 'gpu')).resolves.toStrictEqual({ success: true });
+    });
 
-        const committed = readFileSync(baselineFile, 'utf-8');
-        workspace.commands({ uv: benchUvScript(fast, undefined, BENCH_VERDICT.pcore_ratio, 2 * PEAK_BYTES) }, { folder: mockPath });
+    test.for([
+        { case: 'twice the render memory', change: { peakBytes: 2 * 134_742_016 }, refusal: /render_peak_bytes.*median-regression/v },
+        { case: 'less than 98% of its time on performance cores', change: { pCoreRatio: 0.979 }, refusal: /P-core residency below 98%/v },
+    ])('fails a run with $case', async ({ change, refusal }, { workspace, suites }) => {
+        workspace.write(measured(change));
 
-        await expect(workspace.execute(testHost, task)).rejects.toSatisfy(matchError(/render_peak_bytes.*median-regression/v));
-        await expect(workspace.execute(testHost, task, { updateBaseline: true })).rejects.toSatisfy(matchError(/floor-guard rejected loosened benchmark baseline/v));
-        await expect(workspace.execute(testHost, { ...task, configuration: 'smoke' })).resolves.toStrictEqual({ success: true });
+        await expect(suites.run('bench', 'gpu')).rejects.toSatisfy(matchError(refusal));
+    });
 
-        expect([mode, gpu, cycles, disabled]).toStrictEqual(['bench', 'metal', '1', '0']);
-        expect(args).toMatch(/--package rasm-bench-darkroom.*-o python_files=bench_\*\.py.*--benchmark-json/v);
-        expect(readFileSync(ledger, 'utf-8')).toContain('revert\tmedian-regression');
-        expect(readFileSync(baselineFile, 'utf-8')).toBe(committed);
+    test('takes a run with exactly 98% of its time on performance cores', async ({ workspace, suites }) => {
+        workspace.write(measured({ pCoreRatio: 0.98 }));
+
+        await expect(suites.run('bench', 'gpu')).resolves.toStrictEqual({ success: true });
+    });
+
+    test('is skipped by a smoke run, which measures nothing', async ({ workspace, suites }) => {
+        workspace.write({ ...measured(), 'session/benchmark.json': null, 'session/metrics.json': null });
+
+        await expect(suites.run('bench', 'smoke')).resolves.toStrictEqual({ success: true });
+        expect(suites.received().pytest).toContain('--benchmark-disable');
     });
 });

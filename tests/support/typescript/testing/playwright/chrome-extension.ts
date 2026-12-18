@@ -151,6 +151,20 @@ class ChromeExtension {
         );
     }
 
+    allowFileAccess(fileAccess: boolean) {
+        return Effect.gen({ self: this }, function* () {
+            const settings = yield* Effect.acquireRelease(
+                Effect.promise(() => this.#context.newPage()),
+                (page) => Effect.promise(() => page.close()),
+            );
+            yield* Effect.promise(() => settings.goto('chrome://extensions'));
+            yield* Effect.promise(() => settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration(${Formatter.formatJson({ extensionId: this.id, fileAccess })})`));
+            const [reloaded] = yield* loadUnpacked(this.#context, this.#devtools, { path: this.#folder });
+            this.#worker = reloaded;
+            yield* waitActivated(reloaded);
+        }).pipe(Effect.scoped, Effect.runPromise);
+    }
+
     // --- [PAGES]
 
     act(page: Page) {
@@ -313,9 +327,16 @@ class ChromeExtension {
         ],
         context: ({ launched }, use) =>
             Effect.gen(function* () {
-                const open = new Set(launched.pages());
+                const browser = yield* Effect.acquireRelease(
+                    Effect.flatMap(Effect.fromNullishOr(launched.browser()), (held) => Effect.promise(() => held.newBrowserCDPSession())),
+                    (session) => Effect.ignoreCause(Effect.promise(() => session.detach())),
+                );
+                const tabs = Effect.promise(() => browser.send('Target.getTargets', { filter: [{ type: 'tab' }] })).pipe(Effect.map(({ targetInfos }) => new Set(targetInfos.map(({ targetId }) => targetId))));
+                const open = yield* tabs;
+                const pages = new Set(launched.pages());
                 yield* Effect.addFinalizer(() => Effect.promise(() => launched.unrouteAll({ behavior: 'ignoreErrors' })));
-                yield* Effect.addFinalizer(() => Effect.forEach(new Set(launched.pages()).difference(open), (page) => Effect.ignoreCause(Effect.promise(() => page.close())), { discard: true }));
+                yield* Effect.addFinalizer(() => Effect.flatMap(tabs, (left) => Effect.forEach(left.difference(open), (targetId) => Effect.ignoreCause(Effect.promise(() => browser.send('Target.closeTarget', { targetId }))), { discard: true })));
+                yield* Effect.addFinalizer(() => Effect.forEach(new Set(launched.pages()).difference(pages), (page) => Effect.ignoreCause(Effect.promise(() => page.close())), { discard: true }));
                 yield* Effect.promise(() => use(launched));
             }).pipe(Effect.scoped, Effect.runPromise),
         extension: ({ context, built: { folder } }, use) =>

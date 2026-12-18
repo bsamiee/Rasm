@@ -1,65 +1,105 @@
 import { assert, it } from '@effect/vitest';
 import { BidiInfo } from '@rasm/typography/text/bidi';
-import { TextDirection } from '@rasm/typography/text/direction';
 import { Span } from '@rasm/typography/text/span';
 import { Array, Function, Option, Order, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('computes UAX #9 base direction, isolates, overrides, L1 line-end reset, and UTF-16 visual order', () => {
-    assert.strictEqual(BidiInfo.base('hello'), 'LTR');
-    assert.strictEqual(BidiInfo.base('مرحبا hello'), 'RTL');
-    assert.strictEqual(BidiInfo.base('\u{2068}مرحبا\u{2069} hello'), 'LTR');
-    assert.strictEqual(BidiInfo.base('12345'), 'LTR');
+it.each([
+    { text: 'hello', direction: 'LTR' },
+    { text: 'مرحبا hello', direction: 'RTL' },
+    { text: 'שלום hello', direction: 'RTL' },
+    { text: '123 مرحبا', direction: 'RTL' },
+    { text: '12345', direction: 'LTR' },
+    { text: '', direction: 'LTR' },
+    { text: '\u{2068}مرحبا\u{2069} hello', direction: 'LTR' },
+    { text: '\u{2066}\u{2067}\u{5D0}\u{2069}\u{2069}\u{628}', direction: 'RTL' },
+    { text: '\u{2069}مرحبا', direction: 'RTL' },
+    { text: '\u{202B}abc', direction: 'LTR' },
+    { text: '1\u{2029}مرحبا', direction: 'LTR' },
+] as const)('takes $direction for $text from its first strong character outside isolates in its first paragraph (UAX #9 P2, P3)', ({ text, direction }) => {
+    assert.strictEqual(BidiInfo.base(text), direction);
+});
 
-    const mixed = BidiInfo.of('abc مرحبا   عالم abc', Option.some('LTR'));
-    assert.strictEqual(mixed.base(), 'LTR');
-    assert.strictEqual(mixed.baseLevel(), 0);
-    assert.deepStrictEqual(mixed.levels.slice(9, 12), [1, 1, 1]);
-    assert.deepStrictEqual(mixed.line(Span.make({ start: 0, end: 12 })).slice(-3), [0, 0, 0]);
+it.each([
+    { codes: [0x05_d0, 0x20, 0x31, 0x2d, 0x32], base: Option.some('LTR' as const), level: 0, levels: [1, 1, 2, 2, 2], order: [2, 3, 4, 1, 0] },
+    { codes: [0x06_1c, 0x20, 0x31, 0x2d, 0x32], base: Option.some('LTR' as const), level: 0, levels: [1, 1, 2, 1, 2], order: [4, 3, 2, 1, 0] },
+    { codes: [0x06_2a, 0x31, 0x2f, 0x32], base: Option.none(), level: 1, levels: [1, 2, 2, 2], order: [1, 2, 3, 0] },
+    { codes: [0x31, 0x28, 0x05_d0, 0x29], base: Option.some('LTR' as const), level: 0, levels: [0, 0, 1, 0], order: [0, 1, 2, 3] },
+    { codes: [0x61, 0x28, 0x06_61, 0x29], base: Option.some('RTL' as const), level: 1, levels: [2, 1, 2, 1], order: [3, 2, 1, 0] },
+    { codes: [0x61, 0x28, 0x62, 0x29, 0x03_31], base: Option.some('RTL' as const), level: 1, levels: [2, 2, 2, 2, 2], order: [0, 1, 2, 3, 4] },
+    { codes: [0x06_61, 0x09, 0x28, 0x06_62, 0x29], base: Option.none(), level: 0, levels: [2, 0, 1, 2, 1], order: [0, 1, 4, 3, 2] },
+    { codes: [0x20_66, 0x29, 0x29, 0x06_61, 0x28, 0x06_27, 0x29], base: Option.some('RTL' as const), level: 1, levels: [1, 2, 2, 4, 3, 3, 3], order: [1, 2, 6, 5, 4, 3, 0] },
+])('resolves the paragraph level, line levels, and visual order of BidiCharacterTest.txt row $codes', ({ codes, base, level, levels, order }) => {
+    const text = String.fromCodePoint(...codes);
+    const info = BidiInfo.of(text, base);
+    assert.deepStrictEqual({ level: info.baseLevel(), levels: info.line(Span.of(text)), order: info.visual(Span.of(text)) }, { level, levels, order });
+});
 
-    const overridden = BidiInfo.of('abcd', Option.some('LTR'), [{ span: Span.make({ start: 1, end: 3 }), direction: 'RTL' }]);
-    assert.strictEqual(overridden.directionAt(0), 'LTR');
-    assert.strictEqual(overridden.directionAt(1), 'RTL');
-    assert.strictEqual(overridden.directionAt(2), 'RTL');
-    assert.strictEqual(overridden.directionAt(3), 'LTR');
-    assert.deepStrictEqual(overridden.visual(Span.of('abcd')), [0, 2, 1, 3]);
+it.each([
+    { text: 'abcd', base: 'LTR' as const, override: { span: Span.make({ start: 1, end: 3 }), direction: 'RTL' as const }, levels: [0, 1, 1, 0], order: [0, 2, 1, 3] },
+    { text: '\u{5D0}\u{5D1}\u{5D2}\u{5D3}', base: 'RTL' as const, override: { span: Span.make({ start: 1, end: 3 }), direction: 'LTR' as const }, levels: [1, 2, 2, 1], order: [3, 1, 2, 0] },
+])('forces $override.direction on [$override.span.start, $override.span.end) of a $base paragraph (UAX #9 X4, X5, X6)', ({ text, base, override, levels, order }) => {
+    const info = BidiInfo.of(text, Option.some(base), [override]);
+    assert.deepStrictEqual({ levels: info.levels, order: info.visual(Span.of(text)) }, { levels, order });
+});
 
-    const astral = BidiInfo.of('\u{1F600} مرحبا', Option.some('LTR'));
-    assert.strictEqual(astral.levels.length, astral.text.length);
-    assert.strictEqual(astral.levels[0], 0);
-    assert.strictEqual(astral.levels[1], 0);
-    assert.strictEqual(astral.directionAt(3), 'RTL');
+it('resolves each paragraph after a paragraph separator to its own level (UAX #9 P1, P2, P3)', () => {
+    assert.deepStrictEqual(
+        BidiInfo.of('hello\u{2029}مرحبا', Option.none()).paragraphs.map(({ span: { start, end }, level }) => ({ start, end, level })),
+        [
+            { start: 0, end: 6, level: 0 },
+            { start: 6, end: 11, level: 1 },
+        ],
+    );
+});
 
-    const multiParagraph = BidiInfo.of('hello\u{2029}مرحبا', Option.none());
-    assert.strictEqual(multiParagraph.paragraphs.length, 2);
-    const [firstParagraph, secondParagraph] = multiParagraph.paragraphs;
-    assert.isDefined(secondParagraph);
-    assert.strictEqual(TextDirection.ofLevel(firstParagraph.level), 'LTR');
-    assert.strictEqual(TextDirection.ofLevel(secondParagraph.level), 'RTL');
+it('repeats the level of a supplementary character on both UTF-16 code units and keeps them in order', () => {
+    const text = '\u{1F600} مرحبا';
+    const info = BidiInfo.of(text, Option.some('LTR'));
+    assert.deepStrictEqual({ levels: info.levels, order: info.visual(Span.of(text)) }, { levels: [0, 0, 0, 1, 1, 1, 1, 1], order: [0, 1, 2, 7, 6, 5, 4, 3] });
+});
+
+it('resets whitespace ending a line to the paragraph level that whitespace inside the paragraph keeps (UAX #9 L1)', () => {
+    const info = BidiInfo.of('abc مرحبا   عالم abc', Option.some('LTR'));
+    const line = Span.make({ start: 0, end: 12 });
+    assert.deepStrictEqual(
+        { paragraph: info.runs(line), line: info.runs(line, line) },
+        {
+            paragraph: [
+                { span: Span.make({ start: 0, end: 4 }), level: 0, direction: 'LTR' },
+                { span: Span.make({ start: 4, end: 12 }), level: 1, direction: 'RTL' },
+            ],
+            line: [
+                { span: Span.make({ start: 0, end: 4 }), level: 0, direction: 'LTR' },
+                { span: Span.make({ start: 4, end: 9 }), level: 1, direction: 'RTL' },
+                { span: Span.make({ start: 9, end: 12 }), level: 0, direction: 'LTR' },
+            ],
+        },
+    );
+});
+
+it.each([
+    { levels: [0, 1, 1, 0], order: [0, 2, 1, 3] },
+    { levels: [1, 2, 2, 1], order: [3, 1, 2, 0] },
+    { levels: [2, 1, 0], order: [1, 0, 2] },
+    { levels: [], order: [] },
+])('reorders items of levels $levels into visual order $order (UAX #9 L2)', ({ levels, order }) => {
+    assert.deepStrictEqual(
+        BidiInfo.reorder(levels.map((level, at) => ({ level, at }))).map(({ at }) => at),
+        order,
+    );
 });
 
 it.prop(
-    'preserves exact UTF-16 length and permutation bijectivity in BidiInfo.visual',
-    {
-        codes: Schema.Array(
-            Schema.Union(
-                [
-                    { minimum: 0x20, maximum: 0x20 },
-                    { minimum: 0x30, maximum: 0x39 },
-                    { minimum: 0x61, maximum: 0x7a },
-                    { minimum: 0x06_27, maximum: 0x06_4a },
-                ].map((range) => Schema.Int.check(Schema.isBetween(range))),
-            ),
-        ).check(Schema.isBetweenLength(1, 24)),
-    },
-    ({ codes }) => {
-        const text = String.fromCodePoint(...codes);
+    'orders every UTF-16 code unit of mixed-direction text exactly once',
+    { characters: Schema.Array(Schema.Literals(['a', 'b', ' ', '1', '2', '(', ')', 'م', 'ر', '\u{5D0}', '\u{1F600}', '\u{2067}', '\u{2069}', '\u{2029}'])).check(Schema.isBetweenLength(1, 24)) },
+    ({ characters }) => {
+        const text = characters.join('');
         const info = BidiInfo.of(text, Option.none());
-        const visual = info.visual(Span.of(text));
-        assert.strictEqual(info.levels.length, text.length);
-        assert.strictEqual(visual.length, text.length);
-        assert.deepStrictEqual(Array.sort(visual, Order.Number), Array.makeBy(text.length, Function.identity));
+        assert.deepStrictEqual(
+            { units: info.levels.length, order: Array.sort(info.visual(Span.of(text)), Order.Number) },
+            { units: text.length, order: Array.makeBy(text.length, Function.identity) },
+        );
     },
-    { arbitrary: { seed: 4301 } },
 );

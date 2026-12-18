@@ -9,7 +9,7 @@ import { UxpHost } from '@rasm/uxp/host';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { Array, Cause, Context, Deferred, Effect, flow, Layer, Option, Ref, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, Context, Deferred, Effect, flow, Layer, Option, Ref, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { RpcSerialization } from 'effect/rpc';
@@ -52,19 +52,10 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     const callbacks = new EventTarget();
     vi.stubGlobal('addEventListener', callbacks.addEventListener.bind(callbacks));
     vi.stubGlobal('removeEventListener', callbacks.removeEventListener.bind(callbacks));
-    yield* Effect.acquireRelease(
-        Effect.sync(() => {
-            native.manifest.mockReturnValue(identity);
-            native.setup.mockImplementation(({ plugin }) => {
-                Deferred.doneUnsafe(created, Effect.promise(plugin.create));
-            });
-        }),
-        () =>
-            Effect.sync(() => {
-                native.manifest.mockReset();
-                native.setup.mockReset();
-            }),
-    );
+    native.manifest.mockReturnValue(identity);
+    native.setup.mockImplementation(({ plugin }) => {
+        Deferred.doneUnsafe(created, Effect.promise(plugin.create));
+    });
     yield* UxpPlugin.serve({
         layer: sockets,
         connect: (manifest) =>
@@ -79,8 +70,8 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
                 dialogs: dialogs(host),
             }),
     }).pipe(Effect.forkScoped);
-    yield* Deferred.await(created).pipe(Effect.timeout('20 seconds'));
-    yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`suite plugin linked to no listener on port ${address.port} within 20 seconds`) }));
+    yield* Deferred.await(created);
+    yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead);
     return { links, host, seen: Ref.get(observed) };
 });
 
@@ -97,7 +88,7 @@ it.live(
         const evaluated = yield* client.evaluate({ code: 'unused', label: 'Run probe' });
         const between = host.level;
         const described = yield* client.describe({});
-        const event = yield* client.events().pipe(Stream.runHead, Effect.timeout('5 seconds'));
+        const event = yield* client.events().pipe(Stream.runHead);
         assert.deepStrictEqual(evaluated, { result: Option.some('suppressed') });
         assert.deepStrictEqual(described.pointer, { tool: 'suppressed' });
         assert.deepStrictEqual(event, Option.some({ name: 'pointer', target: Option.none(), detail: Option.some({ tool: 'interactive' }) }));
@@ -123,7 +114,7 @@ it.live(
         const refusal = ObjectModelError.refused('theme updates')();
         const { links } = yield* dialed(() => Effect.void, Stream.fail(refusal));
         const client = yield* firstClient(links);
-        const failed = yield* client.events().pipe(Stream.runDrain, Effect.flip, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError('events subscription ended with no failure within 20 seconds') }));
+        const failed = yield* client.events().pipe(Stream.runDrain, Effect.flip);
         assert.strictEqual(failed.message, refusal.message);
     }),
 );

@@ -27,14 +27,13 @@ internal static class SymbolFacts {
         for (T? item = seed; item is not null; item = next(item)) yield return item;
     }
 
-    internal static IEnumerable<TNode> TraverseBreadthFirst<TNode>(IEnumerable<TNode> seeds, Func<TNode, IEnumerable<TNode>> next, IEqualityComparer<TNode>? comparer = null) {
-        HashSet<TNode> seen = [with(comparer)];
-        Queue<TNode> pending = new(seeds.Where(seen.Add));
-        while (pending.Count > 0) {
-            TNode node = pending.Dequeue();
-            yield return node;
-            foreach (TNode successor in next(node).Where(seen.Add)) pending.Enqueue(successor);
-        }
+    internal static IEnumerable<TNode> TraverseBreadthFirst<TNode>(IEnumerable<TNode> seeds, Func<TNode, IEnumerable<TNode>> next, IEqualityComparer<TNode>? comparer = null)
+        => Iterate(Frontier<TNode>.After(ImmutableHashSet<TNode>.Empty.WithComparer(comparer), seeds), frontier => Frontier<TNode>.After(frontier.Seen, frontier.Nodes.SelectMany(next)))
+            .SelectMany(static frontier => frontier.Nodes);
+
+    private sealed record Frontier<TNode>(ImmutableHashSet<TNode> Seen, ImmutableArray<TNode> Nodes) {
+        internal static Frontier<TNode>? After(ImmutableHashSet<TNode> seen, IEnumerable<TNode> candidates)
+            => candidates.Distinct(seen.KeyComparer).Where(node => !seen.Contains(node)).ToImmutableArray() is { IsEmpty: false } nodes ? new(seen.Union(nodes), nodes) : null;
     }
 
     internal static IEnumerable<ISymbol> ContainingSymbols(ISymbol? symbol) => Iterate(symbol, static inner => inner.ContainingSymbol);

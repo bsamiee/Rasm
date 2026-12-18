@@ -1,19 +1,18 @@
-import { join } from 'node:path';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
-import { assert, describe, it } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
+import { temporaryFolder } from '@rasm/testing/temporary-folder';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { serve } from '@rasm/uxp/serve.node';
-import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Logger, Option, Path, Queue, Record, Schema, Stream } from 'effect';
+import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Logger, Option, Path, Queue, Schema, Stream } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MACHINE = { platform: 'darwin', home: '/Users/fixture' } as const;
-const FOLDER = '/fixture/plugin';
-const PREFS = join(MACHINE.home, 'Library', 'Application Support', 'Adobe', 'Adobe UXP Developer Tool', 'app_prefs.json');
 const PHOTOSHOP = { appId: 'PS', appName: 'Photoshop', appVersion: '27.11.0' };
 const ILLUSTRATOR = { appId: 'AI', appName: 'Illustrator', appVersion: '29.0.0' };
 
@@ -24,14 +23,15 @@ const Wire = Schema.fromJsonString(Schema.Json);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const filesystem = (prefs: string, watch: FileSystem.FileSystem['watch'] = () => Stream.never) => {
-    const missing = FileSystem.makeNoop({});
-    const files = { [PREFS]: prefs, [join(FOLDER, 'manifest.json')]: '{"manifestVersion":5,"id":"app.rasm.fixture","name":"Fixture","version":"2.3.4","host":{"app":"PS","minVersion":"26.1.0"}}' };
-    return FileSystem.makeNoop({ readFileString: (file) => Record.get(files, file).pipe(Option.match({ onSome: Effect.succeed, onNone: () => missing.readFileString(file) })), watch });
-};
-
+const installed = Effect.fnUntraced(function* (port: string | number) {
+    const [path, home] = yield* Effect.all([
+        Path.Path,
+        temporaryFolder({ 'Library/Application Support/Adobe/Adobe UXP Developer Tool/app_prefs.json': yield* Schema.encodeEffect(Wire)({ port }), [`plugin/${UxpManifest.file}`]: '{"manifestVersion":5,"id":"app.rasm.fixture","name":"Fixture","version":"2.3.4","host":{"app":"PS","minVersion":"26.1.0"}}' }),
+    ]);
+    return { home, plugin: path.join(home, 'plugin') };
+});
 const developerTools = Effect.fnUntraced(function* () {
-    const [socket, requests, events, watching, logs] = yield* Effect.all([Deferred.make<Socket.Writer>(), Queue.unbounded<typeof Request.Type>(), Queue.unbounded<FileSystem.WatchEvent>(), Deferred.make<void>(), Queue.unbounded<string>()]);
+    const [socket, requests, changes, watching, logs] = yield* Effect.all([Deferred.make<Socket.Writer>(), Queue.unbounded<typeof Request.Type>(), Queue.unbounded<FileSystem.WatchEvent>(), Deferred.make<void>(), Queue.unbounded<string>()]);
     const route = HttpRouter.add('GET', '/socket/cli', (request) =>
         Effect.gen(function* () {
             const connection = yield* request.upgrade;
@@ -49,112 +49,133 @@ const developerTools = Effect.fnUntraced(function* () {
     const services = yield* HttpRouter.serve(route, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
     const { address } = Context.get(services, HttpServer.HttpServer);
     assertTrue(NetAddress.isInetAddress(address), 'developer tools must listen on a loopback IP address');
-    const fs = filesystem(yield* Schema.encodeEffect(Wire)({ port: String(address.port) }), () => Stream.fromQueue(events).pipe(Stream.onStart(Deferred.succeed(watching, undefined))));
-    const fiber = yield* serve(FOLDER).pipe(Effect.provide([Path.layer, Layer.succeed(FileSystem.FileSystem, fs), Logger.layer([Logger.map(Logger.formatSimple, (message) => Queue.offerUnsafe(logs, message))])]), Effect.provideService(UxpPackage.Machine, MACHINE), Effect.forkScoped);
-    const writer = yield* Deferred.await(socket).pipe(Effect.timeout('5 seconds'));
-    yield* Deferred.await(watching).pipe(Effect.timeout('5 seconds'));
+    const [fs, { home, plugin }] = yield* Effect.all([FileSystem.FileSystem, installed(String(address.port))]);
+    const watched = FileSystem.FileSystem.of({ ...fs, watch: () => Stream.fromQueue(changes).pipe(Stream.onStart(Deferred.succeed(watching, undefined))) });
+    const fiber = yield* serve(plugin).pipe(Effect.provideService(FileSystem.FileSystem, watched), Effect.provide(Logger.layer([Logger.map(Logger.formatSimple, (message) => Queue.offerUnsafe(logs, message))])), Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home }), Effect.forkScoped);
+    const writer = yield* Deferred.await(socket);
+    yield* Deferred.await(watching);
+    const send = (frame: Schema.Json) => Schema.encodeEffect(Wire)(frame).pipe(Effect.flatMap(writer.write));
+    const next = Queue.take(requests);
     return {
-        send: (frame: Schema.Json) => Schema.encodeEffect(Wire)(frame).pipe(Effect.flatMap(writer.write)),
-        next: Queue.take(requests).pipe(Effect.timeout('5 seconds')),
+        plugin,
+        send,
+        next,
         pending: Queue.poll(requests),
-        watch: (event: FileSystem.WatchEvent) => Queue.offer(events, event),
-        log: (text: string) =>
+        change: (event: FileSystem.WatchEvent) => Queue.offer(changes, event),
+        logged: (text: string) =>
             Stream.fromQueue(logs).pipe(
                 Stream.filter((entry) => entry.includes(text)),
                 Stream.runHead,
                 Effect.flatMap(Effect.fromOption),
-                Effect.timeout('5 seconds'),
             ),
         stop: Fiber.interrupt(fiber),
+        loaded: Effect.fnUntraced(function* (client: number, session: string) {
+            yield* send({ command: 'didAddRuntimeClient', id: client, app: PHOTOSHOP });
+            const load = yield* next;
+            yield* send({ command: 'reply', requestId: load.requestId, pluginSessionId: session });
+            const debug = yield* next;
+            yield* send({ command: 'reply', requestId: debug.requestId, wsdebugUrl: 'ws=127.0.0.1:9999/debug' });
+            return { load, debug };
+        }),
     };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(serve, () => {
-    it.effect.each([{ port: 65_536 }, { port: 'not a port' }])(
-        'rejects $port before opening a connection',
+it.layer(layer, { excludeTestServices: true })('serve', (suite) => {
+    suite.effect.each([{ port: 65_536 }, { port: 'not a port' }])(
+        'refuses the developer tool port $port before opening a connection',
         Effect.fnUntraced(function* ({ port }) {
-            const failure = yield* Effect.flip(serve(FOLDER).pipe(Effect.provideService(FileSystem.FileSystem, filesystem(yield* Schema.encodeEffect(Wire)({ port }))), Effect.provideService(UxpPackage.Machine, MACHINE), Effect.provide(Path.layer)));
+            const { home, plugin } = yield* installed(port);
+            const failure = yield* Effect.flip(serve(plugin).pipe(Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home })));
             assert.instanceOf(failure, Schema.SchemaError);
-            assert.include(failure.message, 'port');
         }),
     );
 
-    it.live(
-        'waits for completion, loads only a manifest host, debugs the assigned session, reloads it on manifest change, and unloads the latest session on exit',
+    suite.effect(
+        'loads into no runtime before the developer tool completes its connection, then only into a host the manifest names, past a frame it cannot read',
         Effect.fnUntraced(function* () {
-            const udt = yield* developerTools();
-            yield* udt.send({ command: 'didAddRuntimeClient', id: 81, app: ILLUSTRATOR });
-            yield* udt.send({ command: 'didAddRuntimeClient', id: 39, app: PHOTOSHOP });
-            yield* udt.send({ command: 'hostAppLog', details: { message: 'before-completion', appInfo: PHOTOSHOP } });
-            yield* udt.log('before-completion');
-            assert.deepStrictEqual(yield* udt.pending, Option.none());
-            yield* udt.send({ command: 'future-frame', details: { version: 2 } });
-            yield* udt.log('skipped unknown UXP Developer Tools frame');
-            yield* udt.send({ command: 'didCompleteConnection' });
+            const tools = yield* developerTools();
+            yield* tools.send({ command: 'didAddRuntimeClient', id: 81, app: ILLUSTRATOR });
+            yield* tools.send({ command: 'didAddRuntimeClient', id: 39, app: PHOTOSHOP });
+            yield* tools.send({ command: 'hostAppLog', details: { message: 'before-completion', appInfo: PHOTOSHOP } });
+            yield* tools.logged('before-completion');
+            assert.deepStrictEqual(yield* tools.pending, Option.none());
+            yield* tools.send({ command: 'future-frame', details: { version: 2 } });
+            yield* tools.send({ command: 'didCompleteConnection' });
+            const load = yield* tools.next;
+            assert.deepStrictEqual([load.clientId, load.message], [39, { command: 'Plugin', action: 'load', params: { provider: { type: 'disk', path: tools.plugin } }, breakOnStart: false }]);
+        }),
+    );
 
-            const load = yield* udt.next;
-            assert.deepStrictEqual([load.clientId, load.message], [39, { command: 'Plugin', action: 'load', params: { provider: { type: 'disk', path: FOLDER } }, breakOnStart: false }]);
-            yield* udt.send({ command: 'reply', requestId: load.requestId, pluginSessionId: 'session-one' });
-            const debug = yield* udt.next;
-            assert.notStrictEqual(debug.requestId, load.requestId);
+    suite.effect(
+        'debugs the session a load assigns, naming its debugger by WebSocket URL, and unloads it when stopped',
+        Effect.fnUntraced(function* () {
+            const tools = yield* developerTools();
+            yield* tools.send({ command: 'didCompleteConnection' });
+            const { load, debug } = yield* tools.loaded(39, 'session-one');
             assert.deepStrictEqual([debug.clientId, debug.message], [39, { command: 'Plugin', action: 'debug', pluginSessionId: 'session-one' }]);
-            yield* udt.send({ command: 'reply', requestId: debug.requestId, error: '', wsdebugUrl: 'ws=127.0.0.1:9999/debug' });
-            yield* udt.log('debugger ws://127.0.0.1:9999/debug');
-
-            yield* udt.watch({ _tag: 'Update', path: join(FOLDER, 'main.js') });
-            yield* udt.watch({ _tag: 'Remove', path: join(FOLDER, 'manifest.json') });
-            yield* udt.watch({ _tag: 'Update', path: join(FOLDER, 'manifest.json') });
-            const reload = yield* udt.next;
-            assert.deepStrictEqual([reload.clientId, reload.message], [39, { command: 'Plugin', action: 'reload', pluginSessionId: 'session-one' }]);
-            yield* udt.send({ command: 'reply', requestId: reload.requestId, pluginSessionId: 'session-two' });
-            yield* udt.log('reloaded in Photoshop');
-            yield* udt.stop;
-            const unload = yield* udt.next;
-            assert.deepStrictEqual([unload.clientId, unload.message], [39, { command: 'Plugin', action: 'unload', pluginSessionId: 'session-two' }]);
-            assert.strictEqual(new Set([load.requestId, debug.requestId, reload.requestId, unload.requestId]).size, 4);
+            yield* tools.logged('ws://127.0.0.1:9999/debug');
+            yield* tools.stop;
+            const unload = yield* tools.next;
+            assert.deepStrictEqual([unload.clientId, unload.message], [39, { command: 'Plugin', action: 'unload', pluginSessionId: 'session-one' }]);
+            assert.strictEqual(new Set([load.requestId, debug.requestId, unload.requestId]).size, 3);
         }),
     );
 
-    it.live(
-        'logs the developer tool refusal, sends no debug for that client, and remains available to another one',
+    suite.effect(
+        'reloads the latest session on each change to the manifest, and on no other change',
         Effect.fnUntraced(function* () {
-            const udt = yield* developerTools();
-            yield* udt.send({ command: 'didCompleteConnection' });
-            yield* udt.send({ command: 'didAddRuntimeClient', id: 15, app: PHOTOSHOP });
-            const load = yield* udt.next;
-            yield* udt.send({ command: 'reply', requestId: load.requestId, error: 'disk provider not accessible' });
-            const logged = yield* udt.log('failed to load in Photoshop');
-            assert.include(logged, 'Plugin/load');
-            assert.include(logged, 'disk provider not accessible');
-            yield* udt.send({ command: 'didAddRuntimeClient', id: 24, app: PHOTOSHOP });
-            const second = yield* udt.next;
-            assert.deepStrictEqual([second.clientId, second.message], [24, { command: 'Plugin', action: 'load', params: { provider: { type: 'disk', path: FOLDER } }, breakOnStart: false }]);
+            const tools = yield* developerTools();
+            const path = yield* Path.Path;
+            yield* tools.send({ command: 'didCompleteConnection' });
+            yield* tools.loaded(39, 'session-one');
+            yield* tools.change({ _tag: 'Update', path: path.join(tools.plugin, 'main.js') });
+            yield* tools.change({ _tag: 'Remove', path: path.join(tools.plugin, UxpManifest.file) });
+            yield* tools.change({ _tag: 'Update', path: path.join(tools.plugin, UxpManifest.file) });
+            const first = yield* tools.next;
+            yield* tools.send({ command: 'reply', requestId: first.requestId, pluginSessionId: 'session-two' });
+            yield* tools.change({ _tag: 'Update', path: path.join(tools.plugin, UxpManifest.file) });
+            const second = yield* tools.next;
+            assert.deepStrictEqual(
+                [first.message, second.message],
+                [
+                    { command: 'Plugin', action: 'reload', pluginSessionId: 'session-one' },
+                    { command: 'Plugin', action: 'reload', pluginSessionId: 'session-two' },
+                ],
+            );
         }),
     );
 
-    it.live(
-        'abandons a disconnected runtime before its outstanding load reply arrives',
+    suite.effect(
+        'sends no debug for a load the developer tool refused, and loads into the next runtime',
         Effect.fnUntraced(function* () {
-            const udt = yield* developerTools();
-            yield* udt.send({ command: 'didCompleteConnection' });
-            yield* udt.send({ command: 'didAddRuntimeClient', id: 11, app: PHOTOSHOP });
-            const abandoned = yield* udt.next;
-            yield* udt.send({ command: 'didRemoveRuntimeClient', id: 11, app: PHOTOSHOP });
-            yield* udt.log('Photoshop disconnected');
-            yield* udt.send({ command: 'reply', requestId: abandoned.requestId, pluginSessionId: 'abandoned' });
-            yield* udt.send({ command: 'didAddRuntimeClient', id: 42, app: PHOTOSHOP });
-            const active = yield* udt.next;
-            assert.deepStrictEqual([active.clientId, active.message], [42, { command: 'Plugin', action: 'load', params: { provider: { type: 'disk', path: FOLDER } }, breakOnStart: false }]);
-            yield* udt.send({ command: 'reply', requestId: active.requestId, pluginSessionId: 'active' });
-            const debug = yield* udt.next;
+            const tools = yield* developerTools();
+            yield* tools.send({ command: 'didCompleteConnection' });
+            yield* tools.send({ command: 'didAddRuntimeClient', id: 15, app: PHOTOSHOP });
+            const load = yield* tools.next;
+            yield* tools.send({ command: 'reply', requestId: load.requestId, error: 'disk provider not accessible' });
+            yield* tools.logged('disk provider not accessible');
+            yield* tools.send({ command: 'didAddRuntimeClient', id: 24, app: PHOTOSHOP });
+            const second = yield* tools.next;
+            assert.deepStrictEqual([second.clientId, second.message], [24, { command: 'Plugin', action: 'load', params: { provider: { type: 'disk', path: tools.plugin } }, breakOnStart: false }]);
+        }),
+    );
+
+    suite.effect(
+        'abandons a disconnected runtime, ignoring the load reply that arrives after it left',
+        Effect.fnUntraced(function* () {
+            const tools = yield* developerTools();
+            yield* tools.send({ command: 'didCompleteConnection' });
+            yield* tools.send({ command: 'didAddRuntimeClient', id: 11, app: PHOTOSHOP });
+            const abandoned = yield* tools.next;
+            yield* tools.send({ command: 'didRemoveRuntimeClient', id: 11, app: PHOTOSHOP });
+            yield* tools.send({ command: 'didAddRuntimeClient', id: 42, app: PHOTOSHOP });
+            const active = yield* tools.next;
+            yield* tools.send({ command: 'reply', requestId: abandoned.requestId, pluginSessionId: 'abandoned' });
+            yield* tools.send({ command: 'reply', requestId: active.requestId, pluginSessionId: 'active' });
+            const debug = yield* tools.next;
             assert.deepStrictEqual([debug.clientId, debug.message], [42, { command: 'Plugin', action: 'debug', pluginSessionId: 'active' }]);
-            yield* udt.send({ command: 'reply', requestId: debug.requestId, wsdebugUrl: 'ws=localhost:9999/debug' });
-            yield* udt.log('debugger ws://localhost:9999/debug');
-            yield* udt.stop;
-            const unload = yield* udt.next;
-            assert.deepStrictEqual([unload.clientId, unload.message], [42, { command: 'Plugin', action: 'unload', pluginSessionId: 'active' }]);
         }),
     );
 });

@@ -7,6 +7,7 @@ import { Toml } from 'effect/encoding';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CONFIG_FILES = ['.cargo/config.toml', '.cargo/config'] as const;
+const HOST_TRIPLES: Record.ReadonlyRecord<string, string> = { 'darwin:arm64': 'aarch64-apple-darwin', 'darwin:x64': 'x86_64-apple-darwin', 'linux:x64': 'x86_64-unknown-linux-gnu', 'linux:arm64': 'aarch64-unknown-linux-gnu', 'win32:x64': 'x86_64-pc-windows-msvc', 'win32:arm64': 'aarch64-pc-windows-msvc' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,10 +19,15 @@ const ConfigLayer = Schema.Struct({
     registries: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ index: Schema.optionalKey(Schema.String) }))),
 });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const hostTriple = () => Record.get(HOST_TRIPLES, `${process.platform}:${process.arch}`);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const CargoConfig = {
     files: CONFIG_FILES,
+    hostTriple,
     envVars: ['CARGO_BUILD_TARGET', 'CARGO_RESOLVER_FEATURE_UNIFICATION', 'CARGO_UNSTABLE_FEATURE_UNIFICATION', 'CARGO_RESOLVER_LOCKFILE_PATH', 'CLIPPY_CONF_DIR', 'CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR', 'RUSTUP_TOOLCHAIN', 'CARGO_BUILD_WARNINGS'] as const,
     load: Effect.fnUntraced(function* <E = never, R = never>(workspaceRoot: string, cwd: string, read: (file: string) => Effect.Effect<Option.Option<string>, E, R>, readEnv: (name: string) => Option.Option<string> = (name) => Option.liftPredicate(process.env[name] ?? '', String.isNonEmpty)) {
         const directory = resolve(workspaceRoot, cwd);
@@ -48,7 +54,7 @@ const CargoConfig = {
             targetDir: pickPath(['CARGO_TARGET_DIR', 'CARGO_BUILD_TARGET_DIR'], (d) => d.build?.['target-dir'], 'target'),
             lockfile: pickPath(['CARGO_RESOLVER_LOCKFILE_PATH'], (d) => d.resolver?.['lockfile-path'], 'Cargo.lock'),
             targets: pickValue('CARGO_BUILD_TARGET', (d) => d.build?.target).pipe(
-                Option.map((value) => Array.ensure(value)),
+                Option.map((value) => Array.ensure(value).map((spec) => (spec === 'host-tuple' ? Option.getOrElse(hostTriple(), () => spec) : spec))),
                 Option.filter(Array.isReadonlyArrayNonEmpty<string>),
                 Option.match({
                     onNone: (): readonly { readonly folder: readonly string[]; readonly spec: string | undefined }[] => [{ folder: Array.empty<string>(), spec: undefined }],

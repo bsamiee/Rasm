@@ -5,12 +5,10 @@
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
-        "@fontsource-variable/inter": "catalog:",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "harfbuzzjs": "catalog:",
-        "vitest": "catalog:",
-        "woff-lib": "catalog:"
+        "vitest": "catalog:"
     }
 }

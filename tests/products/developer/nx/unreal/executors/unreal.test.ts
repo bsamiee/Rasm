@@ -1,13 +1,12 @@
-import { chmodSync, existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ZipFile } from 'node:zlib';
 import plugin from '@rasm/nx-unreal';
 import { unreal } from '@rasm/nx-unreal/executors/unreal/executor';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter } from 'effect';
+import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-
-const { it } = Workspace;
 
 vi.mock(import('node:process'), async (actual) => {
     const platform: NodeJS.Platform = 'darwin';
@@ -17,94 +16,119 @@ vi.mock(import('node:process'), async (actual) => {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MARKER = { FileVersion: 3, Version: 1, VersionName: '1.2.3', FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000', Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }] };
+const NATIVE = { ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } };
+const PACKAGE = '.artifacts/unreal/Marker/package/5.6/Marker';
+const PASSING = 'printf %s \'{"tests":[{"fullTestPath":"Marker.Lights","state":"Success"}]}\' > "$reports/index.json"';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-const listed = (workspace: Workspace, archive: string) => {
-    const opened = ZipFile.openSync(join(workspace.root, archive));
-    const entries = [...opened.keys()].toSorted();
-    opened.closeSync();
-    return entries;
-};
+const decodeDescriptor = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ EngineVersion: Schema.String })));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-unreal:unreal executor', () => {
-    it('builds nx.packages via cmake CLI without nested nx, runs Fab checks, packs a per-engine zip with EngineVersion rewritten, and installs to external hosts', async ({ workspace }) => {
+const it = Workspace.it
+    .extend('running', ({ workspace }) => async (target: string, files: Readonly<Record<string, string | null>> = {}, project = 'Marker') => {
+        const graph = await workspace
+            .write({
+                '.gitignore': '.artifacts\n.bin\n*.log\n',
+                'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
+                'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
+                'Plugins/Marker/Marker.uplugin': Formatter.formatJson(MARKER),
+                'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
+                'libs/native/project.json': '{ "name": "native_lib" }',
+                'libs/native/CMakePresets.json': '{ "version": 10 }',
+                ...files,
+            })
+            .graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
+        return workspace.execute(unreal, { graph, project, target });
+    })
+    .extend('editing', ({ workspace }) => (editor: string) => {
+        workspace.commands({ 'RunUBT.sh': 'true' }, { folder: 'Engine/Engine/Build/BatchFiles' }).commands({ 'UnrealEditor-Cmd': `for word in "$@"; do case "$word" in -ReportExportPath=*) reports="\${word#-ReportExportPath=}" ;; esac; done\nmkdir -p "$reports"\n${editor}` }, { folder: 'Engine/Engine/Binaries/Mac' });
+    });
+
+describe('build', () => {
+    it('installs each native package under the engine host folder, then packages the plug-in per engine release', async ({ workspace, running }) => {
         const log = join(workspace.root, 'commands.log');
-        vi.stubEnv('FIXTURE_LOG', log);
-        workspace.commands({ cmake: [String.raw`printf "cmake %s\n" "$*" >> "$FIXTURE_LOG"`, 'case "$1" in', '  --install) shift; shift; shift; mkdir -p "$1/lib" && printf "lib" > "$1/lib/native.a" ;;', 'esac'].join('\n') });
-        workspace.write({
-            '.gitignore': '.artifacts\n.bin\n*.log\n',
-            'CMakePresets.json': '{ "version": 8 }',
-            'libs/native/project.json': '{ "name": "native_lib" }',
-            'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
-            'Engine/Engine/Build/BatchFiles/RunUAT.sh': [
-                '#!/bin/sh',
-                String.raw`printf "RunUAT %s\n" "$*" >> "$FIXTURE_LOG"`,
-                'for arg in "$@"; do case "$arg" in -Package=*) pkg="${arg#-Package=}" ;; esac; done',
-                'mkdir -p "$pkg/Source/ThirdParty/Native/Mac/lib"',
-                'printf "lib" > "$pkg/Source/ThirdParty/Native/Mac/lib/native.a"',
-                String.raw`printf "*\n" > "$pkg/Source/ThirdParty/Native/Mac/.gitignore"`,
-            ].join('\n'),
-            'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib', target: 'install', configuration: 'unreal' } } } }),
-            'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
-        });
-        chmodSync(join(workspace.root, 'Engine/Engine/Build/BatchFiles/RunUAT.sh'), 0o755);
-        const graph = await workspace.graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
+        workspace.commands({ cmake: `printf '%s %s\n' "$UNREAL_ENGINE_ROOT" "$1" >> '${log}'\n[ "$1" != --install ] || { mkdir -p "$4/lib" && printf lib > "$4/lib/native.a"; }` }).commands({ 'RunUAT.sh': `printf '%s\n' "$*" >> '${log}'` }, { folder: 'Engine/Engine/Build/BatchFiles' });
 
-        await workspace.execute(unreal, { graph, project: 'Marker', target: 'build' });
-        await workspace.execute(unreal, { graph, project: 'Marker', target: 'check' });
-        await workspace.execute(unreal, { graph, project: 'Marker', target: 'pack' });
-        await workspace.execute(unreal, { graph, project: 'Marker', target: 'install' });
+        await running('build', { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE) });
 
-        const archive = '.artifacts/unreal/Marker/archive/Marker-5.6.zip';
-        const commands = readFileSync(log, 'utf-8').trim().split('\n');
+        const engine = join(workspace.root, 'Engine');
 
-        expect(commands.some((line) => line.startsWith('cmake --preset unreal'))).toBe(true);
-        expect(commands.some((line) => line.startsWith('RunUAT BuildPlugin'))).toBe(true);
-        expect(listed(workspace, archive)).toStrictEqual(['Marker/Marker.uplugin', 'Marker/Source/Marker/Marker.cpp', 'Marker/Source/ThirdParty/Native/Mac/lib/native.a']);
-        expect(existsSync(join(workspace.root, 'Game/Plugins/Marker/Source/ThirdParty/Native/Mac/lib/native.a'))).toBe(true);
+        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([`${engine} --preset`, `${engine} --build`, `${engine} --install`, `BuildPlugin -Plugin=${join(workspace.root, 'Plugins/Marker/Marker.uplugin')} -Package=${join(workspace.root, PACKAGE)} -StrictIncludes`, '']);
+        expect(['lib/native.a', '.gitignore'].map((file) => readFileSync(join(workspace.root, 'Plugins/Marker/Source/ThirdParty/Native/Mac', file), 'utf-8'))).toStrictEqual(['lib', '*\n']);
     });
 
-    it('reports Fab rule violations on check when copyright headers or FabURL are missing', async ({ workspace }) => {
-        workspace.write({
-            'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
-            'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Bad", "Enabled": true }] }',
-            'Game/Plugins/Bad/Bad.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.0.0", "Modules": [{ "Name": "Bad" }] }',
-            'Game/Plugins/Bad/Source/Bad/Bad.cpp': 'int bad() { return 1; }\n',
-        });
-        const graph = await workspace.graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
+    it.for([
+        { case: 'a project whose engine lacks Build.version', project: 'Game', files: { 'Engine/Engine/Build/Build.version': null }, refusal: /Game\.uproject: missing .*Build\.version/v },
+        { case: 'a native package installing outside the plug-in', project: 'Marker', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { '../Outside': { project: 'native_lib' } } } }) }, refusal: /native package destination \.\.\/Outside escapes the plug-in directory/v },
+    ])('refuses $case', async ({ project, files, refusal }, { running }) => {
+        await expect(running('build', files, project)).rejects.toSatisfy(matchError(refusal));
+    });
+});
 
-        await expect(workspace.execute(unreal, { graph, project: 'Bad', target: 'check' })).rejects.toThrow(/^Game\/Plugins\/Bad\/Bad\.uplugin: refused/v);
+describe('check', () => {
+    it('passes a plug-in meeting each Fab rule, a folder FilterPlugin.ini lists included', async ({ running }) => {
+        await expect(running('check', { 'Plugins/Marker/Docs/guide.txt': 'guide', 'Plugins/Marker/Config/FilterPlugin.ini': '[FilterPlugin]\n/Docs/...\n' })).resolves.toStrictEqual({ success: true });
     });
 
-    it('installs into available enabling hosts when another enabling host engine is absent and excludes generated ThirdParty .gitignore from Fab archives', async ({ workspace }) => {
-        workspace.write({
-            '.gitignore': '.artifacts\n',
-            'libs/native/project.json': '{ "name": "native_lib" }',
-            'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
-            'GamePresent/GamePresent.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            'GameMissing/GameMissing.uproject': '{ "FileVersion": 3, "EngineAssociation": "../NoEngine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } }),
-            'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
-            'Plugins/Marker/Source/ThirdParty/Native/Mac/.gitignore': '*\n',
-            '.artifacts/unreal/Marker/package/5.6/Marker/Source/ThirdParty/Native/Mac/lib/native.a': 'lib',
+    it.for([
+        { rule: '4.3.6.1.b', case: 'a source file opening with no copyright line', files: { 'Plugins/Marker/Source/Marker/Bare.cpp': 'int bare() { return 1; }\n' } },
+        { rule: '4.3.6.1.b', case: 'a copyright line naming Epic Games', files: { 'Plugins/Marker/Source/Marker/Epic.h': '// Copyright Epic Games, Inc. All Rights Reserved.\n' } },
+        { rule: '4.3.6.1.c', case: 'a descriptor declaring no module', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, Modules: [] }) } },
+        { rule: '4.3.6.1.e', case: 'an installer in the plug-in', files: { 'Plugins/Marker/Resources/setup.exe': 'installer' } },
+        { rule: '4.3.6.b', case: 'a module listing no platform', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, Modules: [{ Name: 'Marker', Type: 'Runtime' }] }) } },
+        { rule: '4.3.6.c', case: 'a descriptor stating no FabURL', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, FabURL: undefined }) } },
+        { rule: '4.3.6.d', case: 'an enabled plug-in of the workspace', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, Plugins: [{ Name: 'Shared', Enabled: true }] }), 'Plugins/Shared/Shared.uplugin': '{ "FileVersion": 3 }' } },
+        { rule: '4.3.7.1.c', case: 'a file name holding a space', files: { 'Plugins/Marker/Resources/read me.txt': 'notes' } },
+        { rule: '4.3.7.3.a', case: 'build output in the plug-in', files: { 'Plugins/Marker/Binaries/Mac/Marker.dylib': 'library' } },
+        { rule: '4.3.7.3.b', case: 'a folder FilterPlugin.ini does not list', files: { 'Plugins/Marker/Docs/guide.txt': 'guide' } },
+        { rule: '4.3.7.3.c', case: 'an archived path of 171 characters', files: { [`Plugins/Marker/Source/Marker/${'a'.repeat(146)}.txt`]: 'long' } },
+        { rule: '4.3.7.3.d', case: 'a native package outside Source/ThirdParty', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { 'Source/Native': { project: 'native_lib' } } } }), [`${PACKAGE}/Source/Native/lib/native.a`]: 'lib' } },
+    ])('refuses $case under Fab rule $rule', async ({ rule, files }, { running }) => {
+        await expect(running('check', files)).rejects.toSatisfy(matchError(new RegExp(String.raw`^Plugins/Marker/Marker\.uplugin: refused[\s\S]*\(Fab ${RegExp.escape(rule)}\)`, 'v')));
+    });
+});
+
+describe('pack', () => {
+    it('archives the plug-in per engine with the native libraries it packaged, EngineVersion set to that engine, and no generated .gitignore', async ({ workspace, running }) => {
+        await running('pack', { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), 'Plugins/Marker/Source/ThirdParty/Native/Mac/.gitignore': '*\n', [`${PACKAGE}/Source/ThirdParty/Native/Mac/lib/native.a`]: 'lib', [`${PACKAGE}/Source/ThirdParty/Native/Mac/.gitignore`]: '*\n' });
+
+        const opened = ZipFile.openSync(join(workspace.root, '.artifacts/unreal/Marker/archive/Marker-5.6.zip'));
+        const archived = [[...opened.keys()].toSorted(), decodeDescriptor(opened.getSync('Marker/Marker.uplugin').contentSync().toString('utf-8')).EngineVersion];
+        opened.closeSync();
+
+        expect(archived).toStrictEqual([['Marker/Marker.uplugin', 'Marker/Source/Marker/Marker.cpp', 'Marker/Source/ThirdParty/Native/Mac/lib/native.a'], '5.6.0']);
+    });
+});
+
+describe('install', () => {
+    it('installs the package of its engine into each project enabling the plug-in, skipping one whose engine is absent', async ({ workspace, running }) => {
+        await running('install', {
+            'Game/Game.uproject': null,
+            'Present/Present.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
+            'Absent/Absent.uproject': '{ "FileVersion": 3, "EngineAssociation": "../NoEngine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
+            [`${PACKAGE}/Binaries/Mac/Marker.dylib`]: 'library',
         });
-        const graph = await workspace.graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
 
-        await workspace.execute(unreal, { graph, project: 'Marker', target: 'pack' });
-        await workspace.execute(unreal, { graph, project: 'Marker', target: 'install' });
+        expect([...workspace.files('.artifacts')].filter((file) => file.includes('Marker.dylib')).toSorted()).toStrictEqual(['Present/Plugins/Marker/Binaries/Mac/Marker.dylib']);
+    });
+});
 
-        expect(listed(workspace, '.artifacts/unreal/Marker/archive/Marker-5.6.zip')).toStrictEqual(['Marker/Marker.uplugin', 'Marker/Source/Marker/Marker.cpp', 'Marker/Source/ThirdParty/Native/Mac/lib/native.a']);
-        expect(existsSync(join(workspace.root, 'GamePresent/Plugins/Marker/Source/ThirdParty/Native/Mac/lib/native.a'))).toBe(true);
-        expect(existsSync(join(workspace.root, 'GameMissing/Plugins/Marker'))).toBe(false);
+describe('test', () => {
+    it('passes where each enabling editor reports every automation test succeeding', async ({ editing, running }) => {
+        editing(PASSING);
+
+        await expect(running('test')).resolves.toStrictEqual({ success: true });
     });
 
-    it('refuses to build Unreal project when associated engine lacks Engine/Build/Build.version', async ({ workspace }) => {
-        const graph = await workspace.write({ 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Lights", "Enabled": true }] }\n', 'Game/Plugins/Lights/Lights.uplugin': '{ "FileVersion": 3, "Version": 1, "VersionName": "1.2.3" }\n' }).graph(plugin);
+    it.for([
+        { case: 'a test fails', editor: PASSING.replace('Success', 'Fail'), refusal: /Marker\.Lights Fail/v },
+        { case: 'the editor writes no report', editor: 'true', refusal: /automation failed/v },
+        { case: 'the editor exits with a failure after a passing report', editor: `${PASSING}\nexit 1`, refusal: /automation failed/v },
+    ])('refuses where $case', async ({ editor, refusal }, { editing, running }) => {
+        editing(editor);
 
-        await expect(workspace.execute(unreal, { graph, project: 'Game', target: 'build' })).rejects.toThrow(new RegExp(`^${RegExp.escape(join(workspace.root, 'Game/Game.uproject'))}: missing \\(${RegExp.escape(join(workspace.root, 'Engine/Engine/Build/Build.version'))}\\)`, 'u'));
+        await expect(running('test')).rejects.toSatisfy(matchError(refusal));
     });
 });

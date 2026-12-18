@@ -6,7 +6,7 @@ import plugin from '@rasm/nx-typescript';
 import { typegen } from '@rasm/nx-typescript/executors/typegen/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option } from 'effect';
-import { describe, expect } from 'vitest';
+import { expect } from 'vitest';
 
 const { it } = Workspace;
 
@@ -29,26 +29,24 @@ const CONFIG_MANIFEST = Option.fromUndefinedOr(findPackageJSON('@cloudflare/conf
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('Worker binding type generation executor', () => {
-    it.for([false, true])('generates SDK declarations with runtime types set to %s and leaves identical output in place', async (includeRuntime, { workspace }) => {
-        const graph = await workspace.install(CONFIG_MANIFEST).write(EDGE).graph(plugin);
-        const task = { graph, project: 'edge', target: 'typegen' };
-        const outputPath = 'apps/edge/.cloudflare/types/index.d.ts';
-        const output = join(workspace.root, outputPath);
-        const options = { includeRuntime };
+it.for([false, true])('writes Worker binding declarations with runtime types %s, leaving an identical file untouched', async (includeRuntime, { workspace }) => {
+    const graph = await workspace.install(CONFIG_MANIFEST).write(EDGE).graph(plugin);
+    const task = { graph, project: 'edge', target: 'typegen' };
+    const outputPath = 'apps/edge/.cloudflare/types/index.d.ts';
+    const output = join(workspace.root, outputPath);
+    const options = { includeRuntime };
 
-        expect(Workspace.outputs(task)).toStrictEqual([outputPath]);
+    expect(Workspace.outputs(task)).toStrictEqual([outputPath]);
 
-        await workspace.execute(typegen, task, options);
+    await workspace.execute(typegen, task, options);
 
-        const declaration = readFileSync(output, 'utf-8');
+    const declaration = readFileSync(output, 'utf-8');
 
-        expect(declaration).toContain('import("@cloudflare/config").InferEnv<');
-        expect(declaration.includes('// Begin runtime types')).toBe(includeRuntime);
+    expect(declaration).toContain('import("@cloudflare/config").InferEnv<');
+    expect(declaration.includes('// Begin runtime types')).toBe(includeRuntime);
 
-        utimesSync(output, 0, 0);
+    utimesSync(output, 0, 0);
 
-        await expect(workspace.execute(typegen, task, options)).resolves.toStrictEqual({ success: true });
-        expect(statSync(output).mtimeMs).toBe(0);
-    });
+    await expect(workspace.execute(typegen, task, options)).resolves.toStrictEqual({ success: true });
+    expect(statSync(output).mtimeMs).toBe(0);
 });

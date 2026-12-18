@@ -1,13 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizePath, type ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { runTests } from '@rasm/nx-dotnet/executors/test/executor';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/analyzer';
+import { test } from '#/msbuild-analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -125,10 +124,10 @@ it.for([
 });
 
 describe('TRX report validation and restore skipping', () => {
-    it('skips redundant dotnet restore when assetsFile exists and restores only when absent', async ({ trxWorkspace }) => {
-        using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-skip-restore-'));
-        const log = join(fixture.path, 'verbs.log');
-        const sample = join(fixture.path, 'sample.trx');
+    it('skips redundant dotnet restore when assetsFile exists and restores only when absent', async ({ trxWorkspace, scratch }) => {
+        const folder = scratch('dotnet-skip-restore-');
+        const log = join(folder, 'verbs.log');
+        const sample = join(folder, 'sample.trx');
         writeFileSync(sample, trx());
         trxWorkspace.commands(
             {
@@ -140,7 +139,7 @@ mkdir -p "$2/application/net10.0_arm64" "$2/application/net11.0_arm64"
 cp '${sample}' "$2/application/net10.0_arm64/test.trx"
 cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
             },
-            { folder: fixture.path },
+            { folder },
         );
 
         await expect(trxWorkspace.execute(runTests, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' })).resolves.toStrictEqual({ success: true });
@@ -161,10 +160,10 @@ cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
         { case: 'aborted run', report: trx({ outcome: 'Aborted' }), error: /Aborted/v },
         { case: 'one missing framework report', report: undefined, error: /net11\.0/v },
         { case: 'report in another project’s folder', report: trx(), projectName: 'different-project', error: /net11\.0/v },
-    ])('rejects $case after a successful process and a valid sibling report', async ({ report, projectName = 'application', error }, { trxWorkspace }) => {
-        using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-reports-'));
-        const first = join(fixture.path, 'first.trx');
-        const second = join(fixture.path, 'second.trx');
+    ])('rejects $case after a successful process and a valid sibling report', async ({ report, projectName = 'application', error }, { trxWorkspace, scratch }) => {
+        const folder = scratch('dotnet-reports-');
+        const first = join(folder, 'first.trx');
+        const second = join(folder, 'second.trx');
         writeFileSync(first, trx());
         [report].filter((written) => written !== undefined).forEach((written) => writeFileSync(second, written));
         trxWorkspace.commands(
@@ -181,15 +180,15 @@ if [ -f '${second}' ]; then
     cp '${second}' "$second/.test.TRX"
 fi`,
             },
-            { folder: fixture.path },
+            { folder },
         );
 
         await expect(trxWorkspace.execute(runTests, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' })).rejects.toThrow(error);
     });
 
-    it('does not let a duplicate VSTest result replace another framework’s report', async ({ trxWorkspace }) => {
-        using fixture = mkdtempDisposableSync(join(tmpdir(), 'dotnet-reports-'));
-        const sample = join(fixture.path, 'sample.trx');
+    it('does not let a duplicate VSTest result replace another framework’s report', async ({ trxWorkspace, scratch }) => {
+        const folder = scratch('dotnet-reports-');
+        const sample = join(folder, 'sample.trx');
         writeFileSync(sample, trx());
         trxWorkspace.commands(
             {
@@ -207,7 +206,7 @@ if [ "$framework" = net10.0 ]; then
     cp '${sample}' "$out/test.trx"
 fi`,
             },
-            { folder: fixture.path },
+            { folder },
         );
         vi.stubEnv('DOTNET_TEST_RUNNER', 'VSTest');
 

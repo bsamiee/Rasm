@@ -1,51 +1,52 @@
-import { assert, it } from '@effect/vitest';
+import { assert, layer } from '@effect/vitest';
 import { render } from '@rasm/aftereffects/render';
+import { ObjectModelError } from '@rasm/object-model/errors';
+import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
+import { hostValue } from '@rasm/testing/adobe/host-value';
 import { Effect } from 'effect';
-import { Host } from '#/fake-application';
+import { vi } from 'vitest';
+import { FakeAfterEffects } from '#/fake-after-effects';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-const unavailable = (): never => {
-    throw new Error('file operations belong to the host');
-};
-const WRITTEN: Parameters<typeof render>[1] = {
-    nativePath: '/plugin/frame.png',
-    name: 'frame.png',
-    url: 'file:///plugin/frame.png',
-    isEntry: true,
-    isFile: true,
-    isFolder: false,
-    get provider() {
-        return unavailable();
-    },
-    get mode() {
-        return unavailable();
-    },
-    copyTo: unavailable,
-    moveTo: unavailable,
-    delete: unavailable,
-    getMetadata: unavailable,
-    read: unavailable,
-    write: unavailable,
-};
+const WRITTEN = hostValue<Parameters<typeof render>[1]>({ nativePath: '/plugin/frame.png' });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect('waits for a full-resolution frame before restoring the original preview resolution', () => {
-    const { comp, run } = Host.hosted();
-    return Effect.gen(function* () {
-        yield* render(Host.requested('/project/item[0]'), WRITTEN);
-        assert.deepStrictEqual(comp.saveFrameToPng.mock.calls, [[7.5, '/plugin/frame.png']]);
-        assert.deepStrictEqual(comp.wait.mock.results, [{ type: 'return', value: [1, 1] }]);
-        assert.deepStrictEqual(comp.resolutionFactor, [2, 4]);
-    }).pipe(run);
-});
+layer(FakeAfterEffects.layer, { buildPerTest: true })('render', (it) => {
+    it.effect(
+        'saves the frame at the current time in full resolution, then restores the preview resolution',
+        Effect.fnUntraced(function* () {
+            const { comp } = yield* FakeAfterEffects;
+            const preview = comp.resolutionFactor;
+            yield* render(yield* Specifier.parse('/project/item[0]'), WRITTEN);
+            assert.deepStrictEqual(comp.frames, [{ time: comp.time, path: WRITTEN.nativePath, resolution: [1, 1] }]);
+            assert.deepStrictEqual(comp.resolutionFactor, preview);
+        }),
+    );
 
-it.effect('rejects a folder as a frame render target', () =>
-    Effect.gen(function* () {
-        const failed = yield* Effect.flip(render(Host.requested('/project/item[2]'), WRITTEN));
-        assert.instanceOf(failed, SearchError);
-        assert.deepStrictEqual([failed.reason._tag, failed.subject], ['Missing', 'CompItem']);
-    }).pipe(Host.hosted().run),
-);
+    it.effect(
+        'restores the preview resolution of a composition that cannot save its frame',
+        Effect.fnUntraced(function* () {
+            const { comp } = yield* FakeAfterEffects;
+            const preview = comp.resolutionFactor;
+            vi.spyOn(comp, 'saveFrameToPng').mockImplementation(() => {
+                throw new Error('disk is full');
+            });
+            const failed = yield* Effect.flip(render(yield* Specifier.parse('/project/item[0]'), WRITTEN));
+            assert.instanceOf(failed, ObjectModelError);
+            assert.strictEqual(failed.reason._tag, 'Refused');
+            assert.deepStrictEqual(comp.resolutionFactor, preview);
+        }),
+    );
+
+    it.effect(
+        'refuses a folder, which has no frame',
+        Effect.fnUntraced(function* () {
+            const failed = yield* Effect.flip(render(yield* Specifier.parse('/project/item[2]'), WRITTEN));
+            assert.instanceOf(failed, SearchError);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject], ['Missing', 'CompItem']);
+        }),
+    );
+});

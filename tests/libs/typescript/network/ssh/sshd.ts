@@ -1,30 +1,12 @@
-import { connect, type NetConnectOpts } from 'node:net';
+import { BoundSocket } from 'node:net';
 import { layer } from '@effect/platform-node/NodeServices';
-import { fromReadable } from '@effect/platform-node/NodeStream';
 import { it } from '@effect/vitest';
-import { ExitError } from '@rasm/process/errors';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
-import { SshError } from '@rasm/ssh/errors';
 import { containerImages } from '@rasm/testing/container-images';
-import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, pipe, Record, Schema, Stream, String } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { Array, Cause, Context, Effect, FileSystem, Layer, Path, Queue, Record, Schema, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { GenericContainer, Wait } from 'testcontainers';
-import { inject } from 'vitest';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-interface SshdEndpoint {
-    readonly inside: number;
-    readonly dial: { readonly host: string; readonly port: number };
-}
-
-declare module 'vitest' {
-    interface ProvidedContext {
-        readonly sshd: { readonly controlUrl: string; readonly files: { readonly client: string; readonly server: string; readonly authority: string; readonly certified: string; readonly certificate: string }; readonly trusted: string; readonly signer: string; readonly name: string; readonly served: SshdEndpoint };
-    }
-}
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -40,62 +22,10 @@ const policy = [
     ).flat(),
 ];
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const ExecResponse = Schema.Struct({ exitCode: Schema.Int, stdout: Schema.String, output: Schema.String });
-const EndpointResponse = Schema.Struct({ inside: Schema.Int, dial: Schema.Struct({ host: Schema.String, port: Schema.Int }) });
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
     make: Effect.gen(function* () {
-        const [fs, path, spawner, http] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, HttpClient.HttpClient]);
-        const held = inject('sshd');
-        const post = <A>(route: string, body: Schema.Json, answer: Schema.Codec<A, Schema.Json>) =>
-            HttpClientRequest.post(`${held.controlUrl}${route}`).pipe(
-                HttpClientRequest.bodyJson(body),
-                Effect.flatMap(http.execute),
-                Effect.flatMap(HttpClientResponse.schemaBodyJson(answer)),
-                Effect.mapError((cause) => new Cause.UnknownError(cause, `sshd control request failed: ${route}`)),
-            );
-        const exec = (...words: readonly string[]) =>
-            post('/exec', { words }, ExecResponse).pipe(
-                Effect.filterOrFail(
-                    ({ exitCode }) => exitCode === 0,
-                    ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
-                ),
-                Effect.map(({ stdout }) => stdout),
-            );
-        const scratch = Effect.acquireRelease(exec('mktemp', '-d').pipe(Effect.map(String.trim)), (made) => Effect.ignore(exec('rm', '-rf', made)));
-        const client = Effect.gen(function* () {
-            const folder = yield* fs.makeTempDirectoryScoped();
-            const ssh = yield* SshClient.make(folder);
-            const closeMasters = Effect.flatMap(
-                fs.readDirectory(folder),
-                Effect.forEach((name) => Effect.ignore(spawner.exitCode(ChildProcess.make('ssh', ['-O', 'exit', '-S', path.join(folder, name, 'control'), '--', name], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }))), { concurrency: 'unbounded', discard: true }),
-            );
-            yield* Effect.addFinalizer(() => Effect.ignore(closeMasters));
-            return { ssh, folder };
-        });
-        return {
-            files: held.files,
-            trusted: held.trusted,
-            signer: held.signer,
-            principal,
-            name: held.name,
-            served: held.served,
-            port: Effect.acquireRelease(post('/port/acquire', {}, EndpointResponse), ({ inside }) => Effect.ignore(post('/port/release', { inside }, Schema.Json))),
-            startSshd: (inside: number) => Effect.acquireRelease(exec('/usr/sbin/sshd', '-p', `${inside}`, ...policy), () => Effect.ignore(exec('pkill', '-KILL', '-f', `^sshd: /usr/sbin/sshd -p ${inside} `))),
-            scratch,
-            hostFor: (name: string, fields: Readonly<Record<string, unknown>> = {}) =>
-                Schema.decodeEffect(Destination)({ name, user: 'root', ...held.served.dial, identity: { _tag: 'Key', file: held.files.client }, trust: { _tag: 'HostKeys', keys: [held.trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields }),
-            client,
-        };
-    }),
-}) {
-    // --- [LAYERS]
-
-    static readonly boot = Effect.gen(function* () {
         const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
         const keys = yield* fs.makeTempDirectoryScoped();
         const keygen = (...args: readonly string[]) =>
@@ -108,55 +38,67 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         yield* Effect.forEach([files.client, files.server, files.authority, files.certified], (file) => keygen('-t', 'ed25519', '-N', '', '-C', '', '-f', file), { concurrency: 'unbounded' });
         yield* Effect.all([keygen('-s', files.authority, '-I', 'client', '-n', 'root', `${files.certified}.pub`), keygen('-s', files.authority, '-I', 'server', '-h', '-n', principal, `${files.server}.pub`)], { concurrency: 'unbounded' });
         yield* fs.rename(`${files.certified}-cert.pub`, files.certificate);
-        const readPublicKey = (file: string) => Effect.map(fs.readFileString(`${file}.pub`), String.trim);
-        const [trusted, signer, authorized] = yield* Effect.all([readPublicKey(files.server), readPublicKey(files.authority), readPublicKey(files.client)]);
-        const defined = new GenericContainer(containerImages.sshd)
-            .withExposedPorts(served, ...spare)
-            .withTmpFs({ '/tmp': 'rw' })
-            .withCopyFilesToContainer([
-                { source: files.server, target: '/keys/server', mode: 0o600 },
-                { source: `${files.server}-cert.pub`, target: '/keys/server-cert.pub' },
-                { source: `${files.authority}.pub`, target: '/keys/authority.pub' },
-            ])
-            .withCopyContentToContainer([{ content: `${authorized}\n`, target: '/keys/authorized' }])
-            .withEntrypoint(['/usr/sbin/sshd'])
-            .withCommand(['-D', '-e', '-p', `${served}`, ...policy])
-            .withWaitStrategy(Wait.forLogMessage(`Server listening on 0.0.0.0 port ${served}.`));
-        const container = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => defined.start(), catch: (cause) => new Cause.UnknownError(cause, 'sshd container failed to start') }));
-        const mappedPort = (inside: number): SshdEndpoint => ({ inside, dial: { host: container.getHost(), port: container.getMappedPort(inside) } });
-        return { container, files, trusted, signer, spare, mappedPort, served: mappedPort(served) };
-    });
-
-    static readonly describe = it.layer(Layer.effect(Sshd, Sshd.make).pipe(Layer.provideMerge([layer, FetchHttpClient.layer])), { excludeTestServices: true, concurrent: true });
-
-    // --- [OBSERVATIONS]
-
-    static readonly openProbe = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8Array = new Uint8Array()) {
-        const first = yield* Deferred.make<Option.Option<string>>();
-        const answers = fromReadable({
-            evaluate: () => {
-                const socket = connect(options);
-                socket.write(sent);
-                return socket;
-            },
-        });
-        const read = Stream.runForEach(answers, (chunk) => Deferred.succeed(first, Option.some(new TextDecoder('latin1').decode(chunk))));
-        const closed = yield* read.pipe(Effect.matchEffect({ onSuccess: () => Deferred.succeed(first, Option.some('')), onFailure: () => Deferred.succeed(first, Option.none()) }), Effect.forkScoped);
-        return { first: yield* Deferred.await(first), closed: Fiber.join(closed) };
-    });
-    static readonly probe = (options: NetConnectOpts, sent?: Uint8Array) => Effect.map(Sshd.openProbe(options, sent), ({ first }) => first).pipe(Effect.scoped);
-    static readonly classify = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        Effect.match(effect, {
-            onSuccess: () => 'reached',
-            onFailure: (error) =>
-                Match.value<unknown>(error).pipe(
-                    Match.when(Schema.is(ExitError), ({ reason }) => ExitError.fields.reason.match(reason, { Exited: ({ code }) => `Exit ${code}`, Signaled: ({ signal }) => `Signal ${signal}` })),
-                    Match.when(Schema.is(SshError), ({ reason }) => reason._tag),
-                    Match.orElse(Formatter.format),
+        const publicKey = (file: string) => Effect.map(fs.readFileString(`${file}.pub`), String.trim);
+        const [trusted, signer, authorized] = yield* Effect.all([publicKey(files.server), publicKey(files.authority), publicKey(files.client)]);
+        const container = yield* Effect.acquireDisposable(
+            Effect.tryPromise({
+                try: () =>
+                    new GenericContainer(containerImages.sshd)
+                        .withExposedPorts(served, ...spare)
+                        .withTmpFs({ '/tmp': 'rw' })
+                        .withCopyFilesToContainer([
+                            { source: files.server, target: '/keys/server', mode: 0o600 },
+                            { source: `${files.server}-cert.pub`, target: '/keys/server-cert.pub' },
+                            { source: `${files.authority}.pub`, target: '/keys/authority.pub' },
+                        ])
+                        .withCopyContentToContainer([{ content: `${authorized}\n`, target: '/keys/authorized' }])
+                        .withEntrypoint(['/usr/sbin/sshd'])
+                        .withCommand(['-D', '-e', '-p', `${served}`, ...policy])
+                        .withWaitStrategy(Wait.forLogMessage(`Server listening on 0.0.0.0 port ${served}.`))
+                        .start(),
+                catch: (cause) => new Cause.UnknownError(cause, 'sshd container failed to start'),
+            }),
+        );
+        const exec = (...words: readonly string[]) =>
+            Effect.tryPromise({ try: () => container.exec([...words]), catch: (cause) => new Cause.UnknownError(cause, `${words.join(' ')} failed to start in the container`) }).pipe(
+                Effect.filterOrFail(
+                    ({ exitCode }) => exitCode === 0,
+                    ({ exitCode, output }) => new Cause.UnknownError(output, `${words.join(' ')} exited ${exitCode} in the container: ${output}`),
                 ),
-        });
-    static readonly readLine = (handle: ChildProcessSpawner.ChildProcessHandle, subject: string) =>
-        pipe(handle.stdout, Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(handle.exitCode, (code) => Effect.fail(new Cause.UnknownError(code, `${subject} exited ${code} before it printed a line`))) })));
+                Effect.map(({ stdout }) => stdout),
+            );
+        const endpoint = (inside: number) => ({ inside, dial: { host: container.getHost(), port: container.getMappedPort(inside) } });
+        const free = yield* Queue.bounded<number>(spare.length);
+        yield* Queue.offerAll(free, spare);
+        return {
+            files,
+            trusted,
+            signer,
+            principal,
+            name: container.getHostname(),
+            served: endpoint(served),
+            unbound: Effect.acquireDisposable(Effect.sync(() => new BoundSocket({ host: '127.0.0.1' }))).pipe(
+                Effect.map((socket) => socket.address().port),
+                Effect.scoped,
+            ),
+            port: Effect.acquireRelease(Queue.take(free), (inside) => Queue.offer(free, inside)).pipe(Effect.map(endpoint)),
+            startSshd: (inside: number) => Effect.acquireRelease(exec('/usr/sbin/sshd', '-p', `${inside}`, ...policy), () => Effect.ignore(exec('pkill', '-KILL', '-f', `^sshd: /usr/sbin/sshd -p ${inside} `))),
+            scratch: Effect.acquireRelease(exec('mktemp', '-d').pipe(Effect.map(String.trim)), (made) => Effect.ignore(exec('rm', '-rf', made))),
+            destination: (name: string, fields: Readonly<Record<string, unknown>> = {}) =>
+                Schema.decodeEffect(Destination)({ name, user: 'root', ...endpoint(served).dial, identity: { _tag: 'Key', file: files.client }, trust: { _tag: 'HostKeys', keys: [trusted] }, route: { _tag: 'Direct', preferred: [] }, persist: 30_000, ...fields }),
+            client: Effect.gen(function* () {
+                const folder = yield* fs.makeTempDirectoryScoped();
+                yield* Effect.addFinalizer(() =>
+                    fs
+                        .readDirectory(folder)
+                        .pipe(Effect.flatMap(Effect.forEach((name) => Effect.ignore(spawner.exitCode(ChildProcess.make('ssh', ['-O', 'exit', '-S', path.join(folder, name, 'control'), '--', name], { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }))), { concurrency: 'unbounded', discard: true })), Effect.ignore),
+                );
+                return { ssh: yield* SshClient.make(folder), folder };
+            }),
+        };
+    }),
+}) {
+    static readonly describe = it.layer(Layer.effect(Sshd, Sshd.make).pipe(Layer.provideMerge(layer)), { excludeTestServices: true, concurrent: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

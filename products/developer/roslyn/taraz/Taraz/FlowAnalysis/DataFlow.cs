@@ -460,16 +460,16 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 lowered.SelectMany(static block => block).OfType<IFlowAnonymousFunctionOperation>().ToLookup(static ISymbol (lambda) => lambda.Symbol, SymbolEqualityComparer.Default));
         }
 
-        private static IEnumerable<IOperation> InEvaluationOrder(IOperation root) {
-            Stack<IOperation> pending = new([root]);
-            Stack<IOperation> evaluated = new();
-            while (pending.Count > 0) {
-                IOperation operation = pending.Pop();
-                evaluated.Push(operation);
-                foreach (IOperation child in operation.ChildOperations) pending.Push(child);
-            }
+        private static IEnumerable<IOperation> InEvaluationOrder(IOperation root)
+            => Iterate(new Walk(ImmutableStack.Create((Operation: root, Expanded: false)), null), static walk => walk.Next()).Select(static walk => walk.Evaluated).OfType<IOperation>();
 
-            return evaluated;
+        private sealed record Walk(ImmutableStack<(IOperation Operation, bool Expanded)> Pending, IOperation? Evaluated) {
+            internal Walk? Next() => Pending.IsEmpty ? null : Visit(Pending.Peek());
+
+            private Walk Visit((IOperation Operation, bool Expanded) top)
+                => top.Expanded
+                    ? new(Pending.Pop(), top.Operation)
+                    : new(top.Operation.ChildOperations.Reverse().Aggregate(Pending.Pop().Push((top.Operation, true)), static (stack, child) => stack.Push((child, false))), null);
         }
     }
 
@@ -522,7 +522,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
         private readonly ConcurrentDictionary<(IOperation Site, object Key), (ImmutableArray<IOperation> Writes, bool FromEntry)> _results = new();
 
-        private readonly Dictionary<Step, BigInteger> _entryBits = [];
+        private readonly ImmutableDictionary<Step, BigInteger> _entryBits;
 
         internal ReachingWrites(Graph graph, Func<IOperation, IEnumerable<object>> keys, CancellationToken token) {
             token.ThrowIfCancellationRequested();
@@ -539,13 +539,12 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 static group => group.Aggregate(BigInteger.Zero, static (mask, row) => mask | row.Bit));
             ILookup<(int Block, int Index), Transfer> transfers = rows.Where(static row => row.Write is not null)
                 .ToLookup(static row => (row.Block, row.Index), row => new Transfer(masks[row.Key], row.Bit));
-            ImmutableArray<Transfer> TransfersOf(ImmutableArray<IOperation> block, int ordinal) {
-                ImmutableArray<Transfer>.Builder prefixes = ImmutableArray.CreateBuilder<Transfer>(block.Length + 1);
-                prefixes.Add(default);
-                for (int index = 0; index < block.Length; index++)
-                    prefixes.Add(transfers[(ordinal, index)].Aggregate(prefixes[index], static (first, second) => first.Then(second)));
-                return prefixes.MoveToImmutable();
-            }
+            ImmutableArray<Transfer> TransfersOf(ImmutableArray<IOperation> block, int ordinal)
+                => [
+                    .. Iterate(new Prefix(0, default), prefix => prefix.Length < block.Length
+                        ? new Prefix(prefix.Length + 1, transfers[(ordinal, prefix.Length)].Aggregate(prefix.Transfer, static (first, second) => first.Then(second)))
+                        : null).Select(static prefix => prefix.Transfer),
+                ];
 
             _transfers = [.. graph.Layout.Operations.Select(TransfersOf)];
             ImmutableArray<Transfer> exceptions = [
@@ -553,19 +552,12 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                     .Where(static row => Raises(row.Operation) || row.Operation is IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out })
                     .Aggregate(new Transfer(BigInteger.MinusOne, BigInteger.Zero), (joined, row) => joined.Join(_transfers[ordinal][row.Index]))),
             ];
-            _entryBits[graph.Entry] = rows.Where(static row => row.Write is null).Aggregate(BigInteger.One, static (bits, row) => bits | row.Bit);
-            Queue<Step> pending = new([graph.Entry]);
-            while (pending.Count > 0) {
-                Step step = pending.Dequeue();
-                token.ThrowIfCancellationRequested();
-                foreach (Edge edge in step.Successors) {
-                    BigInteger before = _entryBits.TryGetValue(edge.To, out BigInteger bits) ? bits : BigInteger.Zero;
-                    BigInteger after = before | (edge.IsException ? exceptions[step.Block] : _transfers[step.Block][^1]).Apply(_entryBits[step]);
-                    if (after == before) continue;
-                    _entryBits[edge.To] = after;
-                    pending.Enqueue(edge.To);
-                }
-            }
+            _entryBits = Iterate(
+                    new Propagation(
+                        ImmutableDictionary<Step, BigInteger>.Empty.Add(graph.Entry, rows.Where(static row => row.Write is null).Aggregate(BigInteger.One, static (bits, row) => bits | row.Bit)),
+                        ImmutableQueue.Create(graph.Entry)),
+                    state => state.Next((step, edge) => edge.IsException ? exceptions[step.Block] : _transfers[step.Block][^1], token))
+                .Last().EntryBits;
         }
 
         internal (ImmutableArray<IOperation> Writes, bool FromEntry) At(IOperation site, object key) => _results.GetOrAdd((site, key), Find);
@@ -579,6 +571,19 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 .Aggregate(BigInteger.Zero, static (union, bits) => union | bits);
             ImmutableArray<(IOperation? Write, BigInteger Bit)> writes = [.. _writes[query.Key].DefaultIfEmpty((null, BigInteger.One)).Where(row => !(row.Bit & reaching).IsZero)];
             return ([.. writes.Select(static row => row.Write).OfType<IOperation>().Distinct()], writes.Any(static row => row.Write is null));
+        }
+
+        private sealed record Prefix(int Length, Transfer Transfer);
+
+        private sealed record Propagation(ImmutableDictionary<Step, BigInteger> EntryBits, ImmutableQueue<Step> Pending) {
+            internal Propagation? Next(Func<Step, Edge, Transfer> transfer, CancellationToken token)
+                => Pending.IsEmpty ? null : token.IsCancellationRequested ? throw new OperationCanceledException(token) : Visit(Pending.Peek(), transfer);
+
+            private Propagation Visit(Step step, Func<Step, Edge, Transfer> transfer)
+                => step.Successors.Aggregate(this with { Pending = Pending.Dequeue() }, (current, edge) => current.Reach(edge.To, transfer(step, edge).Apply(current.EntryBits[step])));
+
+            private Propagation Reach(Step target, BigInteger bits)
+                => (bits & ~EntryBits.GetValueOrDefault(target)).IsZero ? this : new(EntryBits.SetItem(target, EntryBits.GetValueOrDefault(target) | bits), Pending.Enqueue(target));
         }
     }
 

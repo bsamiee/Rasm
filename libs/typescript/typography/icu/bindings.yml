@@ -19,18 +19,6 @@ rule:
     inside: { stopBy: end, kind: class_declaration, has: { field: name, regex: '^CleanupArena$' } }
 fix: DiplomatBufferFinalizer.register(self, Array.prototype.forEach.bind(self.#items, (item) => item.free()))
 ---
-id: utf8-write
-language: JavaScript
-rule:
-    pattern: const result = TEXT_ENCODER.encodeInto($TEXT, $TARGET)
-fix: $TARGET.set(TEXT_ENCODER.encode($TEXT))
----
-id: utf8-write-assertion
-language: JavaScript
-rule:
-    pattern: console.assert($$$, "UTF-8 write error")
-fix: ''
----
 id: code-points
 language: JavaScript
 rule:

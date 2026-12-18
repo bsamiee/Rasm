@@ -1,96 +1,66 @@
+import { FsTree } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-claude-code';
 import ClaudeCodeVersionActions from '@rasm/nx-claude-code/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect, type Record } from 'effect';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { FsTree } from 'nx/src/generators/tree';
-import { describe, expect } from 'vitest';
+import { Formatter } from 'effect';
+import { expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { it } = Workspace;
-
-const MANIFEST_FILE = 'plugins/claude/delegate/.claude-plugin/plugin.json';
-
-const manifestText = (version: string) => `{\n    "name": "delegate",\n    "version": "${version}",\n    "description": "Delegate"\n}\n`;
+const MANIFEST = 'plugins/delegate/.claude-plugin/plugin.json';
+const MARKETPLACE = 'catalog/marketplace.json';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openVersionActions = Effect.fnUntraced(function* (workspace: Workspace, files: Record.ReadonlyRecord<string, string>, project: string) {
-    const graph = yield* Effect.promise(() => workspace.write({ 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', ...files }).graph(plugin));
+const manifest = (version: string) => `{\n    "name": "delegate",\n    "version": "${version}",\n    "description": "Delegate"\n}\n`;
+const marketplace = (source: object, row: object = {}) =>
+    Formatter.formatJson(
+        {
+            name: 'acme',
+            plugins: [
+                { name: 'code', source: './plugins/code' },
+                { name: 'delegate', ...row, source, description: 'Delegate' },
+            ],
+        },
+        { space: 4 },
+    );
+
+const test = Workspace.it.extend('versioned', ({ workspace }) => async (files: Parameters<typeof workspace.write>[0]) => {
+    workspace.write({ [MANIFEST]: manifest('1.0.0'), 'plugins/delegate/package.json': '{ "name": "@acme/delegate", "private": true }', ...files });
+    workspace.committed()('remote', 'add', 'origin', 'https://github.com/acme/tools.git');
+    const graph = await workspace.graph(plugin, { marketplace: MARKETPLACE });
     const tree = new FsTree(workspace.root, false);
-    const actions = yield* Effect.promise(() => Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph, project, release: readNxJson(workspace.root).release }));
-    return { actions, tree };
+    const actions = await Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph, project: '@acme/delegate' });
+    return { tree, update: (version: string) => actions.updateProjectVersion(tree, version) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-claude-code version actions', () => {
-    it('writes plugin.json and the archive url of the marketplace its options name, using ReleaseVersion and GitHub remote slug, dropping sha256 and version', async ({ workspace }) => {
-        const marketplace = `{
-    "name": "rasm",
-    "plugins": [
-        {
-            "name": "code",
-            "source": "./plugins/shared/code"
-        },
-        {
-            "name": "delegate",
-            "version": "0.1.0",
-            "source": {
-                "source": "archive",
-                "url": "https://github.com/acme/repo/releases/download/%40rasm/delegate%400.1.0/delegate.zip",
-                "sha256": "deadbeef"
-            },
-            "description": "Delegate"
-        }
-    ]
-}
-`;
-        workspace.write({ 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'plugins/claude/delegate/package.json': '{ "name": "@rasm/delegate", "private": true }', [MANIFEST_FILE]: manifestText('0.1.0'), 'custom/marketplace.json': marketplace });
-        const git = workspace.committed();
-        git('remote', 'add', 'origin', 'https://github.com/bsamiee/Rasm.git');
-        const graph = await workspace.graph(plugin, { marketplace: 'custom/marketplace.json' });
-        const tree = new FsTree(workspace.root, false);
-        const actions = await Workspace.versionActions(ClaudeCodeVersionActions, { tree, graph, project: '@rasm/delegate', release: readNxJson(workspace.root).release });
+test('moves the manifest and the release archive its marketplace row downloads, dropping the checksum and version of the former archive', async ({ versioned }) => {
+    const { tree, update } = await versioned({ [MARKETPLACE]: marketplace({ source: 'archive', url: 'https://github.com/former/tools/releases/download/%40acme/delegate%401.0.0/delegate.zip', sha256: 'deadbeef' }, { version: '1.0.0' }) });
 
-        const logs = await actions.updateProjectVersion(tree, '0.2.0');
+    await update('1.1.0');
 
-        expect(logs).toStrictEqual([`Updated ${MANIFEST_FILE}`, 'Updated custom/marketplace.json']);
-        expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(manifestText('0.2.0'));
-        await expect(actions.readCurrentVersionFromSourceManifest(tree)).resolves.toStrictEqual({ currentVersion: '0.2.0', manifestPath: MANIFEST_FILE });
-        expect(tree.read('custom/marketplace.json', 'utf-8')).toBe(`{
-    "name": "rasm",
-    "plugins": [
-        {
-            "name": "code",
-            "source": "./plugins/shared/code"
-        },
-        {
-            "name": "delegate",
-            "source": {
-                "source": "archive",
-                "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/delegate%400.2.0/delegate.zip"
-            },
-            "description": "Delegate"
-        }
-    ]
-}
-`);
-        await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toBeNull();
-    });
+    expect([MANIFEST, MARKETPLACE].map((file) => tree.read(file, 'utf-8'))).toStrictEqual([manifest('1.1.0'), marketplace({ source: 'archive', url: 'https://github.com/acme/tools/releases/download/%40acme/delegate%401.1.0/delegate.zip' })]);
+});
 
-    it('refuses prerelease versions without writing', async ({ workspace }) => {
-        const { actions, tree } = await Effect.runPromise(openVersionActions(workspace, { [MANIFEST_FILE]: manifestText('1.0.0') }, 'delegate'));
+test.for([
+    { listing: 'its folder in the marketplace', files: { [MARKETPLACE]: marketplace({ source: 'directory', path: './plugins/delegate' }) } },
+    { listing: 'no marketplace', files: {} },
+])('moves the manifest alone for a plugin with $listing', async ({ files }, { versioned }) => {
+    const { tree, update } = await versioned(files);
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(`${MANIFEST_FILE}: mismatch (field version, expected major.minor.patch, actual 1.1.0-beta.0)`);
-        expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(manifestText('1.0.0'));
-    });
+    await update('1.1.0');
 
-    it('does not partially write plugin.json when marketplace.json fails to decode', async ({ workspace }) => {
-        const { actions, tree } = await Effect.runPromise(openVersionActions(workspace, { [MANIFEST_FILE]: manifestText('1.0.0'), '.claude-plugin/marketplace.json': '{ invalid' }, 'delegate'));
+    expect(tree.listChanges().map(({ path, content }) => [path, content?.toString()])).toStrictEqual([[MANIFEST, manifest('1.1.0')]]);
+});
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow('.claude-plugin/marketplace.json: undecodable');
-        expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(manifestText('1.0.0'));
-    });
+test.for([
+    { input: 'a prerelease, which Claude Code plugins do not take', version: '1.1.0-beta.0', files: {}, refusal: /plugin\.json: mismatch .*1\.1\.0-beta\.0/v },
+    { input: 'a marketplace cut short', version: '1.1.0', files: { [MARKETPLACE]: '{ "name": "acme"' }, refusal: /^catalog\/marketplace\.json: undecodable/v },
+])('refuses $input without writing any file', async ({ version, files, refusal }, { versioned }) => {
+    const { tree, update } = await versioned(files);
+
+    await expect(update(version)).rejects.toThrow(refusal);
+    expect(tree.listChanges()).toStrictEqual([]);
 });

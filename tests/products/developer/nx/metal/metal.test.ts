@@ -3,33 +3,31 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
-import { describe, expect } from 'vitest';
-
-const { it } = Workspace;
+import { expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const METAL_CONFIG = fileURLToPath(new URL('../../../../../.config/metal.cfg', import.meta.url));
-const METAL_RUNNER = fileURLToPath(new URL('metal.ts', import.meta.resolve('@rasm/nx-metal')));
+const { it } = Workspace;
+const LIBRARY = 'shaders/varying.metal';
+const UNIT = 'shaders/main.metal';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-metal static analysis and AIR recursion checks', () => {
-    it('re-checks a Metal translation unit when an included shader changes and excludes markdown edits', ({ workspace }) => {
-        const library = 'shaders/varying.metal';
-        const unit = 'shaders/main.metal';
-        const args = [METAL_RUNNER, `--config=${METAL_CONFIG}`, '--header=shaders/**/*', '--', unit, library];
-        const baseline = spawnSync(
-            ...workspace
-                .write({
-                    [library]: '#include <metal_stdlib>\ninline auto shade_value() -> float { return 1.0F; }\n',
-                    [unit]: '#include <metal_stdlib>\n#include "varying.metal"\n[[kernel]] void write_value(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = shade_value(); }\n',
-                })
-                .spawned(execPath, args, { encoding: 'utf-8' }),
-        );
-        const incremental = spawnSync(...workspace.write({ [library]: '#include <metal_stdlib>\ninline auto shade_value() -> metal::float2 { return metal::float2(1.0F); }\n' }).spawned(execPath, args, { encoding: 'utf-8', env: { NX_METAL_INPUTS: Formatter.formatJson([library]) } }));
-
-        expect([baseline.status, incremental.status]).toStrictEqual([0, 1]);
-        expect(incremental.stderr).toContain(`${unit}:3:`);
+it.for([
+    { case: 'with no NX_METAL_INPUTS, every unit', inputs: undefined, status: 1 },
+    { case: 'the unit including a changed shader', inputs: Formatter.formatJson([LIBRARY]), status: 1 },
+    { case: 'no unit for a changed Markdown file under the header globs', inputs: Formatter.formatJson(['shaders/notes.md']), status: 0 },
+    { case: 'no unit where no file changed', inputs: '[]', status: 0 },
+])('analyzes $case', ({ inputs, status }, { workspace }) => {
+    workspace.write({
+        '.config/metal.cfg': '-ffp-contract=off\n',
+        [LIBRARY]: '#include <metal_stdlib>\ninline auto shade_value() -> metal::float2 { return metal::float2(1.0F); }\n',
+        [UNIT]: '#include <metal_stdlib>\n#include "varying.metal"\n[[kernel]] void write_value(device float* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = shade_value(); }\n',
+        'shaders/notes.md': '# varying\n',
     });
+
+    const ran = spawnSync(...workspace.spawned(execPath, [fileURLToPath(new URL('metal.ts', import.meta.resolve('@rasm/nx-metal'))), '--config=.config/metal.cfg', '--header=shaders/**/*', '--', UNIT, LIBRARY], { encoding: 'utf-8', env: inputs === undefined ? {} : { NX_METAL_INPUTS: inputs } }));
+
+    expect(ran.status).toBe(status);
+    expect(ran.stderr.includes(`${UNIT}:3:`)).toBe(status === 1);
 });

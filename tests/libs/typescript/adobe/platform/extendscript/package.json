@@ -11,7 +11,7 @@
         "@rasm/search": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
-        "acorn": "catalog:",
+        "@vscode/debugprotocol": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
     },

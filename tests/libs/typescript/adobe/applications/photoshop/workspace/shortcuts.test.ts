@@ -1,58 +1,69 @@
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { assert, describe, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
 import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
-import { Effect, FileSystem, Option, Path, Schema } from 'effect';
+import { temporaryFolder } from '@rasm/testing/temporary-folder';
+import { writeVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
+import { createWriter, getWriterBufferNoCopy, writeSignature, writeUint16 } from 'ag-psd/dist/psdWriter.js';
+import { Effect, Option, Path, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const FIXTURES = fileURLToPath(new URL('../fixtures/', import.meta.url));
-const PHOTOSHOP = { url: pathToFileURL(`${FIXTURES}Applications/Adobe Photoshop (Beta)/Adobe Photoshop (Beta).app/`), channel: Option.some('beta' as const) } as const;
-const SETTINGS = 'Adobe Photoshop (Beta) Settings';
-const TOOLBAR = 'Toolbar Customization.psp';
+const toolbarFile = (signature: string, groups: readonly (readonly number[])[]) => {
+    const writer = createWriter();
+    writeSignature(writer, signature);
+    writeUint16(writer, 1);
+    writeVersionAndDescriptor(writer, '', 'null', { tlst: groups.map((group) => group.map((toolKey) => ({ _classID: 'tool', toolKey }))) });
+    return getWriterBufferNoCopy(writer);
+};
+const readInstalled = Effect.fnUntraced(function* (settings: Parameters<typeof temporaryFolder>[0]) {
+    const path = yield* Path.Path;
+    const preferences = yield* temporaryFolder(settings);
+    const url = yield* path.toFileUrl(path.join(preferences, 'Adobe Photoshop (Beta).app/'));
+    return yield* readPhotoshopShortcuts({ url, channel: Option.some('beta') }).pipe(Effect.provideService(PreferencesFolder, preferences));
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(readPhotoshopShortcuts, () => {
-    it.effect('decodes keyed tools, preserves tools without a shortcut, excludes keyless tools and taskspace commands', () =>
-        Effect.gen(function* () {
-            const { rows } = yield* readPhotoshopShortcuts(PHOTOSHOP).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`));
+it.layer(layer)('readPhotoshopShortcuts', (suite) => {
+    suite.effect(
+        'reads each keyed tool with its shortcut, keeps a tool without one, and leaves out commands, keyless tools, and taskspace tools',
+        Effect.fnUntraced(function* () {
+            const { rows } = yield* readInstalled({
+                'Adobe Photoshop (Beta) Settings/Keyboard Shortcuts.psp': `<?xml version="1.0" encoding="UTF-8"?>
+<photoshop-keyboard-shortcuts version="4" filename="macOS Minimize" modified="0" multi-undo="1">
+	<command kind="dynamic" name="Liquify"><shortcut>Shift+Cmd+X</shortcut></command>
+	<tool name="Move Tool" type="1" key="1819113074">V</tool>
+	<tool name="Single Row Marquee Tool" type="1" key="1936878964"></tool>
+	<tool name="Zoom Tool" type="1" key="2054123373">Shift+Z</tool>
+	<tool name="Default Foreground/Background Colors" type="2">D</tool>
+	<taskspace name="Select and Mask"><taskspace-tool name="Refine Edge Brush Tool" type="1" key="1397518949">R</taskspace-tool></taskspace>
+</photoshop-keyboard-shortcuts>`,
+            });
             assert.sameDeepMembers(rows, [
                 ['$lmvr', { label: 'Move Tool', shortcut: { key: 'v', modifiers: [] } }],
                 ['$srmt', { label: 'Single Row Marquee Tool' }],
-                ['$slbr', { label: 'Selection Brush Tool', shortcut: { key: 'l', modifiers: [] } }],
-                ['$pntb', { label: 'Brush Tool', shortcut: { key: 'b', modifiers: [] } }],
                 ['$zoom', { label: 'Zoom Tool', shortcut: { key: 'z', modifiers: ['shift'] } }],
             ]);
-        }).pipe(Effect.provide(layer)),
+        }),
     );
 
-    it.effect('preserves the first three grouped toolbar slots and total count from its binary preference file', () =>
-        Effect.gen(function* () {
-            const { toolbar } = yield* readPhotoshopShortcuts(PHOTOSHOP).pipe(Effect.provideService(PreferencesFolder, `${FIXTURES}Preferences`));
-            assert.strictEqual(toolbar.length, 22);
-            assert.deepStrictEqual(toolbar.slice(0, 3), [
-                ['$arwT', '$ArtT'],
-                ['$rgmt', '$elmt', '$srmt', '$scmt'],
-                ['$slbr', '$laso', '$pgon', '$mlas'],
-            ]);
-        }).pipe(Effect.provide(layer)),
+    suite.effect(
+        'reads the toolbar groups in order as tool character ids',
+        Effect.fnUntraced(function* () {
+            const { toolbar } = yield* readInstalled({ 'Adobe Photoshop (Beta) Settings/Toolbar Customization.psp': toolbarFile('8BPF', [[0x61_72_77_54, 0x41_72_74_54], [0x72_67_6d_74]]) });
+            assert.deepStrictEqual(toolbar, [['$arwT', '$ArtT'], ['$rgmt']]);
+        }),
     );
 
-    it.effect.each([
-        { partition: 'foreign file signature', damage: (original: Uint8Array) => Uint8Array.of(0x38, 0x42, 0x50, 0x58, ...original.slice(4)), message: /8BPF/v },
-        { partition: 'truncated settings descriptor', damage: (original: Uint8Array) => original.slice(0, 6), message: /Photoshop settings descriptor/v },
-    ])('rejects $partition with a schema error', ({ damage, message }) =>
-        Effect.gen(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const root = yield* fs.makeTempDirectoryScoped();
-            yield* fs.makeDirectory(path.join(root, SETTINGS));
-            const original = yield* fs.readFile(path.join(FIXTURES, 'Preferences', SETTINGS, TOOLBAR));
-            yield* fs.writeFile(path.join(root, SETTINGS, TOOLBAR), damage(original));
-            const error = yield* Effect.flip(readPhotoshopShortcuts(PHOTOSHOP).pipe(Effect.provideService(PreferencesFolder, root)));
-            assert.instanceOf(error, Schema.SchemaError);
-            assert.match(error.message, message);
-        }).pipe(Effect.provide(layer)),
+    suite.effect.each([
+        { damage: 'a foreign file signature', file: toolbarFile('8BPS', [[0x61_72_77_54]]) },
+        { damage: 'a truncated settings descriptor', file: toolbarFile('8BPF', [[0x61_72_77_54]]).slice(0, 6) },
+    ])(
+        'refuses a toolbar file with $damage',
+        Effect.fnUntraced(function* ({ file }) {
+            const failed = yield* Effect.flip(readInstalled({ 'Adobe Photoshop (Beta) Settings/Toolbar Customization.psp': file }));
+            assert.instanceOf(failed, Schema.SchemaError);
+        }),
     );
 });

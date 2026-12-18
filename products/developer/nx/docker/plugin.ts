@@ -86,7 +86,7 @@ const plugin = Plugin({
             });
         const emitRoots = (
             roots: readonly string[],
-            consumers: ReadonlySet<string>,
+            { consumers, tested }: { readonly consumers: ReadonlySet<string>; readonly tested: ReadonlySet<string> },
             extra: { readonly file: string; readonly projects?: Record.ReadonlyRecord<string, Plugin['ProjectDefinition']>; readonly listings?: readonly string[]; readonly installed?: readonly string[]; readonly environment: readonly string[] },
         ): Plugin['NodeResult'] => {
             const analyzed = roots.map((root) => {
@@ -96,7 +96,7 @@ const plugin = Plugin({
                 const dir = join(context.workspaceRoot, root);
                 const declared = needsEngine ? context.readDeclaredTargets(root) : {};
                 const targets: readonly Plugin['TargetRow'][] = [
-                    ...(needsEngine && (testTarget in declared || Plugin.hasConfig(dir, 'vitest') || Plugin.hasConfig(dir, 'playwright')) ? [{ verb: 'test', technology: null, target: { dependsOn: ['...', serveDep] } }] : []),
+                    ...(needsEngine && (tested.has(root) || testTarget in declared || Plugin.hasConfig(dir, 'vitest') || Plugin.hasConfig(dir, 'playwright')) ? [{ verb: 'test', technology: null, target: { dependsOn: ['...', serveDep] } }] : []),
                     ...(needsEngine && (installTarget in declared || existsSync(join(dir, 'Pulumi.json'))) ? [{ verb: 'install', technology: null, target: { dependsOn: ['...', serveDep] } }] : []),
                     ...(images ? [upgradeRow({ manifest, dockerfiles: dockerfilesByRoot[root] ?? [] })] : []),
                 ];
@@ -120,9 +120,10 @@ const plugin = Plugin({
                         Result.getSuccess,
                         Option.flatMap((docs) => Array.last(Array.filterMap(docs, Filter.fromPredicateOption(decodeLockfile)))),
                     );
-                    const consumers = Option.isSome(engine)
+                    const unreached = { consumers: new Set<string>(), tested: new Set<string>() };
+                    const reach = Option.isSome(engine)
                         ? Option.match(lock, {
-                              onNone: () => new Set<string>(),
+                              onNone: () => unreached,
                               onSome: (parsed) => {
                                   const snaps = parsed.snapshots ?? parsed.packages ?? {};
                                   const snapKey = (name: string, version: string) => (version in snaps ? version : `${name}@${version}`);
@@ -141,19 +142,15 @@ const plugin = Plugin({
                                       })
                                       .map((key) => `snap:${key}`);
                                   const reaching = new Set(Reach(nodes, edges).reach(seeds, 'incoming'));
-                                  return new Set(
-                                      importers
-                                          .filter(
-                                              ([imp, { dependencies, devDependencies, optionalDependencies }]) =>
-                                                  reaching.has(`imp:${imp}`) || Record.toEntries({ ...dependencies, ...devDependencies, ...optionalDependencies }).some(([name, { version }]) => clients.has(name) || reaching.has(targetOf(imp, name, version))),
-                                          )
-                                          .map(([imp]) => imp),
-                                  );
+                                  const reaches = (imp: string, held: Record.ReadonlyRecord<string, { readonly version: string }>) => Record.toEntries(held).some(([name, { version }]) => clients.has(name) || reaching.has(targetOf(imp, name, version)));
+                                  const tested = importers.filter(([imp, { devDependencies }]) => reaches(imp, devDependencies)).map(([imp]) => imp);
+                                  const running = importers.filter(([imp, { dependencies, optionalDependencies }]) => reaching.has(`imp:${imp}`) || reaches(imp, { ...dependencies, ...optionalDependencies })).map(([imp]) => imp);
+                                  return { consumers: new Set([...running, ...tested]), tested: new Set(tested) };
                               },
                           })
-                        : new Set<string>();
+                        : unreached;
                     const roots = Option.match(lock, { onNone: Array.empty<string>, onSome: (parsed) => Record.keys(parsed.importers).map(NxWorkspace.normalizeRoot).filter(context.isProject) });
-                    return emitRoots(roots, consumers, { file: at, environment: ['COLIMA_HOME', 'CACHE_DIR'] });
+                    return emitRoots(roots, reach, { file: at, environment: ['COLIMA_HOME', 'CACHE_DIR'] });
                 }),
                 Match.when('nx.json', (at) =>
                     hasPnpmLock
@@ -162,19 +159,23 @@ const plugin = Plugin({
                               const roots = manifests.map((manifest) => NxWorkspace.normalizeRoot(posix.dirname(manifest))).filter(context.isProject);
                               const probed = Option.isSome(engine)
                                   ? roots.map((root) => {
-                                        const names = Option.match(context.readJson(posix.join(root, 'package.json'), PackageManifest), { onNone: Array.empty, onSome: (stated) => NxWorkspace.Dependencies.names(stated, ['dependencies', 'devDependencies']) });
-                                        const direct = names.some((name) => clients.has(name));
-                                        const resolved = direct ? [] : names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)])));
-                                        return { root, matched: direct || resolved.some(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}).some((name) => clients.has(name))), installed: resolved.map(Struct.get('path')) };
+                                        const manifest = context.readJson(posix.join(root, 'package.json'), PackageManifest);
+                                        const reach = (collection: 'dependencies' | 'devDependencies') => {
+                                            const names = Option.match(manifest, { onNone: Array.empty, onSome: (stated) => NxWorkspace.Dependencies.names(stated, [collection]) });
+                                            const direct = names.some((name) => clients.has(name));
+                                            const resolved = direct ? [] : names.flatMap((name) => Option.toArray(Option.liftThrowable(readModulePackageJson)(name, [join(context.workspaceRoot, root)])));
+                                            return { matched: direct || resolved.some(({ packageJson }) => Record.keys(packageJson.dependencies ?? {}).some((name) => clients.has(name))), installed: resolved.map(Struct.get('path')) };
+                                        };
+                                        const running = reach('dependencies');
+                                        const tested = reach('devDependencies');
+                                        return { root, matched: running.matched || tested.matched, tested: tested.matched, installed: [...running.installed, ...tested.installed] };
                                     })
                                   : [];
-                              return emitRoots(roots, new Set(probed.filter(Struct.get('matched')).map(Struct.get('root'))), {
-                                  file: at,
-                                  projects: Option.getOrElse(engine, Record.empty),
-                                  listings: [LOCKFILE, '**/package.json'],
-                                  installed: Array.dedupe(probed.flatMap(Struct.get('installed'))),
-                                  environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'],
-                              });
+                              return emitRoots(
+                                  roots,
+                                  { consumers: new Set(probed.filter(Struct.get('matched')).map(Struct.get('root'))), tested: new Set(probed.filter(Struct.get('tested')).map(Struct.get('root'))) },
+                                  { file: at, projects: Option.getOrElse(engine, Record.empty), listings: [LOCKFILE, '**/package.json'], installed: Array.dedupe(probed.flatMap(Struct.get('installed'))), environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] },
+                              );
                           }),
                 ),
                 Match.when(

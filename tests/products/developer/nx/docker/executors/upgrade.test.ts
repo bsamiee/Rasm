@@ -1,122 +1,121 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
+import { assert, makeMethods, vi } from '@effect/vitest';
 import docker from '@rasm/nx-docker';
 import { upgradeImages } from '@rasm/nx-docker/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Schema } from 'effect';
-import { describe, expect, vi } from 'vitest';
-
-const { it } = Workspace;
+import { Context, Effect, Formatter, Layer, Option, Record, Schema } from 'effect';
+import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const DIGEST = 'sha256:d1';
-const Upgrade = Schema.Struct({ commands: Schema.Tuple([Schema.Struct({ executor: Schema.Literal('@rasm/nx-docker:upgrade'), options: Schema.Record(Schema.String, Schema.Unknown) })]) });
+const PINNED = `sha256:${'1'.repeat(64)}`;
+const SERVED = `sha256:${'2'.repeat(64)}`;
+const TAGS: Record.ReadonlyRecord<string, readonly string[]> = {
+    postgres: ['17.2', '17.9', '17.10', '18', '18.1-alpine3.25', 'latest'],
+    alpine: ['3.24', '3.25', '3.25.1', 'edge'],
+    database: ['19.0-alpine3.24', '19.0-alpine3.25', '19.1-alpine3.24', '19.1-alpine3.25', '19.2-bookworm'],
+    gateway: ['2.9.0', 'v2.3.1', 'v2.4.0', 'v3'],
+    debian: ['13.8-slim', '13.9'],
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const manifest = (service: string, { sidecar = 'docker.io/library/busybox', vitest = '4.1.0' } = {}) => `{\n\t"name": "stack",\n\t"nx": {"metadata": {"docker": {"images": {"service": "${service}", "sidecar": "${sidecar}"}}}},\n\t"devDependencies": {\n\t\t"vitest": "${vitest}"\n\t}\n}\n`;
-const regctl = (listing: string, { recorded = '/dev/null', before = '' } = {}) => `if [ "$2" = digest ]; then printf '%s\\n' "$3" >> '${recorded}'; echo ${DIGEST}; exit; fi\n${before}\nprintf '%s %s\\n' "$3" "$5" >> '${recorded}'\n${listing}`;
+const manifest = (images: Record.ReadonlyRecord<string, string>, version = '1.0.0') => `{\n\t"name": "stack",\n\t"version": "${version}",\n\t"nx": {"metadata": {"docker": {"images": ${Formatter.formatJson(images)}}}}\n}\n`;
+
+const it = makeMethods(
+    Workspace.it
+        .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
+        .extend('registry', ({ workspace }) =>
+            Effect.fnUntraced(function* (onList: () => void = () => undefined) {
+                const routes = Layer.mergeAll(
+                    HttpRouter.add(
+                        'GET',
+                        '/v2/:name/tags/list',
+                        HttpRouter.params.pipe(
+                            Effect.tap(() => Effect.sync(onList)),
+                            Effect.map(({ name = '' }) => Option.match(Record.get(TAGS, name), { onNone: () => HttpServerResponse.empty({ status: 404 }), onSome: (tags) => HttpServerResponse.jsonUnsafe({ name, tags }) })),
+                        ),
+                    ),
+                    HttpRouter.add('*', '/v2/:name/manifests/:tag', HttpServerResponse.empty({ status: 200, headers: { 'content-type': 'application/vnd.oci.image.index.v1+json', 'docker-content-digest': SERVED } })),
+                );
+                const services = yield* Layer.build(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest)));
+                const { host } = new URL(HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address));
+                workspace.write({ 'registries.json': Formatter.formatJson({ hosts: { [host]: { tls: 'disabled' } } }) });
+                vi.stubEnv('REGCTL_CONFIG', join(workspace.root, 'registries.json'));
+                return host;
+            }),
+        )
+        .extend('upgraded', ({ workspace }) => async (files: Record.ReadonlyRecord<string, string>, options: { readonly dryRun?: boolean } = {}) => {
+            const graph = await workspace.write({ 'nx.json': '{}', 'stack/project.json': '{ "name": "stack" }', ...files }).graph(docker);
+            const task = { graph, project: 'stack', target: 'upgrade' };
+            const {
+                commands: [step],
+            } = await workspace.targetOptions(Schema.Struct({ commands: Schema.Tuple([Schema.Struct({ options: Schema.Record(Schema.String, Schema.Unknown) })]) }), task);
+            const [{ status, ...ended }] = await Promise.allSettled([upgradeImages({ ...step.options, ...options }, workspace.context(task))]);
+            return { status, reason: 'reason' in ended ? globalThis.String(ended.reason) : '', written: Record.map(files, (_, file) => readFileSync(join(workspace.root, file), 'utf-8')) };
+        }),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = it
-    .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
-    .extend('rooted', { auto: true }, ({ workspace }) => workspace.write({ 'nx.json': '{}', 'package.json': '{ "name": "root", "workspaces": ["stack"] }' }))
-    .extend('upgraded', ({ workspace }) => (task: Parameters<typeof workspace.context>[0], overrides: { readonly dryRun?: boolean } = {}) => {
-        const {
-            commands: [step],
-        } = Schema.decodeUnknownSync(Upgrade)(task.graph.nodes[task.project]?.data.targets?.[task.target]?.options);
-        return upgradeImages({ ...step.options, ...overrides }, workspace.context(task));
-    });
+it.live('moves each image pin to the newest tag its registry lists in the form of the pin, keeping every other byte', ({ registry, upgraded }) =>
+    Effect.gen(function* () {
+        const host = yield* registry();
+        const images = { numbered: `${host}/postgres:17.2`, suffixed: `${host}/database:19.0-alpine3.24@${PINNED}`, prefixed: `${host}/gateway:v2.3.1`, newest: `${host}/debian:13.8-slim@${PINNED}`, untagged: `${host}/alpine` };
+        const moved = { numbered: `${host}/postgres:17.10`, suffixed: `${host}/database:19.1-alpine3.25@${SERVED}`, prefixed: `${host}/gateway:v2.4.0`, newest: `${host}/debian:13.8-slim@${SERVED}`, untagged: `${host}/alpine` };
 
-describe('docker upgrade', () => {
-    test.for([
-        { case: 'numbers compared as numbers', service: 'docker.io/library/postgres:17.2', listed: ['17.2', '17.9', '17.10'], moved: 'docker.io/library/postgres:17.10', asked: [String.raw`docker.io/library/postgres [0-9]+\.[0-9]+`] },
-        {
-            case: 'base OS suffix moved with the version',
-            service: 'postgres:19.0-alpine3.24@sha256:0123456789abcdef',
-            listed: ['19.0-alpine3.24', '19.0-alpine3.25', '19.1-alpine3.24', '19.1-alpine3.25'],
-            moved: `postgres:19.1-alpine3.25@${DIGEST}`,
-            asked: [String.raw`postgres [0-9]+\.[0-9]+\x2dalpine[0-9]+\.[0-9]+`, 'postgres:19.1-alpine3.25'],
-        },
-        { case: 'leading v', service: 'ghcr.io/acme/gateway:v2.3.1', listed: ['v2.3.1', 'v2.4.0'], moved: 'ghcr.io/acme/gateway:v2.4.0', asked: [String.raw`ghcr.io/acme/gateway \x76[0-9]+\.[0-9]+\.[0-9]+`] },
-        { case: 'registry port and tag', service: 'localhost:5000/app:1.2.0', listed: ['1.2.0', '1.3.0'], moved: 'localhost:5000/app:1.3.0', asked: [String.raw`localhost:5000/app [0-9]+\.[0-9]+\.[0-9]+`] },
-        { case: 'digest of the newest tag refreshed', service: 'debian:13.8-slim@sha256:0123456789abcdef', listed: ['13.8-slim'], moved: `debian:13.8-slim@${DIGEST}`, asked: [String.raw`debian [0-9]+\.[0-9]+\x2dslim`, 'debian:13.8-slim'] },
-        { case: 'registry port and no tag', service: 'localhost:5000/app', listed: ['5000/app', '6000/app'], moved: 'localhost:5000/app', asked: [] },
-    ])('moves an image to the newest tag regctl lists in its form and a pinned digest with it, rewriting no other byte, with $case: $service', async ({ service, listed, moved, asked }, { workspace, upgraded }) => {
-        const file = join(workspace.root, 'stack/package.json');
-        const recorded = join(workspace.root, 'asked');
-        const graph = await workspace.write({ 'stack/package.json': manifest(service), asked: '' }).graph(docker);
-        workspace.commands({ regctl: regctl(`printf '%s\\n' ${listed.join(' ')}`, { recorded }) });
+        const { written } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest(images) }));
 
-        await upgraded({ graph, project: 'stack', target: 'upgrade' });
-        const steps: unknown = graph.nodes['stack']?.data.targets?.['upgrade']?.options;
+        assert.deepStrictEqual(written, { 'stack/package.json': manifest(moved) });
+    }),
+);
 
-        expect({ target: graph.nodes['stack']?.data.targets?.['upgrade']?.executor, steps, text: readFileSync(file, 'utf-8'), asked: readFileSync(recorded, 'utf-8').split('\n').slice(0, -1) }).toStrictEqual({
-            target: '@rasm/nx:upgrade',
-            steps: { commands: [{ executor: '@rasm/nx-docker:upgrade', options: { manifest: 'stack/package.json', dockerfiles: [] } }] },
-            text: manifest(moved),
-            asked,
+it.live('moves the images of FROM instructions, leaving build stages, scratch, and interpolated tags', ({ registry, upgraded }) =>
+    Effect.gen(function* () {
+        const host = yield* registry();
+        const dockerfile = (tag: string, digest: string) =>
+            `# syntax=docker/dockerfile:1\nARG VERSION=3.24\nFROM --platform=linux/amd64 ${host}/alpine:${tag} AS builder\nENV ESCAPED=foo\\\\\nFROM ${host}/alpine:${tag}@${digest} AS tools\nRUN echo ${host}/alpine:3.24\nFROM builder AS runner\nFROM scratch\nFROM ${host}/alpine:\${VERSION}\n`;
+
+        const { written } = yield* Effect.promise(() => upgraded({ 'stack/Dockerfile': dockerfile('3.24', PINNED) }));
+
+        assert.deepStrictEqual(written, { 'stack/Dockerfile': dockerfile('3.25', SERVED) });
+    }),
+);
+
+it.live('prints each move under a dry run and writes nothing', ({ log, registry, upgraded }) =>
+    Effect.gen(function* () {
+        const host = yield* registry();
+        const files = { 'stack/package.json': manifest({ service: `${host}/postgres:17.2` }), 'stack/Dockerfile': `FROM ${host}/alpine:3.24\n` };
+
+        const { written } = yield* Effect.promise(() => upgraded(files, { dryRun: true }));
+
+        assert.deepStrictEqual(written, files);
+        assert.deepStrictEqual(log.mock.calls, [[`stack/package.json:service ${host}/postgres:17.2 -> ${host}/postgres:17.10`], [`stack/Dockerfile:1 ${host}/alpine:3.24 -> ${host}/alpine:3.25`]]);
+    }),
+);
+
+it.live('keeps what another upgrade writes to the package.json while the registry lists tags', ({ registry, upgraded, workspace }) =>
+    Effect.gen(function* () {
+        const host = yield* registry(() => {
+            workspace.write({ 'stack/package.json': readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8').replace('1.0.0', '1.1.0') });
         });
-    });
 
-    test('prints each move under a dry run and writes nothing', async ({ workspace, log, upgraded }) => {
-        const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
-        workspace.commands({ regctl: regctl(String.raw`printf '%s\n' 17.2 17.3`) });
+        const { written } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest({ service: `${host}/postgres:17.2` }) }));
 
-        await upgraded({ graph, project: 'stack', target: 'upgrade' }, { dryRun: true });
+        assert.deepStrictEqual(written, { 'stack/package.json': manifest({ service: `${host}/postgres:17.10` }, '1.1.0') });
+    }),
+);
 
-        expect([readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8'), log.mock.calls]).toStrictEqual([manifest('docker.io/library/postgres:17.2'), [[expect.stringContaining('docker.io/library/postgres:17.3')]]]);
-    });
+it.live('fails naming the repository the registry lacks, after moving every other image', ({ registry, upgraded }) =>
+    Effect.gen(function* () {
+        const host = yield* registry();
 
-    test('keeps what another upgrade writes to the package.json while regctl lists tags', async ({ workspace, upgraded }) => {
-        const file = join(workspace.root, 'stack/package.json');
-        const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2') }).graph(docker);
-        workspace.write({ upgraded: manifest('docker.io/library/postgres:17.2', { vitest: '5.0.0' }) });
-        workspace.commands({ regctl: regctl(String.raw`printf '%s\n' 17.2 17.3`, { before: `cp '${join(workspace.root, 'upgraded')}' '${file}'` }) });
+        const { status, reason, written } = yield* Effect.promise(() => upgraded({ 'stack/package.json': manifest({ service: `${host}/postgres:17.2`, removed: `${host}/removed:1.0` }) }));
 
-        await upgraded({ graph, project: 'stack', target: 'upgrade' });
-
-        expect(readFileSync(file, 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { vitest: '5.0.0' }));
-    });
-
-    test('moves each image whose tags regctl lists and fails the run, naming the repository whose listing failed', async ({ workspace, upgraded }) => {
-        const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2', { sidecar: 'ghcr.io/acme/gone:1.0.0' }) }).graph(docker);
-        workspace.commands({ regctl: regctl(String.raw`printf '%s\n' 17.2 17.3`, { before: 'if [ "$3" = ghcr.io/acme/gone ]; then echo unauthorized >&2; exit 1; fi' }) });
-
-        await expect(upgraded({ graph, project: 'stack', target: 'upgrade' })).rejects.toThrow(/ghcr\.io\/acme\/gone .*unauthorized/v);
-
-        expect(readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8')).toBe(manifest('docker.io/library/postgres:17.3', { sidecar: 'ghcr.io/acme/gone:1.0.0' }));
-    });
-
-    test('moves Dockerfile FROM pins and their pinned digests while skipping stages, scratch, and ARG interpolations, and handles escaped trailing backslashes and CRLF regctl output', async ({ workspace, upgraded }) => {
-        const dockerfile = [
-            '# syntax=docker/dockerfile:1',
-            'FROM --platform=linux/amd64 alpine:3.24 AS builder',
-            String.raw`ENV ESCAPED=foo\\`,
-            'FROM alpine:3.24 AS tools',
-            'RUN apk add --no-cache openssh',
-            'FROM builder AS runner',
-            'FROM scratch',
-            'FROM alpine:${ALPINE_VERSION}',
-            'FROM alpine:3.24@sha256:0123456789abcdef',
-            '',
-        ].join('\n');
-        const graph = await workspace.write({ 'stack/package.json': manifest('docker.io/library/postgres:17.2'), 'stack/Dockerfile': dockerfile, 'docker-only/project.json': '{"name":"docker-only"}', 'docker-only/Dockerfile': 'FROM alpine:3.24\nRUN true\n' }).graph(docker);
-        workspace.commands({ regctl: regctl(String.raw`if [ "$3" = alpine ]; then printf '%s\r\n' 3.24 3.25; else printf '%s\r\n' 17.2 17.3; fi`) });
-
-        const dry = await upgraded({ graph, project: 'stack', target: 'upgrade' }, { dryRun: true });
-        const unchanged = readFileSync(join(workspace.root, 'stack/Dockerfile'), 'utf-8');
-
-        const applied = await upgraded({ graph, project: 'stack', target: 'upgrade' });
-        const dockerfileOnly = await upgraded({ graph, project: 'docker-only', target: 'upgrade' });
-
-        expect({
-            flags: [dry.success, unchanged === dockerfile, applied.success, dockerfileOnly.success],
-            manifest: readFileSync(join(workspace.root, 'stack/package.json'), 'utf-8'),
-            dockerfile: readFileSync(join(workspace.root, 'stack/Dockerfile'), 'utf-8'),
-            dockerfileOnly: readFileSync(join(workspace.root, 'docker-only/Dockerfile'), 'utf-8'),
-        }).toStrictEqual({ flags: [true, true, true, true], manifest: manifest('docker.io/library/postgres:17.3'), dockerfile: dockerfile.replaceAll('alpine:3.24 AS', 'alpine:3.25 AS').replace('alpine:3.24@sha256:0123456789abcdef', `alpine:3.25@${DIGEST}`), dockerfileOnly: 'FROM alpine:3.25\nRUN true\n' });
-    });
-});
+        assert.strictEqual(status, 'rejected');
+        assert.include(reason, `${host}/removed`);
+        assert.deepStrictEqual(written, { 'stack/package.json': manifest({ service: `${host}/postgres:17.10`, removed: `${host}/removed:1.0` }) });
+    }),
+);

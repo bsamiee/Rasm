@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-nx-uxp",
     "private": true,
-    "description": "@rasm/nx-uxp suites over Adobe UXP manifests, platform installation, and version actions",
+    "description": "@rasm/nx-uxp tests for Adobe UXP plugin projects, targets, installs, and release version actions",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
@@ -10,7 +10,6 @@
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "nx": "catalog:",
         "vitest": "catalog:"
     }
 }

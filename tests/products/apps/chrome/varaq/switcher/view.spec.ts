@@ -1,0 +1,438 @@
+import { expect, type Frame, type Page } from '@playwright/test';
+import { Color } from '@rasm/color/color';
+import { accessibilityViolations } from '@rasm/testing/playwright/accessibility';
+import { Array, Effect, Number, Result, Schema, Struct } from 'effect';
+import { SwitcherPage } from '#/switcher-page';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const it = SwitcherPage.test;
+const COMPOSITED = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'filter', 'clip-path', 'clipPath']);
+const INK = ['.query-input', '.telemetry-host', '.telemetry-count', '.kbd-chip', '.card[aria-selected="true"] .card-title', '.card[aria-selected="true"] .card-meta'];
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const decodeProperties = Schema.decodeUnknownSync(Schema.Array(Schema.String));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+// --- [SESSION]
+
+it('latches the panel and filters by the typed text when a printable key is pressed while the shortcut is held', async ({ page, switcher }) => {
+    await switcher.site('https://atlas.test/', 'Atlas');
+    await switcher.site('https://beacon.test/', 'Beacon');
+    await switcher.open();
+    const panel = await switcher.press();
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'false');
+
+    await page.keyboard.type('at');
+
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(panel.locator('.query-input')).toHaveValue('at');
+    await expect(SwitcherPage.selected(panel)).toHaveText('Atlas');
+});
+
+it('stays latched with focus on the query after the typed query is deleted', async ({ page, switcher }) => {
+    await switcher.site('https://atlas.test/', 'Atlas');
+    await switcher.open();
+    const panel = await switcher.press();
+    await page.keyboard.type('at');
+
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Backspace');
+
+    await expect(panel.locator('.query-input')).toHaveValue('');
+    await expect(panel.locator('.query-input')).toBeFocused();
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+});
+
+it('closes in one Escape and leaves the tab it opened over active', async ({ switcher }) => {
+    await switcher.site('https://atlas.test/', 'Atlas');
+    await switcher.open();
+    await switcher.press();
+
+    await switcher.dismiss();
+
+    expect(await switcher.activeUrl()).toBe('https://origin.test/');
+});
+
+it('returns a latched panel to held stepping on Alt+Tab and switches to the selected tab once Alt is released', async ({ page, switcher }) => {
+    await switcher.site('https://atlas.test/', 'Atlas');
+    await switcher.site('https://beacon.test/', 'Beacon');
+    await switcher.open();
+    const panel = await switcher.act();
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+
+    await page.keyboard.down('Alt');
+    await page.keyboard.press('Tab');
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'false');
+    await page.keyboard.up('Alt');
+
+    await expect(switcher.host).toHaveCount(0);
+    await expect.poll(() => switcher.activeUrl()).toBe('https://atlas.test/');
+});
+
+it('latches and filters by a typed key on a page whose Permissions-Policy refuses the keyboard map', async ({ page, switcher }) => {
+    await switcher.site('https://safe.test/', 'Safe');
+    await switcher.open({ headers: { 'permissions-policy': 'keyboard-map=()' } });
+    const panel = await switcher.press();
+
+    await page.keyboard.type('s');
+
+    await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+    await expect(panel.locator('.query-input')).toHaveValue('s');
+});
+
+// --- [TAB_ACTIONS]
+
+(
+    [
+        { shortcut: 'Backspace', press: (panel: Frame) => panel.locator('.query-input').dispatchEvent('keydown', { key: 'Backspace', altKey: true }) },
+        { shortcut: 'Control+W', press: (_panel: Frame, page: Page) => page.keyboard.press('Control+w') },
+    ] as const
+).forEach(({ shortcut, press }) =>
+    it(`closes the selected tab on ${shortcut} while the shortcut is held and selects the tab after it`, async ({ page, switcher }) => {
+        await switcher.site('https://first.test/', 'First');
+        await switcher.site('https://second.test/', 'Second');
+        await switcher.site('https://third.test/', 'Third');
+        await switcher.open();
+        const panel = await switcher.press();
+        await page.keyboard.down('Alt');
+
+        await press(panel, page);
+
+        await expect.poll(() => switcher.tabs('https://third.test/*')).toStrictEqual([]);
+        await expect(SwitcherPage.selected(panel)).toHaveText('Second');
+    }),
+);
+
+(
+    [
+        { shortcut: 'Control+m', action: 'mutes', read: (tabs: readonly chrome.tabs.Tab[]) => tabs.map(({ mutedInfo }) => mutedInfo?.muted), expected: [true] },
+        { shortcut: 'Control+p', action: 'pins', read: (tabs: readonly chrome.tabs.Tab[]) => tabs.map(({ pinned }) => pinned), expected: [true] },
+        { shortcut: 'Control+d', action: 'duplicates', read: (tabs: readonly chrome.tabs.Tab[]) => tabs.map(({ url }) => url), expected: ['https://second.test/', 'https://second.test/'] },
+        { shortcut: 'Control+s', action: 'puts to sleep', read: (tabs: readonly chrome.tabs.Tab[]) => tabs.map(({ discarded }) => discarded), expected: [true] },
+    ] as const
+).forEach(({ shortcut, action, read, expected }) =>
+    it(`${action} the selected tab on ${shortcut} while the shortcut is held`, async ({ page, switcher }) => {
+        await switcher.site('https://first.test/', 'First');
+        await switcher.site('https://second.test/', 'Second');
+        await switcher.open();
+        await switcher.press();
+        await page.keyboard.down('Alt');
+
+        await page.keyboard.press(shortcut);
+
+        await expect.poll(() => switcher.tabs('https://second.test/*').then<unknown>(read)).toStrictEqual(expected);
+    }),
+);
+
+it('runs the action picked in the Action Sheet on the selected tab and returns focus to the query', async ({ page, switcher }) => {
+    await switcher.site('https://second.test/', 'Second');
+    await switcher.open();
+    const panel = await switcher.act();
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(panel.locator('.action-input')).toBeFocused();
+
+    await page.keyboard.type('pin');
+    await page.keyboard.press('Enter');
+
+    await expect.poll(() => switcher.tabs('https://second.test/*').then((tabs) => tabs.map(({ pinned }) => pinned))).toStrictEqual([true]);
+    await expect(panel.locator('.action-sheet')).toBeHidden();
+    await expect(panel.locator('.query-input')).toBeFocused();
+});
+
+it('switches to the third card on Ctrl+3 while the shortcut is held', async ({ page, switcher }) => {
+    await switcher.site('https://first.test/', 'First');
+    await switcher.site('https://second.test/', 'Second');
+    await switcher.open();
+    const panel = await switcher.press();
+    await page.keyboard.down('Alt');
+
+    await panel.locator('.query-input').dispatchEvent('keydown', { key: '3', ctrlKey: true });
+
+    await expect(switcher.host).toHaveCount(0);
+    await expect.poll(() => switcher.activeUrl()).toBe('https://first.test/');
+});
+
+it('keeps the selection on a tab Chrome replaces while the panel is open', async ({ extension, switcher }) => {
+    await switcher.site('https://kept.test/', 'Kept');
+    await switcher.site('https://swapped.test/', 'Swapped');
+    await switcher.open();
+    const panel = await switcher.act();
+    const selected = panel.locator('.card[aria-selected="true"]');
+    const worker = await extension.liveWorker();
+
+    const removed = await worker.evaluate(() => browser.tabs.query({ url: 'https://swapped.test/*' }).then(([tab]) => browser.tabs.discard(tab?.id).then(() => tab?.id)));
+
+    await expect(selected).toHaveAttribute('data-asleep', 'true');
+    await expect(selected.locator('.card-title')).toHaveText('Swapped');
+    await expect(selected).not.toHaveAttribute('id', `card-tab:${removed}`);
+});
+
+it('opens the selected tab beside the host in Split View on Alt+Enter and separates them on a second Alt+Enter', async ({ page, extension, switcher }) => {
+    await switcher.site('https://split.test/', 'Split');
+    await switcher.open();
+    const panel = await switcher.act();
+    const worker = await extension.liveWorker();
+    const split = () => worker.evaluate(() => browser.tabs.query({ url: 'https://split.test/*' }).then((tabs) => tabs.map(({ splitViewId }) => splitViewId !== browser.tabs.SPLIT_VIEW_ID_NONE)));
+
+    await page.keyboard.press('Alt+Enter');
+    await expect.poll(split).toStrictEqual([true]);
+    await expect(panel.locator('.split-bridge')).toHaveCount(1);
+    await page.keyboard.press('Alt+Enter');
+
+    await expect.poll(split).toStrictEqual([false]);
+});
+
+it('restores the recently closed tab selected under /c on Enter', async ({ switcher }) => {
+    const closed = await switcher.site('https://closed.test/notes', 'Notes');
+    await closed.close();
+    await switcher.open();
+    const panel = await switcher.act();
+    await panel.locator('.query-input').fill('/c');
+    await expect(SwitcherPage.selected(panel)).toHaveText('Notes');
+
+    await panel.locator('.query-input').dispatchEvent('keydown', { key: 'Enter' });
+
+    await expect(switcher.host).toHaveCount(0);
+    await expect.poll(() => switcher.activeUrl()).toBe('https://closed.test/notes');
+});
+
+// --- [SCOPES]
+
+(
+    [
+        { scope: '/a', state: 'muted', mark: (tabId: number) => browser.tabs.update(tabId, { muted: true }) },
+        { scope: '/p', state: 'pinned', mark: (tabId: number) => browser.tabs.update(tabId, { pinned: true }) },
+        { scope: '/g', state: 'grouped', mark: (tabId: number) => browser.tabs.group({ tabIds: [tabId] }) },
+        { scope: '/dup', state: 'duplicated', mark: (tabId: number) => browser.tabs.duplicate(tabId) },
+        { scope: '/z', state: 'discarded', mark: (tabId: number) => browser.tabs.discard(tabId) },
+        { scope: '/c', state: 'closed', mark: (tabId: number) => browser.tabs.remove(tabId) },
+    ] as const
+).forEach(({ scope, state, mark }) =>
+    it(`finds under ${scope} a tab Chrome reports ${state}`, async ({ extension, switcher }, { testId }) => {
+        await switcher.site(`https://marked-${testId}.test/`, `Marked ${testId}`);
+        await switcher.open();
+        const [tab] = await switcher.tabs(`https://marked-${testId}.test/*`);
+        const worker = await extension.liveWorker();
+        await worker.evaluate<unknown, number>(mark, tab?.id ?? -1);
+        await switcher.page.bringToFront();
+        const panel = await switcher.act();
+
+        await panel.locator('.query-input').fill(`${scope} ${testId}`);
+
+        await expect(SwitcherPage.selected(panel)).toHaveText(`Marked ${testId}`);
+    }),
+);
+
+it('leaves out under /w a tab Chrome moved to another window', async ({ extension, switcher }) => {
+    await switcher.site('https://marked.test/', 'Marked');
+    await switcher.open();
+    const [tab] = await switcher.tabs('https://marked.test/*');
+    const worker = await extension.liveWorker();
+    await worker.evaluate((tabId) => browser.windows.create({ tabId, focused: false }), tab?.id ?? -1);
+    const panel = await switcher.act();
+
+    await panel.locator('.query-input').fill('marked');
+    await expect(SwitcherPage.selected(panel)).toHaveText('Marked');
+
+    await panel.locator('.query-input').fill('/w marked');
+
+    await expect(panel.locator('.empty')).toBeVisible();
+});
+
+// --- [STRIP]
+
+it('pages through cards past the visible strip from its edge counters without moving the search bar', async ({ switcher }) => {
+    await Effect.forEach(Array.range(1, 7), (index) => Effect.promise(() => switcher.site(`https://site-${index}.test/`, `Site ${index}`)), { discard: true }).pipe(Effect.runPromise);
+    await switcher.open();
+    const panel = await switcher.act();
+    const previous = panel.locator('.overflow-chip.prev');
+    const next = panel.locator('.overflow-chip.next');
+    await expect(previous).toBeDisabled();
+    await expect(next).toHaveText(/^[1-9]\d* ›$/v);
+    const bar = await panel.locator('.search-bar').boundingBox();
+
+    await next.click();
+
+    await expect(previous).toHaveText(/^‹ [1-9]\d*$/v);
+    expect(await panel.locator('.search-bar').boundingBox()).toStrictEqual(bar);
+});
+
+it('animates only compositor properties as it steps between cards', async ({ page, context, switcher }) => {
+    await switcher.site('https://one.test/', 'One');
+    await switcher.site('https://two.test/', 'Two');
+    await switcher.site('https://three.test/', 'Three');
+    await switcher.open();
+    const panel = await switcher.act();
+    await expect.poll(() => panel.evaluate(() => document.getAnimations().length)).toBe(0);
+    const session = await context.newCDPSession(panel);
+    const started = new Map<string, string>();
+    session.on('Animation.animationStarted', ({ animation: { id, type, name } }) => {
+        started.set(id, type === 'CSSTransition' ? name : '');
+    });
+    await session.send('Animation.enable');
+
+    await page.keyboard.press('ArrowRight');
+
+    await expect.poll(() => started.size).toBeGreaterThan(0);
+    await panel.evaluate(() => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                resolve();
+            });
+        });
+        return promise;
+    });
+    const animated = await Promise.all(
+        [...started].map(([animationId, transitioned]) =>
+            transitioned === ''
+                ? session
+                      .send('Animation.resolveAnimation', { animationId })
+                      .then(({ remoteObject: { objectId = '' } }) =>
+                          session.send('Runtime.callFunctionOn', { objectId, returnByValue: true, functionDeclaration: "function () { return this.effect.getKeyframes().flatMap((frame) => Object.keys(frame).filter((name) => !['offset', 'computedOffset', 'easing', 'composite'].includes(name))); }" }),
+                      )
+                      .then(({ result }) => decodeProperties(result.value))
+                      .catch(() => [])
+                : Promise.resolve([transitioned]),
+        ),
+    );
+    expect(animated.flat()).not.toHaveLength(0);
+    expect(animated.flat().filter((property) => !COMPOSITED.has(property))).toStrictEqual([]);
+});
+
+it('runs no card transition under prefers-reduced-motion', async ({ page, switcher }) => {
+    await switcher.site('https://one.test/', 'One');
+    await switcher.open();
+    const panel = await switcher.act();
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+
+    await expect(panel.locator('.card').first()).toHaveCSS('transition-duration', '0s');
+});
+
+it('keeps the page counters left to right in a right-to-left document', async ({ switcher }) => {
+    await Effect.forEach(Array.range(1, 7), (index) => Effect.promise(() => switcher.site(`https://site-${index}.test/`, `Site ${index}`)), { discard: true }).pipe(Effect.runPromise);
+    await switcher.open();
+    const panel = await switcher.act();
+
+    await panel.locator('html').evaluate((root) => {
+        root.setAttribute('dir', 'rtl');
+    });
+
+    await expect(panel.locator('html')).toHaveCSS('direction', 'rtl');
+    await expect(panel.locator('.overflow-chip.prev')).toHaveCSS('direction', 'ltr');
+    expect(await accessibilityViolations(panel, { exclude: [['.search-bar']] })).toStrictEqual([]);
+});
+
+// --- [ACCESSIBILITY]
+
+(
+    [
+        { colorScheme: 'dark', backdrop: '#ffffff' },
+        { colorScheme: 'light', backdrop: '#000000' },
+    ] as const
+).forEach(({ colorScheme, backdrop }) =>
+    it(`keeps its text above 4.5:1 over the rendered ${colorScheme} glass over a ${backdrop} page`, async ({ page, switcher }) => {
+        await switcher.site('https://guide.test/', 'Guide');
+        await page.emulateMedia({ colorScheme });
+        await switcher.open({ body: `<style>:root { background: ${backdrop} }</style>` });
+        const panel = await switcher.act();
+        await expect(switcher.glass().then(Struct.get('backdropFilter'))).resolves.toMatch(/\bblur\(/v);
+        const surface = panel.locator('.monolith');
+
+        const regions = await surface.evaluate((root, selectors) => {
+            const { left, top } = root.getBoundingClientRect();
+            return selectors.flatMap((selector) =>
+                [...root.querySelectorAll<HTMLElement>(selector)].map((element) => {
+                    const contents = document.createRange();
+                    contents.selectNodeContents(element);
+                    const input = element instanceof HTMLInputElement;
+                    const box = input ? element.getBoundingClientRect() : contents.getBoundingClientRect();
+                    const x = Math.ceil(box.left - left);
+                    const y = Math.ceil(box.top - top);
+                    return { selector, ink: getComputedStyle(element, input && element.value === '' ? '::placeholder' : null).color, x, y, width: Math.floor(box.right - left) - x, height: Math.floor(box.bottom - top) - y };
+                }),
+            );
+        }, INK);
+        const screenshot = await surface.screenshot({ animations: 'disabled', scale: 'css', style: '.monolith * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }' });
+        const measured = await panel.evaluate(
+            async ({ image, bounds }) => {
+                const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(image)], { type: 'image/png' }));
+                const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+                context?.drawImage(bitmap, 0, 0);
+                bitmap.close();
+                return bounds.map(({ selector, ink, x, y, width, height }) => {
+                    const pixels = context?.getImageData(x, y, width, height).data;
+                    const data = pixels && new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+                    return {
+                        selector,
+                        ink,
+                        surfaces: [
+                            ...new Set(
+                                data
+                                    ?.keys()
+                                    .filter((index) => index % 4 === 0)
+                                    .map((index) => data.subarray(index, index + 3).toHex()),
+                            ),
+                        ],
+                    };
+                });
+            },
+            { image: screenshot.toString('base64'), bounds: regions },
+        );
+
+        expect(measured.map(({ selector }) => selector)).toStrictEqual(INK);
+        measured.forEach(({ selector, ink, surfaces }) => {
+            expect(surfaces, selector).not.toHaveLength(0);
+            expect(
+                Array.match(
+                    surfaces.map((pixel) =>
+                        parsed(ink)
+                            .compositeOver(parsed(`#${pixel}`))
+                            .contrast(parsed(`#${pixel}`)),
+                    ),
+                    { onEmpty: () => 0, onNonEmpty: Array.min(Number.Order) },
+                ),
+                `${selector} ink ${ink} over its rendered surface`,
+            ).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
+        });
+    }),
+);
+
+(['light', 'dark'] as const).forEach((colorScheme) =>
+    it(`has no WCAG 2.2 AA violation on the page under the panel, in the panel with contrast judged outside the translucent search bar, or in the toolbar popup in the ${colorScheme} color scheme`, async ({ page, switcher }) => {
+        await switcher.site('https://guide.test/', 'Guide');
+        await page.emulateMedia({ colorScheme });
+        await switcher.open();
+        const panel = await switcher.act();
+        expect(await accessibilityViolations(page)).toStrictEqual([]);
+        expect(await accessibilityViolations(panel, { rules: { 'color-contrast': { enabled: false } } })).toStrictEqual([]);
+        expect(await accessibilityViolations(panel, { exclude: [['.search-bar']] })).toStrictEqual([]);
+        await switcher.dismiss();
+        await page.goto('chrome://version/');
+
+        const popup = await switcher.popup();
+
+        await popup.emulateMedia({ colorScheme });
+        await expect(popup.locator('.monolith')).toHaveAttribute('data-ready', 'true');
+        expect(await accessibilityViolations(popup)).toStrictEqual([]);
+    }),
+);
+
+it('has no WCAG 2.2 AA violation, contrast included, in the panel under prefers-contrast more', async ({ page, switcher }) => {
+    await switcher.site('https://guide.test/', 'Guide');
+    await switcher.open();
+    const panel = await switcher.act();
+
+    await page.emulateMedia({ contrast: 'more' });
+
+    await expect.poll(() => switcher.glass().then(({ borderStyle }) => borderStyle)).toBe('solid');
+    expect(await accessibilityViolations(panel)).toStrictEqual([]);
+});

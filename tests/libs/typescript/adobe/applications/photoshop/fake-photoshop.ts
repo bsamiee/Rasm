@@ -1,0 +1,76 @@
+import { Photoshop } from '@rasm/photoshop/scripting/application';
+import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { Context, Deferred, Effect, Function, Layer } from 'effect';
+import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';
+import { vi } from 'vitest';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+class PhotoshopLayer {
+    readonly id: number;
+    readonly document: PhotoshopDocument;
+    readonly parent: PhotoshopLayer | null;
+    bounds = { left: 8, top: 9, right: 17, bottom: 23 };
+    layers: PhotoshopLayer[] = [];
+    visible = true;
+    readonly translate = vi.fn<(dx: number, dy: number) => Promise<void>>(() => Promise.resolve());
+
+    constructor(id: number, document: PhotoshopDocument, parent: PhotoshopLayer | null = null) {
+        this.id = id;
+        this.document = document;
+        this.parent = parent;
+    }
+}
+class PhotoshopDocument {
+    readonly id: number;
+    layers: PhotoshopLayer[] = [];
+    activeLayers: PhotoshopLayer[] = [];
+    readonly pathItems: unknown[] = [];
+    readonly selection = {
+        selectRectangle: vi.fn<(bounds: unknown, mode: string) => Promise<void>>(() => Promise.resolve()),
+        selectEllipse: vi.fn<(bounds: unknown, mode: string) => Promise<void>>(() => Promise.resolve()),
+        selectPolygon: vi.fn<(points: unknown, mode: string) => Promise<void>>(() => Promise.resolve()),
+    };
+    readonly crop = vi.fn<(bounds: unknown) => Promise<void>>(() => Promise.resolve());
+    readonly duplicate = vi.fn<() => Promise<PhotoshopDocument>>();
+    readonly closeWithoutSaving = vi.fn<() => void>();
+    readonly saveAs = { png: vi.fn<(file: unknown, options: unknown, asCopy: boolean) => Promise<void>>(() => Promise.resolve()) };
+
+    constructor(id: number) {
+        this.id = id;
+    }
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photoshop/fake-photoshop/FakePhotoshop', {
+    make: Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        const listeners = new Set<(event: string, descriptor: unknown) => void>();
+        const document = new PhotoshopDocument(41);
+        const app = { Document: PhotoshopDocument, Layer: PhotoshopLayer, SubPathInfo: Object, PathPointInfo: Object, documents: [document], activeDocument: document, fonts: new Array<unknown>(), displayDialogs: 'display' };
+        const context = {
+            hostControl: {
+                suspendHistory: vi.fn(({ documentID }: HistoryStateInfo) => Promise.resolve({ historySuspensionID: documentID + 1000 })),
+                resumeHistory: vi.fn<(suspension: HistorySuspension, commit: boolean) => Promise<void>>(() => Promise.resolve()),
+                registerAutoCloseDocument: vi.fn<(documentID: number) => Promise<void>>(() => Promise.resolve()),
+            },
+            onCancel: Function.constVoid,
+        };
+        const action = {
+            batchPlay: vi.fn<(commands: ActionDescriptor[], options: object) => Promise<unknown[]>>(() => Promise.resolve([])),
+            validateReference: vi.fn<(reference: unknown) => boolean>(() => true),
+            addNotificationListener: (_names: readonly string[], listener: (event: string, descriptor: unknown) => void) => Promise.resolve(listeners.add(listener)).then(() => Deferred.doneUnsafe(ready, Effect.void)),
+            removeNotificationListener: (_names: readonly string[], listener: (event: string, descriptor: unknown) => void) => Promise.resolve(listeners.delete(listener)),
+        };
+        const core = { getActiveTool: vi.fn<() => Promise<unknown>>(() => Promise.resolve({ classId: 'marqueeRectTool', key: 'rect', title: 'Rectangular Marquee' })), executeAsModal: vi.fn((body: (held: typeof context) => Promise<unknown>, _options: { readonly commandName: string }) => body(context)) };
+        vi.stubGlobal('require', hostRequire({ photoshop: { app, action, core } }));
+        return { app, action, core, context, document, ready: Deferred.await(ready), listeners, emit: (event: string, descriptor: unknown) => listeners.forEach((listen) => listen(event, descriptor)) };
+    }),
+}) {
+    static readonly layer = Layer.effect(Photoshop, Photoshop.make).pipe(Layer.provideMerge(Layer.effect(FakePhotoshop, FakePhotoshop.make)));
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { FakePhotoshop };

@@ -1050,6 +1050,7 @@ patchedDependencies:
   '@google/model-viewer@4.4.0': 2331fb541ffa0d5bf09f803aa0d20e7831e68612fd63879bf7c07eb3b48e46ae
   '@libpdf/core@0.5.4': 086d36efc920501c973d45097efcb29372b52a287502f6282a2503d9e6aaea60
   '@neslinesli93/qpdf-wasm@0.3.1': 7161e712850d7fde6bd3b7feeb046de72530a7c288878754dcb2d59f03a7263d
+  '@peculiar/ssh@3.0.0': 16a99723eb62c392f20575d133c6e10d2b9ceceb7a5d0559d35e064257a4c25d
   '@projectwallace/stylelint-plugin@1.1.1': cc1e68ad02e0309b3702dde040c6e504f3a204e4d0d323215e5d46a91ed040c8
   '@texel/color@1.1.11': b3717706409809eceb0f0f35636e4257ac577d447f03b7b84767e9adfb504a5e
   '@types/node@26.6.12': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
@@ -2517,7 +2518,7 @@ importers:
         version: 1.45.0
       '@peculiar/ssh':
         specifier: 'catalog:'
-        version: 3.0.0
+        version: 3.0.0(patch_hash=16a99723eb62c392f20575d133c6e10d2b9ceceb7a5d0559d35e064257a4c25d)
       '@rasm/errors':
         specifier: workspace:*
         version: link:../../data/errors
@@ -4353,7 +4354,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@peculiar/ssh':
         specifier: 'catalog:'
-        version: 3.0.0
+        version: 3.0.0(patch_hash=16a99723eb62c392f20575d133c6e10d2b9ceceb7a5d0559d35e064257a4c25d)
       '@rasm/bench':
         specifier: workspace:*
         version: link:../../../../support/typescript/bench
@@ -4738,6 +4739,9 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
+      '@rasm/uxp':
+        specifier: workspace:*
+        version: link:../../../../../../libs/typescript/adobe/platform/uxp
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4765,6 +4769,9 @@ importers:
       '@rasm/indesign':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/adobe/applications/indesign
+      '@rasm/object-model':
+        specifier: workspace:*
+        version: link:../../../../../../libs/typescript/adobe/platform/object-model
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
@@ -4852,6 +4859,9 @@ importers:
       '@types/photoshop':
         specifier: 'catalog:'
         version: 27.11.0
+      ag-psd:
+        specifier: 'catalog:'
+        version: 34.2.6
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
@@ -4915,9 +4925,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
-      acorn:
+      '@vscode/debugprotocol':
         specifier: 'catalog:'
-        version: 8.19.2
+        version: 1.68.0
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
@@ -5749,9 +5759,6 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/system/process
-      '@rasm/rpc':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/network/rpc
       '@rasm/ssh':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/network/ssh
@@ -5887,9 +5894,6 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(vitest@5.2.0-beta.2)
-      '@fontsource-variable/inter':
-        specifier: 'catalog:'
-        version: 5.3.2
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing
@@ -5905,9 +5909,6 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.3)
-      woff-lib:
-        specifier: 'catalog:'
-        version: 0.1.0(patch_hash=e8a782154455586d56610d43d0f1d9c70b4f5158193cf16d67995c473361ecdb)
 
   tests/libs/typescript/typography/icu:
     devDependencies:
@@ -6124,9 +6125,6 @@ importers:
 
   tests/products/apps/chrome/mezrab:
     devDependencies:
-      '@axe-core/playwright':
-        specifier: 'catalog:'
-        version: 4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.67.0-alpha-2026-12-14)
       '@fontsource-variable/inter':
         specifier: 'catalog:'
         version: 5.3.2
@@ -6151,15 +6149,15 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      axe-core:
+        specifier: 'catalog:'
+        version: 4.14.1
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
 
   tests/products/apps/chrome/varaq:
     devDependencies:
-      '@axe-core/playwright':
-        specifier: 'catalog:'
-        version: 4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.67.0-alpha-2026-12-14)
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(vitest@5.2.0-beta.2)
@@ -6184,6 +6182,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      axe-core:
+        specifier: 'catalog:'
+        version: 4.14.1
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
@@ -6193,6 +6194,9 @@ importers:
 
   tests/products/developer/nx/blender:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(vitest@5.2.0-beta.2)
@@ -6217,9 +6221,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
-      nx:
-        specifier: 'catalog:'
-        version: 24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.3)
@@ -6244,9 +6245,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
-      nx:
-        specifier: 'catalog:'
-        version: 24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.3)
@@ -6268,15 +6266,15 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
-      nx:
-        specifier: 'catalog:'
-        version: 24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.3)
 
   tests/products/developer/nx/cpp:
     devDependencies:
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(vitest@5.2.0-beta.2)
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-beta.6(nx@24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2))
@@ -6304,6 +6302,15 @@ importers:
 
   tests/products/developer/nx/docker:
     devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(vitest@5.2.0-beta.2)
+      '@rasm/nx':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-docker':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/docker
@@ -6316,9 +6323,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
-      nx:
-        specifier: 'catalog:'
-        version: 24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.3)
@@ -6430,9 +6434,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
-      nx:
-        specifier: 'catalog:'
-        version: 24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.3)
@@ -6463,6 +6464,9 @@ importers:
 
   tests/products/developer/nx/python:
     devDependencies:
+      '@decimalturn/toml-patch':
+        specifier: 'catalog:'
+        version: 3.3.6
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b))(vitest@5.2.0-beta.2)
@@ -6607,9 +6611,6 @@ importers:
       knip:
         specifier: 'catalog:'
         version: 6.56.0(@clack/prompts@1.7.0)
-      nx:
-        specifier: 'catalog:'
-        version: 24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2)
       oxlint:
         specifier: 'catalog:'
         version: 1.97.0
@@ -6667,9 +6668,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
-      nx:
-        specifier: 'catalog:'
-        version: 24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.3)
@@ -6679,6 +6677,9 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-beta.6(nx@24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2))
+      '@rasm/nx':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-vite':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/vite
@@ -6924,6 +6925,9 @@ importers:
 
   tests/support/typescript/testing:
     dependencies:
+      acorn:
+        specifier: 'catalog:'
+        version: 8.19.2
       opentype.js:
         specifier: 'catalog:'
         version: 2.0.2(patch_hash=531ec8060fe4d03be2f6eb899138308b15b825575699dae708fac2059d5467ef)
@@ -19335,7 +19339,7 @@ snapshots:
 
   '@oxlint/plugins@1.97.0': {}
 
-  '@peculiar/ssh@3.0.0':
+  '@peculiar/ssh@3.0.0(patch_hash=16a99723eb62c392f20575d133c6e10d2b9ceceb7a5d0559d35e064257a4c25d)':
     dependencies:
       '@peculiar/utils': 4.1.1
 
