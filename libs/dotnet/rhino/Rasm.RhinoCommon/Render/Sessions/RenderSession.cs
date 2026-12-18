@@ -119,12 +119,16 @@ public closed record RenderWindowEvent {
 
     public sealed record PostEffectToggled : RenderWindowEvent;
 
-    public static EventFamily<RenderWindowEvent> Events { get; } = new(nameof(RenderWindowEvent), static _ => Option<uint>.None,
+    private static readonly Seq<EventRow<RenderWindowEvent>> s_events = [
         EventRow.Of<RenderWindowEvent, ChannelChanged>(rhino_event_kind.render_window_channel, static _ => Some(new ChannelChanged())),
         EventRow.Of<RenderWindowEvent, SessionStateChanged>(rhino_event_kind.render_window_session_state, static _ => Some(new SessionStateChanged())),
         EventRow.Of<RenderWindowEvent, PostEffectProgressed>(rhino_event_kind.render_window_post_effect_progress, static _ => Some(new PostEffectProgressed())),
         EventRow.Of<RenderWindowEvent, HistogramChanged>(rhino_event_kind.render_window_histogram, static _ => Some(new HistogramChanged())),
-        EventRow.Of<RenderWindowEvent, PostEffectToggled>(rhino_event_kind.render_window_post_effect_on_off, static _ => Some(new PostEffectToggled())));
+        EventRow.Of<RenderWindowEvent, PostEffectToggled>(rhino_event_kind.render_window_post_effect_on_off, static _ => Some(new PostEffectToggled())),
+    ];
+
+    internal static EventFamily<RenderWindowEvent> Of(Guid session, uint document)
+        => new(nameof(RenderWindowEvent), _ => Conversions.Present(document), s_events) { Subject = Some(session) };
 }
 
 public sealed unsafe record RenderSession {
@@ -140,7 +144,7 @@ public sealed unsafe record RenderSession {
 
     public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));
 
-    public EventFamily<RenderWindowEvent> Events => RenderWindowEvent.Events with { Document = _ => Conversions.Present(_document), Subject = Some(Id) };
+    public EventFamily<RenderWindowEvent> Events => RenderWindowEvent.Of(Id, _document);
 
     public IO<RenderSessionState> State
         => Row(new() { id = Id }).Map(static row => new RenderSessionState(

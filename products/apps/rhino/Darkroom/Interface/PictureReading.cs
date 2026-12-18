@@ -89,14 +89,16 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
 
         IO<Exposure> Open(Guid id, int moment, Option<DateTime> written,
-            Func<DocumentMark, IO<Option<GradedFrame>>> frame, IO<Option<GradedFrame>> previous)
+            Func<DocumentMark, IO<Option<GradedFrame>>> frame, IO<Option<GradedFrame>> previous, Option<RenderSession> session = default)
             => Scopes.Replace(slot,
                 from mark in Scopes.Acquired(DocumentEvents.Since(doc))
                 from current in Scopes.Acquired(frame(mark))
                 from prior in Scopes.Acquired(previous)
                 from revision in changed
-                let exposure = new Exposure(id, moment, written, current, prior, mark)
+                let exposure = new Exposure(id, moment, written, current, prior, mark, session.Map(static found => found.Id))
                 from edited in mark.Changed.PerTurn().Within(_ => exposure.Edit.SwapIO(static number => number + 1).Bind(_ => arrived.Post(unit)))
+                from observed in session.Traverse(found => found.Events.Of<RenderWindowEvent.SessionStateChanged>()
+                    .Within(_ => arrived.Post(unit), Delivery.Posted)).As()
                 from watched in current.Traverse(graded => Scopes.Forked(graded.Changed.ReduceIO(unit, (_, _) =>
                     changed.Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))))).As()
                 select exposure).Scoped(Some(cache.Lifetime));
@@ -104,10 +106,12 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         IO<PictureReading> read =
             from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
-            from latest in RenderSession.Latest(new Renderer.Current())
-            from session in IO.lift(() => latest.Filter(found => found.Document.Exists(document => document.RuntimeSerialNumber == doc.RuntimeSerialNumber))).OnMainThread
-            from state in session.Traverse(static found => found.State.Map(status => (found.Id, State: status))).As()
             from held in atomicIO(() => slot.Value.Map(static owned => owned.Value))
+            from latest in RenderSession.Latest(new Renderer.Current())
+            from local in IO.lift(() => latest.Filter(found => found.Document.Exists(document => document.RuntimeSerialNumber == doc.RuntimeSerialNumber))).OnMainThread
+            from session in local.Map(static found => IO.pure(Some(found))).IfNone(() =>
+                held.Bind(static picture => picture.Session).Traverse(RenderSession.Find).As().Map(static found => found.Flatten()))
+            from state in session.Traverse(static found => found.State.Map(status => (found.Id, State: status))).As()
             let stopped = state.Filter(static item => item.State.Valuable
                 && (item.State.Canceled || item.State.Status is RenderStatus.Canceled or RenderStatus.Aborted or RenderStatus.Failed))
             let inProgress = state.Exists(static item => item.State.Status is RenderStatus.Rendering or RenderStatus.Paused)
@@ -125,7 +129,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                             from run in DarkroomEffect.Definition.Run(Some(doc), stack)
                             from camera in new CameraSource.Rendered().Read(doc)
                             from opened in GradedFrame.Open(run, found, camera, Some(stamp))
-                            select Some(opened), IO.pure(Option<GradedFrame>.None)).Map(static value => Some(value)),
+                            select Some(opened), IO.pure(Option<GradedFrame>.None), Some(found)).Map(static value => Some(value)),
                         None: () => IO.pure(held.Filter(static prior => prior.Written.IsNone))))
             from revision in revisions.ValueIO
             from picture in selected.Traverse(exposure => exposure.Read(revision, stack, shown.Scope)).As()
@@ -145,14 +149,16 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             IO.env.Bind(scope => IO.liftVAsync(() => cache.Reading.Writer.WriteAsync(unit, scope.Token).ToUnit())
                 .Bind(_ => read.Bracket().Scoped(Some(scope)).Ensuring(IO.lift(() => ignore(cache.Reading.Reader.TryRead(out _))))).Uninterrupted),
             Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source,
-                RenderWindowEvent.Events.Of<RenderWindowEvent.SessionStateChanged>().Signal().Feed,
+                RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal().Feed,
                 RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal().Feed, CameraSource.Live(doc, target).Signal().Feed));
     }
 
-    private sealed class Exposure(Guid id, int moment, Option<DateTime> written, Option<GradedFrame> frame, Option<GradedFrame> previous, DocumentMark mark) {
+    private sealed class Exposure(Guid id, int moment, Option<DateTime> written, Option<GradedFrame> frame, Option<GradedFrame> previous,
+        DocumentMark mark, Option<Guid> session) {
         public Guid Id => id;
         public int Moment => moment;
         public Option<DateTime> Written => written;
+        public Option<Guid> Session => session;
         public Atom<long> Edit { get; } = Atom(0L);
 
         private readonly Atom<Option<(EffectChain Stack, ScopeKind Scope, PictureReading Picture)>> _grade =
