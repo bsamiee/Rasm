@@ -180,15 +180,16 @@ class LayerStack(msgspec.Struct, Generic[_M_co], frozen=True, kw_only=True):  # 
     layers: tuple[StackLayer[_M_co], ...] = ()
 
     def composited(self) -> tuple[tuple[StackLayer[_M_co], Option[StackLayer[_M_co]]], ...]:
-        """Selects visible layers under solo, leaving out layers a matte above consumes.
+        """Selects visible layers under solo, leaving out layers used as mattes by participating layers.
 
         Returns:
             Layers in stack order, each with the layer beneath, absent at the bottom.
         """
         soloed = any(layer.solo for layer in self.layers)
         beneath: tuple[Option[StackLayer[_M_co]], ...] = (NOTHING, *map(Some, self.layers))
-        consumed = (*(layer.matte for layer in self.layers[1:]), False)
-        return tuple((layer, below) for layer, below, matte in zip(self.layers, beneath, consumed) if layer.visible and not matte and (layer.solo or not soloed))
+        shown = tuple(layer.visible and (layer.solo or not soloed) for layer in self.layers)
+        consumed = (*(visible and layer.matte for layer, visible in zip(self.layers[1:], shown[1:])), False)
+        return tuple((layer, below) for layer, below, visible, matte in zip(self.layers, beneath, shown, consumed) if visible and not matte)
 
     def fresh(self) -> Iterator[Key]:
         """Layer keys the stack holds no layer under, in order."""

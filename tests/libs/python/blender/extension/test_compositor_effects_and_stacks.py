@@ -1,5 +1,7 @@
 """Compositor `OfferedEffects` phases/rivals/holds/pinned/working-space conversion, `LayerStack` solo/matte/edits/nested service, and `recipes` lock projection."""
 
+from copy import replace
+
 import bpy
 from expression import NOTHING, Ok, Some
 
@@ -87,7 +89,10 @@ def test_layer_stack_composited_solo_matte_and_edited_index_remapping() -> None:
     assert [layer.key for layer, _ in stack.composited()] == ["layer_1", "layer_3"]
     assert stack.composited()[1][1] == Some(l1)
 
-    solo_stack = render.LayerStack(layers=(l0, render.StackLayer(key="layer_2", name="Solo", source=render.Adjustment(), solo=True)))
+    hidden_matte = render.LayerStack(layers=(l0, l1, replace(l2, visible=False)))
+    assert [layer.key for layer, _ in hidden_matte.composited()] == ["layer_1", "layer_2"]
+
+    solo_stack = render.LayerStack(layers=(l0, replace(l1, solo=True), l2))
     assert [layer.key for layer, _ in solo_stack.composited()] == ["layer_2"]
     assert next(stack.fresh()) == "layer_5"
 
