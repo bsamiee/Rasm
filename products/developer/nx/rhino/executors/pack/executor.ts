@@ -45,8 +45,9 @@ const packYak = executor(
         yield* run(['yak', 'build', '--platform', platform, ...__unparsed__], { cwd: stage });
         const [built] = yield* fs.glob(YAK_ARCHIVES, { root: stage }).pipe(Effect.filterOrFail(Predicate.isTupleOf(1), () => new Cause.NoSuchElementError(`yak build must write one .yak archive from ${published}`)));
         const name = yield* Effect.fromNullishOr(packageName(built)).pipe(Effect.mapError(() => new Cause.IllegalArgumentError(`Invalid Yak archive filename: ${built}`)));
-        const obsolete = (yield* fs.glob(YAK_ARCHIVES, { root: destination })).filter((file) => file.toLowerCase() !== built.toLowerCase() && packageName(file) === name);
-        yield* install([[join(stage, built), join(destination, built)], ...obsolete.map((file) => [undefined, join(destination, file)] as const)]);
+        const held = (yield* fs.glob(YAK_ARCHIVES, { root: destination })).filter((file) => packageName(file) === name);
+        const output = held.includes(built) ? built : (held.find((file) => file.toLowerCase() === built.toLowerCase()) ?? built);
+        yield* install([[join(stage, built), join(destination, output)], ...held.filter((file) => file !== output).map((file) => [undefined, join(destination, file)] as const)]);
     },
 );
 

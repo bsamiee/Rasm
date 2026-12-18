@@ -16,7 +16,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 [Release](../.github/workflows/release.yml) versions and delivers projects tagged `release`.
 
 - Dispatch from `main` with a version or conventional-commit bump and project filters. Dry runs report the next versions
-- The version job commits and tags against current `main`. A rerun recovers its original commit and publish jobs check out that SHA
+- Versioning commits and tags against current `main`. Reruns recover their original commit for publication
 - Chrome extensions publish from Linux. Packages and apps run on macOS when they require Xcode or native CMake and on Linux otherwise
 - Unreal plugins build per engine on the self-hosted Unreal runner
 - Registry jobs use workload identity or release credentials. Signed app and other designated package outputs survive a failed publish attempt
@@ -24,10 +24,12 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 
 Use [Release planning](../.github/release.ts) for tag routing and archive selection.
 
+Quit Rhino before running `nx install <plug-in>`, then reopen it. Rhino can save an open toolbar over a newly installed `.rui` while quitting.
+
 ## [03]-[RUNNERS]
 
 - Linux and macOS use Forge's [Nix action](../.github/actions/nix-env/action.yml). Projects get tools and dependencies from their flake shell
-- The [Apple toolchain action](../.github/actions/apple-toolchain/action.yml) selects Xcode, records the SDK build, and installs Metal when missing
+- [Apple toolchain action](../.github/actions/apple-toolchain/action.yml) selects Xcode, records its SDK build, and installs Metal when missing
 - Deploy can read the Nx task cache. Release uses its own builds and can reuse artifacts from earlier attempts of the same run
 - Run native, browser, Blender, and Rhino suites through `nx test` and `nx test-host` in the environment each suite declares
 

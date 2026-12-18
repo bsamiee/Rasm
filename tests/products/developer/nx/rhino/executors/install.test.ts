@@ -25,12 +25,17 @@ const PACKAGES = 'Library/Application Support/McNeel/Rhinoceros/packages/9.0';
 const it = Workspace.it.extend('installing', async ({ workspace }) => {
     vi.stubEnv('HOME', workspace.root);
     vi.stubEnv('CFFIXED_USER_HOME', workspace.root);
-    workspace.commands({ yak: `printf '%s\n' "$PWD" "$*" "$HOME" > '${workspace.root}/yak.log'\npackage="$HOME/${PACKAGES}/Arch-Tools"\nmkdir -p "$package/0.1.0"\nprintf '0.1.0\n' > "$package/manifest.txt"\nprintf '%s' '${MANIFEST}' > "$package/0.1.0/manifest.yml"` });
+    const unpacked = `mkdir -p "$package/0.1.0"\nprintf '0.1.0\n' > "$package/manifest.txt"\nprintf '%s' '${MANIFEST}' > "$package/0.1.0/manifest.yml"`;
+    workspace.commands({
+        yak: `printf '%s\n' "$PWD" "$*" "$HOME" > '${workspace.root}/yak.log'\npackage="$HOME/${PACKAGES}/Arch-Tools"\n${unpacked}`,
+        pwsh: `printf '%s\n' "$NX_YAK_ARCHIVE" "$NX_YAK_STAGE" > '${workspace.root}/yak.log'\npackage="$NX_YAK_STAGE/Arch-Tools"\n${unpacked}\nprintf '%s\n' '${join(workspace.root, PACKAGES)}'`,
+    });
     const graph = await workspace
         .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
         .write({ 'apps/Arches/Arches.csproj': rhinoPlugIn({ Version: '0.1.0' }), [`${PACKAGES}/arch-tools/0.1.0/old.rhp`]: 'obsolete', 'out/package/.partial.yak': 'hidden' })
         .graph(plugin, { outputPath: 'out/package', source: 'out/publish' });
     await workspace.zip('out/package/arch-tools-0.1.0-rh9_0-mac.yak', { 'manifest.yml': MANIFEST });
+    await workspace.zip('out/package/arch-tools-0.1.0-rh9_0-win.yak', { 'manifest.yml': MANIFEST });
     return () => workspace.execute(installYak, { graph, project: 'Arches', target: 'install' });
 });
 
@@ -46,12 +51,14 @@ describe('install executor', () => {
         expect([...workspace.files()].filter((file) => file.startsWith(PACKAGES)).toSorted()).toStrictEqual([`${PACKAGES}/arch-tools/0.1.0/manifest.yml`, `${PACKAGES}/arch-tools/manifest.txt`]);
     });
 
-    it('installs on win32 through yak alone, in the home of the user', async ({ workspace, installing }) => {
+    it('installs the Windows distribution into a staging folder and replaces the previous package', async ({ workspace, installing }) => {
         host.platform = 'win32';
 
         await installing();
 
-        expect(readFileSync(join(workspace.root, 'yak.log'), 'utf-8')).toBe(`${join(workspace.root, 'out/package')}\ninstall ./arch-tools-0.1.0-rh9_0-mac.yak\n${workspace.root}\n`);
+        const [archive, stage] = readFileSync(join(workspace.root, 'yak.log'), 'utf-8').split('\n');
+        expect([archive, stage === workspace.root]).toStrictEqual([join(workspace.root, 'out/package/arch-tools-0.1.0-rh9_0-win.yak'), false]);
+        expect([...workspace.files()].filter((file) => file.startsWith(PACKAGES)).toSorted()).toStrictEqual([`${PACKAGES}/arch-tools/0.1.0/manifest.yml`, `${PACKAGES}/arch-tools/manifest.txt`]);
     });
 
     it.for([

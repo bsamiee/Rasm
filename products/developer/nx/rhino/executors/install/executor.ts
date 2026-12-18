@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { install } from '@rasm/nx/delivery/install';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
@@ -7,13 +7,23 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Console, Effect, FileSystem, flow, Option, Predicate, Schema } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, flow, Option, Predicate, Schema, String } from 'effect';
 import { Yaml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const APPLICATION_SUPPORT = join('Library', 'Application Support');
 const MANIFEST = 'manifest.yml';
+const ACTIVE_VERSION = 'manifest.txt';
+const WINDOWS_INSTALL = `
+$ErrorActionPreference = 'Stop'
+$bin = Split-Path -LiteralPath (Get-Command yak.exe -CommandType Application).Source
+Add-Type -LiteralPath (Join-Path $bin 'Yak.Core.dll')
+$client = [Yak.YakClient]::new([System.Net.Http.Headers.ProductHeaderValue]::new('yak'))
+$client.PackageFolder = $env:NX_YAK_STAGE
+$client.Install($env:NX_YAK_ARCHIVE)
+if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder } else { [Yak.Folders]::DefaultPackageFolder }
+`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,36 +34,44 @@ const decodeVersion = Schema.decodeEffect(Schema.Trim.check(Schema.isPattern(/^[
 
 const installYak = executor(Schema.Struct({ name: Schema.NonEmptyString.annotate({ description: 'Name of the Rhino package being installed' }) }).annotate({ description: 'Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager' }), function* ({ name, __unparsed__ }, { files, root }) {
     const host = platform === 'darwin' || platform === 'win32' ? platform : yield* new Cause.IllegalArgumentError(`Yak packages install on darwin or win32, not ${platform}`);
+    const distribution = host === 'darwin' ? '-mac.yak' : '-win.yak';
     const [archive] = yield* files.pipe(
-        Effect.map(Array.filter((file) => extname(file) === '.yak' && !basename(file).startsWith('.'))),
+        Effect.map((outputs) => {
+            const visible = outputs.filter((file) => !basename(file).startsWith('.'));
+            const native = visible.filter((file) => file.endsWith(distribution));
+            return Array.isReadonlyArrayNonEmpty(native) ? native : visible.filter((file) => file.endsWith('-any.yak'));
+        }),
         Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: 'built Yak archive' }, name)),
     );
-    const command = ['yak', 'install', `./${basename(archive)}`, ...__unparsed__] as const;
+    const fs = yield* FileSystem.FileSystem;
     const absolute = resolve(root, archive);
-    const cwd = dirname(absolute);
-    yield* host === 'win32'
-        ? run(command, { cwd })
+    const { name: packageName } = yield* ZipArchive.read(absolute, MANIFEST).pipe(
+        Effect.flatMap((bytes) => Effect.fromResult(Yaml.parse(new TextDecoder().decode(bytes)))),
+        Effect.flatMap(decodeManifest),
+    );
+    const stage = yield* fs.makeTempDirectoryScoped();
+    const [staged, live] = yield* host === 'win32'
+        ? run(['pwsh', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_INSTALL], { cwd: dirname(absolute), env: { NX_YAK_STAGE: stage, NX_YAK_ARCHIVE: absolute, NX_YAK_ALL_USERS: __unparsed__.includes('--all-users') ? '1' : '0' } }).pipe(
+              Effect.map(({ stdout }) => String.trim(stdout)),
+              Effect.filterOrFail(isAbsolute, (path) => new Cause.IllegalArgumentError(`Yak returned no absolute package directory: ${path}`)),
+              Effect.map((live) => [join(stage, packageName), live] as const),
+          )
         : Effect.gen(function* () {
-              const fs = yield* FileSystem.FileSystem;
-              const home = yield* fs.makeTempDirectoryScoped();
-              const support = join(home, APPLICATION_SUPPORT);
-              const { name: packageName } = yield* ZipArchive.read(absolute, MANIFEST).pipe(
-                  Effect.flatMap((bytes) => Effect.fromResult(Yaml.parse(new TextDecoder().decode(bytes)))),
-                  Effect.flatMap(decodeManifest),
-              );
+              const support = join(stage, APPLICATION_SUPPORT);
               yield* fs.makeDirectory(support, { recursive: true });
-              yield* run(command, { cwd, env: { HOME: home, CFFIXED_USER_HOME: home } });
+              yield* run(['yak', 'install', `./${basename(archive)}`, ...__unparsed__], { cwd: dirname(absolute), env: { HOME: stage, CFFIXED_USER_HOME: stage } });
               const [marker] = yield* fs
-                  .glob(`**/${packageName}/manifest.txt`, { root: support })
+                  .glob(`**/${packageName}/${ACTIVE_VERSION}`, { root: support })
                   .pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: 'installed Rhino package' }, packageName)));
               const folder = dirname(marker);
-              const version = yield* fs.readFileString(join(support, marker)).pipe(Effect.flatMap(decodeVersion));
-              yield* fs.stat(join(support, folder, version, MANIFEST));
               const liveHome = yield* Config.String('CFFIXED_USER_HOME').pipe(Config.option, Config.map(flow(Option.filter(isAbsolute), Option.getOrElse(homedir))));
-              const live = join(liveHome, APPLICATION_SUPPORT, dirname(folder));
-              const [existing, ...duplicates] = (yield* NxWorkspace.list(live)).filter((entry) => entry.toLowerCase() === packageName.toLowerCase());
-              yield* install([[join(support, folder), join(live, existing ?? packageName)], ...duplicates.map((entry) => [undefined, join(live, entry)] as const)]);
+              return [join(support, folder), join(liveHome, APPLICATION_SUPPORT, dirname(folder))] as const;
           });
+    const version = yield* fs.readFileString(join(staged, ACTIVE_VERSION)).pipe(Effect.flatMap(decodeVersion));
+    yield* fs.stat(join(staged, version, MANIFEST));
+    const matching = (yield* NxWorkspace.list(live)).filter((entry) => entry.toLowerCase() === packageName.toLowerCase());
+    const destination = matching.find((entry) => entry === packageName) ?? matching[0] ?? packageName;
+    yield* install([[staged, join(live, destination)], ...matching.filter((entry) => entry !== destination).map((entry) => [undefined, join(live, entry)] as const)]);
     yield* Console.log(`installed: ${archive}`);
 });
 
