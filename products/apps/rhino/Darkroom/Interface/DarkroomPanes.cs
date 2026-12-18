@@ -96,7 +96,7 @@ internal static class DarkroomPanes {
         new Group<DarkroomState> {
             Content = static (state, _, _, _) => [
                 new Display<DarkroomState>((room, _) => ViewportNote(room, state.Hovered.Filter(_ => state.Held.IsNone), state.Format.Culture)
-                    .Map<View>(static note => new View.Text(note) { Role = TypeRole.Prose })),
+                    .Map<View>(static note => new View.Text(note))),
             ],
         }) {
         Tier = Tier.Tag,
@@ -248,11 +248,12 @@ internal static class DarkroomPanes {
         Seq<View> tools = [
             Tool("Light", "Rail.Light", new PictureTool.Light()),
             Tool("Compare", "Rail.Compare", new PictureTool.Compare(new FrameKey.Line(s_divider), new CompareSide.Plain())),
-            Tool("Stops", "Rail.Stops", new PictureTool.Stops()),
+            Tool("Levels", "Rail.Stops", new PictureTool.Stops()),
             Tool("Picture", "Rail.Layers", new PictureTool.Layers()),
             Tool("Frame", "Rail.Frame", new PictureTool.Frame(new FrameRatio.Whole())),
         ];
         float separation = 2f * theme.Points(Gap.Inner) + 4f;
+        Operation<DarkroomState> render = EffectRows.RenderAction(room, culture);
         return session.Hidden
             ? new View.Layers(bare with { Style = bare.Style with { Opacity = Fraction.Create(0.4f) } }) {
                 Align = UnitPoint.Bottom,
@@ -260,8 +261,8 @@ internal static class DarkroomPanes {
                     (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation))),
             }
             : new View.Flex(PhysicalAxis.Vertical,
-            Button("Render", DarkroomWords.Write(culture, room.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
-                room.CanRender ? Some(QueueRun.Act(room.Document, new RunAct.Now(room.Now))) : None, [], [
+            Button("Render", render.Name.IfNone(() => DarkroomWords.Write(culture, "Picture.RenderEmpty")),
+                render.Shown(room) ? render.Effect(room).ToOption() : None, [], [
                 Row.Run<Unit>(DarkroomWords.Write(culture, "Rail.Plain"),
                     _ => DarkroomState.Write(room.Document, view => view with { Plain = !view.Plain })),
                 Row.Run<Unit>(DarkroomWords.Write(culture, "Rail.Loupe"),

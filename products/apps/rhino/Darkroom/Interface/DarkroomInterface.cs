@@ -25,6 +25,7 @@ namespace Darkroom.Interface;
 
 internal static class DarkroomInterface {
     private static readonly StyleRole s_search = new();
+    private static readonly StyleRole s_render = new(StyleRole.Button);
 
     internal static TimingCurve.Eased Move { get; } = new(NodaTime.Duration.FromMilliseconds(460), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
 
@@ -109,13 +110,19 @@ internal static class DarkroomInterface {
             BoxSizing = new BoxSizing(wide ? Fixed(260f) : Sizing.Fill, Fixed(31f)),
         };
         View rail = new View.Flex(axis,
-            tabs.Map(view => view with { BoxSizing = new BoxSizing(wide ? Fixed(260f) : Sizing.Fill, Fixed(36f)) }).ToSeq()
+            tabs.Map(view => (View)new View.Flex(PhysicalAxis.Vertical,
+                view with { BoxSizing = new BoxSizing(Sizing.Fill, Fixed(36f)) },
+                Rule(PhysicalAxis.Horizontal)) {
+                BoxSizing = new BoxSizing(wide ? Fixed(260f) : Sizing.Fill, Sizing.Content),
+                Gap = Gap.Row,
+            }).ToSeq()
                 + (field ? Seq(entry) : [])) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal);
         (PhysicalAxis Axis, float Height) layout = (axis, size.Height);
         View body = form.State.Targets.Head.Map(room => page.Key switch {
             var key when key == Views => ViewRows.Body(room, layout, form),
             var key when key == Files => FileRows.Body(room, layout, form),
-            _ when !look || finding || room.RenderingPreview || room.Picture.Frame.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
+            _ when !finding && !room.RenderingPreview && room.Picture.Frame.IsNone => EmptyPicture(room, form.State),
+            _ when !look || finding || room.RenderingPreview => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ => EffectRows.Picture(room, form, axis),
         }).IfNone(static () => new View.Layers());
         return new View.Flex(PhysicalAxis.Vertical, rail, body) {
@@ -125,7 +132,33 @@ internal static class DarkroomInterface {
         }.Grown();
     }
 
+    private static View EmptyPicture(DarkroomState room, Snapshot<DarkroomState> state) {
+        View action = Form.Button(EffectRows.RenderAction(room, state.Format.Culture), state);
+        return new View.Flex(PhysicalAxis.Vertical, [
+            new View.Scroll(PhysicalAxis.Vertical,
+                new View.Flex(PhysicalAxis.Vertical,
+                    new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.Empty")) {
+                        Role = TypeRole.Title,
+                        Style = new(StyleRole.Title) { Rules = new([(StyleRole.Title, new ViewStyle {
+                            Face = new() { Size = 20f, Weight = SKFontStyleWeight.Medium },
+                        })]) },
+                        Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+                    },
+                    new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.EmptyHint")) { Style = new(StyleRole.Quiet) }) { Gap = Gap.Inner }).Grown(),
+            .. (room.CanRender ? Seq(action with {
+                Style = action.Style with { Role = s_render },
+                BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
+            }) : []),
+        ]) { Gap = Gap.Group }.Grown();
+    }
+
     internal static Sizing.Fixed Fixed(float points) => new(new Metric.Points(points));
+
+    internal static View Rule(PhysicalAxis axis) => new View.Layers {
+        BoxSizing = new BoxSizing(axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new Metric.Stems(1f))),
+            axis.Map(horizontal: new Sizing.Fixed(new Metric.Stems(1f)), vertical: Sizing.Fill)),
+        Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.15f)))) })]) },
+    };
 
     // --- [THEME]
 
@@ -158,7 +191,9 @@ internal static class DarkroomInterface {
                     Within = [
                         (StyleRole.TabList, clear with { Lengths = [(StyleLength.Gap, new Metric.Points(16f))] }),
                         (StyleRole.Tab, clear with {
-                            Text = Inked(Fraction.Create(0.75f)), Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
+                            Text = Inked(Fraction.Create(0.75f)),
+                            Face = new() { Weight = SKFontStyleWeight.Medium },
+                            Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
                             States = [(StyleState.Chosen, chosen), (StyleState.Hovered, focus)],
                         }),
                         (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
@@ -166,7 +201,12 @@ internal static class DarkroomInterface {
                             Lengths = [(StyleLength.Inset, new Metric.Points(3f)), (StyleLength.Icon, new Metric.Points(16f))],
                             States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Destructive, remove)],
                         }),
-                        (StyleRole.Divider, new ViewStyle { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.15f)))) }),
+                        (s_render, clear with {
+                            Shape = new Shape.Rounded(),
+                            Strokes = Seq(new Stroke(Inked(Fraction.Create(0.25f)))),
+                            Lengths = [(StyleLength.Radius, new Metric.Points(4f))],
+                            States = [(StyleState.Hovered, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) })],
+                        }),
                         (s_search, new ViewStyle {
                             Shape = new Shape.Capsule(),
                             Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.052f)))),
@@ -195,11 +235,8 @@ internal static class DarkroomInterface {
                 Ratio = double.Pow(4d, 1d / 17d),
                 Stated = host.TypeScale.Stated
                     .AddOrUpdate(TypeRole.Body, TypeRole.Body.Default with { Tabular = true })
-                    .AddOrUpdate(TypeRole.Prose, new TypeStyle(4, 400, Ink.Strong))
                     .AddOrUpdate(TypeRole.Title, new TypeStyle(8, 590, Ink.Strong) { Tracking = -0.036f })
-                    .AddOrUpdate(TypeRole.Heading, new TypeStyle(1, 610, Ink.Strong) { Tracking = -0.01f })
-                    .AddOrUpdate(TypeRole.Label, new TypeStyle(0, 500, Ink.Strong))
-                    .AddOrUpdate(TypeRole.Value, new TypeStyle(0, 500, Ink.Strong) { Tabular = true })
+                    .AddOrUpdate(TypeRole.Label, TypeRole.Label.Default with { Ink = Ink.Strong })
                     .AddOrUpdate(TypeRole.Figure, new TypeStyle(17, 200, Ink.Strong) { Tabular = true }),
             },
             Rounding = host.Rounding with { Share = 0.1f, Most = new Metric.Points(3f) },

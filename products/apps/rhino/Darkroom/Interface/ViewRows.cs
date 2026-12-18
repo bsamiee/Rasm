@@ -431,10 +431,7 @@ internal static class ViewRows {
             Rule, Line(caption, reading.IfNone(static () => new View.Layers()), TypeRole.Heading, 30f), .. rows,
         ]) { Style = Spacing(0f) }.Stretched(PhysicalAxis.Horizontal);
 
-    private static View.Layers Rule { get; } = new() {
-        BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(1f))),
-        Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.15f)))) })]) },
-    };
+    private static View Rule { get; } = DarkroomInterface.Rule(PhysicalAxis.Horizontal);
 
     internal static Look Spacing(float gap) => new(s_line) { Rules = new([(s_line, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(gap))] })]) };
 

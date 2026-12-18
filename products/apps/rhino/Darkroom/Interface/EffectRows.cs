@@ -73,7 +73,7 @@ internal static class EffectRows {
             Content = static (snapshot, _, _, query) => snapshot.Targets.Head.ToSeq().Bind(room =>
                 room.RenderingPreview ? Rendering(room, snapshot.Format.Culture) : query.Value.Match(
                     Some: text => Gallery(room, query, text),
-                    None: () => room.Picture.Frame.IsNone ? Rendering(room, snapshot.Format.Culture) : [])),
+                    None: static () => [])),
         },
     ];
 
@@ -81,7 +81,7 @@ internal static class EffectRows {
         bool wide = axis == PhysicalAxis.Horizontal;
         CultureInfo culture = form.State.Format.Culture;
         Seq<Effect> listed = Visible(room.Stack).Strict();
-        View line = new View.Layers { Style = new(StyleRole.Divider), BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(1f)) };
+        View line = DarkroomInterface.Rule(PhysicalAxis.Horizontal);
         View space = new View.Layers().Stretched(PhysicalAxis.Horizontal);
         View Section(string name, params Seq<View> tail)
             => new View.Flex(PhysicalAxis.Vertical, line,
@@ -372,7 +372,7 @@ internal static class EffectRows {
             Some: active => DarkroomPanes.ActiveRender(room, culture) + Some(room.Picture)
                 .Filter(picture => picture.SourceId == active.Id && picture.Frame.IsSome)
                 .Map<Row<DarkroomState>>(_ => RenderSource(culture, DarkroomWords.FormatSpan(active.State.Elapsed, culture))).ToSeq(),
-            None: () => Rendered(room, culture));
+            None: () => room.Picture.Frame.ToSeq().Bind(frame => Rendered(room, culture, frame)));
 
     internal static Key RenderSourceKey { get; } = new Key.Named(nameof(RenderSource));
 
@@ -389,36 +389,29 @@ internal static class EffectRows {
         };
     }
 
-    private static Seq<Row<DarkroomState>> Rendered(DarkroomState room, CultureInfo culture) {
-        Seq<Row<DarkroomState>> content = room.Picture.Frame.Match<Seq<Row<DarkroomState>>>(
-            Some: frame => {
-                QueuedRender entry = room.Now;
-                string span = room.Run.Time(entry).Map(time => DarkroomWords.FormatSpan(time, culture))
-                    .Map(text => entry.Clay.IsSome ? DarkroomWords.Write(culture, "Picture.ClaySpan", ("span", text)) : text)
-                    .IfNone(() => DarkroomWords.Write(culture, "Picture.SizeNoTime", ("w", frame.Extent.Width), ("h", frame.Extent.Height)));
-                Option<string> clock = room.Run.TakeOf(entry.Id).Bind(static take => take.FinishedAt).Map(at => DarkroomWords.FormatClock(at, DarkroomPlugIn.Zone, culture));
-                return [
-                    Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Return"), static state => ViewRows.Page(state, DarkroomInterface.Picture)),
-                    new Group<DarkroomState>(Samples(LightPoint.Light), Samples(LightPoint.Kelvin), Samples(s_contrast)) {
-                        Name = DarkroomWords.Write(LocalText.Culture, "Picture.Test"), Folded = true,
-                    },
-                    RenderSource(culture, clock.Map(at => DarkroomWords.Write(culture, "Picture.SpanClock", ("span", span), ("clock", at))).IfNone(span)),
-                    .. Some(room.Picture.Changes.Count).Filter(static count => count > 0).Map(count => (Row<DarkroomState>)Row.Change<DarkroomState>(
-                        DarkroomWords.Write(culture, "Picture.ChangesCount", ("count", count)),
-                        static state => state.Tooled(state.View.Held<PictureTool.Changes>().IsSome ? None : Some<PictureTool>(new PictureTool.Changes())))).ToSeq(),
-                ];
-            },
-            None: static () => [
-                Row.Show<DarkroomState>(nameof(PictureReading.Frame), static _ => new View.Text(DarkroomWords.Write(LocalText.Culture, "Picture.Empty")) { Role = TypeRole.Title }),
-                Row.Show<DarkroomState>(nameof(PictureReading), static _ => new View.Text(DarkroomWords.Write(LocalText.Culture, "Picture.EmptyHint"))),
-            ]);
-
-        string action = DarkroomWords.Write(LocalText.Culture, room.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty");
-        return content.Add(Row.Run<DarkroomState>(action, static state =>
-            QueueRun.Act(state.Document, new RunAct.Now(state.Now))) with {
-            Emphasis = Emphasis.Primary,
+    internal static Operation<DarkroomState> RenderAction(DarkroomState room, CultureInfo culture)
+        => Row.Run<DarkroomState>(DarkroomWords.Write(culture, room.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
+            static state => QueueRun.Act(state.Document, new RunAct.Now(state.Now))) with {
             Shown = static state => state.CanRender,
-        });
+        };
+
+    private static Seq<Row<DarkroomState>> Rendered(DarkroomState room, CultureInfo culture, GradedFrame frame) {
+        QueuedRender entry = room.Now;
+        string span = room.Run.Time(entry).Map(time => DarkroomWords.FormatSpan(time, culture))
+            .Map(text => entry.Clay.IsSome ? DarkroomWords.Write(culture, "Picture.ClaySpan", ("span", text)) : text)
+            .IfNone(() => DarkroomWords.Write(culture, "Picture.SizeNoTime", ("w", frame.Extent.Width), ("h", frame.Extent.Height)));
+        Option<string> clock = room.Run.TakeOf(entry.Id).Bind(static take => take.FinishedAt).Map(at => DarkroomWords.FormatClock(at, DarkroomPlugIn.Zone, culture));
+        return [
+            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Picture.Return"), static state => ViewRows.Page(state, DarkroomInterface.Picture)),
+            new Group<DarkroomState>(Samples(LightPoint.Light), Samples(LightPoint.Kelvin), Samples(s_contrast)) {
+                Name = DarkroomWords.Write(culture, "Picture.Test"), Folded = true,
+            },
+            RenderSource(culture, clock.Map(at => DarkroomWords.Write(culture, "Picture.SpanClock", ("span", span), ("clock", at))).IfNone(span)),
+            .. Some(room.Picture.Changes.Count).Filter(static count => count > 0).Map(count => (Row<DarkroomState>)Row.Change<DarkroomState>(
+                DarkroomWords.Write(culture, "Picture.ChangesCount", ("count", count)),
+                static state => state.Tooled(state.View.Held<PictureTool.Changes>().IsSome ? None : Some<PictureTool>(new PictureTool.Changes())))).ToSeq(),
+            RenderAction(room, culture) with { Emphasis = Emphasis.Primary },
+        ];
 
         static Field<DarkroomState, T> Samples<T>(Property<DarkroomState, T> property) where T : notnull
             => new(property) {
@@ -539,7 +532,7 @@ internal static class EffectRows {
                             ]) { Gap = Gap.Inner, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal),
                             .. detail.Filter(_ => open).Map(draw => (View)new View.Flex(PhysicalAxis.Horizontal,
                                 new View.Layers { BoxSizing = new BoxSizing(DarkroomInterface.Fixed(19f), Sizing.Content) },
-                                new View.Layers { Style = new(StyleRole.Divider), BoxSizing = new BoxSizing(DarkroomInterface.Fixed(1f), Sizing.Fill) },
+                                DarkroomInterface.Rule(PhysicalAxis.Vertical),
                                 draw(effect).Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Float }).ToSeq(),
                         ]) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal);
                     }),
