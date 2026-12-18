@@ -76,6 +76,6 @@
     };
     const float coverage = seed.x >= 0.0F ? painted() : 0.0F;
     const float4 ink = float4(line.read(uint2(0U)).rgb, 1.0F) * coverage;
-    const float4 paper = float4(under.read(uint2(0U)).rgb, 1.0F) * parameters.floor;
+    const float4 paper = float4(under.read(metal::min(position, texture_extent(under) - 1U)).rgb, 1.0F) * parameters.floor;
     output.write(blend_normal_premul(paper, ink), position);
 }

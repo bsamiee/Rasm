@@ -797,7 +797,7 @@ internal static partial class ShaderCalls {
 
     internal static Seq<PixelPass> Lights(ImageFilter filter)
         => (filter switch {
-            ImageFilter.Lines lines => [lines.Line, lines.Under],
+            ImageFilter.Lines lines => lines.Underlay.IsSome ? Seq(lines.Line) : [lines.Line, lines.Under],
             ImageFilter.Outlines outlines => outlines.Strokes.Map(static stroke => stroke.Color).Add(outlines.Paper),
             ImageFilter.Gaussian or ImageFilter.Separable or ImageFilter.Correlation or ImageFilter.Box or ImageFilter.Integral or ImageFilter.Laplacian
                 or ImageFilter.AdaptiveSharpen or ImageFilter.Dilate or ImageFilter.Crop or ImageFilter.Scale or ImageFilter.Transpose

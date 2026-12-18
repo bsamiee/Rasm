@@ -54,7 +54,9 @@ public closed record ImageFilter {
     public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter;
     public sealed record Lines(
         float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
-        Option<PixelPass> Strength = default) : ImageFilter;
+        Option<PixelPass> Strength = default) : ImageFilter {
+        public Option<PixelPass> Underlay { get; init; }
+    }
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
     public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon, Option<PixelPass> Weights = default) : ImageFilter;
 }

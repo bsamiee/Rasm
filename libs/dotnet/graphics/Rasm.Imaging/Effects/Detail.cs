@@ -191,13 +191,15 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
             EdgeRendering.Lines lines =>
                 from width in lines.Width.Traverse(value => context.Varied(input, value)).As()
                 let ink = context.Encoded(lines.Line)
+                let fill = lines.Fill.Map(context.Encoded)
+                from tone in lines.Toned(input, context, fill, ink, Softening)
                 let strength = Operator == EdgeOperator.Canny && lines.WidthByStrength > 0f
                     ? Some(EdgeOperator.Sobel.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)))
                     : None
                 select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(
                     Detected(input, context),
-                    new ImageFilter.Lines(lines.Threshold, width.IfNone(static () => new VaryingNumber(0f)), ink, lines.Fill.Map(context.Encoded).IfNone(ink),
-                        lines.Fill.IsSome ? 1f : 0f, lines.WidthByStrength, strength)))),
+                    new ImageFilter.Lines(lines.Threshold, width.IfNone(static () => new VaryingNumber(0f)), ink, fill.IfNone(ink),
+                        fill.IsSome ? 1f : 0f, lines.WidthByStrength, strength) { Underlay = tone }))),
         };
 
     private PixelPass Detected(PixelPass input, EffectContext context)
@@ -215,9 +217,29 @@ public closed record EdgeRendering {
 
         public Unicolour Line { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
         public Option<Unicolour> Fill { get; init; }
+        [Description("How far image luminance blends the fill toward the line color")]
+        [Range(0d, 1d)]
+        public float ToneStrength { get; init; }
+        [Description("Gaussian sigma for the fill tone. Leave unset to follow edge softening")]
+        public Option<ShortSideLength> ToneSoftening { get; init; }
         [Range(0d, 1d)]
         public float WidthByStrength { get; init; }
         public Option<Varying<ShortSideLength>> Width { get; init; } = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
+
+        internal Fin<Option<PixelPass>> Toned(PixelPass input, EffectContext context, Option<SignalLight> fill, SignalLight ink, Option<ShortSideLength> softening)
+            => ToneStrength is 0f || fill.IsNone ? Option<PixelPass>.None
+                : Fault.Unless(ToneStrength is >= 0f and <= 1f, ImagingReason.Range, ToneStrength).Map(_ => fill.Map<PixelPass>(paper => {
+                    PixelPass luminance = new PixelPass.Positional(new PixelPass.Point(input.Straight, context.Signal.Decode),
+                        new PositionalOperation.EdgeSource(new EdgeSource.Luma(context.Working)));
+                    PixelPass bounded = new PixelPass.Point(luminance, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
+                    double sigma = (ToneSoftening || softening).Pixels(context.Extent);
+                    PixelPass field = sigma is 0d ? bounded : new PixelPass.Filtered(bounded, new ImageFilter.Gaussian(sigma, WrapMode.Mirror));
+                    Vector3 start = paper.Linear.AsVector3();
+                    Vector3 span = ToneStrength * (ink.Linear.AsVector3() - start);
+                    return new PixelPass.Point(field, ColorTransform.Of([
+                        new ColorTransform.Affine(Gamut.Columns(rgb => rgb.X * span) with { Translation = start }), paper.Encoding,
+                    ]));
+                }));
     }
 }
 

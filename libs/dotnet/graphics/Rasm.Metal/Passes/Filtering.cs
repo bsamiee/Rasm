@@ -499,7 +499,12 @@ internal static class Filtering {
                     && lines.Floor is >= 0f and <= 1f && lines.WidthByStrength is >= 0f and <= 1f,
                 ImagingReason.Range, (lines.Width, lines.Threshold, lines.Floor, lines.WidthByStrength)))
             from line in target.Scope.Image(ShaderCalls.Lit(lines.Line))
-            from under in target.Scope.Image(ShaderCalls.Lit(lines.Under))
+            from under in lines.Underlay.Match(
+                Some: underlay => from image in target.Scope.Image(underlay)
+                                  from extent in image.Colored
+                                  from fitted in IO.lift(Fault.Unless(extent == target.Extent, MetalReason.Mismatch, (extent, target.Extent)))
+                                  select image,
+                None: () => target.Scope.Image(ShaderCalls.Lit(lines.Under)))
             from seeds in target.Scratch
             from marked in target.Scope.Dispatch(new Edge_seeds { threshold = lines.Threshold }, seeds, [target.Source])
             from labels in Flood(target, seeds, 0.5f * lines.Width.Magnitude + 0.5f)
