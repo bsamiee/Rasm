@@ -59,14 +59,16 @@ describe('results', () => {
     );
 
     it.live(
-        'mirrors the structured result including its issued handle in a single leading text block',
+        'mirrors the structured result including its issued handle on first call and omits handle on subsequent calls',
         Effect.fnUntraced(function* () {
             const { called, probe } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const result = yield* called('test_structured');
             const structured = yield* Schema.decodeUnknownEffect(Weather)(result.structuredContent);
             const mirror = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Weather))(SampleServer.lines(result)[0]);
             assert.deepStrictEqual(mirror, structured);
-            assert.deepStrictEqual([result.isError, result.content.length, Struct.omit(structured, ['handle']), yield* Ref.get(probe.calls)], [false, 1, { temperature: 22.5, conditions: 'Partly cloudy' }, ['test_structured']]);
+            assert.deepStrictEqual([result.isError, result.content.length, Struct.omit(structured, ['handle'])], [false, 1, { temperature: 22.5, conditions: 'Partly cloudy' }]);
+            const next = yield* called('test_structured', { handle: structured.handle });
+            assert.deepStrictEqual([next.isError, next.structuredContent, SampleServer.lines(next), yield* Ref.get(probe.calls)], [false, { temperature: 22.5, conditions: 'Partly cloudy' }, ['{"temperature":22.5,"conditions":"Partly cloudy"}'], ['test_structured', 'test_structured']]);
         }),
     );
 });

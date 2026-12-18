@@ -2,14 +2,16 @@ import { assert, it } from '@effect/vitest';
 import { assertDefined, assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
+import { Act } from '@rasm/automation-tools/handlers/act';
 import { Inspect } from '@rasm/automation-tools/handlers/inspect';
 import { Target } from '@rasm/automation-tools/target';
+import { Tools } from '@rasm/automation-tools/tools';
 import { Action } from '@rasm/macos-automation/action';
 import { Event } from '@rasm/macos-automation/application/event';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { DateTime, Deferred, Duration, Effect, Fiber, Match, Number, PubSub, Ref } from 'effect';
+import { DateTime, Deferred, Duration, Effect, Fiber, Match, Number, PubSub, Ref, Result, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { SyntheticApplication } from '#/synthetic-application';
 
@@ -93,22 +95,31 @@ it.effect('returns a fresh interface read immediately even if a wait was request
     }),
 );
 
-it.effect('returns the unchanged read without an event once the wait ends', () =>
+it.effect('returns the latest unchanged read without attributing it to a wake once the wait ends', () =>
     Effect.gen(function* () {
-        const reads = { sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [] })] };
+        const reads = yield* Ref.make({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [] })] });
         const started = yield* Deferred.make<void>();
+        const reread = yield* Deferred.make<void>();
         const armed = yield* Ref.make(false);
-        const { run } = yield* open({ read: (scope) => (scope._tag === 'application' ? Deferred.succeed(started, undefined).pipe(Effect.when(Ref.get(armed)), Effect.as(reads)) : Effect.succeed({ sequence: 0, elements: [] })) });
+        const { run, events } = yield* open({
+            read: (scope) =>
+                scope._tag === 'application'
+                    ? Ref.get(reads).pipe(Effect.tap(({ sequence }) => Deferred.succeed(sequence === 1 ? started : reread, undefined).pipe(Effect.when(Ref.get(armed)))))
+                    : Effect.succeed({ sequence: 0, elements: [] }),
+        });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         yield* run(InterfaceIndex.read(target));
         yield* Ref.set(armed, true);
         const waiting = yield* Effect.forkChild(run(Inspect.run({ wait: Duration.seconds(10) })));
         yield* Deferred.await(started);
+        yield* Ref.update(reads, (read) => ({ ...read, sequence: 2 }));
+        yield* PubSub.publish(events, Event.InstanceEvent.make({ instance: instance.instance, sequence: 2, at: DateTime.makeUnsafe(2000), change: { _tag: 'hidden', hidden: false } }));
+        yield* Deferred.await(reread);
         yield* TestClock.adjust(Duration.millis(9999));
         assertUndefined(waiting.pollUnsafe());
         yield* TestClock.adjust(Duration.millis(1));
         const { value } = yield* Fiber.join(waiting);
-        assert.strictEqual(value.tree?.sequence, 1);
+        assert.strictEqual(value.tree?.sequence, 2);
         assertUndefined(value.event);
     }),
 );
@@ -138,7 +149,7 @@ it.effect('re-reads an unchanged interface after a matching synthetic instance e
         yield* PubSub.publish(events, changed);
         const { value } = yield* Fiber.join(waiting);
         assert.strictEqual(value.tree?.sequence, 2);
-        assert.deepStrictEqual(value.event, changed);
+        assert.deepStrictEqual(value.event, changed.change);
     }),
 );
 
@@ -170,7 +181,7 @@ it.effect('inspect with wait right after launch waits past a sequence bump with 
         yield* PubSub.publish(events, changed);
         const { value } = yield* Fiber.join(waiting);
         assert.strictEqual(value.tree?.sequence, 3);
-        assert.deepStrictEqual(value.event, changed);
+        assert.deepStrictEqual(value.event, changed.change);
     }),
 );
 
@@ -196,7 +207,7 @@ it.effect('inspect with wait keeps waiting through unanswered launch reads until
         yield* PubSub.publish(events, ready);
         const { value } = yield* Fiber.join(waiting);
         assert.strictEqual(value.tree?.sequence, 4);
-        assert.deepStrictEqual(value.event, ready);
+        assert.deepStrictEqual(value.event, ready.change);
     }),
 );
 
@@ -210,7 +221,7 @@ it.effect('lists as unopened the controls marked to open something that no read 
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         const { value } = yield* run(Inspect.run({ unopened: true }));
         assert.deepStrictEqual(
-            value.items?.map((item) => ('ref' in item ? item.ref : item.path)),
+            value.items?.map((item) => item.ref),
             [2],
         );
     }),
@@ -226,3 +237,25 @@ it.effect('names the other tools seen with the cursor shown, the active tool lef
     }),
 );
 
+it.effect('groups remembered search matches under their container path with interned refs that act drives through openers', () =>
+    Effect.gen(function* () {
+        const sent = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
+        const main = entry('Canvas', { prefs: remembered('Preferences') });
+        const prefs = entry('Preferences', { apply: remembered('Apply') }, { openers: [{ container: 'main', control: 'prefs' }] });
+        const { run } = yield* open({
+            map: new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main, prefs } }),
+            read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [container(1, 'main', { title: 'Canvas', children: [control(10, 'prefs', { text: 'Preferences' })] })] : [] }),
+            client: {
+                intern: ({ locators }) => Effect.succeed(locators.map((loc) => (loc === 'apply' ? 88 : 99))),
+                act: ({ steps }) => Ref.update(sent, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))), state: instance.state, released: [] })),
+            },
+        });
+        yield* run(Target.set({ row: installation, instance: instance.instance }));
+        const found = yield* run(Inspect.run({ find: 'Apply' }));
+        assertUndefined(found.value.items);
+        assert.deepStrictEqual(found.value.remembered, { 'Canvas > Preferences': [{ ref: 88, kind: 'action', label: 'Apply' }] });
+        const decoded = yield* Schema.decodeUnknownEffect(Tools.act.parametersSchema)({ steps: [{ at: 88 }] });
+        yield* run(Act.run(decoded));
+        assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 10 }, { _tag: 'press', at: 88 }]]);
+    }),
+);

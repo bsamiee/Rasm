@@ -1,10 +1,20 @@
-import type { Host } from '@rasm/darwin/host';
+import { Ffi } from '@rasm/darwin/ffi';
+import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
+import { Host } from '@rasm/darwin/host';
+import { Launchd } from '@rasm/darwin/launchd';
+import { Notifications } from '@rasm/darwin/notifications';
+import { Processes } from '@rasm/darwin/processes';
+import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
+import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
+import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import type { Server } from '@rasm/mcp/server';
-import { Context, Effect, Layer, Option, type Path } from 'effect';
+import { Array, Context, Duration, Effect, type FileSystem, Layer, Option, type Path, type PlatformError } from 'effect';
 import { type McpServer, type Tool, Toolkit } from 'effect/ai';
+import type { Command } from 'effect/cli';
+import { SecureRandom } from 'effect/crypto';
 import { InterfaceIndex } from '#/handle/interface-index';
 import { Notices } from '#/handle/notices';
 import { Act } from '#/handlers/act';
@@ -30,6 +40,11 @@ const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) =>
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const darwin: Layer.Layer<Launchd | Host, PlatformError.PlatformError, FileSystem.FileSystem> = Layer.mergeAll(Layer.effect(Launchd, Launchd.make), Layer.effect(Host, Host.make), UnifiedLog, KernelStatistics).pipe(
+    Layer.provide(Layer.effect(Processes, Processes.make)),
+    Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]),
+    Layer.provide(Layer.effect(Ffi, Ffi.make)),
+);
 const tools = Toolkit.make(Tools.applications, Tools.view, Tools.inspect, Tools.clipboard, Tools.act, Tools.execute_script, Tools.diagnostics);
 const rendering = Toolkit.make(Tools.applications, Tools.viewWithObject, Tools.inspect, Tools.clipboard, Tools.act, Tools.execute_script, Tools.diagnostics);
 const handlers = Effect.all({ applications: bind(Applications.run), view: bind(View.run), inspect: bind(Inspect.run), clipboard: bind(Inspect.clipboard), act: bind(Act.run), execute_script: bind(ExecuteScript.run), diagnostics: bind(Diagnostics.run) });
@@ -59,6 +74,33 @@ const AutomationTools = {
             Layer.provide(Layer.unwrap(Cli.useSync(({ state, user }) => InterfaceMap.layer(state, user)))),
         );
     },
+    serve: <E, R, const Flags extends Parameters<typeof Command.withGlobalFlags>[1] = readonly []>({
+        description,
+        instructions,
+        settings,
+        app,
+    }: {
+        readonly description: string;
+        readonly instructions: readonly string[];
+        readonly settings?: Flags;
+        readonly app: (context: { readonly identifier: string }) => Layer.Layer<never, E, R>;
+    }) =>
+        Effect.gen(function* () {
+            const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Launchd;
+            const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
+            const { layer: application, ended } = yield* AutomationClient.fromBundle(executable, exitWindow);
+            return yield* Cli.serve({
+                manifest: { description, version, identifier },
+                instructions,
+                settings: [...AutomationTools.settings, ...(settings ?? Array.empty<never>())],
+                address,
+                descriptors,
+                gracefulShutdownTimeout: exitWindow,
+                provider: preferences,
+                app: app({ identifier }).pipe(Layer.provideMerge(application)),
+                ending: ended,
+            });
+        }).pipe(Effect.provide(darwin)),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -329,7 +329,7 @@ const admitTool = (state: ServerState) => (tool: McpSchema.Tool) => {
 };
 const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementError>(
     state: ServerState,
-    { tool, payload, relayed, invoke }: { readonly tool: string; readonly payload: Record.ReadonlyRecord<string, unknown>; readonly relayed: boolean; readonly invoke: (args: Record.ReadonlyRecord<string, unknown>) => Effect.Effect<CallOutcome, E, McpSchema.McpRequestContext> },
+    { tool, payload, invoke }: { readonly tool: string; readonly payload: Record.ReadonlyRecord<string, unknown>; readonly invoke: (args: Record.ReadonlyRecord<string, unknown>) => Effect.Effect<CallOutcome, E, McpSchema.McpRequestContext> },
 ): Effect.Effect<CallOutcome, E, McpSchema.McpRequestContext> =>
     Effect.gen(function* () {
         const [argument, request] = yield* Effect.all([Effect.mapError(Schema.decodeEffect(state.handleArgument)(payload), ({ issue }) => ToolCall.invalidParams(issue)), McpSchema.McpRequestContext]);
@@ -459,7 +459,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
                                 }),
                             onSome: (structured) => {
                                 const raw = Formatter.formatJson(structured);
-                                const merged = Record.isEmptyReadonlyRecord(leading) && relayed ? structured : { ...leading, ...(!relayed && { handle: id }), ...structured };
+                                const merged = Record.isEmptyReadonlyRecord(leading) ? structured : { ...leading, ...structured };
                                 return McpSchema.CallToolResult.make({ ...result, structuredContent: merged, content: [textBlock(merged === structured ? raw : Formatter.formatJson(merged)), ...result.content.filter((block) => block.type !== 'text' || block.text !== raw), ...taken.blocks] });
                             },
                         });
@@ -550,12 +550,7 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
         addTool: (options) =>
             visibilityServices(state, { kind: 'tools', key: options.tool.name }, options).pipe(
                 Effect.flatMap((services) =>
-                    state.server.addTool({
-                        ...options,
-                        tool: exposeTool(state)(options.tool),
-                        handle: (payload: Record.ReadonlyRecord<string, unknown>) => runToolCall(state, { tool: options.tool.name, payload, relayed: false, invoke: (args) => Effect.catchTag(options.handle(args), 'InvalidParams', errorResult) }),
-                        services,
-                    }),
+                    state.server.addTool({ ...options, tool: exposeTool(state)(options.tool), handle: (payload: Record.ReadonlyRecord<string, unknown>) => runToolCall(state, { tool: options.tool.name, payload, invoke: (args) => Effect.catchTag(options.handle(args), 'InvalidParams', errorResult) }), services }),
                 ),
                 Effect.when(admitTool(state)(options.tool)),
                 Effect.asVoid,
@@ -564,7 +559,7 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
             state.server.addToolSource({
                 ...options,
                 list: Effect.flatMap(options.list, (tools) => Effect.map(Effect.filter(tools, admitTool(state)), Array.map(exposeTool(state)))),
-                call: (name, payload) => runToolCall(state, { tool: name, payload, relayed: true, invoke: (args) => Effect.catchTags(options.call(name, args), { InvalidParams: errorResult, InternalError: errorResult }) }),
+                call: (name, payload) => runToolCall(state, { tool: name, payload, invoke: (args) => Effect.catchTags(options.call(name, args), { InvalidParams: errorResult, InternalError: errorResult }) }),
             }),
         addResource: (options) => Effect.flatMap(visibilityServices(state, { kind: 'resources', key: options.resource.uri }, options), (services) => state.server.addResource({ ...options, services })),
         addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, { kind: 'resources', key: options.template.uriTemplate }, options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),

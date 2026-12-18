@@ -7,12 +7,9 @@
         "#/*.json": "./*.json"
     },
     "dependencies": {
-        "@effect/platform-node": "catalog:",
         "@rasm/automation-tools": "workspace:*",
-        "@rasm/darwin": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
-        "@rasm/telemetry": "workspace:*",
         "effect": "catalog:"
     },
     "devDependencies": {

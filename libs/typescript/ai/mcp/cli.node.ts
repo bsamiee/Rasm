@@ -2,10 +2,11 @@ import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { createServer } from 'node:http';
 import { type UserInfo, userInfo } from 'node:os';
 import process from 'node:process';
-import { NodeAddressResolver, NodeDns, NodeHttpPlatform } from '@effect/platform-node';
+import { NodeAddressResolver, NodeDns, NodeHttpPlatform, NodeServices } from '@effect/platform-node';
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { make } from '@effect/platform-node/NodeHttpServer';
+import { runMain } from '@effect/platform-node/NodeRuntime';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Array, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
@@ -53,6 +54,7 @@ const CallArguments = {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string; readonly user: Pick<UserInfo<string>, 'username' | 'homedir'> }>()('@rasm/mcp/cli.node/Cli') {
+    static readonly run = <A, E>(program: Effect.Effect<A, E, Command.Environment>) => program.pipe(Effect.provide(NodeServices.layer), runMain({ teardown: NodeTelemetry.teardown }));
     static readonly serve = <E, R, E2, R2, const Flags extends Parameters<typeof Command.withGlobalFlags>[1]>({
         manifest: { identifier, ...manifest },
         instructions,

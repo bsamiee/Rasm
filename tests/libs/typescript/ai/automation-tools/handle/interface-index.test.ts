@@ -260,22 +260,26 @@ it.effect('aims at a number no read printed as it stands, and refuses a label no
     }),
 );
 
-it.effect('asks the server for the reference of a remembered control alone, a shown one carrying its own', () =>
+it.effect('registers remembered controls in one batch and keeps shown references', () =>
     Effect.gen(function* () {
         const asked = yield* Ref.make<readonly (readonly string[])[]>([]);
         const { run } = yield* open({ client: { intern: ({ locators }) => Ref.update(asked, Array.append(locators)).pipe(Effect.as([88])) } });
         const [shown, past] = yield* Effect.all([resolved(gallery, 12), resolved(gallery, 'Gallery > Past')]);
-        assert.deepStrictEqual([(yield* run(InterfaceIndex.intern(instance.instance, shown))).value, yield* Ref.get(asked)], [12, []]);
-        assert.deepStrictEqual([(yield* run(InterfaceIndex.intern(instance.instance, past))).value, yield* Ref.get(asked)], [88, [['past']]]);
+        yield* run(Server.Handle.use((handle) => handle.set(InterfaceIndex.Last, Option.some(gallery))));
+        assert.deepStrictEqual([(yield* run(InterfaceIndex.intern(instance.instance, [shown]))).value, yield* Ref.get(asked)], [[12], []]);
+        assert.deepStrictEqual([(yield* run(InterfaceIndex.intern(instance.instance, [past, shown, past]))).value, yield* Ref.get(asked)], [[88, 12, 88], [['past']]]);
+        const { value } = yield* run(Server.Handle.use((handle) => handle.get(InterfaceIndex.Last)));
+        assert.deepStrictEqual(Option.map(value, (held) => InterfaceIndex.resolve(held, 88)), Option.some(Result.succeed(past)));
     }),
 );
 
 it.effect('refuses a remembered control the server gives no reference', () =>
     Effect.gen(function* () {
         const { run } = yield* open({ client: { intern: () => Effect.succeed([]) } });
-        const { value } = yield* run(Effect.flip(InterfaceIndex.intern(instance.instance, yield* resolved(gallery, 'Gallery > Past'))));
+        const past = yield* resolved(gallery, 'Gallery > Past');
+        const { value } = yield* run(Effect.flip(InterfaceIndex.intern(instance.instance, [past])));
         assertInstanceOf(value, AutomationToolsError);
-        assert.deepStrictEqual([value.reason, value.subject], [{ _tag: 'NotInterned' }, 'past']);
+        assert.deepStrictEqual([value.reason, value.subject], [{ _tag: 'NotInterned' }, 'Gallery > Past']);
     }),
 );
 
@@ -309,5 +313,26 @@ it.effect('expands unread menu bar items and submenus along a label path without
         const recalled = index([], mapOf({ bar: entry('', { file: remembered('File') }), menu: entry('File', { new: remembered('New') }, { openers: [{ container: 'bar', control: 'file' }] }) }));
         const rememberedNew = yield* resolved(recalled, 'File > New');
         assert.deepStrictEqual([locator(rememberedNew.element), rememberedNew.path], ['new', Option.some('File > New')]);
+    }),
+);
+
+it.effect('expands a menu bar opener even when an empty menu container already exists or a nested control shares its name', () =>
+    Effect.gen(function* () {
+        const main = container(1, 'main', { title: 'Canvas', children: [control(2, 'nested-file', { text: 'File', opens: 3 })] });
+        const bar = container(10, 'menu-bar', { title: '', kind: 'menuBar', children: [control(11, 'file', { text: 'File', opens: 20, opensPopup: true }), container(20, 'file-menu', { title: 'File', kind: 'menu', children: [] })] });
+        const populated = container(20, 'file-menu', { title: 'File', kind: 'menu', children: [control(21, 'new', { text: 'New' })] });
+        const { run } = yield* open({
+            read: (scope) =>
+                Match.value(scope).pipe(
+                    Match.tag('application', () => ({ sequence: 1, elements: [main] })),
+                    Match.tag('menus', () => ({ sequence: 1, elements: [bar] })),
+                    Match.when({ _tag: 'menu', ref: 11 }, () => ({ sequence: 2, elements: [populated] })),
+                    Match.orElse(() => ({ sequence: 1, elements: [] })),
+                    Effect.succeed,
+                ),
+        });
+        yield* run(InterfaceIndex.read(target));
+        const created = yield* run(InterfaceIndex.reach(target, 'File > New'));
+        assert.deepStrictEqual([created.value.live, locator(created.value.element), created.value.path], [true, 'new', Option.some('File > New')]);
     }),
 );

@@ -83,7 +83,7 @@ const Act = {
                                             Unread: ({ ref }) => Effect.succeed({ node: Option.none<Effect.Success<ReturnType<typeof InterfaceIndex.reach>>>(), held, ref, opening: Array.empty<ReturnType<typeof entry>>() }),
                                             Found: Effect.fnUntraced(function* ({ node }) {
                                                 const openers = yield* Effect.fromResult(InterfaceIndex.open(held, node));
-                                                const [ref, ...refs] = yield* Effect.forEach(Array.prepend(openers, node), (each) => InterfaceIndex.intern(instance, each), { concurrency: 'unbounded' });
+                                                const [ref, ...refs] = yield* InterfaceIndex.intern(instance, Array.prepend(openers, node));
                                                 const opening = Array.zipWith(openers, refs, (opener, from) => entry(Action.Step.cases.press.make({ at: from }), { opener: true, proving: Option.map(locate(opener), (found) => ({ at: found, from: 'accessibility' as const })) }));
                                                 return { node: Option.some(node), held, ref, opening };
                                             }),
@@ -96,13 +96,7 @@ const Act = {
                                             const place = yield* Effect.cached(View.point(target, { state, within }));
                                             const aim = Match.type<typeof pointing.pointer>().pipe(
                                                 Match.when(Predicate.or(Predicate.isNumber, Predicate.isString), (at) => Effect.map(prepareTarget(at), ({ ref, opening }) => ({ at: ref, windows: [], opening }))),
-                                                Match.orElse((sample) =>
-                                                    Effect.flatMap(place, (point) =>
-                                                        Effect.fromResult(point(Tuple.pick(sample, [0, 1]))).pipe(
-                                                            Effect.map(({ at: [x, y], windows }) => ({ at: Tuple.evolve(sample, [Function.constant(x), Function.constant(y)]), windows, opening: [] })),
-                                                        ),
-                                                    ),
-                                                ),
+                                                Match.orElse((sample) => Effect.flatMap(place, (point) => Effect.fromResult(point(Tuple.pick(sample, [0, 1]))).pipe(Effect.map(({ at: [x, y], windows }) => ({ at: Tuple.evolve(sample, [Function.constant(x), Function.constant(y)]), windows, opening: [] }))))),
                                             );
                                             const aims = yield* Effect.forEach(Array.prepend(pointing.path ?? [], pointing.pointer), aim, { concurrency: 'unbounded' });
                                             const [first, ...remaining] = aims;
@@ -178,16 +172,8 @@ const Act = {
                                     onNone: () => Effect.succeedNone,
                                     onSome: (payload) =>
                                         linked(target.row).pipe(
-                                            Effect.flatMap(
-                                                Option.match({
-                                                    onNone: () => (payload._tag === 'pointer' ? Effect.succeedNone : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name)),
-                                                    onSome: (from) => Effect.asSome(from.operate(payload)),
-                                                }),
-                                            ),
-                                            Effect.match({
-                                                onSuccess: Option.map((route) => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))),
-                                                onFailure: (error) => Option.some(Result.fail(AutomationError.normalize(error))),
-                                            }),
+                                            Effect.flatMap(Option.match({ onNone: () => (payload._tag === 'pointer' ? Effect.succeedNone : AutomationToolsError.of({ _tag: 'Unsupported', capability: 'linkedSource' }, target.row.name)), onSome: (from) => Effect.asSome(from.operate(payload)) })),
+                                            Effect.match({ onSuccess: Option.map((route) => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', ...(Action.Route.guards.source(route) && { route }) }))), onFailure: (error) => Option.some(Result.fail(AutomationError.normalize(error))) }),
                                         ),
                                 });
                                 const source = recording ? Option.firstSomeOf([Option.map(View.front(state), (number): Capture['source'] => ({ _tag: 'windows', numbers: [number] })), Option.map(targetRef(step), (ref): Capture['source'] => ({ _tag: 'element', ref }))]) : Option.none();
@@ -267,7 +253,7 @@ const Act = {
             ...Array.match(written, { onEmpty: () => ({}), onNonEmpty: (urls) => ({ written: Result.map(Result.all(urls), Array.flatten) }) }),
             released: acted.flatMap(Struct.get('released')),
             ...Array.match(recorded, { onEmpty: () => ({}), onNonEmpty: (taken) => ({ frames: Result.map(Result.all(taken.map(Struct.get('frames'))), (all) => all.flat().map(Struct.omit(['png']))) }) }),
-            events: observed,
+            events: observed.map(Struct.get('change')),
             ...(yield* Target.condition(
                 [live.instance],
                 ran.some(({ outcome }) => Result.match(outcome, { onFailure: Function.constTrue, onSuccess: unanswered })),

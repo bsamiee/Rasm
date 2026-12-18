@@ -9,7 +9,22 @@ type CauseSchema = Schema.Codec<CauseValue, unknown>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ACTIONABLE = { NotOpen: 'Info', Absent: 'Info', Undelivered: 'Warn', NoChangeSeen: 'Info', Unanswered: 'Warn', UnansweredMayHaveRun: 'Warn', NoBackingStore: 'Warn', OutsideWindow: 'Info', StartsWindowDrag: 'Info', HardwareButtonHeld: 'Info', ForegroundRequired: 'Info', AlreadyRunning: 'Info', Cancelled: 'Info', Ended: 'Error' } as const satisfies Record<string, LogLevel.Severity>;
+const ACTIONABLE = {
+    NotOpen: 'Info',
+    Absent: 'Info',
+    Undelivered: 'Warn',
+    NoChangeSeen: 'Info',
+    Unanswered: 'Warn',
+    UnansweredMayHaveRun: 'Warn',
+    NoBackingStore: 'Warn',
+    OutsideWindow: 'Info',
+    StartsWindowDrag: 'Info',
+    HardwareButtonHeld: 'Info',
+    ForegroundRequired: 'Info',
+    AlreadyRunning: 'Info',
+    Cancelled: 'Info',
+    Ended: 'Error',
+} as const satisfies Record<string, LogLevel.Severity>;
 const ACTIONABLE_BY_REASON: Record<string, keyof typeof ACTIONABLE> = Record.mapEntries(ACTIONABLE, (_, tag) => [String.uncapitalize(tag), tag]);
 
 // --- [MODELS] --------------------------------------------------------------------------

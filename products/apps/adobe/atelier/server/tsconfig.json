@@ -4,7 +4,6 @@
     "include": ["**/*", "package.json"],
     "references": [
         { "path": "../../../../../libs/typescript/adobe/platform/uxp" },
-        { "path": "../../../../../libs/typescript/observability/telemetry" },
         { "path": "../../../../../libs/typescript/data/search" },
         { "path": "../../../../../libs/typescript/network/rpc" },
         { "path": "../../../../../libs/typescript/system/process" },
@@ -17,7 +16,6 @@
         { "path": "../../../../../libs/typescript/adobe/applications/indesign" },
         { "path": "../../../../../libs/typescript/adobe/applications/illustrator" },
         { "path": "../../../../../libs/typescript/adobe/platform/extendscript" },
-        { "path": "../../../../../libs/typescript/macos/darwin" },
         { "path": "../../../../../libs/typescript/ai/automation-tools" },
         { "path": "../../../../../libs/typescript/adobe/applications/aftereffects" },
         { "path": "../../../../../libs/typescript/adobe/platform/installation" },

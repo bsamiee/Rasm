@@ -84,7 +84,6 @@ const Applications = {
                 };
                 return {
                     target: live.instance,
-                    instances: [live],
                     launched,
                     ...Option.match(front, { onNone: () => ({}), onSome: (activation) => ({ activation }) }),
                     ...Result.match(read, { onFailure: (failure) => ({ unread: [failure] }), onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.flatMap((element) => (element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind) ? [{ ...element, children: [] }] : [])) } }) }),

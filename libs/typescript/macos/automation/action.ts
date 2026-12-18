@@ -91,11 +91,7 @@ class Recording extends Schema.Opaque<Recording>()(Schema.Struct({ ...Struct.pic
 
 const Action = {
     Route,
-    Policy: Schema.Struct({
-        observe: Schema.Literals(['diagnostics', 'files', 'foreground', 'pixels', 'pasteboard', 'pasteboardText']).pipe(Schema.Array, Schema.optionalKey),
-        through: NativeRoute,
-        batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])),
-    }),
+    Policy: Schema.Struct({ observe: Schema.Literals(['diagnostics', 'files', 'foreground', 'pixels', 'pasteboard', 'pasteboardText']).pipe(Schema.Array, Schema.optionalKey), through: NativeRoute, batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])) }),
     Step: Schema.Union([
         Schema.TaggedStruct('key', { key: Schema.optionalKey(Element.Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Element.Ref), ...Timing, from: NativeRoute }).check(
             paced,

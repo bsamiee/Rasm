@@ -108,14 +108,23 @@ it.effect.each([
     }),
 );
 
-it.effect.each([{}, { find: 'Fill' }])('hides the locator and the positional mark of each element inspect shows for %j, its label kept', (given) =>
+it.effect.each([{}, { find: 'Fill' }])('omits _tag, locator, and positional while flattening plain labels and scalar values for %j', (given) =>
     Effect.gen(function* () {
-        const { run } = yield* drawing();
+        const main = container(1, '["AXWindow","Canvas"]', {
+            title: 'Canvas',
+            window: window.number,
+            children: [
+                control(2, '["AXWindow","Canvas","AXButton"]', { text: 'Fill', positional: true, frame: window.frame, value: { _tag: 'text', value: 'solid' } }),
+                control(3, '["AXWindow","Canvas","AXCheckBox"]', { text: 'Fill Alpha', label: { text: 'Fill Alpha', source: 'recognized' }, kind: 'toggle', value: { _tag: 'bool', value: true } }),
+            ],
+        });
+        const { run } = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'menus' ? { sequence: 0, elements: [] } : { sequence: 1, elements: [main] }) });
+        yield* run(Target.set({ row: installation, instance: instance.instance }));
         const { value } = yield* run(Inspect.run(given));
         const shown = yield* Schema.encodeEffect(Schema.fromJsonString(Tools.inspect.successSchema))(value);
         assert.deepStrictEqual(
-            ['"Fill"', '"locator"', '"positional"'].map((text) => shown.includes(text)),
-            [true, false, false],
+            ['"label":"Fill"', '"value":"solid"', '{"text":"Fill Alpha","source":"recognized"}', '"value":true', '"_tag"', '"locator"', '"positional"'].map((text) => shown.includes(text)),
+            [true, true, true, true, false, false, false],
         );
     }),
 );
@@ -130,12 +139,12 @@ it.effect('hides the locator of the clipboard an act observes, its content kept'
     }),
 );
 
-it.effect('leaves out launch facts of an application already running, and elements of a view that opened no menu', () =>
+it.effect('leaves out launch facts and duplicate instances of an application already running, and elements of a view that opened no menu', () =>
     Effect.gen(function* () {
         const { run } = yield* drawing({ capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }) });
         const opened = yield* run(Applications.run({ action: 'open', application: instance.instance }));
         const viewed = yield* run(View.run({ of: 2, frames: 6 }));
         const shown = yield* Effect.all([Effect.flatMap(Schema.encodeEffect(Schema.fromJsonString(Tools.applications.successSchema))(opened.value), decodeJson), Effect.flatMap(Schema.encodeEffect(Schema.fromJsonString(Tools.view.successSchema))(viewed.value), decodeJson)]);
-        assert.deepStrictEqual([shown[0]['target'], Record.has(shown[0], 'launched'), Record.has(shown[1], 'captures'), Record.has(shown[1], 'elements')], [instance.instance, false, true, false]);
+        assert.deepStrictEqual([shown[0]['target'], Record.has(shown[0], 'launched'), Record.has(shown[0], 'instances'), Record.has(shown[1], 'captures'), Record.has(shown[1], 'elements')], [instance.instance, false, false, true, false]);
     }),
 );

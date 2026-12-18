@@ -11,7 +11,7 @@ import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { omitDefault } from '@rasm/macos-automation/omit-default';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, Effect, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Context, Effect, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -100,18 +100,38 @@ const isIdentified = Schema.is(Shown.pick(['document', 'object']));
 const isObject = Schema.is(Shown.pick(['object']));
 const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
 const Frame = Capture.Frame.mapFields(Struct.omit(['png']));
+const isInt = Schema.is(Schema.Int);
+const Label = Schema.Union([Schema.String, Element.cases.control.fields.label.schema]).pipe(
+    Schema.decodeTo(Schema.toType(Element.cases.control.fields.label.schema), SchemaTransformation.transform({ decode: (given) => (Predicate.isString(given) ? { text: given } : given), encode: (label) => (label.source === undefined ? label.text : label) })),
+);
+const ShownValue = Schema.Union([Element.Value, Element.AttributeValue]).pipe(
+    Schema.decodeTo(
+        Element.AttributeValue,
+        SchemaTransformation.transform({
+            decode: (given): typeof Element.AttributeValue.Type =>
+                Predicate.isBoolean(given)
+                    ? { _tag: 'bool', value: given }
+                    : Predicate.isNumber(given)
+                      ? { _tag: isInt(given) ? 'integer' : 'real', value: given }
+                      : Predicate.isString(given)
+                        ? { _tag: 'text', value: given }
+                        : given,
+            encode: (value) => (value._tag === 'bool' || value._tag === 'integer' || value._tag === 'real' || value._tag === 'text' ? value.value : value),
+        }),
+    ),
+);
 const shownChildren = omitDefault.list(Schema.suspend((): Schema.Codec<ShownElement, Schema.Json> => ShownElement));
-const ShownElement = Schema.TaggedUnion({
-    container: { ...Struct.omit(Element.cases.container.fields, ['_tag', 'children', ...HIDDEN.container]), children: shownChildren },
-    control: { ...Struct.omit(Element.cases.control.fields, ['_tag', 'children', ...HIDDEN.control]), children: shownChildren },
-    option: { ...Struct.omit(Element.cases.option.fields, ['_tag', 'children', ...HIDDEN.option]), children: shownChildren },
-});
+const ShownElement = Schema.Union([
+    Schema.Struct({ ...Struct.omit(Element.cases.container.fields, ['children', ...HIDDEN.container]), _tag: Schema.tagDefaultOmit(Element.cases.container.fields._tag.schema.literal), children: shownChildren }),
+    Schema.Struct({ ...Struct.omit(Element.cases.control.fields, ['children', ...HIDDEN.control]), _tag: Schema.tagDefaultOmit(Element.cases.control.fields._tag.schema.literal), label: Schema.optionalKey(Label), value: Schema.optionalKey(ShownValue), children: shownChildren }),
+    Schema.Struct({ ...Struct.omit(Element.cases.option.fields, ['children', ...HIDDEN.option]), _tag: Schema.tagDefaultOmit(Element.cases.option.fields._tag.schema.literal), children: shownChildren }),
+]);
 const ShownTree = Element.InterfaceTree.mapFields(Struct.assign({ elements: shownChildren }));
 const Pasteboard = Action.Pasteboard.mapFields(Struct.omit(['locator']));
 const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions']));
 const item = Schema.revealCodec(ShownElement);
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
-const Remembered = Schema.Struct({ path: Schema.String, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), value: Schema.optionalKey(Schema.Union([Element.AttributeValue, Element.Value])) });
+const Recalled = Schema.Struct({ ref: Element.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(Element.Value) });
 const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.JsonObject) });
 const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
     const named = shown.literals.filter(isIdentified);
@@ -196,16 +216,17 @@ const inspect = Tool.make('inspect', {
     }),
     success: Schema.Struct({
         tree,
-        items: Schema.Union([item, Remembered]).pipe(Schema.Array, Schema.optionalKey),
+        items: item.pipe(Schema.Array, Schema.optionalKey),
+        remembered: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Recalled)).annotate({ description: 'Items no read shows, under the path of their container; act and view take each ref' })),
         next: Schema.optionalKey(Schema.Struct({ in: Element.Ref, from: Element.ReadScope.cases.rows.fields.from })),
-        event: Schema.optionalKey(Event.InstanceEvent),
+        event: Schema.optionalKey(Event.InstanceEvent.fields.change),
         unread: omitDefault.optional(Schema.Array(Schema.Struct({ ref: Element.Ref, total: Schema.Natural, read: AutomationError.Result(Schema.Natural) })), []),
         cursorTools: omitDefault.optional(Schema.Array(Schema.String), []),
         ...condition,
     }),
     failure: Schema.ErrorInstance(),
     dependencies: [Server.Handle],
-}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Server.Instructions, ['Search with inspect find before opening a menu or dialog, act takes the paths it prints.'])));
+}).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Server.Instructions, ['Search with inspect find before opening a menu or dialog, act takes each ref or path it prints.'])));
 
 const Tools = {
     applications,
@@ -222,6 +243,7 @@ const Tools = {
         description: 'Runs steps in the target application in order until a step fails, goes unanswered, or the application exits. Use at for an element action, pointer for a position or gesture, and text or key for typing or a shortcut.',
         parameters: Schema.Struct({
             steps: Schema.Array(Step).check(Schema.isMinLength(1)),
+            through: Action.Policy.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
             record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
             observe: Action.Policy.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, the front for a step that needs its application there, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.' }),
         }),
@@ -229,10 +251,9 @@ const Tools = {
             steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
             diagnosis: Action.Outcome.fields.diagnosis.schema.pipe(Schema.revealCodec, Schema.optionalKey),
             ...Struct.pick(Action.Outcome.fields, ['state', 'written', 'pasteboardChange', 'released']),
-            through: Action.Policy.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
             pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
             frames: Schema.optionalKey(AutomationError.Result(Schema.Array(Frame))),
-            events: omitDefault.list(Event.InstanceEvent),
+            events: omitDefault.list(Event.InstanceEvent.fields.change),
             ...condition,
         }),
         failure: Schema.ErrorInstance(),

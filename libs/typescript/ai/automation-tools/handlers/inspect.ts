@@ -4,7 +4,7 @@ import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
-import { Array, Effect, Function, Match, Option, Predicate, Queue, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Effect, Function, Match, Option, Predicate, Queue, Record, Ref, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
@@ -19,6 +19,7 @@ const sameState = Schema.toEquivalence(Instance.State);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const descend = (read: InterfaceIndex, ref: typeof Element.Ref.Type): ReturnType<typeof InterfaceIndex.list> => Option.toArray(InterfaceIndex.get(read, ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descend(read, child.ref))]);
+const segments = ({ above, name }: Pick<ReturnType<typeof InterfaceIndex.list>[number], 'above' | 'name'>) => [...above, ...Option.toArray(name)];
 const scopeFor = (node: Effect.Success<ReturnType<typeof InterfaceIndex.reach>>, from: number): Option.Option<typeof Element.ReadScope.Type> =>
     Match.value(node).pipe(
         Match.when({ live: true, element: { _tag: 'control', kind: 'collection' } }, ({ element }) => Option.some({ _tag: 'rows' as const, ref: element.ref, from, count: Tools.rows })),
@@ -31,7 +32,7 @@ const Inspect = {
     clipboard: Effect.fnUntraced(function* () {
         const [server, { live }] = yield* Effect.all([AutomationClient, Target.current]);
         const pasteboard = yield* server.pasteboard({ content: true });
-        const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, pasteboard.locator)));
+        const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, Tools.clipboard.name)));
         return { clipboard: { ...pasteboard, ref }, ...(yield* Target.condition([live.instance])) } satisfies Tool.Success<typeof Tools.clipboard>;
     }, Effect.scoped),
     run: Effect.fnUntraced(function* ({ in: within, from = 0, wait, find, kind, unopened = false }: Tool.Parameters<typeof Tools.inspect>) {
@@ -40,6 +41,7 @@ const Inspect = {
         const searched = find !== undefined || kind !== undefined || unopened;
         const before = yield* InterfaceIndex.lastOf(live.instance);
         const quiet = Option.none<typeof Event.InstanceEvent.Type>();
+        const changed = (read: InterfaceIndex) => Option.match(before, { onNone: () => read.tree.sequence > 0 || read.tree.elements.some((element) => element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind)), onSome: ({ tree }) => read.tree.sequence > tree.sequence && !sameTree(read.tree, tree) });
         const current = (event: typeof quiet) => Effect.map(InterfaceIndex.read(target), (read) => ({ read, event }));
         const attempt = (event: typeof quiet) =>
             current(event).pipe(
@@ -66,22 +68,18 @@ const Inspect = {
                     Effect.forkScoped({ startImmediately: true }),
                 );
                 const first = yield* attempt(quiet);
-                return yield* Option.filter(first, ({ read }) =>
-                    Option.match(before, { onNone: () => read.tree.sequence > 0 || read.tree.elements.some((element) => element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind)), onSome: ({ tree }) => read.tree.sequence > tree.sequence && !sameTree(read.tree, tree) }),
-                ).pipe(
-                    Option.match({
-                        onSome: Effect.succeed,
-                        onNone: () =>
-                            Stream.fromQueue(wakes).pipe(
-                                Stream.filter(Option.match({ onNone: Function.constTrue, onSome: ({ sequence }) => Option.match(first, { onNone: Function.constTrue, onSome: ({ read }) => sequence > read.tree.sequence }) })),
-                                Stream.mapEffect(attempt),
-                                Stream.filterMap(Result.fromOption(Function.constVoid)),
-                                Stream.runHead,
-                                Effect.timeoutOption(bound),
-                                Effect.map(Option.flatten),
-                                Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Option.match(first, { onSome: Effect.succeed, onNone: () => current(quiet) }) })),
-                            ),
-                    }),
+                const latest = yield* Ref.make(first);
+                return yield* Stream.fromQueue(wakes).pipe(
+                    Stream.filter(Option.match({ onNone: Function.constTrue, onSome: ({ sequence }) => Option.match(first, { onNone: Function.constTrue, onSome: ({ read }) => sequence > read.tree.sequence }) })),
+                    Stream.mapEffect(attempt),
+                    Stream.filterMap(Result.fromOption(Function.constVoid)),
+                    Stream.tap(({ read }) => Ref.set(latest, Option.some({ read, event: quiet }))),
+                    Stream.prepend(Option.toArray(first)),
+                    Stream.filter(({ read }) => changed(read)),
+                    Stream.runHead,
+                    Effect.timeoutOption(bound),
+                    Effect.map(Option.flatten),
+                    Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(Ref.get(latest), Option.match({ onSome: Effect.succeed, onNone: () => current(quiet) })) })),
                 );
             }),
         });
@@ -138,6 +136,20 @@ const Inspect = {
         const under = Option.map(at, (node) => (node.live ? Array.drop(descend(shown, node.element.ref), 1) : InterfaceIndex.recall(merged, node.element.locator)));
         const among = unopened ? Option.some(merged.map.unopened.flatMap(({ control }) => InterfaceIndex.locate(merged, control))) : under;
         const items = searched ? Option.some(InterfaceIndex.find(merged, { query: find ?? '', kind: Option.fromUndefinedOr(kind), among })) : Option.map(remembered, (node) => [node, ...InterfaceIndex.recall(merged, node.element.locator)]);
+        const [shownNodes, recalledNodes] = Array.partition(Option.getOrElse(items, Array.empty), (node) => (node.live ? Result.succeed(node.element) : Result.fail(node)));
+        const refs = yield* Array.match(recalledNodes, { onEmpty: () => Effect.succeed(Array.empty<typeof Element.Ref.Type>()), onNonEmpty: (held) => InterfaceIndex.intern(live.instance, held) });
+        const recalled = Array.groupBy(
+            Array.zipWith(recalledNodes, refs, (node, ref) => {
+                const owner = Array.headNonEmpty(node.containers);
+                const holder = Array.head(InterfaceIndex.locate(merged, owner.locator));
+                const label = Array.drop(segments(node), owner.trail.length);
+                return {
+                    within: Option.getOrElse(Option.firstSomeOf([Option.flatMap(holder, ({ token }) => token), Option.liftPredicate(owner.trail, Array.isReadonlyArrayNonEmpty).pipe(Option.map(Array.join(' > ')))]), () => owner.kind),
+                    item: { ref, kind: node.element.kind, ...(Array.isReadonlyArrayNonEmpty(label) && { label: label.join(' > ') }), ...Option.match(node.value, { onNone: () => ({}), onSome: (value) => ({ value }) }) },
+                };
+            }),
+            Struct.get('within'),
+        );
         const focus = at.pipe(
             Option.filter((node) => node.live),
             Option.flatMap((node) => InterfaceIndex.get(shown, node.element.ref)),
@@ -160,16 +172,10 @@ const Inspect = {
         );
         return {
             ...(!searched && Option.isNone(remembered) && { tree: Option.match(focus, { onNone: () => shown.tree, onSome: ({ element }) => ({ ...shown.tree, elements: [element] }) }) }),
-            ...Option.match(items, {
-                onNone: () => ({}),
-                onSome: (nodes) => ({
-                    items: nodes.map((node): (typeof Tools.inspect.successSchema.fields.items.schema.value)['Type'] =>
-                        node.live ? { ...node.element, children: [] } : { path: Option.getOrElse(Option.firstSomeOf([node.token, node.path]), () => node.element.kind), kind: node.element.kind, ...Option.match(node.value, { onNone: () => ({}), onSome: (value) => ({ value }) }) },
-                    ),
-                }),
-            }),
+            ...((Array.isReadonlyArrayNonEmpty(shownNodes) || (searched && Record.isEmptyReadonlyRecord(recalled))) && { items: shownNodes.map((element) => ({ ...element, children: [] })) }),
+            ...(Record.isEmptyReadonlyRecord(recalled) ? {} : { remembered: Record.map(recalled, (entries) => entries.map(Struct.get('item'))) }),
             ...Option.match(page, { onNone: () => ({}), onSome: (more) => ({ next: more }) }),
-            ...Option.match(event, { onNone: () => ({}), onSome: (changed) => ({ event: changed }) }),
+            ...Option.match(event, { onNone: () => ({}), onSome: ({ change }) => ({ event: change }) }),
             unread,
             cursorTools,
             ...(yield* Target.condition([live.instance])),

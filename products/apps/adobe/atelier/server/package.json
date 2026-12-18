@@ -13,7 +13,6 @@
         "@rasm/adobe-installation": "workspace:*",
         "@rasm/aftereffects": "workspace:*",
         "@rasm/automation-tools": "workspace:*",
-        "@rasm/darwin": "workspace:*",
         "@rasm/extendscript": "workspace:*",
         "@rasm/illustrator": "workspace:*",
         "@rasm/indesign": "workspace:*",
@@ -26,7 +25,6 @@
         "@rasm/process": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/telemetry": "workspace:*",
         "@rasm/uxp": "workspace:*",
         "effect": "catalog:",
         "es5-shim": "catalog:"
