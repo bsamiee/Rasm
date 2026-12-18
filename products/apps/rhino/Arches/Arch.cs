@@ -397,8 +397,10 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashSet<Guid>>> s_pinned = [];
 
+    internal static Atom<HashSet<Guid>> Pinned(RhinoDoc doc) => s_pinned.GetValue(doc, static _ => Atom(HashSet<Guid>()));
+
     public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default) {
-        Atom<HashSet<Guid>> pinned = s_pinned.GetValue(doc, static _ => Atom(HashSet<Guid>()));
+        Atom<HashSet<Guid>> pinned = Pinned(doc);
         StateSource<(Guid Owner, Arch State)> arches = Arch.Definition.Owned(doc, touched);
         IO<Seq<Guid>> scope = touched.Match(Some: static id => IO.pure(Seq(id)), None: () => arches.Read.Map(static rows => rows.Map(static row => row.Owner)));
         StateSource<bool> thrust = new(

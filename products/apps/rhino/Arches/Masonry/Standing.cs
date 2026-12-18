@@ -12,8 +12,8 @@ namespace Arches.Masonry;
 
 internal sealed class Standing {
     private Standing(ThrustLine line, double weight, RingSection section, Option<ThrustBand> leastWithin)
-        => (Line, Weight, LeastWithin, Stands, _band) = (line, weight, leastWithin,
-            line.Departures(ThrustBand.Ring).IsEmpty, new(() => MiddleThird(section)));
+        => (Line, Weight, LeastWithin, Departures, _band) = (line, weight, leastWithin,
+            toHashSet(line.Departures(ThrustBand.Ring).Map(static row => row.Thrust)), new(() => MiddleThird(section)));
 
     private readonly Lazy<Seq<Complex>> _band;
 
@@ -25,7 +25,9 @@ internal sealed class Standing {
 
     public double Push => Line.Thrust / Weight;
 
-    public bool Stands { get; }
+    public HashSet<JointThrust> Departures { get; }
+
+    public bool Stands => Departures.IsEmpty;
 
     public Seq<Complex> Band => _band.Value;
 

@@ -200,21 +200,28 @@ internal static class GuideDrawing {
 
     private const double Edged = 0.93;
 
-    private static readonly Seq<(double Most, ColorBinding.Set Paint, double Fill)> s_strains = [
-        ((double)ThrustBand.MiddleThird + Leeway, Rgb(31, 83, 140), 0d),
-        ((double)ThrustBand.Ring + 0.01d, Rgb(153, 82, 19), 0d),
-        (double.PositiveInfinity, Rgb(189, 31, 55), 1d),
+    private static readonly ColorBinding s_compression = new ColorBinding.Pair(Rgb(27, 83, 152), Rgb(116, 182, 255));
+    private static readonly ColorBinding s_eccentric = new ColorBinding.Pair(Rgb(135, 71, 17), Rgb(235, 166, 100));
+
+    private static readonly Seq<(double Most, ColorBinding Paint)> s_strains = [
+        ((double)ThrustBand.MiddleThird + Leeway, s_compression),
+        ((double)ThrustBand.Ring + Leeway, s_eccentric),
+        (double.PositiveInfinity, Fault),
     ];
 
-    private static readonly WidgetStyle s_thrust = new() {
-        Width = Some<Scalar>(1.7d), Halo = WidgetStyleSheet.Tint(Rgb(247, 250, 255), 0.8d), HaloWidth = 0.75d, Reveal = WidgetReveal.Always,
+    private static readonly WidgetStyle s_thrust = s_ink with {
+        Width = Some<Scalar>(1.45d), OccludedOpacity = 0.94d,
     };
 
-    private static readonly WidgetStyle s_band = new() { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.13d), Reveal = WidgetReveal.Always };
+    private static readonly WidgetStyle s_band = s_ink with {
+        Stroke = Some<WidgetPaint>(s_compression), Width = Some<Scalar>(0.7d), Dash = (2d, 3d),
+        Opacity = Some<Scalar>(0.53d), OccludedOpacity = 1d,
+    };
 
-    private static readonly ColorBinding s_forcePole = new ColorBinding.Pair(Rgb(26, 72, 151), Rgb(148, 197, 255));
+    private static readonly Key s_thrustPulse = new Key.Named(nameof(ThrustOf));
+    private static readonly MotionCycle s_pulse = MotionCycle.Validated(NodaTime.Duration.FromSeconds(1.75d), repetitions: 2).ThrowIfFail();
 
-    public static (double Most, ColorBinding.Set Paint, double Fill) Strained(double strain) => s_strains.Find(row => strain <= row.Most).IfNone(s_strains[^1]);
+    public static (double Most, ColorBinding Paint) Strained(double strain) => s_strains.Find(row => strain <= row.Most).IfNone(s_strains[^1]);
 
     public static Widget UnavailableThrust(Arch arch, Error error)
         => arch.Section.Map(section =>
@@ -227,33 +234,65 @@ internal static class GuideDrawing {
                 })).Strict())).IfNone(Widget.Empty);
 
     public static Widget ThrustOf(Standing standing, Arch arch) {
-        Widget line = new(TracedThrust(standing, arch).Map(static segment => new WidgetPart(new Primitive.Geometry(segment.Line)) {
-            Role = WidgetRole.Line, Style = s_thrust with { Stroke = Some<WidgetPaint>(segment.Paint) },
+        int half = standing.Band.Count / 2;
+        Seq<ScalarPoint> profile = standing.Band.Map(at => (ScalarPoint)arch.At(at)).Strict();
+        Widget guides = new(Trace(new Primitive.Path(profile.Take(half).Strict()), s_band), Trace(new Primitive.Path(profile.Skip(half).Strict()), s_band));
+        Widget line = new(TracedThrust(standing, arch).Map(segment => new WidgetPart(new Primitive.Geometry(segment.Line)) {
+            Role = WidgetRole.Line, Style = s_thrust with {
+                Stroke = Some<WidgetPaint>(segment.Paint),
+                Dash = standing.Stands ? None : Some((4d, 3d)),
+            },
         }).Strict());
-        return new WidgetPart(new Primitive.Path(standing.Band.Map(at => (ScalarPoint)arch.At(at)).Strict()) { Closed = true }) { Role = WidgetRole.Sweep, Style = s_band }
-            + line
-            + new Widget(standing.Line.Joints.Filter(static joint => double.Abs(joint.Eccentricity) > Edged).Map(joint => {
-                (_, ColorBinding.Set paint, double fill) = Strained(double.Abs(joint.Eccentricity));
-                return new WidgetPart(new Primitive.Path(arch.At(joint.At))) {
+        return guides + line + new Widget(standing.Line.Joints
+            .Filter(joint => standing.Departures.Contains(joint) || double.Abs(joint.Eccentricity) > Edged)
+            .Map(joint => {
+                bool failed = standing.Departures.Contains(joint);
+                ColorBinding paint = ForcePaint(standing, joint);
+                Complex point = failed ? joint.Joint.At(double.Clamp(joint.Eccentricity, -1d, 1d)) : joint.At;
+                return new WidgetPart(new Primitive.Path(arch.At(point))) {
                     Role = WidgetRole.Modified,
-                    Style = new WidgetStyle {
-                        Point = fill is 0d ? PointStyle.Circle : PointStyle.RoundDot,
-                        Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, fill),
-                        Width = Some<Scalar>(1.5d), Extent = Some<Scalar>(2.8d),
+                    Style = s_thrust with {
+                        Point = failed ? PointStyle.X : PointStyle.Circle,
+                        Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, 0d),
+                        Extent = Some<Scalar>(5d),
                     },
                 };
             }).Strict());
     }
 
-    public static Seq<(ColorBinding.Set Paint, Curve Line)> TracedThrust(Standing standing, Arch arch) {
+    public static Seq<(ColorBinding Paint, Curve Line)> TracedThrust(Standing standing, Arch arch) {
         using PolylineCurve line = new(standing.Line.Polygon.Vertices.Map(arch.At));
         Seq<(JointThrust Joint, double Station)> stations = standing.Line.Joints.Choose(joint =>
             line.ClosestPoint(arch.At(joint.At), out double station) ? Some((joint, station)) : None).Strict();
-        return toSeq(stations.Zip(stations.Tail, static (near, far) => (
-                Strained((double.Abs(near.Joint.Eccentricity) + double.Abs(far.Joint.Eccentricity)) / 2d).Paint,
+        return toSeq(stations.Zip(stations.Tail, (near, far) => (
+                standing.Departures.Contains(near.Joint) || standing.Departures.Contains(far.Joint)
+                    ? Fault : Strained(double.Max(double.Abs(near.Joint.Eccentricity), double.Abs(far.Joint.Eccentricity))).Paint,
                 Start: near.Station, End: far.Station))
             .GroupAdjacent(static span => span.Paint))
             .Choose(run => Optional(line.Trim(run.First().Start, run.Last().End)).Map(piece => (run.Key, piece))).Strict();
+    }
+
+    private static Widget Pulse(Standing standing, Arch arch, double phase) {
+        using PolylineCurve line = new(standing.Line.Polygon.Vertices.Map(arch.At));
+        double length = line.GetLength();
+        return length is > 0d && line.ClosestPoint(arch.Top, out double crown) && RhinoMath.IsValidDouble(crown)
+            ? Pass(line.GetLength(new Interval(line.Domain.T0, crown)) / length)
+            : Widget.Empty;
+
+        Widget Pass(double crownShare)
+            => new(Seq(0d, 1d).Choose(end => {
+                double start = double.Lerp(crownShare, end, double.Max(0d, phase - 0.08d));
+                double stop = double.Lerp(crownShare, end, phase);
+                using Curve? stroke = line.NormalizedLengthParameter(double.Min(start, stop), out double low)
+                    && line.NormalizedLengthParameter(double.Max(start, stop), out double high) && RhinoMath.IsValidDouble(low) && RhinoMath.IsValidDouble(high)
+                    && low < high ? line.Trim(low, high) : null;
+                return stroke is not null && stroke.TryGetPolyline(out Polyline path)
+                    ? Some(Trace(new Primitive.Path(toSeq(path).Map(static point => (ScalarPoint)point).Strict()), s_thrust with {
+                        Stroke = Some<WidgetPaint>(s_compression), Width = Some<Scalar>(2.8d),
+                        Opacity = Some<Scalar>(0.68d * double.Sin(double.Pi * phase)),
+                    }))
+                    : None;
+            }).Strict());
     }
 
     public static Widget ThrustPush(Standing standing, Arch arch, Scalar shown, WidgetState<ArchState> state) {
@@ -274,12 +313,13 @@ internal static class GuideDrawing {
             Vector3d direction = force.Real * face.XAxis + force.Imaginary * face.YAxis;
             Rhino.Geometry.Plane bearing = new(springing, direction, Vector3d.CrossProduct(face.ZAxis, direction));
             ScalarPoint tip = new(scale * Complex.Abs(force), 0d, 0d);
-            return new WidgetPart(new Primitive.Path(ScalarPoint.Origin, tip) { End = DimensionStyle.ArrowType.SolidTriangle }) {
+            WidgetPart arrow = new(new Primitive.Path(ScalarPoint.Origin, tip) { End = DimensionStyle.ArrowType.OpenArrow }) {
                 Frame = new PartFrame.Sized(bearing), Role = WidgetRole.Line,
-                Style = s_ink with { Width = Some<Scalar>(1.5d), Stroke = Some<WidgetPaint>(ForcePaint(row.Joint)), Extent = Some<Scalar>(6d) },
-            } + (Label(thrust + "\n" + criterion, ScalarPoint.Origin, [
-                new LabelPlace(new Vector2d(13d * row.Side, 8d)) {
-                    Horizontal = row.Side < 0d ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Bottom,
+                Style = s_thrust with { Stroke = Some<WidgetPaint>(ForcePaint(standing, row.Joint)), Extent = Some<Scalar>(6d) },
+            };
+            return arrow + (row.Side < 0d ? Widget.Empty : Label(thrust + "\n" + criterion, ScalarPoint.Origin, [
+                new LabelPlace(new Vector2d(13d, 8d)) {
+                    Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Bottom,
                 },
                 .. LabelPlace.Beside,
             ]) with { Frame = new PartFrame.Facing(springing) });
@@ -290,11 +330,15 @@ internal static class GuideDrawing {
             .Map(theme => Polygon(standing, bays[0], bays.Count > 1, state, theme, (bottom, range)))
             .IfNone((Widget.Empty, (Scalar)0d));
         Widget line = Monoid.combine(bays.Map(bay => ThrustOf(standing, bay)));
-        return (line + bearings + plot).While(shown.Max(near));
+        Widget pulse = state.Value.Thrust && standing.Stands
+            ? state.Sampled(s_thrustPulse, s_pulse).Map(phase => Monoid.combine(bays.Map(bay => Pulse(standing, bay, (float)phase)))).IfNone(Widget.Empty)
+            : Widget.Empty;
+        return (line + bearings + plot + pulse).While(shown.Max(near));
     }
 
-    private static ColorBinding ForcePaint(JointThrust joint)
-        => Strained(double.Abs(joint.Eccentricity)).Paint.With(new ColorModifier.Legible(new ThemeKey.Ground(), 3d));
+    private static ColorBinding ForcePaint(Standing standing, JointThrust joint)
+        => (standing.Departures.Contains(joint) ? Fault : Strained(double.Abs(joint.Eccentricity)).Paint)
+            .With(new ColorModifier.Legible(new ThemeKey.Ground(), 3d));
 
     private static (Widget Plot, Scalar Near) Polygon(Standing standing, Arch arch, bool repeated, WidgetState<ArchState> state, SolvedTheme theme,
         (double Bottom, double Range) load) {
@@ -310,10 +354,12 @@ internal static class GuideDrawing {
         Seq<string> captions = joints.Map((joint, index) => {
             string station = index == joints.Count - 1 ? "Right bearing" : index is 0 ? "Left bearing" : string.Create(format.Culture, $"Joint {index}");
             string magnitude = format.Write(Scale.Percent.Notation, Complex.Abs(joint.Force) / standing.Weight);
-            string offset = double.Abs(joint.Eccentricity) switch {
-                var eccentricity when eccentricity > (double)ThrustBand.Ring => "Thrust outside bed",
-                <= Leeway => "Centered in bed",
-                var eccentricity => $"{format.Write(Scale.Percent.Notation, eccentricity / 2d)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}",
+            string offset = (joint.Normal, standing.Departures.Contains(joint), double.Abs(joint.Eccentricity)) switch {
+                (< 0d, _, _) => "Tension required",
+                (0d, _, _) => "No compression across bed",
+                (_, true, _) => "Thrust outside bed",
+                (_, _, <= Leeway) => "Compression at bed center",
+                (_, _, var eccentricity) => $"Compression · {format.Write(Scale.Percent.Notation, eccentricity / 2d)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}",
             };
             return $"{station}  {magnitude} of weight\n{offset}";
         }).Strict();
@@ -361,9 +407,9 @@ internal static class GuideDrawing {
         Scalar Ordinate(double vertical) => y - fit / 2d + fit * ((vertical - load.Bottom) / load.Range);
         ScalarPoint pole = new(x - width / 2d, Ordinate(0d), 0d);
         ScalarPoint Edge(double vertical) => new(x + width / 2d, Ordinate(vertical), 0d);
-        Seq<ColorBinding> paints = joints.Map(ForcePaint).Strict();
+        Seq<ColorBinding> paints = joints.Map(joint => ForcePaint(standing, joint)).Strict();
         Seq<WidgetPart> anchors = joints.Zip(paints, (joint, paint) => WidgetPart.Anchored(arch.At(
-            double.Abs(joint.Eccentricity) <= (double)ThrustBand.Ring ? joint.At : joint.Joint.Middle)) with {
+            standing.Departures.Contains(joint) ? joint.Joint.At(double.Clamp(joint.Eccentricity, -1d, 1d)) : joint.At)) with {
             Style = s_ink with { Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, 0d) },
         }).Strict();
         Seq<PlotPoint> points = joints.Map((joint, index) => new PlotPoint(Edge(joint.Force.Imaginary), (anchors[index], captions[index]))).Strict();
@@ -382,10 +428,10 @@ internal static class GuideDrawing {
             ColorBinding paint = paints[index];
             bool bearing = index is 0 || index == points.Count - 1;
             JointThrust joint = joints[index];
-            PointStyle mark = (bearing, double.Abs(joint.Eccentricity)) switch {
-                (true, _) => PointStyle.Diamond,
-                (_, var eccentricity) when eccentricity > (double)ThrustBand.Ring => PointStyle.X,
-                (_, > Edged) => PointStyle.Circle,
+            PointStyle mark = (standing.Departures.Contains(joint), bearing, double.Abs(joint.Eccentricity)) switch {
+                (true, _, _) => PointStyle.X,
+                (_, true, _) => PointStyle.Diamond,
+                (_, _, > Edged) => PointStyle.Circle,
                 _ => PointStyle.RoundDot,
             };
             Scalar opacity = bearing ? 0.86d + 0.14d * lit : 0.38d + 0.62d * lit;
@@ -421,8 +467,8 @@ internal static class GuideDrawing {
                 Frame = frame, Role = WidgetRole.Modified,
                 Style = s_ink with {
                     Point = PointStyle.RoundDot,
-                    Stroke = Some<WidgetPaint>(s_forcePole),
-                    Fill = Some<WidgetPaint>(s_forcePole),
+                    Stroke = Some<WidgetPaint>(s_compression),
+                    Fill = Some<WidgetPaint>(s_compression),
                     Extent = Some<Scalar>(4.8d),
                     OccludedOpacity = 1d,
                 },
