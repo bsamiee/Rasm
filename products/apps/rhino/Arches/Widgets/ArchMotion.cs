@@ -80,9 +80,10 @@ internal static class ArchMotion {
 
     private static Widget Echoed(ArchState before, ArchState after, string name, Func<ArchState, Readout> value, Func<ArchState, Point3d> at) {
         (Point3d from, Point3d to) = (at(before), at(after));
-        WidgetPart anchor = WidgetPart.Anchored(to);
-        Scalar apart = from.DistanceTo(to) >= 7d * new Scalar.PointAt(anchor);
-        return anchor
+        WidgetPart start = WidgetPart.Anchored(from);
+        WidgetPart end = WidgetPart.Anchored(to);
+        Scalar apart = ScalarPoint.OnScreen(start).Distance(ScalarPoint.OnScreen(end)) >= 7d;
+        return new Widget(start, end)
             + Note(to, Readout.Of($"{name}  {value(before)} → {value(after).Weighted(Font.FontWeight.Medium).Accented(1d)}"))
             + (before.Arch.Contour == after.Arch.Contour && before.Arch.Row == after.Arch.Row ? Widget.Empty : ArchParts.Contour(before.Arch, s_trace))
             + (Line(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active) with { Shown = Some(apart) })

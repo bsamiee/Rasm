@@ -27,11 +27,14 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
     private double Dpi => Viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
     private double Short => int.Min(Viewport.Size.Width, Viewport.Size.Height) / Dpi;
     private double Radius => double.Clamp(0.142d * Short, 68d, 114d);
-    private Option<Point2d> Cursor => Optional(Viewport.ParentView).Map(static view => view.ScreenToClient(MouseCursor.Location));
+    private Point2d Cursor {
+        get {
+            System.Drawing.Point client = Viewport.ScreenToClient(MouseCursor.Location);
+            return new Point2d(client.X, client.Y);
+        }
+    }
 
     private static ColorBinding Faded(ColorBinding color, double alpha) => color.With(new ColorModifier.Adjust(ColorChannel.Alpha, alpha));
-
-    private static Readout Angle(double radians) => new(new ReadoutRun.Value(radians, new Notation.Angle { Places = 1 }));
 
     private static DetailMark.Grid Grid(DocumentUnits units, double scale)
         => new(Graduation.Linear(units, 18d / scale).Step * scale, Faded(s_ink, 0.11d), 0.8d);
@@ -45,8 +48,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
     private Widget Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<DetailMark> marks)
         => widget.Theme.Map(theme => new Detail(source, radius, title, marks) {
             Scale = Some((Graduation.Linear(widget.Units, double.Min(19d, radius / 4d) / scale), scale)),
-            Avoid = State.Arch.Stood.Bind(static bay => bay.Contour),
-            KeepClear = Cursor.ToSeq(),
+            Avoid = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Bind(static bay => bay.Contour),
+            KeepClear = [Cursor],
             Sites = Seq(60d, 101d, 142d).Bind(gap => toSeq(Range(0, 16)).Map(index => new Vector2d(double.CosPi(index / 8d), double.SinPi(index / 8d)) * (radius + gap))),
             Paper = s_paper,
         }.In(Viewport, theme).ThrowIfFail()).IfNone(Widget.Empty);
@@ -68,7 +71,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         bool front = Foreshortened(pixels);
         bool left = Active(widget, ArchParts.Left.Value);
         bool depth = Active(widget, ArchGuides.Depth);
-        Point2d cursor = Cursor.IfNone(Point2d.Unset);
+        Point2d cursor = Cursor;
         bool start = cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.Start)) < cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.End));
         bool stone = Seq<Property<ArchState>>(ArchGuides.KeyProjection, ArchGuides.KeyWidth, ArchGuides.Count, ArchGuides.Joint, ArchGuides.Ring, ArchGuides.Foot)
             .Exists(property => Active(widget, property));
@@ -342,7 +345,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         int index = upright ? 1 : 0;
         Vector2d delta = live[index] - previous[index];
         (Readout shift, Readout basis) = (turn, upright) switch {
-            (true, _) => (Readout.Of($"Chord  {Readout.Length(delta.Length)}"), Readout.Of($"From X  {Angle(Euclid.Modulus(State.Heading, double.Tau))}")),
+            (true, _) => (Readout.Of($"Chord  {Readout.Length(delta.Length)}"), Readout.Of($"From X  {Readout.Angle(Euclid.Modulus(State.Heading, double.Tau), places: 1)}")),
             (_, true) => (Readout.Of($"Crown  {Readout.Length(live[1].Y)}"), Readout.Of($"Reach  {Readout.Length(double.Abs(live[1].X - live[0].X))}")),
             _ => (Readout.Of($"X  {Readout.Length(delta.X)}"), Readout.Of($"Y  {Readout.Length(delta.Y)}")),
         };
