@@ -30,6 +30,7 @@ public sealed record DisplayModeInfo(Guid Id, string Name, string EnglishName) {
     public bool IsTechnical { get; init; }
     public bool AllowObjectAssignment { get; init; }
     public bool SupportsShading { get; init; }
+    public bool SupportsViewportCapture { get; init; }
 }
 
 public sealed record DisplayModeAppearance(Seq<Step<DisplayModeDescription>> Steps, HashMap<ModeKey, ModeValue> Keys) {
@@ -71,14 +72,18 @@ public static class DisplayModes {
     public static IO<Guid> Concept => ModeStore.Concept;
 
     public static IO<Seq<DisplayModeInfo>> Catalog
-        => Scopes.Acquired(Calls.Many<DisplayModeDescription>(DisplayModeDescription.GetDisplayModes))
-            .Map(static modes => modes.Map(static mode => new DisplayModeInfo(mode.Id, mode.LocalName, mode.EnglishName) {
-                InMenu = mode.InMenu,
-                IsTechnical = mode.IsTechnical,
-                AllowObjectAssignment = mode.AllowObjectAssignment,
-                SupportsShading = mode.SupportsShading,
-            }).Strict())
-            .Bracket().OnMainThread;
+        => (from modes in Scopes.Acquired(Calls.Many<DisplayModeDescription>(DisplayModeDescription.GetDisplayModes))
+            from raytraced in IO.lift(static () => DisplayModeDescription.RaytracedId)
+            select modes.Map(mode => {
+                Guid id = mode.Id;
+                return new DisplayModeInfo(id, mode.LocalName, mode.EnglishName) {
+                    InMenu = mode.InMenu,
+                    IsTechnical = mode.IsTechnical,
+                    AllowObjectAssignment = mode.AllowObjectAssignment,
+                    SupportsShading = mode.SupportsShading,
+                    SupportsViewportCapture = id != raytraced && mode.DisplayAttributes.RealtimeDisplayId == Guid.Empty,
+                };
+            }).Strict()).Bracket().OnMainThread;
 
     public static IO<Seq<(Guid Id, string Name)>> Available
         => Catalog.Map(static modes => modes.Filter(static mode => mode.InMenu).Map(static mode => (mode.Id, mode.Name)).Strict());
