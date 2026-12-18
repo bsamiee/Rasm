@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Drawing;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -159,8 +160,10 @@ public closed record PositionalOperation {
         public Option<HotPixelResponse> Response { get; init; }
     }
     public sealed record Grain(
-        Option<PixelPass> Draws, Vector3 Sizes, HashSeed Seed, Vector4 Mix, float Bias, Gamut Working,
-        (float Shadows, float Midtones, float Highlights) Weights, Vector2 Slopes, float Onset) : PositionalOperation;
+        Option<PixelPass> Draws, Vector3 Sizes, HashSeed Seed, Vector4 Mix, Gamut Working,
+        (float Shadows, float Midtones, float Highlights) Weights, Vector2 Slopes, float Onset) : PositionalOperation {
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    }
     public sealed record BrightPass(float Threshold, float Knee) : PositionalOperation;
     public sealed record DamageMarks(
         SpotMarks Specks, SpotMarks Dirt, SpotMarks Blotches, FilmMark Scratches, float ScratchCount,

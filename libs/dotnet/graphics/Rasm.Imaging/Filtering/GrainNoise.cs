@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -22,9 +23,11 @@ public static class GrainNoise {
 
     public static Fin<PixelPass> Multiplied(
         PixelPass input, Option<PixelPass> draws, Vector3 sizes, HashSeed seed, float deviation, float chroma,
-        (float Shadows, float Midtones, float Highlights) weights, (float ShadowEdge, float MidtoneSpan, float HighlightSpan) bands, double exposure, Gamut working)
+        (float Shadows, float Midtones, float Highlights) weights, (float ShadowEdge, float MidtoneSpan, float HighlightSpan) bands, double exposure, Gamut working,
+        Option<(PixelExtent Extent, Point Origin)> window = default)
         => from mix in Mix(chroma)
-           from strength in Fault.Unless(float.IsFinite(deviation * deviation), ImagingReason.Range, deviation)
+           let peak = deviation * float.Max(weights.Shadows, float.Max(weights.Midtones, weights.Highlights))
+           from strength in Fault.Unless(deviation >= 0f && float.IsFinite(peak * peak), ImagingReason.Range, deviation)
            from scale in Fault.Unless(Vector3.GreaterThanOrEqualAll(sizes, Vector3.Zero) && Vector3.LessThanAll(sizes, new Vector3(float.PositiveInfinity)),
                ImagingReason.Range, sizes)
            from zones in Fault.Unless(
@@ -37,9 +40,10 @@ public static class GrainNoise {
            let slopes = new Vector2(gain) / Vector2.Max(spans, new Vector2(float.BitIncrement(1f) - 1f))
            let onset = (bands.ShadowEdge + bands.MidtoneSpan) / gain
            from curve in Fault.Unless(
-               float.IsFinite(onset) && float.IsFinite(slopes.X) && float.IsFinite(slopes.Y), ImagingReason.Range, (bands, exposure))
+               bands.ShadowEdge is >= 0f && bands.MidtoneSpan is >= 0f && bands.HighlightSpan is >= 0f
+               && float.IsFinite(onset) && float.IsFinite(slopes.X) && float.IsFinite(slopes.Y), ImagingReason.Range, (bands, exposure))
            select deviation is 0f ? input : new PixelPass.Positional(input,
-               new PositionalOperation.Grain(draws, sizes, seed, deviation * mix, deviation * deviation / 2f, working, weights, slopes, onset));
+               new PositionalOperation.Grain(draws, sizes, seed, deviation * mix, working, weights, slopes, onset) { Window = window });
 
     public static Fin<PixelPass> Photon(PixelPass input, float shot, float read, float chroma, double exposure,
         Gamut working, HashSeed seed, float size, float row, PointScatter hot, Option<HotPixelResponse> response = default)

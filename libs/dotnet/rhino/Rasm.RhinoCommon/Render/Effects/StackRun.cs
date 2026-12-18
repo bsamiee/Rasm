@@ -71,6 +71,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from lights in Document.Traverse(doc => Lit(doc, needs.Lights)).As()
            from foreground in subject.Traverse(static read => read).As()
            select Samples.Fold(new EffectContext(size, Working, Display) {
+               Window = window.Map(area => (source, area.Location)),
                Depth = Depth,
                Camera = camera,
                PreviousCamera = previous,

@@ -197,12 +197,15 @@ internal static partial class ShaderCalls {
                     })).Called(Named(noise)),
             PositionalOperation.Grain grain => Parameters.Of(bind => new Grain_parameters {
                 draws = grain.Draws.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), sizes = grain.Sizes, seed = grain.Seed.Parameters,
-                mix = grain.Mix, bias = grain.Bias, luminance = grain.Working.Luminance, shadows = grain.Weights.Shadows, midtones = grain.Weights.Midtones,
+                mix = grain.Mix, luminance = grain.Working.Luminance, shadows = grain.Weights.Shadows, midtones = grain.Weights.Midtones,
                 highlights = grain.Weights.Highlights, slopes = grain.Slopes, onset = grain.Onset,
             }).Called(Named(grain)),
             PositionalOperation.BrightPass bright => Parameters.Of(ParameterMaps.Map(bright)).Called(Named(bright)),
             PositionalOperation.DamageMarks damage => Parameters.Of(bind => new Damage_marks {
                 specks = Spotted(damage.Specks, plane => bind(plane)), dirt = Spotted(damage.Dirt, plane => bind(plane)), blotches = Spotted(damage.Blotches, plane => bind(plane)),
+                canvas_short_side = grain.Window.Map(static region => (float)region.Extent.ShortSide).IfNone(0f),
+                canvas_start = grain.Window.Map(static region => new Vector2(
+                    region.Origin.X - region.Extent.Width * 0.5f, region.Origin.Y - region.Extent.Height * 0.5f)).IfNone(Vector2.Zero),
                 scratches = ParameterMaps.Map(damage.Scratches), scratch_count = damage.ScratchCount, scratch_width = damage.ScratchWidth, scratch_drift = damage.ScratchDrift,
                 scratch_run = damage.Run, wander = damage.Wander, opacity = damage.Opacity,
                 hairs = ParameterMaps.Map(damage.Hairs), hair_count = damage.HairCount, hair_width = damage.HairWidth, hair_length = damage.HairLength, gate = damage.Gate,

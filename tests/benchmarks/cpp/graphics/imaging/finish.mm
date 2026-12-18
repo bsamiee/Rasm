@@ -218,7 +218,7 @@ auto scaled(std::size_t factor) {
                             Grain_parameters{
                                 .draws = table_handle(draws),
                                 .mix = {0.06F, 0.06F, 0.06F, 0.08F},
-                                .bias = 0.02F,
+                                .canvas_short_side = 0.0F,
                                 .luminance = rec709_luminance,
                                 .shadows = 0.6F,
                                 .midtones = 1.0F,
@@ -226,7 +226,8 @@ auto scaled(std::size_t factor) {
                                 .slopes = {2.5F, 2.5F},
                                 .onset = 0.5F,
                                 .sizes = {.x = 0.0007F, .y = 0.0008F, .z = 0.001F},
-                                .seed = default_seed(0U)
+                                .seed = default_seed(0U),
+                                .canvas_start = {},
                             },
                             {draws}),
                         step("raster",

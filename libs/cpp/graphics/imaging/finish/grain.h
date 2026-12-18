@@ -23,7 +23,7 @@ typedef struct Photon_noise_parameters {
 typedef struct Grain_parameters {
     metal_table_texture draws;
     packed_float4 mix;
-    float bias;
+    float canvas_short_side;
     packed_float3 luminance;
     float shadows;
     float midtones;
@@ -32,10 +32,11 @@ typedef struct Grain_parameters {
     float onset;
     packed_float3 sizes;
     metal_seed_parameters seed;
+    packed_float2 canvas_start;
 } Grain_parameters;
 
 static_assert(sizeof(Photon_noise_parameters) == 200U && alignof(Photon_noise_parameters) == 8U);
-static_assert(sizeof(Grain_parameters) == 88U && alignof(Grain_parameters) == 8U);
+static_assert(sizeof(Grain_parameters) == 96U && alignof(Grain_parameters) == 8U);
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -60,10 +61,13 @@ static inline auto film_grain(const float4 color, const uint2 position, const ui
     const float2 passed = metal::smoothstep(0.0F, 1.0F, (level - float2(0.0F, parameters.onset)) * float2(parameters.slopes));
     const float3 zones = float3(1.0F - passed.x, passed.x - passed.y, passed.y);
     const float weight = metal::dot(zones, float3(parameters.shadows, parameters.midtones, parameters.highlights));
+    const bool scanned = !metal::is_null_texture(parameters.draws);
+    const bool windowed = parameters.canvas_short_side > 0.0F;
+    const float short_side = windowed ? parameters.canvas_short_side : float(metal::min(extent.x, extent.y));
+    const float3 sizes = float3(parameters.sizes) * short_side;
     const auto drawn = [&] {
         const uint field = seeded(parameters.seed);
-        const float2 point = pixel_offset(position, float2(extent));
-        const float3 sizes = float3(parameters.sizes) * float(metal::min(extent.x, extent.y));
+        const float2 point = windowed ? float2(position) + 0.5F + float2(parameters.canvas_start) : pixel_offset(position, float2(extent));
         const float4 common = emulsion(point, sizes.y, field);
         constexpr float2 turn_red{0.93969262F, 0.34202014F};
         constexpr float2 turn_blue{0.93969262F, -0.34202014F};
@@ -73,10 +77,11 @@ static inline auto film_grain(const float4 color, const uint2 position, const ui
         return float4(red, common.y, blue, common.w);
     };
     const auto exposed = [&] {
-        const float4 draws = metal::is_null_texture(parameters.draws) ? drawn() : parameters.draws.read(position);
-        const float4 exponents = float4(parameters.mix) * draws;
-        const float3 gain = metal::fast::exp(exponents.xyz + (exponents.w - parameters.bias));
-        return float4(color.rgb * metal::mix(float3(1.0F), gain, weight), color.a);
+        const float3 footprint = scanned ? float3(1.0F) : metal::saturate(2.0F * sizes);
+        const float4 deviation = weight * float4(parameters.mix) * float4(footprint, footprint.y);
+        const float4 draws = scanned ? parameters.draws.read(position) : drawn();
+        const float4 changes = deviation * (draws - 0.5F * deviation);
+        return float4(color.rgb * metal::fast::exp(changes.xyz + changes.w), color.a);
     };
     return weight == 0.0F ? color : exposed();
 }

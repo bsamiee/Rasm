@@ -14,7 +14,7 @@ namespace Rasm.Imaging.Effects;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record FilmGrain(
-    [property: Description("Deviation of the grain each light is multiplied by")] float Intensity,
+    [property: Description("Grain contrast in scene light")] float Intensity,
     [property: Description("Grain radius before scaling the three emulsion layers")] ShortSideLength Size,
     [property: Description("0 draws one grain for every channel, 1 its own grain per channel")][property: Range(0f, 1f)] float Chroma,
     int Seed,
@@ -27,7 +27,7 @@ public sealed record FilmGrain(
     [property: Description("Grain scan whose normal scores replace drawn grain")] Option<string> Scan,
     [property: Description("Width a grain scan spans across a picture")] ShortSideLength ScanSpan) : IEffect<FilmGrain>, IDomains<FilmGrain> {
     public static Seq<DomainRule<FilmGrain>> Domains { get; } = [
-        DomainRule.Of(static (FilmGrain state) => state.Intensity, static _ => Scale.Free.Within(0d, 2d) with { Usual = Some((0d, 0.4d)) }),
+        DomainRule.Of(static (FilmGrain state) => state.Intensity, static _ => Scale.Percent.Within(0d, 2d) with { Usual = Some((0d, 0.4d)) }),
     ];
 
     public static FilmGrain Default { get; } = new(
@@ -53,13 +53,16 @@ public sealed record FilmGrain(
         => Grainless ? Option<EffectResult>.None
             : from layers in Fault.Unless(Red is >= 0f and < float.PositiveInfinity && Green is >= 0f and < float.PositiveInfinity && Blue is >= 0f and < float.PositiveInfinity,
                   ImagingReason.Range, (Red, Green, Blue))
+              let window = context.Window
+              let canvas = window.Map(static region => region.Extent).IfNone(context.Extent)
+              let origin = window.Map(static region => new Vector2(region.Origin.X, region.Origin.Y)).IfNone(Vector2.Zero)
               from scores in Scan.Traverse(scan => context.Image(scan).Bind(frame =>
-                  GrainNoise.NormalScores(PixelPass.Of(frame.As(new PixelContent.Values())), frame.Extent, ScanSpan.Pixels(context.Extent)))).As()
+                  GrainNoise.NormalScores(PixelPass.Of(frame.As(new PixelContent.Values())), frame.Extent, ScanSpan.Pixels(canvas)))).As()
               let seed = HashSeed.Of(NoiseSequence.FilmGrain, Seed, Clock.At(context).Period)
-              let draws = scores.Map(PixelPass (tile) => context.Field(new ProceduralField.Tiled(tile, Matrix3x2.Identity, Some(seed))))
+              let draws = scores.Map(PixelPass (tile) => context.Field(new ProceduralField.Tiled(tile, Matrix3x2.CreateTranslation(origin), Some(seed))))
               from grained in GrainNoise.Multiplied(
                   input, draws, new Vector3(Red, Green, Blue) * Size, seed, Intensity, Chroma,
-                  (Shadows, Midtones, Highlights), (ShadowEdge, MidtoneSpan, HighlightSpan), context.Exposure, context.Working)
+                  (Shadows, Midtones, Highlights), (ShadowEdge, MidtoneSpan, HighlightSpan), context.Exposure, context.Working, window)
               select Some<EffectResult>(grained);
 }
 

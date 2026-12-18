@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Color;
@@ -54,6 +55,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     private static readonly Func<int, GaussLegendreRule> s_rules = memoUnsafe(static (int count) => new GaussLegendreRule(0d, 1d, count));
 
     public Transfer Signal { get; init; } = new Transfer.Linear();
+    public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     public Option<OutputDepth> Depth { get; init; }
     public double Exposure { get; init; }
     public Option<Camera> Camera { get; init; }
