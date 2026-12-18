@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
 using Rhino.DocObjects;
 using SuperLinq;
 using Wacton.Unicolour;
@@ -21,8 +22,8 @@ internal static class GuideDrawing {
     private static ColorBinding.Set Rgb(double red, double green, double blue) => new(new Unicolour(ColourSpace.Rgb255, red, green, blue));
 
     public static ColorBinding Mint { get; } = new ColorBinding.Pair(Rgb(0, 104, 102), Rgb(111, 226, 209));
-    public static ColorBinding Ink { get; } = new ColorBinding.Pair(Rgb(19, 27, 34), Rgb(247, 249, 251));
-    public static ColorBinding Caught { get; } = new ColorBinding.Pair(Rgb(156, 31, 108), Rgb(255, 161, 211));
+    public static ColorBinding Ink { get; } = WidgetStyleSheet.Ink;
+    public static ColorBinding Caught { get; } = WidgetStyleSheet.Captured;
     public static ColorBinding Fault { get; } = new ColorBinding.Pair(Rgb(181, 31, 45), Rgb(255, 111, 106));
 
     public static Option<WidgetPaint> Wash(ColorBinding color, double light, double dark)
@@ -36,9 +37,9 @@ internal static class GuideDrawing {
 
     private static WidgetPart Trace(Primitive primitive, WidgetStyle style) => new(primitive) { Role = WidgetRole.Trace, Style = style };
 
-    private static WidgetPart Label(Readout readout, ScalarPoint at, WidgetStyle style, Seq<LabelPlace> places)
+    private static WidgetPart Label(Readout readout, ScalarPoint at, Seq<LabelPlace> places)
         => new(new Primitive.Label(readout, at) { Places = places, Priority = 40, Most = 40d }) {
-            Role = WidgetRole.Measure, Style = new WidgetStyle { Ink = style.Ink, Reveal = WidgetReveal.Always },
+            Role = WidgetRole.Measure, Style = new WidgetStyle { Reveal = WidgetReveal.Always },
         };
 
     private static WidgetPart Crossed(ScalarPoint center, WidgetStyle style) => WidgetPart.Crosshair(center, 5d) with { Style = style with { Width = Some<Scalar>(1.6d) } };
@@ -77,13 +78,13 @@ internal static class GuideDrawing {
                 Trace(new Primitive.Path(through.Map(At).Strict()), style)
                 + (side > 0d ? mark.Caption.Map(caption => (Widget)Label(
                     length.Map(held => Readout.Of($"{caption} {Readout.Length(held * arch.Length)}")).IfNone(caption),
-                    At(through[through.Count / 2]), style, LabelPlace.Near)).IfNone(Widget.Empty) : Widget.Empty),
+                    At(through[through.Count / 2]), LabelPlace.Beside)).IfNone(Widget.Empty) : Widget.Empty),
             Mark.Point { At: var at } =>
                 new WidgetPart(new Primitive.Path(At(at))) {
                     Role = WidgetRole.Modified,
                     Style = style with { Extent = Some<Scalar>(2.6d), Width = Some<Scalar>(1.4d), Opacity = Some<Scalar>(side > 0d ? 1d : 0.5d) },
                 }
-                + (side > 0d ? mark.Caption.Map(caption => (Widget)Label(caption, At(at), style, LabelPlace.Beside)).IfNone(Widget.Empty) : Widget.Empty),
+                + (side > 0d ? mark.Caption.Map(caption => (Widget)Label(caption, At(at), LabelPlace.Beside)).IfNone(Widget.Empty) : Widget.Empty),
             Mark.Measure measure => Measured(arch, measure, style, side),
             Mark.Angle angle => Opened(arch, angle, style, side),
         };
@@ -105,7 +106,7 @@ internal static class GuideDrawing {
             + Trace(new Primitive.Ruler(new Rail(new Primitive.Path(At(mark.From), At(mark.To)), 0d, 1d), []) { Labeled = false, Side = RulerSide.Both, Major = 4d }, style)
             + (side > 0d ? Label(mark.Caption.Map(text => Readout.Of($"{text} {Readout.Length(length * arch.Length)}"))
                 .IfNone(() => Readout.Length(length * arch.Length)),
-                At((mark.From + mark.To) / 2d), style, LabelPlace.Near) : Widget.Empty);
+                At((mark.From + mark.To) / 2d), LabelPlace.Beside) : Widget.Empty);
     }
 
     private static Widget Opened(Arch arch, Mark.Angle mark, WidgetStyle style, double side) {
@@ -119,7 +120,7 @@ internal static class GuideDrawing {
                 style with { Width = Some<Scalar>(1.3d), Opacity = Some<Scalar>(side > 0d ? 1d : 0.5d) })
             + (side > 0d ? Label(
                 Readout.Angle(double.Abs(to - from), places: 0),
-                ScalarPoint.Polar(plane, 1.75d * radius, (from + to) / 2d), style, LabelPlace.Near) : Widget.Empty);
+                ScalarPoint.Polar(plane, 1.75d * radius, (from + to) / 2d), LabelPlace.Beside) : Widget.Empty);
     }
 
     private static Widget Arced(Arch arch, CircularArc arc, WidgetStyle style, Seq<Complex> front, Seq<Complex> back) {
@@ -145,7 +146,7 @@ internal static class GuideDrawing {
         return Monoid.combine(ends.Map(end => (Widget)Trace(new Primitive.Path(center, At(end)),
                    s_struck with { Width = Some<Scalar>(1d), Dash = (2d, 3d), Opacity = Some<Scalar>(0.54d) })))
              + (side > 0d && ends is [var first, ..] ? Label(Readout.Of($"R {Readout.Length(circle.Radius * arch.Length)}"),
-                 center.Toward(At(first), 0.5d), s_ink, LabelPlace.Beside) : Widget.Empty)
+                 center.Toward(At(first), 0.5d), LabelPlace.Beside) : Widget.Empty)
              + (side > 0d || !SettingOut.Axis(circle.Center) ? Crossed(center, s_ink with { Opacity = Some<Scalar>(side > 0d ? 1d : 0.6d) }) : Widget.Empty);
     }
 
@@ -175,7 +176,7 @@ internal static class GuideDrawing {
                 + Trace(new Primitive.Path(plan.Front.From, plan.Back.From), jamb)
                 + Trace(new Primitive.Path(plan.Front.To, plan.Back.To), jamb)
                 + Monoid.combine(Seq(plan.Front, plan.Back).Map(line => Trace(new Primitive.Path(line.From, line.To), edge)
-                    + Label(Readout.Length(line.Length), line.PointAt(0.5d), s_ink, LabelPlace.Near)));
+                    + Label(Readout.Length(line.Length), line.PointAt(0.5d), LabelPlace.Beside)));
         }).IfNone(Widget.Empty);
 
     // --- [THRUST]
@@ -185,13 +186,13 @@ internal static class GuideDrawing {
     private const double Edged = 0.93;
 
     private static readonly Seq<(double Most, ColorBinding.Set Paint, double Fill)> s_strains = [
-        ((double)ThrustBand.MiddleThird + Leeway, Rgb(20, 80, 163), 0d),
-        ((double)ThrustBand.Ring + 0.01d, Rgb(176, 69, 4), 0d),
-        (double.PositiveInfinity, Rgb(204, 21, 52), 1d),
+        ((double)ThrustBand.MiddleThird + Leeway, Rgb(31, 83, 140), 0d),
+        ((double)ThrustBand.Ring + 0.01d, Rgb(153, 82, 19), 0d),
+        (double.PositiveInfinity, Rgb(189, 31, 55), 1d),
     ];
 
     private static readonly WidgetStyle s_thrust = new() {
-        Width = Some<Scalar>(2.4d), Halo = WidgetStyleSheet.Tint(Rgb(247, 250, 255), 0.9d), HaloWidth = 1.2d, Reveal = WidgetReveal.Always,
+        Width = Some<Scalar>(1.7d), Halo = WidgetStyleSheet.Tint(Rgb(247, 250, 255), 0.8d), HaloWidth = 0.75d, Reveal = WidgetReveal.Always,
     };
 
     private static readonly WidgetStyle s_band = new() { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.13d), Reveal = WidgetReveal.Always };
@@ -199,15 +200,14 @@ internal static class GuideDrawing {
     public static (double Most, ColorBinding.Set Paint, double Fill) Strained(double strain) => s_strains.Find(row => strain <= row.Most).IfNone(s_strains[^1]);
 
     public static Widget ThrustOf(Standing standing, Arch arch) {
-        Seq<(double Strain, Point3d At)> joints = standing.Line.Joints.Map(joint => (Strain: double.Abs(joint.Eccentricity), At: arch.At(joint.At))).Strict();
-        Widget line = new(TracedThrust(joints).Map(static segment => new WidgetPart(new Primitive.Geometry(segment.Line)) {
+        Widget line = new(TracedThrust(standing, arch).Map(static segment => new WidgetPart(new Primitive.Geometry(segment.Line)) {
             Role = WidgetRole.Line, Style = s_thrust with { Stroke = Some<WidgetPaint>(segment.Paint) },
         }).Strict());
         return new WidgetPart(new Primitive.Path(standing.Band.Map(at => (ScalarPoint)arch.At(at)).Strict()) { Closed = true }) { Role = WidgetRole.Sweep, Style = s_band }
             + line
-            + new Widget(joints.Filter(static joint => joint.Strain > Edged).Map(static joint => {
-                (_, ColorBinding.Set paint, double fill) = Strained(joint.Strain);
-                return new WidgetPart(new Primitive.Path(joint.At)) {
+            + new Widget(standing.Line.Joints.Filter(static joint => joint.Normal <= 0d || double.Abs(joint.Eccentricity) > Edged).Map(joint => {
+                (_, ColorBinding.Set paint, double fill) = Strained(joint.Normal <= 0d ? double.PositiveInfinity : double.Abs(joint.Eccentricity));
+                return new WidgetPart(new Primitive.Path(arch.At(joint.At))) {
                     Role = WidgetRole.Modified,
                     Style = new WidgetStyle {
                         Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, fill),
@@ -217,26 +217,35 @@ internal static class GuideDrawing {
             }).Strict());
     }
 
-    public static Seq<(ColorBinding.Set Paint, Curve Line)> TracedThrust(Seq<(double Strain, Point3d At)> joints) {
-        Seq<Point3d> points = joints.Map(static joint => joint.At).Strict();
-        using Curve line = (points.Count < 4 ? null : Curve.CreateInterpolatedCurve(points, 3)) ?? new PolylineCurve(points);
-        Seq<(double Strain, double Station)> stations = joints.Map(joint =>
-            (joint.Strain, Station: line.ClosestPoint(joint.At, out double station) ? station : line.Domain.T0)).Strict();
-        return toSeq(stations.Zip(stations.Tail, static (near, far) => (Strained((near.Strain + far.Strain) / 2d).Paint, Start: near.Station, End: far.Station))
-                .GroupAdjacent(static span => span.Paint))
+    public static Seq<(ColorBinding.Set Paint, Curve Line)> TracedThrust(Standing standing, Arch arch) {
+        using PolylineCurve line = new(standing.Line.Polygon.Vertices.Map(arch.At));
+        Seq<(JointThrust Joint, double Station)> stations = standing.Line.Joints.Choose(joint =>
+            line.ClosestPoint(arch.At(joint.At), out double station) ? Some((joint, station)) : None).Strict();
+        return toSeq(stations.Zip(stations.Tail, static (near, far) => (
+                Strained(double.Min(near.Joint.Normal, far.Joint.Normal) <= 0d ? double.PositiveInfinity
+                    : (double.Abs(near.Joint.Eccentricity) + double.Abs(far.Joint.Eccentricity)) / 2d).Paint,
+                Start: near.Station, End: far.Station))
+            .GroupAdjacent(static span => span.Paint))
             .Choose(run => Optional(line.Trim(run.First().Start, run.Last().End)).Map(piece => (run.Key, piece))).Strict();
     }
 
     public static Widget ThrustPush(Standing standing, Arch arch) {
         Seq<JointThrust> joints = standing.Line.Joints;
-        Point3d springing = arch.Stood[^1].At(joints[^1].At);
-        ScalarPoint tip = new(double.Clamp(68d * standing.Push, 12d, 67d), -34d, 0d);
-        Readout thrust = Readout.Of($"Push  {Readout.Of(standing.Push, Scale.Percent.Notation)} of weight");
-        Widget push = new WidgetPart(new Primitive.Path(ScalarPoint.Origin, tip) { End = DimensionStyle.ArrowType.SolidTriangle },
-            new Primitive.Label(thrust, tip) { Places = LabelPlace.Beside, Priority = 4, Most = 80d }) {
-            Frame = new PartFrame.Facing(springing), Role = WidgetRole.Line,
-            Style = s_ink with { Width = Some<Scalar>(1.65d), Stroke = Some<WidgetPaint>(standing.Stands ? Ink : Fault), Extent = Some<Scalar>(7d) },
-        };
+        Arch end = arch.Stood[^1];
+        Rhino.Geometry.Plane face = end.Facing;
+        Point3d springing = end.At(joints[^1].At);
+        Complex reaction = -standing.Line.Polygon.End.Force;
+        Vector3d direction = reaction.Real * face.XAxis + reaction.Imaginary * face.YAxis;
+        Rhino.Geometry.Plane bearing = new(springing, direction, Vector3d.CrossProduct(face.ZAxis, direction));
+        ScalarPoint tip = new(double.Clamp(72d * Complex.Abs(reaction) / standing.Weight, 20d, 68d), 0d, 0d);
+        Readout thrust = Readout.Of($"Push {Readout.Of(standing.Push, Scale.Percent.Notation)} of weight");
+        Widget push = new WidgetPart(new Primitive.Path(ScalarPoint.Origin, tip) { End = DimensionStyle.ArrowType.SolidTriangle }) {
+            Frame = new PartFrame.Sized(bearing), Role = WidgetRole.Line,
+            Style = s_ink with { Width = Some<Scalar>(1.4d), Stroke = Some<WidgetPaint>(standing.Stands ? Ink : Fault), Extent = Some<Scalar>(6d) },
+        } + (Label(thrust, ScalarPoint.Origin, [
+            new LabelPlace(new Vector2d(13d, 8d)) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Bottom },
+            .. LabelPlace.Beside,
+        ]) with { Frame = new PartFrame.Facing(springing) });
         return push + (arch.Row.Bays > 1 || joints.Count < 4 || standing.Push is <= 0d or > 0.95d ? Widget.Empty : Polygon(standing, arch));
     }
 
@@ -250,11 +259,16 @@ internal static class GuideDrawing {
         ScalarPoint start = ScalarPoint.OnScreen(foot);
         ScalarPoint apex = ScalarPoint.OnScreen(crown);
         Scalar rise = start.Y - apex.Y;
-        Scalar height = (rise * 0.29d).Max(58d).Min(102d);
+        Scalar height = (rise * 0.35d).Min(120d);
         Scalar width = height * (2d * standing.Push);
         Scalar room = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
-        Scalar shown = (rise >= 2.25d * height) * (room >= 2d * width + 32d);
-        ScalarPoint middle = start.Toward(apex, 0.37d);
+        ScalarPoint middle = start.Toward(apex, 0.43d);
+        ScalarPoint topLeft = ScalarPoint.AtViewport(UnitPoint.Start);
+        ScalarPoint bottomRight = ScalarPoint.AtViewport(UnitPoint.BottomTrailing);
+        Scalar reach = (width / 2d).Max(52d);
+        Scalar shown = (height >= 46d) * (room >= 2d * width + 40d)
+            * (middle.X - reach >= topLeft.X + 12d) * (middle.X + reach <= bottomRight.X - 12d)
+            * (middle.Y - height / 2d >= topLeft.Y + 30d) * (middle.Y + height / 2d + 34d <= bottomRight.Y - 12d);
         Scalar x = middle.X - start.X;
         Scalar y = start.Y - middle.Y;
         PartFrame frame = new PartFrame.Facing(face.Origin);
@@ -265,33 +279,36 @@ internal static class GuideDrawing {
         Seq<Scalar> distances = anchors.Map<Scalar>(static part => new Scalar.Proximity(part)).Strict();
         Scalar nearest = distances.Fold((Scalar)42d, static (best, distance) => best.Min(distance));
         Seq<Scalar> hits = distances.Map(distance => distance.Is(nearest) * (distance < 42d)).Strict();
+        Scalar emphasis = (1d - nearest / 64d).Max(0d);
         Seq<WidgetPart> markers = anchors.Map((anchor, index) => new WidgetPart(new Primitive.Path(ScalarPoint.Of(anchor))) {
-            Role = WidgetRole.Handle, Shown = Some(shown * hits[index]),
-            Style = s_ink with { Stroke = Some<WidgetPaint>(blue), Extent = Some<Scalar>(8.4d), Width = Some<Scalar>(1.6d) },
+            Role = WidgetRole.Modified, Shown = Some(shown * hits[index]),
+            Style = s_ink with { Stroke = Some<WidgetPaint>(blue), Fill = WidgetStyleSheet.Tint(blue, 0d), Extent = Some<Scalar>(8.4d), Width = Some<Scalar>(1.6d) },
         });
         int half = joints.Count / 2;
         Widget rays = Monoid.combine(toSeq(Range(0, half + 1)).Map(index => {
             int bed = half - index;
-            Scalar lit = (index is 0 && int.IsEvenInteger(joints.Count)) ? 0d : hits[bed].Max(hits[hits.Count - bed - 1]);
+            Scalar lit = (index is 0 && int.IsEvenInteger(joints.Count)) ? 0d : hits[bed].Max(hits[hits.Count - bed - 1]) * emphasis;
             Scalar drop = index is 0 ? 0d : height * (2d * double.Abs(joints[bed].Force.Imaginary) / standing.Weight);
             return new WidgetPart(new Primitive.Path(pole, Edge(0d, drop))) {
                 Frame = frame, Shown = Some(shown),
                 Style = s_ink with {
                     Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(lit, [new GradientStop(0d, Ink), new GradientStop(1d, blue)])),
-                    Width = Some(0.95d + 1.05d * lit),
-                    Opacity = Some(lit.Max(index == half || index is 0 ? 0.89d : 0.48d)),
+                    Width = Some(1.05d + lit),
+                    Opacity = Some(lit.Max(index == half || index is 0 ? 0.82d : 0.42d)),
                 },
             } + new WidgetPart(new Primitive.Path(Edge(-3d, drop), Edge(3d, drop))) {
-                Frame = frame, Shown = Some(shown), Style = s_ink with { Width = Some<Scalar>(1.1d), Opacity = Some<Scalar>(0.72d) },
+                Frame = frame, Shown = Some(shown), Style = s_ink with { Width = Some<Scalar>(1d), Opacity = Some(0.56d + 0.44d * lit) },
             };
         }));
         Readout caption = ((Readout)"Half-ring forces").Shown(nearest >= 42d) + joints.Map((joint, index) =>
-            Readout.Of($"Offset   {Readout.Of(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation)} of bed").Shown(hits[index]))
+            (joint.Normal <= 0d ? (Readout)"No compression at joint"
+                : double.Abs(joint.Eccentricity) > 1d ? "Thrust outside joint"
+                : Readout.Of($"{Readout.Of(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}")).Shown(hits[index]))
             .Fold(new Readout(), static (held, offset) => held + offset);
         return new Widget(Seq(foot, crown, left, right) + anchors + markers) + rays
-            + new WidgetPart(new Primitive.Path(Edge(0d, 0d), Edge(0d, height)),
-                new Primitive.Label(caption, new ScalarPoint(x, y - height / 2d - 16d, 0d)) { Places = LabelPlace.Near, Priority = 45, Most = 12d }) {
-                Frame = frame, Shown = Some(shown), Style = s_ink with { Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.85d), FontSize = Some<Scalar>(11.5d) },
+            + (Label(caption, new ScalarPoint(x, y - height / 2d - 16d, 0d), LabelPlace.Near) with { Frame = frame, Shown = Some(shown) })
+            + new WidgetPart(new Primitive.Path(Edge(0d, 0d), Edge(0d, height))) {
+                Frame = frame, Shown = Some(shown), Style = s_ink with { Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.85d) },
             }
             + new WidgetPart(new Primitive.Path(pole)) {
                 Frame = frame, Shown = Some(shown), Role = WidgetRole.Modified,

@@ -282,8 +282,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         double tolerance = Viewport.ParentView?.Document.ModelAbsoluteTolerance ?? RhinoMath.ZeroTolerance;
         Point2d Project(Point3d at) => face(new Complex((at - State.Arch.Facing.Origin) * State.Arch.Facing.XAxis, (at - State.Arch.Facing.Origin) * State.Arch.Facing.YAxis) / State.Span);
         Seq<DetailMark> Traced(Standing standing) {
-            Seq<(Seq<Point2d> Path, ColorBinding Paint, Seq<double> Hits)> segments = GuideDrawing.TracedThrust(
-                standing.Line.Joints.Map(joint => (double.Abs(joint.Eccentricity), State.Arch.At(joint.At)))).Map(segment => {
+            Seq<(Seq<Point2d> Path, ColorBinding Paint, Seq<double> Hits)> segments = GuideDrawing.TracedThrust(standing, State.Arch).Map(segment => {
                     using Curve line = segment.Line;
                     using CurveIntersections? hits = Intersection.CurveLine(line, axis, tolerance, tolerance);
                     return (toSeq(Generate.LinearSpacedMap(8 * line.SpanCount + 1, line.Domain.T0, line.Domain.T1, t => Project(line.PointAt(t)))),

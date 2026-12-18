@@ -1,6 +1,5 @@
 using System.Globalization;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Styling;
@@ -26,8 +25,7 @@ internal static class ArchMotion {
         => new(new Primitive.Label(words, point) { Places = [new(new Vector2d(0d, 37d)), .. LabelPlace.Beside], Priority = 30 }) {
             Role = WidgetRole.Measure,
             Style = new WidgetStyle {
-                Ink = Some<WidgetPaint>(GuideDrawing.Ink), FontSize = Some<Scalar>(13d), Reveal = WidgetReveal.Always,
-                Fill = WidgetStyleSheet.Tint(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.65d),
+                Weight = Font.FontWeight.Normal, Reveal = WidgetReveal.Always,
             },
         };
 
@@ -85,7 +83,7 @@ internal static class ArchMotion {
         WidgetPart anchor = WidgetPart.Anchored(to);
         Scalar apart = from.DistanceTo(to) >= 7d * new Scalar.PointAt(anchor);
         return anchor
-            + Note(to, Readout.Of($"{name}   {value(before)}   →   {value(after).Weighted(Font.FontWeight.Semibold).Accented(1d)}"))
+            + Note(to, Readout.Of($"{name}  {value(before)} → {value(after).Weighted(Font.FontWeight.Medium).Accented(1d)}"))
             + (before.Arch.Contour == after.Arch.Contour && before.Arch.Row == after.Arch.Row ? Widget.Empty : ArchParts.Contour(before.Arch, s_trace))
             + (Line(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active) with { Shown = Some(apart) })
             + (Line(new Primitive.Path(from), s_ink with { Extent = Some<Scalar>(7d) }) with { Shown = Some(apart) });

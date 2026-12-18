@@ -126,10 +126,10 @@ internal static class Construction {
             Lines(new Rail(horizontal, -margin, span + margin), new Interval(-arch.Stilt, top), width),
             Lines(upright, new Interval(-extent, extent), height)) {
             Style = s_line with {
-                Stroke = Wash(Ink, 0.4d, 0.36d),
-                Ink = Wash(Ink, 0.14d, 0.12d),
-                Width = Some<Scalar>(1.08d),
-                Opacity = Some<Scalar>(state.Held ? 1d : 0.9d),
+                Stroke = Wash(Ink, 0.36d, 0.30d),
+                Ink = Wash(Ink, 0.13d, 0.09d),
+                Width = Some<Scalar>(1d),
+                Opacity = Some<Scalar>(state.Held ? 1d : 0.82d),
             },
         };
     }
@@ -160,24 +160,24 @@ internal static class Construction {
             PickboxRadius = 8d,
             FontSize = Some<Scalar>(12d),
             Opacity = Some<Scalar>(other.IsSome ? 0.9d : 0.83d),
-            Fill = Wash(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.46d, 0.36d),
-            Inset = new Vector2d(4d, 2d),
+            Fill = Wash(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.7d, 0.68d),
+            Inset = new Vector2d(5d, 2.5d),
             States = HashMap(
-                (WidgetStyleState.Hover, new WidgetStyle { Ink = Some<WidgetPaint>(Mint), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Semibold }),
-                (WidgetStyleState.Selected, new WidgetStyle { Ink = Some<WidgetPaint>(Caught), Opacity = Some<Scalar>(1d) })),
+                (WidgetStyleState.Hover, new WidgetStyle { Ink = Some<WidgetPaint>(Mint), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Medium }),
+                (WidgetStyleState.Selected, new WidgetStyle { Ink = Some<WidgetPaint>(Caught), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Semibold })),
         };
-        Readout difference = current == mark.At ? mark.Title : (current > mark.At ? "Down  " : "Up  ") + Readout.Length(double.Abs(current - mark.At));
+        Readout difference = current == mark.At ? mark.Title : (current > mark.At ? "Down " : "Up ") + Readout.Length(double.Abs(current - mark.At));
         WidgetPart target = new(new Primitive.Label(mark.Title, Point3d.Origin) {
             Places = [
                 new LabelPlace(new Vector2d(-8d, 0d)) { Horizontal = TextHorizontalAlignment.Right },
-                new LabelPlace(new Vector2d(8d, -10d)) { Horizontal = TextHorizontalAlignment.Left, Cost = 18d },
+                new LabelPlace(new Vector2d(-8d, -12d)) { Horizontal = TextHorizontalAlignment.Right, Cost = 13d },
+                new LabelPlace(new Vector2d(-8d, 12d)) { Horizontal = TextHorizontalAlignment.Right, Cost = 14d },
             ],
             Priority = 40 - index, Most = 26d,
         }, new Primitive.Path(Point3d.Origin, new Point3d(0.68d * span, 0d, 0d))) {
             Frame = new PartFrame.Model(arch.Facing with { Origin = left }),
-            Input = new PartInput.Choose(rise, signed), Rank = 5, Role = WidgetRole.Measure,
-            Readout = Some(Readout.Length(mark.At).Sized(17.5d).Weighted(Font.FontWeight.Semibold) + "  Rise\n" + difference),
-            ReadoutStyle = new WidgetStyle { Ink = Some<WidgetPaint>(Ink) },
+            Input = new PartInput.Choose(rise, signed), Rank = 5, Role = WidgetRole.Label,
+            Readout = Some(Readout.Of($"Rise {Readout.Length(mark.At).Weighted(Font.FontWeight.Semibold)}\n{difference}")),
             Style = style with { Width = Some<Scalar>(0d), Stroke = WidgetStyleSheet.Tint(Ink, 0d) },
         };
         Scalar hot = named ? target.In(WidgetStyleState.Hover) : 0d;
