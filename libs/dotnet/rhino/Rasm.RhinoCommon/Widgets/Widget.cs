@@ -128,6 +128,7 @@ public closed record WidgetSource<TState> where TState : notnull {
         public bool Follows { get; init; }
         public Option<Eto.Forms.Keys> InspectionKey { get; init; }
         internal Atom<bool> Inspecting { get; } = Atom(value: false);
+        internal Atom<Option<(Guid Viewport, Point2d Client)>> Pointer { get; } = Atom(Option<(Guid, Point2d)>.None);
         public Atom<Option<Key>> Hovered { get; init; } = Atom(Option<Key>.None);
         public Atom<Option<SessionView>> Session { get; init; } = Atom(Option<SessionView>.None);
         public Atom<HashMap<(Key Pane, Key Control), SkiaSharp.SKRect>> Controls { get; init; } = Atom(HashMap<(Key Pane, Key Control), SkiaSharp.SKRect>());
@@ -261,11 +262,11 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                .PerTurn()
                .Within(_ => hosted.Refreshed)
            from drafted in source.Drafted.Traverse(draft => Drafts(draft, store)).As()
-           from closed in source.Host is WidgetHost.Overlay
-               ? Pointer.Events.In(document).Within(mouse => mouse.Kind is MouseEventKind.Down
+           from pointed in TracksViewport || source.Host is WidgetHost.Overlay or WidgetHost.Drawn || source.InspectionKey.IsSome
+               ? Pointer.Events.In(document).Within(mouse => Observed(source, mouse) >> (source.Host is WidgetHost.Overlay && mouse.Kind is MouseEventKind.Down
                    ? menus.Value.Filter(menu => mouse.Args.View?.ActiveViewportID != menu.View || !menu.Bounds.Contains(mouse.Args.ViewportPoint))
                        .Traverse(static menu => MainLoop.Post(menu.Close.Ran([], Point3d.Unset))).As().Map(unit)
-                   : unitIO)
+                   : unitIO))
                : unitIO
            from pressed in Answered(document, source.Source, store)
            select hosted.Shown with { Pictures = sampled, Defined = defined.Map(static held => held.Widget), Together = store.Together };
@@ -284,12 +285,26 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from interfaced in source.Theme.ValueIO
            from hosted in hosting.ValueIO
            from hovered in source.Hovered.ValueIO
+           from pointer in source.Pointer.ValueIO
            from inspecting in source.Inspecting.ValueIO
            from session in source.Session.ValueIO
-           let state = new WidgetState<TState>(snapshot, source.Source.Write, document, units, interfaced | hosted, hovered, session, history, shaping) { Inspecting = inspecting }
+           let state = new WidgetState<TState>(snapshot, source.Source.Write, document, units, interfaced | hosted, hovered, session, history, shaping) {
+               Inspecting = inspecting, Pointer = pointer,
+           }
            let widget = snapshot.Targets.IsEmpty ? Widget.Empty : Of(state)
            from resolved in Built(widget, units.Tolerances, builds, refreshed)
            select (Pressed(resolved, source.Held), state);
+
+    private static IO<Unit> Observed(WidgetSource<TState>.State source, MouseEvent mouse) {
+        Option<Guid> viewport = Optional(mouse.Args.View).Map(static view => view.ActiveViewportID);
+        return mouse.Kind switch {
+            MouseEventKind.Leave => source.Pointer.SwapIO(last => last.Filter(point => Some(point.Viewport) != viewport)).Map(unit),
+            MouseEventKind.Move or MouseEventKind.Down or MouseEventKind.Up or MouseEventKind.DoubleClick or MouseEventKind.Enter or MouseEventKind.Hover =>
+                viewport.Map(view => (view, new Point2d(mouse.Args.ViewportPoint.X, mouse.Args.ViewportPoint.Y)))
+                    .Match(at => source.Pointer.SwapIO(_ => Some(at)).Map(unit), static () => unitIO),
+            MouseEventKind.EndMove or MouseEventKind.EndDown or MouseEventKind.EndUp => unitIO,
+        };
+    }
 
     private static Widget Pressed(Widget widget, Option<Key> key)
         => key.Match(

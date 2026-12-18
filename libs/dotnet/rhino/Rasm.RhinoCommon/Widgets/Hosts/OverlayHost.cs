@@ -212,8 +212,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 Viewport = at => new Point2d((float)at.X * pipeline.Viewport.Size.Width / pipeline.DpiScale, (float)at.Y * pipeline.Viewport.Size.Height / pipeline.DpiScale),
                 Projected = (part, axis) => Origin(part).Map(place => pipeline.Viewport.WorldToClient(place)[axis] / pipeline.DpiScale).IfFail(double.NaN),
                 Proximity = part => (from place in Origin(part).ToOption()
-                                     from view in Optional(pipeline.Viewport.ParentView)
-                                     select pipeline.Viewport.WorldToClient(place).DistanceTo(view.ScreenToClient(MouseCursor.Location)) / pipeline.DpiScale).IfNone(double.MaxValue),
+                                     from pointer in _source.Pointer.Value.Filter(point => point.Viewport == pipeline.Viewport.Id)
+                                     select pipeline.Viewport.WorldToClient(place).DistanceTo(pointer.Client) / pipeline.DpiScale).IfNone(double.MaxValue),
                 PointAt = part => Origin(part).Map(place => (pipeline.Viewport.GetWorldToScreenScale(place, out double pixels), pixels) switch {
                     (true, > 0d) => pipeline.DpiScale / pixels,
                     _ => 0d,

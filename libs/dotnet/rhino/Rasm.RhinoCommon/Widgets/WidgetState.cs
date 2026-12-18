@@ -67,6 +67,11 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public Option<Key> Hovered { get; }
 
+    internal Option<(Guid Viewport, Point2d Client)> Pointer { get; init; }
+
+    /// <summary>Last pointer event in the given viewport's device pixels.</summary>
+    public Option<Point2d> PointerIn(Guid viewport) => Pointer.Filter(point => point.Viewport == viewport).Map(static point => point.Client);
+
     public bool Inspecting { get; internal init; }
 
     public Option<SessionView> Session { get; }
@@ -160,10 +165,12 @@ public sealed record WidgetState<TState> where TState : notnull {
                 state => read(state).At(index),
                 (state, item) => write(state, read(state).Map((held, at) => at == index ? item : held).Strict()),
                 Some<Key>(new Key.Ordinal((uint)index))),
-            Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) { Inspecting = Inspecting });
+            Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) { Inspecting = Inspecting, Pointer = Pointer });
 
     public WidgetState<TInner> Under<TInner>(Func<TState, Option<TInner>> read, Func<TState, TInner, Fin<TState>> write) where TInner : notnull
-        => new(new WidgetState<TInner>.Lifted<TState>(_scope, read, write, None), Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) { Inspecting = Inspecting };
+        => new(new WidgetState<TInner>.Lifted<TState>(_scope, read, write, None), Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) {
+            Inspecting = Inspecting, Pointer = Pointer,
+        };
 
     // --- [SCOPES]
 
