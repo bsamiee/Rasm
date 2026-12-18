@@ -19,7 +19,6 @@ using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
-using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
@@ -261,7 +260,7 @@ internal static class LightPoint {
 
     private static Landmark Mark(double at, string key) => new(at, DarkroomWords.Write(LocalText.Culture, key));
 
-    private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<Length> distance) {
+    private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<UnitsNet.Length> distance) {
         Vector3d forward = -camera.Pose.Frame.ZAxis;
         Vector3d flat = new(forward.X, forward.Y, 0d);
         Rhino.Geometry.Plane plane = camera.Pose.Frame;

@@ -98,11 +98,11 @@ internal static class EffectRows {
         Seq<View> histogram = room.Picture.Levels.Filter(_ => room.View.Held<PictureTool.Stops>().IsSome).Map<View>(levels =>
             DarkroomStrip.Histogram(levels, light,
             static (range, samples) => new Figure.Bars(range, samples) { Width = Fraction.Create(0.8f) }, room.View.Probe) with {
-            Hovered = Some<Func<Option<Vector2>, IO<Unit>>>(at => DarkroomState.Write(room.Document,
-                view => view with { Probe = at.Map(static point => point.X) })),
-            Behavior = Behavior.None with { Help = new View.Text(DarkroomWords.Write(culture, "Picture.Graph")) },
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = s_graph }),
-        }).ToSeq();
+                Hovered = Some<Func<Option<Vector2>, IO<Unit>>>(at => DarkroomState.Write(room.Document,
+                    view => view with { Probe = at.Map(static point => point.X) })),
+                Behavior = Behavior.None with { Help = new View.Text(DarkroomWords.Write(culture, "Picture.Graph")) },
+                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = s_graph }),
+            }).ToSeq();
         Seq<View> tone = [
             Section(DarkroomWords.Write(culture, "Picture.Tone"), [
                 space,
@@ -293,7 +293,7 @@ internal static class EffectRows {
     private static readonly StyleRole s_open = new();
     private static readonly StyleRole s_dot = new();
 
-    private static readonly Look s_openStyle = new(s_open) {
+    private static readonly Rasm.UI.Look s_openStyle = new(s_open) {
         Rules = new([(s_open, ViewStyle.Unpainted with {
             Shape = new Shape.Rounded(),
             Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.10f)))),
