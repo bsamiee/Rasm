@@ -43,22 +43,31 @@ internal static class ModeStore {
     // --- [STAGING]
 
     internal static IO<ModeTable> Edited(Guid id, ModeTable before, Seq<Step<DisplayModeDescription>> steps)
-        => (from copy in Scopes.Acquired(Copy(id, Guid.NewGuid().ToString("D")), Delete)
-            from original in (Native.Available ? WriteRows(copy, before) : unitIO) >> Keys(copy)
-            from edited in Staged(copy, steps, before.Rows.Find(ModeKey.Name))
+        => (from copy in Scopes.Acquired(Scratch(id), Delete)
+            from original in Native.Available
+                ? IO.lift(static () => new ModeValue.Flag(false).Formatted(None))
+                    .Bind(hidden => WriteRows(copy, new ModeTable(before.Rows.AddOrUpdate(ModeKey.AddToMenu, hidden)))) >> Keys(copy)
+                : Staged(copy, [], hidden: true)
+            from edited in Staged(copy, steps, before.Rows.Find(ModeKey.Name), hidden: true)
             let merged = before.With(edited.Since(original))
             select new ModeTable(merged.Rows.AddOrUpdateRange(edited.Rows.Find(ModeKey.Name).Map(static name => (ModeKey.Name, name)).ToSeq())))
             .Bracket().OnMainThread;
 
-    private static IO<ModeTable> Staged(Guid id, Seq<Step<DisplayModeDescription>> steps, Option<string> name = default)
+    private static IO<ModeTable> Staged(Guid id, Seq<Step<DisplayModeDescription>> steps, Option<string> name = default, bool hidden = false)
         => DisplayModes.With(id, staged =>
                 from named in IO.lift(() => name.Iter(held => staged.EnglishName = held))
                 from edited in EditStage.InPlace<DisplayModeDescription>().Apply(staged, steps)
-                from updated in Calls.Accepted(() => DisplayModeDescription.UpdateDisplayMode(staged, bSave: false))
+                from concealed in when(hidden, IO.lift(() => ignore(staged.InMenu = false))).As()
+                from updated in IO.lift(() => ignore(DisplayModeDescription.UpdateDisplayMode(staged, bSave: false)))
                 select unit)
-            .OnMainThread.Bind(_ => Keys(id));
+            .Bind(_ => Keys(id));
 
-    private static IO<Guid> Copy(Guid id, string name) => IO.lift(() => Conversions.Present(DisplayModeDescription.CopyDisplayMode(id, name)).ToFin(Fault.Of(RhinoReason.Declined, id)));
+    private static IO<Guid> Scratch(Guid id)
+        => IO.lift(Guid.NewGuid).Bind(copy => Native.Available ? IO.lift(() => Copied(id, copy, persistent: false))
+            : IO.lift(() => Conversions.Present(DisplayModeDescription.CopyDisplayMode(id, copy.ToString("D"))).ToFin(Fault.Of(RhinoReason.Declined, id))));
+
+    private static unsafe Fin<Guid> Copied(Guid source, Guid id, bool persistent)
+        => Native.Value<Unit>(id, _ => HostNative.rhino_display_mode_copy(source, id, persistent)).Map(_ => id);
 
     internal static IO<Unit> Delete(Guid id) => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread;
 
@@ -92,10 +101,8 @@ internal static class ModeStore {
             : IO.fail<Guid>(Fault.Of(RhinoReason.Unavailable, mode.Base));
 
     private static IO<ModeTable> Added(Guid id, Guid basis, Option<Seq<Step<DisplayModeDescription>>> temporary, ModePatch patch)
-        => (from placed in IO.lift(() => Native.Value<Unit>(id, _ => HostNative.rhino_display_mode_copy(basis, id, temporary.IsNone)))
-            from applied in NativeKeys(id).Bind(before => Written(id, before, temporary.IfNone([]), patch))
-                .Catch(error => Delete(id).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error))
-            select applied).OnMainThread.Uninterrupted;
+        => IO.lift(() => Copied(basis, id, temporary.IsNone)).Bind(placed => NativeKeys(placed).Bind(before => Written(placed, before, temporary.IfNone([]), patch))
+            .Catch(error => Delete(placed).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error))).OnMainThread.Uninterrupted;
 
     private static IO<ModeTable> Written(Guid id, ModeTable before, Seq<Step<DisplayModeDescription>> steps, ModePatch patch)
         => from typed in steps.IsEmpty ? IO.pure(before) : Staged(id, steps)

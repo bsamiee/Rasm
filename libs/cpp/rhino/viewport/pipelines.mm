@@ -535,7 +535,7 @@ extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhi
                 Mode_profile profile{section, attrs.Id()};
                 return values::elements_of(rows, count).and_then([&profile](std::span<const rhino_mode_row> taken) { return profile.write(taken); }).and_then([&] {
                     held.LoadProfile(section, profile, live);
-                    return values::require(CRhinoDisplayAttrsMgr::UpdateAttributes(held), values::Rhino_error::declined);
+                    return values::require(held == live || CRhinoDisplayAttrsMgr::UpdateAttributes(held), values::Rhino_error::declined);
                 });
             });
         });
