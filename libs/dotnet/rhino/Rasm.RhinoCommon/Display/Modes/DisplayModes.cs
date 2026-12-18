@@ -47,10 +47,12 @@ public sealed record DisplayModeDefinition(string Name, Guid Base) {
     public DisplayModeDefinition Styled(DisplayModeAppearance appearance)
         => this with { Steps = Steps + appearance.Steps, Keys = Keys.AddOrUpdateRange(appearance.Keys.AsIterable()) };
 
-    internal HashMap<ModeKey, ModeValue> Requested
-        => Keys.AddOrUpdate(ModeKey.Name, new ModeValue.Text(Name))
-            .AddOrUpdate(ModeKey.AddToMenu, new ModeValue.Flag(InMenu))
+    internal HashMap<ModeKey, ModeValue> Appearance
+        => Keys.Remove(ModeKey.Name).Remove(ModeKey.AddToMenu)
             .AddOrUpdateRange(Pipeline.Map(static pipeline => (ModeKey.PipelineId, (ModeValue)new ModeValue.Id(pipeline.Id))).ToSeq());
+
+    internal HashMap<ModeKey, ModeValue> Requested
+        => Appearance.AddOrUpdate(ModeKey.Name, new ModeValue.Text(Name)).AddOrUpdate(ModeKey.AddToMenu, new ModeValue.Flag(InMenu));
 }
 
 public sealed record DisplayModeSpec(IO<Seq<DisplayModeDefinition>> Modes) {

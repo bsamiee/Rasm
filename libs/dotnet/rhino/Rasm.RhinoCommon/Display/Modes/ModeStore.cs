@@ -109,7 +109,7 @@ internal static class ModeStore {
 
     internal static IO<T> Preview<T>(Guid id, DisplayModeDefinition mode, ModeTable basis, Func<DisplayModeDescription, IO<T>> body)
         => DisplayModes.With(mode.Base, draft =>
-            from patch in IO.lift(() => ModePatch.Of((mode with { InMenu = false }).Requested))
+            from patch in IO.lift(() => ModePatch.Of(mode.Appearance))
             from seeded in WriteRows(mode.Base, basis, draft)
             from edited in Scopes.Retained(draft, EditStage.InPlace<DisplayModeDescription>().Apply(draft, mode.Steps))
             from canonical in WriteRows(mode.Base, patch.Table, edited) >> NativeKeys(mode.Base, draft: edited)
