@@ -23,11 +23,13 @@ public closed record ColorRamp {
 
     private protected Option<ColorValue> Last => Stops.Last.Map(static stop => stop.Color);
 
+    private const ColourSpace TableSpace = ColourSpace.Rgb;
+
     public ColorRamp WithStops(Seq<Stop> stops)
         => this switch {
             Smooth smooth => new Smooth(stops) { Space = smooth.Space, Turn = smooth.Turn, Easing = smooth.Easing },
             Stepped => new Stepped(stops),
-            Mapped => new Smooth(stops) { Space = Mapped.Space },
+            Mapped => new Smooth(stops) { Space = TableSpace },
         };
 
     public ColorRamp Banded(uint count)
@@ -89,15 +91,14 @@ public closed record ColorRamp {
         public override Option<ColorValue> At(Fraction at) => Segments.Find(segment => at < segment.High.At).Map(static segment => segment.Low.Color) | Last;
 
         internal override Option<Seq<(Fraction At, SKColorF Color)>> Dense(Func<ColorValue, Option<SKColorF>> resolve, ColourSpace blend)
-            => Stops.Traverse(stop => resolve(stop.Color).Map(color => (From: stop.At, Color: color))).As().Map(static resolved =>
-                resolved.Zip(resolved.Tail.Map(static held => held.From).Add(Fraction.MaxValue), static (held, until) => Seq((held.From, held.Color), (until, held.Color))).Flatten());
+            => Stops.Traverse(stop => resolve(stop.Color).Map(color => (From: stop.At, Color: color))).As()
+                .Map(static resolved => resolved.Zip(resolved.Tail.Map(static held => held.From).Add(Fraction.MaxValue),
+                    static (held, until) => Seq((held.From, held.Color), (until, held.Color))).Flatten());
     }
 
     public sealed record Mapped(Colourmap Map) : ColorRamp(s_sampled(Map)) {
-        public static ColourSpace Space => ColourSpace.Rgb;
-
         private static readonly Func<Colourmap, Seq<Stop>> s_sampled = memoUnsafe<Colourmap, Seq<Stop>>(static map =>
-            Subdivided([Fraction.MinValue, Fraction.MaxValue], at => Some(map.Map((float)at)), identity, Space)
+            Subdivided([Fraction.MinValue, Fraction.MaxValue], at => Some(map.Map((float)at)), identity, TableSpace)
                 .ToSeq().Flatten()
                 .Map(static stop => new Stop(new ColorValue.Fixed(stop.Color), stop.At)).Strict());
 

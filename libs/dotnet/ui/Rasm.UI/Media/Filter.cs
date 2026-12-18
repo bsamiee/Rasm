@@ -75,7 +75,8 @@ public closed record Filter {
     private protected abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input);
 
     internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target, SKRect region)
-        => filters.Fold(Option<SKImageFilter>.None, (input, filter) => filter.Built(target, input.ValueUnsafe()).Map(built => input.Map(held => held.Using(_ => built)).IfNone(built)) | input)
+        => filters.Fold(Option<SKImageFilter>.None, (input, filter) => filter.Built(target, input.ValueUnsafe())
+                .Map(built => input.Map(held => held.Using(_ => built)).IfNone(built)) | input)
             .Map(chained => {
                 using SKPaint probe = new() { ImageFilter = chained };
                 return probe.GetFastBounds(target.Frame, out _) ? chained : chained.Using(unbounded => SKImageFilter.CreateCrop(region, SKShaderTileMode.Decal, unbounded));
@@ -107,16 +108,19 @@ public closed record Filter {
     public sealed record Lit(LightSource Source, Reflection Surface, ColorValue Color, float SurfaceScale) : Filter {
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
             => target.Resolve(Color).Map(resolved => (Source, Surface, (SKColor)resolved) switch {
-                (LightSource.Distant distant, Reflection.Diffuse diffuse, var color) => SKImageFilter.CreateDistantLitDiffuse(distant.Direction, color, SurfaceScale, diffuse.Constant, input),
+                (LightSource.Distant distant, Reflection.Diffuse diffuse, var color)
+                    => SKImageFilter.CreateDistantLitDiffuse(distant.Direction, color, SurfaceScale, diffuse.Constant, input),
                 (LightSource.Distant distant, Reflection.Specular specular, var color)
                     => SKImageFilter.CreateDistantLitSpecular(distant.Direction, color, SurfaceScale, specular.Constant, specular.Shininess, input),
-                (LightSource.Point point, Reflection.Diffuse diffuse, var color) => SKImageFilter.CreatePointLitDiffuse(point.Position, color, SurfaceScale, diffuse.Constant, input),
+                (LightSource.Point point, Reflection.Diffuse diffuse, var color)
+                    => SKImageFilter.CreatePointLitDiffuse(point.Position, color, SurfaceScale, diffuse.Constant, input),
                 (LightSource.Point point, Reflection.Specular specular, var color)
                     => SKImageFilter.CreatePointLitSpecular(point.Position, color, SurfaceScale, specular.Constant, specular.Shininess, input),
                 (LightSource.Spot spot, Reflection.Diffuse diffuse, var color)
                     => SKImageFilter.CreateSpotLitDiffuse(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, color, SurfaceScale, diffuse.Constant, input),
                 (LightSource.Spot spot, Reflection.Specular specular, var color)
-                    => SKImageFilter.CreateSpotLitSpecular(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, color, SurfaceScale, specular.Constant, specular.Shininess, input),
+                    => SKImageFilter.CreateSpotLitSpecular(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, color,
+                        SurfaceScale, specular.Constant, specular.Shininess, input),
             });
     }
 
@@ -139,7 +143,8 @@ public closed record Filter {
                 .Map(_ => new Convolve(size, kernel, gain, bias));
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
-            => SKImageFilter.CreateMatrixConvolution(Size, Kernel.AsSpan(), Gain, Bias, new SKPointI(Size.Width / 2, Size.Height / 2), SKShaderTileMode.Clamp, convolveAlpha: false, input);
+            => SKImageFilter.CreateMatrixConvolution(Size, Kernel.AsSpan(), Gain, Bias, new SKPointI(Size.Width / 2, Size.Height / 2),
+                SKShaderTileMode.Clamp, convolveAlpha: false, input);
     }
 
     public sealed record Effect : Filter {
@@ -150,7 +155,8 @@ public closed record Filter {
         internal override PaintInputs Inputs => _effect.Inputs;
 
         [MethodShape]
-        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default, HashMap<string, Material> children = default)
+        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
+            HashMap<string, Material> children = default)
             => RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, lengths, children).Map(static effect => new Effect(effect));
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
@@ -212,6 +218,10 @@ public sealed record Shadow(ColorValue Color, float Blur) {
 
 public static class Blenders {
     public static SKBlender Plus { get; } = SKBlender.CreateBlendMode(SKBlendMode.Plus);
-    public static SKBlender PlusDarker { get; } = SKRuntimeEffect.BuildBlender(
-        "half4 main(half4 src, half4 dst) { half a = src.a + dst.a - (src.a * dst.a); return half4(max(half3(0.0), a - (dst.a - dst.rgb) - (src.a - src.rgb)), a); }").Using(static builder => builder.Build());
+    public static SKBlender PlusDarker { get; } = SKRuntimeEffect.BuildBlender("""
+        half4 main(half4 src, half4 dst) {
+            half a = src.a + dst.a - (src.a * dst.a);
+            return half4(max(half3(0.0), a - (dst.a - dst.rgb) - (src.a - src.rgb)), a);
+        }
+        """).Using(static builder => builder.Build());
 }

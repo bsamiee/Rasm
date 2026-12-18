@@ -34,14 +34,16 @@ internal static partial class Layouts {
     // --- [STACKS]
 
     private static LayoutNode Stacked(AvailableSpace available, View.Flex stack) {
-        AvailableSpace across = new(available.Pass, available.Layout, stack.Axis.Cross);
+        AvailableSpace across = available with { Along = stack.Axis.Cross };
         Seq<(LayoutNode Child, int Line)> placed = ((stack.Wraps, available.Along == stack.Axis, stack.Axis == PhysicalAxis.Vertical) switch {
             (false, true, _) => Seq(Along(available, available.Layout.Members, stack.Align)),
-            (false, false, _) or (true, false, true) => Seq(Across(available, available.Layout.Members, stack.Baseline, available.Along.Of(stack.Align))),
+            (false, false, _) or (true, false, true) => Seq(Across(available, available.Layout.Members, stack.Baseline, available.Along.Of(stack.Align),
+                (available.Start, available.Space))),
             (true, true, var upright) => Lines(available.Layout, stack).Map(line => Along(available, upright
                 ? line.Members.Map(child => Aligned(across, child, line.Start, line.Extent, stack.Axis.Cross.Of(stack.Align))).Strict()
                 : line.Members, stack.Align)),
-            (true, false, false) => Lines(available.Layout, stack).Map(line => Across(available with { Start = line.Start, Space = line.Extent }, line.Members, stack.Baseline, available.Along.Of(stack.Align))),
+            (true, false, false) => Lines(available.Layout, stack)
+                .Map(line => Across(available, line.Members, stack.Baseline, available.Along.Of(stack.Align), (line.Start, line.Extent))),
         }).Map(static (line, index) => line.Map(child => (Child: child, Line: index))).Flatten().Strict();
         return Shown(available.Layout, Gutter.Shared(available, placed.Map(static item => item.Child), stack.Axis.Cross, index => placed[index].Line));
     }
@@ -74,7 +76,8 @@ internal static partial class Layouts {
         Ruler ruler = Ruler.Of(Distribute(from child in children
                                           let sizing = child.Sized(available.Along)
                                           select (Sizing: sizing, Basis: Basis(child, available.Along, space),
-                                              Floor: available.Along == PhysicalAxis.Horizontal ? IntrinsicSize.MinContent.Reach(child, available.Along) : sizing.Floor(0f, theme)), space, theme), gap);
+                                              Floor: available.Along == PhysicalAxis.Horizontal
+                                                  ? IntrinsicSize.MinContent.Reach(child, available.Along) : sizing.Floor(0f, theme)), space, theme), gap);
         float shift = float.Max(0f, available.Space - ruler.Total) * available.Along.Of(align);
         return children.Map((child, index) => {
             (float start, float extent) = ruler.At(index);
@@ -82,17 +85,18 @@ internal static partial class Layouts {
         }).Strict();
     }
 
-    private static Seq<LayoutNode> Across(AvailableSpace available, Seq<LayoutNode> children, Option<Baseline> baseline, float align) {
-        Seq<LayoutNode> layered = children.Map(member => Aligned(available, member, available.Start, available.Space, align)).Strict();
+    private static Seq<LayoutNode> Across(AvailableSpace available, Seq<LayoutNode> children, Option<Baseline> baseline, float align, (float Start, float Extent) band) {
+        Seq<LayoutNode> layered = children.Map(member => Aligned(available, member, band.Start, band.Extent, align)).Strict();
         return (from line in baseline
                 where available.Along == PhysicalAxis.Vertical
                 let lines = layered.Map(child => (Child: child, Line: Baseline(child, line))).Strict()
                 let most = lines.Choose(static held => held.Line).Max(0f)
-                select lines.Map(held => held.Line.Map(at => Moved(held.Child, available.Along, available.Start + most - at)).IfNone(held.Child)).Strict()).IfNone(layered);
+                select lines.Map(held => held.Line.Map(at => Moved(held.Child, available.Along, band.Start + most - at)).IfNone(held.Child)).Strict()).IfNone(layered);
     }
 
     private static Option<float> Baseline(LayoutNode layout, Baseline baseline) {
-        Seq<float> lines = toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Offset: 0f), static held => held.Layout.Children.Map(child => (Layout: child, Offset: held.Offset + child.Frame.Top))))
+        Seq<float> lines = toSeq(SuperEnumerable.TraverseDepthFirst((Layout: layout, Offset: 0f),
+                static held => held.Layout.Children.Map(child => (Layout: child, Offset: held.Offset + child.Frame.Top))))
             .Choose(held => from text in held.Layout.TextNode
                             from at in text.Typeset.At(baseline)
                             select held.Offset + text.Origin.Y + at);
@@ -122,7 +126,8 @@ internal static partial class Layouts {
 
     private static LayoutNode Chosen(AvailableSpace available, View.Fitted fitted)
         => (available.Along == fitted.Along.IfNone(PhysicalAxis.Horizontal), available.Along == PhysicalAxis.Horizontal) switch {
-            (true, var horizontal) => (available.Layout.Members.Find(candidate => (candidate.Sized(available.Along).Stretches && horizontal ? IntrinsicSize.MinContent : IntrinsicSize.MaxContent)
+            (true, var horizontal) => (available.Layout.Members.Find(candidate =>
+                (candidate.Sized(available.Along).Stretches && horizontal ? IntrinsicSize.MinContent : IntrinsicSize.MaxContent)
                     .Reach(candidate, available.Along) <= available.Space) | available.Layout.Members.Last)
                 .Map(chosen => available.Layout with { Children = [Filled(available, chosen)] })
                 .IfNone(available.Layout),
@@ -149,17 +154,20 @@ internal static partial class Layouts {
     private static LayoutNode Fitted(AvailableSpace available, View.Overflowing view, Seq<LayoutNode> items, LayoutNode rest) {
         (LayoutNode layout, PhysicalAxis along, float gap) = (available.Layout, available.Along, Gap(available.Layout));
         float room = MathF.BitIncrement(along.End(layout.Frame)) - along.Of(layout.Frame.Location) - 2f * layout.Inset;
-        Seq<(LayoutNode Item, Key Key, float Extent)> measured = items.Choose(item => item.Path.Last.Map(key => (Item: item, Key: key, Extent: Basis(item, along, float.PositiveInfinity) + gap))).Strict();
+        Seq<(LayoutNode Item, Key Key, float Extent)> measured = items.Choose(item => item.Path.Last
+            .Map(key => (Item: item, Key: key, Extent: Basis(item, along, float.PositiveInfinity) + gap))).Strict();
         (Seq<(LayoutNode Item, Key Key, float Extent)> kept, Seq<(LayoutNode Item, Key Key, float Extent)> loose) = measured.Partition(item => view.Kept.Contains(item.Key));
         float spare = room - kept.Sum(static item => item.Extent) - Basis(rest, along, float.PositiveInfinity);
         HashSet<Key> dropped = measured.Sum(static item => item.Extent) - gap <= room ? []
-            : toHashSet(view.From.Map(start: loose.Rev(), end: loose).Offsets(0f, static (end, item) => end + item.Extent, static (item, start) => (item.Key, End: start + item.Extent))
+            : toHashSet(view.From.Map(start: loose.Rev(), end: loose)
+                .Offsets(0f, static (end, item) => end + item.Extent, static (item, start) => (item.Key, End: start + item.Extent))
                 .SkipWhile(item => item.End <= spare).Select(static item => item.Key));
         Seq<Key> hidden = loose.Map(static item => item.Key).Filter(dropped.Contains).Strict();
         Option<(Key At, LayoutNode Layout)> shown = view.From.Map(start: hidden.Head, end: hidden.Last).Map(at => (at, Triggered(available, view, hidden, rest)));
         return layout with {
             Members = items.Add(rest) + shown.Map(static held => held.Layout).ToSeq(),
-            Children = Along(available, measured.Choose(item => shown.Filter(held => held.At == item.Key).Map(static held => held.Layout) || Some(item.Item).Filter(_ => !dropped.Contains(item.Key))).Strict(), view.Align),
+            Children = Along(available, measured.Choose(item => dropped.Contains(item.Key)
+                ? shown.Filter(held => held.At == item.Key).Map(static held => held.Layout) : Some(item.Item)).Strict(), view.Align),
         };
     }
 

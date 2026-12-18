@@ -84,9 +84,9 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                     : [])
                 + (Folds.IsEmpty
                     ? []
-                    : Seq(row.Line.Filter(starts.Contains).Map(_ => Disclosure.Of(!Shut.Contains(row.Key))).IfNone(Disclosure.Leaf).Drawn(
-                        row.Line.Filter(starts.Contains).Bind(_ => Closed.Filter(static closed => closed.Settable))
-                            .Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key]))))))) {
+                    : Seq(row.Line.Filter(starts.Contains).Map(_ => Disclosure.Of(!Shut.Contains(row.Key)).Drawn(
+                        Closed.Filter(static closed => closed.Settable).Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key])))))
+                        .IfNone(Disclosure.Spacer)))) {
                 Style = new(StyleRole.Gutter) { States = Selection.Of(Chosen).Holds(row.Key) ? [StyleState.Chosen] : [] },
                 BoxSizing = new BoxSizing(Sizing.Content, Sizing.Fill) { Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal) },
             },

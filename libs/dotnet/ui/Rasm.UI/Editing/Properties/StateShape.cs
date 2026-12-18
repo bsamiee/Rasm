@@ -259,16 +259,14 @@ public closed partial record StateShape {
                 });
         }
 
-        public override object? VisitMethod<TDeclaringType, TArgumentState, TResult>(IMethodShape<TDeclaringType, TArgumentState, TResult> methodShape, object? state = null) {
-            if (!methodShape.IsStatic || methodShape.IsAsync) return null;
-            bool seed = methodShape.Parameters.Count is 0 && typeof(TResult) == typeof(TDeclaringType);
-            if (!seed && typeof(TResult) != typeof(Fin<TDeclaringType>)) return null;
-            MethodInvoker<TDeclaringType?, TArgumentState, TResult> invoke = methodShape.GetMethodInvoker();
-            Func<TArgumentState> start = methodShape.GetArgumentStateConstructor();
-            return seed
-                ? new Func<Option<TDeclaringType>>(() => Ran(invoke, start()).ToOption())
-                : new Making<TDeclaringType, TArgumentState>(Arguments<TArgumentState>(methodShape.Parameters, state), start, args => Ran(invoke, args));
-        }
+        public override object? VisitMethod<TDeclaringType, TArgumentState, TResult>(IMethodShape<TDeclaringType, TArgumentState, TResult> methodShape, object? state = null)
+            => methodShape switch { { IsStatic: false } or { IsAsync: true } => null,
+                { Parameters.Count: 0 } when typeof(TResult) == typeof(TDeclaringType)
+                    => new Func<Option<TDeclaringType>>(() => Ran(methodShape.GetMethodInvoker(), methodShape.GetArgumentStateConstructor()()).ToOption()),
+                _ when typeof(TResult) == typeof(Fin<TDeclaringType>) => new Making<TDeclaringType, TArgumentState>(
+                    Arguments<TArgumentState>(methodShape.Parameters, state), methodShape.GetArgumentStateConstructor(), args => Ran(methodShape.GetMethodInvoker(), args)),
+                _ => null,
+            };
 
         public override object? VisitParameter<TArgumentState, TParameterType>(IParameterShape<TArgumentState, TParameterType> parameterShape, object? state = null)
             => new Argument<TArgumentState, TParameterType>(
@@ -607,19 +605,19 @@ internal sealed record UnionCase<TUnion, TUnionCase>(IMarshaler<TUnionCase, TUni
 public abstract record Indexed {
     private protected Indexed() { }
 
-    public abstract Fin<Seq<(object Key, object Value)>> ToEntries(object dictionary);
+    public abstract Fin<Seq<(object Key, object? Value)>> ToEntries(object? dictionary);
 
-    public abstract Fin<object> FromEntries(Seq<(object Key, object Value)> entries);
+    public abstract Fin<object> FromEntries(Seq<(object Key, object? Value)> entries);
 }
 
 public sealed record DictionaryForm<TDictionary, TKey, TValue> : Indexed where TKey : notnull {
     private static readonly Func<TDictionary, IEqualityComparer<TKey>?> s_equality = Held<IEqualityComparer<TKey>>();
     private static readonly Func<TDictionary, IComparer<TKey>?> s_order = Held<IComparer<TKey>>();
-    private readonly IDictionaryTypeShape<TDictionary, TKey, TValue> _shape;
+    private readonly IDictionaryTypeShape<TDictionary, TKey, TValue?> _shape;
 
-    internal DictionaryForm(IDictionaryTypeShape<TDictionary, TKey, TValue> shape) => _shape = shape;
+    internal DictionaryForm(IDictionaryTypeShape shape) => _shape = (IDictionaryTypeShape<TDictionary, TKey, TValue?>)shape;
 
-    public Seq<KeyValuePair<TKey, TValue>> Pairs(TDictionary held) => toSeq(_shape.GetGetDictionary()(held));
+    public Seq<KeyValuePair<TKey, TValue?>> Pairs(TDictionary held) => toSeq(_shape.GetGetDictionary()(held));
 
     public Option<TValue> Find(TDictionary held, TKey key) => _shape.GetGetDictionary()(held).TryGetValue(key, out TValue? found) ? Optional(found) : None;
 
@@ -630,51 +628,54 @@ public sealed record DictionaryForm<TDictionary, TKey, TValue> : Indexed where T
             CollectionComparerOptions.None => default,
         };
 
-    public Option<Func<Seq<KeyValuePair<TKey, TValue>>, TDictionary>> Made(CollectionConstructionOptions<TKey> options = default) => Construct.Map(make => make(options));
+    public Option<Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>> Made(CollectionConstructionOptions<TKey> options = default)
+        => Construct.Map<Func<Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>(make => pairs => make(options, pairs));
 
-    public Option<Func<TDictionary, TKey, TValue, TDictionary>> Put
-        => Construct.Map<Func<TDictionary, TKey, TValue, TDictionary>>(make => (held, key, value) => {
-            Func<Seq<KeyValuePair<TKey, TValue>>, TDictionary> build = make(Options(held));
-            KeyValuePair<TKey, TValue> entry = KeyValuePair.Create(key, value);
-            TDictionary alone = build([entry]);
-            return build(Pairs(held).Filter(pair => Find(alone, pair.Key).IsNone).Add(entry));
-        });
-
-    private Option<Func<CollectionConstructionOptions<TKey>, Func<Seq<KeyValuePair<TKey, TValue>>, TDictionary>>> Construct
+    private Option<Func<CollectionConstructionOptions<TKey>, Seq<KeyValuePair<TKey, TValue?>>, TDictionary>> Construct
         => _shape.ConstructionStrategy switch {
-            CollectionConstructionStrategy.Parameterized => Some<Func<CollectionConstructionOptions<TKey>, Func<Seq<KeyValuePair<TKey, TValue>>, TDictionary>>>(options => pairs =>
-                _shape.GetParameterizedConstructor()(pairs.AsSpan(), in options)),
-            CollectionConstructionStrategy.Mutable => Some<Func<CollectionConstructionOptions<TKey>, Func<Seq<KeyValuePair<TKey, TValue>>, TDictionary>>>(options => pairs =>
-                pairs.Fold(_shape.GetDefaultConstructor()(in options), (made, pair) => Inserted(_shape.GetInserter(DictionaryInsertionMode.Overwrite), made, pair))),
+            CollectionConstructionStrategy.Parameterized => Some<Func<CollectionConstructionOptions<TKey>, Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>(
+                (options, pairs) => _shape.GetParameterizedConstructor()(pairs.AsSpan(), in options)),
+            CollectionConstructionStrategy.Mutable => Some<Func<CollectionConstructionOptions<TKey>, Seq<KeyValuePair<TKey, TValue?>>, TDictionary>>((options, pairs) => {
+                DictionaryInserter<TDictionary, TKey, TValue?> insert = _shape.GetInserter();
+                return pairs.Fold(_shape.GetDefaultConstructor()(in options), (made, pair) => {
+                    insert(ref made, pair.Key, pair.Value);
+                    return made;
+                });
+            }),
             CollectionConstructionStrategy.None => None,
         };
 
-    public override Fin<Seq<(object Key, object Value)>> ToEntries(object dictionary)
-        => dictionary is TDictionary held ? Pairs(held).Map(static pair => ((object)pair.Key, (object)pair.Value!))
-            : Fault.Of(UIReason.Unfit, (dictionary.GetType(), typeof(TDictionary)));
+    public Option<Func<TDictionary, TKey, TValue?, TDictionary>> Put
+        => Construct.Map<Func<TDictionary, TKey, TValue?, TDictionary>>(make => (held, key, value) => Set(make, held, KeyValuePair.Create(key, value)));
 
-    public override Fin<object> FromEntries(Seq<(object Key, object Value)> entries)
+    public override Fin<Seq<(object Key, object? Value)>> ToEntries(object? dictionary)
+        => dictionary is TDictionary held
+            ? Pairs(held).Map<(object Key, object? Value)>(static pair => (pair.Key, pair.Value))
+            : Fault.Of(UIReason.Unfit, (dictionary?.GetType(), typeof(TDictionary)));
+
+    public override Fin<object> FromEntries(Seq<(object Key, object? Value)> entries)
         => from make in Made().ToFin(Fault.Of(UIReason.Missing, typeof(TDictionary)))
-           from pairs in entries
-               .Traverse(static entry => entry switch {
-                   (TKey key, TValue value) => Fin.Succ(KeyValuePair.Create(key, value)),
-                   (TKey key, null) when default(TValue) is null => Fin.Succ(KeyValuePair.Create(key, default(TValue)!)),
-                   var (key, value) => Fault.Of(UIReason.Unfit, (key.GetType(), value?.GetType(), typeof(TDictionary))),
-               })
-               .As()
-           select (object)make(pairs)!;
+           from pairs in entries.Traverse(static entry => entry switch {
+               (TKey key, TValue value) => Fin.Succ(KeyValuePair.Create<TKey, TValue?>(key, value)),
+               (TKey key, null) when default(TValue) is null => new KeyValuePair<TKey, TValue?>(key, default),
+               var (key, value) => Fault.Of(UIReason.Unfit, (key?.GetType(), value?.GetType(), typeof(TDictionary))),
+           }).As()
+           from made in Optional<object>(make(pairs)).ToFin(Fault.Of(UIReason.Unfit, typeof(TDictionary)))
+           select made;
+
+    private TDictionary Set(Func<CollectionConstructionOptions<TKey>, Seq<KeyValuePair<TKey, TValue?>>, TDictionary> make, TDictionary held, KeyValuePair<TKey, TValue?> entry)
+        => (held, Options(held)) switch {
+            (IImmutableDictionary<TKey, TValue?> immutable, _) when immutable.SetItem(entry.Key, entry.Value) is TDictionary updated => updated,
+            (_, { Comparer: { } order } options) => make(options, Pairs(held).Filter(pair => order.Compare(pair.Key, entry.Key) is not 0).Add(entry)),
+            (_, var options) => make(options, Pairs(held).Filter(pair => !(options.EqualityComparer ?? EqualityComparer<TKey>.Default).Equals(pair.Key, entry.Key)).Add(entry)),
+        };
 
     private static Func<TDictionary, TComparer?> Held<TComparer>() where TComparer : class
-        => toSeq(typeof(TDictionary).GetProperties(BindingFlags.Public | BindingFlags.Instance))
-            .Find(static property => property.PropertyType == typeof(TComparer) && property.GetIndexParameters() is [])
-            .Match<Func<TDictionary, TComparer?>>(
-                Some: static property => held => property.GetValue(held) as TComparer,
-                None: static () => static _ => null);
-
-    private static TDictionary Inserted(DictionaryInserter<TDictionary, TKey, TValue> insert, TDictionary made, KeyValuePair<TKey, TValue> pair) {
-        insert(ref made, pair.Key, pair.Value);
-        return made;
-    }
+        => typeof(TDictionary).GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(static property => property.PropertyType == typeof(TComparer) && property.GetIndexParameters() is []
+                && property.Name is not nameof(ImmutableDictionary<,>.ValueComparer))
+            .OrderByDescending(static property => property.Name is nameof(ImmutableDictionary<,>.KeyComparer) or nameof(Dictionary<,>.Comparer))
+            .FirstOrDefault() is { } property ? held => property.GetValue(held) as TComparer : static _ => null;
 }
 
 internal abstract record Optioned;

@@ -49,9 +49,9 @@ internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
     internal bool Mirrors { get; init; } = Format.Culture.TextInfo.IsRightToLeft;
 }
 
-internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, PhysicalAxis Along, float Start, float Space) {
-    internal AvailableSpace(LayoutPass pass, LayoutNode layout, PhysicalAxis along)
-        : this(pass, layout, along, along.Of(layout.ContentBox.Location), along.Of(layout.ContentBox.Size)) { }
+internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, PhysicalAxis Along) {
+    internal float Start => Along.Of(Layout.ContentBox.Location);
+    internal float Space => Along.Of(Layout.ContentBox.Size);
 
     internal float Flowed(float start, float extent) => Along == PhysicalAxis.Horizontal && Pass.Mirrors ? 2f * Start + Space - start - extent : start;
 }
@@ -147,10 +147,7 @@ internal closed record LayoutNode {
 
     internal SKRect Pictured(View.Image image) => image.Rules.Fit.Fitted(ContentBox, Layouts.Points(image));
 
-    internal SKRect Reflected(SKRect rect) {
-        SKRect box = ContentBox;
-        return SKRect.Create(box.Left + box.Right - rect.Right, rect.Top, rect.Width, rect.Height);
-    }
+    internal SKRect Flowed(SKRect rect, bool mirrors) => mirrors ? SKRect.Create(2f * ContentBox.MidX - rect.Right, rect.Top, rect.Width, rect.Height) : rect;
 
     internal SKMatrix Turned(SKMatrix turn, SKPoint origin) {
         SKPoint pivot = new(origin.X + Frame.Width / 2f, origin.Y + Frame.Height / 2f);

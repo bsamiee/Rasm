@@ -14,7 +14,7 @@ public sealed record Timing {
 
     public TimingCurve Tone { get; init; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(140), Easing.EaseOut);
     public TimingCurve Fade { get; init; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(220), Easing.EaseOut);
-    public TimingCurve Move { get; init; } = new TimingCurve.Spring(NodaTime.Duration.FromMilliseconds(360)) { Bounce = 0.1f };
+    public TimingCurve Move { get; init; } = new TimingCurve.Spring(NodaTime.Duration.FromMilliseconds(360)) { Bounce = Bounce.Create(0.1f) };
     public TimingCurve Hue { get; init; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(600), Easing.EaseInOut);
     public TimingCurve Throw { get; init; } = new TimingCurve.Decay(NodaTime.Duration.FromMilliseconds(320));
 
@@ -33,6 +33,18 @@ public sealed partial class MotionLevel {
     public static readonly MotionLevel None = new(0);
 
     internal MotionLevel Lower(MotionLevel other) => Get(int.Min(Key, other.Key));
+}
+
+[ValueObject<float>(AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(Critical))]
+[ValidationError<Fault<UIReason>>]
+public readonly partial struct Bounce {
+    internal double Damping => _value >= 0f ? 1d - _value : 1d / (1d + _value);
+
+    [MethodShape]
+    public static Fin<Bounce> Validated(float value) => TryCreate(value, out Bounce bounce, out Fault<UIReason>? fault) ? bounce : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float value)
+        => validationError = value is > -1f and < 1f ? null : Fault.Of(UIReason.Range, value);
 }
 
 public closed record Entrance {
@@ -56,7 +68,7 @@ public closed record TimingCurve {
     public sealed record Eased(NodaTime.Duration Length, Easing Easing) : TimingCurve;
 
     public sealed record Spring(NodaTime.Duration Response) : TimingCurve {
-        public float Bounce { get; init; }
+        public Bounce Bounce { get; init; }
         public Factor Rest { get; init; } = s_atRest;
         public double Initial { get; init; }
     }
@@ -87,16 +99,7 @@ public closed record TimingCurve {
             Eased eased when !Settled(elapsed) => Fraction.Validated((float)(elapsed / eased.Length)).ToOption()
                 .Bind(eased.Easing.At)
                 .Map(sampled => (sampled.Progress, sampled.Slope / eased.Length.TotalSeconds)),
-            Spring spring => Moved(
-                spring.Bounce switch {
-                    >= 0f => 1d - spring.Bounce,
-                    > -1f => 1d / (1d + spring.Bounce),
-                    _ => double.PositiveInfinity,
-                },
-                double.Tau / spring.Response.TotalSeconds,
-                elapsed,
-                spring.Initial,
-                spring.Rest),
+            Spring spring => Moved(spring.Bounce.Damping, double.Tau / spring.Response.TotalSeconds, elapsed, spring.Initial, spring.Rest),
             Decay decay => Moved(1d, decay.Rate, elapsed, decay.Initial, decay.Rest),
             Instant or Eased => None,
         };

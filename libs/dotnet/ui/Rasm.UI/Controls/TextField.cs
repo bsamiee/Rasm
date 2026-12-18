@@ -39,7 +39,6 @@ public sealed record TextField(Bound<string> Value) : View.Component {
         bool secret = Masked(Value.Domain, Some(form));
         bool search = form == ControlForm.Search;
         TextRules rules = stated with { Secret = secret };
-        IO<Unit> cleared = Value.Write(EditPhase.Commit, "");
         return new Flex(PhysicalAxis.Horizontal,
             (Icon.Map(static icon => (View)new Glyph(icon)) || (search ? Some<View>(new Layers { Style = new(StyleRole.Magnifier) }) : None)).ToSeq()
             + Seq<View>(new Text(Value.Value.Map(static text => new Span(text)).ToSeq()) {
@@ -57,11 +56,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 },
             })
             + ((Clears || search) && Value.Value.Exists(static held => held.Length > 0) && Value.Settable
-                ? Seq<View>(new Layers {
-                    Style = new(StyleRole.Dismiss),
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => cleared) { Delete = Some(cleared) } },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Button },
-                })
+                ? Seq(Controls.Form.Dismiss(Value.Write(EditPhase.Commit, "")))
                 : [])) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) {
@@ -104,8 +99,8 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             Removable = Value.Settable,
         };
         return new Flex(PhysicalAxis.Horizontal,
-            Seq(choose.Drawn(member => new Flex(PhysicalAxis.Horizontal, items.Zip(keys).Map(pair =>
-                member(Chip(pair.First, pair.Second, items, keys), pair.Second))) { Wraps = true, Gap = Gap.Row }))
+            Seq(choose.Drawn(member => new Flex(PhysicalAxis.Horizontal, items.Map((item, index) =>
+                member(Chip(item, index), keys[index]))) { Wraps = true, Gap = Gap.Row }))
             + (Value.Settable ? Seq(new TextField(Entry(items, offered, context.Format.Culture)).WithState(StyleState.Borderless)) : [])) {
             Wraps = true,
             Gap = Gap.Row,
@@ -115,20 +110,13 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
         };
     }
 
-    private Flex Chip(T item, Key key, Seq<T> items, Seq<Key> keys) {
+    private Flex Chip(T item, int index) {
         Item<T> face = Face(item);
         return new(PhysicalAxis.Horizontal,
             face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
             + Seq<View>(new Text(face.Name) { Role = TypeRole.Body, MaxLines = 1 })
             + (Value.Settable
-                ? Seq<View>(new Layers {
-                    Style = new(StyleRole.Dismiss),
-                    Behavior = Behavior.None with {
-                        Part = new Part.Press(_ =>
-                            Value.Write(EditPhase.Commit, keys.Zip(items).Filter(pair => pair.First != key).Map(static pair => pair.Second))),
-                    },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Button },
-                })
+                ? Seq(Form.Dismiss(Value.Edited(new Edit<Seq<T>>(EditPhase.Commit, held => held.Take(index) + held.Skip(index + 1)))))
                 : [])) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Chip),

@@ -179,8 +179,7 @@ internal static partial class Layouts {
 
     internal static Seq<(Key Key, int Index)> Visible(LayoutPass pass, LayoutNode layout, View.List list) {
         Lattice lattice = Listed(layout, list);
-        SKRect seen = pass.Shown.Find(layout.Path).IfNone(SKRect.Create(pass.Width, pass.Width));
-        SKRect shown = pass.Mirrors ? layout.Reflected(seen) : seen;
+        SKRect shown = layout.Flowed(pass.Shown.Find(layout.Path).IfNone(SKRect.Create(pass.Width, pass.Width)), pass.Mirrors);
         Vector2 offset = shown.Location - layout.ContentBox.Location;
         Vector2 viewport = shown.Size.ToPoint();
         Vector2 low = offset - viewport;
@@ -207,7 +206,6 @@ internal static partial class Layouts {
            let at = int.DivRem(index, lattice.Tracks.Count)
            let box = layout.ContentBox
            let span = list.Axis.Spanned(box, list.Axis.Of(box.Location) + at.Quotient * (extent + Gap(layout)), extent)
-           let cell = lattice.Definite.Map(ruler => ruler.At(at.Remainder))
-               .Map(track => list.Axis.Cross.Spanned(span, list.Axis.Cross.Of(box.Location) + track.Start, track.Extent)).IfNone(span)
-           select layout.Mirrors ? layout.Reflected(cell) : cell;
+           select layout.Flowed(lattice.Definite.Map(ruler => ruler.At(at.Remainder))
+               .Map(track => list.Axis.Cross.Spanned(span, list.Axis.Cross.Of(box.Location) + track.Start, track.Extent)).IfNone(span), layout.Mirrors);
 }

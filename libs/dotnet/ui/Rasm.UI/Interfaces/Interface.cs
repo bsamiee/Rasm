@@ -45,35 +45,33 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
 
     public IO<InterfaceSession<TState>> Open(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, TimeProvider clock)
-        => IO.lift(() => Checked).Bind(declared => InterfaceSession<TState>.Opened(host, store, layout, declared, clock));
+        => IO.lift(Checked).Bind(declared => InterfaceSession<TState>.Opened(host, store, layout, declared, clock));
 
     // --- [CHECKS]
 
     private static readonly Opened s_opened = new();
 
-    public Fin<Interface<TState>> Checked {
-        get {
-            Seq<(Seq<(KeyName Key, KeyModifiers Modifiers)> Chord, Option<string> Name)> global = [
-                .. Hide.Map(static keys => (keys.Sequence, Some(nameof(Hide)))).ToSeq(),
-                .. Search.Map(static keys => (keys.Sequence, Some(nameof(Search)))).ToSeq(),
-            ];
-            Seq<Seq<Row<TState>>> scopes = Tools.Map(static Seq<Row<TState>> (tool) => [.. tool.Groups, .. tool.Actions])
-                + Panes.Map(static Seq<Row<TState>> (pane) => [.. pane.Groups, .. pane.Open.ToSeq()]);
-            int commands = scopes.Count;
-            Seq<Fin<Unit>> pages = scopes.Add(Commands).Map((rows, index) => {
-                Seq<Row<TState>> all = Within(rows).Strict();
-                Seq<Seq<Row<TState>>> sets = toSeq(all.OfType<Group<TState>>()).Map(Members).Add(rows);
-                return Repeated(all.Choose(static row => row.Keys.Map(keys => (Chord: keys.Sequence, row.Name))) + (index == commands ? global : []))
-                    + sets.Bind(static siblings => Repeated(siblings.Filter(static row => row.Name.IsSome).Map(static row => (row.Key, row.Name))))
-                    + toSeq(all.OfType<Field<TState>>()).Choose(static member => member.Form.Map(form =>
-                        Fault.Unless(form.Takes(member.Read(s_opened).Shape), UIReason.Unfit, member.Name.IfNone(member.Property.Name))));
-            }).Flatten();
-            LanguageExt.HashSet<Key> tools = toHashSet(Tools.Map(static tool => tool.Key));
-            return (pages + Panes.Bind(static pane => pane.Tools)
-                .Filter(key => !tools.Contains(key))
-                .Map(static Fin<Unit> (key) => Fault.Of(UIReason.Missing, key)))
-                .Traverse(static check => check).As().Map(_ => this);
-        }
+    public Fin<Interface<TState>> Checked() {
+        Seq<(Seq<(KeyName Key, KeyModifiers Modifiers)> Chord, Option<string> Name)> global = [
+            .. Hide.Map(static keys => (keys.Sequence, Some(nameof(Hide)))).ToSeq(),
+            .. Search.Map(static keys => (keys.Sequence, Some(nameof(Search)))).ToSeq(),
+        ];
+        Seq<Seq<Row<TState>>> scopes = Tools.Map(static Seq<Row<TState>> (tool) => [.. tool.Groups, .. tool.Actions])
+            + Panes.Map(static Seq<Row<TState>> (pane) => [.. pane.Groups, .. pane.Open.ToSeq()]);
+        int commands = scopes.Count;
+        Seq<Fin<Unit>> pages = scopes.Add(Commands).Map((rows, index) => {
+            Seq<Row<TState>> all = Within(rows).Strict();
+            Seq<Seq<Row<TState>>> sets = toSeq(all.OfType<Group<TState>>()).Map(Members).Add(rows);
+            return Repeated(all.Choose(static row => row.Keys.Map(keys => (Chord: keys.Sequence, row.Name))) + (index == commands ? global : []))
+                + sets.Bind(static siblings => Repeated(siblings.Filter(static row => row.Name.IsSome).Map(static row => (row.Key, row.Name))))
+                + toSeq(all.OfType<Field<TState>>()).Choose(static member => member.Form.Map(form =>
+                    Fault.Unless(form.Takes(member.Read(s_opened).Shape), UIReason.Unfit, member.Name.IfNone(member.Property.Name))));
+        }).Flatten();
+        LanguageExt.HashSet<Key> tools = toHashSet(Tools.Map(static tool => tool.Key));
+        return (pages + Panes.Bind(static pane => pane.Tools)
+            .Filter(key => !tools.Contains(key))
+            .Map(static Fin<Unit> (key) => Fault.Of(UIReason.Missing, key)))
+            .Traverse(static check => check).As().Map(_ => this);
     }
 
     // --- [PAGES]

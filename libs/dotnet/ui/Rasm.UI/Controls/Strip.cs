@@ -64,12 +64,13 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                 Emphasis = command.Emphasis,
             });
 
-    internal static Option<IO<Unit>> Run(Command<TState> command, Snapshot<TState> state) => Ran(command, state).ToOption().Bind(identity);
+    internal static Option<IO<Unit>> Run(Command<TState> command, Snapshot<TState> state, Option<Property<TState>> member = default)
+        => Ran(command, state, member).ToOption().Bind(identity);
 
     internal static Option<Seq<Row<TState>>> Offering(Command<TState> command, Snapshot<TState> state) => state.Targets.Head.Bind(target => command.Read(new Offerings(target)));
 
-    internal static Fin<Option<IO<Unit>>> Ran(Command<TState> command, Snapshot<TState> state)
-        => state.Targets.Head.ToFin(Fault.Of(UIReason.Missing, typeof(TState))).Bind(_ => command.Read(new Running(state)));
+    internal static Fin<Option<IO<Unit>>> Ran(Command<TState> command, Snapshot<TState> state, Option<Property<TState>> member = default)
+        => state.Targets.IsEmpty ? Fault.Of(UIReason.Missing, typeof(TState)) : command.Read(new Running(state, member));
 
     private sealed record Offerings(TState Target) : CommandReader<TState, Option<Seq<Row<TState>>>> {
         public override Option<Seq<Row<TState>>> Read(Update<TState> change) => None;
@@ -84,15 +85,15 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                 }));
     }
 
-    private sealed record Running(Snapshot<TState> State) : CommandReader<TState, Fin<Option<IO<Unit>>>> {
+    private sealed record Running(Snapshot<TState> State, Option<Property<TState>> Member) : CommandReader<TState, Fin<Option<IO<Unit>>>> {
         public override Fin<Option<IO<Unit>>> Read(Update<TState> change)
             => State.Targets.Traverse(change.Ready).As().Map(_ => Some(State.Edited(
-                change.Name.Fold(change.Key.Fold(Property.Of<TState, TState>(static held => held), static (property, key) => property with { Key = key }),
-                    static (property, name) => property with { Name = name }),
+                Member.IfNone(() => change.Name.Fold(change.Key.Fold(Property.Of<TState, TState>(static held => held), static (property, key) => property with { Key = key }),
+                    static (property, name) => property with { Name = name })),
                 new Edit<TState>(EditPhase.Commit, change.Apply))));
 
         public override Fin<Option<IO<Unit>>> Read(Operation<TState> effect)
-            => State.Targets.Traverse(effect.Effect).As().Map(static runs => Some(runs.MapM(static run => run).Map(static _ => unit)));
+            => State.Targets.Traverse(effect.Effect).As().Map(static runs => Some(runs.MapM(identity).Map(static _ => unit)));
 
         public override Fin<Option<IO<Unit>>> Read<T>(Offer<TState, T> offer) => State.Targets.Traverse(offer.Ready).As().Map(static _ => Option<IO<Unit>>.None);
     }

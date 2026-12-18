@@ -240,7 +240,7 @@ public static class StateSource {
     private static Fin<T> Agreed<T>(T held, Seq<Fin<T>> projected) where T : notnull
         => projected.Traverse(static result => result).As().Bind(values => values.Distinct() switch {
             [] => Fin.Succ(held),
-            [var only] => Fin.Succ(only),
+            [var only] => only,
             var many => Fault.Of(UIReason.Unfit, (held, many)),
         });
 }

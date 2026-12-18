@@ -26,11 +26,17 @@ public closed partial record Part {
 
         // --- [DRAWING]
 
+        private Bound<PlotPlane> Selection
+            => Plane with {
+                Edited = edit => edit.From(Plane.Value).ToOption().Bind(next => Selected(Plane.Value.IfNone(next), next)).Bind(Contained)
+                    .Map(plane => Plane.Write(edit.Phase, plane)).IfNone(unitIO),
+            };
+
         public View Zooms
             => new View.Flex(PhysicalAxis.Horizontal, Seq<(StyleRole Glyph, Option<Part> Part)>(
                     (StyleRole.Add, Some(Stepped(-1))),
                     (StyleRole.Subtract, Some(Stepped(1))),
-                    (StyleRole.Revert, Plane.Default.Filter(rest => Plane.Value != Some(rest)).Map(rest => (Part)new Press(_ => Plane.Write(EditPhase.Commit, rest)))))
+                    (StyleRole.Revert, Plane.Default.Filter(rest => Plane.Value != Some(rest)).Map(_ => (Part)new Press(_ => Selection.Reset))))
                 .Map(static zoom => (View)new View.Layers(new View.Layers { Style = new(zoom.Glyph) }) {
                     Style = new(StyleRole.Button) { States = zoom.Part.IsSome ? [StyleState.Borderless] : [StyleState.Borderless, StyleState.Disabled] },
                     Behavior = Behavior.None with { Part = zoom.Part },
@@ -41,7 +47,7 @@ public closed partial record Part {
 
         public View Overview(params Seq<View> content)
             => (Plane.Default || Plane.Value).Match(
-                Some: rest => (View)new View.Plotted(rest, content.Add(new Brush(Plane).Drawn(rest)).Map(node => new Pinned(rest.Center, node))) {
+                Some: rest => (View)new View.Plotted(rest, content.Add(new Brush(Selection).Drawn(rest)).Map(node => new Pinned(rest.Center, node))) {
                     Style = new(StyleRole.Well),
                     BoxSizing = BoxSizing.Content with { Aspect = rest.Proportion },
                 },
@@ -76,7 +82,7 @@ public closed partial record Part {
                     None: () => from bound in held.Navigate.Bounds.Bind(bounds => bounds.Dimension(toward.Along))
                                 from axis in held.Start.Dimension(toward.Along)
                                 where held.Navigate.Free.Contains(toward.Along)
-                                let towardHigh = toward.Sign * held.Frame.Sign(toward.Along) > 0
+                                let towardHigh = held.Frame.Sign(toward) == MathF.Sign(axis.Domain.Span)
                                 let delta = towardHigh ? bound.Domain.High - axis.Domain.High : bound.Domain.Low - axis.Domain.Low
                                 from plane in held.Start.Shifted(toward.Along.With(Vector2.Zero, delta))
                                 select plane)),
@@ -156,7 +162,7 @@ public closed partial record Part {
         private Option<PlotPlane> Cycled(PlotFrame frame, PlotPlane start) {
             PlotPlane rest = Rest(start);
             return start != rest
-                ? Some(rest)
+                ? Selected(start, rest)
                 : from natural in Natural
                   from factors in start.Dimensions.Filter(free => Free.Contains(free.Along))
                       .Traverse(free => Room(start, free).Map(room => (free.Along, Factor: float.Clamp(frame.Pixels(free.Along)
@@ -165,11 +171,28 @@ public closed partial record Part {
                   select plane;
         }
 
+        private Option<PlotPlane> Selected(PlotPlane start, PlotPlane next)
+            => start.Over((along, axis) => !Free.Contains(along) ? Some(axis) :
+                from target in next.Dimension(along)
+                from room in Room(start, (along, axis))
+                let range = target.Domain
+                let limits = room.Bounds.IfNone(range)
+                let first = float.Clamp(range.From, limits.Low, limits.High)
+                let last = float.Clamp(range.To, limits.Low, limits.High)
+                let ratio = MathF.Abs((last - first) / axis.Domain.Span)
+                let scale = float.Clamp(ratio, room.Least, room.Most)
+                let span = MathF.CopySign(scale * MathF.Abs(axis.Domain.Span), range.Span)
+                from domain in (scale.Equals(ratio) ? AxisRange.Validated(first, last)
+                    : first.Equals(axis.Domain.From) ? AxisRange.Validated(first, first + span) : AxisRange.Validated(last - span, last)).ToOption()
+                from changed in domain == range ? Some(target) : target.WithDomain(domain)
+                select changed);
+
         private Option<PlotPlane> Bounded(PlotFrame frame, PlotPlane plane) => Contained(plane).Filter(held => (frame with { Plane = held }).Resolves);
 
         private Option<PlotPlane> Contained(PlotPlane plane)
-            => Bounds.Map(bounds => plane.Dimensions.Fold(Vector2.Zero, (delta, held) => bounds.Dimension(held.Along).Map(bound =>
-                held.Along.With(delta, float.Max(bound.Domain.Low - held.Axis.Domain.Low, 0f) + float.Min(bound.Domain.High - held.Axis.Domain.High, 0f))).IfNone(delta)))
+            => Bounds.Map(bounds => plane.Dimensions.Filter(held => Free.Contains(held.Along)).Fold(Vector2.Zero,
+                (delta, held) => bounds.Dimension(held.Along).Map(bound => held.Along.With(delta,
+                    float.Max(bound.Domain.Low - held.Axis.Domain.Low, 0f) + float.Min(bound.Domain.High - held.Axis.Domain.High, 0f))).IfNone(delta)))
                 .Filter(static excess => excess != Vector2.Zero)
                 .Match(Some: plane.Shifted, None: () => Some(plane));
 
@@ -179,14 +202,14 @@ public closed partial record Part {
 
         private static float Extent(HitTarget aim) => aim.Owner.Layout.Styled(StyleRole.Handle)[StyleLength.Extent];
 
-        private Option<(float Least, float Most)> Room(PlotPlane start, (PhysicalAxis Along, Axis Axis) held)
+        private Option<(float Least, float Most, Option<AxisRange> Bounds)> Room(PlotPlane start, (PhysicalAxis Along, Axis Axis) held)
             => from rest in Rest(start).Dimension(held.Along)
                let span = MathF.Abs(held.Axis.Domain.Span)
                let ratio = span / MathF.Abs(rest.Domain.Span)
                let least = Magnification.Least / ratio
-               let most = float.Min(Magnification.Most / ratio, Bounds.Bind(bounds => bounds.Dimension(held.Along))
-                   .Map(bound => MathF.Abs(bound.Domain.Span) / span).IfNone(float.PositiveInfinity))
+               let limits = Bounds.Bind(bounds => bounds.Dimension(held.Along)).Map(static bound => bound.Domain)
+               let most = float.Min(Magnification.Most / ratio, limits.Map(bound => MathF.Abs(bound.Span) / span).IfNone(float.PositiveInfinity))
                where least <= most
-               select (least, most);
+               select (least, most, limits);
     }
 }

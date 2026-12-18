@@ -113,10 +113,11 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
     internal Trampoline<Seq<AccessibilityNode>> Projected(Seq<LayoutNode> layouts, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner, bool absorbed, Accessible inherited)
         => layouts.Head
             .Map(layout => (Layout: layout, Here: Hits.PartAt(layout.Path).Map(static held => (Owner: held, Offers: held.Part.Offers(held.Layout)))))
-            .Map(held =>
-                from described in Trampoline.More(() => Described(held.Layout, held.Here || owner, absorbed || held.Here.IsSome, inherited))
-                from rest in Projected(layouts.Tail, owner, absorbed, inherited)
-                select described + rest)
+            .Map(held => Trampoline.More(() => held.Layout.View.Style.Opacity == Fraction.MinValue
+                    ? Trampoline.Pure(Seq<AccessibilityNode>())
+                    : Described(held.Layout, held.Here || owner, absorbed || held.Here.IsSome, inherited))
+                .Bind(described => Projected(layouts.Tail, owner, absorbed, inherited)
+                    .Bind(rest => Trampoline.More(() => Trampoline.Pure(described + rest)))))
             .IfNone(static () => Trampoline.Pure(Seq<AccessibilityNode>()));
 
     internal bool Absorbed(Seq<Key> path)
@@ -139,9 +140,10 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                 Value = Some(scroller.Overflow.Max).Filter(static extent => extent > 0f).Map<AccessValue>(extent => new AccessValue.Ranged(scroller.Value, 0f, extent)),
                 Orientation = scroller.Axis,
             }).IfNone(Accessible.Derived), []),
-            View.Text { Content: var content } when plain => (path, toSeq(Captions.Values).Exists(caption => layout.Path.Take(caption.Count) == caption)
-                ? Accessible.Derived with { Role = AccessRole.Text, Value = Some<AccessValue>(new AccessValue.Text(content)) }
-                : Accessible.Derived with { Role = AccessRole.Text, Label = content }, []),
+            View.Text { Content: var content } when plain && !Masked(layout)
+                => (path, toSeq(Captions.Values).Exists(caption => layout.Path.Take(caption.Count) == caption)
+                    ? Accessible.Derived with { Role = AccessRole.Text, Value = Some<AccessValue>(new AccessValue.Text(content)) }
+                    : Accessible.Derived with { Role = AccessRole.Text, Label = content }, []),
             View.Glyph or View.Image when plain => (path, layout.View.Spoken.Label
                 .Map(static _ => Accessible.Derived with { Role = AccessRole.Image }).IfNone(Accessible.Derived), []),
             View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Plotted
@@ -173,14 +175,17 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
             layout.View.Behavior.Menu.IsEmpty ? viewed.Acts : viewed.Acts.Add(Act.ShowMenu));
     }
 
-    private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owning, bool absorbed, Accessible inherited) {
-        if (layout.View.Style.Opacity == Fraction.MinValue)
-            return Trampoline.Pure(Seq<AccessibilityNode>());
+    private static bool Masked(LayoutNode layout, Option<int> part = default)
+        => layout is LayoutNode.Text text && text.Typeset.Paragraph.Passage.Faces
+            .Exists(face => face.Style.ReplacementCharacter is not '\0' && (part.IsNone || face.Style.Part == part));
 
+    private static Option<string> Contents(LayoutNode layout)
+        => Accessible.Joined(layout.Preorder.Choose(static node => node.TextNode.Filter(static text => !Masked(text)).Map(static text => text.Written.Content)));
+
+    private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owning, bool absorbed, Accessible inherited) {
         (Key key, Accessible accessible, Seq<Act> acts) = Labeled(layout, absorbed);
         Option<(Key Key, Option<string> Text)> caption = (accessible.LabelledBy || inherited.LabelledBy).Bind(Captions.Find).Bind(Tree.Index.Find)
-            .Map(static held => (Key: (Key)new Key.Path(held.Path),
-                Text: Accessible.Joined(held.Preorder.Choose(static node => node.TextNode.Map(static text => text.Written.Content)))));
+            .Map(static held => (Key: (Key)new Key.Path(held.Path), Text: Contents(held)));
         bool covered = owning.Exists(held => held.Owner.Path == layout.Path) || accessible.Role.Map(static role => role.NamedByContents).IfNone(absorbed);
         return from nested in Projected(layout.Children, owning, covered, accessible.Role
                    .Map(static _ => Accessible.Derived)
@@ -194,7 +199,8 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                    from owner in Hits.PartAt(layout.Path.Add(new Key.Position((uint)head)))
                    let span = text.Written.Spans[head]
                    let role = span.Role.Exists(static held => held.Is(StyleRole.Link)) ? AccessRole.Link : AccessRole.Button
-                   let label = string.Concat(text.Written.Spans.Skip(head).TakeWhile(held => held.Part == span.Part).Map(static held => held.Text)).Trim()
+                   let label = Masked(text, head) ? None
+                       : Some(string.Concat(text.Written.Spans.Skip(head).TakeWhile(held => held.Part == span.Part).Map(static held => held.Text)).Trim())
                    select new AccessibilityNode(
                        new Key.Path(owner.Path),
                        role,
@@ -210,10 +216,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                            role,
                            (Accessible.Derived with { Label = role.NamedByContents ? None : caption.Bind(static held => held.Text) })
                                .Combine(accessible)
-                               .Combine(Accessible.Derived with {
-                                   Label = role.NamedByContents
-                                       ? Accessible.Joined(layout.Preorder.Choose(static node => node.TextNode.Map(static text => text.Written.Content))) : None,
-                               })
+                               .Combine(Accessible.Derived with { Label = role.NamedByContents ? Contents(layout) : None })
                                .Combine(inherited) with { LabelledBy = caption.Map(static held => held.Key) },
                            toSeq((owning.Filter(held => held.Offers.Contains(layout.Path)).Map(held => Offered(held.Owner, layout.Path)).IfNone([]) + acts).Distinct()),
                            layout.Style.Phase,

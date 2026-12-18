@@ -147,7 +147,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
     internal (float Low, float High)[] Spans(PhysicalAxis along, Option<AxisRange> band)
         => band.Match(Some: held => Ruler(along).Spans(held.From, held.To), None: static () => [(0f, 1f)]);
 
-    private Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
+    internal Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map)
         => this switch {
             Cartesian { X: var x, Y: var y } => from across in map(PhysicalAxis.Horizontal, x)
                                                 from up in map(PhysicalAxis.Vertical, y)

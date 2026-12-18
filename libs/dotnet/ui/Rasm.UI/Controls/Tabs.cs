@@ -57,10 +57,8 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         };
 
     private Flex Tab(Key key, View face)
-        => new(PhysicalAxis.Horizontal, face.Cons(Order.Filter(order => Removable && order.Settable && !Face(key).Pinned).Map(order => (View)new Layers {
-            Style = new(StyleRole.Dismiss),
-            Behavior = Behavior.None with { Part = new Part.Press(_ => order.Write(EditPhase.Commit, order.Value.IfNone(Keys).Filter(held => held != key))) },
-        }).ToSeq())) {
+        => new(PhysicalAxis.Horizontal, face.Cons(Order.Filter(order => Removable && order.Settable && !Face(key).Pinned)
+            .Map(order => Form.Dismiss(order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = Keys }))).ToSeq())) {
             Style = new(StyleRole.Tab) { States = Enabled(key) ? [] : [StyleState.Disabled] },
             Spoken = Accessible.Derived with { Role = AccessRole.Tab, Label = Face(key).Name },
         };

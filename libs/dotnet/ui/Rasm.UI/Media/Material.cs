@@ -39,7 +39,8 @@ public closed record Material {
 
     public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Material {
         internal override Option<SKShader> Shader(PaintTarget target)
-            => Ramp.Dense(target.Resolve, ColourSpace.Rgb).Map(dense => Shape.Shader(target.Frame, [.. dense.Map(static stop => stop.Color)], [.. dense.Map(static stop => (float)stop.At)]));
+            => Ramp.Dense(target.Resolve, ColourSpace.Rgb).Map(dense => Shape.Shader(target.Frame,
+                [.. dense.Map(static stop => stop.Color)], [.. dense.Map(static stop => (float)stop.At)]));
     }
 
     public sealed record Drawn : Material {
@@ -50,7 +51,8 @@ public closed record Material {
         internal override PaintInputs Inputs => _effect.Inputs;
 
         [MethodShape]
-        public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default, HashMap<string, Material> children = default)
+        public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
+            HashMap<string, Material> children = default)
             => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, lengths, children).Map(static effect => new Drawn(effect));
 
         internal override Option<SKShader> Shader(PaintTarget target)
@@ -78,7 +80,9 @@ public closed record Material {
         public bool Turbulent { get; init; }
 
         internal override Option<SKShader> Shader(PaintTarget target) {
-            using SKShader noise = Turbulent ? SKShader.CreatePerlinNoiseTurbulence(Frequency, Frequency, Octaves, Seed) : SKShader.CreatePerlinNoiseFractalNoise(Frequency, Frequency, Octaves, Seed);
+            using SKShader noise = Turbulent
+                ? SKShader.CreatePerlinNoiseTurbulence(Frequency, Frequency, Octaves, Seed)
+                : SKShader.CreatePerlinNoiseFractalNoise(Frequency, Frequency, Octaves, Seed);
             return noise.WithLocalMatrix(SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
         }
     }
@@ -143,8 +147,8 @@ public closed record GradientShape {
 
     public sealed record Conical(UnitPoint From, Fraction FromRadius, UnitPoint To, Fraction ToRadius) : GradientShape {
         internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions)
-            => SKShader.CreateTwoPointConicalGradient(Point(frame, From), (float)FromRadius * Reach(frame, From), Point(frame, To), (float)ToRadius * Reach(frame, To), colors, colorspace: null,
-                positions, SKShaderTileMode.Clamp);
+            => SKShader.CreateTwoPointConicalGradient(Point(frame, From), (float)FromRadius * Reach(frame, From), Point(frame, To), (float)ToRadius * Reach(frame, To),
+                colors, colorspace: null, positions, SKShaderTileMode.Clamp);
     }
 }
 
@@ -181,7 +185,8 @@ internal sealed record RuntimeEffect {
 
     private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children)
         => (Program, Reads, Colors, Lengths, Children, Inputs) = (program, reads, colors, lengths, children,
-            PaintInputs.Of(children.Values.ToSeq().Map(static child => child.Inputs).Add(new(reads.Exists(static read => read == Uniform.Clock), reads.Exists(static read => read == Uniform.Pointer), []))));
+            PaintInputs.Of(children.Values.ToSeq().Map(static child => child.Inputs)
+                .Add(new(reads.Exists(static read => read == Uniform.Clock), reads.Exists(static read => read == Uniform.Pointer), []))));
 
     private SKRuntimeEffect Program { get; }
     private Seq<Uniform> Reads { get; }
@@ -192,19 +197,23 @@ internal sealed record RuntimeEffect {
 
     // --- [VALIDATION]
 
-    internal static Fin<RuntimeEffect> Validated(Compiler compile, string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children)
+    internal static Fin<RuntimeEffect> Validated(Compiler compile, string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths,
+        HashMap<string, Material> children)
         => compile(sksl, out string errors) switch {
             null => Fault.Of(UIReason.Refused, errors),
-            var program => new RuntimeEffect(program, toSeq(program.Uniforms).Choose(static name => Uniform.TryGet(name, out Uniform? read) ? Some(read) : None).Strict(), colors, lengths, children).Checked,
+            var program => new RuntimeEffect(program, toSeq(program.Uniforms)
+                .Choose(static name => Uniform.TryGet(name, out Uniform? read) ? Some(read) : None).Strict(), colors, lengths, children).Checked,
         };
 
     private Seq<string> Stated => Colors.Keys.ToSeq() + Lengths.Keys.ToSeq();
 
     private Fin<RuntimeEffect> Checked
-        => (Absent(Stated.Filter(name => !Program.Uniforms.Contains(name, StringComparer.Ordinal)) + Children.Keys.ToSeq().Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal))),
+        => (Absent(Stated.Filter(name => !Program.Uniforms.Contains(name, StringComparer.Ordinal))
+                    + Children.Keys.ToSeq().Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal))),
                 Absent(toSeq(Program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !Colors.ContainsKey(name) && !Lengths.ContainsKey(name))
                     + toSeq(Program.Children).Filter(name => !Children.ContainsKey(name))),
-                Try.lift(() => new SKRuntimeEffectUniforms(Program).Using(probed => Written(probed, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF())))))
+                Try.lift(() => new SKRuntimeEffectUniforms(Program)
+                    .Using(probed => Written(probed, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF())))))
                     .Run()
                     .MapFail(error => Fault.Of(UIReason.Refused, Stated, inner: error)))
             .Apply((_, _, _) => this).As()

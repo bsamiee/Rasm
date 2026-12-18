@@ -82,8 +82,7 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
     internal Option<(int Index, Vector2 Value)> Nearest(AxisRange domain, float across)
         => DatumAt(domain, int.Clamp(int.CreateSaturating(Math.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Values.Length - 1)));
 
-    internal Option<(int Index, Vector2 Value)> Settled(AxisRange domain, int target, int sign) {
-        int start = int.Clamp(target, 0, int.Max(0, Values.Length - 1));
+    internal Option<(int Index, Vector2 Value)> Settled(AxisRange domain, int start, int sign) {
         Option<(int Index, Vector2 Value)> After() => DatumAt(domain, System.Array.IndexOf(_finite.Value, value: true, start));
         Option<(int Index, Vector2 Value)> Before() => DatumAt(domain, System.Array.LastIndexOf(_finite.Value, value: true, start));
         return Values.IsEmpty ? None : sign > 0 ? After() || Before() : Before() || After();
@@ -260,7 +259,7 @@ public sealed partial class Summary : IInterpolated<Summary> {
         => TryCreate(minimum, lower, median, upper, maximum, out Summary? made, out Fault<UIReason>? fault) ? made : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float minimum, ref float lower, ref float median, ref float upper, ref float maximum)
-        => validationError = float.IsFinite(minimum) && float.IsFinite(lower) && float.IsFinite(median) && float.IsFinite(upper) && float.IsFinite(maximum)
+        => validationError = float.IsFinite(minimum) && float.IsFinite(maximum)
             && minimum <= lower && lower <= median && median <= upper && upper <= maximum
             ? null : Fault.Of(UIReason.Order, (minimum, lower, median, upper, maximum));
 

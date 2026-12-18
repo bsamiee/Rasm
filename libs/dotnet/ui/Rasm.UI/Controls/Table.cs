@@ -343,7 +343,10 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
     // --- [READERS]
 
     private sealed record Writing(Snapshot<T> Held) : FieldReader<T, Option<string>> {
-        public override Option<string> Read<TValue>(Field<T, TValue> field) => field.Member.In(Held).Text;
+        public override Option<string> Read<TValue>(Field<T, TValue> field) {
+            Bound<TValue> bound = field.Member.In(Held);
+            return TextField.Masked(bound.Domain, field.Form) ? None : bound.Text;
+        }
 
         public override Option<string> Read<TItem>(Items<T, TItem> items) => items.Member.In(Held).Text;
     }

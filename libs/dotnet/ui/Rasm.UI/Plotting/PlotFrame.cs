@@ -3,6 +3,7 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Input;
 using Rasm.UI.Layout;
 using Rasm.UI.Typography;
 using SkiaSharp;
@@ -60,6 +61,8 @@ public sealed record PlotFrame {
     internal bool Resolves => Plane.Dimensions.ForAll(held => held.Axis.Resolves(Pixels(held.Along)));
 
     internal int Sign(PhysicalAxis along) => MathF.Sign(along.Of(Scale));
+
+    internal int Sign(Bearing toward) => toward.Sign * Sign(toward.Along);
 
     internal Option<Vector2> Delta(SKPoint origin, SKPoint target)
         => from start in Valued(origin)

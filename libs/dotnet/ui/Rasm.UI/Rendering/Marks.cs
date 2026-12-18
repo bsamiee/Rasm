@@ -52,10 +52,11 @@ internal static class Marks {
                     Some: scale => Resolved(layout, scale),
                     None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))));
                 return key.Frame.Plane.Separable
-                    ? Ramp(stops).Map(ramp => Gridded(ramp, field, key.Frame, pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => field.Interior(path, key.Frame, key.Pen)))))
+                    ? Ramp(stops).Map(ramp => Gridded(ramp, field, key.Frame, Interior(pass, key)))
                     : Levelled(stops, pass.Cache.Levels.GetOrAdd(key, () => Levels(field, key.Frame)));
             }).Iter(picture => canvas.DrawPicture(picture)),
-            Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Bars or Figure.Box or Figure.Label => Traced(canvas, pass, layout, context, key, lead),
+            Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Bars or Figure.Box or Figure.Label
+                => Traced(canvas, pass, layout, context, key, lead),
         };
     }
 
@@ -67,16 +68,21 @@ internal static class Marks {
         });
     }
 
+    private static Outline.Traced Interior(PaintPass pass, MarkKey key)
+        => pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => key.Figure.Interior(path, key.Frame, key.Pen)));
+
     private static Unit Traced(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, MarkKey key, Option<SKColorF> lead) {
-        layout.Style.Fills.Head.Map(_ => pass.Cache.Interiors.GetOrAdd(key, () => Outline.Of(path => key.Figure.Interior(path, key.Frame, key.Pen)))).Iter(interior => {
+        layout.Style.Fills.Head.Map(_ => Interior(pass, key)).Iter(interior => {
             using SKAutoCanvasRestore covered = new(canvas);
-            layout.Style.Fills.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, interior.Path.Bounds, index) { Blend = layout.Style.Cascaded.Blend }, fill, interior))
+            layout.Style.Fills.Map((fill, index) =>
+                    Fills.Fill(new FillContext(pass, layout, context, interior.Path.Bounds, index) { Blend = layout.Style.Cascaded.Blend }, fill, interior))
                 .Somes().Iter(fill => fill(canvas));
         });
         Outline.Traced edge = pass.Cache.Contours.GetOrAdd(key, () => Outline.Of(path => key.Figure.Edges(path, key.Frame, key.Pen)));
         Edged(pass, layout, context, key).Iter(paint => canvas.DrawPath(edge.Path, paint));
         return lead.Iter(color => toSeq(key.Figure.Markers(edge.Path).GroupBy(static placed => placed.Marker)).Iter(group =>
-            Sprites(pass, layout, key, color, Some(group.Key), toSeq(group).Map(static placed => (placed.At, placed.Degrees, Diameter: placed.Marker.Size, Value: Option<float>.None, Opacity: 1f)))
+            Sprites(pass, layout, key, color, Some(group.Key),
+                    toSeq(group).Map(static placed => (placed.At, placed.Degrees, Diameter: placed.Marker.Size, Value: Option<float>.None, Opacity: 1f)))
                 .Iter(picture => canvas.DrawPicture(picture))));
     }
 
@@ -104,7 +110,8 @@ internal static class Marks {
     private static Option<SKPicture> Stamped(PaintPass pass, LayoutNode layout, float scale, SKColorF color, Option<Marker> marker,
         Seq<(SKPoint At, float Degrees, float Diameter, Option<float> Value, float Opacity)> placed) {
         float diameter = placed.Map(static sprite => sprite.Diameter).Max(0f);
-        Option<Seq<Option<SKColorF>>> ramp = layout.Style.Cascaded.Scale.Filter(_ => placed.Exists(static sprite => sprite.Value.IsSome)).Map(held => Stops(Resolved(layout, held)));
+        Option<Seq<Option<SKColorF>>> ramp = layout.Style.Cascaded.Scale.Filter(_ => placed.Exists(static sprite => sprite.Value.IsSome))
+            .Map(held => Stops(Resolved(layout, held)));
         SKColorType type = marker.ForAll(static shown => shown.Icon switch {
             Icon.Art art => art.Tinted,
             Icon.Outlined => true,
@@ -118,7 +125,8 @@ internal static class Marks {
                     using SKAutoCanvasRestore turned = new(recording);
                     recording.Translate(sprite.At);
                     recording.RotateDegrees(sprite.Degrees);
-                    recording.DrawImage(image, SKRect.Create(-sprite.Diameter / 2f, -sprite.Diameter / 2f, image.Width * shrunk, image.Height * shrunk), new SKSamplingOptions(SKFilterMode.Linear),
+                    recording.DrawImage(image, SKRect.Create(-sprite.Diameter / 2f, -sprite.Diameter / 2f, image.Width * shrunk, image.Height * shrunk),
+                        new SKSamplingOptions(SKFilterMode.Linear),
                         pass.Cache.Solid((from at in sprite.Value
                                           where at is >= 0f and <= 1f
                                           from stops in ramp
@@ -129,7 +137,8 @@ internal static class Marks {
 
     private static Unit Stamp(SKCanvas canvas, PaintPass pass, LayoutNode layout, Icon icon, SKRect box)
         => icon switch {
-            Icon.Art art => pass.Cache.Art(layout, art).Iter(media => media.Draw(canvas, media.Fitted(box), pass.Cache.Tint(media, art, static () => Some((SKColorF)SKColors.White)))),
+            Icon.Art art => pass.Cache.Art(layout, art)
+                .Iter(media => media.Draw(canvas, media.Fitted(box), pass.Cache.Tint(media, art, static () => Some((SKColorF)SKColors.White)))),
             Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, OutlineKey.Glyph(shape, layout, box))
                 .Iter(outline => outline.Draw(canvas, pass.Cache.Solid(SKColors.White, None))),
         };
@@ -142,7 +151,8 @@ internal static class Marks {
 
     private static SKRect Reach(Seq<SKPoint> points, float radius)
         => points.Head.Map(first => SKRect.Inflate(points.Tail.Fold(new SKRect(first.X, first.Y, first.X, first.Y),
-            static (held, at) => new SKRect(float.Min(held.Left, at.X), float.Min(held.Top, at.Y), float.Max(held.Right, at.X), float.Max(held.Bottom, at.Y))), radius, radius)).IfNone(SKRect.Empty);
+            static (held, at) => new SKRect(float.Min(held.Left, at.X), float.Min(held.Top, at.Y), float.Max(held.Right, at.X), float.Max(held.Bottom, at.Y))),
+            radius, radius)).IfNone(SKRect.Empty);
 
     // --- [FIELDS]
 
@@ -152,7 +162,8 @@ internal static class Marks {
         TensorPrimitives.ConvertToHalf(fractions, cells);
         using SKShader colors = ramp;
         using SKImage values = SKImage.FromPixelCopy(new SKImageInfo(field.Columns, field.Rows, SKColorType.AlphaF16, SKAlphaType.Premul), MemoryMarshal.AsBytes(cells.AsSpan()));
-        using SKShader raw = values.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Nearest), frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows)));
+        using SKShader raw = values.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Nearest),
+            frame.Matrix.PreConcat(SKMatrix.CreateScale(1f / field.Columns, 1f / field.Rows)));
         using SKShader shader = Looked(raw, colors, s_coverage);
         using SKPaint paint = new() { IsAntialias = true, Shader = shader };
         return PaintCache.Recorded(interior.Path.Bounds, recording => interior.Draw(recording, paint));
@@ -160,10 +171,11 @@ internal static class Marks {
 
     private static Option<SKPicture> Levelled(Seq<Option<SKColorF>> stops, Seq<(int Step, Outline.Traced Cells)> levels)
         => stops.Exists(static stop => stop.IsSome) && !levels.IsEmpty
-            ? PaintCache.Recorded(levels.Fold(SKRect.Empty, static (held, level) => SKRect.Union(held, level.Cells.Path.Bounds)), recording => levels.Iter(level => stops[level.Step].Iter(color => {
-                using SKPaint flat = new() { ColorF = color };
-                level.Cells.Draw(recording, flat);
-            })))
+            ? PaintCache.Recorded(levels.Fold(SKRect.Empty, static (held, level) => SKRect.Union(held, level.Cells.Path.Bounds)),
+                recording => levels.Iter(level => stops[level.Step].Iter(color => {
+                    using SKPaint flat = new() { ColorF = color };
+                    level.Cells.Draw(recording, flat);
+                })))
             : None;
 
     internal static Option<SKPaint> Valued(LayoutNode layout, ColorRamp scale, SKImage source, SKRect target, SKSamplingOptions sampling)
@@ -188,8 +200,11 @@ internal static class Marks {
         return toSeq(from cell in Enumerable.Range(0, fractions.Length)
                      where float.IsFinite(fractions[cell])
                      group cell by Step(fractions[cell]) into level
-                     select (level.Key, Outline.Of(path => toSeq(frame.Projected([.. from cell in level from corner in s_corners select (new Vector2(cell % field.Columns, cell / field.Columns) + corner) / grid]).Chunk(s_corners.Length))
-                         .Iter(corners => path.AddPoly(corners))))).Strict();
+                     let vertices = from cell in level
+                                    let origin = new Vector2(cell % field.Columns, cell / field.Columns)
+                                    from corner in s_corners
+                                    select (origin + corner) / grid
+                     select (level.Key, Outline.Of(path => toSeq(frame.Projected([.. vertices]).Chunk(s_corners.Length)).Iter(corners => path.AddPoly(corners))))).Strict();
     }
 
     private static int Step(float fraction) => (int)MathF.Round(float.Clamp(fraction, 0f, 1f) * (Steps - 1), MidpointRounding.ToEven);

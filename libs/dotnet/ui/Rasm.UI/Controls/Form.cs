@@ -150,10 +150,11 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         };
         bool scrubs = field.Form.Exists(static form => form == ControlForm.Scrub);
         View held = Quieted(scrubs && pinnable is Grid grid ? grid with { Columns = grid.Columns with { Shared = shared } } : pinnable, key);
+        Key label = key.Caption();
         View caption = Quieted(State.Refused.Find(key).Match(
             Some: static error => new Text(error.Message) { Style = new(StyleRole.Caption) { States = [StyleState.Refused] } },
             None: () => new Text(Filter.Marked(name, culture))) with {
-            Key = key.Caption(),
+            Key = label,
             Role = TypeRole.Label,
             MaxLines = 1,
             Behavior = Behavior.None with { Help = (field.Help || field.Property.Help).Map(static help => (View)new Text(help) { Role = TypeRole.Note }) },
@@ -165,7 +166,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             }).ToSeq();
         bool wide = scrubs || (Results || field.Arrangement).Exists(static arrangement =>
             arrangement is Arrangement.List or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets);
-        View named = held.LabelledBy(key.Caption());
+        View named = held.LabelledBy(label);
         Seq<View> line = (tools.IsEmpty, wide) switch {
             (true, true) => [Spanned(held, columns)],
             (true, false) => [caption, named],
@@ -352,6 +353,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
             field.Face(head, value), None: static () => static value => Item.Named(unit, value));
         View control = Locked(bound, field.Control switch {
             FieldForm<T>.Drawn { Draw: var draw } => draw(bound),
+            FieldForm<T>.Stated or FieldForm<T>.Derived when masked && bound is Bound<string> text => new TextField(text) { Form = field.Form.IfNone(ControlForm.Entry) },
             FieldForm<T>.Stated or FieldForm<T>.Derived => Variation(field, bound).IfNone(() => Chosen(field, bound, face)),
         });
         return control with {
@@ -362,13 +364,13 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
                         .. (bound.Domain.Marked(bound.Value).Map(static held => (Name: held.Mark.Title, held.Value)) + field.Presets)
                         .Map(preset => Row.Run<Unit>(preset.Name, _ => bound.Write(EditPhase.Commit, preset.Value)))]
                     : control.Behavior.Menu,
-                Lift = control.Behavior.Lift || (masked ? None : Some(Lift.Text(_ => bound.Text))),
+                Lift = masked ? None : control.Behavior.Lift || Some(Lift.Text(_ => bound.Text)),
                 Drop = control.Behavior.Drop || Pasted(bound),
             },
             Spoken = control.Spoken with {
                 Label = control.Spoken.Label || Some(bound.Name),
                 Help = control.Spoken.Help || bound.Help,
-                Value = control.Spoken.Value || (masked ? None : bound.Text.Map<AccessValue>(static text => new AccessValue.Text(text))),
+                Value = masked ? None : control.Spoken.Value || bound.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
             },
         };
     }
@@ -390,7 +392,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
             Viewed = State.Targets.Head.Bind(head => items.Viewed.Map<Func<HashSet<Key>, IO<Unit>>>(viewed => keys => viewed(head, keys))),
             Ordered = items.Ordered,
             Removable = items.Removable,
-            Added = items.Added.Bind(command => Ran(items.Member, command)),
+            Added = items.Added.Bind(command => Strip<TState>.Run(command, State, items.Member)),
             Chosen = items.Selected.Bind(selected => selected.Read(new ChosenReader(State))),
             Layout = Layout,
             Relaid = Relaid,
@@ -401,7 +403,6 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
 
     private View Chosen<T>(Field<TState, T> field, Bound<T> bound, Func<T, Item<T>> face) where T : notnull
         => (bound, field.Form) switch {
-            (Bound<string> text, var form) when TextField.Masked(text.Domain, form) => new TextField(text) { Form = form.IfNone(ControlForm.Entry) },
             ( { Settable: false }, var form) => new Reading<T>(bound) { Form = form },
             (Bound<bool> flag, var form) => new Toggle(flag) { Form = form.IfNone(ControlForm.Lever) },
             ( { Domain: Domain<T>.Offered }, var form) => new Choice<T>(new Chosen<T>.One(bound)) {
@@ -574,13 +575,6 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
 
     // --- [ITEMS]
 
-    private Option<IO<Unit>> Ran<T>(Property<TState, Seq<T>> member, Command<TState> command) where T : notnull
-        => command is Update<TState> change
-            ? Some(State.Edited(member, new Edit<TState>(EditPhase.Commit, change.Apply)))
-            : command is Operation<TState> effect
-                ? State.Targets.Head.Map(head => IO.lift(() => effect.Effect(head)).Bind(static run => run))
-                : None;
-
     private sealed record ChosenReader(Snapshot<TState> Held) : FieldReader<TState, Option<Bound<Selection>>> {
         public override Option<Bound<Selection>> Read<T>(Field<TState, T> field)
             => field.Member.In(Held) switch {
@@ -648,6 +642,13 @@ public static class Form {
         }, Grips.Along(plane, Lens.identity<float>())) {
             Ground = CursorShape.Resizing(plane.Along),
             Gearing = Some(1f),
+        };
+
+    internal static View Dismiss(IO<Unit> remove)
+        => new View.Layers {
+            Style = new(StyleRole.Dismiss),
+            Behavior = Behavior.None with { Part = new Part.Press(_ => remove) { Delete = remove } },
+            Spoken = Accessible.Derived with { Role = AccessRole.Button },
         };
 
     internal static View Arrow(int sign, Part.Press press)

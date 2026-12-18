@@ -43,14 +43,26 @@ internal static class Backdrops {
         uniform float2 end;
         half4 main(half4 src, half4 dst) {
             float3 c = float3(toLinearSrgb(dst.a > 0.0 ? dst.rgb / dst.a : half3(0.0)));
-            float3 lms = pow(max(float3(dot(float3(0.4122214708, 0.5363325363, 0.0514459929), c), dot(float3(0.2119034982, 0.6806995451, 0.1073969566), c), dot(float3(0.0883024619, 0.2817188376, 0.6299787005), c)), 0.0), float3(1.0 / 3.0));
-            float3 lab = float3(dot(float3(0.2104542553, 0.7936177850, -0.0040720468), lms), dot(float3(1.9779984951, -2.4285922050, 0.4505937099), lms), dot(float3(0.0259040371, 0.7827717662, -0.8086757660), lms));
+            float3 lms = pow(max(float3(
+                dot(float3(0.4122214708, 0.5363325363, 0.0514459929), c),
+                dot(float3(0.2119034982, 0.6806995451, 0.1073969566), c),
+                dot(float3(0.0883024619, 0.2817188376, 0.6299787005), c)), 0.0), float3(1.0 / 3.0));
+            float3 lab = float3(
+                dot(float3(0.2104542553, 0.7936177850, -0.0040720468), lms),
+                dot(float3(1.9779984951, -2.4285922050, 0.4505937099), lms),
+                dot(float3(0.0259040371, 0.7827717662, -0.8086757660), lms));
             float2 curve = mix(side, end, float(src.r));
             float lightness = curve.x * pow(max(lab.x, 0.0), curve.y);
             float3 shifted = float3(lightness, lab.yz * (lab.x > 0.0 ? lightness / lab.x : 0.0));
-            float3 root = float3(dot(float3(1.0, 0.3963377774, 0.2158037573), shifted), dot(float3(1.0, -0.1055613458, -0.0638541728), shifted), dot(float3(1.0, -0.0894841775, -1.2914855480), shifted));
+            float3 root = float3(
+                dot(float3(1.0, 0.3963377774, 0.2158037573), shifted),
+                dot(float3(1.0, -0.1055613458, -0.0638541728), shifted),
+                dot(float3(1.0, -0.0894841775, -1.2914855480), shifted));
             float3 cone = root * root * root;
-            float3 rgb = float3(dot(float3(4.0767416621, -3.3077115913, 0.2309699292), cone), dot(float3(-1.2684380046, 2.6097574011, -0.3413193965), cone), dot(float3(-0.0041960863, -0.7034186147, 1.7076147010), cone));
+            float3 rgb = float3(
+                dot(float3(4.0767416621, -3.3077115913, 0.2309699292), cone),
+                dot(float3(-1.2684380046, 2.6097574011, -0.3413193965), cone),
+                dot(float3(-0.0041960863, -0.7034186147, 1.7076147010), cone));
             return half4(fromLinearSrgb(half3(rgb)) * dst.a, dst.a);
         }
         """);
@@ -77,14 +89,16 @@ internal static class Backdrops {
                     .Choose(static step => Filter.Css.Validated(step.Function, step.Amount).Map(static Filter (css) => css).ToOption()) + blur.Filters,
                 held.Target, held.Frame)),
             (Backdrop.Glass glass, { } image) => Glazed(canvas, held, shape, image, under, glass, scale),
-            (Backdrop.Solid or Backdrop.Blur or Backdrop.Glass, _) => fun(() => shape.Draw(canvas, pass.Cache.Solid(node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))(),
+            (Backdrop.Solid or Backdrop.Blur or Backdrop.Glass, _)
+                => fun(() => shape.Draw(canvas, pass.Cache.Solid(node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))(),
         });
     }
 
     private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKImage behind, SKRect under, Backdrop.Glass glass, float scale) {
         Option<Material.Image> slope = held.Pass.Cache.Slopes.GetOrAdd((shape, scale), () => Sloped(held, shape, scale));
         Sampled(canvas, shape, behind, under,
-            Filter.Chained(glass.Filters + (from refraction in glass.Refraction from map in slope select (Filter)new Filter.Displace(map, refraction)).ToSeq(), held.Target, held.Frame));
+            Filter.Chained(glass.Filters + (from refraction in glass.Refraction from map in slope select (Filter)new Filter.Displace(map, refraction)).ToSeq(),
+                held.Target, held.Frame));
         return (from map in slope
                 from band in held.Pass.Outlined(held.Layout, held.Frame, 1f / scale)
                 from lit in map.Shader(held.Target)

@@ -31,7 +31,8 @@ internal abstract class Outline : IDisposable {
         => outlines.GetOrAdd(key, () => key switch {
             { Shape: Shape.Rounded or Shape.Capsule, Turn: 0f } when key.Curve == CornerCurve.Circular => new Rounded(Radii(key.Corners, key.Frame, key.Offset)),
             { Turn: 0f } => Lowered(key).Map(static path => (Outline)new Traced(path)),
-            _ => Lowered(key).Map(path => (Outline)new Traced(path.Using(owned => Built(builder => builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))),
+            _ => Lowered(key).Map(path => (Outline)new Traced(path.Using(owned => Built(builder =>
+                builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))),
         });
 
     // --- [DRAWING]
@@ -110,7 +111,8 @@ internal abstract class Outline : IDisposable {
     }
 
     private static Fin<SKPath> Iconed(OutlineKey key, Shape.Icon icon, SKMatrix placed)
-        => Offset(Built(path => path.AddPath(icon.Outline.Path, in placed)), key.Offset + icon.Set.Stem * placed.ScaleX * ((float)key.Weight / (float)SKFontStyleWeight.Normal - 1f) / 2f);
+        => Offset(Built(path => path.AddPath(icon.Outline.Path, in placed)),
+            key.Offset + icon.Set.Stem * placed.ScaleX * ((float)key.Weight / (float)SKFontStyleWeight.Normal - 1f) / 2f);
 
     private static Fin<SKPath> Combined(OutlineKey key, Shape.Combined combined) {
         Fin<SKPath> first = Lowered(key with { Shape = combined.First, Offset = 0f });
@@ -178,7 +180,8 @@ internal abstract class Outline : IDisposable {
     private static (float Extent, Action<SKPathBuilder> Turn) Cornered(SKRect frame, int corner, float radius, float budget)
         => (radius, radius * Reach <= budget) switch {
             ( <= 0f, _) => (0f, static _ => { }),
-            (_, true) => (radius * Reach, path => s_corner.Iter(row => path.CubicTo(At(frame, corner, row.First * radius), At(frame, corner, row.Second * radius), At(frame, corner, row.End * radius)))),
+            (_, true) => (radius * Reach, path => s_corner.Iter(row =>
+                path.CubicTo(At(frame, corner, row.First * radius), At(frame, corner, row.Second * radius), At(frame, corner, row.End * radius)))),
             (_, false) => (radius, path => path.ArcTo(new SKPoint(radius, radius), 0f, SKPathArcSize.Small, SKPathDirection.Clockwise, At(frame, corner, new Vector2(0f, radius)))),
         };
 

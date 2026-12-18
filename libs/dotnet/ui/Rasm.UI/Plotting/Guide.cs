@@ -105,11 +105,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 return rows.Map(row => (from plot in row.Plot
                                         from shared in widest.Find(plot.Line)
                                         where shared != plot.Own
-                                        select shared.Plotted(held.Room with {
-                                            Layout = row.Child,
-                                            Start = row.Child.ContentBox.Top,
-                                            Space = row.Child.ContentBox.Height,
-                                        }, plot.View)).IfNone(row.Child));
+                                        select shared.Plotted(held.Room with { Layout = row.Child }, plot.View)).IfNone(row.Child));
             });
 
     // --- [LABELS]

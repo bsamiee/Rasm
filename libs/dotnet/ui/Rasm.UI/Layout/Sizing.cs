@@ -128,8 +128,10 @@ internal static partial class Layouts {
 
     private static Seq<float> Grown(Seq<(Sizing Sizing, float Basis, float Floor)> items, double[] extents, double free, SolvedTheme theme) {
         Seq<float> most = items.Map((item, index) => item.Sizing.Stretches ? item.Sizing.Limits.Solved(theme).Most : (float)extents[index]).Strict();
-        IEnumerable<(double Capacity, double Weight, double Limit)> active = items.Map((item, index) => (Capacity: most[index] - extents[index], Weight: (double)item.Sizing.GrowWeight))
-            .Filter(static item => item.Capacity > 0d && item.Weight > 0d).Map(static item => (item.Capacity, item.Weight, Limit: item.Capacity / item.Weight)).OrderBy(static item => item.Limit);
+        IEnumerable<(double Capacity, double Weight, double Limit)> active = items
+            .Map((item, index) => (Capacity: most[index] - extents[index], Weight: (double)item.Sizing.GrowWeight))
+            .Filter(static item => item.Capacity > 0d && item.Weight > 0d)
+            .Map(static item => (item.Capacity, item.Weight, Limit: item.Capacity / item.Weight)).OrderBy(static item => item.Limit);
         double scale = toSeq(active.ScanRight(static (item, later) => (item.Capacity, item.Weight + later.Weight, item.Limit)))
             .Scan((Free: free, Scale: 0d, Done: false), static (held, item) => (held.Free / item.Weight) switch {
                 var share when share <= item.Limit => (held.Free, share, true),

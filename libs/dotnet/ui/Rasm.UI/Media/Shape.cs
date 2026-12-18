@@ -190,7 +190,7 @@ public closed record PathEffect {
 
         [MethodShape]
         public static Fin<Dash> Validated(Seq<float> rhythm)
-            => Fault.Unless(rhythm.Count >= 2 && int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f)
+            => Fault.Unless(int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f)
                 && rhythm.Exists(static beat => beat > 0f),
                 UIReason.Range, rhythm).Map(_ => new Dash(rhythm));
     }

@@ -43,11 +43,11 @@ internal sealed record OutlineRow<T>(T Item, Key Key, int Depth, Disclosure Disc
 
 [SmartEnum]
 internal sealed partial class Disclosure {
-    public static readonly Disclosure Leaf = new(None);
-    public static readonly Disclosure Closed = new(Some(false));
-    public static readonly Disclosure Open = new(Some(true));
+    public static readonly Disclosure Leaf = new();
+    public static readonly Disclosure Closed = new();
+    public static readonly Disclosure Open = new();
 
-    internal Option<bool> Expanded { get; }
+    internal Option<bool> Expanded => Map<Option<bool>>(leaf: None, closed: false, open: true);
 
     internal static View Spacer { get; } = new View.Layers { Style = new(StyleRole.Chevron) { Opacity = Fraction.MinValue } };
 

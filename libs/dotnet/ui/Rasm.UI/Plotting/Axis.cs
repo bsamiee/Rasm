@@ -353,9 +353,6 @@ public closed record Axis : IInterpolated<Axis> {
             from count in row.Counts
             select (row.Unit, count);
 
-        private static readonly Seq<ZoneLocalMappingResolver> s_occurrences =
-            [Resolvers.LenientResolver, Resolvers.CreateMappingResolver(Resolvers.ReturnLater, Resolvers.ReturnForwardShifted)];
-
         private Time(AxisRange domain, Instant origin, DateTimeZone zone) : base(domain) => (Origin, Zone) = (origin, zone);
 
         public Instant Origin { get; }
@@ -397,7 +394,11 @@ public closed record Axis : IInterpolated<Axis> {
             LocalDateTime low = Local(Domain.Low);
             Instant start = Placing(low);
             double need = least * MathF.Abs(Domain.Span);
-            double Length(PeriodUnits units, int count) => (Placing(low.Plus(Stride(units, count))) - start).TotalSeconds;
+            double Length(PeriodUnits units, int count)
+                => units switch {
+                    PeriodUnits.Seconds or PeriodUnits.Minutes or PeriodUnits.Hours => Stride(units, count).ToDuration().TotalSeconds,
+                    _ => (Placing(low.Plus(Stride(units, count))) - start).TotalSeconds,
+                };
             return s_steps.Find(step => Length(step.Unit, step.Count) >= need)
                 .IfNone(() => (PeriodUnits.Years, (int)Math.Ceiling(Nice((float)(need / Length(PeriodUnits.Years, 1))).Map(static held => held.Step).IfNone(1d))));
         }
@@ -412,7 +413,12 @@ public closed record Axis : IInterpolated<Axis> {
             long last = (high - first) / step.Count;
             return toSeq(Enumerable.Range(0, high >= first && last < Densest ? (int)last + 1 : 0)
                 .Select(rank => epoch.Plus(Stride(step.Unit, first + (long)rank * step.Count)))
-                .SelectMany(local => s_occurrences.Map(resolver => (float)(local.InZone(Zone, resolver).ToInstant() - Origin).TotalSeconds))
+                .Select(Zone.MapLocal)
+                .SelectMany<ZoneLocalMapping, ZonedDateTime>(static mapping => mapping.Count switch {
+                    2 => [mapping.First(), mapping.Last()],
+                    _ => [mapping.LocalDateTime.InZoneLeniently(mapping.Zone)],
+                })
+                .Select(at => (float)(at.ToInstant() - Origin).TotalSeconds)
                 .Where(Domain.Contains)
                 .ToArray());
         }

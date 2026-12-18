@@ -127,12 +127,6 @@ public closed record AccessValue {
             Point { Plane: var plane, At: var at } => plane.Spoken(at, format),
         };
 
-    public Option<Ranged> Range
-        => this switch {
-            Ranged ranged => Some(ranged),
-            Text or Point => Option<Ranged>.None,
-        };
-
     public sealed record Text(string Value) : AccessValue;
 
     public sealed record Ranged(double Value, double Min, double Max) : AccessValue {
@@ -165,4 +159,12 @@ public sealed partial class Check {
     internal Option<StyleState> State { get; }
 
     internal static Check Of(Option<bool> value) => value.Map(static on => on ? On : Off).IfNone(Mixed);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class AccessValues {
+    extension(AccessValue value) {
+        public Option<AccessValue.Ranged> Range => Optional(value as AccessValue.Ranged);
+    }
 }

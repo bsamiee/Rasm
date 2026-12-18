@@ -106,7 +106,7 @@ public closed partial record Part {
             => perform.Act.SwitchPartially(
                 (Drag: this, Current: current, Aim: aim, Frame: frame, perform.Modifiers),
                 @default: static (held, act) => from toward in act.Toward
-                                                 let sign = toward.Sign * held.Frame.Sign(toward.Along)
+                                                 let sign = held.Frame.Sign(toward)
                                                  from reply in toward.Granularity == Granularity.Step && held.Frame.Plane.Dimensions is [var only] && only.Along == toward.Along
                                                      ? held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, sign)
                                                      : held.Drag.Nudged(held.Current, held.Aim, held.Modifiers, grip =>

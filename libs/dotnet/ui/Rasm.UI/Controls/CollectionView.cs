@@ -150,14 +150,15 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             + (Arrangement is Arrangement.List { ExpandSelection: true } ? [] : Actioned(face.Actions, held));
 
     private View Faced(Context context, Key key, Item<T> face, Snapshot<T> held, Option<BoxSizing> thumbnail) {
-        View caption = Captioned(held, face, new Text(Find.Marked(face.Name, context.Format.Culture)) { Key = key.Caption(), Role = TypeRole.Label, MaxLines = 1 });
+        Key label = key.Caption();
+        View caption = Captioned(held, face, new Text(Find.Marked(face.Name, context.Format.Culture)) { Key = label, Role = TypeRole.Label, MaxLines = 1 });
         Option<View> picture = face.Picture.Map(picture => LivePicture.Pictured(picture, Pictures));
-        Option<View> toggle = face.On.Map(on => Form.Control(on, held).LabelledBy(key.Caption()));
-        Option<View> value = face.Value.Map(field => Form.Control(field, held).LabelledBy(key.Caption()));
-        return face.Presentation.Map(draw => draw((caption, picture, toggle, value)))
+        Option<View> toggle = face.On.Map(on => Form.Control(on, held).LabelledBy(label));
+        Option<View> Value() => face.Value.Map(field => Form.Control(field, held).LabelledBy(label));
+        return face.Presentation.Map(draw => draw((caption, picture, toggle, Value())))
             .IfNone(() => (from size in thumbnail
                            from shown in picture
-                           select Proof(face, held, size, shown, caption, toggle, value))
+                           select Proof(face, held, size, shown, caption, toggle, Value()))
                 .IfNone(() => new Flex(PhysicalAxis.Horizontal,
                     face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
                     + picture.ToSeq()
@@ -555,16 +556,10 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Spoken = Accessible.Derived with { Role = AccessRole.Button },
         });
 
-    private Option<View> Removal(OutlineRow<(T Item, Item<T> Face)> row) {
-        if (!Removable || !Items.Settable || row.Item.Face.Pinned) return None;
-
-        IO<Unit> remove = Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => items.Filter(item => Identity(item) != row.Key)));
-        return Some<View>(new Layers {
-            Style = new(StyleRole.Dismiss),
-            Behavior = Behavior.None with { Part = new Part.Press(_ => remove) { Delete = remove } },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
-        });
-    }
+    private Option<View> Removal(OutlineRow<(T Item, Item<T> Face)> row)
+        => Removable && Items.Settable && !row.Item.Face.Pinned
+            ? Some(Form.Dismiss(Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => items.Filter(item => Identity(item) != row.Key)))))
+            : None;
 
     private Seq<View> Sectioned(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Func<Seq<OutlineRow<(T Item, Item<T> Face)>>, View> section)
         => toSeq(rows.GroupAdjacent(row => Children.IsSome ? None : row.Item.Face.Section)).Bind(group =>
