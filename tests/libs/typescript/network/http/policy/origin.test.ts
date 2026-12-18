@@ -1,78 +1,72 @@
 import { assert, it } from '@effect/vitest';
+import type { HttpSecurityError } from '@rasm/http/errors';
 import { OriginPolicy } from '@rasm/http/policy/origin';
-import { Effect, Option, Record } from 'effect';
+import { Effect, Function, type Record } from 'effect';
 import { HttpServerRequest } from 'effect/http';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const CROSS_ORIGIN_CASES = [
-    { label: 'safe GET with cross-site', method: 'GET', headers: { 'sec-fetch-site': 'cross-site' }, expected: 'allowed' },
-    { label: 'POST same-origin', method: 'POST', headers: { 'sec-fetch-site': 'same-origin' }, expected: 'allowed' },
-    { label: 'POST none', method: 'POST', headers: { 'sec-fetch-site': 'none' }, expected: 'allowed' },
-    { label: 'POST cross-site', method: 'POST', headers: { 'sec-fetch-site': 'cross-site' }, expected: 'Origin' },
-    { label: 'POST same-site blocked by default', method: 'POST', headers: { 'sec-fetch-site': 'same-site' }, expected: 'Origin' },
-    { label: 'POST trusted origin overrides cross-site', method: 'POST', headers: { 'sec-fetch-site': 'cross-site', origin: 'https://trusted.example' }, expected: 'allowed' },
-    { label: 'POST matching origin without fetch metadata', method: 'POST', headers: { origin: 'https://app.example' }, expected: 'allowed' },
-    { label: 'POST foreign origin without fetch metadata', method: 'POST', headers: { origin: 'https://evil.example' }, expected: 'Origin' },
-    { label: 'POST invalid sec-fetch-site value', method: 'POST', headers: { 'sec-fetch-site': 'bogus' }, expected: 'Origin' },
-] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const makeRequest = (url: string, init?: RequestInit) => {
-    const parsed = new URL(url);
-    const headers = new globalThis.Headers(init?.headers);
-    return HttpServerRequest.fromWeb(new Request(url, { ...init, headers: headers.has('host') ? headers : { ...Record.fromEntries([...headers.entries()]), host: parsed.host } }));
-};
-
-const runCheck = (effect: Effect.Effect<void, { readonly reason: { readonly _tag: string } }, HttpServerRequest.HttpServerRequest>, request: HttpServerRequest.HttpServerRequest) =>
-    effect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request), Effect.match({ onSuccess: () => 'allowed', onFailure: ({ reason }) => reason._tag }));
+const refusal = (check: Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest>, { method = 'GET', headers }: { readonly method?: string; readonly headers: Record.ReadonlyRecord<string, string> }) =>
+    check.pipe(Effect.match({ onFailure: ({ reason }) => reason, onSuccess: Function.constUndefined }), Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://app.example/submit', { method, headers: { host: 'app.example', ...headers } }))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.effect.each(CROSS_ORIGIN_CASES)(
-    'OriginPolicy.checkCrossOrigin handles $label ($expected)',
-    Effect.fnUntraced(function* ({ method, headers, expected }) {
+it.effect.each([
+    { method: 'GET', headers: { 'sec-fetch-site': 'cross-site' }, reason: undefined },
+    { method: 'POST', headers: {}, reason: undefined },
+    { method: 'POST', headers: { 'sec-fetch-site': 'same-origin' }, reason: undefined },
+    { method: 'POST', headers: { 'sec-fetch-site': 'none' }, reason: undefined },
+    { method: 'POST', headers: { 'sec-fetch-site': 'cross-site', origin: 'https://trusted.example' }, reason: undefined },
+    { method: 'POST', headers: { origin: 'https://app.example' }, reason: undefined },
+    { method: 'POST', headers: { 'sec-fetch-site': 'cross-site' }, reason: { _tag: 'Origin', site: 'cross-site' } },
+    { method: 'POST', headers: { 'sec-fetch-site': 'same-site' }, reason: { _tag: 'Origin', site: 'same-site' } },
+    { method: 'POST', headers: { origin: 'https://evil.example' }, reason: { _tag: 'Origin', origin: 'https://evil.example' } },
+    { method: 'POST', headers: { origin: 'http://app.example' }, reason: { _tag: 'Origin', origin: 'http://app.example' } },
+    { method: 'POST', headers: { origin: 'null' }, reason: { _tag: 'Origin', origin: 'null' } },
+    { method: 'POST', headers: { 'sec-fetch-site': 'bogus' }, reason: { _tag: 'Origin' } },
+] as const)(
+    'checkCrossOrigin answers $method with $headers with reason $reason',
+    Effect.fnUntraced(function* ({ method, headers, reason }) {
         const policy = OriginPolicy.make({ trustedOrigins: ['https://trusted.example/path'] });
-        const result = yield* runCheck(policy.checkCrossOrigin(), makeRequest('https://app.example/submit', { method, headers }));
-        assert.strictEqual(result, expected);
+        assert.deepStrictEqual(yield* refusal(policy.checkCrossOrigin(), { method, headers }), reason);
     }),
 );
 
 it.effect.each([
-    { method: 'POST', site: 'same-site', expected: 'allowed' },
-    { method: 'GET', site: 'cross-site', expected: 'Origin' },
-])(
-    'OriginPolicy with allowSameSite and no safe methods handles $method $site as $expected',
-    Effect.fnUntraced(function* ({ method, site, expected }) {
+    { method: 'POST', site: 'same-site', reason: undefined },
+    { method: 'GET', site: 'cross-site', reason: { _tag: 'Origin', site: 'cross-site' } },
+] as const)(
+    'checkCrossOrigin allowing same-site requests and no safe method answers $method from $site with reason $reason',
+    Effect.fnUntraced(function* ({ method, site, reason }) {
         const policy = OriginPolicy.make({ allowSameSite: true, safeMethods: [] });
-        assert.strictEqual(yield* runCheck(policy.checkCrossOrigin(), makeRequest('https://app.example/a', { method, headers: { 'sec-fetch-site': site } })), expected);
+        assert.deepStrictEqual(yield* refusal(policy.checkCrossOrigin(), { method, headers: { 'sec-fetch-site': site } }), reason);
     }),
 );
 
 it.effect.each([
-    { origin: 'https://app.example', expected: 'allowed' },
-    { origin: 'https://partner.example', expected: 'allowed' },
-    { origin: 'https://other.example', expected: 'Origin' },
-    { origin: 'null', expected: 'Origin' },
-    { origin: undefined, expected: 'Origin' },
-])(
-    'OriginPolicy.checkUpgrade handles $origin as $expected',
-    Effect.fnUntraced(function* ({ origin, expected }) {
+    { headers: { origin: 'https://app.example' }, reason: undefined },
+    { headers: { origin: 'https://partner.example' }, reason: undefined },
+    { headers: { origin: 'https://other.example' }, reason: { _tag: 'Origin', origin: 'https://other.example' } },
+    { headers: { origin: 'null' }, reason: { _tag: 'Origin', origin: 'null' } },
+    { headers: {}, reason: { _tag: 'Origin' } },
+] as const)(
+    'checkUpgrade answers $headers with reason $reason',
+    Effect.fnUntraced(function* ({ headers, reason }) {
         const policy = OriginPolicy.make({ trustedOrigins: ['https://partner.example'] });
-        assert.strictEqual(yield* runCheck(policy.checkUpgrade(), makeRequest('https://app.example/ws', { headers: Record.getSomes({ origin: Option.fromUndefinedOr(origin) }) })), expected);
+        assert.deepStrictEqual(yield* refusal(policy.checkUpgrade(), { headers }), reason);
     }),
 );
 
 it.effect.each([
-    { url: 'https://app.example/x', expected: 'allowed' },
-    { url: 'https://api.example:8443/x', expected: 'allowed' },
-    { url: 'https://api.example:443/x', expected: 'Authority' },
-    { url: 'https://other.example/x', expected: 'Authority' },
-])(
-    'OriginPolicy.checkAuthority handles $url as $expected',
-    Effect.fnUntraced(function* ({ url, expected }) {
+    { host: 'app.example', reason: undefined },
+    { host: 'app.example:9443', reason: undefined },
+    { host: 'api.example:8443', reason: undefined },
+    { host: 'api.example', reason: { _tag: 'Authority', authority: 'api.example' } },
+    { host: 'app.example.evil.example', reason: { _tag: 'Authority', authority: 'app.example.evil.example' } },
+] as const)(
+    'checkAuthority answers host $host with reason $reason',
+    Effect.fnUntraced(function* ({ host, reason }) {
         const policy = OriginPolicy.make({ hosts: ['app.example', 'api.example:8443'] });
-        assert.strictEqual(yield* runCheck(policy.checkAuthority(), makeRequest(url)), expected);
+        assert.deepStrictEqual(yield* refusal(policy.checkAuthority(), { headers: { host } }), reason);
     }),
 );

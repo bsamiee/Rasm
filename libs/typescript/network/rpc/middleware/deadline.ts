@@ -1,4 +1,4 @@
-import { Duration, Effect, Option, Schema, SchemaTransformation } from 'effect';
+import { Duration, Effect, Function, Option, Schema, SchemaTransformation } from 'effect';
 import { Headers } from 'effect/http';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
@@ -18,7 +18,8 @@ class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/d
 
     static readonly client = (timeout: Duration.Input): RpcMiddleware.RpcMiddlewareClient<RpcError, never, never> => {
         const within = enforce(Duration.fromInputUnsafe(timeout));
-        return ({ rpc, request, next }) => within(request.headers, rpc._tag, (duration) => next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request));
+        return ({ rpc, request, next }) =>
+            within(request.headers, rpc._tag, (duration) => next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request).pipe(request.discard === true ? Function.identity : Effect.andThen(Effect.never)));
     };
 }
 

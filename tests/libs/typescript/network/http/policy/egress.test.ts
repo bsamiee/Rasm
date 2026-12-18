@@ -1,100 +1,95 @@
+import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
+import { assertInstanceOf } from '@effect/vitest/utils';
 import { HttpSecurityError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
-import { Effect, Option, Result, Schema } from 'effect';
-import { FetchHttpClient, HttpClient } from 'effect/http';
+import { Effect, Layer, Result, Schema } from 'effect';
+import { HttpClient, HttpClientResponse, HttpRouter, HttpServerResponse } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PUBLIC_ONLY_REFUSALS = [
-    { label: 'http protocol', url: 'http://hooks.example.com/in', reason: 'Protocol' },
-    { label: 'username and password', url: 'https://user:pass@hooks.example.com/in', reason: 'Credentials' },
-    { label: 'username only', url: 'https://user@hooks.example.com/in', reason: 'Credentials' },
-    { label: 'port zero', url: 'https://hooks.example.com:0/in', reason: 'Port' },
-    { label: 'bare dot host', url: 'https://./', reason: 'Host' },
-    { label: 'localhost', url: 'https://localhost/hook', reason: 'Host' },
-    { label: 'trailing-dot localhost', url: 'https://localhost./hook', reason: 'Host' },
-    { label: 'subdomain of localhost', url: 'https://api.localhost/hook', reason: 'Host' },
-    { label: 'subdomain of local', url: 'https://printer.local/hook', reason: 'Host' },
-    { label: 'subdomain of internal', url: 'https://api.internal/hook', reason: 'Host' },
-    { label: 'IPv4 link-local metadata', url: 'https://169.254.169.254/latest/meta-data', reason: 'Address' },
-    { label: 'IPv4-mapped loopback', url: 'https://[::ffff:127.0.0.1]/hook', reason: 'Address' },
-    { label: 'deprecated IPv4-compat loopback', url: 'https://[::127.0.0.1]/hook', reason: 'Address' },
-    { label: 'IPv6 documentation 2001:db8::/32', url: 'https://[2001:db8::1]/hook', reason: 'Address' },
-    { label: 'IPv6 NAT64 well-known prefix', url: 'https://[64:ff9b::127.0.0.1]/hook', reason: 'Address' },
-] as const;
-
-const PUBLIC_ONLY_ADMITTED = ['https://hooks.example.com/in', 'https://hooks.example.com./in', 'https://93.184.216.34/in', 'https://[2606:2800:220:1:248:1893:25c8:1946]/in'] as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const refusalTag = (result: Result.Result<URL, HttpSecurityError>) => Result.match(result, { onSuccess: () => 'Admitted', onFailure: ({ reason }) => reason._tag });
-
-const securityReason = (cause: unknown) =>
-    Option.fromUndefinedOr(cause).pipe(
-        Option.filter(Schema.is(HttpSecurityError)),
-        Option.map(({ reason }) => reason._tag),
-        Option.getOrUndefined,
-    );
+const RESTRICTED = Schema.decodeSync(Egress)({ protocols: ['https:', 'wss:'], ports: [443, 8443], hosts: ['.bücher.example', 'exact.example', '93.184.216.34'], blockedNetworks: ['93.184.216.0/24'] });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.each(PUBLIC_ONLY_REFUSALS)('publicOnly refuses $label with reason $reason', ({ url, reason }) => {
-    assert.strictEqual(refusalTag(Egress.publicOnly.check(new URL(url))), reason);
+it.each([
+    { target: 'a plain HTTP URL', url: 'http://hooks.example.com/in', reason: { _tag: 'Protocol', protocol: 'http:' } },
+    { target: 'a username and password', url: 'https://user:pass@hooks.example.com/in', reason: { _tag: 'Credentials' } },
+    { target: 'a username alone', url: 'https://user@hooks.example.com/in', reason: { _tag: 'Credentials' } },
+    { target: 'port zero', url: 'https://hooks.example.com:0/in', reason: { _tag: 'Port', port: 0 } },
+    { target: 'the root domain', url: 'https://./', reason: { _tag: 'Host', host: '.' } },
+    { target: 'localhost with a trailing dot', url: 'https://localhost./hook', reason: { _tag: 'Host', host: 'localhost' } },
+    { target: 'a subdomain of localhost', url: 'https://api.localhost/hook', reason: { _tag: 'Host', host: 'api.localhost' } },
+    { target: 'a subdomain of local', url: 'https://printer.local/hook', reason: { _tag: 'Host', host: 'printer.local' } },
+    { target: 'a subdomain of internal', url: 'https://api.internal/hook', reason: { _tag: 'Host', host: 'api.internal' } },
+    { target: 'link-local IPv4', url: 'https://169.254.169.254/latest/meta-data', reason: { _tag: 'Address', address: '169.254.169.254' } },
+    { target: 'loopback IPv4 written as one integer', url: 'https://2130706433/hook', reason: { _tag: 'Address', address: '127.0.0.1' } },
+    { target: 'loopback mapped into IPv6', url: 'https://[::ffff:127.0.0.1]/hook', reason: { _tag: 'Address', address: '127.0.0.1' } },
+    { target: 'documentation IPv6', url: 'https://[2001:db8::1]/hook', reason: { _tag: 'Address', address: '2001:db8::1' } },
+    { target: 'loopback under the NAT64 prefix', url: 'https://[64:ff9b::127.0.0.1]/hook', reason: { _tag: 'Address', address: '64:ff9b::7f00:1' } },
+    { target: 'loopback in the IPv4-compatible range', url: 'https://[::127.0.0.1]/hook', reason: { _tag: 'Address', address: '::7f00:1' } },
+] as const)('publicOnly refuses $target', ({ url, reason }) => {
+    assert.deepStrictEqual(Egress.publicOnly.check(new URL(url)).pipe(Result.flip, Result.getOrThrow).reason, reason);
     assert.isTrue(Result.isFailure(Schema.decodeResult(Egress.publicOnly.schema())(url)));
 });
 
-it.each(PUBLIC_ONLY_ADMITTED)('publicOnly admits %s', (url) => {
+it.each(['https://hooks.example.com/in', 'https://hooks.example.com./in', 'https://notlocalhost/in', 'https://93.184.216.34/in', 'https://[2606:2800:220:1:248:1893:25c8:1946]/in'])('publicOnly admits %s', (url) => {
     assert.strictEqual(Result.getOrThrow(Egress.publicOnly.check(new URL(url))).href, url);
-    assert.strictEqual(Result.getOrThrow(Schema.decodeResult(Egress.publicOnly.schema())(url)).href, url);
+    assert.strictEqual(Schema.decodeSync(Egress.publicOnly.schema())(url).href, url);
 });
 
-it('enforces leading-dot subdomain patterns, exact hosts, ports, protocols, and blockedNetworks', () => {
-    const scoped = Result.getOrThrow(Schema.decodeResult(Egress)({ protocols: ['https:', 'wss:'], ports: [443, 8443], hosts: ['.bücher.example', 'exact.example', '93.184.216.34'], blockedNetworks: ['93.184.216.0/24'] }));
+it.each(['https://hooks.bücher.example/in', 'wss://hooks.bücher.example:8443/ws', 'https://exact.example./in'])('admits %s under listed protocols, ports, and hosts', (url) => {
+    assert.strictEqual(Result.getOrThrow(RESTRICTED.check(new URL(url))).href, new URL(url).href);
+});
 
-    assert.strictEqual(refusalTag(scoped.check(new URL('https://hooks.bücher.example/in'))), 'Admitted');
-    assert.strictEqual(refusalTag(scoped.check(new URL('wss://hooks.bücher.example:8443/ws'))), 'Admitted');
-    assert.strictEqual(refusalTag(scoped.check(new URL('https://bücher.example/in'))), 'Host');
-    assert.strictEqual(refusalTag(scoped.check(new URL('https://exact.example/in'))), 'Admitted');
-    assert.strictEqual(refusalTag(scoped.check(new URL('https://sub.exact.example/in'))), 'Host');
-    assert.strictEqual(refusalTag(scoped.check(new URL('https://exact.example:9443/in'))), 'Port');
-    assert.strictEqual(refusalTag(scoped.check(new URL('https://93.184.216.34/in'))), 'Address');
-    assert.isTrue(Result.isFailure(Schema.decodeResult(Egress)({ hosts: ['.'] })));
-    assert.isTrue(Result.isFailure(Schema.decodeResult(Egress)({ hosts: ['.127.0.0.1'] })));
+it.each([
+    { url: 'https://bücher.example/in', reason: { _tag: 'Host', host: 'xn--bcher-kva.example' } },
+    { url: 'https://sub.exact.example/in', reason: { _tag: 'Host', host: 'sub.exact.example' } },
+    { url: 'https://exact.example:9443/in', reason: { _tag: 'Port', port: 9443 } },
+    { url: 'ws://exact.example/in', reason: { _tag: 'Protocol', protocol: 'ws:' } },
+    { url: 'https://93.184.216.34/in', reason: { _tag: 'Address', address: '93.184.216.34' } },
+] as const)('refuses $url under listed protocols, ports, and hosts', ({ url, reason }) => {
+    assert.deepStrictEqual(RESTRICTED.check(new URL(url)).pipe(Result.flip, Result.getOrThrow).reason, reason);
+});
+
+it.each(['.', '.127.0.0.1'])('refuses host pattern %s', (pattern) => {
+    assert.isTrue(Result.isFailure(Schema.decodeResult(Egress)({ hosts: [pattern] })));
 });
 
 it.effect(
-    'client re-checks every redirect hop and refuses silent redirect rewrites',
+    'client refuses a redirect to a blocked address before connecting to it',
     Effect.fnUntraced(function* () {
-        const policy = Egress.make({ redirects: 2 });
-        const blocked = yield* HttpClient.HttpClient.use((http) => policy.client(http).get('https://start.example/a')).pipe(
-            Effect.provideService(FetchHttpClient.Fetch, (input) => {
-                const { url } = new Request(input);
-                return Promise.resolve(url === 'https://start.example/a' ? new Response(null, { status: 302, headers: { location: 'https://127.0.0.1/secret' } }) : new Response('ok', { status: 200 }));
-            }),
-            Effect.flip,
-        );
-        assert.strictEqual(blocked.reason._tag, 'InvalidUrlError');
-        assert.strictEqual(securityReason(blocked.reason.cause), 'Address');
+        const http = HttpClient.make((request, { hostname }) => (hostname === 'hooks.example.com' ? Effect.succeed(HttpClientResponse.fromWeb(request, Response.redirect('https://127.0.0.1/secret'))) : Effect.die(hostname)));
+        const refused = yield* Effect.flip(Egress.make({ redirects: 1 }).client(http).get('https://hooks.example.com/in'));
+        assertInstanceOf(refused.reason.cause, HttpSecurityError);
+        assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'Address', address: '127.0.0.1' });
+    }),
+);
 
-        const ok = yield* HttpClient.HttpClient.use((http) => policy.client(http).get('https://a.example/go')).pipe(
-            Effect.provideService(FetchHttpClient.Fetch, (input) => {
-                const { url } = new Request(input);
-                return Promise.resolve(url === 'https://a.example/go' ? new Response(null, { status: 302, headers: { location: 'https://b.example/done' } }) : new Response('reached', { status: 200 }));
-            }),
-        );
-        assert.strictEqual(ok.status, 200);
-        assert.strictEqual(yield* ok.text, 'reached');
+it.effect(
+    'client refuses a response that arrived from another URL',
+    Effect.fnUntraced(function* () {
+        const http = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, Object.defineProperty(new Response(), 'url', { value: 'https://evil.example/in' }))));
+        const refused = yield* Effect.flip(Egress.publicOnly.client(http).get('https://hooks.example.com/in'));
+        assertInstanceOf(refused.reason.cause, HttpSecurityError);
+        assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'Redirect', location: 'https://evil.example/in' });
+    }),
+);
 
-        const hijacked = yield* HttpClient.HttpClient.use((http) => Egress.publicOnly.client(http).get('https://a.example/go')).pipe(
-            Effect.provideService(FetchHttpClient.Fetch, () => {
-                const response = new Response('rewritten', { status: 200 });
-                Object.defineProperty(response, 'url', { value: 'https://evil.example/hijacked' });
-                return Promise.resolve(response);
-            }),
-            Effect.flip,
+it.live.each([
+    { redirects: 0, status: 302, location: '/second' },
+    { redirects: 1, status: 302, location: '/last' },
+    { redirects: 2, status: 204, location: undefined },
+])(
+    'client following $redirects redirects returns $status from a chain of two',
+    Effect.fnUntraced(function* ({ redirects, status, location }) {
+        const routes = Layer.mergeAll(HttpRouter.add('GET', '/first', HttpServerResponse.redirect('/second')), HttpRouter.add('GET', '/second', HttpServerResponse.redirect('/last')), HttpRouter.add('GET', '/last', HttpServerResponse.empty()));
+        yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.build);
+        const response = yield* HttpClient.HttpClient.use((http) =>
+            Egress.make({ protocols: ['http:'], allowPrivate: true, redirects })
+                .client(http)
+                .get('/first'),
         );
-        assert.strictEqual(hijacked.reason._tag, 'InvalidUrlError');
-        assert.strictEqual(securityReason(hijacked.reason.cause), 'Redirect');
-    }, Effect.provide(FetchHttpClient.layer)),
+        assert.deepStrictEqual([response.status, response.headers['location']], [status, location]);
+    }, Effect.provide(layerTest)),
 );

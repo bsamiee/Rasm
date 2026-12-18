@@ -1,50 +1,90 @@
-import { assert, describe, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { RpcError } from '@rasm/rpc/errors';
 import { Deadline } from '@rasm/rpc/middleware/deadline';
-import { Duration, Effect, Fiber, Layer, Option, Ref, Schema, Stream } from 'effect';
+import { Duration, Effect, Fiber, Function, Layer, Option, Schema, Stream } from 'effect';
 import { Headers } from 'effect/http';
-import { Rpc, RpcClient, RpcGroup, RpcMiddleware, RpcTest } from 'effect/rpc';
+import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const HEADER = 'rpc-deadline-ms';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const SlowRpcs = RpcGroup.make(
-    Rpc.make('echo', { payload: { value: Schema.String }, success: Schema.String, error: RpcError }),
-    Rpc.make('slow', { payload: { delayMs: Schema.Int }, success: Schema.String, error: RpcError }),
-    Rpc.make('ticks', { payload: { intervalMs: Schema.Int }, success: Schema.Int, error: RpcError, stream: true }),
-);
+const Jobs = RpcGroup.make(Rpc.make('wait', { error: RpcError }), Rpc.make('watch', { success: Schema.Never, error: RpcError, stream: true }), Rpc.make('received', { success: Schema.Option(Schema.String), error: RpcError })).middleware(Deadline);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const connect = (server: Deadline['Service']) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => Effect.never, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), Layer.succeed(Deadline, server)]));
+
+const expiresAt = Effect.fnUntraced(function* <A>(call: Effect.Effect<A, RpcError>, deadline: Duration.Duration) {
+    const failed = yield* call.pipe(Effect.flip, Effect.forkChild);
+    yield* deadline.pipe(Duration.subtract(Duration.millis(1)), TestClock.adjust);
+    assert.isUndefined(failed.pollUnsafe());
+    yield* TestClock.adjust(Duration.millis(1));
+    assert.deepStrictEqual((yield* Fiber.join(failed)).reason, { _tag: 'DeadlineExceeded', duration: deadline });
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(Deadline, () => {
-    it.effect.each([
-        { client: Duration.millis(100), server: Duration.seconds(5) },
-        { client: Duration.seconds(5), server: Duration.millis(100) },
-    ])(
-        'enforces the tighter of client $client and server $server deadlines while preserving CurrentHeaders',
-        Effect.fnUntraced(function* ({ client: timeout, server }) {
-            const seenHeaders = yield* Ref.make<Option.Option<string>>(Option.none());
-            const Group = SlowRpcs.middleware(Deadline);
-            const handlers = Group.toLayer({
-                echo: ({ value }, { headers }) => Ref.set(seenHeaders, Headers.get(headers, 'x-trace')).pipe(Effect.as(value)),
-                slow: ({ delayMs }) => Effect.sleep(Duration.millis(delayMs)).pipe(Effect.as('done')),
-                ticks: ({ intervalMs }) => Effect.sleep(Duration.millis(intervalMs)).pipe(Effect.as(1), Stream.fromEffectRepeat),
-            });
-            const client = yield* RpcTest.makeClient(Group).pipe(Effect.provide([handlers, Layer.succeed(Deadline, Deadline.make({ max: server })), RpcMiddleware.layerClient(Deadline, Deadline.client(timeout))]));
+it.effect.each([
+    { limit: 'the deadline of the caller', headers: { [HEADER]: '2000' }, deadline: Duration.seconds(2) },
+    { limit: 'a padded deadline of the caller', headers: { [HEADER]: ' 250 ' }, deadline: Duration.millis(250) },
+    { limit: 'its maximum', headers: { [HEADER]: '60000' }, deadline: Duration.seconds(5) },
+    { limit: 'its default without a deadline of the caller', headers: {}, deadline: Duration.seconds(3) },
+])(
+    'server stops a call at $limit',
+    Effect.fnUntraced(function* ({ headers, deadline }) {
+        const client = yield* connect(Deadline.make({ default: '3 seconds', max: '5 seconds' }));
+        yield* expiresAt(client.wait(undefined, { headers }), deadline);
+    }),
+);
 
-            const echoed = yield* RpcClient.withHeaders(client.echo({ value: 'ok' }), { 'x-trace': 'keep-me' });
-            assert.strictEqual(echoed, 'ok');
-            assert.deepStrictEqual(yield* Ref.get(seenHeaders), Option.some('keep-me'));
+it.effect.each([
+    { header: '0', reason: 'DeadlineExceeded' },
+    { header: '-1', reason: 'DeadlineExceeded' },
+    { header: '', reason: 'InvalidArgument' },
+    { header: 'soon', reason: 'InvalidArgument' },
+    { header: '1.5', reason: 'InvalidArgument' },
+    { header: '1e3', reason: 'InvalidArgument' },
+    { header: '99999999999999999999', reason: 'InvalidArgument' },
+])(
+    'server refuses deadline "$header" at once with $reason',
+    Effect.fnUntraced(function* ({ header, reason }) {
+        const client = yield* connect(Deadline.make());
+        const refused = yield* Effect.flip(client.wait(undefined, { headers: { [HEADER]: header } }));
+        assert.strictEqual(refused.reason._tag, reason);
+    }),
+);
 
-            const slowFiber = yield* client.slow({ delayMs: 500 }).pipe(Effect.flip, Effect.forkChild);
-            yield* TestClock.adjust(Duration.millis(150));
-            const slowError = yield* Fiber.join(slowFiber);
+it.effect.each([
+    { timeout: Duration.micros(1500n), headers: {}, sent: Option.some('2') },
+    { timeout: Duration.millis(100), headers: { [HEADER]: '50' }, sent: Option.some('50') },
+    { timeout: Duration.millis(100), headers: { [HEADER]: '500' }, sent: Option.some('100') },
+    { timeout: Duration.infinity, headers: {}, sent: Option.none() },
+])(
+    'client limited to $timeout sends $sent over $headers',
+    Effect.fnUntraced(function* ({ timeout, headers, sent }) {
+        const client = yield* connect(Function.identity).pipe(Effect.provide(RpcMiddleware.layerClient(Deadline, Deadline.client(timeout))));
+        assert.deepStrictEqual(yield* client.received(undefined, { headers }), sent);
+    }),
+);
 
-            const streamFiber = yield* client.ticks({ intervalMs: 30 }, { headers: { 'x-trace': 'stream-header' } }).pipe(Stream.runCollect, Effect.flip, Effect.forkChild);
-            yield* TestClock.adjust(Duration.millis(150));
-            const streamError = yield* Fiber.join(streamFiber);
-            const expected = { _tag: 'DeadlineExceeded', duration: Duration.millis(100) };
-            assert.deepStrictEqual([slowError.reason, streamError.reason], [expected, expected]);
-        }, Effect.scoped),
-    );
-});
+it.effect(
+    'client stops a call and a stream at its timeout when the server enforces no deadline',
+    Effect.fnUntraced(function* () {
+        const timeout = Duration.millis(100);
+        const client = yield* connect(Function.identity).pipe(Effect.provide(RpcMiddleware.layerClient(Deadline, Deadline.client(timeout))));
+        yield* expiresAt(client.wait(), timeout);
+        yield* expiresAt(Stream.runDrain(client.watch()), timeout);
+    }),
+);
+
+it.effect(
+    'client completes a discarded call once its handler starts',
+    Effect.fnUntraced(function* () {
+        const client = yield* connect(Function.identity).pipe(Effect.provide(RpcMiddleware.layerClient(Deadline, Deadline.client('100 millis'))));
+        assert.isUndefined(yield* client.wait(undefined, { discard: true }));
+    }),
+);

@@ -91,7 +91,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                                                 `PEM ${Record.keys(pemDecoders).join(', ')}`,
                                                 Option.getOrElse(label, () => 'text holding no PEM block'),
                                             ),
-                                        onSome: (decode) => decode(spec, text),
+                                        onSome: (decode) => decode(spec, text).pipe(Effect.catchDefect((defect) => (Predicate.hasProperty(defect, 'name') && defect.name === 'OperationError' ? invalidKey('Signature', spec.name, 'PEM key of another algorithm', defect) : Effect.die(defect)))),
                                     }),
                                 );
                             }),
@@ -238,7 +238,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const invalidKey = (module: 'Mac' | 'Signature', expected: string, actual: string) => new CryptoError.CryptoError({ module, method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${expected} key, received ${actual}` }) });
+const invalidKey = (module: 'Mac' | 'Signature', expected: string, actual: string, cause?: unknown) => new CryptoError.CryptoError({ module, method: 'key', reason: new CryptoError.InvalidKey({ description: `expected ${expected} key, received ${actual}`, cause }) });
 
 const fieldsOf = (headers: Headers.Headers) => Array.flatMap(Record.toEntries(headers), ([name, value]) => (Predicate.isString(value) ? [{ name, value }] : []));
 

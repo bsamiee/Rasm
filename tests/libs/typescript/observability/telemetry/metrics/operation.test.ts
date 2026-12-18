@@ -1,73 +1,80 @@
-import { describe, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Cause, Effect, Exit, Fiber, Metric, Stream } from 'effect';
+import { Cause, Effect, Exit, Fiber, Metric, Stream, Struct } from 'effect';
 import { TestClock } from 'effect/testing';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const query = OperationMetrics.make({ duration: { name: 'query.duration', boundaries: [0.1, 0.5, 1] }, count: { name: 'query.count' }, attributes: { system: 'postgresql', pool: 'default' } });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const recorded = (attributes: Metric.Metric.AttributeSet) => Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), query.count.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(OperationMetrics, () => {
-    it.each([
-        { cause: Cause.fail({ _tag: 'NotFound' }), expected: 'NotFound' },
-        { cause: Cause.die(new TypeError('invalid')), expected: 'TypeError' },
-        { cause: Cause.fail({ _tag: '' }), expected: '_OTHER' },
-        { cause: Cause.fail('failure'), expected: '_OTHER' },
-        { cause: Cause.interrupt(1), expected: 'canceled' },
-    ])('classifies $expected', ({ cause, expected }) => {
-        expect(OperationMetrics.errorType(cause)).toBe(expected);
-    });
-
-    it.effect('records elapsed monotonic seconds with the merged attributes and one operation count', () =>
-        Effect.gen(function* () {
-            const metric = OperationMetrics.make({ duration: { name: 'operation.duration', boundaries: [0.1, 0.5, 1] }, count: { name: 'operation.count' }, attributes: { service: 'storage', overlap: 'default' } });
-            const execution = yield* Effect.forkChild(metric.measure(Effect.sleep('250 millis').pipe(Effect.as('completed')), { overlap: 'call', item: 'photo' }));
-            yield* TestClock.adjust('250 millis');
-
-            expect(yield* Fiber.join(execution)).toBe('completed');
-
-            const snapshot = yield* Metric.snapshot;
-
-            expect(snapshot.find(({ id }) => id === 'operation.duration')).toMatchObject({ type: 'Histogram', attributes: { service: 'storage', overlap: 'call', item: 'photo' }, state: { count: 1, sum: 0.25, min: 0.25, max: 0.25 } });
-            expect(snapshot.find(({ id }) => id === 'operation.count')).toMatchObject({ type: 'Counter', attributes: { service: 'storage', overlap: 'call', item: 'photo' }, state: { count: 1 } });
-        }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())),
-    );
-
-    it.effect('retains the original failure and labels its duration without requiring a counter', () =>
-        Effect.gen(function* () {
-            const metric = OperationMetrics.make({ duration: { name: 'operation.duration', boundaries: [1, 2] } });
-            const error = { _tag: 'Unavailable', location: 'primary' };
-            const execution = yield* Effect.forkChild(metric.measure(Effect.sleep('2 seconds').pipe(Effect.andThen(Effect.fail(error)))));
-            yield* TestClock.adjust('2 seconds');
-
-            expect(yield* Fiber.await(execution)).toStrictEqual(Exit.fail(error));
-            expect(yield* Metric.snapshot).toMatchObject([{ id: 'operation.duration', type: 'Histogram', attributes: { 'error.type': 'Unavailable' }, state: { count: 1, sum: 2 } }]);
-        }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())),
-    );
-
-    it.effect('records cancellation once when an in-flight operation is interrupted', () =>
-        Effect.gen(function* () {
-            const metric = OperationMetrics.make({ duration: { name: 'operation.duration', boundaries: [1, 2] } });
-            const execution = yield* Effect.forkChild(metric.measure(Effect.never));
-            yield* TestClock.adjust('1 second');
-            yield* Fiber.interrupt(execution);
-
-            expect(yield* Metric.snapshot).toMatchObject([{ id: 'operation.duration', attributes: { 'error.type': 'canceled' }, state: { count: 1, sum: 1 } }]);
-        }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())),
-    );
-
-    it.effect('measures a stream at consumption rather than assembly and counts only once', () =>
-        Effect.gen(function* () {
-            const metric = OperationMetrics.make({ duration: { name: 'stream.duration', boundaries: [1, 2] }, count: { name: 'stream.count' } });
-            const stream = metric.measureStream(Stream.fromEffect(Effect.sleep('1 second').pipe(Effect.as('first'))).pipe(Stream.concat(Stream.fromEffect(Effect.sleep('2 seconds').pipe(Effect.as('second'))))), { source: 'queue' });
-            yield* TestClock.adjust('5 seconds');
-            const execution = yield* stream.pipe(Stream.runCollect, Effect.forkChild);
-            yield* TestClock.adjust('3 seconds');
-
-            expect(yield* Fiber.join(execution)).toStrictEqual(['first', 'second']);
-
-            const snapshot = yield* Metric.snapshot;
-
-            expect(snapshot.find(({ id }) => id === 'stream.duration')).toMatchObject({ attributes: { source: 'queue' }, state: { count: 1, sum: 3 } });
-            expect(snapshot.find(({ id }) => id === 'stream.count')).toMatchObject({ attributes: { source: 'queue' }, state: { count: 1 } });
-        }).pipe(Effect.provideService(Metric.MetricRegistry, new Map())),
-    );
+it.each([
+    { failure: 'a tagged error', cause: Cause.fail({ _tag: 'NotFound' }), expected: 'NotFound' },
+    { failure: 'a defect', cause: Cause.die(new TypeError('invalid')), expected: 'TypeError' },
+    { failure: 'an error with an empty tag', cause: Cause.fail({ _tag: '' }), expected: '_OTHER' },
+    { failure: 'an error without a name', cause: Cause.fail('failure'), expected: '_OTHER' },
+    { failure: 'an interruption', cause: Cause.interrupt(1), expected: 'canceled' },
+    { failure: 'an error beside an interruption', cause: Cause.combine(Cause.interrupt(1), Cause.fail({ _tag: 'NotFound' })), expected: 'NotFound' },
+])('names $failure $expected', ({ cause, expected }) => {
+    assert.strictEqual(OperationMetrics.errorType(cause), expected);
 });
+
+it.effect(
+    'records the seconds of an operation under its attributes, those of the call first',
+    Effect.fnUntraced(
+        function* () {
+            const operation = yield* query.measure(Effect.sleep('250 millis').pipe(Effect.as('rows')), { pool: 'replica', table: 'orders' }).pipe(Effect.forkChild);
+            yield* TestClock.adjust('250 millis');
+            assert.strictEqual(yield* Fiber.join(operation), 'rows');
+            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'replica', table: 'orders' }), [{ count: 1, sum: 0.25 }, 1]);
+        },
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+    ),
+);
+
+it.effect(
+    'records a failed operation by its error and keeps the failure',
+    Effect.fnUntraced(
+        function* () {
+            const error = { _tag: 'Unavailable', host: 'primary' };
+            const operation = yield* query.measure(Effect.delay(Effect.fail(error), '2 seconds')).pipe(Effect.forkChild);
+            yield* TestClock.adjust('2 seconds');
+            assert.deepStrictEqual(yield* Fiber.await(operation), Exit.fail(error));
+            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default', 'error.type': 'Unavailable' }), [{ count: 1, sum: 2 }, 1]);
+        },
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+    ),
+);
+
+it.effect(
+    'records an interrupted operation until its interruption',
+    Effect.fnUntraced(
+        function* () {
+            const operation = yield* query.measure(Effect.never).pipe(Effect.forkChild);
+            yield* TestClock.adjust('1 second');
+            yield* Fiber.interrupt(operation);
+            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default', 'error.type': 'canceled' }), [{ count: 1, sum: 1 }, 1]);
+        },
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+    ),
+);
+
+it.effect(
+    'records a stream once, from its first pull to its end',
+    Effect.fnUntraced(
+        function* () {
+            const pages = query.measureStream(Stream.make('first', 'second').pipe(Stream.mapEffect((page) => Effect.delay(Effect.succeed(page), '1 second'))));
+            yield* TestClock.adjust('5 seconds');
+            const operation = yield* pages.pipe(Stream.runCollect, Effect.forkChild);
+            yield* TestClock.adjust('2 seconds');
+            assert.deepStrictEqual(yield* Fiber.join(operation), ['first', 'second']);
+            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default' }), [{ count: 1, sum: 2 }, 1]);
+        },
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+    ),
+);

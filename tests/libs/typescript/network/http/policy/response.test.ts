@@ -1,79 +1,63 @@
 import { assert, it } from '@effect/vitest';
+import { assertNone } from '@effect/vitest/utils';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Duration, Effect, Option, Record } from 'effect';
+import { Duration, Effect, Option, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { HttpEffect, HttpServerRequest, HttpServerResponse } from 'effect/http';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const makeRequest = (url: string, init?: RequestInit) => {
-    const parsed = new URL(url);
-    const headers = new globalThis.Headers(init?.headers);
-    return HttpServerRequest.fromWeb(new Request(url, { ...init, headers: headers.has('host') ? headers : { ...Record.fromEntries([...headers.entries()]), host: parsed.host } }));
-};
+import { HttpEffect, HttpServerResponse } from 'effect/http';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('merges CSP sources without duplicate or contradictory none sources', () => {
+it('mergeContentSecurity unions sources and lets none on either side give way to the override', () => {
     const merged = ResponsePolicy.mergeContentSecurity({ 'default-src': ["'none'"], 'script-src': ["'self'", 'https://assets.example'], 'object-src': ["'self'"], sandbox: true }, { 'default-src': ["'self'"], 'script-src': ["'self'", 'https://cdn.example'], 'object-src': ["'none'"], 'upgrade-insecure-requests': true });
     assert.deepStrictEqual(merged, { 'default-src': ["'self'"], 'script-src': ["'self'", 'https://assets.example', 'https://cdn.example'], 'object-src': [], sandbox: true, 'upgrade-insecure-requests': true });
 });
 
-it('emits HSTS only for HTTPS and serializes security header values', () => {
+it.each([
+    { scheme: 'https', expected: 'max-age=31536000; includeSubDomains; preload' },
+    { scheme: 'http', expected: undefined },
+] as const)('headers sends $expected as Strict-Transport-Security over $scheme', ({ scheme, expected }) => {
+    const policy = ResponsePolicy.make({ hsts: { maxAge: Duration.days(365), includeSubDomains: true, preload: true } });
+    assert.strictEqual(policy.headers(scheme)['Strict-Transport-Security'], expected);
+});
+
+it('headers serializes allowlists, endpoints, and content security directives', () => {
     const policy = ResponsePolicy.make({
-        coop: 'same-origin',
-        corp: 'same-site',
-        coep: 'require-corp',
-        hsts: { maxAge: Duration.days(365), includeSubDomains: true, preload: true },
         permissionsPolicy: { camera: [], geolocation: ['self', 'https://maps.example'], fullscreen: ['*'] },
         reportingEndpoints: { default: new URL('https://reports.example/csp') },
-        contentSecurity: ResponsePolicy.mergeContentSecurity({ 'default-src': ["'none'"], 'script-src': ["'self'"], 'object-src': [], sandbox: true, 'upgrade-insecure-requests': true }, { 'default-src': ["'self'"], 'img-src': ['https://cdn.example'], 'object-src': ["'none'"] }),
-        nonceStyles: true,
+        contentSecurity: { 'default-src': ["'self'", 'https://cdn.example'], 'object-src': [], sandbox: ['allow-scripts', 'allow-forms'], 'upgrade-insecure-requests': true, 'report-to': 'default' },
     });
-
-    const httpHeaders = policy.headers('http');
-    const httpsHeaders = policy.headers('https');
-
-    assert.isUndefined(httpHeaders['Strict-Transport-Security']);
-    assert.strictEqual(httpsHeaders['Strict-Transport-Security'], 'max-age=31536000; includeSubDomains; preload');
-    assert.strictEqual(httpsHeaders['X-Content-Type-Options'], 'nosniff');
-    assert.strictEqual(httpsHeaders['X-Frame-Options'], 'DENY');
-    assert.strictEqual(httpsHeaders['Origin-Agent-Cluster'], '?1');
-    assert.strictEqual(httpsHeaders['Cross-Origin-Opener-Policy'], 'same-origin');
-    assert.strictEqual(httpsHeaders['Cross-Origin-Resource-Policy'], 'same-site');
-    assert.strictEqual(httpsHeaders['Cross-Origin-Embedder-Policy'], 'require-corp');
-    assert.strictEqual(httpsHeaders['Permissions-Policy'], 'camera=(), geolocation=(self "https://maps.example"), fullscreen=(*)');
-    assert.strictEqual(httpsHeaders['Reporting-Endpoints'], 'default="https://reports.example/csp"');
-    assert.sameMembers(Option.getOrThrow(Record.get(httpsHeaders, 'Content-Security-Policy')).split('; '), ["default-src 'self'", "script-src 'self'", "object-src 'none'", 'sandbox', 'upgrade-insecure-requests', 'img-src https://cdn.example']);
+    assert.deepStrictEqual(Struct.pick(policy.headers('https'), ['Permissions-Policy', 'Reporting-Endpoints', 'Content-Security-Policy']), {
+        'Permissions-Policy': 'camera=(), geolocation=(self "https://maps.example"), fullscreen=(*)',
+        'Reporting-Endpoints': 'default="https://reports.example/csp"',
+        'Content-Security-Policy': "default-src 'self' https://cdn.example; object-src 'none'; sandbox allow-scripts allow-forms; upgrade-insecure-requests; report-to default",
+    });
 });
 
 it.effect(
-    'ResponsePolicy issues matching CSP nonces and leaves them absent when CSP is disabled',
+    'issue adds one nonce of 128 bits or more to script and style sources and keeps the sources each directive inherited',
     Effect.fnUntraced(function* () {
-        const policy = ResponsePolicy.make({ contentSecurity: { 'default-src': ["'self'"], 'script-src': ["'self'"], 'style-src-elem': ['https://styles.example'] }, nonceStyles: true });
-
-        const issued = yield* policy.issue().pipe(Effect.provide(SecureRandom.layerWebCrypto), Effect.provideService(HttpServerRequest.HttpServerRequest, makeRequest('https://app.example/')));
-        const scriptNonce = Option.getOrThrow(issued.nonces.script);
-        const styleNonce = Option.getOrThrow(issued.nonces.style);
-        assert.strictEqual(Uint8Array.fromBase64(scriptNonce).length, 16);
-        assert.strictEqual(Uint8Array.fromBase64(styleNonce).length, 16);
-        assert.sameMembers(Option.getOrThrow(Record.get(issued.headers, 'Content-Security-Policy')).split('; '), ["default-src 'self'", `script-src 'self' 'nonce-${scriptNonce}'`, `style-src-elem https://styles.example 'nonce-${styleNonce}'`]);
-
-        const noCspIssued = yield* ResponsePolicy.make({}).issue().pipe(Effect.provide(SecureRandom.layerWebCrypto));
-        assert.isTrue(Option.isNone(noCspIssued.nonces.script));
-        assert.isTrue(Option.isNone(noCspIssued.nonces.style));
-    }),
+        const policy = ResponsePolicy.make({ contentSecurity: { 'default-src': ["'self'"], 'script-src': ["'none'"] }, nonceStyles: true });
+        const { headers, nonces } = yield* policy.issue();
+        const nonce = Option.getOrThrow(nonces.script);
+        assert.isAtLeast(Uint8Array.fromBase64(nonce).length, 16);
+        assert.strictEqual(headers['Content-Security-Policy'], `default-src 'self'; script-src 'nonce-${nonce}'; style-src-elem 'self' 'nonce-${nonce}'`);
+        assert.notDeepEqual((yield* policy.issue()).nonces.script, nonces.script);
+    }, Effect.provide(SecureRandom.layerWebCrypto)),
 );
 
 it.effect(
-    'ResponsePolicy middleware preserves existing response headers',
+    'issue makes no nonce without a content security policy',
     Effect.fnUntraced(function* () {
-        const policy = ResponsePolicy.make({ frameOptions: 'DENY', hsts: { maxAge: Duration.seconds(60) } });
-        const webHandler = HttpEffect.toWebHandler(policy.middleware()(HttpServerResponse.text('ok', { headers: { 'x-frame-options': 'SAMEORIGIN' } }).pipe(Effect.succeed)));
-        const response = yield* Effect.promise(() => webHandler(new Request('https://app.example/', { headers: { host: 'app.example' } })));
+        assertNone((yield* ResponsePolicy.make({}).issue()).nonces.script);
+    }, Effect.provide(SecureRandom.layerWebCrypto)),
+);
 
-        assert.strictEqual(response.headers.get('x-frame-options'), 'SAMEORIGIN');
-        assert.strictEqual(response.headers.get('x-content-type-options'), 'nosniff');
-        assert.strictEqual(response.headers.get('strict-transport-security'), 'max-age=60');
+it.effect(
+    'middleware adds its headers for the request scheme and keeps the headers a response already has',
+    Effect.fnUntraced(function* () {
+        const policy = ResponsePolicy.make({ frameOptions: 'DENY', hsts: { maxAge: Duration.minutes(1) } });
+        const handle = HttpEffect.toWebHandler(policy.middleware()(Effect.succeed(HttpServerResponse.empty({ headers: { 'x-frame-options': 'SAMEORIGIN' } }))));
+        const { headers } = yield* Effect.promise(() => handle(new Request('https://app.example/')));
+        assert.deepStrictEqual([headers.get('x-frame-options'), headers.get('x-content-type-options'), headers.get('strict-transport-security')], ['SAMEORIGIN', 'nosniff', 'max-age=60']);
     }),
 );

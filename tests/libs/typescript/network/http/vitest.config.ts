@@ -3,4 +3,4 @@ import { vitestConfig } from '@rasm/testing/vitest';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default vitestConfig.withWorkers(import.meta.dirname, cloudflareTest({ config: true }));
+export default vitestConfig(import.meta.dirname, { workers: cloudflareTest({ config: true }) });

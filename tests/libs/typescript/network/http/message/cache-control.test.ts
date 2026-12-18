@@ -1,31 +1,33 @@
 import { assert, it } from '@effect/vitest';
-import { assertSuccess, assertTrue } from '@effect/vitest/utils';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Duration, Result, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('decodes RFC 9111 directive arguments and case-insensitive names', () => {
-    const decoded = Schema.decodeSync(CacheControl)('PUBLIC, Max-Age=3600, s-maxage=60, stale-while-revalidate=30, immutable, no-cache="set-cookie, authorization"');
-    assert.deepStrictEqual(decoded, { public: true, 'max-age': Duration.seconds(3600), 's-maxage': Duration.seconds(60), 'stale-while-revalidate': Duration.seconds(30), immutable: true, 'no-cache': ['set-cookie', 'authorization'] });
+it.each<{ readonly header: string; readonly directives: CacheControl }>([
+    { header: 'PUBLIC, Max-Age=3600, stale-while-revalidate=30, immutable, no-cache="Set-Cookie, authorization"', directives: { public: true, 'max-age': Duration.seconds(3600), 'stale-while-revalidate': Duration.seconds(30), immutable: true, 'no-cache': ['set-cookie', 'authorization'] } },
+    { header: 'max-age="60", s-maxage=0', directives: { 'max-age': Duration.seconds(60), 's-maxage': Duration.zero } },
+    { header: 'private, community="UCI"', directives: { private: true } },
+])('decodes $header', ({ header, directives }) => {
+    assert.deepStrictEqual(Schema.decodeSync(CacheControl)(header), directives);
 });
 
-it('encodes qualified directives and delta seconds', () => {
-    assert.strictEqual(Schema.encodeSync(CacheControl)(CacheControl.noStore), 'private, no-store');
-    assert.strictEqual(Schema.encodeSync(CacheControl)({ 'max-age': Duration.zero, 'stale-if-error': Duration.seconds(90), 'no-cache': ['etag', 'content-type'] }), 'max-age=0, stale-if-error=90, no-cache="etag, content-type"');
-    assertSuccess(Schema.decodeResult(CacheControl)('max-age=0, stale-if-error=90'), { 'max-age': Duration.zero, 'stale-if-error': Duration.seconds(90) });
+it.each<{ readonly directives: CacheControl; readonly header: string }>([
+    { directives: { 'max-age': Duration.zero, 'stale-if-error': Duration.millis(90_999) }, header: 'max-age=0, stale-if-error=90' },
+    { directives: { private: true, 'no-cache': ['etag', 'content-type'] }, header: 'private, no-cache="etag, content-type"' },
+])('encodes $header', ({ directives, header }) => {
+    assert.strictEqual(Schema.encodeSync(CacheControl)(directives), header);
 });
 
 it.each([
-    { header: 'private', expected: false },
-    { header: 'no-store', expected: false },
-    { header: 'private="set-cookie"', expected: true },
-])('cache control evaluates shared storage for $header as $expected', ({ header, expected }) => {
-    assert.strictEqual(CacheControl.isShared(Schema.decodeSync(CacheControl)(header)), expected);
+    { header: 'max-age=60', shared: true },
+    { header: 'private="set-cookie"', shared: true },
+    { header: 'private', shared: false },
+    { header: 'no-store', shared: false },
+])('isShared is $shared for $header', ({ header, shared }) => {
+    assert.strictEqual(CacheControl.isShared(Schema.decodeSync(CacheControl)(header)), shared);
 });
 
-it.each(['max-age=-1', '===invalid==='])('cache control rejects malformed directive %s', (header) => {
-    const decoded = Schema.decodeResult(CacheControl)(header);
-    assertTrue(Result.isFailure(decoded));
-    assert.strictEqual(decoded.failure._tag, 'SchemaError');
+it.each(['max-age=-1', 'max-age=1.5', 'max-age="soon"', 'max-age', '=60'])('refuses %s', (header) => {
+    assert.isTrue(Result.isFailure(Schema.decodeResult(CacheControl)(header)));
 });

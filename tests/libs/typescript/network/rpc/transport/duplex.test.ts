@@ -1,133 +1,173 @@
 import { layerNet } from '@effect/platform-node/NodeSocket';
 import { make } from '@effect/platform-node/NodeSocketServer';
-import { assert, describe, it } from '@effect/vitest';
-import { assertTrue } from '@effect/vitest/utils';
+import { assert, it } from '@effect/vitest';
+import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
 import { Duplex } from '@rasm/rpc/transport/duplex';
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Ref, Schema, Stream } from 'effect';
+import { Cause, Deferred, Effect, Fiber, Queue, Schedule, Schema, Stream } from 'effect';
+import { NetAddress } from 'effect/net';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
 import { TestClock } from 'effect/testing';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ClientRpcs = RpcGroup.make(Rpc.make('notify', { payload: { text: Schema.String }, success: Schema.String }));
-const ServerRpcs = RpcGroup.make(Rpc.make('greet', { payload: { name: Schema.String }, success: Schema.String }));
+const Display = RpcGroup.make(Rpc.make('show', { payload: { text: Schema.String }, success: Schema.String }));
+const Catalog = RpcGroup.make(Rpc.make('find', { payload: { name: Schema.String }, success: Schema.String }), Rpc.make('wait'), Rpc.make('watch', { success: Schema.Int, stream: true }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const queueSocket = (incoming: Queue.Queue<Uint8Array | string, Cause.Done>, outgoing: Queue.Queue<Uint8Array | string, Cause.Done>): Socket.Socket => {
-    const pull = Queue.takeAll(incoming).pipe(Effect.mapError(() => Socket.SocketError.make({ reason: Socket.SocketCloseError.make({ code: 1000 }) })));
-    const write = (chunk: Uint8Array | string | Socket.CloseEvent) => (Socket.isCloseEvent(chunk) ? Queue.end(outgoing).pipe(Effect.asVoid) : Queue.offer(outgoing, chunk).pipe(Effect.asVoid));
-    return Socket.make({ reader: Effect.succeed({ pull, upgrade: Socket.SocketUpgradeError.unsupported }), writer: Effect.succeed({ write, writeAll: (chunks) => Effect.forEach(chunks, write, { discard: true }) }) });
+const link = () => {
+    const sent = new TransformStream<Uint8Array, Uint8Array>();
+    const received = new TransformStream<Uint8Array, Uint8Array>();
+    return { near: { readable: received.readable, writable: sent.writable }, far: { readable: sent.readable, writable: received.writable } };
 };
 
-const makeSocketPair = Effect.fnUntraced(function* () {
-    const [aToB, bToA] = yield* Effect.all([Queue.unbounded<Uint8Array | string, Cause.Done>(), Queue.unbounded<Uint8Array | string, Cause.Done>()]);
-    return [queueSocket(bToA, aToB), queueSocket(aToB, bToA), () => Effect.all([Queue.end(aToB), Queue.end(bToA)], { discard: true })] as const;
+const display = Effect.fnUntraced(
+    function* (end: Socket.InputTransformStream, options?: Pick<Parameters<typeof Duplex.connect>[1], 'pingInterval' | 'pingTimeout'>) {
+        return yield* Duplex.connect(yield* Socket.fromTransformStream(Effect.succeed(end)), { local: Display, remote: Catalog, ...options });
+    },
+    Effect.provide(Display.toLayer({ show: ({ text }) => Effect.succeed(`shown ${text}`) })),
+);
+
+const catalog = Effect.fnUntraced(function* (end: Socket.InputTransformStream, watch: Stream.Stream<number> = Stream.empty) {
+    const socket = yield* Socket.fromTransformStream(Effect.succeed(end));
+    const { client } = yield* Duplex.connect(socket, { local: Catalog, remote: Display }).pipe(Effect.provide(Catalog.toLayer({ find: ({ name }) => Effect.succeed(`found ${name}`), wait: () => Effect.never, watch: () => watch })));
+    return {
+        client,
+        hangUp: socket.writer.pipe(
+            Effect.flatMap(({ write }) => write(new Socket.CloseEvent(1000))),
+            Effect.scoped,
+        ),
+    };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(Duplex.connect, () => {
-    it.effect.each([
-        { label: 'ndjson', serialization: RpcSerialization.layerNdjson },
-        { label: 'schemaBinary', serialization: RpcSerialization.layerSchemaBinary() },
-    ])(
-        'supports simultaneous bidirectional RPC calls over $label',
-        Effect.fnUntraced(function* ({ serialization }) {
-            const [leftSocket, rightSocket, closePair] = yield* makeSocketPair();
-            const leftHandlers = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(`left:${text}`) });
-            const rightHandlers = ServerRpcs.toLayer({ greet: ({ name }) => Effect.succeed(`hello:${name}`) });
+it.effect.each([
+    { format: 'NDJSON', serialization: RpcSerialization.layerNdjson },
+    { format: 'binary', serialization: RpcSerialization.layerSchemaBinary() },
+])(
+    'both ends call each other at once over $format',
+    Effect.fnUntraced(function* ({ serialization }) {
+        const { near, far } = link();
+        const [{ client }, { client: remoteDisplay }] = yield* Effect.all([display(near), catalog(far)]).pipe(Effect.provide(serialization));
+        assert.deepStrictEqual(yield* Effect.all([client.find({ name: 'Ada' }), remoteDisplay.show({ text: 'ready' })], { concurrency: 2 }), ['found Ada', 'shown ready']);
+    }),
+);
 
-            const left = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide([leftHandlers, serialization]));
-            const right = yield* Duplex.connect(rightSocket, { local: ServerRpcs, remote: ClientRpcs }).pipe(Effect.provide([rightHandlers, serialization]));
+it.effect(
+    'a later call finishes while an earlier one waits',
+    Effect.fnUntraced(function* () {
+        const { near, far } = link();
+        const { client } = yield* display(near);
+        yield* catalog(far);
+        const waiting = yield* client.wait().pipe(Effect.forkChild({ startImmediately: true }));
+        assert.strictEqual(yield* client.find({ name: 'Ada' }), 'found Ada');
+        assert.isUndefined(waiting.pollUnsafe());
+    }, Effect.provide(RpcSerialization.layerNdjson)),
+);
 
-            const [fromRight, fromLeft] = yield* Effect.all([left.client.greet({ name: 'world' }), right.client.notify({ text: 'ping' })], { concurrency: 2 });
-            assert.deepStrictEqual([fromRight, fromLeft], ['hello:world', 'left:ping']);
-            yield* closePair();
-            yield* left.closed;
-            yield* right.closed;
-        }, Effect.scoped),
-    );
+it.effect(
+    'stops the remote stream once the caller has enough elements, and keeps the connection usable',
+    Effect.fnUntraced(function* () {
+        const { near, far } = link();
+        const stopped = yield* Deferred.make<void>();
+        const { client } = yield* display(near);
+        yield* catalog(far, Stream.concat(Stream.make(1), Stream.never).pipe(Stream.ensuring(Deferred.succeed(stopped, undefined))));
+        assert.deepStrictEqual(yield* client.watch().pipe(Stream.take(1), Stream.runCollect), [1]);
+        yield* Deferred.await(stopped);
+        assert.strictEqual(yield* client.find({ name: 'Ada' }), 'found Ada');
+    }, Effect.provide(RpcSerialization.layerNdjson)),
+);
 
-    it.effect(
-        'delivers concurrent replies to their respective calls even when the second completes first',
-        Effect.fnUntraced(function* () {
-            const [leftSocket, rightSocket] = yield* makeSocketPair();
-            const [entered, release] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
-            const local = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(text) });
-            const remote = ServerRpcs.toLayer({ greet: ({ name }) => (name === 'first' ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)), Effect.as('first done')) : Effect.succeed('second done')) });
-            const left = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide([local, RpcSerialization.layerNdjson]));
-            yield* Duplex.connect(rightSocket, { local: ServerRpcs, remote: ClientRpcs }).pipe(Effect.provide([remote, RpcSerialization.layerNdjson]));
-            const first = yield* Effect.forkChild(left.client.greet({ name: 'first' }));
-            yield* Deferred.await(entered);
-            assert.strictEqual(yield* left.client.greet({ name: 'second' }), 'second done');
-            assert.isUndefined(first.pollUnsafe());
-            yield* Deferred.succeed(release, undefined);
-            assert.strictEqual(yield* Fiber.join(first), 'first done');
-        }),
-    );
+it.effect(
+    'fails waiting and later calls with the close of the other end',
+    Effect.fnUntraced(function* () {
+        const { near, far } = link();
+        const { client, closed } = yield* display(near);
+        const { hangUp } = yield* catalog(far);
+        yield* client.find({ name: 'Ada' });
+        const waiting = yield* client.wait().pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        yield* hangUp;
+        yield* closed;
+        const expected = Socket.SocketCloseError.make({ code: 1000 });
+        assert.deepStrictEqual([(yield* Fiber.join(waiting)).reason, (yield* Effect.flip(client.wait())).reason], [expected, expected]);
+    }, Effect.provide(RpcSerialization.layerNdjson)),
+);
 
-    it.effect(
-        'interrupts the remote stream when the caller stops consuming and leaves later calls usable',
-        Effect.fnUntraced(function* () {
-            const [leftSocket, rightSocket] = yield* makeSocketPair();
-            const finalized = yield* Deferred.make<void>();
-            const feed = RpcGroup.make(Rpc.make('events', { success: Schema.String, stream: true }), Rpc.make('ping', { success: Schema.String }));
-            const local = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(text) });
-            const remote = feed.toLayer({ events: () => Stream.concat(Stream.make('first'), Stream.never).pipe(Stream.ensuring(Deferred.succeed(finalized, undefined))), ping: () => Effect.succeed('pong') });
-            const serialization = RpcSerialization.layerNdJsonRpc({ controlMessages: true });
-            const left = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: feed }).pipe(Effect.provide([local, serialization]));
-            yield* Duplex.connect(rightSocket, { local: feed, remote: ClientRpcs }).pipe(Effect.provide([remote, serialization]));
-            assert.deepStrictEqual(yield* left.client.events().pipe(Stream.take(1), Stream.runCollect), ['first']);
-            yield* Deferred.await(finalized);
-            assert.strictEqual(yield* left.client.ping(), 'pong');
-        }),
-    );
+it.effect.each(['not json', '[1]', '{}', '{"_tag":"Unknown"}', '{"_tag":"Exit","requestId":"1"}', '{"_tag":"Chunk","requestId":"1","values":2}'])(
+    'answers frame %s with a defect, then serves the next request',
+    Effect.fnUntraced(function* (frame) {
+        const { near, far } = link();
+        yield* display(near);
+        const writer = far.writable.getWriter();
+        const replies = far.readable.getReader();
+        const exchange = (sent: string) =>
+            Effect.promise(async () => {
+                const [, { value }] = await Promise.all([writer.write(new TextEncoder().encode(`${sent}\n`)), replies.read()]);
+                return new TextDecoder().decode(value);
+            });
+        assert.include(yield* exchange(frame), '"_tag":"Defect"');
+        assert.include(yield* exchange('{"_tag":"Request","id":"1","tag":"show","payload":{"text":"ready"},"headers":[]}'), 'shown ready');
+    }, Effect.provide(RpcSerialization.layerNdjson)),
+);
 
-    it.effect(
-        'times out silent peers via TestClock pingInterval and pingTimeout',
-        Effect.fnUntraced(function* () {
-            const [leftSocket] = yield* makeSocketPair();
-            const timedOut = yield* Ref.make(false);
-            const leftHandlers = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(text) });
-            const connection = yield* Duplex.connect(leftSocket, { local: ClientRpcs, remote: ServerRpcs, pingInterval: Duration.seconds(1), pingTimeout: Duration.seconds(2), onPingTimeout: Ref.set(timedOut, true) }).pipe(Effect.provide([leftHandlers, RpcSerialization.layerNdjson]));
+it.effect(
+    'closes when the other end answers no ping within the timeout',
+    Effect.fnUntraced(function* () {
+        const { near, far } = link();
+        yield* Effect.promise(() => far.readable.pipeTo(new WritableStream())).pipe(Effect.forkScoped);
+        const { client, closed } = yield* display(near, { pingInterval: '1 second', pingTimeout: '2 seconds' });
+        const waiting = yield* client.wait().pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        yield* TestClock.adjust('1 second');
+        yield* TestClock.adjust('999 millis');
+        assert.isUndefined(waiting.pollUnsafe());
+        yield* TestClock.adjust('1 millis');
+        yield* closed;
+        const { reason } = yield* Fiber.join(waiting);
+        assertTrue(reason._tag === 'SocketReadError');
+        assertInstanceOf(reason.cause, Cause.TimeoutError);
+    }, Effect.provide(RpcSerialization.layerNdjson)),
+);
 
-            const callFiber = yield* connection.client.greet({ name: 'silent' }).pipe(Effect.exit, Effect.forkChild);
-            yield* TestClock.adjust(Duration.seconds(1));
-            yield* TestClock.adjust(Duration.seconds(2));
-            yield* connection.closed;
-            assert.isTrue(Exit.isFailure(yield* Fiber.join(callFiber)));
-            assert.isTrue(yield* Ref.get(timedOut));
-        }, Effect.scoped),
-    );
-});
+it.effect(
+    'dial connects again after the retry delay when the other end closes',
+    Effect.fnUntraced(function* () {
+        const first = link();
+        const second = link();
+        const ends = yield* Queue.unbounded<Socket.InputTransformStream>();
+        yield* Queue.offerAll(ends, [first.near, second.near]);
+        const { hangUp } = yield* catalog(first.far);
+        yield* catalog(second.far);
+        const socket = yield* Socket.fromTransformStream(Queue.take(ends));
+        const { client } = yield* Duplex.dial({ local: Display, remote: Catalog, retryPolicy: Schedule.spaced('1 second') }).pipe(Effect.provide(Display.toLayer({ show: () => Effect.die('unused') })), Effect.provideService(Socket.Socket, socket));
+        yield* client.find({ name: 'Ada' });
+        const waiting = yield* client.wait().pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        yield* hangUp;
+        yield* Fiber.join(waiting);
+        yield* TestClock.adjust('999 millis');
+        assert.strictEqual((yield* Effect.flip(client.wait())).reason._tag, 'SocketCloseError');
+        yield* TestClock.adjust('1 millis');
+        assert.strictEqual(yield* client.find({ name: 'Ada' }), 'found Ada');
+    }, Effect.provide(RpcSerialization.layerNdjson)),
+);
 
-describe(Duplex.listen, () => {
-    it.live(
-        'accepts a TCP peer Duplex.dial connects and runs onPeer against its client',
-        Effect.fnUntraced(function* () {
-            const received = yield* Deferred.make<string>();
-            const serverHandlers = ServerRpcs.toLayer({ greet: ({ name }) => Effect.succeed(`tcp:${name}`) });
-            const clientHandlers = ClientRpcs.toLayer({ notify: ({ text }) => Effect.succeed(`ack:${text}`) });
-            const server = yield* make({ port: 0, host: '127.0.0.1' });
-            assertTrue(server.address._tag !== 'UnixPathAddress', 'the duplex listener must bind to an IP address');
-
-            const serverEnv = yield* Layer.build(Layer.mergeAll(serverHandlers, RpcSerialization.layerNdjson));
-            yield* Duplex.listen({
-                local: ServerRpcs,
-                remote: ClientRpcs,
-                onPeer: (peer) =>
-                    peer.client.notify({ text: 'welcome' }).pipe(
-                        Effect.flatMap((reply) => Deferred.succeed(received, reply)),
-                        Effect.asVoid,
-                    ),
-            }).pipe(Effect.provide(serverEnv), Effect.provideService(SocketServer.SocketServer, server), Effect.forkScoped({ startImmediately: true }));
-
-            const clientEnv = yield* Layer.build(Layer.mergeAll(layerNet({ host: '127.0.0.1', port: server.address.port }), clientHandlers, RpcSerialization.layerNdjson));
-            const peer = yield* Duplex.dial({ local: ClientRpcs, remote: ServerRpcs }).pipe(Effect.provide(clientEnv));
-            const [greeted, pushed] = yield* Effect.all([peer.client.greet({ name: 'duplex' }), Deferred.await(received)], { concurrency: 2 }).pipe(Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'TCP duplex round-trip timed out')) }));
-            assert.deepStrictEqual([greeted, pushed], ['tcp:duplex', 'ack:welcome']);
-        }, Effect.scoped),
-    );
-});
+it.live(
+    'listen hands each TCP connection to onPeer while answering its calls',
+    Effect.fnUntraced(function* () {
+        const shown = yield* Deferred.make<string>();
+        const server = yield* make({ port: 0, host: '127.0.0.1' });
+        assertTrue(NetAddress.isInetAddress(server.address));
+        yield* Duplex.listen({
+            local: Catalog,
+            remote: Display,
+            onPeer: ({ client }) =>
+                client.show({ text: 'ready' }).pipe(
+                    Effect.flatMap((reply) => Deferred.succeed(shown, reply)),
+                    Effect.asVoid,
+                ),
+        }).pipe(Effect.provide(Catalog.toLayer({ find: ({ name }) => Effect.succeed(`found ${name}`), wait: () => Effect.never, watch: () => Stream.empty })), Effect.provideService(SocketServer.SocketServer, server), Effect.forkScoped({ startImmediately: true }));
+        const { client } = yield* Duplex.dial({ local: Display, remote: Catalog }).pipe(Effect.provide([layerNet({ host: '127.0.0.1', port: server.address.port }), Display.toLayer({ show: ({ text }) => Effect.succeed(`shown ${text}`) })]));
+        assert.deepStrictEqual(yield* Effect.all([client.find({ name: 'Ada' }), Deferred.await(shown)], { concurrency: 2 }), ['found Ada', 'shown ready']);
+    }, Effect.provide(RpcSerialization.layerNdjson)),
+);

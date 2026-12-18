@@ -3,7 +3,10 @@ import { parseDictionary, serializeDictionary, Token } from 'structured-headers'
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Delta = Schema.Natural.pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.transform({ decode: Duration.seconds, encode: flow(Duration.toSeconds, Math.floor) })), Schema.optionalKey);
+const Delta = Schema.Union([Schema.Natural, Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Natural, SchemaTransformation.numberFromString))]).pipe(
+    Schema.decodeTo(Schema.Duration, SchemaTransformation.transform({ decode: Duration.seconds, encode: flow(Duration.toSeconds, Math.floor) })),
+    Schema.optionalKey,
+);
 const Flag = Schema.Literal(true).pipe(Schema.optionalKey);
 const Argument = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean]);
 const Qualified = Schema.Union([Schema.Literal(true), Schema.String.pipe(Schema.decodeTo(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+\-.^`\|~]+$/v))), SchemaTransformation.transform({ decode: flow(String.split(','), Array.map(String.trim)), encode: (names) => names.join(', ') })))]).pipe(

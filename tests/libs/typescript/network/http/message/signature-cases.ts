@@ -1,42 +1,41 @@
-import { assert, it } from '@effect/vitest';
+import { assert, layer } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { MessageSignature } from '@rasm/http/message/signature';
-import { Duration, Effect, Function, type Layer, Option, Redacted } from 'effect';
-import { type Digest, type Mac, type SecureRandom, Signature } from 'effect/crypto';
-import { Headers, HttpClientRequest, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Duration, Effect, type Layer, Redacted } from 'effect';
+import type { Digest, Mac, Signature } from 'effect/crypto';
+import { HttpClientRequest, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ENCODER = new TextEncoder();
 const TOLERANCE = Duration.minutes(5);
 const RFC_CREATED = 1_618_884_473;
+const BODY = new TextEncoder().encode('{"hello": "world"}');
+const RFC_REQUEST = HttpClientRequest.post('https://example.com/foo?param=Value&Pet=dog').pipe(
+    HttpClientRequest.setHeaders({ host: 'example.com', date: 'Tue, 20 Apr 2021 02:07:55 GMT', 'content-digest': 'sha-512=:WZDPaVn/7XgHaAy8pmojAkGWoRx2UFChF41A2svX+TaPm+AbwAgBWnrIiYllu7BNNyealdVLvRwEmTHWXvJwew==:' }),
+    HttpClientRequest.bodyUint8Array(BODY, 'application/json'),
+);
 
-const RFC_RSA_PSS_PUBLIC_PEM = [
-    '-----BEGIN PUBLIC KEY-----',
-    'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr4tmm3r20Wd/PbqvP1s2',
-    '+QEtvpuRaV8Yq40gjUR8y2Rjxa6dpG2GXHbPfvMs8ct+Lh1GH45x28Rw3Ry53mm+',
-    'oAXjyQ86OnDkZ5N8lYbggD4O3w6M6pAvLkhk95AndTrifbIFPNU8PPMO7OyrFAHq',
-    'gDsznjPFmTOtCEcN2Z1FpWgchwuYLPL+Wokqltd11nqqzi+bJ9cvSKADYdUAAN5W',
-    'Utzdpiy6LbTgSxP7ociU4Tn0g5I6aDZJ7A8Lzo0KSyZYoA485mqcO0GVAdVw9lq4',
-    'aOT9v6d+nb4bnNkQVklLQ3fVAvJm+xdDOp9LCNCN48V2pnDOkFV6+U9nV5oyc6XI',
-    '2wIDAQAB',
-    '-----END PUBLIC KEY-----',
-].join('\n');
+const RSA_PSS_PUBLIC_KEY = {
+    keyid: 'test-key-rsa-pss',
+    key: Redacted.make(
+        '-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr4tmm3r20Wd/PbqvP1s2+QEtvpuRaV8Yq40gjUR8y2Rjxa6dpG2GXHbPfvMs8ct+Lh1GH45x28Rw3Ry53mm+oAXjyQ86OnDkZ5N8lYbggD4O3w6M6pAvLkhk95AndTrifbIFPNU8PPMO7OyrFAHqgDsznjPFmTOtCEcN2Z1FpWgchwuYLPL+Wokqltd11nqqzi+bJ9cvSKADYdUAAN5WUtzdpiy6LbTgSxP7ociU4Tn0g5I6aDZJ7A8Lzo0KSyZYoA485mqcO0GVAdVw9lq4aOT9v6d+nb4bnNkQVklLQ3fVAvJm+xdDOp9LCNCN48V2pnDOkFV6+U9nV5oyc6XI2wIDAQAB\n-----END PUBLIC KEY-----',
+    ),
+};
+const ECC_P256_PUBLIC_PEM = Redacted.make('-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqIVYZVLCrPZHGHjP17CTW0/+D9Lfw0EkjqF7xB4FivAxzic30tMM4GF+hR6Dxh71Z50VGGdldkkDXZCnTNnoXQ==\n-----END PUBLIC KEY-----');
+const ED25519_PUBLIC_PEM = Redacted.make('-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=\n-----END PUBLIC KEY-----');
+const ED25519_PRIVATE_PEM = Redacted.make('-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ+DYvh6SEqVTm50DFtMDoQikTmiCqirVv9mWG9qfSnF\n-----END PRIVATE KEY-----');
+const ED25519_PRIVATE_JWK = { kty: 'OKP', crv: 'Ed25519', d: 'n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU', x: 'JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs' } as const;
 
-const RFC_ECC_P256_PUBLIC_PEM = ['-----BEGIN PUBLIC KEY-----', 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqIVYZVLCrPZHGHjP17CTW0/+D9Lf', 'w0EkjqF7xB4FivAxzic30tMM4GF+hR6Dxh71Z50VGGdldkkDXZCnTNnoXQ==', '-----END PUBLIC KEY-----'].join('\n');
+const ED25519 = MessageSignature.make({ algorithm: 'ed25519', label: 'sig-b26', components: ['date', '@method', '@path', '@authority', 'content-type', 'content-length'], contentDigest: false });
+const HMAC = MessageSignature.make({ algorithm: 'hmac-sha256', label: 'app', tag: 'v1', expires: Duration.minutes(2) });
+const SHARED_SECRET = { keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') };
 
-const RFC_ED25519_PUBLIC_PEM = ['-----BEGIN PUBLIC KEY-----', 'MCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=', '-----END PUBLIC KEY-----'].join('\n');
-
-const RFC_ED25519_PRIVATE_PEM = ['-----BEGIN PRIVATE KEY-----', 'MC4CAQAwBQYDK2VwBCIEIJ+DYvh6SEqVTm50DFtMDoQikTmiCqirVv9mWG9qfSnF', '-----END PRIVATE KEY-----'].join('\n');
-
-const RFC_ED25519_JWK = { kty: 'OKP', crv: 'Ed25519', d: 'n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU', x: 'JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs' } as const;
-
-const RFC_REQUEST_VECTORS = [
+const REQUEST_SIGNATURES = [
     {
-        name: 'B.2.1',
+        source: 'RFC 9421 B.2.1',
         scheme: MessageSignature.make({ algorithm: 'rsa-pss-sha512', label: 'sig-b21', components: [], contentDigest: false }),
-        key: { keyid: 'test-key-rsa-pss', key: Redacted.make(RFC_RSA_PSS_PUBLIC_PEM) },
+        key: RSA_PSS_PUBLIC_KEY,
         headers: {
             'signature-input': 'sig-b21=();created=1618884473;keyid="test-key-rsa-pss";nonce="b3k2pp5k7z-50gnwp.yemd"',
             signature:
@@ -45,9 +44,9 @@ const RFC_REQUEST_VECTORS = [
         parameters: { created: RFC_CREATED, keyid: 'test-key-rsa-pss', nonce: 'b3k2pp5k7z-50gnwp.yemd' },
     },
     {
-        name: 'B.2.2',
+        source: 'RFC 9421 B.2.2',
         scheme: MessageSignature.make({ algorithm: 'rsa-pss-sha512', label: 'sig-b22', components: ['@authority', 'content-digest', { name: '@query-param', parameters: { name: 'Pet' } }], contentDigest: 'sha-512', tag: 'header-example' }),
-        key: { keyid: 'test-key-rsa-pss', key: Redacted.make(RFC_RSA_PSS_PUBLIC_PEM) },
+        key: RSA_PSS_PUBLIC_KEY,
         headers: {
             'signature-input': 'sig-b22=("@authority" "content-digest" "@query-param";name="Pet");created=1618884473;keyid="test-key-rsa-pss";tag="header-example"',
             signature:
@@ -56,9 +55,9 @@ const RFC_REQUEST_VECTORS = [
         parameters: { created: RFC_CREATED, keyid: 'test-key-rsa-pss', tag: 'header-example' },
     },
     {
-        name: 'B.2.3',
+        source: 'RFC 9421 B.2.3',
         scheme: MessageSignature.make({ algorithm: 'rsa-pss-sha512', label: 'sig-b23', components: ['date', '@method', '@path', '@query', '@authority', 'content-type', 'content-digest', 'content-length'], contentDigest: 'sha-512' }),
-        key: { keyid: 'test-key-rsa-pss', key: Redacted.make(RFC_RSA_PSS_PUBLIC_PEM) },
+        key: RSA_PSS_PUBLIC_KEY,
         headers: {
             'signature-input': 'sig-b23=("date" "@method" "@path" "@query" "@authority" "content-type" "content-digest" "content-length");created=1618884473;keyid="test-key-rsa-pss"',
             signature:
@@ -67,178 +66,217 @@ const RFC_REQUEST_VECTORS = [
         parameters: { created: RFC_CREATED, keyid: 'test-key-rsa-pss' },
     },
     {
-        name: 'B.2.5',
+        source: 'RFC 9421 B.2.5',
         scheme: MessageSignature.make({ algorithm: 'hmac-sha256', label: 'sig-b25', components: ['date', '@authority', 'content-type'], contentDigest: false }),
-        key: { keyid: 'test-shared-secret', key: { kty: 'oct', k: 'uzvJfB4u3N0Jy4T7NZ75MDVcr8zSTInedJtkgcu46YW4XByzNJjxBdtjUkdJPBtbmHhIDi6pcl8jsasjlTMtDQ' } as const },
+        key: { keyid: 'test-shared-secret', key: { kty: 'oct', k: 'uzvJfB4u3N0Jy4T7NZ75MDVcr8zSTInedJtkgcu46YW4XByzNJjxBdtjUkdJPBtbmHhIDi6pcl8jsasjlTMtDQ' } },
         headers: { 'signature-input': 'sig-b25=("date" "@authority" "content-type");created=1618884473;keyid="test-shared-secret"', signature: 'sig-b25=:pxcQw6G3AjtMBQjwo8XzkZf/bws5LelbaMk5rGIGtE8=:' },
         parameters: { created: RFC_CREATED, keyid: 'test-shared-secret' },
     },
     {
-        name: 'B.2.6',
-        scheme: MessageSignature.make({ algorithm: 'ed25519', label: 'sig-b26', components: ['date', '@method', '@path', '@authority', 'content-type', 'content-length'], contentDigest: false }),
-        key: { keyid: 'test-key-ed25519', key: Redacted.make(RFC_ED25519_PUBLIC_PEM) },
+        source: 'RFC 9421 B.2.6',
+        scheme: ED25519,
+        key: { keyid: 'test-key-ed25519', key: ED25519_PUBLIC_PEM },
         headers: { 'signature-input': 'sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="test-key-ed25519"', signature: 'sig-b26=:wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw==:' },
         parameters: { created: RFC_CREATED, keyid: 'test-key-ed25519' },
     },
-] as const;
-
-const ASYMMETRIC_ALGORITHMS = [
-    { algorithm: 'ecdsa-p384-sha384', spec: Signature.ecdsaP384 },
-    { algorithm: 'rsa-v1_5-sha256', spec: Signature.rsaPkcs1v15Sha256 },
+    {
+        source: 'OpenSSL ECDSA P-384',
+        scheme: MessageSignature.make({ algorithm: 'ecdsa-p384-sha384', components: ED25519.components, contentDigest: false }),
+        key: { keyid: 'p384', key: Redacted.make('-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAENum6aVhCypYCIWsFkyLJIiz1jKAbu7Lj9X8IPip+T0F7nD6ld9vO+CSZiCVpMuGQIU4jwKGvikkKx7ErTAEwAnI+b/aw9Zck/4blZebptY+Qwpr0YNjFm9eRpzXvJ1hh\n-----END PUBLIC KEY-----') },
+        headers: { 'signature-input': 'sig1=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="p384"', signature: 'sig1=:TijI+00771ujrJJtd+YEC7d9kMIzzjlSkwo/ihsvgkfEuyv2yt1Gf1cbLnIETwGdLdX/B4RIkwoBvoUS5MaZ0cwAYS85Xn5q8m5W/4AKxamZTlDUhMrCnWfyHESreiJD:' },
+        parameters: { created: RFC_CREATED, keyid: 'p384' },
+    },
+    {
+        source: 'OpenSSL RSA PKCS #1 v1.5',
+        scheme: MessageSignature.make({ algorithm: 'rsa-v1_5-sha256', components: ED25519.components, contentDigest: false }),
+        key: {
+            keyid: 'rsa',
+            key: Redacted.make(
+                '-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAo0aOp2tSde05mENrusu8maXqHx2qR0rnx8At4heRgYGcO7j3IyBFmZKS/s3LoXmLofiz9ZSROiSa+kaq/5B9frUuJfUdxL6jWc3qS/LcAGlO/MMg31UaQeuVW8/DPcKt0lsSqdxVmiwjBFkfNIyHDx2z+KU0zhNJC3ydQLzf5cF1w0gi1zN8taF/nJ6ut9vU2kpg01H2O3s+uXRrOuE7CAEzVEjuOXUzgPUaEfezWy4EVNUcDMyvHXETyxHlNiOfHozYnuRIUJmbcfHeS/zQWMW8khYcNfrF8IOi7Vq/0jhhpwf8XsXvz/dNsVZ1EGB7SVprt2Xr/0M7wLDLfkrmIQIDAQAB\n-----END PUBLIC KEY-----',
+            ),
+        },
+        headers: {
+            'signature-input': 'sig1=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;keyid="rsa"',
+            signature:
+                'sig1=:HEcXD68/0B5j3H6HeY4mHTKZAfiW4fsXvgOuXyTmqNXCbxRkD7ZpjmTH8OFv0SsgCbTty+34SrwAI0p/f+Sh3KEWoaeN9wxf+dd9p9LxadokL+6eccB7WQQbI2M8gYPG4+Ha4dTUVFqbEbo0Pfdes+iT4xCGSEOgjGlqaFg5RoBQKP4pexzHbev53RVoJJwMFaFAY1NPObn0udA1luIviHY/pbeZQk/MMSytMvPYml6xCIxqq2pGqPQFY724vxu4oona8yrC68uSsGOZ5i3+91KM/APTsYXy0YtEAdpBWiN34RQpFFtZ0PNbdlxS1os7x2L2wf73MxORfFBhMfjG7Q==:',
+        },
+        parameters: { created: RFC_CREATED, keyid: 'rsa' },
+    },
 ] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rfcRequest = (extra: Record<string, string> = {}) =>
-    HttpClientRequest.post('https://example.com/foo?param=Value&Pet=dog').pipe(
-        HttpClientRequest.setHeaders({ host: 'example.com', date: 'Tue, 20 Apr 2021 02:07:55 GMT', 'content-type': 'application/json', 'content-digest': 'sha-512=:WZDPaVn/7XgHaAy8pmojAkGWoRx2UFChF41A2svX+TaPm+AbwAgBWnrIiYllu7BNNyealdVLvRwEmTHWXvJwew==:', 'content-length': '18', ...extra }),
-        HttpClientRequest.bodyUint8Array(ENCODER.encode('{"hello": "world"}'), 'application/json'),
-    );
-
-const outcome = (signature: MessageSignature, keys: Parameters<MessageSignature['verify']>[0], message: Parameters<MessageSignature['verify']>[1]) =>
-    signature.verify(keys, message, TOLERANCE).pipe(Effect.unwrapReason('HttpSecurityError'), Effect.match({ onSuccess: Function.constant('verified'), onFailure: ({ _tag }) => _tag }));
+const refusal = (scheme: MessageSignature, keys: Parameters<MessageSignature['verify']>[0], message: Parameters<MessageSignature['verify']>[1]) => scheme.verify(keys, message, TOLERANCE).pipe(Effect.unwrapReason('HttpSecurityError'), Effect.flip);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.Digest | SecureRandom.SecureRandom>) => {
-    it.effect.each(RFC_REQUEST_VECTORS)(
-        'verifies the published RFC 9421 Appendix $name request signature',
-        Effect.fnUntraced(function* ({ scheme, key, headers, parameters }) {
-            yield* TestClock.setTime(RFC_CREATED * 1000);
-            const verifying = yield* scheme.loadKey(key);
-            const verified = yield* scheme.verify([verifying], HttpServerRequest.fromClientRequest(rfcRequest(headers)), TOLERANCE);
-            assert.strictEqual(verified.label, scheme.label);
-            assert.deepStrictEqual(verified.parameters, parameters);
-        }, Effect.provide(crypto)),
-    );
+const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | Digest.Digest>) => {
+    layer(crypto, { buildPerTest: true })((it) => {
+        it.effect.each(REQUEST_SIGNATURES)(
+            'verifies the $source request signature',
+            Effect.fnUntraced(function* ({ scheme, key, headers, parameters }) {
+                yield* TestClock.setTime(RFC_CREATED * 1000);
+                const verified = yield* scheme.verify([yield* scheme.loadKey(key)], RFC_REQUEST.pipe(HttpClientRequest.setHeaders(headers), HttpServerRequest.fromClientRequest), TOLERANCE);
+                assert.deepStrictEqual(verified.parameters, parameters);
+            }),
+        );
 
-    it.effect(
-        'verifies the published RFC 9421 Appendix B.2.4 response signature',
-        Effect.fnUntraced(function* () {
-            yield* TestClock.setTime(RFC_CREATED * 1000);
-            const b24 = MessageSignature.make({ algorithm: 'ecdsa-p256-sha256', label: 'sig-b24', components: ['@status', 'content-type', 'content-digest', 'content-length'], contentDigest: 'sha-512' });
-            const eccPub = yield* b24.loadKey({ keyid: 'test-key-ecc-p256', key: Redacted.make(RFC_ECC_P256_PUBLIC_PEM) });
-            const rfcResponse = HttpClientResponse.fromWeb(
-                HttpClientRequest.post('https://example.com/foo?param=Value&Pet=dog'),
-                new Response('{"message": "good dog"}', {
-                    status: 200,
-                    headers: {
-                        date: 'Tue, 20 Apr 2021 02:07:56 GMT',
-                        'content-type': 'application/json',
-                        'content-digest': 'sha-512=:mEWXIS7MaLRuGgxOBdODa3xqM1XdEvxoYhvlCFJ41QJgJc4GTsPp29l5oGX69wWdXymyU0rjJuahq4l5aGgfLQ==:',
-                        'content-length': '23',
-                        'signature-input': 'sig-b24=("@status" "content-type" "content-digest" "content-length");created=1618884473;keyid="test-key-ecc-p256"',
-                        signature: 'sig-b24=:wNmSUAhwb5LxtOtOpNa6W5xj067m5hFrj0XQ4fvpaCLx0NKocgPquLgyahnzDnDAUy5eCdlYUEkLIj+32oiasw==:',
-                    },
-                }),
-            );
-            const v24 = yield* b24.verify([eccPub], rfcResponse, TOLERANCE);
-            assert.strictEqual(v24.label, 'sig-b24');
-            assert.deepStrictEqual(v24.parameters, { created: RFC_CREATED, keyid: 'test-key-ecc-p256' });
-        }, Effect.provide(crypto)),
-    );
+        it.effect(
+            'verifies the RFC 9421 B.2.4 response signature',
+            Effect.fnUntraced(function* () {
+                yield* TestClock.setTime(RFC_CREATED * 1000);
+                const scheme = MessageSignature.make({ algorithm: 'ecdsa-p256-sha256', label: 'sig-b24', components: ['@status', 'content-type', 'content-digest', 'content-length'], contentDigest: 'sha-512' });
+                const response = HttpClientResponse.fromWeb(
+                    RFC_REQUEST,
+                    new Response('{"message": "good dog"}', {
+                        headers: {
+                            date: 'Tue, 20 Apr 2021 02:07:56 GMT',
+                            'content-type': 'application/json',
+                            'content-digest': 'sha-512=:mEWXIS7MaLRuGgxOBdODa3xqM1XdEvxoYhvlCFJ41QJgJc4GTsPp29l5oGX69wWdXymyU0rjJuahq4l5aGgfLQ==:',
+                            'content-length': '23',
+                            'signature-input': 'sig-b24=("@status" "content-type" "content-digest" "content-length");created=1618884473;keyid="test-key-ecc-p256"',
+                            signature: 'sig-b24=:wNmSUAhwb5LxtOtOpNa6W5xj067m5hFrj0XQ4fvpaCLx0NKocgPquLgyahnzDnDAUy5eCdlYUEkLIj+32oiasw==:',
+                        },
+                    }),
+                );
+                const verified = yield* scheme.verify([yield* scheme.loadKey({ keyid: 'test-key-ecc-p256', key: ECC_P256_PUBLIC_PEM })], response, TOLERANCE);
+                assert.deepStrictEqual(verified.parameters, { created: RFC_CREATED, keyid: 'test-key-ecc-p256' });
+            }),
+        );
 
-    it.effect(
-        'imports the RFC Ed25519 private PEM and JWK for interoperable signing',
-        Effect.fnUntraced(function* () {
-            yield* TestClock.setTime(RFC_CREATED * 1000);
-            const scheme = MessageSignature.make({ algorithm: 'ed25519', label: 'sig-b26', components: ['date', '@method', '@path', '@authority', 'content-type', 'content-length'], contentDigest: false });
-            const [pemKey, jwkKey] = yield* Effect.all([scheme.loadKey({ keyid: 'test-key-ed25519', key: Redacted.make(RFC_ED25519_PRIVATE_PEM) }), scheme.loadKey({ keyid: 'test-key-ed25519', key: RFC_ED25519_JWK })]);
-            assertTrue(pemKey._tag === 'Signing');
-            const signed = yield* scheme.sign([pemKey], rfcRequest());
-            assert.strictEqual(Option.getOrThrow(Headers.get(signed.headers, 'signature-input')), 'sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;alg="ed25519";keyid="test-key-ed25519"');
-            assert.strictEqual(Option.getOrThrow(Headers.get(signed.headers, 'signature')), 'sig-b26=:JHzKkAhEs9WMh8uKzKV8iLyuQDKUQw8lMPFiBS2TBuKQlx6Mi35F+sW10YKsRbxNH+iz6avUM8k6ztMb0hMGBQ==:');
-            assert.strictEqual(yield* outcome(scheme, [jwkKey], HttpServerRequest.fromClientRequest(signed)), 'verified');
-        }, Effect.provide(crypto)),
-    );
+        it.effect.each([
+            { format: 'PEM', key: ED25519_PRIVATE_PEM },
+            { format: 'JWK', key: ED25519_PRIVATE_JWK },
+        ])(
+            'signs with the RFC 9421 Ed25519 private key in $format form as OpenSSL signs the same signature base',
+            Effect.fnUntraced(function* ({ key }) {
+                yield* TestClock.setTime(RFC_CREATED * 1000);
+                const signing = yield* ED25519.loadKey({ keyid: 'test-key-ed25519', key });
+                assertTrue(signing._tag === 'Signing');
+                const { headers } = yield* ED25519.sign([signing], RFC_REQUEST);
+                assert.strictEqual(headers['signature-input'], 'sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;alg="ed25519";keyid="test-key-ed25519"');
+                assert.strictEqual(headers['signature'], 'sig-b26=:JHzKkAhEs9WMh8uKzKV8iLyuQDKUQw8lMPFiBS2TBuKQlx6Mi35F+sW10YKsRbxNH+iz6avUM8k6ztMb0hMGBQ==:');
+            }),
+        );
 
-    it.effect.each(ASYMMETRIC_ALGORITHMS)(
-        'signs and verifies $algorithm using generated asymmetric keys',
-        Effect.fnUntraced(function* ({ algorithm, spec }) {
-            const signer = yield* Signature.Signature;
-            const pair = yield* signer.generateKeyPair(spec);
-            const scheme = MessageSignature.make({ algorithm });
-            const [signing, verifying] = yield* Effect.all([scheme.loadKey({ keyid: 'k1', key: pair.privateKey }), scheme.loadKey({ keyid: 'k1', key: pair.publicKey })]);
-            const signed = yield* scheme.sign([signing], rfcRequest());
-            assert.strictEqual(Option.getOrThrow(Headers.get(signed.headers, 'content-digest')), 'sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:');
-            assert.strictEqual(yield* outcome(scheme, [verifying], HttpServerRequest.fromClientRequest(signed)), 'verified');
-        }, Effect.provide(crypto)),
-    );
+        it.effect.each([
+            { body: 'a JSON body', algorithm: 'sha-256', request: RFC_REQUEST, digest: 'sha-256=:X48E9qOokqqrvdts8nOJRJN3OWDUoyWxBf7kbu9DBPE=:' },
+            { body: 'a JSON body', algorithm: 'sha-512', request: RFC_REQUEST, digest: RFC_REQUEST.headers['content-digest'] },
+            { body: 'no body', algorithm: 'sha-256', request: HttpClientRequest.get('https://example.com/foo'), digest: 'sha-256=:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=:' },
+        ] as const)(
+            'signs a request with $body under its RFC 9530 $algorithm content digest',
+            Effect.fnUntraced(function* ({ algorithm, request, digest }) {
+                const scheme = MessageSignature.make({ algorithm: 'hmac-sha256', contentDigest: algorithm });
+                const key = yield* scheme.loadKey(SHARED_SECRET);
+                assertTrue(key._tag === 'Signing');
+                assert.strictEqual((yield* scheme.sign([key], request)).headers['content-digest'], digest);
+            }),
+        );
 
-    it.effect(
-        'signs with label, tag, nonce and expiration from a redacted HMAC secret',
-        Effect.fnUntraced(function* () {
-            yield* TestClock.setTime(RFC_CREATED * 1000);
-            const scheme = MessageSignature.make({ algorithm: 'hmac-sha256', label: 'app', tag: 'v1', expires: Duration.minutes(2) });
-            const key = yield* scheme.loadKey({ keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') });
-            assertTrue(key._tag === 'Signing');
-            const signed = yield* scheme.sign([key], rfcRequest(), { nonce: 'n-1' });
-            const verified = yield* scheme.verify([key], HttpServerRequest.fromClientRequest(signed), TOLERANCE);
-            assert.strictEqual(verified.label, 'app');
-            assert.deepStrictEqual(verified.parameters, { created: RFC_CREATED, expires: RFC_CREATED + 120, alg: 'hmac-sha256', keyid: 'hm-1', tag: 'v1', nonce: 'n-1' });
-            assert.strictEqual(yield* outcome(MessageSignature.make({ algorithm: 'hmac-sha256', label: 'app', tag: 'v2' }), [key], HttpServerRequest.fromClientRequest(signed)), 'Mismatch');
-            assert.strictEqual(yield* outcome(MessageSignature.make({ algorithm: 'hmac-sha256', label: 'other' }), [key], HttpServerRequest.fromClientRequest(signed)), 'Unsigned');
-        }, Effect.provide(crypto)),
-    );
+        it.effect(
+            'verifies the label, tag, nonce, and expiration a request was signed with',
+            Effect.fnUntraced(function* () {
+                const key = yield* HMAC.loadKey(SHARED_SECRET);
+                assertTrue(key._tag === 'Signing');
+                const signed = yield* HMAC.sign([key], RFC_REQUEST, { nonce: 'n-1' });
+                const { label, parameters } = yield* HMAC.verify([key], HttpServerRequest.fromClientRequest(signed), TOLERANCE);
+                assert.deepStrictEqual({ label, parameters }, { label: 'app', parameters: { created: 0, expires: 120, alg: 'hmac-sha256', keyid: 'hm-1', tag: 'v1', nonce: 'n-1' } });
+            }),
+        );
 
-    it.effect(
-        'rotates Ed25519 keys, verifies with either public key, and reports verified stale candidates before non-matching keys',
-        Effect.fnUntraced(function* () {
-            yield* TestClock.setTime(RFC_CREATED * 1000);
-            const signer = yield* Signature.Signature;
-            const [ed1, ed2] = yield* Effect.all([signer.generateKeyPair(Signature.ed25519), signer.generateKeyPair(Signature.ed25519)]);
-            const rotating = MessageSignature.make({ algorithm: 'ed25519', label: 'rot' });
-            const [sign1, sign2, pub1, pub2] = yield* Effect.all([rotating.loadKey({ keyid: 'k1', key: ed1.privateKey }), rotating.loadKey({ keyid: 'k2', key: ed2.privateKey }), rotating.loadKey({ keyid: 'k1', key: ed1.publicKey }), rotating.loadKey({ keyid: 'k2', key: ed2.publicKey })]);
-            const signed = yield* rotating.sign([sign1, sign2], rfcRequest());
-            const v1 = yield* rotating.verify([pub1], HttpServerRequest.fromClientRequest(signed), TOLERANCE);
-            const v2 = yield* rotating.verify([pub2], HttpServerRequest.fromClientRequest(signed), TOLERANCE);
-            assert.deepStrictEqual([v1.label, v1.parameters.keyid, v2.label, v2.parameters.keyid], ['rot_1', 'k1', 'rot_2', 'k2']);
-            yield* TestClock.adjust('8 minutes');
-            assert.strictEqual(yield* outcome(rotating, [pub1], HttpServerRequest.fromClientRequest(signed)), 'Stale');
-        }, Effect.provide(crypto)),
-    );
+        it.effect.each([
+            { change: 'another body', modify: HttpClientRequest.bodyUint8Array(BODY.toReversed(), 'application/json'), reason: { _tag: 'Mismatch' } },
+            { change: 'another host', modify: HttpClientRequest.setUrl('https://other.example/foo?param=Value&Pet=dog'), reason: { _tag: 'Mismatch' } },
+            { change: 'another method', modify: HttpClientRequest.setMethod('PUT'), reason: { _tag: 'Mismatch' } },
+            { change: 'another expiration', modify: HttpClientRequest.setHeader('signature-input', 'app=("@method" "@target-uri" "content-digest");created=0;expires=9120;alg="hmac-sha256";keyid="hm-1";tag="v1"'), reason: { _tag: 'Mismatch' } },
+            { change: 'no signature', modify: HttpClientRequest.removeHeader('signature'), reason: { _tag: 'Unsigned' } },
+            { change: 'no signature input', modify: HttpClientRequest.removeHeader('signature-input'), reason: { _tag: 'Unsigned' } },
+            { change: 'malformed signature input', modify: HttpClientRequest.setHeader('signature-input', 'app=(("'), reason: { _tag: 'Unsigned' } },
+            { change: 'no content digest', modify: HttpClientRequest.removeHeader('content-digest'), reason: { _tag: 'Unsigned' } },
+        ] as const)(
+            'refuses a signed request with $change as $reason._tag',
+            Effect.fnUntraced(function* ({ modify, reason }) {
+                const key = yield* HMAC.loadKey(SHARED_SECRET);
+                assertTrue(key._tag === 'Signing');
+                const signed = yield* HMAC.sign([key], RFC_REQUEST);
+                assert.deepStrictEqual(yield* refusal(HMAC, [key], HttpServerRequest.fromClientRequest(modify(signed))), reason);
+            }),
+        );
 
-    it.effect.each([
-        { label: 'modified body', modify: HttpClientRequest.bodyUint8Array(ENCODER.encode('{"hello": "moon"}'), 'application/json'), expected: 'Mismatch' },
-        { label: 'modified URL', modify: HttpClientRequest.setUrl('https://other.example/foo?param=Value&Pet=dog'), expected: 'Mismatch' },
-        { label: 'missing signature', modify: HttpClientRequest.removeHeader('signature'), expected: 'Unsigned' },
-    ])(
-        'rejects a request with $label as $expected',
-        Effect.fnUntraced(function* ({ modify, expected }) {
-            const signer = yield* Signature.Signature;
-            const pair = yield* signer.generateKeyPair(Signature.ed25519);
-            const scheme = MessageSignature.make({ algorithm: 'ed25519' });
-            const [signing, verifying] = yield* Effect.all([scheme.loadKey(pair.privateKey), scheme.loadKey(pair.publicKey)]);
-            const signed = yield* scheme.sign([signing], rfcRequest());
-            assert.strictEqual(yield* outcome(scheme, [verifying], HttpServerRequest.fromClientRequest(signed)), 'verified');
-            assert.strictEqual(yield* outcome(scheme, [verifying], HttpServerRequest.fromClientRequest(modify(signed))), expected);
-        }, Effect.provide(crypto)),
-    );
+        it.effect.each([
+            { condition: 'another tag', signed: { label: 'app', tag: 'v2' }, reason: { _tag: 'Mismatch' } },
+            { condition: 'another label', signed: { label: 'proxy', tag: 'v1' }, reason: { _tag: 'Unsigned' } },
+            { condition: 'fewer covered components', signed: { label: 'app', tag: 'v1', components: ['@method'] }, reason: { _tag: 'Unsigned' } },
+        ] as const)(
+            'refuses a valid signature made with $condition than the verifier requires as $reason._tag',
+            Effect.fnUntraced(function* ({ signed: options, reason }) {
+                const key = yield* HMAC.loadKey(SHARED_SECRET);
+                assertTrue(key._tag === 'Signing');
+                const signed = yield* MessageSignature.make({ algorithm: 'hmac-sha256', ...options }).sign([key], RFC_REQUEST);
+                assert.deepStrictEqual(yield* refusal(HMAC, [key], HttpServerRequest.fromClientRequest(signed)), reason);
+            }),
+        );
 
-    it.effect(
-        'signs a response covering the originating request method and authority',
-        Effect.fnUntraced(function* () {
-            const signer = yield* Signature.Signature;
-            const pair = yield* signer.generateKeyPair(Signature.ed25519);
-            const scheme = MessageSignature.make({ algorithm: 'ed25519', components: ['@status', { name: '@method', parameters: { req: true } }, { name: '@authority', parameters: { req: true } }] });
-            const [signing, verifying] = yield* Effect.all([scheme.loadKey(pair.privateKey), scheme.loadKey(pair.publicKey)]);
-            const request = rfcRequest();
-            const response = yield* scheme.sign([signing], HttpServerResponse.text('accepted', { status: 202 }), { request: HttpServerRequest.fromClientRequest(request) });
-            const clientResponse = HttpClientResponse.fromWeb(request, HttpServerResponse.toWeb(response));
-            assert.strictEqual(yield* outcome(scheme, [verifying], clientResponse), 'verified');
-        }, Effect.provide(crypto)),
-    );
+        it.effect(
+            'refuses an HMAC signature keyed with the public key an Ed25519 verifier holds',
+            Effect.fnUntraced(function* () {
+                const verifier = MessageSignature.make({ algorithm: 'ed25519' });
+                const forger = MessageSignature.make({ algorithm: 'hmac-sha256' });
+                const forging = yield* forger.loadKey({ key: ED25519_PUBLIC_PEM });
+                assertTrue(forging._tag === 'Signing');
+                const forged = yield* forger.sign([forging], RFC_REQUEST);
+                assert.deepStrictEqual(yield* refusal(verifier, [yield* verifier.loadKey({ key: ED25519_PUBLIC_PEM })], HttpServerRequest.fromClientRequest(forged)), { _tag: 'Mismatch' });
+            }),
+        );
 
-    it.effect(
-        'rejects a key of a different signature algorithm',
-        Effect.fnUntraced(function* () {
-            const signer = yield* Signature.Signature;
-            const pair = yield* signer.generateKeyPair(Signature.ecdsaP256);
-            const error = yield* Effect.flip(MessageSignature.make({ algorithm: 'ed25519' }).loadKey(pair.publicKey));
-            assert.strictEqual(error._tag, 'CryptoError');
-            assert.strictEqual(error.reason._tag, 'InvalidKey');
-        }, Effect.provide(crypto)),
-    );
+        it.effect(
+            'verifies a request signed with two keys under either one',
+            Effect.fnUntraced(function* () {
+                const scheme = MessageSignature.make({ algorithm: 'hmac-sha256', label: 'rot' });
+                const keys = yield* Effect.all([scheme.loadKey({ keyid: 'k1', key: Redacted.make('old secret') }), scheme.loadKey({ keyid: 'k2', key: Redacted.make('new secret') })]);
+                const [retiring, current] = keys;
+                assertTrue(retiring._tag === 'Signing' && current._tag === 'Signing');
+                const signed = HttpServerRequest.fromClientRequest(yield* scheme.sign([retiring, current], RFC_REQUEST));
+                const verified = yield* Effect.forEach(keys, (key) => scheme.verify([key], signed, TOLERANCE));
+                assert.deepStrictEqual(
+                    verified.map(({ label, parameters: { keyid } }) => [label, keyid]),
+                    [
+                        ['rot_1', 'k1'],
+                        ['rot_2', 'k2'],
+                    ],
+                );
+                yield* TestClock.adjust('301 seconds');
+                assert.deepStrictEqual(yield* Effect.forEach(keys, (key) => refusal(scheme, [key], signed)), [
+                    { _tag: 'Stale', skew: Duration.seconds(301) },
+                    { _tag: 'Stale', skew: Duration.seconds(301) },
+                ]);
+            }),
+        );
+
+        it.effect(
+            'binds a response signature to the authority of the request it answers',
+            Effect.fnUntraced(function* () {
+                const scheme = MessageSignature.make({ algorithm: 'hmac-sha256', components: ['@status', { name: '@authority', parameters: { req: true } }] });
+                const key = yield* scheme.loadKey(SHARED_SECRET);
+                assertTrue(key._tag === 'Signing');
+                const signed = yield* scheme.sign([key], HttpServerResponse.text('accepted', { status: 202 }), { request: HttpServerRequest.fromClientRequest(RFC_REQUEST) });
+                yield* scheme.verify([key], HttpClientResponse.fromWeb(RFC_REQUEST, HttpServerResponse.toWeb(signed)), TOLERANCE);
+                assert.deepStrictEqual(yield* refusal(scheme, [key], HttpClientResponse.fromWeb(HttpClientRequest.setUrl(RFC_REQUEST, 'https://other.example/foo'), HttpServerResponse.toWeb(signed))), { _tag: 'Mismatch' });
+            }),
+        );
+
+        it.effect.each([
+            { condition: 'a P-256 public key', algorithm: 'ed25519', key: ECC_P256_PUBLIC_PEM },
+            { condition: 'text without a PEM block', algorithm: 'ed25519', key: Redacted.make('JrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=') },
+            { condition: 'an Ed25519 private key', algorithm: 'hmac-sha256', key: ED25519_PRIVATE_JWK },
+        ] as const)(
+            'loadKey refuses $condition for $algorithm',
+            Effect.fnUntraced(function* ({ algorithm, key }) {
+                const refused = yield* Effect.flip(MessageSignature.make({ algorithm }).loadKey({ key }));
+                assert.strictEqual(refused.reason._tag, 'InvalidKey');
+            }),
+        );
+    });
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

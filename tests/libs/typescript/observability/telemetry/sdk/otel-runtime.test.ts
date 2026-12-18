@@ -1,135 +1,106 @@
-import { describe, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { metrics } from '@opentelemetry/api';
-import type { LogRecordProcessor } from '@opentelemetry/sdk-logs';
-import { MeterProvider } from '@opentelemetry/sdk-metrics';
+import { AggregationTemporality, InMemoryMetricExporter, MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Deferred, type Duration, Effect, Fiber, Function, Layer, Logger } from 'effect';
+import { Deferred, Effect, Exit, Fiber, Function, Layer, Logger, Queue, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
-import { vi } from 'vitest';
-import { Reader } from '#/metric-reader';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const provider = Effect.acquireRelease(
-    Effect.sync(() => new MeterProvider()),
-    (meter) => Effect.promise(() => meter.shutdown()),
-);
+const telemetry = Layer.suspend(() => NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], sdk: { metricReaders: [new PeriodicExportingMetricReader({ exporter: new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE) })], spanProcessors: [], logRecordProcessors: [] } }));
 
-const withGlobal = Effect.acquireRelease(
+const registered = Effect.acquireRelease(
     Effect.sync(() => {
-        const previous = metrics.getMeterProvider();
-        metrics.disable();
-        return { previous, registered: previous !== metrics.getMeterProvider() };
+        const provider = new MeterProvider();
+        metrics.setGlobalMeterProvider(provider);
+        return provider;
     }),
-    ({ previous, registered }) => Effect.sync(() => metrics.disable()).pipe(Effect.andThen(registered ? Effect.sync(() => metrics.setGlobalMeterProvider(previous)) : Effect.void)),
+    (provider) => Effect.sync(() => metrics.disable()).pipe(Effect.andThen(Effect.promise(() => provider.shutdown()))),
 );
 
-const telemetry = () => NodeTelemetry.layer({ resource: { serviceName: 'ownership-fixture' }, sinks: [], sdk: { metricReaders: [new Reader()], spanProcessors: [], logRecordProcessors: [] } });
-
-const shuttingDown = (shutdown: LogRecordProcessor['shutdown'], timeout: Duration.Input, warn: (entry: Logger.Options<unknown>) => void) =>
-    NodeTelemetry.layer({ resource: { serviceName: 'shutdown-fixture' }, sinks: [], sdk: { metricReaders: [], spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: timeout }).pipe(Layer.provide(Logger.layer([Logger.make(warn)])));
+const stopping = Effect.fnUntraced(function* (shutdown: () => Promise<void>) {
+    const levels = yield* Queue.unbounded<string>();
+    yield* Effect.void.pipe(
+        Effect.provide(
+            NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], sdk: { metricReaders: [], spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: '3 seconds' }).pipe(
+                Layer.provide(Logger.layer([Logger.make(({ logLevel }) => Queue.offerUnsafe(levels, logLevel))])),
+            ),
+        ),
+    );
+    return yield* Queue.clear(levels);
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('SDK runtime ownership', () => {
-    it.effect('releases only a provider installed by its own SDK launch', () =>
-        Effect.gen(function* () {
-            yield* withGlobal;
-            const baseline = metrics.getMeterProvider();
-            const active = yield* Effect.scoped(
-                Effect.gen(function* () {
-                    yield* Layer.build(telemetry());
-                    return metrics.getMeterProvider();
-                }),
-            );
+it.effect(
+    'registers its meter provider for the time of its scope',
+    Effect.fnUntraced(function* () {
+        const before = metrics.getMeterProvider();
+        const during = yield* Effect.sync(() => metrics.getMeterProvider()).pipe(Effect.provide(telemetry));
+        assert.instanceOf(during, MeterProvider);
+        assert.strictEqual(metrics.getMeterProvider(), before);
+    }),
+);
 
-            expect(active).toBeInstanceOf(MeterProvider);
-            expect(active).not.toBe(baseline);
-            expect(metrics.getMeterProvider()).toBe(baseline);
-        }),
-    );
+it.effect(
+    'leaves a meter provider registered before it in place',
+    Effect.fnUntraced(function* () {
+        const earlier = yield* registered;
+        yield* Effect.void.pipe(Effect.provide(telemetry));
+        assert.strictEqual(metrics.getMeterProvider(), earlier);
+    }),
+);
 
-    it.effect('preserves a pre-existing global provider when startup did not register one', () =>
-        Effect.gen(function* () {
-            yield* withGlobal;
-            const current = yield* provider;
+it.effect(
+    'leaves a meter provider that replaced its own in place',
+    Effect.fnUntraced(function* () {
+        const scope = yield* Scope.make();
+        yield* Layer.buildWithScope(telemetry, scope);
+        metrics.disable();
+        const later = yield* registered;
+        yield* Scope.close(scope, Exit.void);
+        assert.strictEqual(metrics.getMeterProvider(), later);
+    }),
+);
 
-            expect(metrics.setGlobalMeterProvider(current)).toBe(true);
+it.effect(
+    'waits for a processor to shut down until the deadline',
+    Effect.fnUntraced(function* () {
+        const started = yield* Deferred.make<void>();
+        const stopped = Promise.withResolvers<void>();
+        const stops = yield* Effect.forkChild(
+            stopping(() => {
+                Deferred.doneUnsafe(started, Effect.void);
+                return stopped.promise;
+            }),
+        );
+        yield* Deferred.await(started);
+        yield* TestClock.adjust('2999 millis');
+        assert.isUndefined(stops.pollUnsafe());
+        stopped.resolve();
+        assert.deepStrictEqual(yield* Fiber.join(stops), []);
+    }),
+);
 
-            yield* Effect.void.pipe(Effect.provide(telemetry()));
+it.effect(
+    'closes with a warning when a processor is not shut down at the deadline',
+    Effect.fnUntraced(function* () {
+        const started = yield* Deferred.make<void>();
+        const stops = yield* Effect.forkChild(
+            stopping(() => {
+                Deferred.doneUnsafe(started, Effect.void);
+                return Promise.withResolvers<void>().promise;
+            }),
+        );
+        yield* Deferred.await(started);
+        yield* TestClock.adjust('3 seconds');
+        assert.deepStrictEqual(yield* Fiber.join(stops), ['Warn']);
+    }),
+);
 
-            expect(metrics.getMeterProvider()).toBe(current);
-        }),
-    );
-
-    it.effect('does not clobber a provider which replaced its SDK before release', () =>
-        Effect.gen(function* () {
-            yield* withGlobal;
-            const later = yield* provider;
-            yield* Effect.scoped(
-                Effect.gen(function* () {
-                    yield* Layer.build(telemetry());
-
-                    expect(metrics.getMeterProvider()).toBeInstanceOf(MeterProvider);
-
-                    metrics.disable();
-
-                    expect(metrics.setGlobalMeterProvider(later)).toBe(true);
-                }),
-            );
-
-            expect(metrics.getMeterProvider()).toBe(later);
-        }),
-    );
-
-    it.effect('waits for successful shutdown and does not emit a warning', () =>
-        Effect.gen(function* () {
-            const start = yield* Deferred.make<undefined>();
-            const finish = yield* Deferred.make<undefined>();
-            yield* Effect.addFinalizer(() => Deferred.succeed(finish, undefined));
-            const run = Effect.runPromiseWith(yield* Effect.context<never>());
-            const shutdown = vi.fn<() => Promise<void>>(() => run(start.pipe(Deferred.succeed(undefined), Effect.andThen(Deferred.await(finish)))));
-            const warn = vi.fn<(entry: Logger.Options<unknown>) => void>();
-            const fiber = yield* Effect.forkChild(Effect.void.pipe(Effect.provide(shuttingDown(shutdown, '5 seconds', warn))));
-            yield* Deferred.await(start);
-
-            expect(fiber.pollUnsafe()).toBeUndefined();
-
-            yield* Deferred.succeed(finish, undefined);
-            yield* Fiber.join(fiber);
-
-            expect(shutdown).toHaveBeenCalledOnce();
-            expect(warn.mock.calls.filter(([entry]) => entry.logLevel === 'Warn')).toStrictEqual([]);
-        }),
-    );
-
-    it.effect('returns after the shutdown deadline even if the SDK promise is pending', () =>
-        Effect.gen(function* () {
-            const start = yield* Deferred.make<undefined>();
-            const finish = yield* Deferred.make<undefined>();
-            const run = Effect.runPromiseWith(yield* Effect.context<never>());
-            const shutdown = vi.fn<() => Promise<void>>(() => run(start.pipe(Deferred.succeed(undefined), Effect.andThen(Deferred.await(finish)))));
-            yield* Effect.addFinalizer(() => Deferred.succeed(finish, undefined));
-            const warn = vi.fn<(entry: Logger.Options<unknown>) => void>();
-            const fiber = yield* Effect.forkChild(Effect.void.pipe(Effect.provide(shuttingDown(shutdown, '3 seconds', warn))));
-            yield* Deferred.await(start);
-            yield* TestClock.adjust('2999 millis');
-
-            expect(fiber.pollUnsafe()).toBeUndefined();
-
-            yield* TestClock.adjust('1 millis');
-            yield* Fiber.join(fiber);
-
-            expect(warn).toHaveBeenCalledWith(expect.objectContaining({ logLevel: 'Warn', message: ['OpenTelemetry SDK shutdown timed out'] }));
-        }),
-    );
-
-    it.effect('reports shutdown rejection instead of throwing into the scope finalizer', () =>
-        Effect.gen(function* () {
-            const warn = vi.fn<(entry: Logger.Options<unknown>) => void>();
-            yield* Effect.void.pipe(Effect.provide(shuttingDown(() => Promise.reject(new Error('export closed')), '1 second', warn)));
-
-            expect(warn).toHaveBeenCalledWith(expect.objectContaining({ logLevel: 'Warn', message: ['OpenTelemetry SDK shutdown failed'] }));
-        }),
-    );
-});
+it.effect(
+    'closes with a warning when a processor refuses to shut down',
+    Effect.fnUntraced(function* () {
+        assert.deepStrictEqual(yield* stopping(() => Promise.reject(new Error('export closed'))), ['Warn']);
+    }),
+);

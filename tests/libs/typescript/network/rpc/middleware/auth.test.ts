@@ -1,45 +1,73 @@
-import { assert, describe, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { RpcError } from '@rasm/rpc/errors';
 import { Auth } from '@rasm/rpc/middleware/auth';
-import { Context, Effect, Layer, Option, Schema } from 'effect';
+import { Context, Effect, Function, Layer, Record, Schema, Struct } from 'effect';
+import { Headers } from 'effect/http';
 import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from 'effect/rpc';
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()('@rasm/test-rpc/middleware/auth.test/CurrentUser') {}
-class TokenStore extends Context.Service<TokenStore, { readonly lookup: (token: string) => Effect.Effect<Option.Option<string>> }>()('@rasm/test-rpc/middleware/auth.test/TokenStore') {}
+class Sessions extends Context.Service<Sessions, Record.ReadonlyRecord<string, { readonly id: string }>>()('@rasm/test-rpc/middleware/auth.test/Sessions') {}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const UserAuth = Auth(CurrentUser, '@rasm/test-rpc/middleware/auth.test/UserAuth');
+const Accounts = RpcGroup.make(Rpc.make('whoami', { success: Schema.String })).middleware(UserAuth);
 
-const AuthRpcs = RpcGroup.make(Rpc.make('whoami', { success: Schema.String }).middleware(UserAuth));
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const handlers = Accounts.toLayer({ whoami: () => CurrentUser.useSync(Struct.get('id')) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(Auth, () => {
-    it.effect.each([
-        { token: 'secret', options: {}, expected: { _tag: 'Success', value: 'user-42' } },
-        { token: 'wrong', options: {}, expected: { _tag: 'Unauthorized', detail: 'unknown token' } },
-        { token: 'secret', options: { header: 'x-token' }, expected: { _tag: 'Unauthorized', detail: 'missing authorization header' } },
-        { token: 'secret', options: { scheme: 'Basic' }, expected: { _tag: 'Unauthorized', detail: 'invalid bearer token' } },
-    ] as const)(
-        'authenticates bearer tokens with options $options and returns $expected._tag',
-        Effect.fnUntraced(function* ({ token, options, expected }) {
-            const store = Layer.succeed(TokenStore)({ lookup: (candidate) => Effect.succeed(candidate === 'secret' ? Option.some('user-42') : Option.none()) });
-            const serverAuth = Layer.effect(
-                UserAuth,
-                UserAuth.bearer(
-                    Effect.fnUntraced(function* (candidate, context) {
-                        const tokens = yield* TokenStore;
-                        return yield* Option.match(yield* tokens.lookup(candidate), { onNone: () => RpcError.of({ _tag: 'Unauthorized', detail: 'unknown token' }, context.rpc._tag), onSome: (id) => Effect.succeed({ id }) });
-                    }),
+it.effect.each([
+    { authorization: 'Bearer secret', answer: 'user-42' },
+    { authorization: 'bEARER   secret ', answer: 'user-42' },
+    { authorization: 'Bearer unknown', answer: 'Unauthorized' },
+    { authorization: 'Bearer SECRET', answer: 'Unauthorized' },
+    { authorization: 'Bearer', answer: 'Unauthorized' },
+    { authorization: 'Bearer secret extra', answer: 'Unauthorized' },
+    { authorization: 'Bearersecret', answer: 'Unauthorized' },
+    { authorization: 'Basic secret', answer: 'Unauthorized' },
+    { authorization: '', answer: 'Unauthorized' },
+    { authorization: undefined, answer: 'Unauthorized' },
+])(
+    'bearer answers authorization "$authorization" with $answer',
+    Effect.fnUntraced(function* ({ authorization, answer }) {
+        const verified = UserAuth.bearer((token) => Sessions.use((sessions) => Effect.fromOption(Record.get(sessions, token), () => RpcError.of({ _tag: 'Unauthorized' }, 'whoami'))));
+        const client = yield* RpcTest.makeClient(Accounts).pipe(Effect.provide([handlers, Layer.effect(UserAuth, verified).pipe(Layer.provide(Layer.succeed(Sessions, { secret: { id: 'user-42' } })))]));
+        assert.strictEqual(yield* Effect.match(client.whoami(undefined, { headers: { authorization } }), { onSuccess: Function.identity, onFailure: ({ reason }) => reason._tag }), answer);
+    }),
+);
+
+it.effect.each([
+    { options: undefined, header: 'authorization', sent: 'Bearer secret' },
+    { options: { scheme: 'Token' }, header: 'authorization', sent: 'Token secret' },
+    { options: { header: 'x-api-key' }, header: 'x-api-key', sent: 'secret' },
+])(
+    'client sends its credential as $header: $sent',
+    Effect.fnUntraced(function* ({ options, header, sent }) {
+        const echoed = UserAuth.server(({ headers }) => Effect.fromOption(Headers.get(headers, header), () => RpcError.of({ _tag: 'Unauthorized' }, 'whoami')).pipe(Effect.map((id) => ({ id }))));
+        const client = yield* RpcTest.makeClient(Accounts).pipe(Effect.provide([handlers, Layer.effect(UserAuth, echoed), RpcMiddleware.layerClient(UserAuth, UserAuth.client(Effect.succeed('secret'), options))]));
+        assert.strictEqual(yield* client.whoami(), sent);
+    }),
+);
+
+it.effect(
+    'client fails the call when its credential cannot be read',
+    Effect.fnUntraced(function* () {
+        const expired = RpcError.of({ _tag: 'Unauthorized', detail: 'session expired' }, 'whoami');
+        const client = yield* RpcTest.makeClient(Accounts).pipe(
+            Effect.provide([
+                handlers,
+                Layer.succeed(
+                    UserAuth,
+                    UserAuth.of((effect) => Effect.provideService(effect, CurrentUser, { id: 'anonymous' })),
                 ),
-            ).pipe(Layer.provide(store));
-            const handlers = AuthRpcs.toLayer({ whoami: () => CurrentUser.use((user) => Effect.succeed(user.id)) });
-            const client = yield* RpcTest.makeClient(AuthRpcs).pipe(Effect.provide([handlers, serverAuth, RpcMiddleware.layerClient(UserAuth, UserAuth.client(token, options))]));
-            const actual = yield* Effect.match(client.whoami(), { onSuccess: (value) => ({ _tag: 'Success', value }), onFailure: (error) => error.reason });
-            assert.deepStrictEqual(actual, expected);
-        }, Effect.scoped),
-    );
-});
+                RpcMiddleware.layerClient(UserAuth, UserAuth.client(expired)),
+            ]),
+        );
+        assert.strictEqual(yield* Effect.flip(client.whoami()), expired);
+    }),
+);

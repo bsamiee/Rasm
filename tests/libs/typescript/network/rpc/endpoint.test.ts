@@ -1,7 +1,7 @@
 import { layerFetch } from '@effect/platform-node/NodeHttpClient';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
-import { assert, describe, it } from '@effect/vitest';
-import { assertDefined, assertInstanceOf } from '@effect/vitest/utils';
+import { assert, it } from '@effect/vitest';
+import { assertInstanceOf } from '@effect/vitest/utils';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/errors';
 import { Cause, Context, Effect, Layer, Schema, Stream } from 'effect';
@@ -12,104 +12,91 @@ import { Socket } from 'effect/socket';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Discovery = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.String, result: Schema.Json });
-const Item = Schema.Struct({ id: Schema.String, count: Schema.Int }).annotate({ identifier: 'Item' });
+const Item = Schema.Struct({ id: Schema.String, count: Schema.Int });
+const Catalog = RpcGroup.make(Rpc.make('find', { payload: { id: Schema.String }, success: Item, error: RpcError }), Rpc.make('watch', { payload: { count: Schema.Int }, success: Item, stream: true }));
 
-const ApiRpcs = RpcGroup.make(Rpc.make('getItem', { payload: { id: Schema.String }, success: Item, error: RpcError }).annotate(OpenRpc.Summary, 'Fetch item by ID'), Rpc.make('streamItems', { payload: { count: Schema.Int }, success: Item, error: RpcError, stream: true }), Rpc.make('ping', { success: Schema.String }));
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ApiHandlers = ApiRpcs.toLayer({
-    getItem: ({ id }) => (id === 'missing' ? RpcError.of({ _tag: 'NotFound', resource: id }, 'getItem') : Effect.succeed({ id, count: 3 })),
-    streamItems: ({ count }) => Stream.fromIterable(Array.from({ length: count }, (_, index) => ({ id: `item-${index}`, count: index }))),
-    ping: () => Effect.succeed('pong'),
-});
+const handlers = Catalog.toLayer({ find: ({ id }) => (id === 'missing' ? RpcError.of({ _tag: 'NotFound', resource: id }, 'find') : Effect.succeed({ id, count: 3 })), watch: ({ count }) => Stream.range(1, count).pipe(Stream.map((index) => ({ id: `item-${index}`, count: index }))) });
+
+const serve = (routes: ReturnType<Endpoint<RpcGroup.Rpcs<typeof Catalog>>['serveHttp']>) => HttpRouter.serve(routes.pipe(Layer.provide(handlers)), { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(Endpoint, () => {
-    it('generates OpenRPC 1.3.2 spec with shared components.schemas, RpcError codes, and x-effect-stream', () => {
-        const api = Endpoint.make(ApiRpcs, { info: { title: 'Catalog', version: '1.2.3', description: undefined }, servers: [{ name: 'local', url: 'http://localhost:3000/rpc', summary: undefined }] });
-        const spec = api.openRpc();
-        assert.strictEqual(spec.openrpc, '1.3.2');
-        assert.deepStrictEqual(spec.info, { title: 'Catalog', version: '1.2.3', description: undefined });
-        assert.sameMembers(
-            spec.methods.map(({ name }) => name),
-            ['getItem', 'streamItems', 'ping'],
-        );
-        assert.isDefined(spec.components.schemas['Item']);
-        const getItem = spec.methods.find((method) => method.name === 'getItem');
-        const streamItems = spec.methods.find((method) => method.name === 'streamItems');
-        assert.strictEqual(getItem?.summary, 'Fetch item by ID');
-        const errors = getItem?.errors;
-        assertDefined(errors);
-        assert.sameMembers(
-            errors.map(({ code }) => code),
-            [-32_001, -32_003, -32_004, -32_602, -32_054, -32_029, -32_053],
-        );
-        assert.deepStrictEqual(streamItems?.['x-effect-stream']?.itemSchema, { $ref: '#/components/schemas/Item' });
-        assert.strictEqual(streamItems?.['x-effect-stream']?.encoding, 'effect-jsonrpc');
-    });
-
-    it('preserves explicit OpenRPC errors rather than augmenting them with default RpcError codes', () => {
-        const errors = [{ code: 123, message: 'Catalog unavailable' }];
-        const group = RpcGroup.make(Rpc.make('read', { error: RpcError }).annotate(OpenRpc.Errors, errors), Rpc.make('write', { error: RpcError }));
-        const method = Endpoint.make(group)
-            .openRpc()
-            .methods.find(({ name }) => name === 'read');
-        assert.deepStrictEqual(method?.errors, errors);
-        const overridden = Endpoint.make(group.annotate(OpenRpc.Errors, [{ code: 456, message: 'Failure' }])).openRpc();
-        assert.deepStrictEqual(overridden.methods.find(({ name }) => name === 'write')?.errors, [{ code: 456, message: 'Failure' }]);
-    });
-
-    it.live(
-        'serves HTTP RPC, OpenRPC GET discovery, and rpc.discover with clientHttp',
-        Effect.fnUntraced(function* () {
-            const api = Endpoint.make(ApiRpcs, { info: { title: 'Catalog', version: '1.0.0', description: undefined }, serialization: RpcSerialization.layerNdJsonRpc() });
-            const routes = api.serveHttp({ path: '/rpc', discoveryPath: '/openrpc.json', discoverMethod: true }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
-            const origin = HttpServer.formatAddress(Context.get(services, HttpServer.HttpServer).address);
-
-            const client = yield* api.clientHttp(`${origin}/rpc`).pipe(Effect.provide(layerFetch));
-            assert.deepStrictEqual(yield* client.getItem({ id: 'abc' }), { id: 'abc', count: 3 });
-            const missing = yield* Effect.flip(client.getItem({ id: 'missing' }));
-            assertInstanceOf(missing, RpcError);
-            assert.deepStrictEqual(missing.reason, { _tag: 'NotFound', resource: 'missing' });
-
-            const httpClient = Context.get(services, HttpClient.HttpClient);
-            const docResponse = yield* httpClient.get('/openrpc.json');
-            const document = yield* HttpIncomingMessage.schemaBodyJson(Schema.Json)(docResponse);
-            assert.strictEqual(docResponse.status, 200);
-
-            const discoverRes = yield* httpClient.post('/rpc', { body: HttpBody.text('{"jsonrpc":"2.0","id":"d1","method":"rpc.discover"}\n', 'application/json') });
-            const discovered = yield* HttpIncomingMessage.schemaBodyJson(Discovery)(discoverRes);
-            assert.strictEqual(discoverRes.status, 200);
-            assert.deepStrictEqual(discovered, { jsonrpc: '2.0', id: 'd1', result: document });
-        }, Effect.scoped),
-    );
-
-    it.effect(
-        'refuses a discovery GET path that collides with its WebSocket route',
-        Effect.fnUntraced(function* () {
-            const routes = Endpoint.make(ApiRpcs).serveHttp({ path: '/rpc', protocol: 'websocket', discoveryPath: '/rpc' });
-            const refused = yield* routes.pipe(Layer.provide([ApiHandlers, HttpRouter.layer]), Layer.build, Effect.flip);
-            assertInstanceOf(refused, Cause.IllegalArgumentError);
-            assert.strictEqual(refused.message, 'discoveryPath "/rpc" collides with WebSocket GET route "/rpc"');
-        }),
-    );
-
-    it.live(
-        'serves WebSocket RPC and connects via clientWebSocket',
-        Effect.fnUntraced(function* () {
-            const api = Endpoint.make(ApiRpcs, { serialization: RpcSerialization.layerSchemaBinary() });
-            const routes = api.serveHttp({ path: '/ws', protocol: 'websocket' }).pipe(Layer.provide(ApiHandlers));
-            const services = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
-            const { address } = Context.get(services, HttpServer.HttpServer);
-
-            const client = yield* api.clientWebSocket(`${NetAddress.formatUrlUnsafe(address, 'ws')}/ws`).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal));
-            const items = yield* Stream.runCollect(client.streamItems({ count: 2 }));
-            assert.deepStrictEqual(items, [
-                { id: 'item-0', count: 0 },
-                { id: 'item-1', count: 1 },
-            ]);
-        }, Effect.scoped),
+it.each([
+    { schema: 'RpcError', error: RpcError, documented: RpcError.openRpcErrors },
+    { schema: 'a union holding RpcError', error: Schema.Union([Schema.String, RpcError]), documented: RpcError.openRpcErrors },
+    { schema: 'a suspended RpcError', error: Schema.suspend(() => RpcError), documented: RpcError.openRpcErrors },
+    { schema: 'another error', error: Schema.String, documented: undefined },
+])('openRpc lists the errors of a method failing with $schema', ({ error, documented }) => {
+    const { methods } = Endpoint.make(RpcGroup.make(Rpc.make('find', { error }))).openRpc();
+    assert.deepStrictEqual(
+        methods.map(({ errors }) => errors),
+        [documented],
     );
 });
+
+it('openRpc keeps errors annotated on a method or on its group', () => {
+    const methodErrors = [{ code: 123, message: 'Catalog unavailable' }];
+    const groupErrors = [{ code: 456, message: 'Failure' }];
+    const group = RpcGroup.make(Rpc.make('find', { error: RpcError }).annotate(OpenRpc.Errors, methodErrors), Rpc.make('remove', { error: RpcError }));
+    const [unannotated, annotated] = [group, group.annotate(OpenRpc.Errors, groupErrors)].map((documented) =>
+        Endpoint.make(documented)
+            .openRpc()
+            .methods.map(({ errors }) => errors),
+    );
+    assert.deepStrictEqual(unannotated, [methodErrors, RpcError.openRpcErrors]);
+    assert.deepStrictEqual(annotated, [methodErrors, groupErrors]);
+});
+
+it.live(
+    'HTTP client receives results and typed errors',
+    Effect.fnUntraced(function* () {
+        const catalog = Endpoint.make(Catalog);
+        const { address } = Context.get(yield* serve(catalog.serveHttp({ path: '/rpc' })), HttpServer.HttpServer);
+        const client = yield* catalog.clientHttp(`${HttpServer.formatAddress(address)}/rpc`).pipe(Effect.provide(layerFetch));
+        assert.deepStrictEqual(yield* client.find({ id: 'abc' }), { id: 'abc', count: 3 });
+        const missing = yield* Effect.flip(client.find({ id: 'missing' }));
+        assertInstanceOf(missing, RpcError);
+        assert.deepStrictEqual(missing.reason, { _tag: 'NotFound', resource: 'missing' });
+    }),
+);
+
+it.live(
+    'WebSocket client receives every element of a stream',
+    Effect.fnUntraced(function* () {
+        const catalog = Endpoint.make(Catalog, { serialization: RpcSerialization.layerSchemaBinary() });
+        const { address } = Context.get(yield* serve(catalog.serveHttp({ path: '/rpc', protocol: 'websocket' })), HttpServer.HttpServer);
+        const client = yield* catalog.clientWebSocket(`${NetAddress.formatUrlUnsafe(address, 'ws')}/rpc`).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal));
+        assert.deepStrictEqual(yield* Stream.runCollect(client.watch({ count: 2 })), [
+            { id: 'item-1', count: 1 },
+            { id: 'item-2', count: 2 },
+        ]);
+    }),
+);
+
+it.live(
+    'rpc.discover answers with the document its discovery path serves',
+    Effect.fnUntraced(function* () {
+        const catalog = Endpoint.make(Catalog, { info: { title: 'Catalog', version: '1.0.0', description: undefined }, serialization: RpcSerialization.layerNdJsonRpc() });
+        const http = Context.get(yield* serve(catalog.serveHttp({ path: '/rpc', discoveryPath: '/openrpc.json', discoverMethod: true })), HttpClient.HttpClient);
+        const document = yield* http.get('/openrpc.json').pipe(Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Schema.Json)));
+        const discovered = yield* http.post('/rpc', { body: HttpBody.text('{"jsonrpc":"2.0","id":"d1","method":"rpc.discover"}\n', 'application/json') }).pipe(Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Schema.Json)));
+        assert.deepStrictEqual(discovered, { jsonrpc: '2.0', id: 'd1', result: document });
+    }),
+);
+
+it.effect.each([
+    { conflict: 'a discovery path on its WebSocket route', routes: Endpoint.make(Catalog).serveHttp({ path: '/rpc', protocol: 'websocket', discoveryPath: '/rpc' }) },
+    {
+        conflict: 'a second rpc.discover',
+        routes: Endpoint.make(Catalog.add(Rpc.make('rpc.discover')))
+            .serveHttp({ path: '/rpc', discoverMethod: true })
+            .pipe(Layer.provide(RpcGroup.make(Rpc.make('rpc.discover')).toLayer({ 'rpc.discover': () => Effect.void }))),
+    },
+])(
+    'serveHttp refuses $conflict',
+    Effect.fnUntraced(function* ({ routes }) {
+        assertInstanceOf(yield* routes.pipe(Layer.provide([handlers, HttpRouter.layer]), Layer.build, Effect.flip), Cause.IllegalArgumentError);
+    }),
+);

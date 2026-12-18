@@ -4,4 +4,4 @@ import { messageSignatures } from '#/message/signature-cases';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-messageSignatures(Layer.mergeAll(Mac.layerWebCrypto, Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)));
+messageSignatures(Layer.mergeAll(Mac.layerWebCrypto, Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(Layer.provide(SecureRandom.layerWebCrypto)));
