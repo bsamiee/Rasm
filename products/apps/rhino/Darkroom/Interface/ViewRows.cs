@@ -10,6 +10,8 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
@@ -41,6 +43,7 @@ namespace Darkroom.Interface;
 
 internal closed record ViewAddition {
     internal sealed record ThisCamera : ViewAddition;
+    internal sealed record Placed : ViewAddition;
     internal sealed record Existing(RenderView View) : ViewAddition;
     internal sealed record Animated(Rhino.DocObjects.AnimationProperties.CaptureTypes Kind, Option<AnimationSequence> Sequence) : ViewAddition;
 }
@@ -301,7 +304,7 @@ internal static class ViewRows {
                .Map<ViewAddition>(sequence => new ViewAddition.Animated(row.Kind, sequence)))
            let current = new ViewAddition.ThisCamera()
            from choice in Chosen(room, DarkroomWords.Write(LocalText.Culture, "AddView.Open"), current,
-               [current, .. room.Queue.Offered.Filter(static view => view is not RenderView.Active)
+               [current, new ViewAddition.Placed(), .. room.Queue.Offered.Filter(static view => view is not RenderView.Active)
                .Map<ViewAddition>(static view => new ViewAddition.Existing(view)), .. animations], Addition)
            from added in choice.Traverse(view => Added(room, view)).As()
            select unit;
@@ -309,6 +312,7 @@ internal static class ViewRows {
     private static Item<ViewAddition> Addition(ViewAddition addition)
         => addition switch {
             ViewAddition.ThisCamera => new(DarkroomWords.Write(LocalText.Culture, "AddView.ThisCamera")),
+            ViewAddition.Placed => new(DarkroomWords.Write(LocalText.Culture, "AddView.PlaceCamera")),
             ViewAddition.Existing { View: var view } => new(view switch {
                 RenderView.Active => DarkroomWords.Write(LocalText.Culture, "AddView.ThisCamera"),
                 RenderView.Specific { Viewport: var name } => name,
@@ -329,11 +333,8 @@ internal static class ViewRows {
 
     private static IO<Unit> Added(DarkroomState room, ViewAddition addition)
         => addition switch {
-            ViewAddition.ThisCamera =>
-                from name in IO.lift(StateName.Validated(NextName(room, DarkroomWords.Write(LocalText.Culture, "AddView.ThisCamera"))))
-                from saved in NamedStates.Apply(room.Document, [new NamedViewState(name, new ViewportTarget.Active())])
-                from queued in Added(room, new ViewAddition.Existing(new RenderView.Named(name)))
-                select queued,
+            ViewAddition.ThisCamera => SavedCamera(room, new ViewportTarget.Active(), None),
+            ViewAddition.Placed => IO.lift(() => ignore(Session.StartAsync(PlacedCamera(room).Bracket(), nameof(PlacedCamera)))),
             ViewAddition.Existing { View: var view } =>
                 from entry in IO.lift(() => QueuedRender.Of(view))
                 from queued in Edited(room, DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry))
@@ -342,9 +343,44 @@ internal static class ViewRows {
             ViewAddition.Animated { Kind: var kind } => RenderQueue.AddedAnimation(room.Document, kind, QueuedRender.Of(new RenderView.Active())),
         };
 
-    private static string NextName(DarkroomState room, string basis)
+    private static IO<Unit> PlacedCamera(DarkroomState room)
+        => from focus in IO.lift(() => RhinoApp.SetFocusToMainWindow(room.Document)).OnMainThread
+           from source in Viewports.With(room.Document, new ViewportTarget.Active(), row => IO.lift(() =>
+               Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model, RhinoReason.Unsupported, row.Viewport.Id)
+                   .Map(_ => new ViewportTarget.Id(row.Viewport.Id)))).OnMainThread
+           from camera in new CameraSource.Port(source).Read(room.Document)
+           from location in PickedCameraPoint(room.Document, "AddView.CameraLocation")
+           from target in PickedCameraPoint(room.Document, "AddView.CameraTarget", Some(location))
+           from pose in IO.lift(camera.Pose.Aimed(location, target, Vector3d.ZAxis))
+           from saved in SavedCamera(room, source, Some(pose))
+           select unit;
+
+    private static IO<Point3d> PickedCameraPoint(RhinoDoc doc, string prompt, Option<Point3d> start = default)
+        => Prompt.Of(DarkroomWords.Write(LocalText.Culture, prompt), new PointRequest {
+            Base = start,
+            Guide = new Guide { Elevator = ElevatorMode.FromPlane },
+        }, pick => Viewports.With(doc, pick.View.Map(static view => view.Viewport).IfNone(static () => new ViewportTarget.Active()), row =>
+            IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model && pick.Point.IsValid
+                   && start.ForAll(origin => origin.DistanceTo(pick.Point) > doc.ModelAbsoluteTolerance), RhinoReason.Invalid, pick.Point)
+                .Map(_ => pick.Point)))).Ask(doc);
+
+    private static IO<Unit> SavedCamera(DarkroomState room, ViewportTarget source, Option<CameraPose> pose)
+        => from named in NamedViews.Table.Entries(room.Document).OnMainThread
+           let basis = DarkroomWords.Write(LocalText.Culture, pose.IsSome ? "AddView.CameraName" : "AddView.ThisCamera")
+           from name in IO.lift(StateName.Validated(NextName(named, basis)))
+           let entry = QueuedRender.Of(new RenderView.Named(name))
+           let label = DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label))
+           let view = new NamedViewState(name, source) {
+               Stage = (copy, _) => pose.Traverse(placed => IO.lift(() => placed.Write(copy))).As().Map(unit),
+           }
+           from committed in Commits.Commit(room.Document, label,
+               NamedStates.Apply(room.Document, [view]) >> Edited(room, label, queue => queue.Added(entry)), echo: true)
+           from selected in Select(room, entry)
+           select unit;
+
+    private static string NextName(Seq<NamedEntry> named, string basis)
         => Enumerable.InfiniteSequence(2, 1).Select(index => string.Create(LocalText.Culture, $"{basis} {index}")).Prepend(basis)
-            .First(name => !room.Queue.Offered.Exists(view => view is RenderView.Named named && StringComparer.CurrentCultureIgnoreCase.Equals(named.View, name)));
+            .First(name => !named.Exists(entry => NamedViews.Table.Comparer.Equals(entry.Name, name)));
 
     private static IO<Option<T>> Chosen<T>(DarkroomState room, string caption, T initial, Seq<T> options, Func<T, Item<T>> face) where T : notnull
         => DarkroomPanel.Asked(room.Document, new Question<T>(caption, initial, new Group<T>(
@@ -353,8 +389,12 @@ internal static class ViewRows {
             }) { Face = (_, item) => face(item), Control = ControlForm.Menu })) { Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")) });
 
     internal static IO<Unit> Stand(DarkroomState room, QueuedRender entry)
-        => IO.lift(() => ignore(Session.StartAsync(new CameraSource.Rendered(Some(entry.View)).Read(room.Document)
-            .Bind(camera => Stand(room.Document, camera) >> Select(room, entry)).Bracket(), nameof(Stand))));
+        => IO.lift(() => ignore(Session.StartAsync(
+            (from stored in KeptFrames.Metadata<CameraView>(entry.Id, 0, KeptSize.Picture, nameof(CameraView))
+             from camera in stored.Match(Some: IO.pure, None: () => new CameraSource.Rendered(Some(entry.View)).Read(room.Document))
+             from stood in Stand(room.Document, camera)
+             from selected in Select(room, entry)
+             select unit).Bracket(), nameof(Stand))));
 
     internal static IO<Unit> Stand(RhinoDoc doc, CameraView camera) {
         ViewportTarget.Active target = new();

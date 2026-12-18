@@ -2,6 +2,7 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Display;
 using Xunit;
@@ -31,6 +32,28 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
             select (saved.View.MainViewport.Size, saved.View.MainViewport.FrustumAspect)));
         Assert.Equal(new Size(320, 160), size);
         Assert.Equal(2d, aspect, RhinoMath.SqrtEpsilon);
+    }
+
+    [Fact]
+    public async Task APlacedCameraSavesItsLocationAndTargetWithoutMovingTheSourceViewport() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        (CameraPose Before, CameraPose After, CameraPose Placed, CameraPose Saved) result = await RhinoHost.RunAsync(RhinoHost.Native(
+            from view in RhinoHost.View(doc, "Camera source", DefinedViewportProjection.Perspective, s_wide)
+            let source = new ViewportTarget.Serial(view.RuntimeSerialNumber)
+            from before in new CameraSource.Port(source).Read(doc)
+            let location = before.Pose.Frame.Origin + before.Window.Near * before.Pose.Frame.XAxis
+            from placed in IO.lift(before.Pose.Aimed(location, before.Pose.Target, Vector3d.ZAxis))
+            from name in IO.lift(StateName.Validated("Placed camera"))
+            from saved in NamedStates.Apply(doc, [new NamedViewState(name, source) {
+                Stage = (copy, _) => IO.lift(() => placed.Write(copy)),
+            }])
+            from stored in new CameraSource.Named(name).Read(doc)
+            from after in new CameraSource.Port(source).Read(doc)
+            select (before.Pose, after.Pose, placed, stored.Pose)));
+        Assert.Equal(result.Before, result.After);
+        Assert.InRange(result.Saved.Frame.Origin.DistanceTo(result.Placed.Frame.Origin), 0d, RhinoMath.SqrtEpsilon);
+        Assert.InRange(result.Saved.Target.DistanceTo(result.Placed.Target), 0d, RhinoMath.SqrtEpsilon);
+        Assert.InRange(Vector3d.VectorAngle(result.Saved.Frame.ZAxis, result.Placed.Frame.ZAxis), 0d, RhinoMath.SqrtEpsilon);
     }
 
     [Fact]

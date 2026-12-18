@@ -147,6 +147,18 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
 
     // --- [CAMERAS]
 
+    public Fin<CameraPose> Aimed(Point3d location, Point3d target, Vector3d up) {
+        Vector3d back = location - target;
+        Vector3d across = Vector3d.CrossProduct(up, back);
+        Plane frame = across.IsTiny()
+            ? new Plane(location, back)
+            : new Plane(location, across, Vector3d.CrossProduct(back, across));
+        return Fault.Unless(location.IsValid && target.IsValid && up.IsValid && frame.IsValid, RhinoReason.Invalid, (location, target, up))
+            .Map(_ => this with { Frame = frame, Target = target });
+    }
+
+    public Fin<Unit> Write(RhinoViewport viewport) => Edit(viewport, Write);
+
     public Fin<Unit> Write(ViewportInfo camera)
         => from valid in Fault.Unless(Frame.IsValid && Target.IsValid, RhinoReason.Invalid, (Frame, Target))
            from lens in Lens.Valid
