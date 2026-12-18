@@ -324,7 +324,7 @@ struct Render_pass {
     id<MTLDepthStencilState> depth;
     rhino_frame frame;
 
-    auto bound(id<MTLFunction> vertex, id<MTLFunction> fragment, MTLBlendFactor destination, id<MTLDepthStencilState> depth) const -> std::optional<id<MTLRenderCommandEncoder>> {
+    auto bound(id<MTLFunction> vertex, id<MTLFunction> fragment, MTLBlendFactor destination, id<MTLDepthStencilState> depth_state) const -> std::optional<id<MTLRenderCommandEncoder>> {
         const auto resolve = [&] -> std::optional<id<MTLRenderCommandEncoder>> {
             const Pipeline_format format{
                 .raster_sample_count = frame.raster_sample_count,
@@ -358,13 +358,13 @@ struct Render_pass {
             const id<MTLRenderPipelineState> program = found != entries.end() ? found->state : build_state();
             const auto activate = [&] -> std::optional<id<MTLRenderCommandEncoder>> {
                 [encoder setRenderPipelineState:program];
-                [encoder setDepthStencilState:depth];
+                [encoder setDepthStencilState:depth_state];
                 [encoder setCullMode:MTLCullModeNone];
                 return encoder;
             };
             return program != nil ? activate() : std::nullopt;
         };
-        return vertex != nil && fragment != nil && depth != nil && fragment.device == device ? resolve() : std::nullopt;
+        return vertex != nil && fragment != nil && depth_state != nil && fragment.device == device ? resolve() : std::nullopt;
     }
 };
 
@@ -609,12 +609,12 @@ auto draw_stroke(Scene& state,
             std::vector<Stroke_vertex> vertices;
             vertices.reserve(6U * lines.size());
             const double peak = double{style.taper_position} * total_screen;
-            std::ranges::for_each(stations | std::views::pairwise | std::views::filter([](const auto& pair) {
-                const auto& [start, finish] = pair;
+            std::ranges::for_each(stations | std::views::pairwise | std::views::filter([](const auto& segment) {
+                const auto& [start, finish] = segment;
                 return finish.distance > start.distance && start.clip.w > 0.0F && finish.clip.w > 0.0F;
             }),
-                [&](const auto& pair) {
-                    const auto& [start, finish] = pair;
+                [&](const auto& segment) {
+                    const auto& [start, finish] = segment;
                     const ON_2dVector along = (finish.screen - start.screen) / (finish.distance - start.distance);
                     const auto edge = [&](const Station& station) {
                         const auto width = static_cast<float>(breadth(station.distance / total_screen) * look.dpi);

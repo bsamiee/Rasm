@@ -473,7 +473,7 @@ inline constexpr auto pick_rank = [](const auto& pick) static noexcept { return 
 inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || pick_rank(*right) < pick_rank(*left)) ? right : left; };
 
 auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
-    auto candidates = std::views::transform(elements, std::move(sample));
+    auto candidates = std::views::transform(std::forward<decltype(elements)>(elements), std::move(sample));
     return std::ranges::fold_left(candidates, std::ranges::range_value_t<decltype(candidates)>{}, nearer);
 }
 

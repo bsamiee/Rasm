@@ -167,7 +167,9 @@ auto triangles_of(const ON_DepthImage& image, std::optional<const ON_Mesh&> sour
             }) | std::ranges::to<std::vector>();
             std::ranges::sort(faces);
             const auto run = std::max(1UZ, static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(faces.size())))));
-            return values::traverse(faces | std::views::chunk(run), [&](const auto& chunk) {
+            return values::traverse(std::views::indices((faces.size() + run - 1UZ) / run), [&](std::size_t batch) {
+                const auto first = batch * run;
+                const auto chunk = std::span{faces}.subspan(first, std::min(run, faces.size() - first));
                 const auto used = chunk | std::views::transform([&](const auto& entry) { return std::span{input.m_F[entry.second].vi}; }) | std::views::join | std::ranges::to<std::flat_set<int>>();
                 ON_Mesh part{static_cast<int>(std::ranges::size(chunk)), static_cast<int>(used.size()), false, false};
                 std::ranges::for_each(used, [&](int vertex) { part.m_dV.Append(input.Vertex(vertex)); });

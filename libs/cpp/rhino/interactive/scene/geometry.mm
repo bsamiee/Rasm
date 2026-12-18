@@ -32,7 +32,7 @@ auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::share
         [] -> std::expected<Geometry, values::Rhino_error> { return std::unexpected{values::Rhino_error::unsupported}; },
         [&source, &duplicate]<typename Kind, typename... Rest>(this const auto& self, std::type_identity<Kind>, std::type_identity<Rest>... rest) -> std::expected<Geometry, values::Rhino_error> {
             const Kind* const typed = Kind::Cast(&source);
-            const std::shared_ptr<const Kind> held{typed == nullptr ? nullptr : duplicate(*typed)};
+            const std::shared_ptr<const Kind> held{typed == nullptr ? nullptr : duplicate(*typed), std::default_delete<ON_Object>{}};
             return held ? std::expected<Geometry, values::Rhino_error>{held} : typed == nullptr ? self(rest...) : std::unexpected{values::Rhino_error::declined};
         }
     };
