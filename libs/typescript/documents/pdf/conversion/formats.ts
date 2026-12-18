@@ -49,11 +49,12 @@ const Formats = {
                     Option.map(({ size, em }) => Effect.try({ try: () => source.layout(size.width, size.height, em), catch: PdfError.from({ _tag: 'Engine', engine: 'mupdf' }, `${essence} layout`) })),
                     Effect.transposeOption,
                 );
+                const pages = yield* Effect.try({ try: () => source.countPages(), catch: PdfError.from({ _tag: 'Malformed' }, essence) });
                 yield* Effect.forEach(
-                    Array.allocate(source.countPages()).keys(),
+                    Array.allocate(pages).keys(),
                     Effect.fnUntraced(function* (index) {
                         const subject = `${essence} page ${index + 1}`;
-                        const loaded = yield* Document.acquire(() => source.loadPage(index), subject);
+                        const loaded = yield* Document.acquire(() => source.loadPage(index), subject, { _tag: 'Malformed' });
                         const bounds = Document.box.get(loaded.getBounds());
                         const size = page?.size ?? bounds.size;
                         const { a, b, c, d, e, f } = yield* Effect.fromOption(Transform.viewport(bounds, size, page?.alignment), () => PdfError.of({ _tag: 'Malformed' }, subject));

@@ -175,7 +175,7 @@ const FIELDS = {
     }),
     callout: field(Schema.Struct({ line: CalloutLine, style: Ending }), {
         read: (annotation) =>
-            annotation.getObject().get('CL').isNull()
+            annotation.getIntent() !== INTENTS.FreeTextCallout.engine || annotation.getObject().get('CL').isNull()
                 ? Option.none()
                 : Option.fromNullOr(annotation.getCalloutLine()).pipe(
                       Option.map((line) => line.map(Point.fromTuple)),

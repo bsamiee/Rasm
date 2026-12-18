@@ -61,7 +61,7 @@ const plates = Effect.fn('Separations.plates')(function* (bytes: Uint8Array, opt
         ),
     );
     const indices = Option.getOrElse(selected, () => composites.map((_, index) => index));
-    yield* Array.match(indices.slice(composites.length), { onEmpty: () => Effect.void, onNonEmpty: (missing) => new Cause.NoSuchElementError(`page indices ${missing.join(', ')} outside 0..${composites.length - 1}`) });
+    yield* Array.match(indices.slice(composites.length), { onEmpty: () => Effect.void, onNonEmpty: (missing) => new Cause.NoSuchElementError(`page indices ${missing.join(', ')} outside the document`) });
     return Array.zipWith(composites, indices, ({ ordinal, tiff }, page) => ({ page, composite: tiff, plates: separations.flatMap((entry) => (entry.ordinal === ordinal ? [{ plate: entry.plate, tiff: entry.tiff }] : [])) }));
 });
 

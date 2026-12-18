@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-pdf",
     "private": true,
-    "description": "@rasm/pdf suites over core assembly, QPDF, signatures, encryption, inspection, raster, text, interchange, structure, prepress, conformance, OCR, and typesetting",
+    "description": "PDF reading, assembly, content, interactive, interchange, conformance, conversion, OCR, prepress, protection, and worker suites",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -17,7 +17,6 @@
         "@types/node": "catalog:",
         "@types/whatwg-mimetype": "catalog:",
         "effect": "catalog:",
-        "kura-pdf-wasm": "catalog:",
         "mupdf": "catalog:",
         "pkijs": "catalog:",
         "ppu-paddle-ocr": "catalog:",

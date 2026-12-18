@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
-import type { LinkDestType, OutlineIterator, PDFDocument } from 'mupdf';
+import type { LinkDestType, OutlineIterator, PDFDocument, PDFObject } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
@@ -12,6 +12,7 @@ type Encoded = Schema.Struct.Encoded<typeof fields> & { readonly children: reado
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ENGINE = { _tag: 'Engine', engine: 'mupdf' } as const satisfies PdfError['reason'];
+const PERCENT = 100;
 const STYLES = { Decimal: 'PAGE_LABEL_DECIMAL', RomanUpper: 'PAGE_LABEL_ROMAN_UC', RomanLower: 'PAGE_LABEL_ROMAN_LC', LetterUpper: 'PAGE_LABEL_ALPHA_UC', LetterLower: 'PAGE_LABEL_ALPHA_LC' } as const satisfies Record<string, keyof typeof PDFDocument>;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -49,7 +50,7 @@ const decodeRanges = Schema.decodeEffect(Ranges);
 const finite = (value: number): Option.Option<number> => Option.liftPredicate(value, Number.Number.isFinite);
 
 const coordinates = View.match({
-    XYZ: ({ left = Number.Number.NaN, top = Number.Number.NaN, zoom = Number.Number.NaN }) => ({ x: left, y: top, zoom }),
+    XYZ: ({ left = Number.Number.NaN, top = Number.Number.NaN, zoom = Number.Number.NaN }) => ({ x: left, y: top, zoom: zoom * PERCENT }),
     Fit: () => ({}),
     FitB: () => ({}),
     FitH: ({ top = Number.Number.NaN }) => ({ y: top }),
@@ -80,7 +81,7 @@ const destination = (document: PDFDocument, link: string): Option.Option<typeof 
                             Option.getOrUndefined,
                         ),
                         ...finite(zoom).pipe(
-                            Option.map((scale) => ({ zoom: scale })),
+                            Option.map((scale) => ({ zoom: scale / PERCENT })),
                             Option.getOrUndefined,
                         ),
                         ...Option.all([finite(x), finite(y), finite(width), finite(height)]).pipe(
@@ -124,6 +125,24 @@ const place = (document: PDFDocument, iterator: OutlineIterator, items: readonly
     });
 };
 
+const fitBounds = (document: PDFDocument, holder: PDFObject, target: typeof Target.Type | undefined): void => {
+    [holder.get('Dest'), holder.get('A', 'D')]
+        .filter((held) => held.isArray() && Target.guards.Internal(target) && View.guards.FitB(target.view))
+        .forEach((held) => {
+            held.put(1, document.newName('FitB'));
+        });
+};
+
+const settle = (document: PDFDocument, owner: PDFObject, items: readonly Item[]): void => {
+    Array.zip(
+        Array.unfold(owner.get('First'), (entry) => Option.map(PdfObject.present(entry), (held) => [held, held.get('Next')] as const)),
+        items,
+    ).forEach(([entry, { target, children }]) => {
+        fitBounds(document, entry, target);
+        settle(document, entry, children);
+    });
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Navigation = {
@@ -146,6 +165,9 @@ const Navigation = {
                         iterator.delete();
                     });
                 place(document, iterator, items);
+                Option.toArray(PdfObject.present(document.getTrailer().get('Root', 'Outlines'))).forEach((outlines) => {
+                    settle(document, outlines, items);
+                });
             },
             catch: PdfError.from(ENGINE, 'outline'),
         });
@@ -198,7 +220,14 @@ const Navigation = {
     link: Effect.fn('Navigation.link')(function* (document: PDFDocument, index: number, { bounds, target }: { readonly bounds: Box; readonly target: typeof Target.Type }) {
         yield* Document.ensurePages(document, pages(target));
         const page = yield* Document.page(document, index);
-        yield* Effect.try({ try: () => page.createLink(Document.box.set(bounds), uri(document, target)), catch: PdfError.from(ENGINE, `page ${index + 1} link`) });
+        yield* Effect.try({
+            try: () => {
+                page.createLink(Document.box.set(bounds), uri(document, target));
+                const annotations = page.getObject().get('Annots');
+                fitBounds(document, annotations.get(annotations.length - 1), target);
+            },
+            catch: PdfError.from(ENGINE, `page ${index + 1} link`),
+        });
     }, Effect.scoped),
 } as const;
 

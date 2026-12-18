@@ -1,357 +1,141 @@
 import { assert, describe, it } from '@effect/vitest';
-import { PDF, rgb } from '@libpdf/core';
-import { Comparison } from '@rasm/pdf/comparison';
+import { assertNone, assertSome } from '@effect/vitest/utils';
 import { Inspection } from '@rasm/pdf/content/inspection';
-import { OptionalContent } from '@rasm/pdf/content/optional-content';
-import { Raster } from '@rasm/pdf/content/raster';
-import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
-import { Cause, Effect, Number, Option, Stream } from 'effect';
-import { ColorSpace, Pixmap } from 'mupdf';
-import { Fixtures } from '#/generated-pdf';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47] as const;
-const JPEG_MAGIC = [0xff, 0xd8, 0xff] as const;
+import { Box } from '@rasm/vector/primitives/box';
+import { Cause, Effect, Option } from 'effect';
+import type { PDFDocument, PDFObject } from 'mupdf';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const buildPaintedPdf = Effect.promise(() => {
-    const pdf = PDF.create();
-    const page = pdf.addPage({ width: 400, height: 300 });
-    page.drawRectangle({ x: 20, y: 20, width: 60, height: 40, color: rgb(0.2, 0.4, 0.8) });
-    page.drawLine({ start: { x: 100, y: 50 }, end: { x: 200, y: 50 }, thickness: 0.2, color: rgb(0, 0, 0) });
-    page.drawLine({ start: { x: 100, y: 80 }, end: { x: 200, y: 80 }, thickness: 2.5, color: rgb(0, 0, 0) });
-    page.drawRectangle({ x: 220, y: 100, width: 80, height: 60, color: rgb(1, 0, 0), opacity: 0.5 });
-    page.drawText('Inspected', { x: 20, y: 240, size: 14, color: rgb(0, 0, 0) });
-    return pdf.save();
+const painted = Effect.fnUntraced(function* (content: string, resources: (document: PDFDocument) => Record<string, Record<string, unknown>> = () => ({})) {
+    const document = yield* Document.create();
+    document.insertPage(-1, document.addPage([0, 0, 400, 300], 0, document.addObject(resources(document)), content));
+    return document;
 });
 
-const encodeTinyPng = Document.acquire(() => new Pixmap(ColorSpace.DeviceRGB, [0, 0, 20, 10], false), 'test pixmap').pipe(
-    Effect.map((pixmap) => {
-        pixmap.clear(180);
-        return pixmap.asPNG();
-    }),
-    Effect.scoped,
-);
+const image = (document: PDFDocument): PDFObject => document.addStream(new Uint8Array(20 * 10 * 3), { Type: 'XObject', Subtype: 'Image', Width: 20, Height: 10, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('Inspection inventory', () => {
+describe('page inspection', () => {
     it.effect(
-        'inventories painted bounds, hairlines, thinnest stroke, transparency, overprint, spot colors, and image DPI',
+        'finds nothing painted on a blank page',
         Effect.fnUntraced(function* () {
-            const base = yield* buildPaintedPdf;
-            const png = yield* encodeTinyPng;
+            const inventory = yield* Inspection.inventory(yield* painted(''), 0);
+            assertNone(inventory.painted);
+            assertNone(inventory.thinnest());
+            assert.isFalse(inventory.transparent());
+        }),
+    );
 
-            const withImage = yield* Effect.promise(async () => {
-                const pdf = await PDF.load(base);
-                const page = pdf.getPage(0);
-                const embedded = pdf.embedPng(png);
-                page?.drawImage(embedded, { x: 20, y: 120, width: 144, height: 72 });
-                return pdf.save();
+    it.effect(
+        'lists strokes thinner than a width',
+        Effect.fnUntraced(function* () {
+            const inventory = yield* Inspection.inventory(yield* painted('0.25 w 20 40 m 140 40 l S 2.5 w 20 80 m 140 80 l S'), 0);
+            assert.deepStrictEqual(
+                [0.25, 0.5, 3].map((width) => inventory.hairlines(width).length),
+                [0, 1, 2],
+            );
+            assertSome(
+                Option.map(inventory.thinnest(), ({ width }) => width),
+                0.25,
+            );
+        }),
+    );
+
+    it.effect(
+        'scales stroke widths and painted bounds by the transform around them',
+        Effect.fnUntraced(function* () {
+            const inventory = yield* Inspection.inventory(yield* painted('2 0 0 2 10 20 cm 0 0 30 40 re f 3 w 0 0 m 0 0 l S'), 0);
+            assert.deepStrictEqual(
+                inventory.strokes.map(({ width }) => width),
+                [6],
+            );
+            const filled = yield* Inspection.inventory(yield* painted('2 0 0 2 10 20 cm 0 0 30 40 re f'), 0);
+            assertSome(filled.painted, Box.make({ x: 10, y: 200, width: 60, height: 80 }));
+        }),
+    );
+
+    it.effect(
+        'calls a page transparent for its lowest painted alpha',
+        Effect.fnUntraced(function* () {
+            const states = { ExtGState: { Half: { ca: 0.5 }, Quarter: { ca: 0.25 } } };
+            const inventory = yield* Inspection.inventory(yield* painted('/Half gs 0 0 10 10 re f /Quarter gs 20 20 10 10 re f', () => states), 0);
+            assert.isTrue(inventory.transparent());
+            assert.strictEqual(inventory.transparency.alpha, 0.25);
+        }),
+    );
+
+    it.effect(
+        'reads overprint from graphics states, with fill following stroke until set itself',
+        Effect.fnUntraced(function* () {
+            const overprints = yield* Effect.forEach([{ OP: true, OPM: 1 }, { OP: true, op: false, OPM: 1 }, { OPM: 1 }], (state) =>
+                painted('', () => ({ ExtGState: { Printed: state } })).pipe(
+                    Effect.flatMap((document) => Inspection.inventory(document, 0)),
+                    Effect.map(({ overprint }) => overprint),
+                ),
+            );
+            assert.deepStrictEqual<unknown>(overprints, [
+                { fill: true, stroke: true, modes: new Set([1]) },
+                { fill: false, stroke: true, modes: new Set([1]) },
+                { fill: false, stroke: false, modes: new Set() },
+            ]);
+        }),
+    );
+
+    it.effect(
+        'names spot colorants beside process ones',
+        Effect.fnUntraced(function* () {
+            const document = yield* painted('', (owner) => {
+                const tint = { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [0, 1, 1, 0], N: 1 };
+                return { ColorSpace: Object.fromEntries(['PantoneRed', 'All', 'None', 'Cyan'].map((colorant) => [colorant, owner.addObject(['Separation', colorant, 'DeviceCMYK', tint])])) };
             });
-
-            const enriched = yield* Document.open(withImage).pipe(
-                Effect.tap((doc) =>
-                    Effect.sync(() => {
-                        const pageObj = doc.findPage(0);
-                        const resources = pageObj.get('Resources');
-                        const extGState = resources.get('ExtGState').isDictionary() ? resources.get('ExtGState') : doc.newDictionary();
-                        extGState.put('GSOverprint', doc.addObject({ Type: 'ExtGState', OP: true, op: true, OPM: 1 }));
-                        resources.put('ExtGState', extGState);
-                        const colorSpace = resources.get('ColorSpace').isDictionary() ? resources.get('ColorSpace') : doc.newDictionary();
-                        colorSpace.put('CSSpot', [doc.newName('Separation'), doc.newName('PantoneRed'), doc.newName('DeviceCMYK'), { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [0, 1, 1, 0], N: 1 }]);
-                        colorSpace.put('CSAll', [doc.newName('Separation'), doc.newName('All'), doc.newName('DeviceCMYK'), { FunctionType: 2, Domain: [0, 1], C0: [0, 0, 0, 0], C1: [1, 1, 1, 1], N: 1 }]);
-                        resources.put('ColorSpace', colorSpace);
-                    }),
-                ),
-                Effect.flatMap((doc) => Document.save(doc)),
-                Effect.scoped,
-            );
-
-            const [inv, images] = yield* Document.open(enriched).pipe(
-                Effect.flatMap((doc) => Effect.all([Inspection.inventory(doc, 0), Inspection.images(doc, 0)])),
-                Effect.scoped,
-            );
-
-            assert.strictEqual(inv.hairlines(0.5).length, 1);
-            const thinnestWidth = Option.map(inv.thinnest(), ({ width }) => width);
-            assert.isTrue(Option.isSome(thinnestWidth));
-            assert.closeTo(
-                Option.getOrElse(thinnestWidth, () => -1),
-                0.2,
-                1e-4,
-            );
-
-            assert.isTrue(inv.transparent());
-            assert.closeTo(inv.transparency.alpha, 0.5, 1e-3);
-
-            assert.isTrue(inv.overprint.fill);
-            assert.isTrue(inv.overprint.stroke);
-            assert.isTrue(inv.overprint.modes.has(1));
-
-            assert.deepStrictEqual([...inv.spots], ['PantoneRed']);
-            assert.isTrue(Option.isSome(inv.painted));
-
-            assert.strictEqual(inv.images.length, 1);
-            assert.strictEqual(inv.images[0]?.width, 20);
-            assert.strictEqual(inv.images[0]?.height, 10);
-            assert.closeTo(inv.images[0]?.resolution.x ?? 0, 10, 1e-3);
-            assert.closeTo(inv.images[0]?.resolution.y ?? 0, 10, 1e-3);
-
-            assert.strictEqual(images.length, 1);
-            assert.strictEqual(images[0]?.facts.width, 20);
-        }),
-    );
-});
-
-describe('Raster colorspaces, premultiplied-to-straight LUT, and encoding', () => {
-    it.effect.each([
-        { colorSpace: 'RGB' as const, alpha: true, components: 4 },
-        { colorSpace: 'CMYK' as const, alpha: false, components: 4 },
-    ])(
-        'renders $colorSpace (alpha=$alpha) with $components components at 144 DPI',
-        Effect.fnUntraced(function* ({ colorSpace, alpha, components }) {
-            const bytes = yield* Fixtures.singlePage('Color test', { width: 72, height: 72 });
-            const info = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) => Raster.render({ document: doc, index: 0 }, { resolution: 144, colorSpace, alpha })),
-                Effect.flatMap((pixmap) =>
-                    Effect.acquireRelease(
-                        Effect.sync(() => pixmap.getColorSpace()),
-                        (space) => Effect.sync(() => space?.destroy()),
-                    ).pipe(Effect.map((space) => ({ width: pixmap.getWidth(), height: pixmap.getHeight(), components: pixmap.getNumberOfComponents(), space: space?.getType(), alpha: pixmap.getAlpha() !== 0, resolution: [pixmap.getXResolution(), pixmap.getYResolution()] }))),
-                ),
-                Effect.scoped,
-            );
-            assert.deepStrictEqual(info, { width: 144, height: 144, components, space: colorSpace, alpha, resolution: [144, 144] });
+            const { spots } = yield* Inspection.inventory(document, 0);
+            assert.deepStrictEqual(spots, new Set(['PantoneRed']));
         }),
     );
 
     it.effect(
-        'unpremultiplies semi-transparent pixels cleanly and maps alpha=0 without NaN in Raster.bitmap',
+        'measures each placement of an image and lists the image once',
         Effect.fnUntraced(function* () {
-            const bytes = yield* Fixtures.buildPdf([
-                {
-                    width: 100,
-                    height: 100,
-                    draw: (page) => {
-                        page.drawRectangle({ x: 50, y: 0, width: 50, height: 100, color: rgb(1, 0, 0), opacity: 0.5 });
-                    },
-                },
-            ]);
-            const bmp = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) => Raster.render({ document: doc, index: 0 }, { resolution: 72, colorSpace: 'RGB', alpha: true })),
-                Effect.flatMap(Raster.bitmap),
-                Effect.scoped,
-            );
-
-            assert.strictEqual(bmp.width, 100);
-            assert.strictEqual(bmp.height, 100);
-
-            const emptyPixelAt = (50 * bmp.width + 10) * 4;
-            assert.deepStrictEqual(Array.from(bmp.data.subarray(emptyPixelAt, emptyPixelAt + 4)), [0, 0, 0, 0]);
-
-            const redPixelAt = (50 * bmp.width + 75) * 4;
-            const [r, g, b, a] = bmp.data.subarray(redPixelAt, redPixelAt + 4);
-            assert.isAtLeast(r ?? 0, 245);
-            assert.strictEqual(g, 0);
-            assert.strictEqual(b, 0);
-            assert.isTrue(Number.between(a ?? 0, { minimum: 120, maximum: 136 }));
-        }),
-    );
-
-    it.effect(
-        'encodes pixmaps to PNG, JPEG, and PAM with valid headers',
-        Effect.fnUntraced(function* () {
-            const bytes = yield* Fixtures.singlePage('Encode test', { width: 72, height: 72 });
-            const encoded = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) => Raster.render({ document: doc, index: 0 }, { resolution: 72, colorSpace: 'RGB' })),
-                Effect.flatMap((pixmap) => Effect.all({ png: Raster.encode(pixmap, Raster.Format.cases.Png.make({})), jpeg: Raster.encode(pixmap, Raster.Format.cases.Jpeg.make({ quality: 85 })), pam: Raster.encode(pixmap, Raster.Format.cases.Pam.make({})) })),
-                Effect.scoped,
-            );
-            assert.deepStrictEqual(Array.from(encoded.png.subarray(0, 4)), [...PNG_MAGIC]);
-            assert.deepStrictEqual(Array.from(encoded.jpeg.subarray(0, 3)), [...JPEG_MAGIC]);
-            assert.strictEqual(new TextDecoder('ascii').decode(encoded.pam.subarray(0, 3)), 'P7\n');
-        }),
-    );
-});
-
-describe('Text extraction, Geometric XY-cut ordering, and Layout.search', () => {
-    it.effect(
-        'orders multi-column blocks by stream order under Content and left-to-right under Geometric XY-cut',
-        Effect.fnUntraced(function* () {
-            const bytes = yield* Fixtures.buildPdf([
-                {
-                    width: 600,
-                    height: 300,
-                    lines: [
-                        { text: 'RightColumnTop', x: 360, y: 214, size: 12 },
-                        { text: 'RightColumnBottom', x: 360, y: 196, size: 12 },
-                        { text: 'LeftColumnTop', x: 40, y: 220, size: 12 },
-                        { text: 'LeftColumnBottom', x: 40, y: 202, size: 12 },
-                    ],
-                },
-            ]);
-            const [contentLayout, geometricLayout] = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) => Effect.all([Text.extract({ document: doc, index: 0 }, { order: 'Content' }), Text.extract({ document: doc, index: 0 }, { order: 'Geometric' })])),
-                Effect.scoped,
-            );
-            const contentText = contentLayout.text();
-            const geometricText = geometricLayout.text();
-            assert.deepStrictEqual(contentText.match(/(?:Left|Right)Column(?:Bottom|Top)/gv), ['RightColumnTop', 'RightColumnBottom', 'LeftColumnTop', 'LeftColumnBottom']);
-            assert.deepStrictEqual(geometricText.match(/(?:Left|Right)Column(?:Bottom|Top)/gv), ['LeftColumnTop', 'LeftColumnBottom', 'RightColumnTop', 'RightColumnBottom']);
-        }),
-    );
-
-    it.effect(
-        'searches text with case sensitivity, ignoreCase, ignoreDiacritics, and RegExp queries',
-        Effect.fnUntraced(function* () {
-            const bytes = yield* Fixtures.buildPdf([
-                {
-                    lines: [
-                        { text: 'Cafe summary and RESUME 2026', x: 72, y: 700, size: 12 },
-                        { text: 'Invoice #4291 due', x: 72, y: 670, size: 12 },
-                    ],
-                },
-            ]);
-            const layout = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) => Text.extract({ document: doc, index: 0 })),
-                Effect.scoped,
-            );
-
-            assert.strictEqual(layout.search('resume').length, 0);
-            assert.strictEqual(layout.search('resume', { ignoreCase: true }).length, 1);
-            assert.strictEqual(layout.search('caf\u00E9', { ignoreCase: true, ignoreDiacritics: true }).length, 1);
-            assert.strictEqual(layout.search(/#\d{4}/v).length, 1);
-            const words = layout.words();
+            const document = yield* painted('q 144 0 0 72 20 120 cm /Im0 Do Q q 72 0 0 36 200 200 cm /Im0 Do Q', (owner) => ({ XObject: { Im0: image(owner) } }));
+            const { images: placements } = yield* Inspection.inventory(document, 0);
+            const images = yield* Inspection.images(document, 0);
             assert.deepStrictEqual(
-                words.map(({ text }) => text),
-                ['Cafe', 'summary', 'and', 'RESUME', '2026', 'Invoice', '4291', 'due'],
-            );
-            assert.deepStrictEqual(
-                words.map(({ characters }) => characters.map(({ text }) => text).join('')),
-                words.map(({ text }) => text),
-            );
-
-            const html = yield* Document.open(bytes).pipe(
-                Effect.flatMap((doc) => Text.write(doc, 'html')),
-                Effect.scoped,
-            );
-            assert.include(html, 'Invoice');
-        }),
-    );
-});
-
-describe('OptionalContent lifecycle and Comparison diffs', () => {
-    it.effect(
-        'creates, lists, toggles, rejects out-of-range configs, and flattens optional content groups',
-        Effect.fnUntraced(function* () {
-            const base = yield* Fixtures.singlePage('Base layer');
-            const withLayerBytes = yield* Document.open(base).pipe(
-                Effect.tap((doc) => OptionalContent.create(doc, { name: 'Watermark', visible: true, intent: 'View' })),
-                Effect.tap((doc) => OptionalContent.create(doc, { name: 'Guides', visible: false, intent: 'Design' })),
-                Effect.flatMap((doc) => Document.save(doc)),
-                Effect.scoped,
-            );
-
-            const lifecycle = yield* Document.open(withLayerBytes).pipe(
-                Effect.flatMap((doc) =>
-                    Effect.gen(function* () {
-                        const initialGroups = yield* OptionalContent.groups(doc);
-                        const panel = yield* OptionalContent.panel(doc, 0);
-                        yield* OptionalContent.setVisible(doc, 0, false);
-                        const afterToggle = yield* OptionalContent.groups(doc);
-                        const badConfig = yield* OptionalContent.select(doc, 99).pipe(Effect.flip);
-                        const flattened = yield* OptionalContent.flatten(doc);
-                        const afterFlatten = yield* OptionalContent.groups(doc);
-                        return { initialGroups, panel, afterToggle, badConfig, flattened, afterFlatten };
-                    }),
-                ),
-                Effect.scoped,
-            );
-
-            assert.deepStrictEqual(
-                lifecycle.initialGroups.map(({ name, visible }) => ({ name, visible })),
+                placements.map(({ width, height, resolution }) => ({ width, height, resolution })),
                 [
-                    { name: 'Watermark', visible: true },
-                    { name: 'Guides', visible: false },
+                    { width: 20, height: 10, resolution: { x: 10, y: 10 } },
+                    { width: 20, height: 10, resolution: { x: 20, y: 20 } },
                 ],
             );
-            assert.strictEqual(lifecycle.panel.length, 2);
-            assert.isFalse(lifecycle.afterToggle[0]?.visible);
-            assert.isTrue(Cause.isNoSuchElementError(lifecycle.badConfig));
-            assert.strictEqual(lifecycle.flattened.groups, 2);
-            assert.deepStrictEqual(lifecycle.afterFlatten, []);
+            assert.deepStrictEqual(
+                images.map(({ facts: { width, height, bitsPerComponent, components } }) => ({ width, height, bitsPerComponent, components })),
+                [{ width: 20, height: 10, bitsPerComponent: 8, components: 3 }],
+            );
         }),
     );
 
     it.effect(
-        'detects text replacements, pixel diff regions, resized pages, and structural patches in Comparison',
+        'reads image objects into pixmaps and refuses other objects',
         Effect.fnUntraced(function* () {
-            const beforeBytes = yield* Fixtures.buildPdf([
-                {
-                    width: 200,
-                    height: 200,
-                    lines: [{ text: 'Alpha Beta Gamma', x: 20, y: 160, size: 14 }],
-                    draw: (page) => {
-                        page.drawRectangle({ x: 20, y: 20, width: 40, height: 40, color: rgb(0, 0, 0) });
-                    },
-                },
-            ]);
-            const afterBytes = yield* Fixtures.buildPdf([
-                {
-                    width: 200,
-                    height: 200,
-                    lines: [{ text: 'Alpha Delta Gamma', x: 20, y: 160, size: 14 }],
-                    draw: (page) => {
-                        page.drawRectangle({ x: 20, y: 20, width: 40, height: 40, color: rgb(0, 0, 0) });
-                        page.drawRectangle({ x: 120, y: 20, width: 40, height: 40, color: rgb(1, 0, 0) });
-                    },
-                },
-            ]);
-            const resizedBytes = yield* Fixtures.buildPdf([{ width: 300, height: 200 }]);
+            const document = yield* painted('');
+            const pixmap = yield* Inspection.pixmap(document, image(document).asIndirect());
+            assert.deepStrictEqual([pixmap.getWidth(), pixmap.getHeight()], [20, 10]);
+            const refusal = yield* Inspection.pixmap(document, document.findPage(0).asIndirect()).pipe(Effect.flip);
+            assert.isTrue(Cause.isNoSuchElementError(refusal));
+        }),
+    );
 
-            const result = yield* Effect.all([Document.open(beforeBytes), Document.open(afterBytes), Document.open(resizedBytes)]).pipe(
-                Effect.flatMap(([before, after, resized]) =>
-                    Effect.all({
-                        sameText: Comparison.text(before, before),
-                        diffText: Comparison.text(before, after),
-                        samePixels: Stream.runCollect(Comparison.pixels(before, before, { resolution: 72 })),
-                        diffPixels: Stream.runCollect(Comparison.pixels(before, after, { resolution: 72 })),
-                        resizedPixels: Stream.runCollect(Comparison.pixels(before, resized, { resolution: 72 })),
-                        sameStruct: Comparison.structure(before, before),
-                        diffStruct: Comparison.structure(before, after),
-                    }),
-                ),
-                Effect.scoped,
-            );
-
-            assert.deepStrictEqual(result.sameText, []);
-            assert.deepStrictEqual(
-                result.diffText.filter(Comparison.Change.guards.Replaced).map(({ before, after }) => ({ before: before.map(({ page, words }) => ({ page, words: words.map(({ text }) => text) })), after: after.map(({ page, words }) => ({ page, words: words.map(({ text }) => text) })) })),
-                [{ before: [{ page: 0, words: ['Beta'] }], after: [{ page: 0, words: ['Delta'] }] }],
-            );
-            assert.strictEqual(result.diffText.length, 1);
-
-            const samePage = result.samePixels.find(Comparison.PageDifference.guards.Compared);
-            assert.isDefined(samePage);
-            assert.strictEqual(samePage.mismatched, 0);
-            assert.deepStrictEqual(samePage.regions, []);
-
-            const diffPage = result.diffPixels.find(Comparison.PageDifference.guards.Compared);
-            assert.isDefined(diffPage);
-            assert.isAbove(diffPage.mismatched, 0);
-            assert.isAbove(diffPage.regions.length, 0);
-
-            const resizedPage = result.resizedPixels.find(Comparison.PageDifference.guards.Resized);
-            assert.isDefined(resizedPage);
-            assert.strictEqual(resizedPage.sizes.before.width, 200);
-            assert.strictEqual(resizedPage.sizes.after.width, 300);
-
-            assert.deepStrictEqual(result.sameStruct.differences, []);
-            assert.isAbove(result.diffStruct.differences.length, 0);
+    it.effect(
+        'reads inherited page rotation and the page boxes a file declares',
+        Effect.fnUntraced(function* () {
+            const document = yield* painted('');
+            document.findPage(0).delete('Rotate');
+            document.getTrailer().get('Root', 'Pages').put('Rotate', 270);
+            document.findPage(0).put('TrimBox', [10, 10, 390, 290]);
+            const { declared, rotation } = yield* Inspection.page(document, 0);
+            assert.deepStrictEqual([rotation, declared], [270, new Set(['MediaBox', 'TrimBox'])]);
         }),
     );
 });

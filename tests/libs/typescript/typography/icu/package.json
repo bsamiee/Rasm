@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-icu",
     "private": true,
-    "description": "@rasm/icu WebAssembly boolean coercion, iterators, Unicode 17 line segmentation, and SEA dictionary suites",
+    "description": "ICU4X WebAssembly bindings, Unicode 17 line breaking, and dictionary suites",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",

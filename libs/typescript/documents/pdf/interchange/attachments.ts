@@ -54,7 +54,7 @@ const withdraw = (document: PDFDocument, specification: PDFObject, name: string)
             },
         },
     );
-    [catalog.get('Collection')]
+    Option.toArray(PdfObject.present(catalog.get('Collection')))
         .filter((collection) => Option.contains(PdfObject.text(collection.get('D')), name))
         .forEach((collection) => {
             collection.delete('D');

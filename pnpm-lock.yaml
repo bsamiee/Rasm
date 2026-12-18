@@ -5415,9 +5415,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=59c76d35bf28d09f9a24f6efe1ab9ad8a5fc563e447504478dcb4fa8d486730b)
-      kura-pdf-wasm:
-        specifier: 'catalog:'
-        version: 1.4.1(patch_hash=5feea3475166eb00bbdf98beb184edb2a0e3dc706cbf27a28b06f6a46712a5b5)
       mupdf:
         specifier: 'catalog:'
         version: 1.28.6(patch_hash=5dae658db69b1203c67aede5a3366745d7e50f820c7c3a0ab87bfd71088669dc)

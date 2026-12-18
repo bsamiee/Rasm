@@ -1,0 +1,51 @@
+import { assert } from '@effect/vitest';
+import createQpdf from '@neslinesli93/qpdf-wasm';
+import { Chunk, Effect, MutableRef, Option, Predicate, Record, Schema } from 'effect';
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+const Report = Schema.fromJsonString(
+    Schema.StructWithRest(Schema.Struct({ qpdf: Schema.Tuple([Schema.Unknown, Schema.Record(Schema.String, Schema.Union([Schema.Struct({ value: Schema.Unknown }), Schema.Struct({ stream: Schema.Struct({ dict: Schema.Unknown }) })]))]) }), [Schema.Record(Schema.String, Schema.Unknown)]),
+);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeReport = Schema.decodeEffect(Report);
+
+const run = (bytes: Uint8Array, ...args: readonly string[]): Effect.Effect<string> =>
+    Effect.promise(async () => {
+        const printed = MutableRef.make(Chunk.empty<string>());
+        const print = (line: string) => {
+            MutableRef.update(printed, Chunk.append(line));
+        };
+        const module = await createQpdf({ print, printErr: print });
+        module.FS.writeFile('input.pdf', bytes);
+        const code = module.callMain(['input.pdf', ...args]);
+        const output = printed.pipe(MutableRef.get, Chunk.toReadonlyArray).join('\n');
+        assert.strictEqual(code, 0, output);
+        return output;
+    });
+
+const qpdf = Effect.fnUntraced(function* (bytes: Uint8Array, password = '') {
+    yield* run(bytes, `--password=${password}`, '--check');
+    const {
+        qpdf: [, objects],
+        ...sections
+    } = yield* run(bytes, `--password=${password}`, '--json=2').pipe(Effect.flatMap(decodeReport), Effect.orDie);
+    const object = (key: string) => Option.map(Record.get(objects, key), (held) => ('value' in held ? held.value : held.stream.dict));
+    return (...path: readonly (string | number)[]): unknown =>
+        path.reduce<unknown>(
+            (owner, key) => {
+                const held = Predicate.hasProperty(owner, key) ? owner[key] : undefined;
+                return Option.liftPredicate(held, Predicate.isString).pipe(
+                    Option.flatMap((reference) => object(`obj:${reference}`)),
+                    Option.getOrElse(() => held),
+                );
+            },
+            { ...sections, trailer: Option.getOrUndefined(object('trailer')) },
+        );
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { qpdf };

@@ -260,6 +260,7 @@ class Layout extends Schema.Class<Layout, { readonly brand: unique symbol }>('La
                 .map(Struct.get('text'))
                 .join('')
                 .matchAll(pattern)
+                .filter(([matched]) => String.isNonEmpty(matched))
                 .map((match) => Array.filterMap(units, ({ start, end, place }) => (start < match.index + match[0].length && end > match.index ? Result.fromOption(place, Function.constVoid) : Result.failVoid)))
                 .filter((places) => Array.isArrayNonEmpty(places))
                 .map((places) =>
