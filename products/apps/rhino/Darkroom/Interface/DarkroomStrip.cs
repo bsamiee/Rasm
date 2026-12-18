@@ -50,8 +50,8 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
     public static Option<StripLayout> Of(SessionView session)
         => session.Stage.Regions.Head.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size) switch {
             not { Width: > 0f and < float.PositiveInfinity, Height: >= 330f and < float.PositiveInfinity } => None,
-            ({ Width: < 600f } or { Height: < 420f }) and var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 42f, 36f, 104f, 34f, 10f, 8f)),
-            var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 54f, 48f, 144f, 40f, 70f, 14f)),
+            ({ Width: < 600f } or { Height: < 420f }) and var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 42f, 27f, 104f, 34f, 10f, 8f)),
+            var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 54f, 34f, 144f, 40f, 70f, 14f)),
         };
 
     public Metric Margin(SolvedTheme theme) => new Metric.Points(float.Max(0f, Bottom - theme.Points(Gap.Float)));
@@ -116,7 +116,7 @@ internal static class DarkroomStrip {
     private static readonly StyleSheet s_film = new([
             (s_surface, DarkroomPanes.Frost with {
                 Lengths = [
-                    (StyleLength.Radius, new Metric.Points(7f)), (StyleLength.Inset, new Metric.Points(StripLayout.Inset)),
+                    (StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Inset, new Metric.Points(StripLayout.Inset)),
                     (StyleLength.Gap, new Metric.Points(StripLayout.Inset)),
                 ],
                 Transition = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(420), Easing.Validated(0.32d, 0.72d, 0.2d, 1d).ThrowIfFail()),
@@ -132,7 +132,12 @@ internal static class DarkroomStrip {
                 Clip = Clipping.Content,
                 Lengths = [(StyleLength.Radius, new Metric.Points(2f))],
                 States = [
-                    (StyleState.Chosen, ViewStyle.Unpainted),
+                    (StyleState.Chosen, new ViewStyle {
+                        Within = [(StyleRole.OverlayCaption, new ViewStyle {
+                            Strokes = Seq(new Stroke(new ColorValue.Fixed(new Unicolour("#FFFFFF")) { Alpha = Fraction.Create(0.86f) })),
+                            Lengths = [(StyleLength.Stroke, new Metric.Points(1f)), (StyleLength.Radius, new Metric.Points(2f))],
+                        })],
+                    }),
                     (StyleState.Muted, new ViewStyle { Opacity = Fraction.Create(0.28f) }),
                     (StyleState.Refused, new ViewStyle {
                         Strokes = Seq(new Stroke(new ColorValue.Fixed(new Unicolour("#FF6242")))),
@@ -155,6 +160,7 @@ internal static class DarkroomStrip {
             Content = static (snapshot, session, theme, _) => snapshot.Targets.Head.Bind(room => room.Strip(session).Bind(content => StripLayout.Of(session)
                 .Map(layout => Seq<Row<DarkroomState>>(Row.Show<DarkroomState>(Label(content), _ => Film(room, content, layout, snapshot, session, theme)))))).IfNone([]),
         }) {
+        Style = new(StyleRole.Flex),
         Tier = Tier.Strip,
         Shown = static (room, session) => room.Strip(session).IsSome,
     };
@@ -215,7 +221,7 @@ internal static class DarkroomStrip {
         });
 
     private static Command<DarkroomState> Lay(StripSource source)
-        => Row.Change(DarkroomWords.Write(LocalText.Culture, "Strip.Lay"),
+        => Row.Change(DarkroomWords.Write(LocalText.Culture, source is StripSource.Strengths ? "Strip.CompareSteps" : "Strip.Compare"),
             (DarkroomState room) => (room.Walled ? room.ShutWall() : room).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source))))) with {
             Icon = DarkroomPanes.IconFor("Strip"),
         };
@@ -229,45 +235,50 @@ internal static class DarkroomStrip {
 
     // --- [LOOKS]
 
-    private static CollectionView<Looks.Look.Stack> Looks(DarkroomState room, StripLayout layout, Option<Key> hover) {
+    private static CollectionView<Option<Looks.Look.Stack>> Looks(DarkroomState room, StripLayout layout, Option<Key> hover) {
         CultureInfo culture = LocalText.Culture;
         Option<Guid> active = SelectedLook(room);
-        Option<Guid> edited = room.Walled ? None : active;
+        Key original = new Key.Named(nameof(PictureReading.Frame));
+        Seq<Option<Looks.Look.Stack>> saved = room.Looks.Stacks.Map(static look => Some(look));
+        Seq<Option<Looks.Look.Stack>> cards = active.IsSome ? saved : saved.Insert(0, Option<Looks.Look.Stack>.None);
+        Key Identity(Option<Looks.Look.Stack> item) => item.Map(static look => DarkroomInterface.KeyOf(look.Id)).IfNone(original);
         return Frames(
-            new Key.Named(nameof(StripContent.Looks)), room.Looks.Stacks, static look => DarkroomInterface.KeyOf(look.Id), active.Map(DarkroomInterface.KeyOf), hover,
-            look => new Item<Looks.Look.Stack>(look.Name) {
-                Picture = Some<ItemPicture>(new ItemPicture.Live((room.Picture.Frame, room.Picture.Revision, room.Stack, look, edited), size => RenderPicture.Frame(
-                    PictureCache.Of(room.Document), room, edited == Some(look.Id) ? room.Stack : look.On(room.Stack), None,
-                    layout.Rendered(room, room.Looks.Stacks.Count).IfNone(size)))),
-                Actions = [
-                    Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Strip.Apply"), held => ChooseLook(room, held)),
-                    Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Strip.Compare"), _ => DarkroomState.Write(room.Document, view =>
+            new Key.Named(nameof(StripContent.Looks)), cards, Identity, active.Map(DarkroomInterface.KeyOf) || Some(original), hover,
+            item => new Item<Option<Looks.Look.Stack>>(item.Map(static look => look.Name).IfNone(() => DarkroomWords.Write(culture, "Light.AsRendered"))) {
+                Picture = Some<ItemPicture>(new ItemPicture.Live((room.Picture.Frame, room.Picture.Revision, room.Stack, item, active, room.Walled), size => RenderPicture.Frame(
+                    PictureCache.Of(room.Document), room, item.Filter(look => room.Walled || active != Some(look.Id)).Map(look => look.On(room.Stack)).IfNone(Fin.Succ(room.Stack)),
+                    None, layout.Rendered(room, cards.Count).IfNone(size)))),
+                Actions = item.Map(Actions).IfNone([]),
+            },
+            item => item.Map(look => ChooseLook(room, look)).IfNone(() => Preview(room, None)),
+            item => Preview(room, item.Bind(static look => look).Filter(held => active != Some(held.Id)).Map<PicturePreview>(static held => new PicturePreview.Look(held.Id))),
+            Some<Func<Option<Looks.Look.Stack>, Edit<string>, IO<Unit>>>((item, edit) => item.Filter(look => look.Place.Writable && edit.Phase == EditPhase.Commit)
+                .Map(look => IO.lift(edit.From(Some(look.Name))).Bind(name => EditLook(room, new LookEdit.Renamed(look.Id, name)))).IfNone(unitIO)));
+
+        Seq<Command<Option<Looks.Look.Stack>>> Actions(Looks.Look.Stack held) => [
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.Apply"), _ => ChooseLook(room, held)),
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.Compare"), _ => DarkroomState.Write(room.Document, view =>
                         (room with { View = view }).ShutWall().Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks())))).View)),
-                    Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Strip.All"), held => ApplySharedLook(room, held) >> DarkroomState.Write(room.Document, view =>
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.All"), _ => ApplySharedLook(room, held) >> DarkroomState.Write(room.Document, view =>
                         view with { Preview = None, Wall = new WallState.Every(view.Wall.Seen) })),
-                    Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Strip.Copy"), held =>
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.Copy"), _ =>
                         ViewRows.Page(room, DarkroomInterface.Picture) >> ApplySharedLook(room, held) >> DarkroomState.Write(room.Document, view =>
                             view with { Preview = None, Naming = Some(new LookDraft(DarkroomWords.Write(culture, "Look.Copy", ("look", held.Name)), LookPlace.Document)) })),
-                    .. Writable(look),
-                ],
-            },
-            look => ChooseLook(room, look),
-            look => Preview(room, look.Filter(held => active != Some(held.Id)).Map<PicturePreview>(static held => new PicturePreview.Look(held.Id))),
-            Some<Func<Looks.Look.Stack, Edit<string>, IO<Unit>>>((look, edit) => when(edit.Phase == EditPhase.Commit,
-                IO.lift(edit.From(Some(look.Name))).Bind(name => EditLook(room, new LookEdit.Renamed(look.Id, name)))).As()));
+                    .. Writable(held),
+        ];
 
-        Seq<Command<Looks.Look.Stack>> Writable(Looks.Look.Stack look)
-            => look.Place.Writable ? [
-                    Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Look.Rename"), held => DarkroomPanel.Asked(room.Document,
+        Seq<Command<Option<Looks.Look.Stack>>> Writable(Looks.Look.Stack held)
+            => held.Place.Writable ? [
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Look.Rename"), _ => DarkroomPanel.Asked(room.Document,
                             new Question<string>(DarkroomWords.Write(culture, "Look.Rename"), held.Name) { Accept = DarkroomWords.Write(culture, "Look.Rename") },
                             name => EditLook(room, new LookEdit.Renamed(held.Id, name)))),
-                    Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Look.MoveTo"), held => DarkroomPanel.Asked(room.Document,
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Look.MoveTo"), _ => DarkroomPanel.Asked(room.Document,
                         new Question<LookPlace>(DarkroomWords.Write(culture, "Look.MoveTo"), held.Place,
                         new Group<LookPlace>(Row.Choose<LookPlace, LookPlace>(DarkroomWords.Write(culture,
                             "Command.Place"), _ => room.Looks.SavePlaces, static (_, place) => place) with {
                             Face = static (_, place) => new Item<LookPlace>(DarkroomWords.Place(place, LocalText.Culture)),
                         })), place => EditLook(room, new LookEdit.Moved(held.Id, place)))),
-                    Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Look.Delete"), held => EditLook(room,
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Look.Delete"), _ => EditLook(room,
                         new LookEdit.Deleted(held.Id))) with { Emphasis = Emphasis.Destructive },
         ] : [];
     }
