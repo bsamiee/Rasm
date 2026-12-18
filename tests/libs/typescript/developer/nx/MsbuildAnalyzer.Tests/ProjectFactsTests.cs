@@ -133,17 +133,18 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     // --- [INCREMENTAL_AND_ENV]
 
     [Fact]
-    public async Task VariablesAreTheBuildAffectingEnvironmentVariablesAProjectReads() {
+    public async Task TracksEnvironmentPropertiesReadWhileEvaluatingTheProject() {
         using TempWorkspace workspace = new();
-        workspace.Write("App/App.csproj", TempWorkspace.Project("<PropertyGroup><Stamp>$(SDKROOT)$(EDITOR)</Stamp></PropertyGroup>"));
+        workspace.Write("App/App.csproj", TempWorkspace.Project("<PropertyGroup><Stamp>$(ProofSchemaRoot)$(ProofSchemaEdition)</Stamp></PropertyGroup>"));
 
         Report report = await workspace.AnalyzeAsync(
             ["App/App.csproj"],
             TestContext.Current.CancellationToken,
-            new Dictionary<string, string?>(StringComparer.Ordinal) { ["SDKROOT"] = "/sdk", ["EDITOR"] = "vi" });
+            new Dictionary<string, string?>(StringComparer.Ordinal) { ["ProofSchemaRoot"] = "schemas", ["ProofSchemaEdition"] = null, ["ProofUnrelated"] = "other" });
 
-        Assert.Contains("SDKROOT", report.Variables, StringComparer.Ordinal);
-        Assert.DoesNotContain("EDITOR", report.Variables, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("ProofSchemaRoot", report.Variables, StringComparer.Ordinal);
+        Assert.Contains("ProofSchemaEdition", report.Variables, StringComparer.Ordinal);
+        Assert.DoesNotContain("ProofUnrelated", report.Variables, StringComparer.OrdinalIgnoreCase);
     }
 
     [Fact]

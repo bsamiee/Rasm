@@ -94,34 +94,6 @@ internal sealed class Probing : MSBuildFileSystemBase {
 }
 
 internal sealed class Reads : ILogger {
-    private static readonly FrozenSet<string> s_buildProperties = FrozenSet.Create(
-        StringComparer.OrdinalIgnoreCase,
-        "ArtifactsPath",
-        "BenchHost",
-        "Configuration",
-        "ContinuousIntegrationBuild",
-        "EnableWindowsTargeting",
-        "MACOSX_DEPLOYMENT_TARGET",
-        "MonoGac",
-        "Platform",
-        "RestoreLockedMode",
-        "RestorePackagesPath",
-        "RhinoApplication",
-        "RuntimeIdentifier",
-        "SDKROOT",
-        "TargetFramework",
-        "TargetFrameworks",
-        "TestHost",
-        "UseArtifactsOutput",
-        "UseSharedCompilation");
-
-    private static readonly FrozenSet<string> s_ignored = FrozenSet.Create(
-        StringComparer.OrdinalIgnoreCase,
-        "DOTNET_CLI_TELEMETRY_OPTOUT",
-        "DOTNET_NOLOGO",
-        "MSBUILDDISABLENODEREUSE",
-        "MsBuildLogPropertyTracking");
-
     private readonly ConcurrentDictionary<string, Unit> _read = new(StringComparer.OrdinalIgnoreCase);
 
     public Seq<string> Read => toSeq(_read.Keys).Strict();
@@ -132,20 +104,12 @@ internal sealed class Reads : ILogger {
 
     public void Initialize(IEventSource eventSource)
         => eventSource.AnyEventRaised += (_, raised) => Optional(raised switch {
-            EnvironmentVariableReadEventArgs environment when IsBuildAffecting(environment.EnvironmentVariableName) => environment.EnvironmentVariableName,
+            EnvironmentVariableReadEventArgs environment => environment.EnvironmentVariableName,
+            UninitializedPropertyReadEventArgs property => property.PropertyName,
             _ => null,
         }).Iter(name => _read.TryAdd(name, unit));
 
     public void Shutdown() { }
-
-    private static bool IsBuildAffecting(string name)
-        => !s_ignored.Contains(name)
-            && !name.StartsWith("DOTNET_EnableDiagnostics", StringComparison.OrdinalIgnoreCase)
-            && (name.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("NUGET_", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("MSBUILD", StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith("ROSLYN_", StringComparison.OrdinalIgnoreCase)
-                || s_buildProperties.Contains(name));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

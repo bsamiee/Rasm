@@ -158,5 +158,4 @@ Names take these forms, with identifier casing from `docs/Naming.md` and test pr
 |  [09]   | `RS1022`       | Workspaces types reached from analyzer types              | `.config/dotnet/.globalconfig` relaxed validation     |
 |  [10]   | `RS1041`       | Compiler extensions targeting other than `netstandard2.0` | `Microsoft.CodeAnalysis.Analyzers`                    |
 |  [11]   | `RS1043`       | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                    |
-|  [12]   | `file-names`   | `.cs` files named after their folder                      | `.config/hk.pkl`                                      |
-|  [13]   | `boundaries`   | Libraries referencing products, project cycles            | `nx.json` `conformance.rules`                         |
+|  [12]   | `boundaries`   | Libraries referencing products, project cycles            | `nx.json` `conformance.rules`                         |

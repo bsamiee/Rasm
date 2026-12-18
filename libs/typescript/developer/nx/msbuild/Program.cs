@@ -15,6 +15,8 @@ internal sealed record BatchOutcome(ImmutableDictionary<string, Outcome> Project
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Program {
+    private const int EvaluationPropertyReads = 4 | 8;
+
     private readonly record struct BuildScope(int Project, int Target);
 
     internal static readonly JsonSerializerOptions s_json = new(JsonSerializerDefaults.Web) { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
@@ -28,7 +30,7 @@ internal static class Program {
                 from code in Catalog.Upgrade(root, path, options is ["--workloads", var rollback, ..] ? Some(Path.GetFullPath(rollback)) : None, dry: options is [.., "--dry-run"])
                 select code,
             ["results", var root, var log] => Registered(Path.GetFullPath(root)) >> IO.lift(() => Write(Results(Path.GetFullPath(log)))),
-            [var root] => IO.lift(static () => Environment.SetEnvironmentVariable("MsBuildLogPropertyTracking", "4"))
+            [var root] => IO.lift(static () => Environment.SetEnvironmentVariable("MsBuildLogPropertyTracking", EvaluationPropertyReads.ToString(CultureInfo.InvariantCulture)))
                 >> Registered(Path.GetFullPath(root))
                 >> IO.lift(() => Write(Workspace.Analyze(Path.GetFullPath(root), toSeq(Console.In.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))))),
             _ => IO.fail<int>(Error.New("Usage: MsbuildAnalyzer <workspace-root>, with workspace-relative files on stdin, one per line, or MsbuildAnalyzer upgrade <solution> [--workloads <rollback file>] [--dry-run], or MsbuildAnalyzer results <workspace-root> <binlog>")),
