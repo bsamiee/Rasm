@@ -10,17 +10,23 @@ internal import simd
 
 private let engraving = FinishingEngraving(spacing: 6, primaryAngle: .degrees(30), crossAngle: .degrees(-45), bend: 0.4, ink: .black, paper: .white)
 
-private let finishingEffects: [FinishingEffect] = [
-    .lightLeak(FinishingLightLeak(color: .orange)), .deband(FinishingDeband()), .edgeAntialias(FinishingAntialiasing(threshold: 0.05, searchLength: 24)), .lineEngraving(engraving)
+private let finishingEffects: KeyValuePairs<String, FinishingEffect> = [
+    "lightLeak": .lightLeak(FinishingLightLeak(color: .orange)), "deband": .deband(FinishingDeband()), "edgeAntialias": .edgeAntialias(FinishingAntialiasing(threshold: 0.05, searchLength: 24)),
+    "lineEngraving": .lineEngraving(engraving)
 ]
 
-private let mediaCatalog: [MediaEffect] = [.grain(), .damage(), .crtRaster(), .vhsStatic(), .blockGlitch(), .jpegDegrade(), .halftone(), .mosaic(), .asciiMosaic()]
+private let mediaCatalog: KeyValuePairs<String, MediaEffect> = [
+    "grain": .grain(), "damage": .damage(), "crtRaster": .crtRaster(), "vhsStatic": .vhsStatic(), "blockGlitch": .blockGlitch(), "jpegDegrade": .jpegDegrade(), "halftone": .halftone(),
+    "mosaic": .mosaic(), "asciiMosaic": .asciiMosaic()
+]
 
-private let dithers: [MediaEffect] = MediaEffect.DitherMode.allCases.map { mode in .dither(mode: mode) }
+private let ditherModes: KeyValuePairs<String, MediaEffect.DitherMode> = ["bayer4x4": .bayer4x4, "interleavedGradientNoise": .interleavedGradientNoise, "pcgWhiteNoise": .pcgWhiteNoise]
+
+private let gainChannels: KeyValuePairs<String, FinishingGainMap.Channels> = ["rgb": .rgb, "luminance": .luminance]
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-private enum ReliefMap: CaseIterable, Sendable {
+private enum ReliefMap: String, CaseIterable, Sendable {
     case height
     case encodedNormal
 
@@ -40,19 +46,6 @@ private enum ReliefMap: CaseIterable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-private func finishingWork(_ effect: FinishingEffect) -> [String: String] {
-    switch effect {
-    case .gainMap, .lightLeak, .deband, .edgeAntialias, .lineEngraving: [:]
-    }
-}
-
-private func mediaWork(_ media: MediaEffect) -> [String: String] {
-    switch media {
-    case .dither(_, _, let mode, _, _, _): ["mode": caseName(of: mode)]
-    case .grain, .damage, .crtRaster, .vhsStatic, .blockGlitch, .jpegDegrade, .halftone, .mosaic, .asciiMosaic: [:]
-    }
-}
 
 private func depth(_ surfaces: SharedSurfaces) throws(RenderingError) -> FinishingDepth {
     try FinishingDepth(texture: depthFloatTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0), direction: .forward, clearValue: 1, discontinuity: 0.02)
@@ -78,9 +71,11 @@ private func inkPlates() throws(RenderingError) -> [FinishingInkPlate] {
 
 internal enum FinishingSuite {
     internal static func register() {
-        finishingEffects.forEach { effect in registerEffect("FinishingEffect.encode", tags: variantTags(of: effect, adding: finishingWork(effect))) { _ in effect } }
+        finishingEffects.forEach { name, effect in registerEffect("FinishingEffect.encode", tags: ["variant": name]) { _ in effect } }
 
-        (mediaCatalog + dithers).forEach { media in registerEffect("MediaEffect.encode", tags: variantTags(of: media, adding: mediaWork(media))) { _ in media } }
+        mediaCatalog.forEach { name, media in registerEffect("MediaEffect.encode", tags: ["variant": name]) { _ in media } }
+
+        ditherModes.forEach { name, mode in registerEffect("MediaEffect.encode", tags: ["variant": "dither", "mode": name]) { _ in MediaEffect.dither(mode: mode) } }
 
         [2, 8].forEach { count in
             registerEffect("FinishingRelight.encode", tags: ["lights": "\(count)"]) { surfaces throws(RenderingError) in
@@ -135,8 +130,8 @@ internal enum FinishingSuite {
         }
 
         Resolution.sweep.forEach { resolution in
-            [FinishingGainMap.Channels.rgb, .luminance].forEach { channels in
-                registerMetalWorkload("FinishingGainMap.encode", tags: ["channels": caseName(of: channels), "resolution": resolution.label]) { () async throws(RenderingError) in
+            gainChannels.forEach { name, channels in
+                registerMetalWorkload("FinishingGainMap.encode", tags: ["channels": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
                     return WorkloadDescriptor(label: "Finishing.gainMap", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
@@ -146,7 +141,7 @@ internal enum FinishingSuite {
                     }
                 }
 
-                registerMetalWorkload("FinishingGainMap.encodeGain", tags: ["channels": caseName(of: channels), "resolution": resolution.label]) { () async throws(RenderingError) in
+                registerMetalWorkload("FinishingGainMap.encodeGain", tags: ["channels": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
                     return WorkloadDescriptor(label: "Finishing.gainEncode", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
@@ -166,7 +161,7 @@ internal enum FinishingSuite {
             }
 
             ReliefMap.allCases.forEach { kind in
-                registerMetalWorkload("FinishingEngraving.encode", tags: ["relief": caseName(of: kind), "resolution": resolution.label]) { () async throws(RenderingError) in
+                registerMetalWorkload("FinishingEngraving.encode", tags: ["relief": kind.rawValue, "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let map = try kind.map(device: surfaces.device, resolution: resolution)
                     return WorkloadDescriptor(label: "Finishing.engraving", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [map]) { frame, graph throws(RenderingError) in

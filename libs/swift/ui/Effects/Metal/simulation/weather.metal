@@ -11,8 +11,7 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto precipitation(const shader_weather weather, const float2 at, const float2 motion, const float pixel, const Read read) -> float {
-    const metal_scatter_parameters scatter = weather.scatter.elements;
+[[gnu::always_inline]] static inline auto precipitation(const metal_scatter_parameters scatter, const float2 at, const float2 motion, const float pixel, const Read read) -> float {
     const float length = metal::fast::length(motion);
     const float2 dir = length > 1e-6F ? motion / length : float2(0.0F, 1.0F);
     const float jitter = 1.0F - scatter.evenness;
@@ -34,45 +33,28 @@ template <typename Read>
         const float coverage = profile * streak_fade * resolved * metal::mix(resolved, 0.82F, metal::saturate(length / width));
         return held + (1.0F - held) * metal::saturate(drop.gain * drop.share * coverage);
     };
-    const auto leveled = [&](const auto& self, const float held, const int level) __attribute__((always_inline)) -> float {
+    const auto planned = [&](const int level) __attribute__((always_inline)) {
         const Scatter_lattice lattice = scatter_lattice(scatter, level);
         const float2 most = limits * metal::fast::exp2(slopes * lattice.depth + metal::max(slopes, 0.0F));
         const float max_width = metal::max(most.x, pixel);
         const float streak_len = metal::min(length, lattice.cell);
-        const float bound = 2.0F * lattice.cell;
         const float half_cell = 0.5F * jitter * lattice.cell;
-        const float2 extent_reach = metal::min(metal::abs(dir) * streak_len + max_width, float2(bound));
         const float2 point = (at - lattice.origin) / lattice.cell - 0.5F;
-        const float2 margin = extent_reach / lattice.cell + 0.5F * jitter;
+        const float2 margin = metal::min(metal::abs(dir) * streak_len + max_width, float2(2.0F * lattice.cell)) / lattice.cell + 0.5F * jitter;
         const int2 first = int2(metal::ceil(point - margin));
         const int2 last = int2(metal::floor(point + margin));
         const float box_pad = half_cell * (metal::abs(dir.x) + metal::abs(dir.y));
-        const float perp_limit = max_width + box_pad;
-        const float along_limit = streak_len + max_width + box_pad;
-        const bool cull_oriented = streak_len > max_width;
-        const auto swept = [&](const auto& again, const float sum, const int2 cell) __attribute__((always_inline)) -> float {
-            const float2 center_delta = lattice.origin + lattice.cell * (float2(cell) + 0.5F) - at;
-            const float perp = metal::abs(center_delta.x * dir.y - center_delta.y * dir.x);
-            const float along = metal::abs(metal::dot(center_delta, dir));
-            const bool inside = !cull_oriented || (perp <= perp_limit && along <= along_limit);
-            const auto tested = [&]() __attribute__((always_inline)) {
-                const Scattered element = scatter_element(scatter, lattice, cell, 0.0F, read);
-                return element.share > 0.0F ? opacity(sum, element, at - element.site, lattice) : sum;
-            };
-            const float next = inside ? tested() : sum;
-            if (metal::all(cell == last)) {
-                return next;
-            }
-            [[clang::musttail]] return again(again, next, metal::select(cell + int2(1, 0), int2(first.x, cell.y + 1), bool2(cell.x == last.x)));
+        return Scatter_band{
+            float4(0.0F), int4(first.y, last.y, first.x, last.x), lattice, 0.0F, max_width + box_pad, streak_len > max_width ? streak_len + max_width + box_pad : INFINITY, false, false
         };
-        const float painted = metal::all(first <= last) ? swept(swept, held, first) : held;
-        if (level + 1 == int(scatter.levels)) {
-            return painted;
-        }
-        [[clang::musttail]] return self(self, painted, level + 1);
     };
-    const int start = scatter.flying != 0U && metal::fract(scatter.zoom) > 0.0F ? -1 : 0;
-    return scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F ? 0.0F : leveled(leveled, 0.0F, start);
+    const auto near = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
+        const float2 delta = site - at;
+        return plan.reach == INFINITY || (metal::abs(delta.x * dir.y - delta.y * dir.x) <= plan.across && metal::abs(metal::dot(delta, dir)) <= plan.reach);
+    };
+    return scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F
+               ? 0.0F
+               : scatter_swept(scatter, at, 0.0F, read, 0.0F, planned, near, opacity, scatter_start(scatter), int(scatter.levels) - 1);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -119,15 +101,35 @@ template <typename Read>
             const float2 velocity = wind + float2(excursion * math_tau * rate * metal::fast::cospi(phase), 0.0F);
             const float scale = 1.0F / (depth * angle * side);
             const float2 point = projected(direction) * (distance * scale);
-            shader_weather local = weather;
-            local.scatter.elements.spacing *= scale;
-            local.scatter.elements.size.value *= scale;
-            local.scatter.elements.travel = packed_float2(travel * scale);
-            local.scatter.elements.seed.stream = key;
-            const auto read = scatter_reader(local.scatter, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, [&](const float2 position) {
+            const metal_scatter_parameters elements = weather.scatter.elements;
+            const shader_scatter scaled{
+                .density = weather.scatter.density,
+                .size = weather.scatter.size,
+                .gain = weather.scatter.gain,
+                .elements = {
+                    .density = elements.density,
+                    .size = {.coverage = elements.size.coverage, .value = elements.size.value * scale, .least = elements.size.least},
+                    .gain = elements.gain,
+                    .seed = {.seed = elements.seed.seed, .period = elements.seed.period, .stream = key},
+                    .spacing = elements.spacing * scale,
+                    .evenness = elements.evenness,
+                    .growth = elements.growth,
+                    .rise = elements.rise,
+                    .lifetime = elements.lifetime,
+                    .onset = elements.onset,
+                    .time = elements.time,
+                    .zoom = elements.zoom,
+                    .parallax = elements.parallax,
+                    .fade = elements.fade,
+                    .levels = elements.levels,
+                    .flying = elements.flying,
+                    .travel = packed_float2(travel * scale)
+                }
+            };
+            const auto read = scatter_reader(scaled, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, [&](const float2 position) {
                 return source.read(uint2(metal::clamp(position, 0.0F, extent - 1.0F)));
             });
-            const float opacity = precipitation(local, point, velocity * (0.5F * weather.shutter * scale), 0.65F / side, read);
+            const float opacity = precipitation(scaled.elements, point, velocity * (0.5F * weather.shutter * scale), 0.65F / side, read);
             const float edge = metal::saturate((distance - weather.view.x) / pitch) * metal::saturate((far - distance) / pitch);
             return transmission * (1.0F - opacity * tint * edge);
         };

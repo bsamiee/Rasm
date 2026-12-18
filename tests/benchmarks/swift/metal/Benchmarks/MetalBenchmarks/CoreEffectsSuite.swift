@@ -12,10 +12,10 @@ internal import simd
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let blurs: KeyValuePairs<String, BlurEffect> = [
-    "gaussian": .gaussian(radius: 4), "gaussian": .gaussian(radius: 16), "dualKawase": .dualKawase(radius: 24, passes: 2), "dualKawase": .dualKawase(radius: 24, passes: 4),
-    "progressive": .progressive(radius: Varying(24, follows: .linear(start: .top, end: .bottom))), "backdrop": .backdrop(radius: 28), "directional": .directional(strength: 20),
-    "spectralRainbow": .spectralRainbow(spread: 12)
+private let blurs: [(name: String, blur: BlurEffect)] = [
+    ("gaussian", .gaussian(radius: 4)), ("gaussian", .gaussian(radius: 16)), ("dualKawase", .dualKawase(radius: 24, passes: 2)), ("dualKawase", .dualKawase(radius: 24, passes: 4)),
+    ("progressive", .progressive(radius: Varying(24, follows: .linear(start: .top, end: .bottom)))), ("backdrop", .backdrop(radius: 28)), ("directional", .directional(strength: 20)),
+    ("spectralRainbow", .spectralRainbow(spread: 12))
 ]
 
 private let glasses: KeyValuePairs<String, GlassEffect> = [

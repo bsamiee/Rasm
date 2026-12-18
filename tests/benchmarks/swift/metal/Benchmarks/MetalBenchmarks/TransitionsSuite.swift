@@ -8,31 +8,23 @@ private let sweptTaps = [8, 32]
 
 private let tileColumns = [8, 24]
 
-private let sweptTransitions: [ImageTransition] =
-    sweptTaps.flatMap { taps in [ImageTransition.crossZoom(taps: taps), .whipPan(taps: taps)] } + tileColumns.map { columns in ImageTransition.tileFlip(columns: columns) }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func transitions(_ resolution: Resolution) -> [ImageTransition] {
+private func transitions(_ resolution: Resolution) -> [(name: String, work: [String: String], transition: ImageTransition)] {
     let extent = CGSize(width: resolution.width, height: resolution.height)
     let region = { (origin: CGFloat, share: CGFloat) in CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height) }
-    let catalog: [ImageTransition] = [
-        .liquidWipe(), .genie(), .crosswarp(), .swirl(), .pixelate(), .radialSweep(), .windDissolve(), .geometricGrid(), .fluidDust(), .linearCrossfade(highlightWeight: 0.3),
-        .mapWipe(.noise(), softness: 0.08), .containerMorph(from: region(0.1, 0.4), to: region(0.35, 0.55)), .displaceCrossfade(), .pageCurl(), .panelFold()
+    let catalog: KeyValuePairs<String, ImageTransition> = [
+        "liquidWipe": .liquidWipe(), "genie": .genie(), "crosswarp": .crosswarp(), "swirl": .swirl(), "pixelate": .pixelate(), "radialSweep": .radialSweep(), "windDissolve": .windDissolve(),
+        "geometricGrid": .geometricGrid(), "fluidDust": .fluidDust(), "linearCrossfade": .linearCrossfade(highlightWeight: 0.3), "mapWipe": .mapWipe(.noise(), softness: 0.08),
+        "containerMorph": .containerMorph(from: region(0.1, 0.4), to: region(0.35, 0.55)), "displaceCrossfade": .displaceCrossfade(), "pageCurl": .pageCurl(), "panelFold": .panelFold()
     ]
-    return catalog + sweptTransitions
-}
-
-private func transitionTags(_ transition: ImageTransition) -> [String: String] {
-    let work: [String: String] =
-        switch transition {
-        case .crossZoom(_, _, _, let taps, _), .whipPan(_, _, _, let taps, _): ["taps": "\(taps)"]
-        case .tileFlip(let columns, _, _, _, _, _, _, _): ["columns": "\(columns)"]
-        case .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid, .fluidDust, .linearCrossfade, .mapWipe, .containerMorph, .displaceCrossfade, .pageCurl,
-            .panelFold:
-            [:]
-        }
-    return work.merging(["transition": caseName(of: transition)]) { _, newest in newest }
+    return catalog.map { name, transition in (name: name, work: [String: String](), transition: transition) }
+        + sweptTaps.flatMap { taps in
+            [
+                (name: "crossZoom", work: ["taps": "\(taps)"], transition: ImageTransition.crossZoom(taps: taps)),
+                (name: "whipPan", work: ["taps": "\(taps)"], transition: ImageTransition.whipPan(taps: taps))
+            ]
+        } + tileColumns.map { columns in (name: "tileFlip", work: ["columns": "\(columns)"], transition: ImageTransition.tileFlip(columns: columns)) }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -40,11 +32,10 @@ private func transitionTags(_ transition: ImageTransition) -> [String: String] {
 internal enum TransitionsSuite {
     internal static func register() {
         Resolution.sweep.forEach { resolution in
-            transitions(resolution).forEach { transition in
-                registerMetalWorkload("ImageTransition.encode", tags: transitionTags(transition).merging(["resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
+            transitions(resolution).forEach { name, work, transition in
+                registerMetalWorkload("ImageTransition.encode", tags: work.merging(["transition": name, "resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
-                    return WorkloadDescriptor(label: "Transition.\(caseName(of: transition))", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) {
-                        frame, graph throws(RenderingError) in
+                    return WorkloadDescriptor(label: "Transition.\(name)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                         try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
                     }
                 }

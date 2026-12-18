@@ -57,9 +57,9 @@ struct Edge_antialias {
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const bool encoded = transferred(site.encoding);
-        return half4(finishing::edge_antialias([&](const float2 point) { return float4(at.clamped(point)); },
+        return half4(finishing::edge_antialias([&](const float2 point) __attribute__((always_inline)) { return float4(at.clamped(point)); },
             [&](const float2 point) { return Edges == Protection::mapped ? float(site.image.sample(finishing_uv, (point - site.bounds.xy) / site.extent()).r) : 0.0F; },
-            [&](const float3 rgb) { return rec709_luma(encoded ? rgb : srgb_encoded(rgb)); },
+            [&](const float3 rgb) __attribute__((always_inline)) { return rec709_luma(encoded ? rgb : srgb_encoded(rgb)); },
             site.position,
             site.pixel,
             record));

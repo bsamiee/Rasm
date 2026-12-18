@@ -60,16 +60,12 @@ private enum VisibilityPass: Sendable {
     case resolveHistory
     case groundReflection(steps: Int)
 
-    static let all: [Self] =
-        [4, 16].map { steps in Self.ambientOcclusion(steps: steps) } + [.cavityShade, .eyeDomeShade] + [8, 32].map { steps in Self.contactShadow(steps: steps) } + [.occludedGhost, .resolveHistory]
-        + [8, 32].map { steps in Self.groundReflection(steps: steps) }
-
-    var tags: [String: String] {
-        switch self {
-        case .ambientOcclusion(let steps), .contactShadow(let steps), .groundReflection(let steps): ["steps": "\(steps)"]
-        case .cavityShade, .eyeDomeShade, .occludedGhost, .resolveHistory: [:]
-        }
-    }
+    static let all: [(name: String, tags: [String: String], pass: Self)] =
+        [4, 16].map { steps in (name: "ambientOcclusion", tags: ["steps": "\(steps)"], pass: Self.ambientOcclusion(steps: steps)) } + [
+            (name: "cavityShade", tags: [String: String](), pass: Self.cavityShade), (name: "eyeDomeShade", tags: [String: String](), pass: Self.eyeDomeShade)
+        ] + [8, 32].map { steps in (name: "contactShadow", tags: ["steps": "\(steps)"], pass: Self.contactShadow(steps: steps)) } + [
+            (name: "occludedGhost", tags: [String: String](), pass: Self.occludedGhost), (name: "resolveHistory", tags: [String: String](), pass: Self.resolveHistory)
+        ] + [8, 32].map { steps in (name: "groundReflection", tags: ["steps": "\(steps)"], pass: Self.groundReflection(steps: steps)) }
 
     func encode(_ view: VisibilityFrame, to target: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         switch self {
@@ -123,19 +119,15 @@ private enum StylePass: Sendable {
     case coolWarmShade
     case reflectionLines
 
-    static let all: [Self] = [
-        .printSurface(.hatch(wobble: 0.2, crossThreshold: 0.45)), .printSurface(.dots(contrast: 1.1, maximumRadius: 0.48)), .referenceGrid, .isolineBands(labeled: false), .isolineBands(labeled: true),
-        .materialCapture, .surfaceAngleMap(.slope), .surfaceAngleMap(.aspect(north: SIMD3(0, 0, -1))), .surfaceAngleMap(.draft), .coolWarmShade, .reflectionLines
+    static let all: [(name: String, tags: [String: String], pass: Self)] = [
+        (name: "printSurface", tags: ["style": "hatch"], pass: .printSurface(.hatch(wobble: 0.2, crossThreshold: 0.45))),
+        (name: "printSurface", tags: ["style": "dots"], pass: .printSurface(.dots(contrast: 1.1, maximumRadius: 0.48))), (name: "referenceGrid", tags: [:], pass: .referenceGrid),
+        (name: "isolineBands", tags: ["labels": "off"], pass: .isolineBands(labeled: false)), (name: "isolineBands", tags: ["labels": "on"], pass: .isolineBands(labeled: true)),
+        (name: "materialCapture", tags: [:], pass: .materialCapture), (name: "surfaceAngleMap", tags: ["measurement": "slope"], pass: .surfaceAngleMap(.slope)),
+        (name: "surfaceAngleMap", tags: ["measurement": "aspect"], pass: .surfaceAngleMap(.aspect(north: SIMD3(0, 0, -1)))),
+        (name: "surfaceAngleMap", tags: ["measurement": "draft"], pass: .surfaceAngleMap(.draft)), (name: "coolWarmShade", tags: [:], pass: .coolWarmShade),
+        (name: "reflectionLines", tags: [:], pass: .reflectionLines)
     ]
-
-    var tags: [String: String] {
-        switch self {
-        case .printSurface(let print): ["style": caseName(of: print)]
-        case .isolineBands(let labeled): ["labels": labeled ? "on" : "off"]
-        case .surfaceAngleMap(let measurement): ["measurement": caseName(of: measurement)]
-        case .referenceGrid, .materialCapture, .coolWarmShade, .reflectionLines: [:]
-        }
-    }
 
     func encode(_ view: StyleFrame, to target: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         switch self {
@@ -280,9 +272,8 @@ internal enum ViewportSuite {
                 }
             }
 
-            VisibilityPass.all.forEach { pass in
-                registerMetalWorkload("ViewportVisibility.\(caseName(of: pass))", tags: pass.tags.merging(["resolution": resolution.label]) { _, newest in newest }) {
-                    () async throws(RenderingError) in
+            VisibilityPass.all.forEach { name, tags, pass in
+                registerMetalWorkload("ViewportVisibility.\(name)", tags: tags.merging(["resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let visibility = try await ViewportVisibility.prepare(using: EffectLibrary.pipelineLibrary(on: surfaces.device))
                     let positionsA = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
@@ -301,7 +292,7 @@ internal enum ViewportSuite {
                         )
                     }
                     return WorkloadDescriptor(
-                        label: "Viewport.\(caseName(of: pass))", outputTexture: surfaces.output,
+                        label: "Viewport.\(name)", outputTexture: surfaces.output,
                         trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, intermediate, depthA, depthB, colorPyramid]
                     ) { frame, graph throws(RenderingError) in
                         let view = VisibilityFrame(
@@ -314,9 +305,8 @@ internal enum ViewportSuite {
                 }
             }
 
-            StylePass.all.forEach { pass in
-                registerMetalWorkload("ViewportSurfaceStyle.\(caseName(of: pass))", tags: pass.tags.merging(["resolution": resolution.label]) { _, newest in newest }) {
-                    () async throws(RenderingError) in
+            StylePass.all.forEach { name, tags, pass in
+                registerMetalWorkload("ViewportSurfaceStyle.\(name)", tags: tags.merging(["resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let style = try await ViewportSurfaceStyle.prepare(using: EffectLibrary.pipelineLibrary(on: surfaces.device))
                     let positionsA = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
@@ -331,7 +321,7 @@ internal enum ViewportSuite {
                     let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
                     let plane = try defaultViewportPlane()
                     return WorkloadDescriptor(
-                        label: "Viewport.\(caseName(of: pass))", outputTexture: surfaces.output,
+                        label: "Viewport.\(name)", outputTexture: surfaces.output,
                         trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, scalarA, scalarB, labels, sphere, ramp]
                     ) { frame, graph throws(RenderingError) in
                         let view = StyleFrame(

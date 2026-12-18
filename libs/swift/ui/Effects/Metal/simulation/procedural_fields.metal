@@ -127,7 +127,7 @@ struct Noise_field {
             .bank = mist ? 0.62F : 0.0F
         };
         const auto glow = [](const float4 color) { return color.rgb; };
-        const auto read = [](const metal_varying_parameters number, const float2) { return number.value; };
+        const auto read = [](const metal_varying_parameters number, const float2) __attribute__((always_inline)) { return number.value; };
         return noise_light(field, position, extent, ramp, glow, read);
     }
 

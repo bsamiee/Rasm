@@ -88,8 +88,22 @@ struct Tape_static {
         const float4 held = metal::any(float2(record.noise.level) > 0.0F) ? video_noise_applied(float4(ycc, center.a), pixel, extent, record.noise) : float4(ycc, center.a);
         const float3 rgb = jpeg_rgb(held.rgb * 255.0F) / 255.0F;
         const float3 stored = transferred(site.encoding) ? rgb : srgb_decoded(rgb);
-        Snow_parameters snow = record.snow;
-        snow.density.value = record.density.least < 1.0F ? varied(record.density, site.place(), [&] { return at.center(); }) : record.density.value;
+        const Snow_parameters snow{
+            .density =
+                {.coverage = record.snow.density.coverage,
+                    .value = record.density.least < 1.0F ? varied(
+                                                               record.density, site.place(), [&] { return at.center(); })
+                                                         : record.density.value,
+                    .least = record.snow.density.least},
+            .lines = record.snow.lines,
+            .length = record.snow.length,
+            .amount = record.snow.amount,
+            .hum = record.snow.hum,
+            .hum_phase = record.snow.hum_phase,
+            .luma = record.snow.luma,
+            .seed = record.snow.seed,
+            .start = record.snow.start
+        };
         return half4(snow_applied(premultiply(float4(stored, center.a)), pixel, extent, snow));
     }
 };

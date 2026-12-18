@@ -394,10 +394,6 @@ internal func makeRampTexture(device: any MTLDevice, count: Int = 64) throws(Ren
     return texture
 }
 
-internal func caseName(of value: some Any) -> String { String(String(describing: value).prefix { character in character != "(" }) }
-
-internal func variantTags(of value: some Any, adding work: [String: String] = [:]) -> [String: String] { ["variant": caseName(of: value)].merging(work) { _, newest in newest } }
-
 internal func defaultVisualizationRamp() -> VisualizationRamp { VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]) }
 
 internal func vectorPaths(_ count: Int, width: Int, height: Int, phase: Float = 0) -> [VectorPath] {

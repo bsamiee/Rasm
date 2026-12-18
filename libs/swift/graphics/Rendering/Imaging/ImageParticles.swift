@@ -68,7 +68,7 @@ public struct ImageParticles: Sendable {
         let candidates = try ImageGPU.surface(target, width: candidateCount, height: bands)
         let placed = ImageGPU.kernel(
             "dust_field", into: field, reading: [lattice.texture], buffers: [.value(DustField(particles: bound, width: UInt32(target.width), height: UInt32(target.height))), ImageGPU.origin],
-            indirectReads: textures)
+            grid: .threads(MTLSize(width: candidateCount, height: bands, depth: 1)), indirectReads: textures)
         let bounds = Pass("dust_order", bindings: [.texture(0): .texture(candidates), .texture(1): .texture(field), .buffer(1): ImageGPU.origin], library: .rendering)
         let sorted = try Self.sorted(candidates)
         let draw = ImageGPU.kernel(

@@ -68,7 +68,7 @@ static inline auto covered(const shader_coverage field, const Coverage_place at,
             0U,
             packed_float2(0.0F)
         };
-        return scatter_covered(scatter, 1.0F, point, at.pixel / side, [](const metal_varying_parameters number, const float2) { return number.value; });
+        return scatter_covered(scatter, 1.0F, point, at.pixel / side, [](const metal_varying_parameters number, const float2) __attribute__((always_inline)) { return number.value; });
     };
     const auto lit = [&] {
         const float level = srgb_encoded(float3(straight_luma(display_decoded_premultiplied(float4(color()), at.encoding)))).x;

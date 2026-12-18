@@ -70,7 +70,9 @@ struct Cover_vertex {
         const metal_scatter_parameters scatter{whole, whole, whole, {as_type<int>(cover.seed), 0U, 0U}, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.0F, 1U, 0U, packed_float2(0.0F)};
         const int2 cell = int2(patch * columns + uint2(lane % columns.x, lane / columns.x));
         return scatter_element(
-            scatter, Scatter_lattice{float2(0.0F), int2(0), 1.0F, 0.0F, 0.0F, 1.0F, 0}, cell, 0.0F, [](const metal_varying_parameters number, const float2) { return number.value; });
+            scatter, Scatter_lattice{float2(0.0F), int2(0), 1.0F, 0.0F, 0.0F, 1.0F, 0}, cell, 0.0F, [](const metal_varying_parameters number, const float2) __attribute__((always_inline)) {
+                return number.value;
+            });
     };
     const Scattered plant = lane < cover.blades ? place() : Scattered{};
     const float2 uv = plant.site / float2(extent);

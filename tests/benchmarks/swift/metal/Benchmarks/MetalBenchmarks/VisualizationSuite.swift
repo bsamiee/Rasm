@@ -8,24 +8,25 @@ internal import simd
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let waveformForms: [ChartVisualization.WaveformStyle] = [.bars(width: 3, gap: 1), .envelope]
+private let waveformForms: KeyValuePairs<String, ChartVisualization.WaveformStyle> = ["bars": .bars(width: 3, gap: 1), "envelope": .envelope]
 
-private let glyphStyles: [GlyphFieldStyle] = [
-    .extrude(face: SIMD4(0.95, 0.92, 0.88, 1), wall: SIMD4(0.28, 0.32, 0.45, 1), displacement: SIMD2(12, 16), bevel: 2, light: SIMD2(0.6, -0.8), steps: 32),
-    .neon(
+private let glyphStyles: KeyValuePairs<String, GlyphFieldStyle> = [
+    "extrude": .extrude(face: SIMD4(0.95, 0.92, 0.88, 1), wall: SIMD4(0.28, 0.32, 0.45, 1), displacement: SIMD2(12, 16), bevel: 2, light: SIMD2(0.6, -0.8), steps: 32),
+    "neon": .neon(
         core: SIMD4(1, 0.95, 0.9, 1), gas: SIMD4(1, 0.25, 0.55, 1), bloom: SIMD4(0.95, 0.15, 0.45, 0.8), wall: SIMD4(0.1, 0.1, 0.14, 1), radius: 2.5, bloomRadius: 12, wallRadius: 4,
-        wallOffset: SIMD2(4, 4), power: 1.8), .ink(tint: SIMD4(0.1, 0.1, 0.14, 1), spread: 1.5, strokeWidth: 2, fiberScale: 4)
+        wallOffset: SIMD2(4, 4), power: 1.8), "ink": .ink(tint: SIMD4(0.1, 0.1, 0.14, 1), spread: 1.5, strokeWidth: 2, fiberScale: 4)
 ]
 
-private let comparisons: [RasterVisualization.Comparison] = [
-    .split(location: 0.5, along: .vertical), .blink(showSecond: true), .perceptual(tolerance: 0.02, gain: 2, alignmentRadius: 2), .signedLightness(tolerance: 0.02, gain: 2, alignmentRadius: 2)
+private let comparisons: KeyValuePairs<String, RasterVisualization.Comparison> = [
+    "split": .split(location: 0.5, along: .vertical), "blink": .blink(showSecond: true), "perceptual": .perceptual(tolerance: 0.02, gain: 2, alignmentRadius: 2),
+    "signedLightness": .signedLightness(tolerance: 0.02, gain: 2, alignmentRadius: 2)
 ]
 
 private let atlasGlyphs = 32
 
 private let gaugeValues: [Float] = [0.35, 1.6]
 
-private let antsDistances: [SelectionAnts.Distance] = [.signed, .normalized(range: 8)]
+private let antsDistances: KeyValuePairs<String, SelectionAnts.Distance> = ["signed": .signed, "normalized": .normalized(range: 8)]
 
 private let spectrogramBins = 512
 
@@ -86,7 +87,7 @@ private func samplePlotTracks(_ count: Int, resolution: Resolution, frame: Int) 
     }
 }
 
-private func interfaceEffects(_ resolution: Resolution) -> [InterfaceEffect] {
+private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String, InterfaceEffect> {
     let extent = CGSize(width: resolution.width, height: resolution.height)
     let center = CGPoint(x: extent.width / 2, y: extent.height / 2)
     let region = { (origin: CGFloat, share: CGFloat) in
@@ -94,10 +95,11 @@ private func interfaceEffects(_ resolution: Resolution) -> [InterfaceEffect] {
     }
     let marker = Image(size: CGSize(width: 1, height: 1)) { _ in }
     return [
-        .controlMerge([.init(region(0.1, 0.3)), .init(region(0.3, 0.3))], radius: 16, fill: .blue, rim: .white, rimWidth: 1.5),
-        .mergedContent([region(0.1, 0.3), region(0.3, 0.3)], radius: 16, rim: .white, rimWidth: 1.5), .pointerLight(.init(at: center)), .contrastVeil(text: .white), .spotlight([region(0.3, 0.4)]),
-        .selectionAnts(distance: marker, range: 8), .voiceOrb(VoiceOrbActivity(state: .speaking, level: 0.6)), .pixelLoupe(center: center, zoom: 8), .liquidLevel(.init(0.55)),
-        .holdFill(progress: 0.6, press: center), .scanReveal(progress: 0.5, analysis: marker)
+        "controlMerge": .controlMerge([.init(region(0.1, 0.3)), .init(region(0.3, 0.3))], radius: 16, fill: .blue, rim: .white, rimWidth: 1.5),
+        "mergedContent": .mergedContent([region(0.1, 0.3), region(0.3, 0.3)], radius: 16, rim: .white, rimWidth: 1.5), "pointerLight": .pointerLight(.init(at: center)),
+        "contrastVeil": .contrastVeil(text: .white), "spotlight": .spotlight([region(0.3, 0.4)]), "selectionAnts": .selectionAnts(distance: marker, range: 8),
+        "voiceOrb": .voiceOrb(VoiceOrbActivity(state: .speaking, level: 0.6)), "pixelLoupe": .pixelLoupe(center: center, zoom: 8), "liquidLevel": .liquidLevel(.init(0.55)),
+        "holdFill": .holdFill(progress: 0.6, press: center), "scanReveal": .scanReveal(progress: 0.5, analysis: marker)
     ]
 }
 
@@ -131,10 +133,9 @@ internal enum VisualizationSuite {
                 }
             }
 
-            waveformForms.forEach { form in
+            waveformForms.forEach { name, form in
                 [16_384, 131_072].forEach { sampleCount in
-                    registerMetalWorkload("ChartVisualization.waveform", tags: ["form": caseName(of: form), "samples": "\(sampleCount)", "resolution": resolution.label]) {
-                        () async throws(RenderingError) in
+                    registerMetalWorkload("ChartVisualization.waveform", tags: ["form": name, "samples": "\(sampleCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
                         let surfaces = try sharedSurfaces(resolution)
                         let valuesA = (0..<sampleCount).map { index in sin(Float(index) * 0.015) * (0.4 + 0.5 * abs(cos(Float(index) * 0.002))) }
                         let valuesB = (0..<sampleCount).map { index in cos(Float(index) * 0.018) * (0.4 + 0.5 * abs(sin(Float(index) * 0.003))) }
@@ -169,9 +170,8 @@ internal enum VisualizationSuite {
                 }
             }
 
-            glyphStyles.forEach { style in
-                registerMetalWorkload("GlyphAtlas.buildAndRender", tags: ["style": caseName(of: style), "glyphs": "\(atlasGlyphs)", "resolution": resolution.label]) {
-                    () async throws(RenderingError) in
+            glyphStyles.forEach { name, style in
+                registerMetalWorkload("GlyphAtlas.buildAndRender", tags: ["style": name, "glyphs": "\(atlasGlyphs)", "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let outlines = sampleGlyphOutlines(atlasGlyphs)
                     let built = try GlyphAtlas.build(outlines, tile: SIMD2(64, 64), columns: 8, distanceRange: 6, on: surfaces.device)
@@ -273,17 +273,17 @@ internal enum VisualizationSuite {
         }
 
         Resolution.sweep.forEach { resolution in
-            interfaceEffects(resolution).forEach { effect in
+            interfaceEffects(resolution).forEach { name, effect in
                 registerEffect(
-                    "InterfaceEffect.encode", tags: variantTags(of: effect), resolutions: [resolution],
+                    "InterfaceEffect.encode", tags: ["variant": name], resolutions: [resolution],
                     reading: { surfaces throws(RenderingError) in
                         try readsImage(effect) ? signedDistanceMaskTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) : nil
                     }
                 ) { _ in effect }
             }
 
-            antsDistances.forEach { encoding in
-                registerMetalWorkload("SelectionAnts.encode", tags: ["distance": caseName(of: encoding), "resolution": resolution.label]) { () async throws(RenderingError) in
+            antsDistances.forEach { name, encoding in
+                registerMetalWorkload("SelectionAnts.encode", tags: ["distance": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let distanceA = try signedDistanceMaskTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                     let distanceB = try signedDistanceMaskTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
@@ -306,8 +306,8 @@ internal enum VisualizationSuite {
                 }
             }
 
-            comparisons.forEach { mode in
-                registerMetalWorkload("RasterVisualization.compare", tags: ["mode": caseName(of: mode), "resolution": resolution.label]) { () async throws(RenderingError) in
+            comparisons.forEach { name, mode in
+                registerMetalWorkload("RasterVisualization.compare", tags: ["mode": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                     let surfaces = try sharedSurfaces(resolution)
                     let candidate = try naturalTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 2)
                     return WorkloadDescriptor(label: "Viz.compare", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [candidate]) { frame, graph throws(RenderingError) in
