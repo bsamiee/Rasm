@@ -7,7 +7,6 @@ import re
 from typing import Final, Generic, Literal, Self, TYPE_CHECKING, TypeVar
 
 import _bpy_types  # ruff: ignore[import-private-name]
-from bl_ui.space_properties import PropertiesAnimationMixin
 import bpy
 from expression import NOTHING, Option, Some
 from expression.collections import seq
@@ -47,9 +46,13 @@ class Beside(msgspec.Struct, frozen=True):
     panel: type[_bpy_types.Panel]
 
     def members(self) -> dict[str, object]:
-        """Copies the stock panel's editor, region, and whichever of tab context and Sidebar category it declares."""
+        """Copies the stock panel's editor, region, tab placement, and declared order."""
         declared: type[bpy.types.Panel] = self.panel  # ty: ignore[invalid-assignment]
-        return {"bl_space_type": declared.bl_space_type, "bl_region_type": declared.bl_region_type, **{tab: getattr(declared, tab) for tab in ("bl_context", "bl_category") if hasattr(declared, tab)}}
+        return {
+            "bl_space_type": declared.bl_space_type,
+            "bl_region_type": declared.bl_region_type,
+            **{member: getattr(declared, member) for member in ("bl_context", "bl_category", "bl_order") if hasattr(declared, member)},
+        }
 
 
 class Child(msgspec.Struct, frozen=True, kw_only=True):
@@ -64,14 +67,15 @@ class Child(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Sidebar(msgspec.Struct, frozen=True, kw_only=True):
-    """Extension Sidebar tab of an editor."""
+    """Extension sidebar tab of an editor with an optional native category icon."""
 
     space: "rna_enums.SpaceTypeItems"
     category: str
+    icon: "Option[rna_enums.IconItems]" = NOTHING
 
     def members(self) -> dict[str, object]:
         """Places the panel in the tab."""
-        return {"bl_space_type": self.space, "bl_region_type": "UI", "bl_category": self.category}
+        return {"bl_space_type": self.space, "bl_region_type": "UI", "bl_category": self.category, **self.icon.map(lambda icon: {"bl_icon": icon}).default_value({})}
 
 
 class EditorRegion(msgspec.Struct, frozen=True, kw_only=True):
@@ -271,7 +275,7 @@ def _displayed(panel: Panel, identity: Identity) -> Outcome[tuple[type, ...]]:
                 **members,
                 "bl_idname": name,
                 "bl_label": section.label,
-                "bl_description": section.description,
+                **({"bl_description": section.description} if section.description is not None else {}),
                 "bl_translation_context": section.translation_context,
                 "bl_options": {*options, *(() if section.opened else ("DEFAULT_CLOSED",))},
                 "poll": classmethod(poll),
@@ -281,13 +285,13 @@ def _displayed(panel: Panel, identity: Identity) -> Outcome[tuple[type, ...]]:
         )
 
     def placed(draws: tuple[SectionDraws, tuple[SectionDraws, ...]], stem: str, at: FixedPlacement, condition: Option[Condition]) -> tuple[type[bpy.types.Panel], ...]:
-        """Builds the panel class at one placement, ordered above the Animation panel, then its child panel classes in registration order."""
+        """Builds the panel at its native placement, then its child panels in declaration order."""
         top, children = draws
         placing = {**at.members(), "bl_owner_id": identity.package}
-        ordered = {**placing, "bl_order": PropertiesAnimationMixin.bl_order - 1, **panel.units.map(lambda width: {"bl_ui_units_x": width}).default_value({})}
+        parent = {**placing, **panel.units.map(lambda width: {"bl_ui_units_x": width}).default_value({})}
         name = identity.name(bpy.types.Panel, stem)
         return (
-            classed(panel.section, top, name, ordered, panel.options, condition),
+            classed(panel.section, top, name, parent, panel.options, condition),
             *(classed(child, each, identity.name(bpy.types.Panel, f"{stem}_{child.key}"), {**placing, "bl_parent_id": name}, frozenset(), NOTHING) for child, each in zip(panel.children, children)),
         )
 

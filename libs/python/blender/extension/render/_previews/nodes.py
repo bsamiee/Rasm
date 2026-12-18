@@ -71,7 +71,7 @@ class ThumbnailExport(bpy.types.PropertyGroup):
 
 
 class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Row of per-node previews over every node editor under the node previews preference, its commands built once."""
+    """Per-node preview controls and drawing for Geometry Nodes editors."""
 
     # --- [STATE]
 
@@ -79,6 +79,9 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     preview: PreviewScene = PreviewScene()
     signal: Signal = msgspec.field(default_factory=Signal)
     key: ClassVar[Key] = NODE_PREVIEWS.key
+    condition: ClassVar[Setting] = Setting(
+        descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,)
+    )
 
     # --- [COMMANDS]
 
@@ -458,7 +461,11 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.clear,
             mark_node_previews,
             self.export,
-            Append(target=NODE_MT_context_menu, rows=(OperatorButton(target=mark_node_previews), OperatorButton(target=self.export), OperatorButton(target=self.refresh))),
+            Append(
+                target=NODE_MT_context_menu,
+                rows=(OperatorButton(target=mark_node_previews), OperatorButton(target=self.export), OperatorButton(target=self.refresh)),
+                condition=Some(self.condition),
+            ),
             overlay,
             Handler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), dropped)),
             Handler(handlers=bpy.app.handlers.frame_change_post, body=lambda: forgotten(lambda settings: settings.frames)),

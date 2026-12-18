@@ -316,7 +316,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
         return (
             Menu(key=_ADD_LAYER, description="Add layer source to stack", body=Dropdown(entries=tuple(OperatorButton(target=operators[body]) for body in _LAYER_SOURCES))),
-            Menu(key=_ADD_EFFECT, title=Some("Add Effect"), description="Add effect to selected layer", body=Submenus(entries=effects)),
+            Menu(key=_ADD_EFFECT, title=Some("Add Effect"), description="Add effect to selected layer", body=Submenus(entries=effects, search=True)),
             Menu(key=_SPECIALS, description="Stack and layer commands beside the layer rows", body=Dropdown(entries=tuple(OperatorButton(target=operators[body]) for body in _STACK_COMMANDS))),
         )
 

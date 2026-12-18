@@ -378,7 +378,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Add menu of every effect in rank order, one submenu per phase, one flat list for a single phase."""
         openers = {row.kind: operator for row, _, operator in self.opening}
         buttons = tuple((self.phase(row).key, OperatorButton(target=openers.get(row.kind, Placement(self.adding, {"kind": row.kind})), keywords={"text": row.title})) for row in self.rows)
-        return Menu(key=self.adding.key, description=self.adding.description, body=Submenus(entries=buttons))
+        return Menu(key=self.adding.key, description=self.adding.description, body=Submenus(entries=buttons, search=True))
 
     def add_effect(self, call: Call[Choice]) -> Outcome[Answer]:
         """Add the chosen effect at its rank."""

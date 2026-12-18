@@ -4,7 +4,6 @@ from types import MappingProxyType
 from typing import Final
 
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
-from bl_ui.space_node import NODE_PT_backdrop
 from expression import Some
 
 from rasm.blender.render import (
@@ -34,7 +33,7 @@ from rasm.blender.render import (
     Valued,
     WHOLE,
 )
-from rasm.blender.ui import Beside, Panel
+from rasm.blender.ui import Beside, Panel, Sidebar
 
 from .effects.finish.damage import damage
 from .effects.finish.dither import dither
@@ -118,7 +117,7 @@ rows: Final = (
     _nodes,
     EntryEditor(rows=chain, header=(ENTRY_LOCKS.row(WHOLE),), leading=(EntryTile(tiles=tiles),), trailing=(EntryLocks(),)),
     Panel(section=stacks.section(), at=Beside(SCENE_PT_compositor_effects)),
-    Panel(section=_nodes.section(), at=Beside(NODE_PT_backdrop)),
+    Panel(section=_nodes.section(), at=Sidebar(space="NODE_EDITOR", category="Darkroom", icon=Some("IMAGE_DATA")), condition=Some(_nodes.condition)),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
