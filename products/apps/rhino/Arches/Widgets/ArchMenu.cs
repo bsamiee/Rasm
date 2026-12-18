@@ -156,7 +156,7 @@ internal static class ArchMenu {
         string caption = Seq($"{current.Type.Title} · {measures}", measures).Find(text => Width(text) + 2d * pad <= room).IfNone(current.Type.Title);
         double content = double.Max(Width(caption) + 2d * pad, rows.Map(static row => {
             Seq<double> widths = row.Tiles.Map(static tile => tile.Width);
-            return (row.Uniform ? widths.Max(0d) * widths.Count : widths.Sum()) + row.Gap * double.Max(0d, widths.Count - 1);
+            return (row.Uniform ? widths.Max(0d) * widths.Count : Enumerable.Sum(widths)) + row.Gap * double.Max(0d, widths.Count - 1);
         }).Max(0d));
         WidgetStyle surface = new() {
             Fill = GuideDrawing.Wash(s_surface, 0.94d, 0.93d),
