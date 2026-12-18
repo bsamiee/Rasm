@@ -125,7 +125,7 @@ internal sealed record Pointers {
             Some: pressing => hits.Filter(hit => hit == pressing || (ActiveTrack.Exists(static track => track.Lifted.IsSome)
                 && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.View.Behavior.Drop.IsSome)))),
             None: () => hits.Filter(hit => Thumb(map, hit).IsSome || hit.Inits.Exists(prefix => map.PartAt(prefix).IsSome || triggered.Exists(view => view.Anchor == prefix)
-                || map.Node(prefix).Exists(static layout => layout.View.Hovers || layout.View.Behavior.Help.IsSome))))).IfNone([]);
+                || map.Node(prefix).Exists(static layout => layout.View.Hovers))))).IfNone([]);
         return (was.Trees == laid.Trees && prior.Pointer == Pointer && prior.Capture == Capture) switch {
             true => this,
             false => this with { Hover = hover },

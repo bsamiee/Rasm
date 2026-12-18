@@ -68,7 +68,7 @@ public closed record View {
             Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Native or Component => false,
         };
 
-    internal bool Hovers => this is Plotted { Hovered.IsSome: true };
+    internal bool Hovers => Behavior.Help.IsSome || this is Mark { Key.IsSome: true } or Plotted { Hovered.IsSome: true };
 
     internal Option<Text> Written
         => this switch {

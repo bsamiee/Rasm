@@ -123,14 +123,18 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
     }
 
     private static Seq<TouchShape> Touching(PaneTree tree)
-        => tree.Index.Values.ToSeq()
-            .Filter(layout => Interactive(layout) && !layout.Path.Inits.Exists(prefix => prefix.Count > 0
-                && prefix.Count < layout.Path.Count && tree.Index.Find(prefix).Exists(Interactive)))
-            .Choose(layout => tree.Visible(layout.Path).Map(frame => new TouchShape(frame, layout.Corners, layout.Preorder.Fold(Touches.Press, static (flags, node) =>
-                flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
-                    || node.View.Behavior.Part.Exists(static part => part is Part.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
-                    | (node.View.Behavior.Part.Exists(static part => part is Part.Navigate) ? Touches.Scroll | Touches.Magnify
-                        : node.View.Case<View.Scroll>().IsSome ? Touches.Scroll : Touches.None)))));
+        => from layout in tree.Index.Values.ToSeq()
+           let interactive = Interactive(layout)
+           where (interactive || layout.View.Hovers) && !layout.Path.Inits.Exists(prefix => prefix.Count > 0
+               && prefix.Count < layout.Path.Count && tree.Index.Find(prefix).Exists(Interactive))
+           from frame in tree.Visible(layout.Path).ToSeq()
+           select new TouchShape(frame, layout.Corners, interactive
+               ? layout.Preorder.Fold(Touches.Press, static (flags, node) =>
+                   flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
+                       || node.View.Behavior.Part.Exists(static part => part is Part.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
+                       | (node.View.Behavior.Part.Exists(static part => part is Part.Navigate) ? Touches.Scroll | Touches.Magnify
+                           : node.View.Case<View.Scroll>().IsSome ? Touches.Scroll : Touches.None))
+               : Touches.None);
 
     private static bool Interactive(LayoutNode node)
         => node.HasBackground || node.View.Behavior.Part.IsSome || node.View.Behavior.Drop.IsSome || !node.View.Behavior.Menu.IsEmpty || node.View is View.Opening;

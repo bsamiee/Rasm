@@ -530,6 +530,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             return mount.Laid.Map.Owners(path).Choose(owner => owner.Part is Part.Choose choose
                 ? choose.Tiles(owner.Layout).Find(tile => path.StartsWith(tile.Layout.Path)).Map(static tile => tile.Key)
                 : None).Head
+                || mount.Laid.Map.Node(path).Bind(static layout => layout.View.Case<View.Mark>()).Bind(static mark => mark.Key)
                 || s_properties.Find(property => segments.Window(property.Segments.Count).Any(run => run.SequenceEqual(property.Segments))).Map(static property => property.Key)
                 || path.Rev().Find(static key => key is Key.Named or Key.Path);
         });
