@@ -153,26 +153,28 @@ internal static partial class ShaderCalls {
             PositionalOperation.Contours contours => from levels in Fault.Unless(
                     contours.Step is > 0f and < float.PositiveInfinity && contours.ReferenceLight is > 0f and < float.PositiveInfinity,
                     ImagingReason.Range, (contours.Step, contours.ReferenceLight))
-                from hatch in Hatching(contours.Hatch, contours.HatchPitch)
-                select Parameters.Of(bind => new Contours_parameters {
-                    light = bind(contours.Light), above = bind(Lit(contours.Above)), below = bind(Lit(contours.Below)), burn = bind(Lit(contours.Burn)),
-                    luminance = contours.Working.Luminance, step = contours.Step, burn_stops = contours.BurnStops.IfNone(float.PositiveInfinity),
-                    saturation = contours.Saturation, dim = contours.Dim, line_width = contours.LineWidth, zero_width = contours.ZeroWidth,
-                    line_opacity = contours.LineOpacity * new Vector2(contours.Above.Linear.W, contours.Below.Linear.W),
-                    hatch_pitch = contours.HatchPitch, burn_opacity = contours.BurnOpacity * contours.Burn.Linear.W,
-                    hatch_geometry = hatch, reference_light = contours.ReferenceLight,
-                }).Called(Named(contours)),
+                                                     from hatch in Hatching(contours.Hatch, contours.HatchPitch)
+                                                     select Parameters.Of(bind => new Contours_parameters {
+                                                         light = bind(contours.Light), above = bind(Lit(contours.Above)), below = bind(Lit(contours.Below)), burn = bind(Lit(contours.Burn)),
+                                                         luminance = contours.Working.Luminance, step = contours.Step, burn_stops = contours.BurnStops.IfNone(float.PositiveInfinity),
+                                                         saturation = contours.Saturation, dim = contours.Dim, line_width = contours.LineWidth, zero_width = contours.ZeroWidth,
+                                                         line_opacity = contours.LineOpacity * new Vector2(contours.Above.Linear.W, contours.Below.Linear.W),
+                                                         hatch_pitch = contours.HatchPitch, burn_opacity = contours.BurnOpacity * contours.Burn.Linear.W,
+                                                         hatch_geometry = hatch, reference_light = contours.ReferenceLight,
+                                                     }).Called(Named(contours)),
             PositionalOperation.Isolation isolation => from hatch in isolation.Hatch.Traverse(held => Hatching(held.Geometry, held.Pitch).Map(geometry => (Style: held, geometry))).As()
-                select Parameters.Of(bind => hatch.Fold(
-                    new Isolation_parameters {
-                        mask = bind(isolation.Mask), outline = bind(Lit(isolation.Outline)), luminance = isolation.Working.Luminance,
-                        saturation = isolation.Saturation, dim = isolation.Dim, line_width = isolation.LineWidth,
-                        outline_opacity = isolation.OutlineOpacity * isolation.Outline.Linear.W, boundary = (float)isolation.Boundary,
-                    },
-                    (parameters, pattern) => parameters with {
-                        hatch = bind(Lit(pattern.Style.Color)), hatch_pitch = pattern.Style.Pitch,
-                        hatch_opacity = pattern.Style.Opacity * pattern.Style.Color.Linear.W, hatch_geometry = pattern.geometry,
-                    })).Called(Named(isolation)),
+                                                       select Parameters.Of(bind => hatch.Fold(
+                                                           new Isolation_parameters {
+                                                               mask = bind(isolation.Mask), outline = bind(Lit(isolation.Outline)), luminance = isolation.Working.Luminance,
+                                                               saturation = isolation.Saturation, dim = isolation.Dim, line_width = isolation.LineWidth,
+                                                               outline_opacity = isolation.OutlineOpacity * isolation.Outline.Linear.W, boundary = (float)isolation.Boundary,
+                                                           },
+                                                           (parameters, pattern) => parameters with {
+                                                               hatch = bind(Lit(pattern.Style.Color)),
+                                                               hatch_pitch = pattern.Style.Pitch,
+                                                               hatch_opacity = pattern.Style.Opacity * pattern.Style.Color.Linear.W,
+                                                               hatch_geometry = pattern.geometry,
+                                                           })).Called(Named(isolation)),
             PositionalOperation.Pull pull => (pull.Field switch {
                 PullField.Illumination illumination => Parameters.Of(bind => new Pull_illumination_parameters {
                     color = bind(Lit(pull.Color)), lens = illumination.Lens.Parameters, alpha = pull.Color.Linear.W, reach = illumination.Reach, highlights = pull.Highlights,
@@ -195,7 +197,9 @@ internal static partial class ShaderCalls {
                         window = NoiseWindow(noise.Window),
                     },
                     static (parameters, profile) => parameters with {
-                        defect_weights = profile.Weights, defect_crosstalk = (float)profile.Crosstalk, defect_softness = (float)profile.Softness,
+                        defect_weights = profile.Weights,
+                        defect_crosstalk = (float)profile.Crosstalk,
+                        defect_softness = (float)profile.Softness,
                     })).Called(Named(noise)),
             PositionalOperation.Grain grain => Parameters.Of(bind => new Grain_parameters {
                 draws = grain.Draws.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), sizes = grain.Sizes, seed = grain.Seed.Parameters,
