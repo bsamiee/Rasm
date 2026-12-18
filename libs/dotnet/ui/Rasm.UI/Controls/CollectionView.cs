@@ -368,9 +368,13 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     _ => basis,
                 };
             }).Strict();
-            Option<View> track = Track.Filter(_ => !shown.IsEmpty).Map(draw => {
+            Option<View> track = Track.Filter(_ => !shown.IsEmpty).Map<View>(draw => {
                 Seq<float> starts = widths.Scan(0f, (left, width) => left + width + spacing);
-                return draw(shown.Zip(widths).Zip(starts, static (pair, start) => (pair.First.Item.Item, start, start + pair.Second)).Strict());
+                Seq<(T Item, float Start, float End)> spans = shown.Zip(widths).Zip(starts, static (pair, start) => (pair.First.Item.Item, start, start + pair.Second)).Strict();
+                View below = draw(spans);
+                return new Layers(below.Stretched(PhysicalAxis.Horizontal)) {
+                    BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(spans[^1].End)), Sizing.Content),
+                };
             });
             View Tile(OutlineRow<(T Item, Item<T> Face)> row, int index, float width) {
                 bool active = lead == Some(row.Key);

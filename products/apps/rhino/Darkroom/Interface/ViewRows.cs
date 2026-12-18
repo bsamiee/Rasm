@@ -159,7 +159,7 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
                     .Map(points => points.Map(point => At(new Point3d(point.X, point.Y, origin.Z))).Strict()).IfFail(footprint),
                 CameraLens.Perspective or CameraLens.TwoPoint when footprint.Map(at => Vector2.Distance(position, at)).Max(0f) is var extent && extent > reach
                     => footprint.Map(at => position + (at - position) * (reach / extent)).Strict(),
-                _ => footprint,
+                CameraLens.Parallel or CameraLens.Perspective or CameraLens.TwoPoint => footprint,
             };
             return new(entry, position, coverage, camera) {
                 Direction = camera.Pose.Lens is CameraLens.Parallel ? forward : At(camera.Sheet.Center) - position,
@@ -568,8 +568,10 @@ internal static class ViewRows {
         Option<Guid> linked = indicated.Map(static entry => entry.Id);
         View time = Timeline(room, form.State, spans, linked, estimate, start, end);
         bool wide = layout.Axis == PhysicalAxis.Horizontal;
-        View camera = new Plan(room) { Linked = linked, Hover = form.State.Hovered,
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) } };
+        View camera = new Plan(room) {
+            Linked = linked, Hover = form.State.Hovered,
+            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) }
+        };
         IO<Unit> chooseStyle = ViewportComparison.Read(room.Document).Bind(comparison =>
             Chosen(room, "Views.ViewportStyle", comparison.Current, comparison.Current.Cons(comparison.Styles),
                 static choice => new Item<ViewportStyleChoice>(choice.Name), choice => comparison.Apply(room, choice)));
@@ -1047,7 +1049,7 @@ internal static class ViewRows {
 
     // --- [KEY_PLAN]
 
-    private static Key CameraCoverage(Key station) => new Key.Path([station, new Key.Named(nameof(CameraCoverage))]);
+    private static Key.Path CameraCoverage(Key station) => new([station, new Key.Named(nameof(CameraCoverage))]);
 
     internal sealed record Plan(DarkroomState Room) : View.Component {
         internal Option<Guid> Linked { get; init; } = Room.View.Entry;
@@ -1081,9 +1083,9 @@ internal static class ViewRows {
                 => snapshot.Units.Tolerances.Matches(first.Camera.Pose.Frame, second.Camera.Pose.Frame);
             Seq<(KeyPlanCamera Camera, Seq<QueuedRender> Entries)> stations = (
                 from first in snapshot.Cameras.Fold(Seq<KeyPlanCamera>(), (kept, camera) => kept.Exists(prior => SameStation(prior, camera)) ? kept : kept.Add(camera))
-                let group = snapshot.Cameras.Filter(other => SameStation(first, other)).Strict()
-                select ((group.Find(camera => Linked == camera.Entry) || group.Find(Chosen)).IfNone(first),
-                    group.Choose(other => other.Entry.Bind(entries.Find)).Strict())).Strict();
+                let coincident = snapshot.Cameras.Filter(other => SameStation(first, other)).Strict()
+                select ((coincident.Find(camera => Linked == camera.Entry) || coincident.Find(Chosen)).IfNone(first),
+                    coincident.Choose(other => other.Entry.Bind(entries.Find)).Strict())).Strict();
             Seq<Pinned> coverage = stations.Filter(static station => station.Camera.Footprint.Count >= 3)
                 .Map(station => Covered(station.Camera, interactive, timing));
             Seq<Pinned> marks = stations.Map(station => Station(station.Camera, station.Entries, snapshot.Units, interactive, timing));
@@ -1102,7 +1104,7 @@ internal static class ViewRows {
                 _ => new GradientShape.Radial(UnitPoint.Center),
             };
             return new(s_plane.Center, new Mark(new Figure.Path(camera.Footprint) { Closed = true }) {
-                Key = Conversions.Present(interactive, CameraCoverage(KeyOf(camera))),
+                Key = Conversions.Present<Key>(interactive, CameraCoverage(KeyOf(camera))),
                 Style = new Look(s_coverage) {
                     Opacity = Fraction.Create(Hovered(camera) ? 1f : Chosen(camera) ? 0.30f : 0.14f),
                     Rules = new([(s_coverage, ViewStyle.Unpainted with {

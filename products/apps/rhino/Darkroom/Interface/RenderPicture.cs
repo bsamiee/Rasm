@@ -23,7 +23,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Panes;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport.Output;
 using Rasm.RhinoCommon.Widgets;
@@ -43,8 +42,7 @@ internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKin
     public int Moment { get; init; }
 }
 
-internal sealed record ViewportStyleKey(ViewportTarget Viewport, CameraView Camera, Guid Mode, Option<DisplayModeDefinition> Definition,
-    DocumentStamp Scene, ModeTable Appearance);
+internal sealed record ViewportStyleKey(Option<Guid> Session, Guid Viewport, CameraView Camera, Guid Mode, DocumentStamp Scene, (long Mode, long Basis) Appearance);
 
 // --- [CACHE] ---------------------------------------------------------------------------
 
@@ -220,40 +218,24 @@ internal static class RenderPicture {
     private static IO<CameraFrame> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent)
         => frame.Run(stack, extent, format: MTLPixelFormat.RGBA32Float, output: Some(ColorEncoding.Srgb)).Map(static ran => new CameraFrame(ran.Picture));
 
-    internal static IO<CameraFrame> Styled(DarkroomState room, CameraView camera, ViewportTarget target, Guid mode,
-        Option<DisplayModeDefinition> definition, Size size)
-        => StyledTexture(room, camera, target, mode, definition, size)
-            .Map(static texture => new CameraFrame(texture) { ColorSpace = Some(s_srgb) });
-
-    internal static IO<Rasm.UI.Media.ImageSource> StyleThumbnail(DarkroomState room, CameraView camera, ViewportTarget target, Guid mode,
-        Option<DisplayModeDefinition> definition, SKSizeI size)
-        => Backed(StyledTexture(room, camera, target, mode, definition, new Size(size.Width, size.Height)));
-
-    private static IO<TextureLease> StyledTexture(DarkroomState room, CameraView camera, ViewportTarget target, Guid mode,
-        Option<DisplayModeDefinition> definition, Size size) {
+    internal static IO<CameraFrame> Styled(DarkroomState room, CameraView camera, ViewportComparison comparison, ViewportStyleChoice choice, Size size) {
         return from extent in IO.lift(
                    from source in PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height)
                    from bound in PixelExtent.Validated(size.Width, size.Height)
                    select source.Fitted(bound))
                let framed = camera with { Pixels = new Size(extent.Width, extent.Height) }
-               from viewport in target is ViewportTarget.Id
-                   ? IO.pure(target)
-                   : Viewports.With(room.Document, target, static row => IO.lift<ViewportTarget>(() => new ViewportTarget.Id(
-                       row.View is RhinoPageView { ActiveDetailId: var detail } && detail != Guid.Empty
-                           && row.Viewport.ViewportType is ViewportType.DetailViewport ? detail : row.Viewport.Id))).OnMainThread
                from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
-               from appearance in definition.Match(DisplayModes.Keys, () => DisplayModes.Keys(mode))
-               let key = new ViewportStyleKey(viewport, framed, mode, definition, scene, appearance)
-               let capture = new ViewportCapture(viewport, framed, mode)
+               let key = new ViewportStyleKey(comparison.Session, comparison.ViewportId, framed, choice.Id, scene, comparison.Appearance(choice))
+               let capture = new ViewportCapture(comparison.Target, framed, choice.Id)
                from texture in PictureCache.Of(room.Document).GetOrCapture(key, () =>
-                   from picture in definition.Match(
-                       Some: style => capture.Read(room.Document, style, appearance, Copied),
+                   from picture in choice.Style.Match(
+                       Some: style => DisplayModes.Keys(style).Bind(basis => capture.Read(room.Document, style, basis, Copied)),
                        None: () => capture.Read(room.Document, Copied))
                    from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(RhinoReason.Missing, nameof(MTLDevice.SystemDefault))))
                    from encoder in PassEncoder.For(device)
                    from uploaded in IO.lift(() => encoder.Textures.Leased(picture))
                    select uploaded)
-               select texture;
+               select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
 
         static PixelFrame Copied(PixelView pixels) {
             PixelExtent extent = PixelExtent.Validated(pixels.Size.Width, pixels.Size.Height).ThrowIfFail();

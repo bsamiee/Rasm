@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
@@ -337,12 +338,15 @@ internal static class DarkroomStrip {
     private static CollectionView<QueuedRender> Views(DarkroomState room, Items<DarkroomState, QueuedRender> views,
         Snapshot<DarkroomState> snapshot, float aspect = 0f) {
         Seq<QueuedRender> entries = views.Member.Read(room).IfNone([]).Filter(entry => views.Holds(room, entry)).Strict();
-        Option<Guid> active = views.Weight.IsSome ? room.Run.Rendering : room.View.Entry;
+        Option<Guid> active = views.Weight.IsSome ? room.Run.Rendering
+            : room.View.Entry || entries.Find(entry => entry.Id == room.Picture.SourceId).Map(static entry => entry.Id)
+            || entries.Find(entry => entry.View is RenderView.Active && !room.Run.Kept.Exists(id => id == entry.Id)).Map(static entry => entry.Id);
         HashMap<Guid, float> spans = views.Weight.Map(measure => toHashMap(entries.Map(entry => (entry.Id, measure(room, entry))))).IfNone([]);
         float total = Enumerable.Sum(spans.Values);
         Item<QueuedRender> Face(QueuedRender entry) {
             Item<QueuedRender> item = views.Face(room, entry);
             Item<QueuedRender> face = item with {
+                Name = DarkroomPanes.CameraName(room, Some(entry)),
                 Progress = item.Progress.Filter(static progress => progress is Progress.Failed),
                 Omitted = !entry.Active || room.View.LeftOut.Contains(entry.Id),
             };
@@ -358,6 +362,7 @@ internal static class DarkroomStrip {
         Option<Queue.Series> finished = room.Chosen.Filter(entry => room.Run.TakeOf(entry.Id)
             .Map(take => take.Frames.Count >= entry.Frames).IfNone(() => room.Run.Kept.Exists(id => id == entry.Id)))
             .Bind(static entry => entry.Series).Filter(static series => series.Count > 1);
+        bool timed = views.Weight.IsSome || finished.IsSome || entries.Exists(entry => Excluded(room, entry) || room.Run.Time(entry).IsSome);
         Key frames = views.Member.Key;
         CollectionView<QueuedRender> film = Frames(frames, entries, static entry => DarkroomInterface.KeyOf(entry.Id), active.Map(DarkroomInterface.KeyOf), snapshot.Hovered,
             Face,
@@ -366,11 +371,11 @@ internal static class DarkroomStrip {
         return film with {
             Chosen = views.Weight.IsSome ? film.Chosen.Map(static selected => selected with { Settable = false }) : film.Chosen,
             Weight = views.Weight.Map<Func<QueuedRender, float>>(_ => entry => spans[entry.Id]),
-            Track = Some<Func<Seq<(QueuedRender Item, float Start, float End)>, View>>(layout =>
+            Track = Conversions.Present<Func<Seq<(QueuedRender Item, float Start, float End)>, View>>(timed, layout =>
                 views.Weight.IsSome ? NightTrack(room, layout, snapshot.Format.Culture)
                     : finished.Map(series => SunTrack(series, Property.Of(static (DarkroomState state) => state.View.Moment).In(snapshot),
                         frames, snapshot.Format.Culture, layout[^1].End))
-                        .IfNone(() => DurationTrack(room, layout, frames, snapshot.Format.Culture, snapshot.Hovered))),
+                        .IfNone(() => DurationTrack(room, layout, frames, snapshot.Format.Culture, snapshot.Hovered || active.Map(DarkroomInterface.KeyOf)))),
         };
     }
 
@@ -564,6 +569,9 @@ internal static class DarkroomStrip {
         };
     }
 
+    private static bool Excluded(DarkroomState room, QueuedRender entry)
+        => !entry.Active || room.View.LeftOut.Contains(entry.Id) || room.Run.Skipped(entry.Id).IsSome || room.Run.Missing(entry.Id).IsSome;
+
     private static View DurationTrack(DarkroomState room, Seq<(QueuedRender Item, float Start, float End)> spans, Key frames, CultureInfo culture, Option<Key> hover) {
         bool overview = spans.Count > 12;
         AxisRange domain = AxisRange.Validated(0f, spans[^1].End).ThrowIfFail();
@@ -571,19 +579,23 @@ internal static class DarkroomStrip {
         Seq<(QueuedRender Item, Key Key, Option<NodaTime.Duration> Time, bool Away, AxisRange Span)> timings = spans.Map(span => (
             span.Item, Key: DarkroomInterface.KeyOf(span.Item.Id),
             Time: room.Run.Time(span.Item),
-            Away: !span.Item.Active || room.View.LeftOut.Contains(span.Item.Id) || room.Run.Skipped(span.Item.Id).IsSome || room.Run.Missing(span.Item.Id).IsSome,
+            Away: Excluded(room, span.Item),
             Span: AxisRange.Validated(span.Start, span.End).ThrowIfFail())).Strict();
         Option<Guid> selected = chosen.Bind(static key => DarkroomInterface.IdOf(key).ToOption());
         Seq<(Key Key, Cue Cue, View Face)> bars = timings.Map(row => {
-            string label = (overview ? chosen != Some(row.Key) : row.Span.Span <= 40f) ? ""
-                : !row.Item.Active ? DarkroomWords.Write(culture, "Views.Off")
-                : row.Away ? DarkroomWords.Write(culture, "Views.LeftOut")
-                : row.Time.Map(time => DarkroomWords.FormatSpan(time, culture)).IfNone(() => DarkroomWords.Write(culture, "Night.NoTime"));
+            Option<string> label = !row.Item.Active ? Some(DarkroomWords.Write(culture, "Views.Off"))
+                : row.Away ? Some(DarkroomWords.Write(culture, "Views.LeftOut"))
+                : row.Time.Map(time => DarkroomWords.FormatSpan(time, culture));
             Sizing width = DarkroomInterface.Fixed(row.Span.Span);
             View bar = ViewRows.Bar(room, row.Item, width, row.Away ? Fraction.MinValue : Fraction.MaxValue, selected) with {
                 BoxSizing = new BoxSizing(width, DarkroomInterface.Fixed(2f)),
             };
-            View face = new View.Flex(PhysicalAxis.Vertical, bar, new View.Text(label) { Role = TypeRole.Note }) { Align = UnitPoint.Center, Gap = Gap.Row };
+            View face = new View.Flex(PhysicalAxis.Vertical, Seq(bar)
+                + label.Filter(_ => !overview || chosen == Some(row.Key)).Map<View>(text => new View.Fitted(
+                    new View.Text(text) { Role = chosen == Some(row.Key) ? TypeRole.Value : TypeRole.Note, MaxLines = 1 }, new View.Layers())).ToSeq()) {
+                BoxSizing = new BoxSizing(width, DarkroomInterface.Fixed(StripLayout.Timeline)),
+                Align = UnitPoint.Top, Gap = Gap.Inner,
+            };
             return (row.Key, (Cue)new Cue.Clip(row.Span), face);
         });
         Seq<Option<NodaTime.Duration>> included = timings.Filter(static row => !row.Away).Map(static row => row.Time).Strict();
@@ -684,7 +696,7 @@ internal static class DarkroomStrip {
                     Conversions.Present(choice.Id != styles.Current.Id,
                         new CameraPicture(camera, (typeof(ViewportComparison), styles.Session, choice.Id),
                             (camera, room.Value.Picture.SceneStamp, styles.Appearance(choice)),
-                            size => RenderPicture.Styled(room.Value, camera, styles.Target, choice.Id, choice.Style, size)) {
+                            size => RenderPicture.Styled(room.Value, camera, styles, choice, size)) {
                             Projection = new PictureProjection.Matched(Some(styles.ViewportId)),
                         }),
                     () => styles.Apply(room.Value, choice)))));
