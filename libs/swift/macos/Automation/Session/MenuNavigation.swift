@@ -145,13 +145,13 @@ extension ApplicationSession {
     }
 
     nonisolated func presenting<Value>(
-        _ refs: some Collection<Int> & Sendable, by opening: NSAccessibility.Action? = nil, keeping: Bool = false, validating: Bool = false, retained: (Value) -> Bool = { _ in false },
-        clock: some Clock<Duration> & Sendable = SuspendingClock(), _ body: ([Container]) async throws(AutomationError) -> Value
+        _ refs: some Collection<Int> & Sendable, foreground: ForegroundConsent?, by opening: NSAccessibility.Action? = nil, keeping: Bool = false, validating: Bool = false,
+        retained: (Value) -> Bool = { _ in false }, clock: some Clock<Duration> & Sendable = SuspendingClock(), _ body: ([Container]) async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         let process: pid_t = instance.process.pid
         let previous: RunningApplication? = try RunningApplication.front.flatMap { front in front.process.pid == process ? nil : front }
         let before: Set<CGWindowID>? = previous.map { _ in connection.transientWindows(of: process) }
-        let (levels, reached) = await reach(refs, by: opening, keeping: keeping, validating: validating, clock: clock)
+        let (levels, reached) = await reach(refs, by: opening, keeping: keeping, validating: validating, foreground: foreground, clock: clock)
         let containers: [Container] = levels.compactMap(\.container)
         let menuTransient: Set<CGWindowID> = before != nil && !containers.contains(where: { container in container.kind != .menu }) ? connection.transientWindows(of: process) : []
         let value: Result<Value, AutomationError> = await Result { () async throws(AutomationError) -> Value in
@@ -182,12 +182,14 @@ extension ApplicationSession {
     }
 
     private nonisolated func reach(
-        _ refs: some Collection<Int> & Sendable, by opening: NSAccessibility.Action?, keeping: Bool, validating: Bool, clock: some Clock<Duration> & Sendable
+        _ refs: some Collection<Int> & Sendable, by opening: NSAccessibility.Action?, keeping: Bool, validating: Bool, foreground: ForegroundConsent?, clock: some Clock<Duration> & Sendable
     ) async -> (levels: [Level], reached: Result<Void, AutomationError>) {
         await refs.async.flatMap { ref in await self.moves(toward: ref, by: opening).async }.reduce(([], .success(()))) { walked, move in
             switch walked.reached {
             case .success:
-                switch await Result(catching: { () async throws(AutomationError) in try await self.advance(move, by: opening, keeping: keeping, validating: validating, clock: clock) }) {
+                switch await Result(catching: { () async throws(AutomationError) in
+                    try await self.advance(move, by: opening, keeping: keeping, validating: validating, foreground: foreground, clock: clock)
+                }) {
                 case .success(let levels): (walked.levels + levels, .success(()))
                 case .failure(let failure): (walked.levels, .failure(failure))
                 }
@@ -213,7 +215,9 @@ extension ApplicationSession {
         }
     }
 
-    private func advance(_ move: Move, by opening: NSAccessibility.Action?, keeping: Bool, validating: Bool, clock: some Clock<Duration>) async throws(AutomationError) -> [Level] {
+    private func advance(
+        _ move: Move, by opening: NSAccessibility.Action?, keeping: Bool, validating: Bool, foreground: ForegroundConsent?, clock: some Clock<Duration>
+    ) async throws(AutomationError) -> [Level] {
         switch move {
         case .held(let held): return [Level(container: held, activation: nil, keeping: true)]
         case .unreachable(let failure): throw failure
@@ -235,14 +239,14 @@ extension ApplicationSession {
                 [
                     try await popUp(
                         opener.control, by: opener.action, terminal: opener.terminal, keeping: keeping, validating: validating,
-                        seeking: steps.indices.contains(index + 2) ? Locator(steps: Array(steps[...(index + 2)])).stored : nil, clock: clock)
+                        seeking: steps.indices.contains(index + 2) ? Locator(steps: Array(steps[...(index + 2)])).stored : nil, foreground: foreground, clock: clock)
                 ]
             }
         }
     }
 
     private func popUp(
-        _ control: Control, by requested: NSAccessibility.Action, terminal: Bool, keeping: Bool, validating: Bool, seeking: Locator?, clock: some Clock<Duration>
+        _ control: Control, by requested: NSAccessibility.Action, terminal: Bool, keeping: Bool, validating: Bool, seeking: Locator?, foreground: ForegroundConsent?, clock: some Clock<Duration>
     ) async throws(AutomationError) -> Level {
         let element: AXUIElement = try await resolve(control.ref)
         let barKind = bars.values.first { bar in control.locator.steps.starts(with: bar.locator.steps) }?.kind
@@ -262,10 +266,11 @@ extension ApplicationSession {
         let process: pid_t = instance.process.pid
         let activating: Bool = try barKind == .menuBar ? ProcessSerial.frontPID != process : false
         let bypassHold = activating || barKind == .statusItem
-        switch (activating, barKind == .statusItem) {
-        case (true, _): _ = try await activate(clock: clock)
-        case (false, true): try await foregroundGrant.permit(process)
-        case (false, false): ()
+        switch (activating, barKind == .statusItem, foreground) {
+        case (true, _, .some): _ = try await activate(clock: clock)
+        case (true, _, nil): throw AutomationError(.foregroundRequired)
+        case (false, true, let consent?): try await foregroundGrant.permit(process, consent)
+        case (false, true, nil), (false, false, _): ()
         }
         let events = live.stream()
         let existing = Set(open.filter { _, held in drawn(held) }.keys)

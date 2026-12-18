@@ -450,7 +450,7 @@ extension ApplicationSession {
     public func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) -> ActivationState {
         try requireOpen()
         let pid = instance.process.pid
-        try await foregroundGrant.permit(pid)
+        try await foregroundGrant.permit(pid, .asked)
         let isFront: () throws(AutomationError) -> Bool = { try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == pid }
         let alreadyFront = try isFront()
         switch alreadyFront && !instance.isHidden ? ActivationState.foreground : nil {

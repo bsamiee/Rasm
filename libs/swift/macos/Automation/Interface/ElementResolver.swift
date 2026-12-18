@@ -101,7 +101,12 @@ extension AXUIElement {
         return try answered(status.answer, status.settable) ?? false
     }
 
-    func becomeMain() throws(AutomationError) -> AXError { try settable(.main) ? writeAttribute(.main, value: true as NSNumber) : .success }
+    func becomeMain() throws(AutomationError) -> AXError {
+        switch try (value(.main)?.bool, settable(.main)) {
+        case (true?, _), (_, false): .success
+        case (_, true): writeAttribute(.main, value: true as NSNumber)
+        }
+    }
 
     // --- [TEXT]
 

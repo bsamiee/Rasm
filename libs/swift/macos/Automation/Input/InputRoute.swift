@@ -46,6 +46,12 @@ internal import WindowServer
         case .focused: .focused
         }
     }
+
+    var number: CGWindowID {
+        switch self {
+        case .window(let number), .focused(let number): number
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -112,6 +118,7 @@ extension InputRoute {
 
     private static let issued = Atomic<Int64>(0)
     private static let keyed: Set<CGEventType> = [.keyDown, .keyUp, .flagsChanged]
+    private static let buttons: [CGMouseButton] = [.left, .right, .center]
 
     // --- [DELIVERY]
 
@@ -122,6 +129,13 @@ extension InputRoute {
     ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, restored: AutomationError?) {
         let failure = { @Sendable (reason: AutomationError.Reason) in AutomationError(reason) }
         let (source, timeline) = (input.source, input.events)
+        let clear = { (transition: Input.Transition?) throws(AutomationError) in
+            switch transition {
+            case .press(.button) where Self.buttons.contains(where: connection.holdsHardwareButton): throw failure(.hardwareButtonHeld)
+            case .press, .update, .release, nil: ()
+            }
+        }
+        _ = try timeline.map { sample throws(AutomationError) in try clear(sample.transition) }
         let sourceState = source.sourceStateID
         let stateID = Int64(sourceState.rawValue)
         let capacity = timeline.count * 2 + 1
@@ -191,6 +205,7 @@ extension InputRoute {
                     start = clock.now.advanced(by: .zero - sample.offset)
                 case .some, nil: ()
                 }
+                try clear(sample.transition)
                 let leadEvent = index == pointed ? lead : nil
                 switch leadEvent {
                 case let lead?: try deliver(lead, id(capacity - 1)).get()

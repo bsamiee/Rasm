@@ -316,7 +316,7 @@ extension ApplicationSession {
             try requireOpen()
             try LoginSession.require()
             return try await Capture.granted { () async throws(AutomationError) in
-                try await presenting(options.source[case: \.element].map { ref in [ref] } ?? []) { _ async -> Result<Selection, AutomationError> in
+                try await presenting(options.source[case: \.element].map { ref in [ref] } ?? [], foreground: nil) { _ async -> Result<Selection, AutomationError> in
                     await Result { () async throws(AutomationError) -> Selection in
                         let requested = options.source[case: \.windows].map { numbers in Array(numbers.uniqued()) }
                         let independent = requested?.count == 1

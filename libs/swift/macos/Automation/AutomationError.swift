@@ -58,6 +58,8 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
         case frontListHeld(entries: Int)
         case outsideWindow
         case startsWindowDrag
+        case hardwareButtonHeld
+        case foregroundRequired
         case absent
         case noBackingStore
         case spansDisplays
@@ -93,6 +95,9 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
             case .outsideWindow: "Aim at a point inside a window the target draws, or press the element by reference."
             case .startsWindowDrag:
                 "The point lies on a title bar, toolbar background, or window edge, where a press starts the window server's own drag; move or size the window by pressing it with to [[x, y], [width, height]], or press a control by reference."
+            case .hardwareButtonHeld: "A pointer button is held on the hardware, and a press posted now would join that drag; repeat the step once the button is released."
+            case .foregroundRequired:
+                "The step needs the application in front, as a menu bar opens for the front application alone; repeat it observing the foreground, which brings the application forward and puts the earlier one back."
             case .frontKept(let owner):
                 owner.map { name in "Close or answer the window the step opened, then bring \(name) back in front, as its window hides once the target leaves the front." }
                     ?? "Close or answer the window the step opened before bringing another application in front, as its window hides once the target leaves the front."

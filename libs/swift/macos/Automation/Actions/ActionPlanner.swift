@@ -44,13 +44,6 @@ extension ActionStep {
 
         // --- [FOCUS]
 
-        var clicking: ExecutionPlan? {
-            switch (sample, located ?? element.drawingWindow(using: session.connection.windows())) {
-            case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), at: [sample])], readBack: .change)
-            case (.some, nil), (nil, _): nil
-            }
-        }
-
         var receiving: InputRoute {
             get throws(AutomationError) {
                 switch element.drawingWindow(using: session.connection.windows()) {
@@ -183,7 +176,7 @@ extension ActionStep {
                     }
                 }.flatMap(\.self) : nil
             return switch (answer, action, pressing.map { ancestor in (ancestor, ancestor.performAction(.press)) }) {
-            case (.success, _, _): Planned(window: located, plan: .proven(changed(by: action) ? .value : .accepted), fallback: action == .press && read.subrole == .closeButton ? clicking : nil)
+            case (.success, _, _): planned(.proven(changed(by: action) ? .value : .accepted))
             case (.actionUnsupported, .press, (_, .success)?): planned(.proven(.accepted), [.accessibility(.init(answer, process: element.process, call: .action))])
             case (.actionUnsupported, .press, (let ancestor, let refused)?): throw .init(refused, process: ancestor.process, call: .action)
             case (.actionUnsupported, .press, nil): planned(try click(), [.accessibility(.init(answer, process: element.process, call: .action))])
@@ -243,12 +236,13 @@ extension ActionStep {
                 switch try written(value) {
                 case nil: planned(.proven(.value))
                 case let failure? where asyncValueWrite && stepping == nil && failure.reason.is(\.readBack):
-                    try await entered(value, as: target, at: ref, after: [], awaiting: .value(attribute: attribute, before: shown, after: value, masked: masked))
+                    planned(.answered(.value(attribute: attribute, before: shown, after: value, masked: masked)))
                 case let failure?
                 where [.accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))].contains(failure.reason) || failure.reason.is(\.readBack):
-                    switch stepping {
-                    case let goal?: try approach(goal)
-                    case nil: try await entered(value, as: target, at: ref, after: [.accessibility(failure)])
+                    switch (stepping, failure.reason[case: \.readBack]) {
+                    case (let goal?, _): try approach(goal)
+                    case (nil, .some(let after)) where after != shown: throw failure
+                    case (nil, _): try await entered(value, as: target, at: ref, after: [.accessibility(failure)])
                     }
                 case let failure?: throw failure
                 }
@@ -287,11 +281,9 @@ extension ActionStep {
             }
         }
 
-        func entered(
-            _ value: AttributeValue.Scalar, as target: AttributeValue.Scalar, at ref: Int, after tried: [StepOutcome.Attempt], awaiting: ReadBack? = nil
-        ) async throws(AutomationError) -> Planned {
+        func entered(_ value: AttributeValue.Scalar, as target: AttributeValue.Scalar, at ref: Int, after tried: [StepOutcome.Attempt]) async throws(AutomationError) -> Planned {
             let commit: [Input] = read.role == .textArea || read.values[.chromeAXNodeId] != nil || read.values[.domIdentifier] != nil ? [] : [Input(.key(.special(.return)))]
-            let result: Planned =
+            return
                 switch (target.text, value) {
                 case (let text?, _):
                     try aim(
@@ -306,7 +298,6 @@ extension ActionStep {
                     }
                 case (nil, .number), (nil, .text), (nil, .date), (nil, .rect): throw tried.last?.failure ?? .init(.readBack(shown))
                 }
-            return awaiting.map { readBack in Planned(window: result.window ?? located, plan: .answered(readBack), focusRef: result.focusRef, fallback: result.plan) } ?? result
         }
 
         func approach(_ goal: Double) throws(AutomationError) -> Planned {

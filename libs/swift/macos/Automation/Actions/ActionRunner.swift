@@ -163,17 +163,25 @@ extension ApplicationSession {
                         let process = instance.process.pid
                         let previous = try RunningApplication.front.flatMap { front in front.process.pid == process ? nil : front }
                         let before = previous.map { _ in connection.transientWindows(of: process) }
-                        let outcome = try await step.run(on: self, clipboard: clipboard, environment: environment)
+                        let stood = try Standing()
+                        let ran = await Result { () async throws(AutomationError) in try await step.run(on: self, clipboard: clipboard, environment: environment) }
+                        let landed = Result { () throws(AutomationError) in try Standing() }
                         let surfaced = before.map { held in !connection.transientWindows(of: process).isSubset(of: held) } ?? true
                         let returned = await Result { () async throws(AutomationError) -> ActivationState? in
-                            switch surfaced || outcome.activation != nil ? nil : previous {
+                            switch surfaced || ran[case: \.success]?.activation != nil ? nil : previous {
                             case let back?: try await restoreFront(to: back, clock: environment.clock)
                             case nil: nil
                             }
                         }
-                        return outcome.with { taken in
+                        let kept = landed.flatMap { landed in
+                            Result { () throws(AutomationError) in
+                                try stood.repaired(to: landed, by: process, aimed: ran[case: \.success]?.route?.number, consented: environment.policy.foreground != nil)
+                            }
+                        }
+                        return try ran.get().with { taken in
                             taken.activation = returned[case: \.success].flatMap(\.self) ?? taken.activation
-                            taken.restored = AutomationError.joined([taken.restored, returned[case: \.failure]])
+                            taken.restored = AutomationError.joined([taken.restored, returned[case: \.failure], kept[case: \.failure]])
+                            taken.disturbed = kept[case: \.success] ?? []
                         }
                     })
             }

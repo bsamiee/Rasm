@@ -44,11 +44,16 @@ public struct ActionPolicy: Sendable {
         public var textStrokeSpacing: Duration
         public var dragStepPixels: Double
         public var dragStepRange: ClosedRange<Int>
+        public var settle: Duration
 
         public init(
             replyLimit: Duration = .seconds(120), maximumCadence: Duration = .milliseconds(80), textStrokeSpacing: Duration = .milliseconds(1), dragStepPixels: Double = 24,
-            dragStepRange: ClosedRange<Int> = 3...12
-        ) { (self.replyLimit, self.maximumCadence, self.textStrokeSpacing, self.dragStepPixels, self.dragStepRange) = (replyLimit, maximumCadence, textStrokeSpacing, dragStepPixels, dragStepRange) }
+            dragStepRange: ClosedRange<Int> = 3...12, settle: Duration = .milliseconds(250)
+        ) {
+            (self.replyLimit, self.maximumCadence, self.textStrokeSpacing, self.dragStepPixels, self.dragStepRange, self.settle) = (
+                replyLimit, maximumCadence, textStrokeSpacing, dragStepPixels, dragStepRange, settle
+            )
+        }
     }
 
     public var stepLimit = 256
@@ -57,6 +62,7 @@ public struct ActionPolicy: Sendable {
     public var hostDepth = 16
     public var landingTolerance: CGFloat = 4
     public var frameTolerance: CGFloat = 1
+    public var resizeMargin: CGFloat = 4
     public var observations: Set<Observation> = []
     public var through: InputRoute.Kind?
     public var batch: Batch = .sequential
@@ -64,6 +70,7 @@ public struct ActionPolicy: Sendable {
 
     var frameWrite: FrameWritePolicy { FrameWritePolicy(verifyReadBack: true, readBackTolerance: frameTolerance) }
     var animatedFrameWrite: FrameWritePolicy { FrameWritePolicy(mode: frameWrite.mode, suspendEnhancedUserInterface: false, readBackTolerance: frameWrite.readBackTolerance) }
+    var foreground: ForegroundConsent? { observations.contains(.foreground) ? .asked : nil }
 
     public init() {}
 }
@@ -368,6 +375,20 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             public let change: Change
         }
 
+        public struct Disturbance: Encodable, Equatable, Sendable {
+            public enum Invariant: String, Encodable, Sendable {
+                case pointer
+                case front
+                case keyFocus
+                case keyWindow
+                case windowOrder
+                case windowFrame
+            }
+
+            public let invariant: Invariant
+            public let repaired: Bool
+        }
+
         private enum CodingKeys: CodingKey {
             case proof
             case frame
@@ -382,6 +403,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             case openedContainer
             case restored
             case blockedBy
+            case disturbed
         }
 
         public internal(set) var proof: Proof
@@ -397,6 +419,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         public internal(set) var openedContainer: Int?
         public internal(set) var restored: AutomationError?
         public internal(set) var blockedBy: Int?
+        public internal(set) var disturbed: [Disturbance] = []
 
         consuming func with(_ edit: (inout Self) -> Void) -> Self {
             edit(&self)
@@ -437,7 +460,6 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let plan: ExecutionPlan
         var tried: [StepOutcome.Attempt] = []
         var focusRef: Int?
-        var fallback: ExecutionPlan?
         var frame: CGRect?
         var restored: AutomationError?
 
@@ -449,8 +471,8 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         func reading(_ readBack: ReadBack, after earlier: [StepOutcome.Attempt]) -> Self? {
             switch plan {
             case .posting(let route, let inputs, _):
-                Self(window: window, plan: .posting(route: route, inputs: inputs, readBack: readBack), tried: earlier + tried, focusRef: focusRef, fallback: fallback, frame: frame, restored: restored)
-            case .proven, .answered: Self(window: window, plan: .answered(readBack), tried: earlier + tried, fallback: fallback, frame: frame, restored: restored)
+                Self(window: window, plan: .posting(route: route, inputs: inputs, readBack: readBack), tried: earlier + tried, focusRef: focusRef, frame: frame, restored: restored)
+            case .proven, .answered: Self(window: window, plan: .answered(readBack), tried: earlier + tried, frame: frame, restored: restored)
             case .opening: nil
             }
         }

@@ -14,6 +14,12 @@ internal import Processes
 internal import System
 internal import WindowServer
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+enum ForegroundConsent: Sendable {
+    case asked
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 actor ForegroundGrant {
@@ -141,7 +147,7 @@ actor ForegroundGrant {
         return (value, released)
     }
 
-    func permit(_ process: pid_t) throws(AutomationError) { try held?.permit(process) }
+    func permit(_ process: pid_t, _: ForegroundConsent) throws(AutomationError) { try held?.permit(process) }
 
     private func join(_ launch: (application: NSRunningApplication, serial: ProcessSerial)) { held?.join(launch) }
 
