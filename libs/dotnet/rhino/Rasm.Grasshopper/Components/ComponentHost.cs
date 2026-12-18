@@ -69,7 +69,7 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     protected override void Process(IDataAccess access) => _ = Host.Ran(access);
 
-    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = Host.Ran(iterations, token, base.Process);
+    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = Host.Ran(iterations, base.Process, token);
 
     protected override void BeforeProcess(Solution solution) => _ = Host.Collecting(solution);
 
@@ -83,7 +83,7 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     public override BoundingBox DisplayBounds() => Host.Bounds(base.DisplayBounds());
 
-    protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, token, base.PopulateDisplay);
+    protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, base.PopulateDisplay, token);
 
     string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode) => Host.Baked(context, mode);
 
@@ -136,7 +136,7 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     protected override void Process(IDataAccess access) => _ = Host.Ran(access);
 
-    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = Host.Ran(iterations, token, base.Process);
+    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = Host.Ran(iterations, base.Process, token);
 
     protected override void BeforeProcess(Solution solution) => _ = Host.Collecting(solution);
 
@@ -150,7 +150,7 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     public override BoundingBox DisplayBounds() => Host.Bounds(base.DisplayBounds());
 
-    protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, token, base.PopulateDisplay);
+    protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, base.PopulateDisplay, token);
 
     string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode) => Host.Baked(context, mode);
 
@@ -340,7 +340,7 @@ internal sealed class ComponentHost {
         return Solved(new Solving(this, access, environment));
     }
 
-    internal Unit Ran(IDataAccess[] iterations, CancellationToken token, Action<IDataAccess[], CancellationToken> process)
+    internal Unit Ran(IDataAccess[] iterations, Action<IDataAccess[], CancellationToken> process, CancellationToken token)
         => Ports.IsWhole ? Whole(iterations, token) : fun(process)(iterations, token);
 
     private Unit Whole(IDataAccess[] iterations, CancellationToken token) {
@@ -396,7 +396,7 @@ internal sealed class ComponentHost {
             var sources => StateSource.Merged(sources),
         };
 
-    internal Unit Displayed(SolutionData result, DisplayBag bag, CancellationToken token, Action<SolutionData, DisplayBag, CancellationToken> populate) {
+    internal Unit Displayed(SolutionData result, DisplayBag bag, Action<SolutionData, DisplayBag, CancellationToken> populate, CancellationToken token) {
         populate(result, bag, token);
         _ = _definition.Display.Iter(display => display(result, bag, token));
         return toSeq(Widgets.Values).Iter(widget => widget.Published(result, Optional(bag.Rules)));
