@@ -11,14 +11,14 @@ runs:
         - name: Find base commit
           shell: bash
           env:
-              CHECK_RUN_ID: ${{ job.check_run_id }}
               GH_TOKEN: ${{ github.token }}
           run: |-
-              job="$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${CHECK_RUN_ID}" --jq .name)"
-              base="$(gh api graphql -F query="@${GITHUB_ACTION_PATH}/last-pass.graphql" -f owner="${GITHUB_REPOSITORY_OWNER}" -f name="${GITHUB_REPOSITORY#*/}" \
-                  -f head="${GITHUB_SHA}" -f job="${job}" --jq '
-                      first(.data.repository.object.history.nodes[]
-                          | select(.oid != env.GITHUB_SHA and any(.checkSuites.nodes[]; .checkRuns.totalCount > 0 and .workflowRun.event == "push" and .workflowRun.workflow.name == env.GITHUB_WORKFLOW))
-                          | .oid)')"
-              [[ -n ${base} ]] || base=$(git rev-list --max-parents=0 HEAD | tail -n 1)
+              workflow="${GITHUB_WORKFLOW_REF%@*}"
+              applied="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow##*/}/runs" \
+                  -f branch="${GITHUB_REF_NAME}" -f event=push -f status=success -F per_page=100 \
+                  --jq '[.workflow_runs[].head_sha]')"
+              base="$(git rev-list --first-parent HEAD | jq -Rs --argjson applied "${applied}" '
+                  split("\n") | map(select(length > 0)) as $history
+                  | first($history[1:][] | select(IN($applied[]))) // $history[-1]
+              ')"
               printf 'NX_BASE=%s\nNX_HEAD=%s\n' "${base}" "${GITHUB_SHA}" >> "${GITHUB_ENV}"

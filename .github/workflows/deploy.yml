@@ -42,8 +42,7 @@ jobs:
             deployment: false
         permissions:
             contents: read
-            actions: read # compare-base reads the workflow of each earlier check suite
-            checks: read # compare-base reads this job's check run and earlier passes
+            actions: read # Finds the most recent deployed ancestor
             id-token: write # Google workload identity federation
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
