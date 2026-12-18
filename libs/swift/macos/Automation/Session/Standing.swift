@@ -3,6 +3,7 @@ internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
 internal import WindowServer
@@ -77,26 +78,51 @@ extension Standing {
             keyFocus: holders.keyFocus, stack: ServerConnection.stackedWindows.filter { record in record.level == level })
     }
 
-    func repaired(to landed: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool, within settle: Duration, clock: some Clock<Duration>) async throws(AutomationError)
-        -> [ActionStep.StepOutcome.Disturbance]
-    {
+    func repaired(
+        to landed: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool, on connection: ServerConnection, within settle: Duration, clock: some Clock<Duration>
+    ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
         let broken = broken(in: landed, by: target, aimed: aimed, consented: consented)
+        return broken.isEmpty ? [] : try await restoring(broken, to: landed, by: target, aimed: aimed, consented: consented, on: connection, within: settle, clock: clock)
+    }
+
+    private func restoring(
+        _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], to landed: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool, on connection: ServerConnection, within settle: Duration,
+        clock: some Clock<Duration>
+    ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
         let raises = broken.contains(.windowOrder) ? raises(in: landed, by: target) : []
+        let watched = Set(raises)
+        connection.addObservedWindows(watched)
+        defer { connection.removeObservedWindows(watched) }
+        let reorders = watched.isEmpty ? nil : Result { () throws(WindowServerError) in try connection.notifications(for: [.windowReordered]) }
         let owner = raises.isEmpty ? nil : landed.front.map(AXUIElementCreateApplication)
         let key = { owner.flatMap { owner in AXUIElement.listed(owner.rawAttribute(.focusedWindow).value).first?.drawingWindowID } }
         let held = key()
         let windows: [AXUIElement] = owner?.elements(.windows).elements ?? []
         let raised = raises.map { number in windows.first { window in window.drawingWindowID == number }?.performAction(.raise) }
         let rekeyed = raised.contains(.success) && key() != held
-        let start = clock.now
-        let reads = ([Duration.zero] + [8, 4, 2, 1].map { share in settle / share }).async.map { @Sendable offset in
-            (
-                read: await Result { () async throws(AutomationError) -> Self in
-                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: start.advanced(by: offset), tolerance: .zero) })
-                    return try Self()
-                }, last: offset == settle
-            )
-        }
-        return broken.isEmpty ? [] : try await disturbances(broken, rekeyed: rekeyed, settling: reads, by: target, aimed: aimed, consented: consented)
+        let deadline = clock.now.advanced(by: settle)
+        let (signals, signal) = AsyncStream<Bool>.makeStream()
+        signal.yield(watched.isEmpty)
+        let reads = signals.map { @Sendable last in (read: Result { () throws(AutomationError) -> Self in try Self() }, last: last) }
+        return try await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                switch reorders {
+                case .success(let events)?:
+                    _ = await Result(catching: { () async throws(WindowServerError) in
+                        try await events.filter { event in watched.contains { number in event == .windowReordered(number) } }.forEach { _ in signal.yield(false) }
+                    })
+                case .failure?, nil: ()
+                }
+            }
+            group.addTask {
+                _ = await Result(catching: { () async throws(any Error) in try await clock.sleep(until: deadline, tolerance: .zero) })
+                signal.yield(true)
+                signal.finish()
+            }
+            defer { group.cancelAll() }
+            return await Result { () async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] in
+                try await disturbances(broken, rekeyed: rekeyed, settling: reads, by: target, aimed: aimed, consented: consented)
+            }
+        }.get()
     }
 }

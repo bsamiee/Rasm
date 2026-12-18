@@ -16,8 +16,12 @@ internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-enum ForegroundConsent: Sendable {
-    case asked
+struct ForegroundConsent: Sendable {
+    fileprivate init() {}
+}
+
+extension ActionPolicy {
+    var foreground: ForegroundConsent? { observations.contains(.foreground) ? ForegroundConsent() : nil }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -231,4 +235,10 @@ actor ForegroundGrant {
     }
 
     private static func outcome(_ outcomes: [Result<Void, AutomationError>]) -> Result<Void, AutomationError> { AutomationError.joined(outcomes.map(failure(of:))).map(Result.failure) ?? .success(()) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ApplicationSession {
+    public func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) -> ActivationState { try await activate(ForegroundConsent(), clock: clock) }
 }

@@ -161,9 +161,9 @@ extension ActionStep {
                     policy: environment.policy)
             }
             let pressed: PressSurface? =
-                switch (inputs.contains(where: { input in input.contact.is(\.button) && input.edges.contains(.down) }) ? under : nil, under?.element, pointed) {
-                case (let under?, let hit?, let pointed?): try await surface(of: Set([under.number, under.host].compactMap(\.self)), under: hit, at: CGPoint(x: pointed.at.x, y: pointed.at.y))
-                case (nil, _, _), (_, nil, _), (_, _, nil): nil
+                switch (inputs.contains(where: { input in input.contact.is(\.button) && input.edges.contains(.down) }) ? under : nil, pointed) {
+                case (let under?, let pointed?): try await surface(of: Set([under.number, under.host].compactMap(\.self)), under: under.element, at: CGPoint(x: pointed.at.x, y: pointed.at.y))
+                case (nil, _), (_, nil): nil
                 }
             switch pressed {
             case let surface? where surface.startsWindowSession(within: environment.policy.resizeMargin): throw AutomationError(.startsWindowDrag)
@@ -312,18 +312,18 @@ extension ActionStep {
             }
         }
 
-        private func surface(of numbers: Set<CGWindowID>, under hit: AXUIElement, at point: CGPoint) async throws(AutomationError) -> PressSurface? {
-            let own = try hit.role == .window ? hit : hit.elements(.window).first
+        private func surface(of numbers: Set<CGWindowID>, under hit: AXUIElement?, at point: CGPoint) async throws(AutomationError) -> PressSurface? {
+            let own = try hit.flatMap { hit throws(AutomationError) in try hit.role == .window ? hit : hit.elements(.window).first }
             let window = try AXUIElementCreateApplication(session.instance.process.pid).elements(.windows).first { window in window.drawingWindowID.map(numbers.contains) == true } ?? own
             let framed = try window?.value(.subrole)?.text.map { subrole in NSAccessibility.Subrole(rawValue: subrole) != .unknown } ?? false
             let titled = framed ? await PressSurface.titleBar.value : 0
             return try window.flatMap { window in window.frame.map { frame in (element: window, frame: frame) } }.map { window throws(AutomationError) -> PressSurface in
                 let parts = window.element.attributeBatch(PressSurface.chrome).handles.dropFirst().compactMap(\.frame)
                 let responsive: Bool =
-                    switch hit == window.element ? nil : hit.actions().actions.contains(where: { action in !PressSurface.passive.contains(action) }) {
+                    switch hit.flatMap({ hit in hit == window.element ? nil : (hit, hit.actions().actions.contains { action in !PressSurface.passive.contains(action) }) }) {
                     case nil: false
-                    case true?: true
-                    case false?: try PressSurface.taking.map { attribute throws(AutomationError) in try hit.settable(attribute) }.contains(true)
+                    case (_, true)?: true
+                    case (let hit, false)?: try PressSurface.taking.map { attribute throws(AutomationError) in try hit.settable(attribute) }.contains(true)
                     }
                 return try PressSurface(
                     point: point, window: window.frame, titled: titled, parts: parts,
@@ -386,27 +386,28 @@ extension ActionStep {
             textCheck: (before: TextState, read: @Sendable () async -> TextState?)? = nil, proving: (userData: ClosedRange<Int64>, stateID: Int64)? = nil, received: @Sendable (Bool) -> Void = { _ in }
         ) async throws(AutomationError) -> StepOutcome {
             let clock = environment.clock
-            let arrival = await Result { () async throws(AutomationError) -> Bool in try await session.delivered(proving, in: processed?.reports, clock: clock) }
-            received(arrival[case: \.success] == true)
-            let limit: Duration =
-                switch arrival {
-                case .success(false): session.policy.messagingTimeout
-                case .success(true), .failure: environment.policy.inputTiming.settle
-                }
+            let receipt = Task { await Result { () async throws(AutomationError) -> Bool in try await session.delivered(proving, in: processed?.reports, clock: clock) } }
+            defer { receipt.cancel() }
+            let arrived = { () async -> Result<Bool, AutomationError> in
+                let arrival = await receipt.value
+                received(arrival[case: \.success] == true)
+                return arrival
+            }
             switch readBack {
             case .posting:
                 let local: StepOutcome.Proof = kind == .accessibility ? .accepted : .posted
-                return switch arrival {
+                return switch await arrived() {
                 case .success(true): StepOutcome(proof: .delivered)
                 case .success(false): StepOutcome(proof: local)
                 case .failure(let failure) where failure.reason == .unansweredMayHaveRun: StepOutcome(proof: local, tried: [StepOutcome.Attempt(route: kind, failure: failure)])
                 case .failure(let failure): throw failure
                 }
             case .change:
-                let found = try await session.next(
-                    { (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock, within: limit)
+                let found = try await settling(after: receipt) { limit async throws(AutomationError) in
+                    try await session.next({ (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock, within: limit)
+                }
                 let unseen: StepOutcome.Proof =
-                    switch arrival {
+                    switch await arrived() {
                     case .success(true): .delivered
                     case .success(false), .failure: .unanswered
                     }
@@ -434,18 +435,21 @@ extension ActionStep {
                 let awaited: Result<AttributeValue.Scalar?, AutomationError>? =
                     try await first.states(after, masked: masked, emptyAllowsNewline: true)
                     ? .success(first)
-                    : session.next(
-                        { (change: InstanceEvent.Change) async -> Result<AttributeValue.Scalar?, AutomationError>? in
-                            switch await session.evidence(of: change, target: target) {
-                            case .some:
-                                switch await Result(catching: read) {
-                                case .success(let value) where value.states(after, masked: masked, emptyAllowsNewline: true): .success(value)
-                                case .success: nil
-                                case .failure(let failure): .failure(failure)
+                    : settling(after: receipt) { limit async throws(AutomationError) in
+                        try await session.next(
+                            { (change: InstanceEvent.Change) async -> Result<AttributeValue.Scalar?, AutomationError>? in
+                                switch await session.evidence(of: change, target: target) {
+                                case .some:
+                                    switch await Result(catching: read) {
+                                    case .success(let value) where value.states(after, masked: masked, emptyAllowsNewline: true): .success(value)
+                                    case .success: nil
+                                    case .failure(let failure): .failure(failure)
+                                    }
+                                case nil: nil
                                 }
-                            case nil: nil
-                            }
-                        }, in: events, clock: clock, within: limit)
+                            }, in: events, clock: clock, within: limit)
+                    }
+                _ = await arrived()
                 let value: AttributeValue.Scalar? =
                     switch awaited {
                     case let awaited?: try awaited.get()
@@ -457,17 +461,33 @@ extension ActionStep {
                 case let value: throw .init(.readBack(value))
                 }
             case .position(let before):
-                let reached: [Double]? = try await Task.withTimeout(limit, clock: clock) { () async throws(AutomationError) -> [Double] in
-                    let values = valued ?? session.notices(of: .valueChanged)
-                    let position = { @Sendable () async throws(AutomationError) -> [Double] in
-                        try await step.scrolled(.reading, on: session, windowRecords: windowRecords, policy: environment.policy)?.position ?? before
+                let reached: [Double]? = try await settling(after: receipt) { limit async throws(AutomationError) in
+                    try await Task.withTimeout(limit, clock: clock) { () async throws(AutomationError) -> [Double] in
+                        let values = valued ?? session.notices(of: .valueChanged)
+                        let position = { @Sendable () async throws(AutomationError) -> [Double] in
+                            try await step.scrolled(.reading, on: session, windowRecords: windowRecords, policy: environment.policy)?.position ?? before
+                        }
+                        let first = try await position()
+                        return try await first == before ? values.map { _ in await Result(catching: position) }.first { moved in moved[case: \.success] != before }?.get() ?? before : first
                     }
-                    let first = try await position()
-                    return try await first == before ? values.map { _ in await Result(catching: position) }.first { moved in moved[case: \.success] != before }?.get() ?? before : first
                 }
+                _ = await arrived()
                 let after = reached ?? before
                 return StepOutcome(proof: after != before && after.count == before.count ? .value : .unanswered)
             }
+        }
+
+        private func settling<Value: Sendable>(
+            after receipt: Task<Result<Bool, AutomationError>, Never>, _ wait: @escaping @Sendable (Duration) async throws(AutomationError) -> Value?
+        ) async throws(AutomationError) -> Value? {
+            let (clock, settle, limit) = (environment.clock, environment.policy.inputTiming.settle, session.policy.messagingTimeout)
+            let start = clock.now
+            return try await Task.race({ () async throws(AutomationError) -> Value? in try await wait(limit + settle) }, until: { () async -> Result<Value?, AutomationError>? in
+                let deadline = await receipt.value[case: \.success] == true ? clock.now.advanced(by: settle) : start.advanced(by: limit)
+                return await Result(catching: { () async throws(AutomationError) in
+                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: deadline, tolerance: .zero) })
+                }).map { _ -> Value? in nil }
+            })
         }
 
         private func drawn(_ shot: (ref: Int, first: CGImage, second: CGImage)) async throws(AutomationError) -> StepOutcome.Evidence? {

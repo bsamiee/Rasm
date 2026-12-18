@@ -267,7 +267,7 @@ extension ApplicationSession {
         let activating: Bool = try barKind == .menuBar ? ProcessSerial.frontPID != process : false
         let bypassHold = activating || barKind == .statusItem
         switch (activating, barKind == .statusItem, foreground) {
-        case (true, _, .some): _ = try await activate(clock: clock)
+        case (true, _, let consent?): _ = try await activate(consent, clock: clock)
         case (true, _, nil): throw AutomationError(.foregroundRequired)
         case (false, true, let consent?): try await foregroundGrant.permit(process, consent)
         case (false, true, nil), (false, false, _): ()

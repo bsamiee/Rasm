@@ -70,7 +70,6 @@ public struct ActionPolicy: Sendable {
 
     var frameWrite: FrameWritePolicy { FrameWritePolicy(verifyReadBack: true, readBackTolerance: frameTolerance) }
     var animatedFrameWrite: FrameWritePolicy { FrameWritePolicy(mode: frameWrite.mode, suspendEnhancedUserInterface: false, readBackTolerance: frameWrite.readBackTolerance) }
-    var foreground: ForegroundConsent? { observations.contains(.foreground) ? .asked : nil }
 
     public init() {}
 }
