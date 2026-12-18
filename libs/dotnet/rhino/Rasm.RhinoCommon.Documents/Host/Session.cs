@@ -71,7 +71,6 @@ public static class Session {
     public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, ILogger log)
         => Bind(Some(host), Conversions.Identified(host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly), assembly, log);
 
-    /// <summary>Runs work within an already initialized RhinoCore. The caller owns the core, its message loop, and the logger.</summary>
     public static IO<T> Use<T>(Guid product, Assembly assembly, ILogger log, IO<T> work)
         => (from identity in IO.lift(Fault.Unless(product != Guid.Empty, RhinoReason.Invalid, product).Map(_ => product))
             from bound in Scopes.Acquired(Bind(None, identity, assembly, log), static _ => Close)

@@ -61,7 +61,6 @@ public sealed class Shaping : IDisposable {
     public float Width(string text, string family, float size, SKFontStyleWeight weight, CultureInfo culture)
         => Width(text, new TextFace { Family = family, Weight = weight }, size, culture);
 
-    /// <summary>Measures the widest natural line using the same font settings as view text.</summary>
     public float Width(string text, TextFace face, float size, CultureInfo culture) {
         TextStyle style = Typesetting.Face(this, face, size, 0f);
         return new Paragraph(new Passage(this, culture, style, [(text, style)], TextAlignment.Auto, None, None, Fraction.MaxValue)).Natural.Lines

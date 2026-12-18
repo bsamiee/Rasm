@@ -25,7 +25,6 @@ public struct ColorCube: Equatable, Sendable {
         bytes = rgba.withUnsafeBytes { bytes in unsafe Data(bytes) }
     }
 
-    /// Reads a three-dimensional .cube table with red changing fastest.
     public init(contentsOf url: URL, interpolation: LUTInterpolation = .tetrahedral) throws(RenderingError) {
         let failure: (NSError) -> RenderingError.Reason = { _ in .unreadableImage(url) }
         let contents = try RenderingError.bridging(as: failure) { try String(contentsOf: url, encoding: .utf8) }

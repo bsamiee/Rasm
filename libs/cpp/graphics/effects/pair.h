@@ -174,7 +174,6 @@ template <typename Sources, typename Path>
         const auto time = [&](const uint index) {
             const float share = (float(index) + phase) / float(taps);
             const auto tapered = [&] {
-                // Invert the triangular exposure's CDF so the samples retain equal weights.
                 const float edge = metal::sqrt(0.5F * metal::min(share, 1.0F - share));
                 return metal::mix(share, share < 0.5F ? edge : 1.0F - edge, shutter.taper);
             };
