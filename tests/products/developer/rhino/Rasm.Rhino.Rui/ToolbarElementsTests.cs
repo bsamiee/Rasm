@@ -57,13 +57,15 @@ public sealed class ToolbarElementsTests {
         CommandItem<Macro>.Run item = new("Plot", new Macro("Print", []));
         ToolbarDefinition output = new("Output", [[item]]);
         ToolbarDefinition tools = new("Tools", [[item]]);
-        ToolbarContainer sidebar = new("Side", IterableNE.create(new ToolbarTab(output)));
+        Guid sidebarTab = Guid.NewGuid();
+        ToolbarContainer sidebar = new("Side", IterableNE.create(new ToolbarTab(output) { Identity = Some(sidebarTab) }));
         ToolbarContainer owner = new(new Presentation("Layout") { Platforms = HostPlatforms.Mac }, IterableNE.create(new ToolbarTab(tools) { Sidebar = Some(sidebar) }));
 
         XDocument document = RuiDocument.Of(typeof(ToolbarElementsTests).Assembly, new RuiFile { Containers = [owner] }, []).ThrowIfFail();
 
         Guid linked = (Guid)Assert.Single(document.Descendants("sidebar"));
         XElement group = Assert.Single(document.Descendants("tool_bar_group"), row => (Guid?)row.Attribute("guid") == linked);
+        Assert.Equal(sidebarTab, (Guid)Assert.Single(group.Elements("tool_bar_group_item").Attributes("guid")));
         Guid bar = (Guid)Assert.Single(group.Descendants("tool_bar_id"));
         XElement reached = Assert.Single(document.Descendants("tool_bar"), row => (Guid?)row.Attribute("guid") == bar);
         Assert.Equal("Mac", reached.Attribute("platforms")?.Value);

@@ -9,6 +9,7 @@ using System.Xml.Linq;
 using LanguageExt.ClassInstances;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Toolbars;
@@ -127,9 +128,12 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
                .Any(supported => supported.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))) is [var only] ? only : HostPlatforms.All
            let document = new RuiDocument(file, Translations.Read(plugIn), target, IconResource.PlugIn(plugIn))
            let containers = Containers(declared.Containers)
-           let tabs = containers.Bind(held => held.Tabs.Map(tab => (Id: held.Container.TabId(file, tab.Index), tab.Tab.Toolbar, tab.Scope)))
+           let tabs = containers.Bind(held => held.Tabs.Map(tab => (Id: held.Container.TabId(file, tab.Index), tab.Tab.Toolbar, tab.Scope))).Strict()
+           from identified in Fault.Unless(tabs.ForAll(static tab => tab.Id != Guid.Empty), RhinoReason.Invalid, nameof(ToolbarTab.Identity))
+           let repeated = toSeq(tabs.GroupBy(static tab => tab.Id)).Find(static group => group.Skip(1).Any())
+           from distinct in Fault.Unless(repeated.IsNone, RuiReason.Repeated, repeated.Map(static group => group.Key))
            let copies = toSeq(tabs.GroupBy(tab => document.ToolbarId(tab.Toolbar, tab.Scope)).SelectMany(static held =>
-               held.DistinctBy(static tab => tab.Id).Skip(1).Select(tab => (Tab: tab.Id, Copy: Uuid.NewNameBased(held.Key, tab.Id.ToString("D")), tab.Toolbar, tab.Scope))))
+               held.Skip(1).Select(tab => (Tab: tab.Id, Copy: Uuid.NewNameBased(held.Key, tab.Id.ToString("D")), tab.Toolbar, tab.Scope))))
            let copied = toHashMap(copies.Map(static held => (held.Tab, held.Copy)))
            let toolbars = Reached(declared.Toolbars.Map(static toolbar
                => (Toolbar: toolbar, Scope: toolbar.Presentation.Platforms)) + tabs.Map(static tab => (tab.Toolbar, tab.Scope)))

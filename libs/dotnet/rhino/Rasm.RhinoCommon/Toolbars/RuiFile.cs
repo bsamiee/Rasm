@@ -46,6 +46,7 @@ public sealed record ToolbarDefinition(Presentation Presentation, Seq<Seq<Comman
 }
 
 public sealed record ToolbarTab(ToolbarDefinition Toolbar) {
+    public Option<Guid> Identity { get; init; }
     public bool AsMenu { get; init; }
     public Option<ToolbarContainer> Sidebar { get; init; }
 }
@@ -62,7 +63,8 @@ public sealed record ToolbarContainer(Presentation Presentation, IterableNE<Tool
 
     internal static Guid DockBarOf(Guid container) => Uuid.NewNameBased(container, "dock_bar");
 
-    public Guid TabId(Guid file, int index) => RuiFile.ItemId(Id(file), "tool_bar_group_item", index);
+    public Guid TabId(Guid file, int index)
+        => toSeq(Tabs).At(index).Bind(static tab => tab.Identity).IfNone(() => RuiFile.ItemId(Id(file), "tool_bar_group_item", index));
 }
 
 public sealed record RuiFile {
