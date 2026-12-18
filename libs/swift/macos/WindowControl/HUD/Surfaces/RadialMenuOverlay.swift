@@ -27,6 +27,7 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     public var thickness: CGFloat
     public var borderWidth: CGFloat?
     public var rimIntensity: Float
+    public var lighting: OverlayLighting?
     public var rippleAmplitude: Float
     public var hdrBoost: Float
     public var entryScale: Float
@@ -40,13 +41,14 @@ public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     public init(
         size: CGSize = .zero, cornerRadius: CGFloat = 40, thickness: CGFloat = 22, borderWidth: CGFloat? = nil, rimIntensity: Float = 0.45, rippleAmplitude: Float = 0.35, hdrBoost: Float = 0.15,
         entryScale: Float = 0.84, segmentCount: UInt32 = 48, glyphScaleRatio: CGFloat = 0.8, fillRing: Bool = false, slots: [Int: RadialMenuSlotDescriptor] = [:],
-        center: RadialMenuSlotDescriptor? = nil, isHidden: Bool? = nil
+        center: RadialMenuSlotDescriptor? = nil, isHidden: Bool? = nil, lighting: OverlayLighting? = nil
     ) {
         self.size = size
         self.cornerRadius = cornerRadius
         self.thickness = thickness
         self.borderWidth = borderWidth
         self.rimIntensity = rimIntensity
+        self.lighting = lighting
         self.rippleAmplitude = rippleAmplitude
         self.hdrBoost = hdrBoost
         self.entryScale = entryScale
@@ -241,7 +243,8 @@ extension RadialState {
             time: Float(context.time.truncatingRemainder(dividingBy: 1)), progress: entry ?? 1, innerRadius: max(0, outer - Float(configuration.thickness)), outerRadius: outer,
             cornerRadius: min(Float(configuration.cornerRadius), outer), borderWidth: border, deadzoneRadius: Float(metrics.deadzoneRadius), ringStepWidth: Float(metrics.ringStepWidth),
             rimIntensity: configuration.rimIntensity, rippleAmplitude: configuration.rippleAmplitude, hdrBoost: configuration.hdrBoost, entryScale: configuration.entryScale,
-            ringIndex: UInt32(clamping: ringIndex), maxVisitedRing: UInt32(clamping: maxVisitedRing), segmentCount: segments, flags: flags, ringOrigin: Float(metrics.innerRadius), reserved: (0, 0, 0))
+            ringIndex: UInt32(clamping: ringIndex), maxVisitedRing: UInt32(clamping: maxVisitedRing), segmentCount: segments, flags: flags, ringOrigin: Float(metrics.innerRadius),
+            lighting: (configuration.lighting ?? .init()).abi(ambient: 0.5))
     }
 }
 

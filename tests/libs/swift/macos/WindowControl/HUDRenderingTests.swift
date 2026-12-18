@@ -96,11 +96,11 @@ internal import Testing
 
     @Test(arguments: [SIMD2<Float>(0, -1), SIMD2(1, 0), SIMD2(0, 1), SIMD2(-1, 0)]) func radialSelectionOnlyHighlightsTheChosenSector(axis: SIMD2<Float>) async throws {
         let center = SIMD2<Float>(32, 32)
-        let uniforms = RadialMenuUniforms(
+        var uniforms = RadialMenuUniforms(
             viewport: Self.viewport.abi, primaryColor: SIMD4(0, 1, 0, 1), secondaryColor: SIMD4(0, 0, 1, 1), borderColor: .zero, glowColor: .zero, center: center, pointer: center + axis * 18,
             sectorAxis: axis, sectorCosine: cos(Float.pi / 8), commitRadius: 6, time: 0, progress: 1, innerRadius: 10, outerRadius: 26, cornerRadius: 26, borderWidth: 0, deadzoneRadius: 6,
             ringStepWidth: 0, rimIntensity: 0, rippleAmplitude: 0, hdrBoost: 0, entryScale: 1, ringIndex: 0, maxVisitedRing: 0, segmentCount: 32, flags: [.hasSelection], ringOrigin: 10,
-            reserved: (0, 0, 0))
+            lighting: OverlayLighting().abi(ambient: 0.5))
         let image = try await render(.radialMenu(uniforms))
         let perpendicular = SIMD2(-axis.y, axis.x)
         try [axis, perpendicular, -axis, -perpendicular].forEach { direction in
@@ -113,6 +113,13 @@ internal import Testing
             #expect(abs(Int(pixel.z) - Int(((1 - phase) * 255).rounded())) <= 3)
         }
         expectNoDifference(try image.texel(32, 32).w, 0)
+        uniforms.lighting = OverlayLighting(angleDegrees: 0).abi(ambient: 0.5)
+        let horizontal = try await render(.radialMenu(uniforms))
+        let across = axis.x == 0 ? SIMD2<Float>(1, 0) : -axis
+        let sample = center + across * 18
+        let value = try horizontal.texel(Int(sample.x), Int(sample.y))
+        let green = 0.5 + 0.5 * (sample.x + 0.5 - center.x) / uniforms.outerRadius
+        #expect(abs(Int(value.y) - Int((green * 255).rounded())) <= 3)
     }
 
     @Test func radialStepHighlightsOnlyTheActiveRing() async throws {
@@ -120,7 +127,7 @@ internal import Testing
             viewport: Self.viewport.abi, primaryColor: SIMD4(0, 0, 1, 1), secondaryColor: SIMD4(0, 0, 1, 1), borderColor: .zero, glowColor: SIMD4(0, 1, 0, 1), center: SIMD2(32, 32),
             pointer: SIMD2(32, 12), sectorAxis: SIMD2(0, -1), sectorCosine: 0.96, commitRadius: 5, time: 0, progress: 1, innerRadius: 10, outerRadius: 28, cornerRadius: 28, borderWidth: 0,
             deadzoneRadius: 5, ringStepWidth: 8, rimIntensity: 0, rippleAmplitude: 0, hdrBoost: 0, entryScale: 1, ringIndex: 1, maxVisitedRing: 2, segmentCount: 32, flags: [.hasSelection],
-            ringOrigin: 6, reserved: (0, 0, 0))
+            ringOrigin: 6, lighting: OverlayLighting().abi(ambient: 0.5))
         let image = try await render(.radialMenu(uniforms))
         #expect(try image.texel(32, 16).y > image.texel(32, 19).y)
     }

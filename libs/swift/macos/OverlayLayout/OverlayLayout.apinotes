@@ -36,6 +36,13 @@ Tags:
     SwiftName: pixelScale
   - Name: inv_pixel_scale
     SwiftName: invPixelScale
+- Name: overlay_lighting
+  SwiftName: OverlayLightingUniforms
+  Fields:
+  - Name: direction_x
+    SwiftName: directionX
+  - Name: direction_y
+    SwiftName: directionY
 - Name: overlay_radial_menu_uniforms
   SwiftName: RadialMenuUniforms
   Fields:

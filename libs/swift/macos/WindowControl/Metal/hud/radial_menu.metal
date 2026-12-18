@@ -44,6 +44,7 @@ static inline auto radial_menu_morph(const overlay_radial_menu_uniforms uniforms
 
     const auto [scale, circle_blend] = radial_menu_morph(uniforms);
     const float inv_scale = 1.0F / metal::max(scale, 1e-4F);
+    const float pixel_width = in.inv_pixel_scale * inv_scale;
     const float2 offset = (in.pixel - uniforms.center) * inv_scale;
     const float radial_dist = metal::fast::length(offset);
 
@@ -55,7 +56,7 @@ static inline auto radial_menu_morph(const overlay_radial_menu_uniforms uniforms
     const float d_outer = edge(outer_r, uniforms.corner_radius);
     const float d_inner = fill_ring ? -1e6F : -edge(inner_r, uniforms.corner_radius * safe_div(inner_r, outer_r));
     const float ring_sdf = metal::max(d_outer, d_inner);
-    const float aa = overlay_aa_width(ring_sdf, in.inv_pixel_scale);
+    const float aa = overlay_aa_width(ring_sdf, pixel_width);
     const half ring_alpha = half(sdf_aa_fill(ring_sdf, aa));
 
     const float deadzone_d = radial_dist - uniforms.deadzone_radius;
@@ -68,13 +69,13 @@ static inline auto radial_menu_morph(const overlay_radial_menu_uniforms uniforms
     const float sector_aa = metal::max(0.5F * metal::fwidth(cos_delta), FLT_EPSILON);
     const auto selection = [&] {
         const half angular = uniforms.sector_cosine <= -1.0F ? 1.0H : half(metal::smoothstep(-sector_aa, sector_aa, sector_edge));
-        const half sector = angular * half(radial_dist >= uniforms.commit_radius);
+        const half sector = angular * half(sdf_aa_fill(uniforms.commit_radius - radial_dist, aa));
         const bool show_rings = uniforms.ring_step_width > 0.0F && uniforms.max_visited_ring > 0U;
-        const float step_w = metal::max(uniforms.ring_step_width, 1.0F);
+        const float step_w = metal::max(uniforms.ring_step_width, pixel_width);
         const float ring_local = (radial_dist - uniforms.ring_origin) / step_w;
         const float current_ring = metal::floor(metal::max(ring_local, 0.0F));
         const float boundary_dist = metal::abs(metal::fract(ring_local + 0.5F) - 0.5F) * step_w;
-        const half step_tick = half(sdf_aa_stroke(boundary_dist, in.inv_pixel_scale, aa)) * half(show_rings && ring_local >= 0.5F && ring_local <= float(uniforms.max_visited_ring) + 0.5F);
+        const half step_tick = half(sdf_aa_stroke(boundary_dist, pixel_width, aa)) * half(show_rings && ring_local >= 0.5F && ring_local <= float(uniforms.max_visited_ring) + 0.5F);
         const half active_ring_boost = half(show_rings && current_ring == float(uniforms.ring_index)) * 0.25H;
         const float ripple_phase = metal::fract(ring_local - uniforms.time);
         const half ripple = reduce_motion ? 0.0H : half(1.0F - metal::smoothstep(0.0F, 0.35F, metal::abs(ripple_phase - 0.5F))) * half(uniforms.ripple_amplitude);
@@ -84,11 +85,11 @@ static inline auto radial_menu_morph(const overlay_radial_menu_uniforms uniforms
     };
     const auto [sector_mask, glow_strength] = has_selection ? selection() : half2(0.0H);
 
-    const half diag_t = half(metal::saturate(0.5F + (offset.x + offset.y) * safe_div(0.5F * M_SQRT1_2_F, outer_r)));
+    const half diag_t = half(metal::saturate(0.5F + safe_div(0.5F * metal::dot(offset, overlay_light_direction(uniforms.lighting)), outer_r)));
     const half4 body_color = metal::mix(half4(uniforms.secondary_color), half4(uniforms.primary_color), metal::mix(diag_t, 1.0H, sector_mask));
     const half hdr_scale = half(1.0F) + half(uniforms.hdr_boost) * sector_mask;
 
-    const half fresnel_dir = half(0.5F + 0.5F * metal::abs(metal::dot(dir, float2(M_SQRT1_2_F, M_SQRT1_2_F))));
+    const half fresnel_dir = half(overlay_rim_light(uniforms.lighting, ring_sdf));
     const half rim_mask = half(sdf_aa_stroke(ring_sdf + 0.5F * uniforms.border_width, uniforms.border_width, aa));
     const half rim_factor = rim_mask * fresnel_dir * half(uniforms.rim_intensity);
 

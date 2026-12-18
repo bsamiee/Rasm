@@ -142,6 +142,19 @@ enum HUDShaderPass: Hashable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public struct OverlayLighting: Codable, Equatable, Sendable {
+    public var angleDegrees: Float
+    public var ambient: Float?
+
+    public init(angleDegrees: Float = 45, ambient: Float? = nil) { (self.angleDegrees, self.ambient) = (angleDegrees, ambient) }
+
+    func abi(ambient defaultAmbient: Float) -> OverlayLightingUniforms {
+        let angle = (angleDegrees.isFinite ? angleDegrees : Self().angleDegrees).truncatingRemainder(dividingBy: 360) * (.pi / 180)
+        let level = ambient.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil } ?? defaultAmbient
+        return OverlayLightingUniforms(directionX: cos(angle), directionY: sin(angle), ambient: level)
+    }
+}
+
 public struct WindowProxyStyle: Codable, Equatable, Sendable {
     public struct GenieTiming: Codable, Equatable, Sendable {
         public var near: ClosedRange<Float>
@@ -217,8 +230,8 @@ struct ZonePassInput {
     func abi(in viewport: HUDOverlayViewport) -> ZonePassUniforms {
         ZonePassUniforms(
             viewport: viewport.abi, glowColor: glowColor, shadowColor: shadowColor, morphK: configuration.morphK, shadowFeather: configuration.shadowFeather, hdrBoost: configuration.hdrBoost,
-            glassRimIntensity: configuration.glassRimIntensity, zoneOffset: UInt32(indices.lowerBound), zoneCount: UInt32(indices.count), appearance: configuration.appearance.shaderValue, flags: flags
-        )
+            glassRimIntensity: configuration.glassRimIntensity, zoneOffset: UInt32(indices.lowerBound), zoneCount: UInt32(indices.count), appearance: configuration.appearance.shaderValue,
+            flags: flags, lighting: (configuration.lighting ?? .init()).abi(ambient: 0.35))
     }
 }
 

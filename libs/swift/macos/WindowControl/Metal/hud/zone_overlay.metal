@@ -36,10 +36,11 @@ static inline auto zone_sample(const overlay_zone_instance zone, const float2 pi
 }
 
 static inline auto zone_reach(const overlay_zone_instance zone, constant overlay_zone_pass_uniforms& uniforms) -> float {
-    const float glow = metal::select(0.0F, zone.glow_radius * overlay_glow_sigma_extent, zone_active(zone.state_flags));
-    const float shadow =
-        metal::select(0.0F, uniforms.shadow_feather * overlay_glow_sigma_extent + metal::max(metal::abs(zone.shadow_offset.x), metal::abs(zone.shadow_offset.y)), uniforms.shadow_color.a > 0.0F);
-    return zone.border_width + metal::max(glow, shadow) + zone.sensitivity_halo + 2.0F;
+    const float halo = 0.5F * (zone.sensitivity_halo + zone.halo_width);
+    const float glow = metal::select(0.0F, metal::max(halo, zone.glow_radius * overlay_glow_sigma_extent), zone_active(zone.state_flags));
+    const float shadow = metal::select(
+        0.0F, metal::max(uniforms.shadow_feather, 0.5F) * overlay_glow_sigma_extent + metal::max(metal::abs(zone.shadow_offset.x), metal::abs(zone.shadow_offset.y)), uniforms.shadow_color.a > 0.0F);
+    return metal::max(glow, shadow) + 2.0F * uniforms.viewport.inv_pixel_scale;
 }
 
 static inline auto zone_morph(const overlay_zone_flags flags, constant overlay_zone_pass_uniforms& uniforms) -> float {
@@ -64,15 +65,14 @@ static inline auto zone_surface(const Zone_sample sampled, const float2 pixel, c
     const half hdr = 1.0H + half(uniforms.hdr_boost) * half(is_active);
     const half fade = half(metal::saturate(zone.progress));
     const auto dual_fill = [&] {
-        const half diagonal = half(metal::saturate(0.5F + metal::dot(local / metal::max(half_size, 1.0F), float2(0.25F))));
+        const float2 direction = overlay_light_direction(uniforms.lighting);
+        const float along = metal::dot(local / metal::max(half_size, 1.0F), direction);
+        const half diagonal = half(metal::saturate(0.5F + safe_div(0.5F * along, metal::abs(direction.x) + metal::abs(direction.y))));
         return metal::mix(half4(zone.fill_color), half4(zone.accent_color), diagonal);
     };
     const half4 fill_base = is_active || active_mode == overlay_zone_appearance_custom ? dual_fill() : half4(zone.fill_color);
-    const auto glass_rim = [&, distance = d] {
-        const float lit = 0.35F + 0.65F * metal::abs(metal::dot(safe_normalize(local), float2(M_SQRT1_2_F)));
-        return half(metal::smoothstep(-zone.border_width * 4.0F, 0.0F, distance) * lit * uniforms.glass_rim_intensity);
-    };
-    const half rim = active_mode == overlay_zone_appearance_glass && zone.border_width > 0.0F ? glass_rim() : 0.0H;
+    const float lit = overlay_rim_light(uniforms.lighting, d);
+    const half rim = active_mode == overlay_zone_appearance_glass && zone.border_width > 0.0F ? half(metal::smoothstep(-zone.border_width * 4.0F, 0.0F, d) * lit * uniforms.glass_rim_intensity) : 0.0H;
     const half3 fill_rgb = metal::max(fill_base.rgb * hdr + half3(zone.border_color.rgb) * rim + dither_8bit_offset(pixel), half3(0.0H));
     const half4 fill_premul = premultiply(half4(fill_rgb, overlay_effective_alpha(fill_base.a, reduce_transparency)), fill_mask * fade);
     const half4 border_premul = premultiply(half4(zone.border_color), metal::saturate(hairline_mask + halo_mask * 0.5H) * fade);

@@ -104,6 +104,12 @@ typedef struct overlay_viewport {
     float inv_pixel_scale;
 } overlay_viewport;
 
+typedef struct overlay_lighting {
+    float direction_x;
+    float direction_y;
+    float ambient;
+} overlay_lighting;
+
 typedef struct overlay_radial_menu_uniforms {
     overlay_viewport viewport;
     simd_float4 primary_color;
@@ -132,7 +138,7 @@ typedef struct overlay_radial_menu_uniforms {
     uint32_t segment_count;
     overlay_radial_menu_flags flags;
     float ring_origin;
-    uint32_t reserved[3];
+    overlay_lighting lighting;
 } overlay_radial_menu_uniforms;
 
 typedef struct overlay_zone_pass_uniforms {
@@ -147,6 +153,7 @@ typedef struct overlay_zone_pass_uniforms {
     uint32_t zone_count;
     overlay_zone_appearance appearance;
     overlay_zone_flags flags;
+    overlay_lighting lighting;
 } overlay_zone_pass_uniforms;
 
 typedef struct overlay_zone_instance {
@@ -258,6 +265,8 @@ static_assert(__builtin_offsetof(overlay_viewport, inv_size) == 0U, "overlay_vie
 static_assert(__builtin_offsetof(overlay_viewport, pixel_scale) == 8U, "overlay_viewport.pixel_scale offset");
 static_assert(__builtin_offsetof(overlay_viewport, inv_pixel_scale) == 12U, "overlay_viewport.inv_pixel_scale offset");
 
+static_assert(sizeof(overlay_lighting) == 12U && alignof(overlay_lighting) == 4U, "overlay_lighting layout");
+
 static_assert(sizeof(overlay_radial_menu_uniforms) == 192U, "overlay_radial_menu_uniforms size");
 static_assert(alignof(overlay_radial_menu_uniforms) == 16U, "overlay_radial_menu_uniforms alignment");
 static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, viewport) == 0U, "overlay_radial_menu_uniforms.viewport offset");
@@ -287,9 +296,9 @@ static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, max_visited_ring)
 static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, segment_count) == 168U, "overlay_radial_menu_uniforms.segment_count offset");
 static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, flags) == 172U, "overlay_radial_menu_uniforms.flags offset");
 static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, ring_origin) == 176U, "overlay_radial_menu_uniforms.ring_origin offset");
-static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, reserved) == 180U, "overlay_radial_menu_uniforms.reserved offset");
+static_assert(__builtin_offsetof(overlay_radial_menu_uniforms, lighting) == 180U, "overlay_radial_menu_uniforms.lighting offset");
 
-static_assert(sizeof(overlay_zone_pass_uniforms) == 80U, "overlay_zone_pass_uniforms size");
+static_assert(sizeof(overlay_zone_pass_uniforms) == 96U, "overlay_zone_pass_uniforms size");
 static_assert(alignof(overlay_zone_pass_uniforms) == 16U, "overlay_zone_pass_uniforms alignment");
 static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, viewport) == 0U, "overlay_zone_pass_uniforms.viewport offset");
 static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, glow_color) == 16U, "overlay_zone_pass_uniforms.glow_color offset");
@@ -302,6 +311,7 @@ static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, zone_offset) == 64U
 static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, zone_count) == 68U, "overlay_zone_pass_uniforms.zone_count offset");
 static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, appearance) == 72U, "overlay_zone_pass_uniforms.appearance offset");
 static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, flags) == 76U, "overlay_zone_pass_uniforms.flags offset");
+static_assert(__builtin_offsetof(overlay_zone_pass_uniforms, lighting) == 80U, "overlay_zone_pass_uniforms.lighting offset");
 
 static_assert(sizeof(overlay_zone_instance) == 112U, "overlay_zone_instance size");
 static_assert(alignof(overlay_zone_instance) == 16U, "overlay_zone_instance alignment");

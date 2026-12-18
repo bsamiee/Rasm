@@ -38,3 +38,12 @@ static inline auto overlay_compact_glow(const float distance, const float glow_r
 static inline auto overlay_effective_alpha(const half alpha, const bool reduce_transparency) -> half { return metal::select(alpha, half(alpha > 0.0H), reduce_transparency); }
 
 static inline auto overlay_aa_width(const float distance, const float inv_pixel_scale) -> float { return metal::max(metal::fwidth(distance), inv_pixel_scale); }
+
+static inline auto overlay_light_direction(const overlay_lighting lighting) -> float2 { return float2(lighting.direction_x, lighting.direction_y); }
+
+static inline auto overlay_rim_light(const overlay_lighting lighting, const float distance) -> float {
+    const float2 slope = float2(metal::dfdx(distance), metal::dfdy(distance));
+    const float length = metal::length_squared(slope);
+    const float2 normal = length > FLT_MIN ? slope * metal::rsqrt(length) : float2(0.0F);
+    return metal::mix(lighting.ambient, 1.0F, metal::saturate(metal::abs(metal::dot(overlay_light_direction(lighting), normal))));
+}
