@@ -1,8 +1,11 @@
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Display.Styles;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.UI.Editing;
 using Rhino;
 using Rhino.Display;
 
@@ -15,51 +18,111 @@ internal static class ComparisonPage {
 
     internal static int Count(int items) => int.Max(1, (items + Length - 1) / Length);
 
+    internal static int Clamped(int page, int pages) => int.Clamp(page, 0, pages - 1);
+
     internal static Seq<T> Of<T>(Seq<T> items, int page)
-        => items.Skip(int.Clamp(page, 0, Count(items.Count) - 1) * Length).Take(Length).Strict();
+        => items.Skip(Clamped(page, Count(items.Count)) * Length).Take(Length).Strict();
 }
 
 internal sealed record ViewportStyleChoice(Guid Id, string Name, Option<DisplayModeDefinition> Style) {
-    internal IO<Unit> Select(RhinoDoc doc, Guid owner, ViewportTarget target)
-        => Viewports.Edit(doc, new ViewportSet.One(target),
-            viewport => Style.Map(style => DisplayModes.Ensure(owner, style with { InMenu = false }))
-                .IfNone(() => IO.pure(Id)).Bind(mode => DisplayModes.Select(viewport, mode)), new Redraw.AllViews()).OnMainThread.Map(unit);
+    internal IO<Guid> Registered(Guid owner)
+        => Style.Map(style => DisplayModes.Ensure(owner, style with { InMenu = false })).IfNone(() => IO.pure(Id));
 }
 
-internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Current, Seq<ViewportStyleChoice> Styles) {
+internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Current, Seq<ViewportStyleChoice> Catalog) {
+    private static readonly Lazy<Seq<DisplayModeDefinition>> s_presets = new(static () => ViewportStyles.Architectural.Strict());
+
+    internal Option<Guid> Session { get; private init; }
+    private HashMap<Guid, long> Changes { get; init; }
     public int Page { get; init; }
 
     internal bool Stands(DarkroomState room) => room.Picture.LiveViewport == Some(ViewportId);
+
+    internal Seq<ViewportStyleChoice> Styles => Catalog.Filter(style => style.Id != Current.Id
+        && (Session.IsNone || style.Id != DisplayModeDescription.RaytracedId)).Strict();
 
     internal int PageCount => ComparisonPage.Count(Styles.Count);
 
     internal Seq<ViewportStyleChoice> Choices => Current.Cons(ComparisonPage.Of(Styles, Page));
 
+    internal (long Mode, long Basis) Appearance(ViewportStyleChoice choice)
+        => (Changes.Find(choice.Id).IfNone(0L), choice.Style.Bind(style => Changes.Find(style.Base)).IfNone(0L));
+
     internal static IO<Unit> Open(DarkroomState room)
-        => from closed in DarkroomState.Write(room.Document, view => (room with { View = view }).ShutWall()
-               .Tooled(None).View)
-           from options in Read(room.Document)
-           from shown in DarkroomState.Write(room.Document, view => view with {
-               ViewportComparison = Some(options with { Styles = options.Styles.Filter(static style => style.Id != DisplayModeDescription.RaytracedId) }),
-           })
-           select unit;
+        => (from closed in DarkroomState.Write(room.Document, view => (room with { View = view }).ShutWall().Tooled(None).View)
+            from comparison in Read(room.Document)
+            from opened in IO.lift(Guid.CreateVersion7)
+            from shown in DarkroomState.Write(room.Document, view => view with { ViewportComparison = Some(comparison with { Session = Some(opened) }) })
+            select unit).OnMainThread;
 
     internal static IO<ViewportComparison> Read(RhinoDoc doc)
-        => from owner in IO.lift(static () => Conversions.Identified(typeof(DarkroomPlugIn).Assembly))
-           from active in Viewports.With(doc, new ViewportTarget.Active(), static row =>
-               use(Calls.Of(() => row.Viewport.DisplayMode))
-                   .Map(mode => (Target: new ViewportTarget.Id(row.View is RhinoPageView { ActiveDetailId: var detail } && detail != Guid.Empty
-                           ? detail : row.Viewport.Id),
-                       ViewportId: row.Viewport.Id, Mode: new ViewportStyleChoice(mode.Id, mode.LocalName, None))).Bracket()).OnMainThread
-           from installed in DisplayModes.Available
-           let presets = ViewportStyles.Architectural.Map(style => new ViewportStyleChoice(DisplayModes.Id(owner, style), style.Name, Some(style))).Strict()
-           let styles = presets + installed.Filter(mode => !presets.Exists(style => style.Id == mode.Id))
-               .Map(static mode => new ViewportStyleChoice(mode.Id, mode.Name, None))
-           select new ViewportComparison(owner, active.Target, active.ViewportId, active.Mode, styles.Filter(style => style.Id != active.Mode.Id).Strict());
+        => (from owner in IO.lift(static () => Conversions.Identified(typeof(DarkroomPlugIn).Assembly))
+            from active in CurrentOf(doc, new ViewportTarget.Active())
+            from catalog in Listed(owner)
+            select new ViewportComparison(owner, active.Target, active.ViewportId, active.Mode, catalog)).OnMainThread;
 
-    internal IO<Unit> Apply(DarkroomState room, ViewportStyleChoice choice)
-        => DarkroomState.Write(room.Document, static view => view with { Tool = None, Preview = None })
-           >> choice.Select(room.Document, Owner, Target)
-           >> DarkroomState.Write(room.Document, static view => view with { ViewportComparison = None, ShowViewport = true })
-           >> ViewRows.Page(room, DarkroomInterface.Views);
+    private static IO<(ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Mode)> CurrentOf(RhinoDoc doc, ViewportTarget target)
+        => Viewports.With(doc, target, row => use(Calls.Of(() => row.Viewport.DisplayMode))
+            .Map(mode => (Target: target as ViewportTarget.Id ?? new ViewportTarget.Id(row.View is RhinoPageView { ActiveDetailId: var detail }
+                    && detail != Guid.Empty ? detail : row.Viewport.Id), ViewportId: row.Viewport.Id, Mode: new ViewportStyleChoice(mode.Id, mode.LocalName, None)))
+            .Bracket()).OnMainThread;
+
+    private static IO<Seq<ViewportStyleChoice>> Listed(Guid owner)
+        => from installed in DisplayModes.Available
+           let presets = s_presets.Value.Map(style => new ViewportStyleChoice(DisplayModes.Id(owner, style), style.Name, Some(style))).Strict()
+           select (presets + installed.Filter(mode => !presets.Exists(style => style.Id == mode.Id))
+               .Map(static mode => new ViewportStyleChoice(mode.Id, mode.Name, None))).Strict();
+
+    internal static IO<Unit> Watch(RhinoDoc doc, StateSource<DarkroomView> view)
+        => (DisplayModes.Changed.Choose(static mode => Some((Viewport: Option<Guid>.None, Mode: mode)))
+            + ViewEvent.Events.Of<ViewEvent.DisplayModeWritten>().Choose(static change => Some((Viewport: Option<Guid>.None, change.Mode)))
+            + DisplayModes.Switches.In(doc).Choose(static change => Optional(change.Viewport)
+                .Map(viewport => (Viewport: Some(viewport.Id), Mode: change.ChangedDisplayModeId))))
+            .PerTurn().Within(changes => view.Read.Bind(views => views.Head.Bind(static state => state.ViewportComparison)
+                .Map(held => held.Refresh(doc, changes)).IfNone(unitIO)));
+
+    private IO<Unit> Refresh(RhinoDoc doc, Seq<(Option<Guid> Viewport, Guid Mode)> events)
+        => when(events.Exists(change => change.Viewport.IsNone || change.Viewport == Some(ViewportId)),
+            from current in CurrentOf(doc, Target)
+            let ids = events.Filter(static change => change.Viewport.IsNone).Map(static change => change.Mode).Distinct().Strict()
+            from catalog in ids.IsEmpty ? IO.pure(Catalog) : Listed(Owner)
+            from updated in when(Refreshed(current.Mode, catalog, ids) != this, DarkroomState.Write(doc, view => view.ViewportComparison
+                .Filter(held => held.Session == Session).Map(held => held.Refreshed(current.Mode, catalog, ids))
+                .Map(next => view with { ViewportComparison = Some(next) }).IfNone(view))).As()
+            select unit).As().OnMainThread | @catch(static error => error.Only(RhinoReason.Missing), _ => Cancel(doc));
+
+    private ViewportComparison Refreshed(ViewportStyleChoice current, Seq<ViewportStyleChoice> catalog, Seq<Guid> modes) {
+        HashMap<Guid, long> changes = modes.Filter(mode => current.Id == mode || catalog.Exists(choice => choice.Id == mode
+                || choice.Style.Exists(style => style.Base == mode)))
+            .Fold(Changes, static (held, mode) => held.AddOrUpdate(mode, held.Find(mode).IfNone(0L) + 1L));
+        ViewportComparison refreshed = this with { Current = current, Catalog = catalog, Changes = changes };
+        return refreshed with { Page = ComparisonPage.Clamped(Page, refreshed.PageCount) };
+    }
+
+    internal IO<Unit> Cancel(RhinoDoc doc)
+        => DarkroomState.Write(doc, view => view.ViewportComparison.Exists(held => held.Session == Session)
+            ? view with { ViewportComparison = None } : view);
+
+    internal IO<Unit> Apply(DarkroomState room, ViewportStyleChoice choice) {
+        RhinoDoc doc = room.Document;
+        Option<ViewportComparison> expected = Session.IsSome ? Some(this) : room.View.ViewportComparison;
+        IO<Unit> ready = from view in DarkroomState.ViewOf(doc).Read
+                         from current in IO.lift(() => guard<Error>(view.Head.Exists(held => held.ViewportComparison == expected)
+                             && doc.Views.ActiveView?.ActiveViewportID == ViewportId, () => Errors.Cancelled).ToFin())
+                         select unit;
+        return (from before in ready
+                from restored in when(Session.IsNone, DarkroomState.Write(doc, view => view.ViewportComparison == expected
+                    ? view with { Tool = None, Preview = None } : view)).As()
+                from mode in choice.Registered(Owner)
+                from selected in Viewports.Edit(doc, new ViewportSet.One(Target), viewport =>
+                    from stillReady in ready
+                    from current in use(Calls.Of(() => viewport.DisplayMode)).Map(static display => display.Id).Bracket()
+                    from known in IO.lift(guard<Error>(Session.IsNone || current == Current.Id, () => Errors.Cancelled).ToFin())
+                    from displayed in DisplayModes.Select(viewport, mode)
+                    select unit, new Redraw.AllViews())
+                from shown in DarkroomState.Write(doc, view => view.ViewportComparison.Map(static held => held.Session) == expected.Map(static held => held.Session)
+                    ? view with { ViewportComparison = None, ShowViewport = true } : view)
+                from page in ViewRows.Page(room, DarkroomInterface.Views)
+                select unit).OnMainThread | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO);
+    }
 }

@@ -267,7 +267,7 @@ internal sealed record DarkroomState(
                 Fault.Unless(!view.PlacingCamera, RhinoReason.Taken, doc).Map(_ => view with { PlacingCamera = true }))),
             _ => Write(doc, static view => view with { PlacingCamera = false })) >> pick).Bracket();
 
-    private static StateSource<DarkroomView> ViewOf(RhinoDoc doc)
+    internal static StateSource<DarkroomView> ViewOf(RhinoDoc doc)
         => s_views.GetValue(doc, static target => Moded(target, StateSource.Held(new DarkroomView()), Ref(Option<(Guid Viewport, Guid Mode)>.None)));
 
     public static StateSource<DarkroomState> Of(RhinoDoc doc) {

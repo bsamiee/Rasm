@@ -102,13 +102,17 @@ internal closed record StripSource {
     internal sealed record Strengths(Guid Effect, Key Setting) : StripSource;
 }
 
-internal sealed record TestBand(int Index, string Label, bool Current, Option<EffectChain> Chain, Func<DarkroomState, Fin<IO<Unit>>> Pick);
+internal sealed record TestBand(int Index, string Label, bool Current, Option<EffectChain> Chain, Func<DarkroomState, Fin<IO<Unit>>> Pick) {
+    internal Option<Guid> Look { get; init; }
+}
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     Option<(int Index, long Started)> Filling = default) {
     public int Page { get; init; }
 
     internal int PageCount(DarkroomState room) => Source is StripSource.Looks ? ComparisonPage.Count(room.Looks.Stacks.Count) : 1;
+
+    internal int PageOf(DarkroomState room) => ComparisonPage.Clamped(Page, PageCount(room));
 
     internal TestStrip AtLook(DarkroomState room, Option<Guid> look)
         => this with { Page = look.Bind(id => room.Looks.Stacks.Map((saved, index) => (saved.Id, Index: index))
@@ -131,7 +135,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
                     bool current = room.BaseLook.Exists(held => held.Id == look.Id);
                     return (current ? Some(room.Stack) : look.On(room.Stack).ToOption()).Map(stack =>
                         new TestBand(index + 1, look.Name, current, Some(stack),
-                            state => when(!current, LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, format.Culture))).As()));
+                            state => when(!current, LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, format.Culture))).As()) { Look = Some(look.Id) });
                 }).Somes()),
             StripSource.Family family => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(room.Stack), static _ => unitIO)
                 .Cons(EffectRows.Available(room.Stack).Filter(kind => kind.Family == family.Kind).Map((kind, index) =>

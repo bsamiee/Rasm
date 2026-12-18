@@ -145,19 +145,21 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 Some: _ => atomicIO(() => scene.Value.Map(static owned => owned.Value)).Bind(found => found.Map(IO.pure).IfNone(() =>
                     Scopes.Replace(scene,
                         from opened in Scopes.Acquired(DocumentEvents.Since(doc))
-                        from watched in opened.Changed.PerTurn().Within(_ => arrived.Post(unit))
+                        from watched in opened.Stamped.PerTurn().Within(_ => arrived.Post(unit))
+                        from styled in ViewportComparison.Watch(doc, view)
                         select opened).Scoped(Some(cache.Lifetime))).Map(Some)),
                 None: () => Scopes.Clear(scene).Map(static _ => Option<DocumentMark>.None))
             from stamp in sceneMark.Traverse(static mark => mark.Stamp).As()
             from tolerances in Tolerances.Read(doc)
-            from active in IO.lift(() => Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID)).OnMainThread
-            from live in active.Traverse(_ => new CameraSource.Port(target).Read(doc)).As()
+            from active in (from viewport in IO.lift(() => Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID))
+                            from camera in viewport.Traverse(_ => new CameraSource.Port(target).Read(doc)).As()
+                            select (Viewport: viewport, Camera: camera)).OnMainThread
             let result = picture.IfNone(static () => new PictureReading(None))
             from sheets in IO.lift(() => result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>())).OnMainThread
             select result with {
                 Sheets = sheets,
-                LiveCamera = live,
-                LiveViewport = active,
+                LiveCamera = active.Camera,
+                LiveViewport = active.Viewport,
                 SceneStamp = stamp,
                 Tolerance = Some(tolerances),
                 Active = state.Filter(static item => item.State.Status is RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused),

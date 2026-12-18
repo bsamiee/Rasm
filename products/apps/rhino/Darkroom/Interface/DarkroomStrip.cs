@@ -620,7 +620,8 @@ internal static class DarkroomStrip {
     public static Seq<Row<DarkroomState>> BandWords(DarkroomState room, TestStrip strip, Option<Key> hover) {
         CultureInfo culture = LocalText.Culture;
         Seq<TestBand> bands = strip.Bands(room);
-        Key scope = new Key.Ordinal((uint)strip.Page).Under(s_bands);
+        int page = strip.PageOf(room);
+        Key scope = new Key.Ordinal((uint)page).Under(s_bands);
         Option<TestBand> hovered = hover.Filter(_ => strip.Filling.IsNone).Bind(key => bands.Find(band => BandKey(scope, band.Index) == key));
         (string title, Option<string> hint, Option<Scale> limits) = strip.Source switch {
             StripSource.Looks => (DarkroomWords.Write(culture, "Strip.Looks"), DarkroomWords.Write(culture, "Strip.LooksHint"), None),
@@ -635,9 +636,9 @@ internal static class DarkroomStrip {
         };
         return [
             Caption(title, hovered.Map(static band => band.Label) || hint),
-            .. Pages(culture, strip.Page, strip.PageCount(room), page => DarkroomState.Write(room.Document, view =>
+            .. Pages(culture, page, strip.PageCount(room), next => DarkroomState.Write(room.Document, view =>
                 view.Held<PictureTool.Strip>().Exists(active => active.Bands == strip)
-                    ? view with { Tool = Some<PictureTool>(new PictureTool.Strip(strip with { Page = page })) }
+                    ? view with { Tool = Some<PictureTool>(new PictureTool.Strip(strip with { Page = next })) }
                     : view)),
             .. limits.ToSeq().Bind(scale => Seq(-1, 1).Map(shift => Row.Change(DarkroomWords.Write(culture, shift < 0 ? "Strip.Finer" : "Strip.Wider"),
                 (DarkroomState state) => strip.Zoom(scale, shift).Map(next => state.Tooled(Some<PictureTool>(new PictureTool.Strip(next))))))),
@@ -657,8 +658,7 @@ internal static class DarkroomStrip {
                 visible ? "Views.StyleCompareHint" : "Views.StyleCompareMoved"))),
             .. Pages(culture, styles.Page, styles.PageCount, page => DarkroomState.Write(room.Document, view =>
                 view.ViewportComparison == Some(styles) ? view with { ViewportComparison = Some(styles with { Page = page }) } : view)),
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.Cancel"), static state =>
-                DarkroomState.Write(state.Document, static view => view with { ViewportComparison = None })),
+            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.Cancel"), state => styles.Cancel(state.Document)),
         ];
     }
 
@@ -683,15 +683,19 @@ internal static class DarkroomStrip {
             DrawBands(room, camera, new Key.Ordinal((uint)styles.Page).Under(new Key.Named(nameof(ViewportComparison))),
                 styles.Choices.Map((choice, index) => new Slice(index, choice.Name, choice.Id == styles.Current.Id,
                     Conversions.Present(choice.Id != styles.Current.Id,
-                        new CameraPicture(camera, (typeof(ViewportComparison), choice.Id), (camera, room.Value.Picture.SceneStamp, choice.Id),
-                            size => RenderPicture.Styled(room.Value, camera, styles.Target, choice.Id, choice.Style, size))),
+                        new CameraPicture(camera, (typeof(ViewportComparison), styles.Session, choice.Id),
+                            (camera, room.Value.Picture.SceneStamp, styles.Appearance(choice)),
+                            size => RenderPicture.Styled(room.Value, camera, styles.Target, choice.Id, choice.Style, size)) {
+                            Projection = new PictureProjection.Matched(Some(styles.ViewportId)),
+                        }),
                     () => styles.Apply(room.Value, choice)))));
 
     public static Option<Widget> Banded(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip strip) {
         DarkroomState state = room.Value;
-        return DrawBands(room, frame.Camera, new Key.Ordinal((uint)strip.Page).Under(s_bands),
+        return DrawBands(room, frame.Camera, new Key.Ordinal((uint)strip.PageOf(state)).Under(s_bands),
             strip.Bands(state).Map(band => new Slice(band.Index, band.Label, band.Current, band.Chain.Map(stack =>
-                new CameraPicture(frame.Camera, (typeof(DarkroomStrip), band.Index), (frame, state.Picture.Revision, stack),
+                new CameraPicture(frame.Camera, (typeof(DarkroomStrip), band.Look.Map<object>(static look => look).IfNone(() => (strip.Source, band.Index))),
+                    (frame, state.Picture.Revision, stack),
                     size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => {
                         PixelExtent proof = extent.Fitted(frame.Extent);
                         return RenderPicture.Shown(PictureCache.Of(room.Document), state, frame, new PictureKind.Graded(stack))(new(proof.Width, proof.Height));
@@ -832,7 +836,9 @@ internal static class DarkroomStrip {
                     from waited in when(room.Theme.ForAll(static theme => theme.Motion == MotionLevel.Full),
                         MainLoop.Continuous(repeatUntil(tick, static progress => progress == Fraction.MaxValue).Map(static _ => unit))).As()
                     from current in DarkroomState.Of(doc).Read
-                    from picked in current.Head.Filter(state => Active(state.View)).Map(state => IO.lift(band.Pick(state)).Bind(static run => run)).IfNone(unitIO)
+                    from picked in current.Head.Filter(state => Active(state.View)).Bind(state => strip.Bands(state)
+                        .Find(choice => choice.Index == band.Index && choice.Look == band.Look && choice.Chain == band.Chain)
+                        .Map(choice => IO.lift(choice.Pick(state)).Bind(static run => run))).IfNone(unitIO)
                     select picked).Ensuring(DarkroomState.Write(doc, view => Active(view) ? view with { Tool = None } : view));
         }
     }

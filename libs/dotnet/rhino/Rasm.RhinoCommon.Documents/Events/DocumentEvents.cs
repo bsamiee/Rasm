@@ -126,10 +126,12 @@ public sealed record DocumentStamp(HashMap<Guid, ObjectFingerprint> Objects, uin
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class DocumentMark(
-    IO<DocumentChanges> read, HostEvent<DocumentChanges> changed, IO<DocumentStamp> stamp, IO<Unit> reset, IO<Unit> release) : IDisposable {
+    IO<DocumentChanges> read, HostEvent<DocumentChanges> changed, IO<DocumentStamp> stamp, HostEvent<DocumentStamp> stamped,
+    IO<Unit> reset, IO<Unit> release) : IDisposable {
     public IO<DocumentChanges> Read { get; } = read;
     public HostEvent<DocumentChanges> Changed { get; } = changed;
     public IO<DocumentStamp> Stamp { get; } = stamp;
+    public HostEvent<DocumentStamp> Stamped { get; } = stamped;
     public IO<Unit> Reset { get; } = reset;
 
     public void Dispose() => ignore(Session.Joined(release).IfFail(static error => Session.Failed(error, nameof(Dispose))));
@@ -334,10 +336,11 @@ public static unsafe class DocumentEvents {
                     : Difference(held.Baseline, current, touched, held.Changes.Objects)))
                 select unit, Delivery.Raised))
             let changed = HostEvent.Of(marks).Choose(static mark => Some(mark.Changes)).Distinct(static _ => unit, static changes => changes)
+            let stamped = HostEvent.Of(marks).Choose(static mark => Some(mark.Current)).Distinct(static _ => unit, static stamp => stamp)
             let reset = from baseline in Stamp(doc)
                         from stored in marks.SwapIO(_ => (baseline, baseline, DocumentChanges.Empty))
                         select unit
-            select new DocumentMark(marks.ValueIO.Map(static mark => mark.Changes), changed, marks.ValueIO.Map(static mark => mark.Current),
+            select new DocumentMark(marks.ValueIO.Map(static mark => mark.Changes), changed, marks.ValueIO.Map(static mark => mark.Current), stamped,
                 reset.OnMainThread, watched.Release.OnMainThread)).OnMainThread;
 
     private static HostEvent<Seq<Guid>> Touches(RhinoDoc doc) {
