@@ -139,8 +139,8 @@ enum Socket {
                     try await clients.forEach { client in
                         group.addTask {
                             switch await Result(catching: { () async throws(JSONRPCError) in try await client.withPeer(reading: client.descriptor, maxLineBytes: maxLineBytes, serve) }) {
-                            case .failure(let failure): onDrop(failure)
-                            case .success: ()
+                            case .failure(let failure) where !failure.reason.is(\.cancelled): onDrop(failure)
+                            case .failure, .success: ()
                             }
                         }
                     }

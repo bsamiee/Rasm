@@ -68,13 +68,15 @@ final class Descriptor: Sendable {
             try await body(
                 Peer(
                     lines: JSONLines.chunks(chunks, maxBytes: maxLineBytes),
-                    write: { line throws(JSONRPCError) in try await JSONRPCError.catching(as: JSONRPCError.Reason.system) { () async throws(Errno) in try await output.write(line, on: queue) } }))
+                    write: { line throws(JSONRPCError) in
+                        try await JSONRPCError.catching(as: { code in Task.isCancelled ? .cancelled : .system(code) }) { () async throws(Errno) in try await output.write(line, on: queue) }
+                    }))
         }
         output.close(flags: .stop)
         let cleanup = await withTaskCancellationShield { await Result(catching: released.wait) }
         let value = try result.get()
         return switch cleanup {
-        case .success(let error) where error != 0: throw JSONRPCError(.system(Errno(rawValue: error)))
+        case .success(let error) where error != 0: throw JSONRPCError(Task.isCancelled ? .cancelled : .system(Errno(rawValue: error)))
         case .success, .failure: value
         }
     }
