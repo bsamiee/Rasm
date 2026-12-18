@@ -26,7 +26,8 @@ public sealed class PostgresCluster : IAsyncLifetime {
         PostgreSqlBuilder node = new PostgreSqlBuilder("ghcr.io/bsamiee/zirbana-postgres:19@sha256:ef92f6a2cb50e2e064a2485846db9f3fbb5a73161fe86a287f1841d8aaf94d45")
             .WithNetwork(_network)
             .WithCommand(new OverwriteEnumerable<string>([
-                "-c", "wal_level=logical", "-c", "max_prepared_transactions=8", "-c", "max_parallel_maintenance_workers=0",
+                "-c", "listen_addresses=*", "-c", "wal_level=logical",
+                "-c", "max_prepared_transactions=8", "-c", "max_parallel_maintenance_workers=0",
                 "-c", "shared_preload_libraries=pg_textsearch",
             ]));
         _primary = node.WithNetworkAliases(Primary)
@@ -46,10 +47,12 @@ public sealed class PostgresCluster : IAsyncLifetime {
             .WithEnvironment("DB_USER", PostgreSqlBuilder.DefaultUsername)
             .WithEnvironment("DB_PASSWORD", PostgreSqlBuilder.DefaultPassword)
             .WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
+            .WithEnvironment("PGCONNECT_TIMEOUT", "5")
             .WithEnvironment("AUTH_TYPE", "scram-sha-256")
             .WithEnvironment("POOL_MODE", "transaction")
             .WithWaitStrategy(Wait.ForUnixContainer().UntilCommandIsCompleted(
-                "psql", "-w", "-h", "127.0.0.1", "-U", PostgreSqlBuilder.DefaultUsername, "-d", PostgreSqlBuilder.DefaultDatabase, "-c", "SELECT 1"))
+                ["psql", "-w", "-h", "127.0.0.1", "-U", PostgreSqlBuilder.DefaultUsername, "-d", PostgreSqlBuilder.DefaultDatabase, "-c", "SELECT 1"],
+                waitStrategyModifier: static strategy => strategy.WithTimeout(TimeSpan.FromMinutes(1))))
             .Build();
     }
 
