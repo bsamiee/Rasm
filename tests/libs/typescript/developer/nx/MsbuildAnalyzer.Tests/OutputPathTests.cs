@@ -14,7 +14,14 @@ public sealed class OutputPathWorkspace : Analyzed {
         ("apps/Tool/Program.cs", "return;"),
         ("tests/Platform/Platform.csproj", TempWorkspace.Project("<PropertyGroup><OutputType>Exe</OutputType><IsTestingPlatformApplication>true</IsTestingPlatformApplication></PropertyGroup>")),
         ("tests/VsTest/VsTest.csproj", TempWorkspace.Project("<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>")),
-        ("central/Directory.Build.props", "<Project><PropertyGroup><BaseOutputPath>$(MSBuildThisFileDirectory)dist/$(MSBuildProjectName)/bin/</BaseOutputPath><BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)dist/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath></PropertyGroup></Project>"),
+        ("central/Directory.Build.props", """
+            <Project>
+              <PropertyGroup>
+                <BaseOutputPath>$(MSBuildThisFileDirectory)dist/$(MSBuildProjectName)/bin/</BaseOutputPath>
+                <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)dist/$(MSBuildProjectName)/obj/</BaseIntermediateOutputPath>
+              </PropertyGroup>
+            </Project>
+            """),
         ("central/src/Core/Core.csproj", TempWorkspace.Project()),
         ("layout/Directory.Build.props", "<Project><PropertyGroup><UseArtifactsOutput>true</UseArtifactsOutput></PropertyGroup></Project>"),
         ("layout/tests/ApiTests/ApiTests.csproj", TempWorkspace.Project("<PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>"))) { }
@@ -71,8 +78,7 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     // --- [EVALUATION]
 
     [Fact]
-    public void EveryTargetFrameworkAddsItsOwnFolders()
-        => Assert.Equal(["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0"], analyzed.Node("apps/Multi/Multi.csproj").Evaluated.Outputs);
+    public void EveryTargetFrameworkAddsItsOwnFolders() => Assert.Equal(["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0"], analyzed.Node("apps/Multi/Multi.csproj").Evaluated.Outputs);
 
     [Fact]
     public void UnpublishableProjectReportsNoPublishFolder()

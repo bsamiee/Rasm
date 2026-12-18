@@ -45,7 +45,7 @@ public sealed class NamingTests {
             StandardName late = StandardName.From(NamingStandard.Iso19650, string.Create(CultureInfo.InvariantCulture, $"P-O-Z-1-D-A-{last:000}")).ThrowIfFail();
             StandardName other = StandardName.From(NamingStandard.Iso19650, "P-O-Z-2-D-A-1").ThrowIfFail();
 
-            Assert.Equal([("plan", 1, 2), ("section", 2, 2), ("roof", 1, 1)], StandardName.Positions<string>([("section", late), ("roof", other), ("plan", early)]));
+            Assert.Equal([("plan", 1, 2), ("section", 2, 2), ("roof", 1, 1)], StandardName.Positions([("section", late), ("roof", other), ("plan", early)]));
         });
 
     [Fact]

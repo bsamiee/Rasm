@@ -54,18 +54,19 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
 
     [Fact]
     public Task ARefusedOrUnloadablePlugInLeavesThePreviousToolbarIntact()
-        => Assert.AllAsync(Seq<(string Assembly, RuiReason Reason)>(("PlotMaC.dll", RuiReason.Ignored), ("Plot.dll", RuiReason.Unloadable)), async row => {
-            DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-            string path = Path.Join(folder.FullName, "Plot.rui");
-            const string Published = "<RhinoUI><tool_bars/></RhinoUI>";
-            await File.WriteAllTextAsync(path, Published, TestContext.Current.CancellationToken);
-            FilePath input = FilePath.From(Path.Join(folder.FullName, row.Assembly)).ThrowIfFail();
+        => Assert.AllAsync(Seq<(string Assembly, RuiReason Reason)>(
+            ("PlotMaC.dll", RuiReason.Ignored), ("PlotWIN.dll", RuiReason.Ignored), ("PlotLinux.dll", RuiReason.Ignored), ("Plot.dll", RuiReason.Unloadable)), async row => {
+                DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+                string path = Path.Join(folder.FullName, "Plot.rui");
+                byte[] published = "\uFEFF<RhinoUI><tool_bars/></RhinoUI>"u8.ToArray();
+                await File.WriteAllBytesAsync(path, published, TestContext.Current.CancellationToken);
+                FilePath input = FilePath.From(Path.Join(folder.FullName, row.Assembly)).ThrowIfFail();
 
-            await Expect.FailReasonAsync(RuiDocument.Write(input, FilePath.From(path).ThrowIfFail()), row.Reason);
+                await Expect.FailReasonAsync(RuiDocument.Write(input, FilePath.From(path).ThrowIfFail()), row.Reason);
 
-            Assert.Equal(Published, await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken));
-            Assert.Equal(path, Assert.Single(Directory.EnumerateFiles(folder.FullName)));
-        });
+                Assert.Equal(published, await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));
+                Assert.Equal(path, Assert.Single(Directory.EnumerateFiles(folder.FullName)));
+            });
 
     [Fact]
     public async Task RemovingTheLastToolbarOnlyDeletesTheObsoleteFile() {

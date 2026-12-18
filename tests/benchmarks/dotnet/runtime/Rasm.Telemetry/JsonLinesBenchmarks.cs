@@ -111,31 +111,20 @@ public partial class JsonLinesBenchmarks : IDisposable {
     private void VerifyRow(string row) {
         JsonElement record = JsonElement.Parse(row);
         JsonElement attributes = record.GetProperty("attributes");
-        bool traced = _activity is { } span
-            && record.GetProperty("trace_id").ValueEquals(span.TraceId.ToHexString())
-            && record.GetProperty("span_id").ValueEquals(span.SpanId.ToHexString())
-            && record.GetProperty("trace_flags").ValueEquals("01");
-        bool matched = record.GetProperty("scope").ValueEquals(Category)
+        bool trace = _activity is { } span
+            ? record.GetProperty("trace_id").ValueEquals(span.TraceId.ToHexString())
+                && record.GetProperty("span_id").ValueEquals(span.SpanId.ToHexString()) && record.GetProperty("trace_flags").ValueEquals("01")
+            : !record.TryGetProperty("trace_id", out _) && !record.TryGetProperty("span_id", out _) && !record.TryGetProperty("trace_flags", out _);
+        bool matched = trace && record.GetProperty("scope").ValueEquals(Category)
             && record.GetProperty("resource").GetProperty("service.name").ValueEquals(Service)
             && Kind switch {
-                LogRecordKind.Information => !record.TryGetProperty("trace_id", out _)
-                    && !record.TryGetProperty("span_id", out _)
-                    && !record.TryGetProperty("trace_flags", out _)
-                    && record.GetProperty("severity_number").GetInt32() is 9
+                LogRecordKind.Information or LogRecordKind.TracedInformation => record.GetProperty("severity_number").GetInt32() is 9
                     && record.GetProperty("severity_text").ValueEquals("INFO")
                     && record.GetProperty("body").ValueEquals(Template)
                     && attributes.GetProperty(nameof(Frame)).GetInt32() == Frame
                     && attributes.GetProperty(nameof(Destination)).ValueEquals(Destination)
                     && attributes.GetProperty(nameof(PeakBytes)).GetInt64() == PeakBytes,
-                LogRecordKind.TracedInformation => traced
-                    && record.GetProperty("severity_number").GetInt32() is 9
-                    && record.GetProperty("severity_text").ValueEquals("INFO")
-                    && record.GetProperty("body").ValueEquals(Template)
-                    && attributes.GetProperty(nameof(Frame)).GetInt32() == Frame
-                    && attributes.GetProperty(nameof(Destination)).ValueEquals(Destination)
-                    && attributes.GetProperty(nameof(PeakBytes)).GetInt64() == PeakBytes,
-                LogRecordKind.RecordedFailure => traced
-                    && record.GetProperty("severity_number").GetInt32() is 17
+                LogRecordKind.RecordedFailure => record.GetProperty("severity_number").GetInt32() is 17
                     && record.GetProperty("severity_text").ValueEquals("ERROR")
                     && record.GetProperty("body").ValueEquals("{code.function.name} failed with {error.type}: {error.message}")
                     && attributes.GetProperty("code.function.name").ValueEquals(nameof(Append))

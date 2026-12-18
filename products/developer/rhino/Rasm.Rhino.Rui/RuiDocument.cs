@@ -25,47 +25,40 @@ internal sealed record Translations(Seq<(XName Locale, HashMap<EqStringOrdinal, 
 
     // --- [LOCALIZATION]
 
-    private static readonly int s_english = CultureInfo.GetCultureInfo("en-US").LCID;
+    private static readonly int s_english = CultureInfo.GetCultureInfo("en-US", predefinedOnly: true).LCID;
     private static readonly XName s_source = Locale(s_english);
 
-    public XElement Of(string name, string english)
-        => new(name, new XElement(s_source, english), Tables.Choose(table => table.Rows.Find(english).Map(local => new XElement(table.Locale, local))));
+    public XElement Of(string name, string english) => new(name, new XElement(s_source, english), Tables.Choose(table => table.Rows.Find(english).Map(local => new XElement(table.Locale, local))));
 
     private static XName Locale(int lcid) => string.Create(CultureInfo.InvariantCulture, $"locale_{lcid}");
 
     // --- [RESOURCES]
 
     public static Translations Read(Assembly plugIn)
-        => new([.. toSeq(plugIn.GetManifestResourceNames())
-            .Filter(static name => name.Contains(".Localization.", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
-            .Choose(name => from lcid in Culture(Path.GetExtension(Path.GetFileNameWithoutExtension(name)).TrimStart('.'))
-                            where lcid != s_english
-                            from rows in Rows(plugIn, name)
-                            select (Lcid: lcid, Rows: rows))
-            .GroupBy(static entry => entry.Lcid)
-            .OrderBy(static locale => locale.Key)
-            .Select(static locale => (Locale(locale.Key), HashMap<EqStringOrdinal, string, string>().TryAddRange(locale.SelectMany(static entry => entry.Rows)
-                .OrderBy(static row => row.Contextual).Select(static row => (row.Key, row.Local)))))]);
-
-    private static Option<int> Culture(string segment) => parseInt(segment) || Try.lift(() => CultureInfo.GetCultureInfo(segment).LCID).Run().ToOption();
-
-    private static Option<Seq<(string Key, bool Contextual, string Local)>> Rows(Assembly plugIn, string resource)
-        => Optional(plugIn.GetManifestResourceStream(resource)).Map(static stream => {
-            using Stream owned = stream;
-            return toSeq(XDocument.Load(owned).Descendants("RMASTRING"))
-                .Choose(static row => from english in Optional(row.Attribute("English")?.Value)
-                                      from local in Optional(row.Attribute("Localized")?.Value)
-                                      let parts = english.Split("[[", 2)
-                                      select (Key: parts[0], Contextual: parts.Length > 1, Local: local));
-        });
+        => new([
+            .. from name in plugIn.GetManifestResourceNames()
+               where name.Contains(".Localization.", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+               let segment = Path.GetExtension(Path.GetFileNameWithoutExtension(name)).TrimStart('.')
+               from lcid in Try.lift(() => CultureInfo.GetCultureInfo(int.TryParse(segment, NumberStyles.None, CultureInfo.InvariantCulture, out int id)
+                   ? id : CultureInfo.GetCultureInfo(segment, predefinedOnly: true).LCID).LCID).Run().ToOption().ToSeq()
+               where lcid != CultureInfo.InvariantCulture.LCID && lcid != s_english
+               from stream in Optional(plugIn.GetManifestResourceStream(name)).ToSeq()
+               from row in SuperEnumerable.Using(() => stream, static owned => XDocument.Load(owned).Descendants("RMASTRING"))
+               from english in Optional(row.Attribute("English")?.Value).ToSeq()
+               from local in Optional(row.Attribute("Localized")?.Value).ToSeq()
+               let parts = english.Split("[[", 2)
+               group (Key: parts[0], Contextual: parts.Length > 1, Local: local) by lcid into locale
+               orderby locale.Key
+               select (Locale(locale.Key), HashMap<EqStringOrdinal, string, string>().TryAddRange(
+                   locale.OrderBy(static row => row.Contextual).Select(static row => (row.Key, row.Local)))),
+        ]);
 }
 
 internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Target, Option<IconResource> DefaultIcon) {
 
     // --- [IDENTIFIERS]
 
-    public Guid ToolbarId(ToolbarDefinition toolbar, HostPlatforms scope)
-        => scope == toolbar.Presentation.Platforms ? toolbar.Id(Id) : Uuid.NewNameBased(toolbar.Id(Id), scope.Key);
+    public Guid ToolbarId(ToolbarDefinition toolbar, HostPlatforms scope) => scope == toolbar.Presentation.Platforms ? toolbar.Id(Id) : Uuid.NewNameBased(toolbar.Id(Id), scope.Key);
 
     public Fin<(Guid Id, Option<string> Text)> Script(Option<Macro> macro, Presentation presentation)
         => macro.Traverse(static held => held.Text).As().Map(text => (Uuid.NewNameBased(Id, $"macro_item/{presentation.Name}/{text.IfNone("")}"), text));
@@ -152,7 +145,7 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
                    Unique(containers.Map(held => ToolbarElements.Container(document, held.Container, held.Tabs, copied))),
                    macros.Traverse(held => MenuElements.MacroItem(document, held.Macro, held.Presentation)).As().Bind(Unique),
                    (Optional(declared.Extensions).Filter(static extensions => !extensions.IsEmpty).Traverse(extensions => MenuElements.Extended(document, extensions)).As(),
-                       declared.Menus.Traverse(menu => MenuElements.Menu(document, menu)).As(),
+                       declared.Menus.Traverse(menu => MenuElements.Menu(document, menu)).As().Bind(Unique),
                        MenuElements.Checked(registered, macros))
                        .Apply(static (extended, menus, _) => (Extended: extended, Menus: menus)).As())
                .Apply(static (icons, bars, groups, scripts, menus) => (Icons: icons, Toolbars: bars, Containers: groups, Macros: scripts, Menus: menus)).As()

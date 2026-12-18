@@ -35,12 +35,12 @@ public class AnalyticCurveBenchmarks {
         });
         Vector3D<double> total = Evaluate();
         DigestValidator.Require(nameof(Evaluate), double.IsFinite(total.X) && double.IsFinite(total.Y) && double.IsFinite(total.Z));
-        _expected = DigestValidator.HashSpan<Vector3D<double>>([total]);
+        _expected = DigestValidator.HashSpan([total]);
     }
 
     [Benchmark(OperationsPerInvoke = Samples)]
     public Vector3D<double> Evaluate() => _parameters.Aggregate(default(Vector3D<double>), (total, parameter) => total + DigestValidator.Required(_curve).At(parameter));
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(Evaluate), _expected, DigestValidator.HashSpan<Vector3D<double>>([Evaluate()]));
+    public void Verify() => DigestValidator.RequireEqual(nameof(Evaluate), _expected, DigestValidator.HashSpan([Evaluate()]));
 }

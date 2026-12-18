@@ -17,8 +17,7 @@ public sealed class ScalesTests {
     [InlineData(-1d)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public void ADetailCannotUseANonpositiveOrNonfiniteScale(double ratio)
-        => Assert.Equal(ratio, DrawingScale.Validated(ratio).RequireFailure().Single<DraftingReason.ScaleRatio>().Ratio.ToDouble());
+    public void ADetailCannotUseANonpositiveOrNonfiniteScale(double ratio) => Assert.Equal(ratio, DrawingScale.Validated(ratio).RequireFailure().Single<DraftingReason.ScaleRatio>().Ratio.ToDouble());
 
     [Theory]
     [InlineData("0:50")]

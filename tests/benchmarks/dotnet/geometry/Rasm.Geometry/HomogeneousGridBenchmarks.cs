@@ -72,7 +72,7 @@ public class HomogeneousGridBenchmarks {
     public void Verify() => DigestValidator.RequireEqual(nameof(Bernstein), _expected, Digest(Bernstein()));
 
     private static ulong Digest(HomogeneousGrid net)
-        => DigestValidator.HashSpan<Vector256<double>>([.. from row in Enumerable.Range(0, net.Rows)
+        => DigestValidator.HashSpan([.. from row in Enumerable.Range(0, net.Rows)
                                                            from column in Enumerable.Range(0, net.Columns)
                                                            select net[row, column]]);
 }

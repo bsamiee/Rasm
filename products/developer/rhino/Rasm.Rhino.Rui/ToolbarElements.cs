@@ -147,8 +147,7 @@ internal static class ToolbarElements {
 
     private static string Variant(string id, string suffix) => Path.GetFileNameWithoutExtension(id) + suffix + Path.GetExtension(id);
 
-    private static Option<(string Key, XElement Drawing)> Svg(Assembly assembly, Seq<string> keys)
-        => keys.Choose(key => Read(assembly, key).Map(drawing => (Key: key, Drawing: drawing))).Head;
+    private static Option<(string Key, XElement Drawing)> Svg(Assembly assembly, Seq<string> keys) => keys.Choose(key => Read(assembly, key).Map(drawing => (Key: key, Drawing: drawing))).Head;
 
     private static Option<XElement> Read(Assembly assembly, string key) {
         using Stream? stream = assembly.GetManifestResourceStream(key);

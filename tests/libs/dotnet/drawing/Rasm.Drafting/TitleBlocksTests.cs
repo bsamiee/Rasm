@@ -36,7 +36,7 @@ public sealed class TitleBlocksTests {
         TitleField title = TitleField.Iso7200.Title;
         TitleField date = TitleField.Iso7200.DateOfIssue;
         TitleField revision = TitleField.Iso7200.RevisionIndex;
-        HashMap<TitleField, string> entries = HashMap<TitleField, string>((title, "  "), (date, "2100-02-29"), (revision, "Q"));
+        HashMap<TitleField, string> entries = HashMap((title, "  "), (date, "2100-02-29"), (revision, "Q"));
 
         Seq<DraftingReason> faults = TitleBlock.Validated([title, date, revision], RevisionAlphabet.Asme, entries).RequireFailure().Failures<DraftingReason>();
 
@@ -63,7 +63,7 @@ public sealed class TitleBlocksTests {
     public void BlankOptionalEntriesAreOmittedWhenAnIssueIsDated() {
         TitleField date = TitleField.Iso7200.DateOfIssue;
         TitleField checker = TitleField.Custom.Checker;
-        TitleBlock block = TitleBlock.Validated([date, checker], RevisionAlphabet.Iso, HashMap<TitleField, string>((date, " 2000-02-29 "), (checker, " "))).ThrowIfFail();
+        TitleBlock block = TitleBlock.Validated([date, checker], RevisionAlphabet.Iso, HashMap((date, " 2000-02-29 "), (checker, " "))).ThrowIfFail();
 
         Assert.Equal(HashMap<TitleField, TitleValue>((date, new LocalDate(2000, 2, 29))), block.Values);
     }

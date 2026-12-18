@@ -45,6 +45,5 @@ public class HermiteSplineBenchmarks {
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Interpolate), _expected, Digest(Interpolate()));
 
-    private static ulong Digest(HermiteSpline spline)
-        => DigestValidator.HashSpan<Vector3D<double>>([.. spline.Spans.Bind(static span => Seq(span.Start, span.StartControl, span.EndControl, span.End))]);
+    private static ulong Digest(HermiteSpline spline) => DigestValidator.HashSpan([.. spline.Spans.Bind(static span => Seq(span.Start, span.StartControl, span.EndControl, span.End))]);
 }

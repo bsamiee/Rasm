@@ -54,12 +54,12 @@ public class ScalarFieldBenchmarks {
         });
         double total = Distance();
         DigestValidator.RequireFiniteInRange(nameof(Distance), total, double.MinValue, double.MaxValue);
-        _expected = DigestValidator.HashSpan<double>([total]);
+        _expected = DigestValidator.HashSpan([total]);
     }
 
     [Benchmark(OperationsPerInvoke = Samples)]
     public double Distance() => _lattice.Sum(DigestValidator.Required(_field).Distance);
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(Distance), _expected, DigestValidator.HashSpan<double>([Distance()]));
+    public void Verify() => DigestValidator.RequireEqual(nameof(Distance), _expected, DigestValidator.HashSpan([Distance()]));
 }

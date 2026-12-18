@@ -50,8 +50,7 @@ public static partial class ErrorDiagnostics {
     // --- [RECORDS]
 
     extension(ILogger logger) {
-        public Unit Failed(Error error, [CallerMemberName] string member = "")
-            => error.IsCancellation ? fun(() => Canceled(logger, member))() : Report(error, Activity.Current, logger, member);
+        public Unit Failed(Error error, [CallerMemberName] string member = "") => error.IsCancellation ? fun(() => Canceled(logger, member))() : Report(error, Activity.Current, logger, member);
     }
 
     private static Unit Report(Error error, Activity? activity, ILogger? logger = null, string member = "") {

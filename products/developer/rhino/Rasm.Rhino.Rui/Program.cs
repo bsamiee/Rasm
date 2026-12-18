@@ -78,8 +78,7 @@ internal static class Program {
                             Described(leaf)))]);
         }
 
-        private Assembly? Answered(AssemblyLoadContext _, AssemblyName assemblyName)
-            => assemblyName.Name is { } name && _located.ContainsKey(name) ? LoadFromAssemblyName(assemblyName) : null;
+        private Assembly? Answered(AssemblyLoadContext _, AssemblyName assemblyName) => assemblyName.Name is { } name && _located.ContainsKey(name) ? LoadFromAssemblyName(assemblyName) : null;
 
         protected override Assembly? Load(AssemblyName assemblyName)
             => assemblyName.Name is { } name && !s_shared.Contains(name) && _located.TryGetValue(name, out string? path)

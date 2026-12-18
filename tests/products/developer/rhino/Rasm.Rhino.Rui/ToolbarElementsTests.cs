@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Xml.Linq;
-using CsCheck;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.Testing;
@@ -23,12 +22,14 @@ public sealed class ToolbarElementsTests {
 
     [Fact]
     public void EachContainerOwnsAnIndependentToolbarButSharesTheUnderlyingMacro()
-        => Gen.Int[2, 8].Sample(static count => {
+        => Assert.All(Enumerable.Range(1, 8), static count => {
             CommandItem<Macro>.Run action = new("Plot", new Macro("Print", []));
             ToolbarDefinition bar = new("Output", [[action]]);
+            ToolbarDefinition tools = new("Tools", [[action]]);
             RuiFile file = new() {
                 Containers = toSeq(Enumerable.Range(0, count)).Map(index =>
-                    new ToolbarContainer(string.Create(CultureInfo.InvariantCulture, $"Layout{index}"), IterableNE.create(new ToolbarTab(bar) { AsMenu = index is 0 })) {
+                    new ToolbarContainer(string.Create(CultureInfo.InvariantCulture, $"Layout{index}"),
+                        IterableNE.create(new ToolbarTab(tools), new ToolbarTab(bar) { AsMenu = index is 0 })) {
                         Selected = Some(bar),
                     }),
             };
@@ -37,7 +38,7 @@ public sealed class ToolbarElementsTests {
 
             Guid command = (Guid)Assert.Single(document.Descendants("macro_item").Attributes("guid"));
             Guid[] references = [.. document.Descendants("tool_bar_group").Select(static (group, index) => {
-                XElement tab = Assert.Single(group.Elements("tool_bar_group_item"));
+                XElement tab = Assert.Single(group.Elements("tool_bar_group_item"), static row => row.Element("text")?.Element("locale_1033")?.Value is "Output");
                 Assert.Equal(index is 0, (bool)Assert.Single(tab.Attributes("as_menu")));
                 Assert.Equal((Guid)Assert.Single(tab.Attributes("guid")), (Guid)Assert.Single(group.Attributes("active_tool_bar_group")));
                 return Guid.Parse(Assert.Single(tab.Elements("tool_bar_id")).Value);
@@ -46,6 +47,7 @@ public sealed class ToolbarElementsTests {
             Assert.Distinct(references);
             Assert.All(references, id => {
                 XElement owned = Assert.Single(document.Descendants("tool_bar"), toolbar => (Guid?)toolbar.Attribute("guid") == id);
+                Assert.Equal("Output", owned.Element("text")?.Element("locale_1033")?.Value);
                 Assert.Equal(command, (Guid)Assert.Single(owned.Descendants("left_macro_id")));
             });
         });

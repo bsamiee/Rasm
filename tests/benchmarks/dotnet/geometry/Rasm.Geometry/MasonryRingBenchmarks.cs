@@ -65,7 +65,7 @@ public class MasonryRingBenchmarks {
     private static double Moment(Complex at, Complex force) => (Complex.Conjugate(at) * force).Imaginary;
 
     private static ulong Digest((Option<ThrustLine> Least, Option<ThrustLine> Greatest) range)
-        => DigestValidator.HashSpan<double>([
+        => DigestValidator.HashSpan([
             .. Seq(range.Least, range.Greatest).Somes().Bind(static line => line.Thrust.Cons(line.Joints.Map(static joint => joint.Eccentricity))),
         ]);
 }

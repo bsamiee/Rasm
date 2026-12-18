@@ -37,12 +37,22 @@ public sealed class MenuElementsTests {
     }
 
     [Fact]
+    public void IdenticalDeclarationsPublishOneMenuForRhinoToUpdate() {
+        CommandItem<Macro>.Run open = new("Open", new Macro("Open", []));
+        RuiFile file = new() { Menus = [new("Files", [[open]]), new("Files", [[open]])] };
+
+        XElement menu = Assert.Single(RuiDocument.Of(typeof(MenuElementsTests).Assembly, file, []).ThrowIfFail().Descendants("menu"));
+
+        Assert.Equal("Open", Assert.Single(menu.Elements("menu_item")).Element("text")?.Element("locale_1033")?.Value);
+    }
+
+    [Fact]
     public void ConflictingMenusCannotShareTheIdentifierRhinoUsesForUpdates() {
         CommandItem<Macro>.Run open = new("Open", new Macro("Open", []));
         CommandItem<Macro>.Run close = new("Close", new Macro("Close", []));
         RuiFile file = new() { Menus = [new("Files", [[open]]), new("Files", [[close]])] };
 
-        Expect.FailedReason(RuiDocument.Of(typeof(MenuElementsTests).Assembly, file, []), RuiReason.Repeated);
+        Assert.Equal("Files", Expect.FailedReason(RuiDocument.Of(typeof(MenuElementsTests).Assembly, file, []), RuiReason.Repeated).Subject);
     }
 
     // --- [COMMANDS]

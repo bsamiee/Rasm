@@ -48,8 +48,7 @@ public closed partial record MachinePower {
 
     // --- [COMMANDS]
 
-    private static IO<Unit> Execute(string command, params string[] arguments)
-        => use(Start(new ProcessStartInfo(command, arguments) { UseShellExecute = false })).Bind(Exit).Bracket();
+    private static IO<Unit> Execute(string command, params string[] arguments) => use(Start(new ProcessStartInfo(command, arguments) { UseShellExecute = false })).Bind(Exit).Bracket();
 
     private static string Command(ProcessStartInfo command) => string.Join(' ', command.ArgumentList.Prepend(command.FileName));
 

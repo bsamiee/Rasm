@@ -39,12 +39,12 @@ public class BezierVolumeBenchmarks {
         _parameters = new DeterministicLcg(31u).Generate(Samples,
             static (rng, _) => rng.NextTriple(0d, 1d, static (x, y, z) => new Vector3D<double>(x, y, z))).Items;
         DigestValidator.Require(nameof(Deform), _parameters.All(at => (volume.At(at) - Displaced(at)).Length() <= 1e-9d));
-        _expected = DigestValidator.HashSpan<Vector3D<double>>([Deform()]);
+        _expected = DigestValidator.HashSpan([Deform()]);
     }
 
     [Benchmark(OperationsPerInvoke = Samples)]
     public Vector3D<double> Deform() => _parameters.Aggregate(default(Vector3D<double>), (total, parameter) => total + DigestValidator.Required(_volume).At(parameter));
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(Deform), _expected, DigestValidator.HashSpan<Vector3D<double>>([Deform()]));
+    public void Verify() => DigestValidator.RequireEqual(nameof(Deform), _expected, DigestValidator.HashSpan([Deform()]));
 }

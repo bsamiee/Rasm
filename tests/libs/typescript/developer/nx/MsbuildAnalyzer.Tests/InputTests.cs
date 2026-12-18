@@ -8,7 +8,9 @@ public sealed class InputWorkspace() : Analyzed(
         ("shared/Directory.Build.props", """<Project><Import Project="$(MSBuildThisFileDirectory)build/Common.props" /></Project>"""),
         ("shared/build/Common.props", """
             <Project>
-              <Target Name="Generate" BeforeTargets="CoreCompile" Inputs="$(MSBuildThisFileDirectory)../schema/api%3Bv2.json;$(MSBuildThisFileDirectory)../schema/options.json" Outputs="$(IntermediateOutputPath)api.g.cs" />
+              <Target Name="Generate" BeforeTargets="CoreCompile"
+                      Inputs="$(MSBuildThisFileDirectory)../schema/api%3Bv2.json;$(MSBuildThisFileDirectory)../schema/options.json"
+                      Outputs="$(IntermediateOutputPath)api.g.cs" />
             </Project>
             """),
         ("shared/src/Shared.cs", "class Shared;"),
@@ -19,7 +21,13 @@ public sealed class InputWorkspace() : Analyzed(
         ("shared/apps/Lib/build/Local.props", "<Project />"),
         ("shared/apps/Lib/Lib.csproj", TempWorkspace.Project(
             """<Import Project="build/Local.props" />""",
-            """<ItemGroup><Compile Include="../../src/Shared.cs" Link="Shared.cs" /><AdditionalFiles Include="../../config/stylecop.json" /><UpToDateCheckInput Include="../../licenses/tool.lic" /></ItemGroup>""")),
+            """
+            <ItemGroup>
+              <Compile Include="../../src/Shared.cs" Link="Shared.cs" />
+              <AdditionalFiles Include="../../config/stylecop.json" />
+              <UpToDateCheckInput Include="../../licenses/tool.lic" />
+            </ItemGroup>
+            """)),
         ("nearest/global.json", "{}"),
         ("nearest/apps/global.json", "{}"),
         ("nearest/Directory.Build.props", "<Project />"),
@@ -46,11 +54,13 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
 
     [Fact]
     public void ImportedTargetInputsResolveFromTheDefiningFileAndKeepEscapedSemicolons()
-        => Assert.Equal(["shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/licenses/tool.lic", "shared/schema/api;v2.json", "shared/schema/options.json", "shared/src/Shared.cs"], analyzed.Node("shared/apps/Lib/Lib.csproj").Inputs);
+        => Assert.Equal([
+            "shared/Directory.Build.props", "shared/build/Common.props", "shared/config/stylecop.json", "shared/licenses/tool.lic",
+            "shared/schema/api;v2.json", "shared/schema/options.json", "shared/src/Shared.cs",
+        ], analyzed.Node("shared/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
-    public void FilesUnderABuildFolderRedirectedOutsideTheProjectAreNoInputs()
-        => Assert.Equal(["redirected/Directory.Build.props"], analyzed.Node("redirected/apps/Lib/Lib.csproj").Inputs);
+    public void FilesUnderABuildFolderRedirectedOutsideTheProjectAreNoInputs() => Assert.Equal(["redirected/Directory.Build.props"], analyzed.Node("redirected/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
     public void EvaluationTracksImportedProjectFilesWithoutTrackingCompilerInputs()
@@ -62,12 +72,13 @@ public sealed class InputTests(InputWorkspace analyzed) : IClassFixture<InputWor
     // --- [ANCESTOR_FILES]
 
     [Fact]
-    public void TheNearestGlobalJsonIsAnInputAndTheProjectFolderIsLeftToItsDefaultInputs()
-        => Assert.Equal(["nearest/apps/global.json"], analyzed.Node("nearest/apps/Lib/Lib.csproj").Inputs);
+    public void TheNearestGlobalJsonIsAnInputAndTheProjectFolderIsLeftToItsDefaultInputs() => Assert.Equal(["nearest/apps/global.json"], analyzed.Node("nearest/apps/Lib/Lib.csproj").Inputs);
 
     [Fact]
     public void EveryAncestorCodeStyleAndNuGetFileIsAnInputSpelledAsOnDisk()
-        => Assert.Equal(["cascading/.editorconfig", "cascading/.globalconfig", "cascading/NuGet.Config", "cascading/apps/.editorconfig", "cascading/apps/Lib/nuget.config"], analyzed.Node("cascading/apps/Lib/Lib.csproj").Inputs);
+        => Assert.Equal([
+            "cascading/.editorconfig", "cascading/.globalconfig", "cascading/NuGet.Config", "cascading/apps/.editorconfig", "cascading/apps/Lib/nuget.config",
+        ], analyzed.Node("cascading/apps/Lib/Lib.csproj").Inputs);
 
     // --- [LOADING]
 

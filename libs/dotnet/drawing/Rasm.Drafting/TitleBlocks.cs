@@ -30,8 +30,7 @@ public sealed partial class RevisionIndex {
     public int Ordinal { get; }
 
     [MethodShape]
-    public static Fin<RevisionIndex> Validated(RevisionAlphabet alphabet, int ordinal)
-        => TryCreate(alphabet, ordinal, out RevisionIndex? index, out DraftingReason? fault) ? index : fault;
+    public static Fin<RevisionIndex> Validated(RevisionAlphabet alphabet, int ordinal) => TryCreate(alphabet, ordinal, out RevisionIndex? index, out DraftingReason? fault) ? index : fault;
 
     static partial void ValidateFactoryArguments(ref DraftingReason? validationError, ref RevisionAlphabet alphabet, ref int ordinal)
         => validationError = ordinal >= 1 && ordinal <= alphabet.Count ? null : new DraftingReason.RevisionOrdinal(alphabet, ordinal);

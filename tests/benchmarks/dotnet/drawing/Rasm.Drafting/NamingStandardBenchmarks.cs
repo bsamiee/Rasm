@@ -47,7 +47,7 @@ public class NamingStandardBenchmarks {
             .. Enumerable.Range(0, BatchSize).Select(index =>
                 Schema.Format(Discipline.Items[index % Discipline.Items.Count], index % 6 + 1, index % 90 + 1)),
         ];
-        _names = new DeterministicLcg(DeterministicLcg.DefaultSeed).Shuffle<string>(generated).Shuffled;
+        _names = new DeterministicLcg(DeterministicLcg.DefaultSeed).Shuffle(generated).Shuffled;
         _expectedCharacters = _names.Sum(static name => name.Length);
         _expectedDigest = BatchDigest();
         DigestValidator.Require(nameof(Parse), StandardName.From(_standard, Schema.Broken).IsFail);
@@ -70,7 +70,7 @@ public class NamingStandardBenchmarks {
     }
 
     private ulong BatchDigest()
-        => DigestValidator.HashSpan<int>([.. _names.SelectMany(name => {
+        => DigestValidator.HashSpan([.. _names.SelectMany(name => {
             StandardName parsed = StandardName.From(_standard, name).ThrowIfFail();
             return (int[])[parsed.Text.Length, parsed.Fields.Count];
         })]);
