@@ -208,7 +208,8 @@ public sealed class FolderStageTests(Fixtures fixtures) : StageTests {
             await write(stage.Entries[0].StagedKey, "image"u8.ToArray());
             _ = await owner.Run(stage.Seal(DigestKind.Sha256)).RunAsync(token);
             staged = new FileInfo(Path.Join(root, stage.Entries[0].StagedKey)).DirectoryName ?? throw new DirectoryNotFoundException();
-            Assert.Empty(await recovery.Run(StagedSet.Recover("jobs", NodaTime.Duration.Zero)).RunAsync(token));
+            await using Store probe = await address.Open(IO.fail<Instant>(Error.New("No clock for unconditional recovery"))).RunAsync(token);
+            Assert.Empty(await probe.Run(StagedSet.Recover("jobs", NodaTime.Duration.Zero)).RunAsync(token));
         }
 
         Assert.False(File.Exists(Path.ChangeExtension(staged, ".lock")));
