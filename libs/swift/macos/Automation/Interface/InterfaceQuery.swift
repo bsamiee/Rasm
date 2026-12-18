@@ -376,21 +376,31 @@ extension InterfaceQuery {
             case (.success, .some), (.attributeUnsupported, _), (.noValue, _), (nil, _): nil
             case (let refusal?, _): .refused(code: refusal.rawValue)
             }
-        let batch = element.attributeBatch(withheld == nil ? asked : asked.filter(metadata.contains))
+        let requested = (withheld == nil ? asked : asked.filter(metadata.contains)).filter { attribute in subrole == nil || attribute != .subrole }
+        let batch = element.attributeBatch(requested)
+        let observedSubrole: AXAttributeBatch.Observation? =
+            switch (asked.contains(.subrole), subrole?.answer, subrole?.value) {
+            case (true, .success, let value?): .value(value)
+            case (true, .success, nil): .malformed
+            case (true, .cannotComplete, _): .unanswered
+            case (true, let refused?, _): .refused(refused)
+            case (false, _, _), (true, nil, _): nil
+            }
+        let evidence = Dictionary(batch.slots.map { slot in (slot.attribute, slot.observation) }) { first, _ in first }
+            .merging(observedSubrole.map { observation in [.subrole: observation] } ?? [:]) { first, _ in first }
         let incomplete =
             withheld != nil && filters.contains { key in !metadata.contains(key) }
-            || batch.slots.contains { slot in
-                switch (filters.contains(slot.attribute), slot.observation) {
+            || evidence.contains { attribute, observation in
+                switch (filters.contains(attribute), observation) {
                 case (true, .unanswered), (true, .malformed): true
                 case (true, .refused(let answer)): answer != .noValue && answer != .attributeUnsupported
                 case (_, _): false
                 }
             }
-        let values = batch.values
+        let values = batch.values.merging(subrole.flatMap { read in read.answer == .success ? read.value.map { value in [.subrole: value] } : nil } ?? [:]) { first, _ in first }
         let matched =
             (criteria.role.map { role in values[.role]?.text == role.rawValue } ?? true) && (criteria.identifier.map { identifier in values[.identifier]?.text == identifier } ?? true)
             && (criteria.label.map { label in [values[.title]?.text, values[.description]?.text].contains(label) } ?? true) && (criteria.value.map { value in values[.value]?.scalar == value } ?? true)
-        let evidence = Dictionary(batch.slots.map { slot in (slot.attribute, slot.observation) }) { first, _ in first }
         let projected: [Results.Attribute]? =
             matched
             ? attributes.map { key in

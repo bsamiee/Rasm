@@ -54,6 +54,10 @@ extension ApplicationSession {
         }
     }
 
+    var absorbed: Bool { reconciling == 0 && reconciliation.deferredNotifications.isEmpty && pendingNotifications.withLock { queued in queued.isEmpty } }
+
+    func quiescence() -> AsyncStream<Bool> { absorbing.stream(initial: [absorbed]) }
+
     // --- [EVENTS]
 
     nonisolated func next<Matched: Sendable>(
