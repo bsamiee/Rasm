@@ -2,7 +2,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.UI.Editing;
-using Rasm.UI.Layout;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
@@ -27,24 +26,24 @@ internal static class Following {
 
     private static IO<ShownWidget> Joined<TKey>(Ref<HashMap<TKey, Owned<ShownWidget>>> children) where TKey : notnull
         => from scope in IO.env
-           from tones in atomIO(HashMap<uint, ToneField.Grid>())
+           from pictures in atomIO(HashMap<uint, CameraSample>())
            from watch in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
            let widgets = IO.lift(() => toSeq(children.Value.Values))
-           let merge = Scopes.Replace(watch, widgets.Bind(rows => Merged(rows, tones))).Scoped(Some(scope))
+           let merge = Scopes.Replace(watch, widgets.Bind(rows => Merged(rows, pictures))).Scoped(Some(scope))
            from installed in HostEvent.Of(children).Within(_ => merge)
            from initial in merge
            select new ShownWidget(
                widgets.Bind(static shown => shown.Traverse(static owned => owned.Value.Bounds).As()).Map(static boxes => boxes.Fold(BoundingBox.Empty, BoundingBox.Union)),
                WidgetNeeds.None) {
-               Tones = tones,
+               Pictures = pictures,
                Targets = widgets.Bind(static shown => shown.Traverse(static owned => owned.Value.Targets).As())
                 .Map(static targets => targets.Fold(HashMap<Key, Point3d>(), static (all, held) => all + held)),
                Painted = pipeline => widgets.Bind(shown => shown.Traverse(owned => owned.Value.Draw(pipeline)).As()).Map(static _ => unit),
            };
 
-    private static IO<Unit> Merged(Seq<Owned<ShownWidget>> rows, Atom<HashMap<uint, ToneField.Grid>> tones) {
-        Seq<Atom<HashMap<uint, ToneField.Grid>>> children = rows.Map(static owned => owned.Value.Tones).Strict();
-        IO<Unit> merge = tones.SwapIO(_ => children.Fold(HashMap<uint, ToneField.Grid>(), static (all, child) => all + child.Value)).Map(static _ => unit);
+    private static IO<Unit> Merged(Seq<Owned<ShownWidget>> rows, Atom<HashMap<uint, CameraSample>> pictures) {
+        Seq<Atom<HashMap<uint, CameraSample>>> children = rows.Map(static owned => owned.Value.Pictures).Strict();
+        IO<Unit> merge = pictures.SwapIO(_ => children.Fold(HashMap<uint, CameraSample>(), static (all, child) => all + child.Value)).Map(static _ => unit);
         return Monoid.combine(children.Map(static child => HostEvent.Of(child).Signal())).Within(_ => merge) >> merge;
     }
 
