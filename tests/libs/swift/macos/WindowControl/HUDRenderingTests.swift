@@ -27,7 +27,9 @@ internal import Testing
     }
 
     private func render(_ passes: HUDPass..., viewport: HUDOverlayViewport = viewport, format: MTLPixelFormat = .rgba8Unorm) async throws -> any MTLTexture {
-        try await Set(passes.map(\.shader)).async.reduce(()) { @Sendable [device] _, shader in _ = try await HUDPipelineRegistry.shared.prewarm(shader, pixelFormat: format, device: device).get() }
+        try await Set(passes.map(\.shader)).async.reduce(()) { @Sendable [device] _, shader in
+            _ = try await HUDPipelineRegistry.shared.entry(for: shader, pixelFormat: format, device: device).completed()
+        }
         let target = try device.makeTexture(width: 64, height: 64, pixelFormat: format, usage: .renderTarget)
         let submission = try await ring.submit { graph throws(RenderingError) in try graph.hudPass(passes, viewport: viewport, target: target) }
         let metrics = try await ring.awaitCompletion(submission)

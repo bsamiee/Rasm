@@ -133,7 +133,6 @@ public final class FrameRing: Sendable {
     private enum SubmissionEvent {
         case signaled
         case metalFeedback(Feedback)
-        case reportedFeedback(Feedback)
     }
 
     private enum SubmissionProgress {
@@ -158,7 +157,6 @@ public final class FrameRing: Sendable {
         let measurements: PassMeasurements?
         let result: Deferred<Result<GPUCommitMetrics, RenderingError>>
         var progress = SubmissionProgress.committed
-        var reportedFeedback: Feedback?
 
         mutating func receive(_ event: SubmissionEvent) -> NSError? {
             switch (progress, event) {
@@ -174,22 +172,14 @@ public final class FrameRing: Sendable {
             case (.signaled, .metalFeedback(let feedback)):
                 progress = .complete(feedback)
                 return feedback.error
-            case (.committed, .reportedFeedback(let feedback)), (.signaled, .reportedFeedback(let feedback)):
-                switch reportedFeedback {
-                case nil:
-                    reportedFeedback = feedback
-                    return feedback.error
-                case .some: return nil
-                }
-            case (.signaled, .signaled), (.awaitingSignal, .metalFeedback), (.awaitingSignal, .reportedFeedback), (.complete, _): return nil
+            case (.signaled, .signaled), (.awaitingSignal, .metalFeedback), (.complete, _): return nil
             }
         }
 
         func completion(faultedAt fault: GPUCommitMetrics.ID?) -> Result<Feedback, RenderingError> {
             switch progress {
-            case .complete(let native):
-                let feedback = reportedFeedback ?? native
-                let error = (native.error ?? feedback.error).map { RenderingError.Reason.submissionFailed(id, $0) } ?? fault.flatMap { first in id > first ? .ringFaulted(first) : nil }
+            case .complete(let feedback):
+                let error = feedback.error.map { RenderingError.Reason.submissionFailed(id, $0) } ?? fault.flatMap { first in id > first ? .ringFaulted(first) : nil }
                 return switch error {
                 case let error?: .failure(.init(error))
                 case nil: .success(feedback)
@@ -297,6 +287,7 @@ public final class FrameRing: Sendable {
     public let residency: ResidencyLedger
     public let depth: RingDepth
     private let trimIdleFrames: Int
+    private let feedbackError: @Sendable (NSError?) -> NSError?
     let history = FrameHistory()
     private let listener = MTLSharedEventListener()
     private let nextWaiterID = Atomic<UInt64>(0)
@@ -307,7 +298,9 @@ public final class FrameRing: Sendable {
         try self.init(device: device, configuration: Configuration(depth: depth, label: label))
     }
 
-    public init(device: any MTLDevice, configuration: Configuration) throws(RenderingError) {
+    public convenience init(device: any MTLDevice, configuration: Configuration) throws(RenderingError) { try self.init(device: device, configuration: configuration, feedbackError: { $0 }) }
+
+    init(device: any MTLDevice, configuration: Configuration, feedbackError: @escaping @Sendable (NSError?) -> NSError?) throws(RenderingError) {
         let queueDescriptor = MTL4CommandQueueDescriptor()
         queueDescriptor.label = configuration.label
         let commandQueue: any MTL4CommandQueue =
@@ -334,6 +327,7 @@ public final class FrameRing: Sendable {
         self.residency = residency
         self.depth = configuration.depth
         self.trimIdleFrames = configuration.scratch.idleFrameRetention
+        self.feedbackError = feedbackError
         var ringState = RingState(slots: initialSlots, availableIndices: Deque(0..<configuration.depth.rawValue))
         ringState.inFlight.reserveCapacity(configuration.depth.rawValue)
         self.state = Mutex(ringState)
@@ -569,7 +563,9 @@ public final class FrameRing: Sendable {
         }
         tracker = finished.tracker
         let options = MTL4CommitOptions()
-        options.addFeedbackHandler { [self] feedback in record(.metalFeedback(Feedback(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?)), for: ticket) }
+        options.addFeedbackHandler { [self] feedback in
+            record(.metalFeedback(Feedback(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedbackError(feedback.error as NSError?))), for: ticket)
+        }
         switch drawable {
         case let drawable?: commandQueue.waitForDrawable(drawable)
         case nil: ()
@@ -599,10 +595,6 @@ public final class FrameRing: Sendable {
     }
 
     // --- [COMPLETION]
-
-    internal func recordFeedback(ticket: GPUCommitMetrics.ID, gpuStartTime: CFTimeInterval, gpuEndTime: CFTimeInterval, error: NSError?) {
-        record(.reportedFeedback(Feedback(start: gpuStartTime, end: gpuEndTime, error: error)), for: ticket)
-    }
 
     private struct CompletionResolution {
         let submission: InFlightSubmission

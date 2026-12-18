@@ -6,6 +6,18 @@ internal import Testing
 
 @testable internal import WindowControl
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+extension HUDPipelineRegistry.Entry {
+    @MainActor func completed() async throws(RenderingError) -> any MTLRenderPipelineState {
+        switch self {
+        case .compiling(let task): try await task.value.get()
+        case .ready(let pipeline): pipeline
+        case .rejected(let error), .coolingDown(let error, _, _): throw error
+        }
+    }
+}
+
 // --- [SUITES] --------------------------------------------------------------------------
 
 @Suite(.metal4, .serialized) @MainActor struct HUDPipelineTests {
@@ -14,7 +26,7 @@ internal import Testing
         .windowProxy(mode: .genie)
     ]) func compiledBindingsMatchOverlayLayout(pass: HUDShaderPass) async throws {
         let device = try MetalDevice.current
-        let pipeline = try await HUDPipelineRegistry.shared.prewarm(pass, pixelFormat: .bgra8Unorm, device: device, reflection: [.bindingInfo, .bufferTypeInfo]).get()
+        let pipeline = try await HUDPipelineRegistry.shared.entry(for: pass, pixelFormat: .bgra8Unorm, device: device, reflection: [.bindingInfo, .bufferTypeInfo]).completed()
         let reflection = try #require(pipeline.reflection)
         let fragment = reflection.fragmentBindings
         switch pass {
@@ -42,9 +54,9 @@ internal import Testing
     ]) func cacheDistinguishesShaderVariants(first: HUDShaderPass, second: HUDShaderPass) async throws {
         let device = try MetalDevice.current
         let registry = HUDPipelineRegistry.shared
-        let compiled = try await registry.prewarm(first, pixelFormat: .bgra8Unorm, device: device).get()
-        let variant = try await registry.prewarm(second, pixelFormat: .bgra8Unorm, device: device).get()
-        let cached = try registry.pipeline(for: first, pixelFormat: .bgra8Unorm, device: device)
+        let compiled = try await registry.entry(for: first, pixelFormat: .bgra8Unorm, device: device).completed()
+        let variant = try await registry.entry(for: second, pixelFormat: .bgra8Unorm, device: device).completed()
+        let cached = try registry.entry(for: first, pixelFormat: .bgra8Unorm, device: device).pipeline
         #expect(compiled === cached)
         #expect(compiled !== variant)
     }

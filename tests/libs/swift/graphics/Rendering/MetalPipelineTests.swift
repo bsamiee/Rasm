@@ -273,7 +273,8 @@ struct MetalPipelineUnitTests {
 
     @Test func frameRingHandlesTripleBufferContentionCancellationAndFaultRecovery() async throws {
         let device = try MetalDevice.current
-        let ring = try FrameRing(device: device, depth: .triple)
+        let nextError = Mutex<NSError?>(nil)
+        let ring = try FrameRing(device: device, configuration: .standard) { error in error ?? nextError.withLock { exchange(&$0, with: nil) } }
 
         let slot0 = try await ring.acquireSlot()
         let slot1 = try await ring.acquireSlot()
@@ -320,13 +321,10 @@ struct MetalPipelineUnitTests {
         let healthyMetrics = try await ring.awaitCompletion(faultTicket)
         expectNoDifference(healthyMetrics.error, nil)
 
-        let gate = try #require(device.makeSharedEvent())
         let drained = try #require(device.makeSharedEvent())
-        ring.commandQueue.waitForEvent(gate, value: 1)
-        let secondTicket = try await ring.submit(label: "FaultQuarantineCheck", signaling: [QueueEventSignal(event: drained, value: 1)]) { _ in }
         let syntheticError = NSError(domain: "MetalPipelineTest", code: 42)
-        ring.recordFeedback(ticket: secondTicket.id, gpuStartTime: 1, gpuEndTime: 2, error: syntheticError)
-        gate.signaledValue = 1
+        nextError.withLock { $0 = syntheticError }
+        let secondTicket = try await ring.submit(label: "FaultQuarantineCheck", signaling: [QueueEventSignal(event: drained, value: 1)]) { _ in }
 
         await #expect(throws: RenderingError(.submissionFailed(secondTicket.id, syntheticError))) { _ = try await ring.awaitCompletion(secondTicket) }
         expectNoDifference(ring.faultedSubmissionID, secondTicket.id)

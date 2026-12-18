@@ -313,11 +313,21 @@ enum HUDPass {
         var baseDelayMilliseconds = 125
     }
 
-    private enum Entry {
+    enum Entry {
         case compiling(Task<Result<any MTLRenderPipelineState, RenderingError>, Never>)
         case ready(any MTLRenderPipelineState)
         case rejected(RenderingError)
         case coolingDown(RenderingError, attempts: Int, until: ContinuousClock.Instant)
+
+        var pipeline: (any MTLRenderPipelineState)? {
+            get throws(RenderingError) {
+                switch self {
+                case .compiling, .coolingDown: nil
+                case .ready(let pipeline): pipeline
+                case .rejected(let error): throw error
+                }
+            }
+        }
     }
 
     private struct Key: Hashable {
@@ -334,28 +344,9 @@ enum HUDPass {
     @ObservationIgnored private var entries: [Key: Entry] = [:]
     private(set) var revision = 0
 
-    func pipeline(for shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice) throws(RenderingError) -> (any MTLRenderPipelineState)? {
-        let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat, reflection: 0)
-        return switch entry(for: key, device: device) {
-        case .compiling, .coolingDown: nil
-        case .ready(let pipeline): pipeline
-        case .rejected(let error): throw error
-        }
-    }
-
-    @discardableResult func prewarm(
-        _ shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice, reflection: MTL4ShaderReflection = []
-    ) async -> Result<any MTLRenderPipelineState, RenderingError> {
+    func entry(for shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice, reflection: MTL4ShaderReflection = []) -> Entry {
         let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat, reflection: reflection.rawValue)
-        return switch entry(for: key, device: device) {
-        case .compiling(let task): await task.value
-        case .ready(let pipeline): .success(pipeline)
-        case .rejected(let error), .coolingDown(let error, _, _): .failure(error)
-        }
-    }
-
-    private func entry(for key: Key, device: any MTLDevice) -> Entry {
-        switch entries[key] {
+        return switch entries[key] {
         case .coolingDown(_, let failures, let deadline) where ContinuousClock.now >= deadline: compile(key, device: device, failedAttempts: failures)
         case let entry?: entry
         case nil: compile(key, device: device, failedAttempts: 0)
@@ -430,7 +421,7 @@ extension PassGraph {
             encoding.instances > 0
         }
         let draws = try encodings.map { encoding throws(RenderingError) in
-            try HUDPipelineRegistry.shared.pipeline(for: encoding.shader, pixelFormat: target.pixelFormat, device: target.device).map { pipeline throws(RenderingError) in
+            try HUDPipelineRegistry.shared.entry(for: encoding.shader, pixelFormat: target.pixelFormat, device: target.device).pipeline.map { pipeline throws(RenderingError) in
                 (pipeline: pipeline, table: try argumentTable(buffers: encoding.buffers, textures: [encoding.texture]), encoding: encoding)
             }
         }.compactMap(\.self)
