@@ -2,7 +2,7 @@ import { mount } from '@rasm/claude-harness/mount';
 import type { Element } from '@rasm/claude-harness/session/element';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import type { On } from 'claude-code';
-import { Context, Data, Duration, Effect, Layer, Option, Predicate, Record, Schema, Stream, SubscriptionRef } from 'effect';
+import { Context, Data, Duration, Effect, Exit, Layer, Option, Predicate, Record, Schema, Stream, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -14,7 +14,7 @@ const PANES = { list: 'calls', form: 'forget' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Status = Schema.Literals(['running', 'refused', 'ended']);
+const Status = Schema.Literals(['running', 'refused', 'failed', 'ended']);
 const decodeStatus = Schema.decodeUnknownOption(Status);
 class Call extends Data.Class<{ readonly key: string; readonly tool: string; readonly agent: Option.Option<string>; readonly status: (typeof Status)['Type']; readonly took: Option.Option<Duration.Duration> }> {}
 class Held extends Data.Class<{ readonly calls: readonly Call[]; readonly forgets: (typeof Status)['Type']; readonly tool: Option.Option<string> }> {
@@ -46,9 +46,10 @@ function register(on: On) {
         hooks: {
             'tool.call': (e, next) => {
                 const call = new Call({ key: e.tool_use_id, tool: e.tool, agent: Option.fromUndefinedOr(e.agentId), status: 'running', took: Option.none() });
+                const settle = (status: Call['status'], took: Option.Option<Duration.Duration>) => change((held) => new Held({ ...held, calls: held.calls.map((kept) => (kept.key === call.key ? new Call({ ...kept, status, took }) : kept)) }));
                 return change((held) => new Held({ ...held, calls: [...held.calls, call] })).pipe(
                     Effect.andThen(Effect.timed(next(e))),
-                    Effect.tap(([took, result]) => change((held) => new Held({ ...held, calls: held.calls.map((kept) => (kept.key === call.key ? new Call({ ...kept, status: result.deny === undefined ? 'ended' : 'refused', took: Option.some(took) }) : kept)) }))),
+                    Effect.onExit((exit) => Exit.match(exit, { onFailure: () => settle('failed', Option.none()), onSuccess: ([took, result]) => settle(result.deny === undefined ? 'ended' : 'refused', Option.some(took)) })),
                     Effect.map(([, result]) => result),
                 );
             },

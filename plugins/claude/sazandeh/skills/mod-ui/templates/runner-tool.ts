@@ -11,10 +11,9 @@ const NAMES = { tool: 'survey', agent: 'surveyor' } as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Dispatch = Schema.Struct({ subagent_type: Schema.String });
-const Launched = Schema.Struct({ result: Schema.Struct({ agentId: Schema.String }) });
 const Survey = Schema.Struct({ question: Schema.String });
 const decodeDispatch = Schema.decodeUnknownOption(Dispatch);
-const decodeLaunched = Schema.decodeUnknownOption(Launched);
+const decodeLaunched = Schema.decodeUnknownOption(Engine.Launched);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
