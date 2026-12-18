@@ -211,6 +211,10 @@ public:
         deliver(rhino_event_kind_render_engine_state_changed, [busy] { return Event{.flag = busy}; });
     }
 
+    auto OnRenderWindowCloned(const UUID& original, const UUID& clone) -> void override {
+        deliver(rhino_event_kind_render_window_cloned, [&] { return Event{.ids = {std::bit_cast<rhino_uuid>(clone)}, .id = std::bit_cast<rhino_uuid>(original)}; });
+    }
+
     auto OnCustomEvent(const UUID& code, void*) -> void override {
         const values::Protected_region region;
         const auto send = [this](rhino_event_kind kind) { deliver(kind, [] static { return Event{}; }); };

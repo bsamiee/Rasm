@@ -97,9 +97,11 @@ public closed record RenderingEvent {
             static raised => raised.Document.Map(static document => new PostEffectSettingsChanged(document))),
         EventRow.Of<RenderingEvent, TextureMappingsChanged>(rhino_event_kind.texture_mapping_table_changed,
             static raised => raised.Document.Map(document => new TextureMappingsChanged(document, raised.Id))),
-        EventRow.Of<RenderingEvent, Cloned>(
-            HostEvent.Of<RenderWindowClonedEventArgs>(static handler => RenderWindow.Cloned += handler, static handler => RenderWindow.Cloned -= handler)
-                .Choose(static args => Some(new Cloned(args.OldSessionId, args.NewSessionId)))),
+        EventRow.Of<RenderingEvent, Cloned>(rhino_event_kind.render_window_cloned,
+            static raised => raised.Ids.Head.Map(clone => new Cloned(raised.Id, clone))) with {
+            Fallback = Some(HostEvent.Of<RenderWindowClonedEventArgs>(static handler => RenderWindow.Cloned += handler, static handler => RenderWindow.Cloned -= handler)
+                .Choose(static args => Some<RenderingEvent>(new Cloned(args.OldSessionId, args.NewSessionId)))),
+        },
         EventRow.Of<RenderingEvent, ImageFileChanged>(
             (HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Saved += handler, static handler => ImageFile.Saved -= handler)
              + HostEvent.Of<ImageFileEventArgs>(static handler => ImageFile.Loaded += handler, static handler => ImageFile.Loaded -= handler)

@@ -38,7 +38,7 @@ constexpr auto bits_between(rhino_event_kind first, rhino_event_kind last) noexc
 
 inline constexpr auto application_kinds = bits_between(rhino_event_kind_update_object_mesh, rhino_event_kind_object_replaced);
 inline constexpr auto notification_kinds = bits_between(rhino_event_kind_change_object_select_state, rhino_event_kind_ui_file_macro_modified);
-inline constexpr auto rendering_kinds = bits_between(rhino_event_kind_lazy_timer, rhino_event_kind_texture_mapping_table_changed);
+inline constexpr auto rendering_kinds = bits_between(rhino_event_kind_lazy_timer, rhino_event_kind_texture_mapping_table_changed) | bit_for(rhino_event_kind_render_window_cloned);
 inline constexpr auto render_window_kinds = bits_between(rhino_event_kind_render_window_channel, rhino_event_kind_render_window_post_effect_on_off);
 inline constexpr auto all_kinds = application_kinds | notification_kinds | rendering_kinds | render_window_kinds;
 
