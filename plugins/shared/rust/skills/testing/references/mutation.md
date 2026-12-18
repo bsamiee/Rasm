@@ -15,7 +15,7 @@ additional_cargo_args      = ["--config", "build.warnings='allow'", "--config", 
 additional_cargo_test_args = ["--profile", "mutants", "--no-tests=warn"]
 ```
 
-`<output>` is the folder holding `mutants.out/`, and `<tests>` a folder holding test packages, benchmarks, and harnesses. `.config/nextest.toml` holds the `mutants` profile:
+`<output>` is the folder holding `mutants.out/`, and `<tests>` a folder holding test packages and harnesses. `.config/nextest.toml` holds the `mutants` profile:
 
 ```toml
 [profile.mutants]
@@ -39,18 +39,8 @@ cargo metadata --format-version 1 --no-deps | jq -r --arg crate '<crate>' '.pack
 - `--no-tests=warn` makes a mutant whose filtered run selects no test read as missed, where nextest's exit status 4 otherwise counts it as caught
 - Profile `mutants` ends each mutant's run at its first failing test, which decides the mutant
 
-Scope flags select what a run mutates:
-
-| [INDEX] | [SCOPE]              | [FORM]                                                                |
-| :-----: | :------------------- | :-------------------------------------------------------------------- |
-|  [01]   | Files                | `--file <glob>`, `--exclude <glob>`, merged with config               |
-|  [02]   | Changed lines        | `--in-diff <diff>`                                                    |
-|  [03]   | Mutant names         | `--re <regex>`, `--exclude-re <regex>` over names `--list` prints     |
-|  [04]   | Packages mutated     | `-p <package>`, `--workspace`                                         |
-|  [05]   | Parallel builds      | `-j <jobs>`, each job a copy of the tree                              |
-|  [06]   | Machines             | `--shard <k>/<n>`, `<k>` counting from 0 below `<n>`                  |
-|  [07]   | Last run's survivors | `--iterate`, skipping mutants an earlier run caught or found unviable |
-
+Scope flags narrow which mutants a run takes:
+- `--iterate` skips mutants an earlier run caught or found unviable, and `--shard <k>/<n>` counts `<k>` from 0
 - Mutant names read `<source>:<line>:<column>: <change> in <function>`, so an edit above a mutant renames it for `--re` and `--iterate` alike
 - `--re` reads a regex, so a mutant name passes with each metacharacter (`+`, `*`, `|`, `(`) escaped, as an unescaped one matches other mutants
 - `-E` before `--` is `--exclude-re` and drops mutants, and `-E` after `--` is nextest's filterset selecting the tests each mutant runs
@@ -100,4 +90,4 @@ rg -P -o -H "$LINE" -r '$1' <output>/mutants.out/log/*.log | jq -Rrn '
 - Nextest prints a failing test as it fails and again in its summary, so both commands count a test once per log
 - Tests absent from the first count catch nothing, and a test in the second holds a catch no other test makes
 - Missed mutants take one verdict each: a case red against it, deletion of code with no effect, or a rebuild of a form both versions compute alike
-- Mutants over code with cost or log events as its contract (a capacity hint, a cache, an audit line) take a benchmark or a `tracing-test` case
+- Mutants over code with cost or log events as its contract (a capacity hint, a cache, an audit line) take a counted-work or `tracing-test` case

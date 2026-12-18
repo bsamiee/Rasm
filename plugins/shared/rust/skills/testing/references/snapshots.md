@@ -60,7 +60,7 @@ cargo insta test --check -p <crate>
 ```
 
 - `INSTA_UPDATE=no` keeps ordinary tests from writing `.snap.new` or `.pending-snap` files
-- Run the whole suite when checking unused snapshots. `--unreferenced reject` refuses any `.snap` a test did not read
+- `--unreferenced reject` refuses any `.snap` a run did not read, so it joins whole-suite runs alone
 - `cargo insta test --check` fails on changed and missing snapshots
 - Arguments after `--` reach nextest's test-binary slot, where a substring selects tests and an `-E` filterset fails
 - Snapshots of a value every source edit moves (a line-count ratchet) catch every mutant, and mutation runs drop their tests by `-E` filterset

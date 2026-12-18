@@ -4,7 +4,7 @@
 
 ## [01]-[PROPERTIES]
 
-`#[property_test]` (feature `attr-macro`) turns a function over drawn arguments into one test:
+`#[property_test]` (feature `attr-macro`) turns a function over drawn arguments into one test, its body returning `()`:
 
 ```rust
 fn factor(unit: Unit) -> u64 {
@@ -37,7 +37,8 @@ fn size_in_its_largest_unit_reads_back_as_its_bytes(#[strategy = byte_counts()] 
 - Round trips pass on a degenerate output (every size rendered in bytes), so a relation stating the output's form joins each one
 - Arguments take `#[strategy = <expr>]` or draw `any::<T>()`, and a failure prints them as `<Function>Args { <argument>: .. }`
 - `#[property_test]` adds `#[test]` itself, and a second `#[test]` registers the test twice
-- `prop_assert!` forms return a failed case, and `?` lifts any `Error` into one through proptest's blanket `From`, both in a body returning `()`
+- `prop_assert!` forms return a failed case, and `?` lifts any `Error` into one through proptest's blanket `From`
+- Answers hard to compute are drawn first and recovered from an input built from them (a polynomial from its roots), in place of a second solver
 - `approx` macros compare arrays, slices, `Vec`, tuples, `Option`, and `Result` whole, so one `prop_assert!(relative_eq!(..))` holds a float result
 - Syntax `syn` cannot parse (`gen` forms) sits in a function the body calls, as `#[property_test]` and `#[rstest]` refuse it with an unrelated error
 
@@ -47,6 +48,8 @@ Bodies rebuild each form on the left to the form beside it:
 | :-----: | :---------------------------------------------------------- | :-------------------------------------------------------------------- |
 |  [01]   | `TestCaseError::fail(<error text>)` in `map_err` before `?` | `?`, collected errors through `map_err(Failure::from)?`               |
 |  [02]   | Runtime built in a property or state-machine hook           | `RUNTIME.block_on(..)` on a current-thread `LazyLock<Runtime>` static |
+|  [03]   | `proptest!` block                                           | `#[property_test]`                                                    |
+|  [04]   | `-> Result<(), TestCaseError>` with a closing `Ok(())`      | Body returning `()`, as the macro adds its closing `Ok`               |
 
 ## [02]-[STRATEGIES]
 
@@ -58,18 +61,16 @@ Strategies draw the domain type itself and build only valid inputs, as each filt
 |  [02]   | Weighted kinds                | `prop_oneof![3 => made(), 1 => kept()]`                            |
 |  [03]   | Draw sized by an earlier draw | `(1_usize..8).prop_flat_map(\|n\| (Just(n), vec(any::<u8>(), n)))` |
 |  [04]   | Collisions between draws      | `select(vec!["a", "ab", "Ab"])`, a regex over a small alphabet     |
-|  [05]   | One of fixed domain values    | `select(vec![<value>, <value>])`                                   |
-|  [06]   | Optional value, weighted      | `proptest::option::weighted(0.75, inner)`                          |
-|  [07]   | Ordered subset of a list      | `subsequence(list, 0..=4)`                                         |
-|  [08]   | Index into a drawn collection | `any::<Index>()` with `.index(len)` or `.get(&slice)`              |
-|  [09]   | Text of a grammar             | `"[a-z](-?[a-z0-9]){0,6}"` as a `&str` strategy                    |
-|  [10]   | Recursive value               | `leaf.prop_recursive(depth, size, branch, \|inner\| ..)`           |
-|  [11]   | Named reusable strategy       | Function returning `impl Strategy<Value = <type>>`                 |
+|  [05]   | Index into a drawn collection | `any::<Index>()` with `.index(len)` or `.get(&slice)`              |
+|  [06]   | Text of a grammar             | `"[a-z](-?[a-z0-9]){0,6}"` as a `&str` strategy                    |
+|  [07]   | Recursive value               | `leaf.prop_recursive(depth, size, branch, \|inner\| ..)`           |
 
 - `prop_oneof!` arms run from simplest to widest, as a failure shrinks toward earlier arms
 - `prop_filter` and `prop_filter_map` reject locally and `prop_assume!` globally, each for a domain no generating form reaches
 - Strategies shaped onto named classes (limits, collisions) take a test finding each class in a `TestRunner::deterministic()` sample
 - Set and map strategies redraw each colliding element as a local reject, so an element domain smaller than the minimum size aborts the test
+- Types the test crate declares derive `Arbitrary` through `proptest-derive`, each `#[proptest(..)]` expression a quoted string
+- Derived impls name `proptest` by that crate name, so the test crate depends on it directly
 
 Strategies rebuild each form on the left to the form beside it:
 
@@ -157,11 +158,3 @@ prop_state_machine! {
 - Hooks report a broken postcondition by panicking, as `apply` and `check_invariants` return no result
 - `preconditions` refuses a drawn step as a local reject, so `transitions` draws from the state in place of a precondition filtering its draws
 - Sequence ranges start at 1, as a drawn length of 0 overflows in a debug build
-
-## [05]-[DERIVED]
-
-`proptest-derive` writes `Arbitrary` for a type the test crate declares (a step enum, an input record):
-- `#[proptest(strategy = "<expr>")]`, `value`, `regex`, and `filter` take their expression as a quoted string
-- `#[proptest(weight = <weight>)]` weights a variant, and `#[proptest(skip)]` drops it
-- `#[proptest(params = "<type>")]` replaces the parameters, read as `params` inside each expression and filled through `any_with`
-- Derived impls name `proptest` by that crate name, and the test crate depends on `proptest` directly

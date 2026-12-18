@@ -1,33 +1,14 @@
 ---
 name: testing
-description: "Use when writing, fixing, strengthening, pruning, or grading Rust tests, covering assertions, flaky tests, tables, generated inputs, snapshots, doubles, suites, and mutation runs"
+description: "Use when writing, fixing, strengthening, pruning, or grading Rust tests, covering assertions, flaky tests, tables, generated inputs, snapshots, doubles, counted work, suites, and mutation runs"
 ---
 
 # [RUST_TESTING]
 
 Covers Rust tests that `cargo nextest` runs, `cargo insta` checks, and `cargo mutants` grades:
 - Use `code:test` for test design
+- Use `code:benchmark` for benchmarks
 - Use `rust:coding` for the code rules test code keeps
-
-Tests use each crate below before a hand-written equivalent:
-
-| [INDEX] | [FIELD]                | [CRATES]                                                |
-| :-----: | :--------------------- | :------------------------------------------------------ |
-|  [01]   | Runner                 | `cargo-nextest`                                         |
-|  [02]   | Table-driven tests     | `rstest`                                                |
-|  [03]   | Generated inputs       | `proptest`, `proptest-state-machine`, `proptest-derive` |
-|  [04]   | Snapshots              | `insta`, `cargo-insta`, `insta-cmd`                     |
-|  [05]   | Mutation               | `cargo-mutants`                                         |
-|  [06]   | HTTP peers             | `wiremock`                                              |
-|  [07]   | Services in containers | `testcontainers`, `testcontainers-modules`              |
-|  [08]   | Controlled time        | `tokio` with `test-util`                                |
-|  [09]   | Scripted byte peers    | `tokio-test`                                            |
-|  [10]   | Folders                | `tempfile`                                              |
-|  [11]   | Captured events        | `tracing-test`                                          |
-|  [12]   | Diffs and tolerances   | `similar-asserts`, `approx`                             |
-|  [13]   | Timed benchmarks       | `criterion`, `tango-bench`                              |
-|  [14]   | Counted benchmarks     | `gungraun`, `perf-event2`                               |
-|  [15]   | Custom harnesses       | `libtest-mimic`                                         |
 
 [REFERENCES]:
 - [01]-[GENERATED](references/generated.md): Properties and state-machine models
@@ -36,44 +17,34 @@ Tests use each crate below before a hand-written equivalent:
 - [04]-[SUITES](references/suites.md): Test packages, shared fixtures, and runner configuration
 - [05]-[MUTATION](references/mutation.md): Mutation runs and their outcomes
 
-Placeholders mean one thing each across these files: `<crate>` the crate under test, `<package>` the package holding its tests, `<target>` that package's test target, `<module>` a module of cases over one subject, `<function>` a test function, `<row>` an `rstest` row's name, `<test>` one test's whole name, `<source>` a production file, `<seconds>` a per-mutant timeout.
+## [01]-[RUNS]
 
-## [01]-[CYCLE]
-
-Each test passes on the whole code and is seen red for its named reason on a break of it, once `code:test` fixed its source, partitions, and oracle:
-1. Row: write one case of a partition the behavior's source states
-2. Green: run `cargo nextest run -p <package> -E 'test(/^<module>::<function>(::|$)/)'`
-3. Red: break the code at the row's partition, rerun, and read the assertion's left and right
-4. Next: add the next row and read its run, keeping the row only for a partition no other row holds
-
-`(::|$)` ends the filter at the function name, so it selects one test or every row of its table and skips functions whose names extend it. `no tests to run` (exit status 4) reads as a filter matching no name or a test file no `mod` line declares.
-
-Breaks come from cargo-mutants or a hand edit:
-- `cargo mutants --re '<mutant>'` with the test's filter applies one break per mutant, `<mutant>` a line `cargo mutants --list` prints
-- Limits, calls, and argument orders the source states and no mutant changes take a hand edit of `<source>`, restored from a copy after its red run
-
-Mutation runs follow a green `cargo nextest run -p <package>` under the shared `.cargo/mutants.toml`, and name `<crate>` beside the suite testing it:
+Package `<package>` holds the tests of `<crate>` in its test target `<target>`, `<module>::<function>` is a test function there, and `<test>` one test's whole name, its row included:
 
 ```bash
-cargo mutants --package <crate> --test-package <package> --baseline=skip --timeout <seconds> --file <source> -- -E 'test(/^<module>::<function>(::|$)/)'
+cargo nextest run -p <package> -E 'test(/^<module>::<function>(::|$)/)'                   # One function, every row of its table
+cargo nextest run -p <package> -E 'test(=<test>)' --no-capture                            # One test, its output live
+cargo nextest run -p <package> -E 'test(=<test>)' --stress-count <count>                  # One test repeated alone
+cargo nextest run -p <package> -E 'binary_id(<package>::<target>)' --stress-count <count> # Whole target repeated
+cargo mutants --package <crate> --test-package <package> --baseline=skip --timeout <seconds> --file <source> --re '<mutant>' -- -E 'test(/^<module>::<function>(::|$)/)'
 ```
 
-`<seconds>` takes cargo-mutants' own rule (five times the suite's run, at least 20), and a run without `-- -E ..` tests the whole suite.
+- `(::|$)` ends a filter at the function name, as an open pattern also selects functions whose names extend it
+- `no tests to run` (exit status 4) means a filter matching no name or a test file no `mod` line declares
+- Red tests reproduce alone before any edit, `--no-capture` printing the panic's location or the body's `Error:` value
+- Tests red under a stress run alone hold their nondeterminism, and tests red only beside siblings share an outside resource with them
 
-## [02]-[FAILURES]
+Tests of code that already passes take their red from a break cargo-mutants applies or a hand edit:
+- `<mutant>` is a line `cargo mutants --list --file <source>` prints, its regex metacharacters escaped, and each run applies one break per mutant
+- Runs without `--re` break `<source>` at every mutant, and runs without `-- -E ..` test each mutant against the whole suite
+- `--baseline=skip` follows a green suite run and takes `<seconds>` from it (5 times its duration, at least 20), as no baseline sets a timeout
+- Limits, calls, and argument orders no mutant changes take a hand edit of `<source>`, restored from a copy after its red run
 
-Red tests reproduce alone before any edit through `cargo nextest run -p <package> -E 'test(=<test>)' --no-capture`, which prints the panic's location or the body's `Error:` value.
-
-Flaky tests take a stress run as their red:
-1. Alone: run `cargo nextest run -p <package> -E 'test(=<test>)' --stress-count <count>`, where one red run shows nondeterminism inside the test
-2. Beside siblings: run the same with `-E 'binary_id(<package>::<target>)'`, where red only here shows an outside resource siblings share
-3. Fix: move the uncontrolled input (a clock, a port, an iteration order, a shared object) to a parameter or a controlled double, as a retry hides it
-
-## [03]-[TABLES]
+## [02]-[TABLES]
 
 `rstest` expands one function into a test per row, value, or file, each with a name nextest lists, filters, and reports alone.
 
-### [03.1]-[ROWS]
+### [02.1]-[ROWS]
 
 `#[case::<row>]` rows feed the function's `#[case]` arguments in order:
 
@@ -110,7 +81,7 @@ fn size_text_outside_the_grammar_is_refused_by_its_reason(#[case] text: &str, #[
 - Behavior columns state the change defining a partition: `fn(Record) -> Record` edits of a base row, `impl AsyncFn(&Path) -> io::Result<()>` setups
 - Async functions under `#[rstest]` take an attribute whose path ends in `test` (`#[tokio::test]`) or `#[test_attr(<attr>)]`, or fail to compile
 
-### [03.2]-[MATRICES]
+### [02.2]-[MATRICES]
 
 `#[values]` crosses rows with every value, nested one module per argument in declaration order:
 
@@ -159,15 +130,9 @@ async fn size_line_reads_as_its_bytes_through_each_reader(#[case] line: &[u8], #
 
 `size_line` and `size_line_async` read one line of a `BufRead` and an `AsyncBufRead` through `parsed`, each refusing with `ReadError`.
 
-Test shapes on the left rebuild into a table:
+Rows replace a body asserting each partition in turn and a loop or adapter over a literal array, where the first failure hides the rest, and twin tests differing in one value or entry point.
 
-| [INDEX] | [FOUND]                                                                 | [REBUILD]                                             |
-| :-----: | :---------------------------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | Body asserting each partition in turn, name joining claims with `_and_` | `#[case::<row>]` per partition                        |
-|  [02]   | Twin tests of one claim, bodies differing in one value or entry point   | One test, the difference a `#[case]` or driver column |
-|  [03]   | Cases of a literal array run by a loop or adapter                       | `#[case::<row>]` rows                                 |
-
-### [03.3]-[FILES]
+### [02.3]-[FILES]
 
 `#[files("<glob>")]` runs one test per matching file, relative to `CARGO_MANIFEST_DIR` or to a `#[base_dir = "<dir>"]` written on the same argument:
 
@@ -186,7 +151,7 @@ Tests read `input_<n>_fixtures_sizes_<name>`, the file's path under its base sta
 - Bodies reading contents alone take `#[mode = str]` or `#[mode = bytes]`, rebuilt as an embedded file changes, and one reading a path keeps `PathBuf`
 - `#[exclude("<regex>")]` drops matching paths, dot-prefixed paths stay out unless `#[include_dot_files]`, and directories stay out unless `#[dirs]`
 
-## [04]-[ASSERTIONS]
+## [03]-[ASSERTIONS]
 
 Bodies and helpers with a `?` step return `Result`, its error the one their steps meet or a test-local `Failure` where they meet more than one, and every other body returns `()`:
 
@@ -226,16 +191,16 @@ Values a later step reads bind through `?` on one `Result`, and patterns no late
 
 Each fact takes the assertion that prints it whole, its message interpolating the case's inputs:
 
-| [INDEX] | [FACT]              | [FORM]                                                                                           |
-| :-----: | :------------------ | :----------------------------------------------------------------------------------------------- |
-|  [01]   | Value               | `assert_eq!(got, want, "<inputs>")` over the whole record or `Result`                            |
-|  [02]   | Facts of one act    | `assert_eq!((status, stdout), (Some(0), want), "<inputs>")`                                      |
-|  [03]   | Variant in part     | `assert_matches!(got, Err(Error::Http(error)) if error.status() == <status>, "<inputs>")`        |
-|  [04]   | Unordered result    | `BTreeSet` equality, `Itertools::counts` for a multiset                                          |
-|  [05]   | Large value         | `similar_asserts::assert_eq!`, printing a line diff                                              |
-|  [06]   | Float               | `assert_abs_diff_eq!` for a stated epsilon or a value near zero, `assert_relative_eq!` otherwise |
-|  [07]   | Floats of one value | `assert_abs_diff_eq!([got.x, got.y], [want.x, want.y], epsilon = <tolerance>)` over every field  |
-|  [08]   | Generated case      | `prop_assert_eq!(got, want, "<inputs>")`                                                         |
+| [INDEX] | [FACT]           | [FORM]                                                                                           |
+| :-----: | :--------------- | :----------------------------------------------------------------------------------------------- |
+|  [01]   | Value            | `assert_eq!(got, want, "<inputs>")` over the whole record or `Result`                            |
+|  [02]   | Facts of one act | `assert_eq!((status, stdout), (Some(0), want), "<inputs>")`                                      |
+|  [03]   | Variant in part  | `assert_matches!(got, Err(Error::Http(error)) if error.status() == <status>, "<inputs>")`        |
+|  [04]   | Unordered result | `BTreeSet` equality, `Itertools::counts` for a multiset                                          |
+|  [05]   | Large value      | `similar_asserts::assert_eq!`, printing a line diff                                              |
+|  [06]   | Float            | `assert_abs_diff_eq!` for a stated epsilon or a value near zero, `assert_relative_eq!` otherwise |
+|  [07]   | Record of floats | `assert_abs_diff_eq!([got.x, got.y], [want.x, want.y], epsilon = <tolerance>)` over every field  |
+|  [08]   | Generated case   | `prop_assert_eq!(got, want, "<inputs>")`, `prop_assert!(relative_eq!(..))` for floats            |
 
 - Expected text of many lines is one formatted value (`format!("{dir}\n{dir}\n")`) compared whole
 - Checks differing by case are one `match` computing the expected bound, then one assertion
@@ -252,7 +217,7 @@ fn assert_refusals(texts: &[&str], want: &[SizeError]) {
 
 `refused` yields the refusal of each text that fails to parse, and `Itertools::counts` compares refusals as a multiset.
 
-Assertions rebuild each form on the left, as it hides what broke:
+Forms on the left hide what broke, and each rebuilds to the form beside it:
 
 | [INDEX] | [FOUND]                                                         | [REBUILD]                                                              |
 | :-----: | :-------------------------------------------------------------- | :--------------------------------------------------------------------- |
@@ -262,68 +227,67 @@ Assertions rebuild each form on the left, as it hides what broke:
 |  [04]   | `json["<key>"]` of a `serde_json::Value`                        | Record decoded into its `Deserialize` type, compared whole             |
 |  [05]   | Assertion in an iterator, stream, or join closure               | One assertion over collected values, as an empty pass decides nothing  |
 |  [06]   | `len() == len() && all(contains)`                               | Set or `counts` equality, as hand forms pass `[A, A]` against `[A, B]` |
-|  [07]   | `if let`, `let .. else`, or `.ok()` against `Some` on a step    | `?`, or `assert_matches!` on the absent case                           |
-|  [08]   | `unwrap`, `expect`, or `assert_ok!` on a step                   | `?` into the body's error                                              |
-|  [09]   | `drop(<step>?)` or `let _: T =` over a step's answer            | `assert_eq!` on the answer                                             |
-|  [10]   | One label variant per absent thing (`Missing::FirstPage`)       | One variant holding what the step wanted and found (`Shape`)           |
-|  [11]   | `(got - want).abs() < epsilon`, an `f64::EPSILON` bound         | `approx` at a derived tolerance, `relative_eq!` in `prop_assert!`      |
+|  [07]   | `unwrap`, `expect`, `if let`, or `let .. else` on a step        | `?` into the body's error, `assert_matches!` on an absent case         |
+|  [08]   | `drop(<step>?)` or `let _: T =` over a step's answer            | `assert_eq!` on the answer                                             |
+|  [09]   | One label variant per absent thing (`Missing::FirstPage`)       | One variant holding what the step wanted and found (`Shape`)           |
+|  [10]   | `(got - want).abs() < epsilon`, an `f64::EPSILON` bound         | `approx` at a derived tolerance                                        |
+
+## [04]-[COUNTED_WORK]
+
+Tests hold the work an algorithm promises (comparisons, loads, polls, allocations) against a bound computed from its input:
+
+```rust
+#[rstest]
+#[case::one_size(1)]
+#[case::power_of_two(1_024)]
+#[case::one_past_a_power_of_two(1_025)]
+fn insertion_point_takes_one_comparison_per_halving(#[case] len: u64) {
+    let sizes = (0..len).collect::<Vec<_>>();
+    let bound = len.next_power_of_two().ilog2() + 1;
+    let worst = (0..=len)
+        .map(|probe| {
+            let compared = Cell::new(0_u32);
+            _ = insertion(&sizes, |size| {
+                compared.update(|count| count + 1);
+                *size < probe
+            });
+            compared.get()
+        })
+        .max();
+    assert!(worst <= Some(bound), "{worst:?} comparisons over {len} sizes, {bound} allowed");
+}
+```
+
+`insertion` is a binary search taking its predicate, and `worst` covers every probe, as one probe can end a search early:
+- Counts repeat on every machine, where a wall-clock bound turns red under load
+- Passed closures count in a captured `Cell`, or an `AtomicUsize` across threads, and code bounded by `Ord` takes an element whose `cmp` counts
+- Exact promises take `assert_eq!` on the count: one load per distinct key, and zero calls after a refusal that runs first
+- Allocations count in a `#[global_allocator]` wrapping `System` in a test target of its own, read before and after the one call under test
+- Allocator counts sit in a const-initialized `thread_local!` `Cell`, as harness and runtime threads allocate through the same allocator
 
 ## [05]-[SMELLS]
 
-Each smell keeps its `code:test` meaning, the Rust sign below finds it, and its action sets what Editing does with it:
+Kinds of `code:test` show in Rust by these signs, and a deleted test's partitions return as tests written from their source, as a rewrite keeps its author's case list:
 
-| [INDEX] | [KIND]          | [RUST_SIGN]                                                                                             | [ACTION]     |
-| :-----: | :-------------- | :------------------------------------------------------------------------------------------------------ | :----------- |
-|  [01]   | Tautological    | Expected value the code under test or its helper computes, or its text copied (a table, a script)       | Delete       |
-|  [02]   | Vacuous         | Dropped result of a body's one step, a poll, or `timeout`, an unjoined handle, a file no `mod` declares | Delete       |
-|  [03]   | Weak            | `is_some()`, `!is_empty()`, `len() == n`, or a substring as the one check of the claim a name states    | Delete       |
-|  [04]   | Echo            | `assert_eq!(stub_answer, got)` with no call of crate code between                                       | Delete       |
-|  [05]   | Blind negative  | `Err(_)`, `is_err()`, `#[should_panic]` with no `expected`, a wildcard over fields telling paths apart  | Delete       |
-|  [06]   | Unreached       | Arrangement a break at its claimed branch leaves green, the input landing in another partition          | Delete       |
-|  [07]   | Unlabelled pin  | Literal in `assert_eq!` recorded from a run outside snapshot review, over code with a source            | Delete       |
-|  [08]   | Change detector | Assertion on a constant's value, an unqualified `Debug` text, or a variant's name as text               | Delete       |
-|  [09]   | Dependency      | Vendor or crate fact no decision of the crate depends on                                                | Delete       |
-|  [10]   | Type-proven     | Fact the compiler proves: a return type, a trait bound, a variant's existence                           | Delete       |
-|  [11]   | Ignored         | `#[ignore]` no profile or task runs with `--run-ignored`                                                | Delete       |
-|  [12]   | Coupled         | Order no contract states, an item made `pub` or `#[doc(hidden)]` for a test package                     | Rebuild      |
-|  [13]   | Costly          | Real-clock wait where an in-memory peer fits, rounds repeating a partition a sibling holds              | Rebuild      |
-|  [14]   | Flaky           | `sleep` deciding order, wall-clock bounds across processes, a port probed free, `HashMap` order         | Fix at cause |
+| [INDEX] | [RUST_SIGN]                                                                                            | [KIND]          | [ACTION] |
+| :-----: | :----------------------------------------------------------------------------------------------------- | :-------------- | :------- |
+|  [01]   | Dropped `Result` of a body's one step, a poll, or `timeout`, an unjoined handle                        | Vacuous         | Delete   |
+|  [02]   | `is_some()`, `!is_empty()`, `len() == n`, or a substring as the one check of the claim a name states   | Weak            | Delete   |
+|  [03]   | `Err(_)`, `is_err()`, `#[should_panic]` with no `expected`, a wildcard over fields telling paths apart | Blind negative  | Delete   |
+|  [04]   | Assertion on a constant's value, an unqualified `Debug` text, or a variant's name as text              | Change detector | Delete   |
+|  [05]   | Return type, trait bound, or variant's existence, which the compiler proves                            | Type-proven     | Delete   |
+|  [06]   | `#[ignore]` no profile or task runs with `--run-ignored`                                               | Ignored         | Delete   |
+|  [07]   | Item made `pub` or `#[doc(hidden)]` for a test package                                                 | Coupled         | Rebuild  |
+|  [08]   | Real-clock wait where an in-memory peer under a paused clock fits                                      | Costly          | Rebuild  |
+|  [09]   | `sleep` deciding order, a port probed free and bound again, `HashMap` order                            | Flaky           | Rebuild  |
 
-Kept tests catch a mutant no other test catches or hold a partition their source states, and benchmark checks are tests under every kind above. Pins over code with no source stay as characterization, named for it, until that behavior is decided.
+## [06]-[EDITING]
 
-## [06]-[STRENGTHENING]
-
-Rows from the source's partitions and limits come first, and each missed mutant's genre then names the case kind that catches it:
-
-| [INDEX] | [CASE_KIND] | [FORM]                                                                                             |
-| :-----: | :---------- | :------------------------------------------------------------------------------------------------- |
-|  [01]   | Partitions  | One `#[case::<row>]` per partition its source states                                               |
-|  [02]   | Limits      | Rows on each side of every limit: `16_384` and `16_385`, a nanosecond around a deadline            |
-|  [03]   | Refusals    | Every rule broken at once beside each rule kept nearest its limit                                  |
-|  [04]   | Reference   | Conformance runner's cases as `#[case]` rows, brute force over small inputs as a property's oracle |
-|  [05]   | Property    | `#[property_test]` beside the rows, draws shaped onto each limit                                   |
-|  [06]   | Relation    | `prop_assert_eq!` between outputs of related inputs, in place of a pinned value                    |
-|  [07]   | Inverse     | Answer drawn, input built from it, answer recovered (roots of a polynomial built from them)        |
-|  [08]   | Model       | `prop_state_machine!` against a reference model's value                                            |
-|  [09]   | Real engine | `testcontainers` suite against the engine whose answer is the behavior                             |
-
-## [07]-[EDITING]
-
-Editing, improving, or grading a suite runs in order, and a grade stops after step 4:
-1. Run: `cargo nextest run -p <package>`, then the flaky stress run over its binary, where any red sends the suite through Failures first
-2. Tally: one mutation run over `<crate>` with `-- --no-fail-fast`, its `caught.txt`, `missed.txt`, and per-test catch counts kept
-3. Read: write one line per test holding its oracle source, partition, caught mutants, run time, and a Smells kind or none
-4. Report: the lines of step 3, then the caught share per file, the missed list, the partitions no test holds, and each judgement no run settled
-5. Delete: each test of a Delete kind with every mention (its fixture files, snapshot, nextest override, and each helper it alone read)
-6. Rebuild: each Coupled or Costly test at an interface callers use, and each Flaky test's input through Failures, one test per step
-7. Raise: each form of the Tables and Assertions tables and the table below to its rebuilt form
-8. Replace: a new test from its source, seen red on a break, for each partition only a deleted test held, as a rewrite keeps its author's case list
-9. Strengthen: each missed mutant through Strengthening, or its verdict from the mutation reference
-
-Step 7 raises each form to the form beside it:
-
-| [INDEX] | [FOUND]                     | [REBUILD]                                 |
-| :-----: | :-------------------------- | :---------------------------------------- |
-|  [01]   | Rows following one rule     | Same rows, `#[property_test]` beside them |
-|  [02]   | `proptest!` block           | `#[property_test]`                        |
-|  [03]   | Check repeated across tests | `#[track_caller]` assertion               |
+Improving, pruning, or grading a suite runs in order, and a grade ends at step 3:
+1. Run: `cargo nextest run -p <package>`, then the stress run over its target, each red test fixed at its cause before any other edit
+2. Tally: one mutation run over `<crate>` with `-- --no-fail-fast`, its missed mutants and the mutants each test catches kept
+3. Judge: each test by its oracle source, partition, caught mutants, and kind, each partition no test holds listed beside them
+4. Delete: tests of a Delete kind or with no partition or catch of their own, with each fixture, snapshot, override, and helper only they read
+5. Rebuild: Coupled and Costly tests at an interface callers use, Flaky tests with their uncontrolled input as a parameter or controlled double
+6. Raise: each form a `[FOUND]` column names to the form beside it, and tests differing in data alone to rows
+7. Strengthen: a test from its source for each unheld partition, then a case or a verdict for each missed mutant

@@ -1,6 +1,6 @@
 # [BOUNDARIES]
 
-Code meeting an engine, a peer, a clock, or a log takes the crate form of each `code:test` boundary kind below.
+Real engines run through `testcontainers`, scripted HTTP peers through `wiremock`, byte streams through `tokio-test`, and time through tokio's paused clock.
 
 ## [01]-[REAL_SERVICES]
 
@@ -11,15 +11,8 @@ Behavior that is an engine's answer (a query, a migration, a protocol exchange) 
 - Servers `<crate>` builds take a listener from `TcpListener::bind(("127.0.0.1", 0))` whole, as a port read and bound again races other tests
 - Tests join the server, its shutdown completed by the client, and a real client at `local_addr()` under one `timeout`, then compare answers once
 
-Docker hosts resolve from the first source set in row order, and a Docker context sets none:
-
-| [INDEX] | [SOURCE]                                           | [FEATURE]           |
-| :-----: | :------------------------------------------------- | :------------------ |
-|  [01]   | `tc.host` in `~/.testcontainers.properties`        | `properties-config` |
-|  [02]   | `DOCKER_HOST`                                      | None                |
-|  [03]   | `docker.host` in `~/.testcontainers.properties`    | `properties-config` |
-|  [04]   | Rootful, rootless, and Docker Desktop socket paths | None                |
-
+Docker hosts resolve from the first source set, and a Docker context sets none:
+- `testcontainers` reads `tc.host`, `DOCKER_HOST`, `docker.host`, then known socket paths, its properties file under feature `properties-config`
 - Engines on another socket (a VM, Podman, a remote host) take `DOCKER_HOST` from `docker context inspect -f '{{.Endpoints.docker.Host}}'`
 - Engines publishing ports at an address their socket does not name take `TESTCONTAINERS_HOST_OVERRIDE=<host>`
 
@@ -56,7 +49,7 @@ async fn advertised_quota_in_a_decimal_unit_is_refused_by_its_unit() -> Result<(
 - `mount_as_scoped` returns a guard verifying its mock on drop, for an expectation one phase of a test holds
 - `MockGuard::wait_until_satisfied` returns once the mock's `expect` holds, for calls a spawned task makes
 - Answers in turn (a 503, then a 200) mount in call order under `up_to_n_times(<n>)`, as equal-priority mocks match in mount order until spent
-- `received_requests` returns each `Request`, and a case whose product is the request sent compares its `body_json::<T>()` record whole
+- `received_requests` returns `None` with recording off, and a case whose product is the request sent compares its `body_json::<T>()` record whole
 - Closures `Fn(&Request) -> ResponseTemplate` and `Respond` impls answer by rule from each request
 - `set_delay` sleeps at wall time on the server's own runtime thread, out of a paused clock's reach
 - Client deadline cases pass a deadline parameter and a `set_delay` past it, asserting the typed timeout variant

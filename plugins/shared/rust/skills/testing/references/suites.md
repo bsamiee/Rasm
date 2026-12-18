@@ -9,13 +9,8 @@ Test packages compile their cases into one `[[test]]` target, as each target lin
 - `[[test]]` targets receive `CARGO_BIN_EXE_<bin>` and `CARGO_TARGET_TMPDIR`, which unit tests inside a library lack
 - Second targets hold cases needing a binary of their own: a `#[global_allocator]`, which binds one per binary, or `harness = false`
 - Features of `<crate>` unify across packages a plain `cargo nextest run` builds, so a second test package sets none of its own
+- Real-service cases sit in the crate's one suite and each starts the peer it needs, so a plain `cargo nextest run` covers every case
 - Use `rust:build` for manifests, catalog rows, and artifact dependencies of test packages and support crates
-
-Every case of a crate runs under a plain `cargo nextest run`:
-
-| [INDEX] | [FOUND]                                                     | [REBUILD]                                           |
-| :-----: | :---------------------------------------------------------- | :-------------------------------------------------- |
-|  [01]   | Real-service cases split off by package, filter, or profile | Cases in one suite, each starting the peer it needs |
 
 ## [02]-[SUPPORT_CRATES]
 
@@ -37,7 +32,6 @@ Tests run a binary the way a person does, through its path:
 `harness = false` targets run their own `main`:
 - `libtest-mimic` builds one `Trial` per case discovered at run time (a corpus file, a fixture binary), each one nextest lists and reports alone
 - Nextest runs the binary once per trial as `<test> --exact`, so a harness builds that one trial in place of discovering every case
-- `Trial::bench` prints `: bench`, which nextest's listing refuses, and a harness run under nextest registers `Trial::test` trials alone
 
 Harnesses checking a tool's output against expectations written in fixtures (annotated diagnostics, expected renders) match both ways, each expectation consuming one output and each output one expectation, then fail once with every problem:
 
@@ -73,14 +67,9 @@ fn chain_lays_out_one_node_per_layer(#[with(8)] chain: StableDiGraph<Node, ()>) 
 `Node` is a `Clone` node weight of plain fields, and `layers` the layering pass under test, returning each layer's nodes:
 - `#[with(<expr>)]` binds the fixture's leading arguments in order over each `#[default(<expr>)]`
 - `#[from(<function>)]` binds an argument of another name to the fixture `<function>` names
+- Fixtures are one constructor over an element iterator (`collect`, `from_elements`), in place of a `mut` value filled by statements
 - Graphs with weighted nodes build through `from_elements`, as `from_edges` and `extend_with_edges` add each node as `N::default()`
 - `#[once]` hands each test a `&T` from a static never dropped, so a value cleaning up in `Drop` (a `TempDir`, a container) leaves its resource behind
-
-Fixtures filled by statements rebuild to one expression:
-
-| [INDEX] | [FOUND]                                                           | [REBUILD]                                                          |
-| :-----: | :---------------------------------------------------------------- | :----------------------------------------------------------------- |
-|  [01]   | `mut` value filled by statements (`for_each`, `push`, `add_edge`) | Constructor over one element iterator (`collect`, `from_elements`) |
 
 ## [06]-[FOLDERS]
 
@@ -106,7 +95,7 @@ pub async fn scoped<T: Termination>(within: &Path, test: impl AsyncFnOnce(&Path)
 
 `catch_unwind` comes from `futures::FutureExt`, and a test calls `scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| { .. }).await?`:
 - Sync tests take a `scoped_sync` over `impl FnOnce(&Path) -> T`, its `match` reading `panic::catch_unwind(AssertUnwindSafe(|| test(folder.path())))`
-- `CARGO_TARGET_TMPDIR` points to Cargo's temporary directory for integration tests and benchmarks
+- `CARGO_TARGET_TMPDIR` points to Cargo's temporary directory for integration tests
 - Unix socket paths fit `sun_path` (104 bytes on macOS, 108 on Linux, its NUL included), so a test binding one passes `scoped` a `within` of `/tmp`
 
 Folder cleanup blind to the verdict rebuilds to `scoped`:
