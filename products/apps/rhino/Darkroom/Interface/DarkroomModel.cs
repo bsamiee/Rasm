@@ -54,7 +54,7 @@ internal static class DarkroomModel {
             ? PicturePart.Of(room, frame) : (Widget.Empty, None);
         Option<PictureKind> pointed = hover == Some(EffectRows.RenderSourceKey) ? Some<PictureKind>(new PictureKind.Plain())
             : omitted.Bind(effect => EffectRows.Without(state.Stack, effect).ToOption()).Map<PictureKind>(static stack => new PictureKind.Graded(stack));
-        PictureKind kind = (view.Preview.Filter(_ => editing).Map(held => held switch {
+        PictureKind kind = (view.Proof.Filter(_ => editing).Map(held => held switch {
             PicturePreview.Chain chain => chain.Difference.Map<PictureKind>(effect => new PictureKind.Film(chain.Stack, effect,
                 DarkroomWords.FilmGain(hovered: true), room.Theme.Exists(static theme => !theme.Dark))).IfNone(() => new PictureKind.Graded(chain.Stack)),
             PicturePreview.Look => new PictureKind.Graded(state.EffectiveStack),
@@ -72,7 +72,7 @@ internal static class DarkroomModel {
         Widget picture = new WidgetPart(active);
         Widget composed = session.Hidden || view.CornerHeld ? picture
             : walking ? picture + Prints(state, cache)
-            : !editing || view.Preview.IsSome ? picture
+            : !editing || view.Proof.IsSome ? picture
             : pointed.IsSome ? picture + Brackets(room, frame)
             : picture + tool.Map(current => current switch {
                 PictureTool.Layers or PictureTool.Strip => Widget.Empty,
@@ -89,7 +89,7 @@ internal static class DarkroomModel {
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
                     state.OwnerName(id), s_white, None))),
             }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty) + Brackets(room, frame));
-        return view.Held<PictureTool.Strip>().Filter(_ => editing && pointed.IsNone).Bind(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed);
+        return view.Held<PictureTool.Strip>().Filter(_ => editing).Bind(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed);
     }
 
     private static Widget Prints(DarkroomState state, PictureCache cache)

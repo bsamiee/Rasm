@@ -80,6 +80,8 @@ internal sealed record DarkroomView {
     public Option<Guid> DismissedStop { get; init; }
     public Option<RenderSize> Size { get; init; }
 
+    internal bool AcceptsPreview => Tool.ForAll(static tool => tool is PictureTool.Layers);
+    internal Option<PicturePreview> Proof => Preview.Filter(_ => AcceptsPreview);
     internal Option<Guid> DisplayMode => Held<PictureTool.Compare>().Bind(static compare => compare.Against is CompareSide.Model model ? Some(model.Mode) : None);
 
     public Option<TTool> Held<TTool>() where TTool : PictureTool => Tool.Bind(static tool => tool is TTool held ? Some(held) : None);
@@ -104,7 +106,7 @@ internal sealed record DarkroomState(
     public string OwnerName(Guid id) => DarkroomWords.OwnerName(Document, id).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
 
     public EffectChain EffectiveStack
-        => View.Plain ? EffectChain.Empty : View.Preview.Map(preview => preview switch {
+        => View.Plain ? EffectChain.Empty : View.Proof.Map(preview => preview switch {
             PicturePreview.Look look => Looks.Resolve(Some(look.Id), Stack),
             PicturePreview.Chain chain => chain.Stack,
         }).IfNone(Stack);
@@ -128,7 +130,7 @@ internal sealed record DarkroomState(
     public bool RenderingPreview => !Run.Running && !Run.Paused && Picture.Active.IsSome;
     public bool CanRender => !Run.Running && Picture.Active.IsNone;
     public bool CanPreview => Picture.Frame.IsSome && Picture.Active.IsNone && !Walking && !Walled
-        && !View.Plain && !View.CornerHeld && View.Preview.IsNone;
+        && !View.Plain && !View.CornerHeld && View.AcceptsPreview && View.Preview.IsNone;
     public bool StoppedBanner => Picture.Stopped.Exists(stopped => View.DismissedStop != Some(stopped.Id));
     public bool HasWordsPill(SessionView session)
         => !Walled && !Run.Running && !Run.Paused
