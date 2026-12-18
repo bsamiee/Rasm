@@ -1,6 +1,8 @@
 # [TRZ2044]
 
-Static Rhino document events skip headless documents. Work that a handler runs after proving the event document equal to a headless one never runs, whatever else the condition tests. Use an event watcher with headless delivery enabled and dispose it when the subscription ends.
+Static Rhino document events and watchers created with `includeHeadlessDocuments` disabled skip headless documents. A handler that checks for one of those documents can never match. Enable headless delivery and dispose the watcher when the subscription ends.
+
+RhinoCommon keeps weak references to headless documents during a native read. To preserve plug-in data stored in `RuntimeData`, retain the document from `BeginOpenDocument` until the open call returns. Collection before that point can leave the caller with a new wrapper and an empty table.
 
 ## [01]-[REPORTS]
 

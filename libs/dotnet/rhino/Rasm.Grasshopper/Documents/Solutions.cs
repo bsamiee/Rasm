@@ -41,6 +41,10 @@ public static class Solutions {
     private static readonly Lock s_gate = new();
     private static readonly Ref<(int Depth, bool Prior, Seq<Document> Documents)> s_pause = Ref((Depth: 0, Prior: false, Documents: Seq<Document>()));
 
+    internal static void Schedule(Document? document)
+        => Optional(document).Filter(static doc => doc.State is DocumentState.Active && SolutionServer.EnableSolutions)
+            .Iter(static doc => _ = doc.Solution.Start());
+
     public static IO<SolutionReport> Solve(Document document, SolutionMode mode = SolutionMode.Regular)
         => (from caller in cancelToken
             from source in use(() => CancellationTokenSource.CreateLinkedTokenSource(caller))
@@ -118,8 +122,7 @@ public static class Solutions {
                             ? ignore(SolutionServer.EnableSolutions = prior.Prior).Return(prior.Prior ? prior.Documents : Seq<Document>())
                             : [];
                     }
-                }).Bind(static held => Calls.Each(held.Filter(static document => document.State is not (DocumentState.Closing or DocumentState.Closed))
-                    .Map(static document => IO.lift(() => Optional(document.Solution.Start())))).Map(unit)))
+                }).Bind(static held => Calls.Each(held.Map(static document => IO.lift(() => Schedule(document)))).Map(unit)))
             from stopped in IO.lift(() => tracked.Iter(static document => document.Solution.Stop()))
             from value in body
             select value).Bracket();

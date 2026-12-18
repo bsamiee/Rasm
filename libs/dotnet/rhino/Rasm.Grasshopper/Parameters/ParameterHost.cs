@@ -131,7 +131,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         AddUndoRecord(new VerbNoun("Toggle", modifier.Nomen.Name), new CustomValueAction(this, modifier.Key.ToString()));
         CustomValues.Set(modifier.Key.ToString(), on);
         Expire();
-        _ = Document?.Solution.Start();
+        Solutions.Schedule(Document);
     }
 
     // --- [DRAGGING]

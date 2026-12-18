@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
@@ -76,9 +77,17 @@ public closed record DocumentSource {
 
     private static IO<RhinoDoc> Owned(IO<RhinoDoc> open) => Scopes.Acquired(open, static held => IO.lift(held.Dispose).OnMainThread);
 
-    private static IO<RhinoDoc> Created(Option<FilePath> template)
-        => IO.lift(() => Conversions.Required(RhinoDoc.CreateHeadless(Conversions.Unset(template.Map(static path => path.To())))))
+    private static IO<RhinoDoc> Created(Option<FilePath> template) {
+        IO<RhinoDoc> create = IO.lift(() => Conversions.Required(RhinoDoc.CreateHeadless(Conversions.Unset(template.Map(static path => path.To())))))
             .MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(RhinoReason.Unreadable, template, inner: error) : error);
+        return template.IsSome ? ReadHeadless(create) : create;
+    }
+
+    // RhinoCommon holds headless documents weakly until the native read returns. Keep each
+    // wrapper alive across plug-in callbacks so the caller receives its populated RuntimeData.
+    internal static IO<RhinoDoc> ReadHeadless(IO<RhinoDoc> open)
+        => IO.lift(static () => new ConcurrentBag<RhinoDoc>()).Bind(held =>
+            DocumentEvents.Opening.WithHeadless().Choose(static args => Optional(args.Document)).Subscribe(held.Add) >> open).Bracket();
 
     // --- [WINDOWS]
 

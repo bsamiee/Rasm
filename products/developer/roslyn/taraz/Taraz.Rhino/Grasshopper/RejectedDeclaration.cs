@@ -156,6 +156,9 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
                 : null),
             Addition(host, sdk),
             Naming(host),
+            SupersededStart(host, sdk),
+            Replay(host),
+            Requirements(host),
             Validation(host),
             Metadata(host),
             Loading(host),
@@ -278,6 +281,45 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
                 ? text is string { Length: > 0 }
                 : SkipConversions(value) is IInterpolatedStringOperation interpolation
                     && interpolation.Descendants().All(static part => part.Type?.SpecialType is not SpecialType.System_String || part.ConstantValue.HasValue);
+    }
+
+    private static AnalyzerAction.MemberReference SupersededStart(CompilationStart host, GrasshopperSymbols sdk) {
+        ImmutableArray<ISymbol> starts = host.Members("O:Grasshopper2.Doc.SolutionServer.Start");
+        ImmutableArray<ISymbol> servers = host.Members("P:Grasshopper2.Doc.Document.Solution");
+        return Rule([.. starts, .. sdk.Waits], (operation, analysis) => operation is IInvocationOperation { Instance: { } server }
+            && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+            && flow.Before(operation, static earlier => earlier is IInvocationOperation or IAwaitOperation) is ( { IsEmpty: false } nearest, false)
+            && nearest.All(earlier => earlier is IInvocationOperation { Instance: { } prior } call && IsOneOf(call.TargetMethod, starts)
+                && IsResultDiscarded(call) && flow.SameOrigin(server, prior, property => IsOneOf(property, servers)))
+                ? (operation, "immediately follows an unobserved start on the same server", "can cancel that solution or reuse its component results under a new solution ID")
+                : null);
+    }
+
+    private static AnalyzerAction.MemberReference Replay(CompilationStart host) {
+        ImmutableArray<ISymbol> undo = host.Members("M:Grasshopper2.Undo.History.Undo(Grasshopper2.Undo.Node)");
+        ImmutableArray<ISymbol> redo = host.Members("M:Grasshopper2.Undo.History.Redo(Grasshopper2.Undo.Node)");
+        ImmutableArray<ISymbol> firstUndo = host.Members("P:Grasshopper2.Undo.History.FirstUndo");
+        ImmutableArray<ISymbol> firstRedo = host.Members("P:Grasshopper2.Undo.History.FirstRedo");
+        return Rule([.. undo, .. redo], (operation, analysis) => operation is IInvocationOperation { Instance: { } history } call
+            && Argument(call, 0) is IPropertyReferenceOperation { Property: var cursor, Instance: { } owner } node
+            && IsOneOf(cursor, IsOneOf(call.TargetMethod, undo) ? firstRedo : firstUndo)
+            && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).SameOrigin(history, owner, static _ => false)
+                ? (node, $"targets the opposite cursor `{cursor.Name}`", "cannot move the undo history in that direction")
+                : null);
+    }
+
+    private static AnalyzerAction.MemberReference Requirements(CompilationStart host) {
+        ImmutableArray<ISymbol> restorable = host.Members("P:Grasshopper2.Framework.PluginRequirements.Restorable");
+        return Rule(host.Members("P:Grasshopper2.Framework.PluginRequirement.Core"), (operation, analysis)
+            => operation is IPropertyReferenceOperation { Instance: { } requirement }
+                && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(requirement) is { IsEmpty: false } origins
+                && origins.All(origin => origin switch {
+                    IArrayElementReferenceOperation { ArrayReference: var items } => IsOneOf(TargetSymbol(SkipConversions(items)), restorable),
+                    IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var items } } => IsOneOf(TargetSymbol(SkipConversions(items)), restorable),
+                    _ => false,
+                })
+                    ? (operation, "checks a requirement from `Restorable`", "has already excluded missing core plug-ins, inspect `Missing` for those")
+                    : null);
     }
 
     private static AnalyzerAction.MemberReference Validation(CompilationStart host) {
