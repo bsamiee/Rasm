@@ -9,9 +9,6 @@ import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfigu
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BASE_TIMEOUT = Duration.toMillis('30 seconds');
-const TESTS = '**/*.test.ts';
-const BENCHMARKS = '**/*.bench.ts';
-const CONFIG = '{vitest,vite}.config.{ts,js,mts,mjs,cts,cjs}';
 const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -41,7 +38,7 @@ const vitestConfig = (
     const suite = locate('packages' in suites ? workspace : folder, cache);
     const output = join(artifacts, suite.name);
     const benchmarks = 'packages' in suites ? suites.benchmarks : undefined;
-    const parts =
+    const parts: Record.ReadonlyRecord<string, TestProjectInlineConfiguration> =
         'packages' in suites
             ? {}
             : mergeConfig(
@@ -57,7 +54,7 @@ const vitestConfig = (
         'packages' in suites
             ? globSync(suites.packages, { cwd: folder, exclude: DISCOVERY_EXCLUDE })
                   .map((file) => join(folder, dirname(file)))
-                  .filter((root) => globSync(CONFIG, { cwd: root }).length === 0 && globSync(benchmarks === undefined ? TESTS : BENCHMARKS, { cwd: root, exclude: DISCOVERY_EXCLUDE }).length > 0)
+                  .filter((root) => globSync('{vitest,vite}.config.{ts,js,mts,mjs,cts,cjs}', { cwd: root }).length === 0 && globSync(benchmarks === undefined ? '**/*.test.ts' : '**/*.bench.ts', { cwd: root, exclude: DISCOVERY_EXCLUDE }).length > 0)
                   .flatMap((root) => {
                       const member = locate(root, cache);
                       const globalSetup = join(root, 'global-setup.ts');
