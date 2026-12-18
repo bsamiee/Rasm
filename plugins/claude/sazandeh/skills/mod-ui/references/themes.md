@@ -6,7 +6,7 @@ Themes are the session's look (ground, colors, glass, sound, style), set through
 
 `Ui.theme` holds one theme per session, whoever set it:
 - `set(attributes)` replaces the whole theme, each attribute typed by the engine:
-  - `backdrop` (a scene by name or a ground), `glass`, `overrideColorScheme`, `colors`, `sound`, `style`
+  - `backdrop` (a scene by name with its `glass`, or a ground), `overrideColorScheme`, `colors`, `sound`, `style`
 - `clear` removes the session's theme, any plugin's, answering `isDrawn: false` with a reason
 - `preview(attributes)` is scoped: closing the scope restores what stood when the first open preview began, and nested previews restore one by one
 - Sets or clears by anyone during a preview stand at the scope's close

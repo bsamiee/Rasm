@@ -136,7 +136,7 @@ mount(on, {
 [TYPES]:
 - Tree helpers state their return type (`(call: Call): Element<Calls> =>`), or `_tag` widens to `string` and the tree fails to compile
 - Branches of `next()` and an own tree inside `Service.use` or `Effect.flatMap` move into `Effect.gen` or state the union:
-  - `Effect.Effect<Element | RenderElement, PlatformError.PlatformError>`
+  - `Effect.Effect<Element | RenderElement, HarnessError>`
 - Effect language service checks deterministic service keys `<package>/<path>/<Name>`, `<package>` the mod's `package.json` `name`
 - Nested calls take the pipe form the language service asks for: `held.pipe(SubscriptionRef.changes)`
 - Log lines are a fixed subject and `Effect.annotateLogs` values, never an interpolated subject:

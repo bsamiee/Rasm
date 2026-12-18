@@ -21,7 +21,7 @@ Panes are framed regions the surface places and the mod draws: a `render.Pane` r
 
 - `Ui.panes.open({ id, ...override }, reveal?)` sends the row's fields under what the call names
 - Calls retitle with `{ id, title }`, and the manners stay declared once
-- Ids with no row fail `Ui.panes.open` with `badArgument` (`pane render row missing, pane <id>`)
+- Ids with no row fail `Ui.panes.open` with `HarnessError` reason `Unconfigured` on `pane <id>`
 - Another plugin's id fails through the engine's refusal
 - Every open sets `focus`, `closeOnEscape`, `holdToasts`, `rows`, and `columns` anew, so a row's values return on each open
 - `Ui.panes.list` answers this plugin's open panes, placed ones first, from the engine's record, which outlives a module reload

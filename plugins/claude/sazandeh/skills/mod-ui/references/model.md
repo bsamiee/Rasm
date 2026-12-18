@@ -12,7 +12,7 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 - Terminal single-select questions holding a `preview` drop `Type something.`, and notes on `n` answer `Picked` or `Noted`
 - Refusals the hook returns draw as `⎿ Error: <deny>` on the call row
 - `ui.ask(...).pipe(Effect.timeoutOption(<duration>))` takes the dialog down when its moment passed, as interruption aborts the call
-- `Declined` answers a dismissal, a refused call, and a question answered in chat, and a tool error fails with `badArgument`
+- `Declined` answers a dismissal, a refused call, and a question answered in chat, and a tool error fails with `HarnessError` reason `Refused`
 - Hooks fold every arm and the failure, as `templates/ask.ts` refuses the model's call on each
 - Asks run from a hook, a press, or a forked fiber alike, each calling the engine through `Engine.callTool`
 - Engines refuse `$.tool.call` of AskUserQuestion
@@ -33,7 +33,7 @@ Everything a mod draws reaches the person alone, and the model reads only hook a
 |  [05]   | `Message`      | Model    | Starts a turn when idle             | Work an agent must start now                  |
 
 - `Notification` with `text: Option.none()` retracts by key
-- Notification sends finding no channel log `message="notification not sent"` with `key` and `reason`
+- Notification sends finding no channel log `message="notification skipped"` with `key` and `reason`
 - `auto` channel finds none under Zellij
 - `Note` appends a user row the model reads on its loop's next request and the person never sees as typed
 - `Message` to a busy agent becomes a `Note`, to an idle main a submitted prompt, to an idle subagent a `session.send`

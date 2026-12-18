@@ -10,7 +10,7 @@ Hooks, declared tools, and agent types share one `mount` call and one runtime. T
 - `tool.call` and `agent.register` hear the model's and other plugins' calls
 - Calls the mod raised itself pass by, so an `ask` inside a `tool.call` hook never reenters it
 - `ui.press`, `ui.input`, and `ui.select` route or audit every plugin's controls, and a mod's own controls run their element handlers without them
-- `classic.PreToolUse` runs mod hooks above the command hooks of settings files, so a mod's `next(e)` reaches them
+- `classic.Stop`, `classic.SubagentStop`, `classic.Notification`, `classic.StopFailure`, and `classic.PostCompact` run mod hooks above the command hooks of settings files, so a mod's `next(e)` reaches them
 - Failing command hooks draw the engine's red hook line
 - `classic.Stop` and `classic.SubagentStop` hooks pass every later stop of a chain once `stop_hook_active`
 - Blocks already made for one agent and text pass on the second try
@@ -34,7 +34,7 @@ Hooks run under engine budgets and inside one shared worker:
 - Bodies waiting on an engine call (a spawned child, an agent, an ask) run whole
 - Synchronous stretches past about 5 s wedge the worker, so long work is an engine call or a forked fiber
 - Runtimes build at the session's first hosted event and end at `session.end`, so layers hold no state that must outlive the session
-- `/clear` and `--resume` end a runtime while the process stays, and the next event builds a new one
+- `/clear` and `--resume` keep the runtime and its layers, emptying the running-turn set and stop blocks alone, so a layer resets its own session state in a `session.end` hook on `reason` `clear` or `resume`
 - Module variables start over on every reload of the mod, and state that must survive goes in the plugin store (`KeyValueStore`)
 
 ## [04]-[TOOLS]
@@ -68,6 +68,8 @@ Every layer and handler reads the library's services and the platform services b
 - `ledger.track(e, next(e))` records each call in `ledger.uses`
   - Call's tool, agent, Bash command, times, commit, and file changes
   - Programs a Bash command ran, when the mod's layer holds `Bash`
+  - A Bash call moved to the background keeps `end` empty and holds `background` (`task`, `byUser`)
+- `ledger.settle(e)` in a `prompt.submit` hook ends a backgrounded call when its task notification arrives
 - `FileSystem`, `Path`, `ChildProcessSpawner`, `KeyValueStore`, `ConfigProvider`: Effect platform services over the engine with child `pid`, `stdin`
 - Provide `Bash` from `@rasm/claude-harness/session/bash` with `Layer.effect(Bash, Bash.make())`
 - `bash.shell(agent)` offers `read` and `exec` using the agent's shell, environment, and working directory, and each child handle holds its pid
