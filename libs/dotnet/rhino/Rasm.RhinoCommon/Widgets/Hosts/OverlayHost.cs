@@ -247,7 +247,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             rhino_reveal.always => true,
             rhino_reveal.engaged => Matches(_hovered.Value, part) || Matches(_pressed.Value, part),
             rhino_reveal.held => Matches(_pressed.Value, part),
-            rhino_reveal.near => Matches(_hovered.Value, part) || Matches(_pressed.Value, part) || scope.Proximity(part) < reveal.Approach,
+            rhino_reveal.near => Matches(_hovered.Value, part) || Matches(_pressed.Value, part) || scope.Proximity(part) < reveal.Approach.T1,
         });
 
     private static WidgetStyle Stated(WidgetPart part, WidgetStyle style, ScalarScope scope)

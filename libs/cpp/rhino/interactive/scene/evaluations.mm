@@ -338,8 +338,14 @@ auto distance_to(const Reader& reader, const ON_2dPoint& pointer) -> double {
     return ON_2dPoint{evaluation.screen * reader.placement().frame.origin}.DistanceTo((1.0 / evaluation.dpi) * pointer);
 }
 
-auto nearness_of(const Reader& reader, double approach) -> double {
-    return reader.list().interaction.pointer.transform([&](const ON_2dPoint& pointer) { return std::clamp((1.0 - (distance_to(reader, pointer) / approach)) / 0.6, 0.0, 1.0); }).value_or(0.0);
+auto nearness_of(const Reader& reader, ON_Interval approach) -> double {
+    return reader.list()
+        .interaction.pointer
+        .transform([&](const ON_2dPoint& pointer) {
+            const double distance = distance_to(reader, pointer);
+            return distance >= approach[1] ? 0.0 : distance <= approach[0] ? 1.0 : 1.0 - approach.NormalizedParameterAt(distance);
+        })
+        .value_or(0.0);
 }
 
 auto revealed_of(const Reader& reader, const rhino_style& row) -> double {
@@ -352,7 +358,7 @@ auto revealed_of(const Reader& reader, const rhino_style& row) -> double {
     case rhino_reveal_held:
         return reader.list().interaction.held().transform([&reader, group](std::uint32_t held) { return reader.rows().parts[held].group == group; }).value_or(false) ? 1.0 : 0.0;
     case rhino_reveal_near:
-        return engaged(reader) ? 1.0 : nearness_of(reader, row.approach);
+        return engaged(reader) ? 1.0 : nearness_of(reader, std::bit_cast<ON_Interval>(row.approach));
     }
     __builtin_verbose_trap("scene", "reveal outside rhino_reveal");
 }
@@ -538,7 +544,7 @@ auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPo
     return list.rows->tracks_pointer || std::ranges::any_of(indices_of(list.rows->parts), [&](std::uint32_t part) {
         const Reader reader{list, evaluation, part};
         const rhino_style& row = style_of(reader, reader.row().style);
-        return row.reveal == rhino_reveal_near && distance_to(reader, pointer) < row.approach;
+        return row.reveal == rhino_reveal_near && distance_to(reader, pointer) < row.approach.t1;
     });
 }
 

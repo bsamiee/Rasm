@@ -111,17 +111,19 @@ public sealed partial class WidgetStyleState {
 }
 
 public sealed record WidgetReveal {
-    public static readonly WidgetReveal Always = new(rhino_reveal.always, 0d);
-    public static readonly WidgetReveal Engaged = new(rhino_reveal.engaged, 0d);
-    public static readonly WidgetReveal Held = new(rhino_reveal.held, 0d);
+    public static readonly WidgetReveal Always = new(rhino_reveal.always, default);
+    public static readonly WidgetReveal Engaged = new(rhino_reveal.engaged, default);
+    public static readonly WidgetReveal Held = new(rhino_reveal.held, default);
 
-    private WidgetReveal(rhino_reveal lowered, double approach) => (Lowered, Approach) = (lowered, approach);
+    private WidgetReveal(rhino_reveal lowered, Interval approach) => (Lowered, Approach) = (lowered, approach);
 
     internal rhino_reveal Lowered { get; }
 
-    internal double Approach { get; }
+    internal Interval Approach { get; }
 
-    public static WidgetReveal Near(double points) => new(rhino_reveal.near, points);
+    public static WidgetReveal Near(double points) => Near(points * 0.4d, points);
+
+    public static WidgetReveal Near(double fullOpacityWithin, double fadeOutAt) => new(rhino_reveal.near, new Interval(fullOpacityWithin, fadeOutAt));
 }
 
 public closed record WidgetPaint {

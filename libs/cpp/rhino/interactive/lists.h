@@ -533,7 +533,7 @@ typedef struct rhino_style {
     rhino_transition leave;
     rhino_vector2d inset;
     rhino_interval fade;
-    double approach;
+    rhino_interval approach;
     double cover;
     double gap;
     double pickbox_radius;

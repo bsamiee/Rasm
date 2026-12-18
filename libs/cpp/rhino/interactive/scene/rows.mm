@@ -148,7 +148,7 @@ auto check(const Rows& rows, const rhino_style& style) -> std::expected<void, va
                                 && std::isfinite(style.end_thickness)),
             values::Rhino_error::invalid),
         values::enumerator_of(style.reveal),
-        values::require(std::isfinite(style.approach) && std::isfinite(style.cover), values::Rhino_error::invalid),
+        values::require(style.approach.t0 >= 0.0 && style.approach.t1 >= style.approach.t0 && std::isfinite(style.approach.t1) && std::isfinite(style.cover), values::Rhino_error::invalid),
         transition_of(style.leave),
         values::each(style.states, [&rows](const rhino_state_style& surface) { return check(rows, surface); }));
 }

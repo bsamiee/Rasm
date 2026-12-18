@@ -821,7 +821,7 @@ internal sealed unsafe class DisplayList {
             font = Lettered(style, environment),
             inset = style.Inset.IfNone(Vector2d.Zero),
             fade = style.Fade.IfNone(default(Interval)),
-            approach = style.Reveal.Map(static reveal => reveal.Approach).IfNone(0d),
+            approach = style.Reveal.Map(static reveal => reveal.Approach).IfNone(default(Interval)),
             cover = style.Cover.IfNone(0d),
             gap = style.Gap.IfNone(0d),
             pickbox_radius = style.PickboxRadius.IfNone(environment.PickboxRadius),

@@ -141,7 +141,7 @@ TEST_CASE_METHOD(Display, "A corrupt style reports the first offending row even 
     auto list = scene.list();
     std::vector<rhino_style> styles(first + 2U);
     styles[first].font = static_cast<std::uint32_t>(scene.fonts.size());
-    styles.back().approach = nonfinite;
+    styles.back().approach.t1 = nonfinite;
     populate(list, rhino_display_pool_styles, styles);
     REQUIRE(rhino_display_list_refusal_read(ownership.get(), &list, &refusal) == rhino_status_done);
     CHECK(refusal.status == rhino_status_out_of_range);
