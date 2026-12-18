@@ -121,12 +121,14 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
                 Current: false, None, static state => DarkroomPanel.Interface.Toggle(state.Document, PanelState.Closed))
                 .Cons(room.Looks.Stacks.Map((look, index) => {
                     bool current = room.BaseLook.Exists(held => held.Id == look.Id);
-                    return new TestBand(index + 1, look.Name, current, current ? Some(room.Stack) : look.On(room.Stack).ToOption(),
-                        state => when(!current, LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, format.Culture))).As());
-                })),
+                    return (current ? Some(room.Stack) : look.On(room.Stack).ToOption()).Map(stack =>
+                        new TestBand(index + 1, look.Name, current, Some(stack),
+                            state => when(!current, LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, format.Culture))).As()));
+                }).Somes()),
             StripSource.Family family => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(room.Stack), static _ => unitIO)
                 .Cons(EffectRows.Available(room.Stack).Filter(kind => kind.Family == family.Kind).Map((kind, index) =>
-                    new TestBand(index + 1, kind.Name, Current: false, EffectRows.Tried(room.Stack, kind).ToOption(), state => state.Apply(EffectRows.Insertion(kind))))),
+                    EffectRows.Tried(room.Stack, kind).ToOption().Map(stack =>
+                        new TestBand(index + 1, kind.Name, Current: false, Some(stack), state => state.Apply(EffectRows.Insertion(kind))))).Somes()),
             StripSource.Strengths strengths => room.Stack.Find(strengths.Effect)
                 .Map(effect => effect.Read(new Strengths(this, strengths.Setting, room.Stack, format))).IfNone([]),
         };
@@ -157,9 +159,10 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
                     double low = double.Clamp(center - 2d * step, scale.Low.At, double.Max(scale.Low.At, scale.High.At - 4d * step));
                     int nearest = int.CreateSaturating(double.Round((center - low) / step, MidpointRounding.ToEven));
                     return toSeq(Range(0, 5)).Choose(index => Property.Changed(Current, _ => index == nearest ? center : low + index * step)
-                        .Bind(static changed => changed.ToOption()).Map(value => {
+                        .Bind(static changed => changed.ToOption()).Bind(value => {
                             EffectEdit.Replace edit = new(Make(value));
-                            return new TestBand(index, Property.Said(value, Bands.Format), index == nearest, Bands.Stack.Applied(edit).ToOption(), state => state.Apply(edit));
+                            return Bands.Stack.Applied(edit).ToOption().Map(stack =>
+                                new TestBand(index, Property.Said(value, Bands.Format), index == nearest, Some(stack), state => state.Apply(edit)));
                         }));
                 }).IfNone([])
                 : [];
