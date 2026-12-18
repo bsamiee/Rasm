@@ -116,7 +116,7 @@ internal sealed partial class ViewportArea : IDisposable {
            from surface in sample.Surface
            let frame = SKRect.Create(view.Frame.Left + surface.Frame.Left * view.Frame.Width, view.Frame.Top + surface.Frame.Top * view.Frame.Height,
                surface.Frame.Width * view.Frame.Width, surface.Frame.Height * view.Frame.Height)
-           where frame.Contains(pane)
+           where frame.IntersectsWith(pane)
            from image in MetalImages.Backdrop(surface.Texture, surface.ColorSpace, device)
            select (image, frame);
 

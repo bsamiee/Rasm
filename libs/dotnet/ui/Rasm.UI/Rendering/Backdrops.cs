@@ -76,21 +76,39 @@ internal static class Backdrops {
             from backdrop in node.Style.Backdrop
             from shape in pass.Outlined(node, frame, 0f)
             select (source, backdrop, shape)).Iter(held => {
-                using SKShader? image = held.source.Image.Bind(source => Mapped(source, held.source.Frame, held.source.Device, context.Device)).ValueUnsafe();
                 FillContext fill = new(pass, node, context, frame, 0);
-                _ = (held.backdrop, image) switch {
-                    (Backdrop.Blur blur, { } sampled) => Sampled(canvas, held.shape, sampled, Filter.Chained(
+                _ = held.backdrop switch {
+                    Backdrop.Blur blur => Picture(sampled => Sampled(canvas, held.shape, sampled, Filter.Chained(
                         Seq((Function: FilterFunction.Blur, Amount: node.Cascade.Theme.Points(blur.Radius)), (Function: FilterFunction.Saturate, Amount: (float)blur.Saturation))
                             .Choose(static step => Filter.Css.Validated(step.Function, step.Amount).Map(static Filter (css) => css).ToOption()) + blur.Filters,
-                        fill.Target, frame)),
-                    (Backdrop.Glass glass, { } sampled) => Glazed(canvas, fill, held.shape, sampled, glass, context.Scale),
-                    (Backdrop.Solid or Backdrop.Blur or Backdrop.Glass, _)
-                        => fun(() => held.shape.Draw(canvas, pass.Cache.Solid(node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))(),
+                        fill.Target, frame))),
+                    Backdrop.Glass glass => Picture(sampled => Glazed(canvas, fill, held.shape, sampled, glass, context.Scale)),
+                    Backdrop.Solid => Grounded(),
                 };
+
+                Unit Grounded() => fun(() => held.shape.Draw(canvas, pass.Cache.Solid(node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))();
+
+                Unit Picture(Func<SKShader, Unit> paint) {
+                    using SKShader? image = held.source.Image.Bind(source => Mapped(source, held.source.Frame, held.source.Device, context.Device)).ValueUnsafe();
+                    return Optional(image).Match(Some: sampled => {
+                        _ = Covered(SKClipOperation.Difference, Grounded);
+                        return Covered(SKClipOperation.Intersect, () => paint(sampled));
+                    }, None: Grounded);
+                }
+
+                Unit Covered(SKClipOperation operation, Func<Unit> draw) {
+                    using SKAutoCanvasRestore clipped = new(canvas);
+                    SKMatrix coverage = held.source.Device;
+                    SKMatrix44 current = canvas.TotalMatrix44;
+                    canvas.SetMatrix(in coverage);
+                    canvas.ClipRect(held.source.Frame, operation);
+                    canvas.SetMatrix(in current);
+                    return canvas.IsClipEmpty ? unit : draw();
+                }
             });
 
     private static Option<SKShader> Mapped(SKImage image, SKRect frame, SKMatrix pane, SKMatrix node)
-        => node.TryInvert(out SKMatrix inverse)
+        => frame is { Width: > 0f and < float.PositiveInfinity, Height: > 0f and < float.PositiveInfinity } && node.TryInvert(out SKMatrix inverse)
             ? Optional(image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, s_linear, inverse.PreConcat(pane)
                 .PreConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top)).PreConcat(SKMatrix.CreateScale(frame.Width / image.Width, frame.Height / image.Height))))
             : None;

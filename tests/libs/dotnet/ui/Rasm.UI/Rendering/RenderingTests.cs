@@ -246,23 +246,30 @@ public sealed class RenderingTests(RasterFixture raster) {
     // --- [COMPOSITING]
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ABackdropAppliesFiltersOnlyToThePictureItCanSample(bool hasBehind) {
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ABackdropAppliesFiltersOnlyToThePictureItCanSample(bool hasBehind, bool partial) {
         SKRect bounds = SKRect.Create(128f, 96f);
+        SKImageInfo info = raster.Format.WithSize(SKRectI.Round(bounds).Size);
         ViewStyle frosted = ViewStyle.Unpainted with {
             Backdrop = Some<Backdrop>(new Backdrop.Blur(Gap.Cell) { Filters = [Filter.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail()] }),
         };
         View view = new View.Layers { Style = RasterFixture.Styled(frosted) }.Grown();
-        using SKSurface cyan = SKSurface.Create(raster.Format.WithSize(new SKSizeI(128, 96)));
+        using SKSurface cyan = SKSurface.Create(info);
         Assert.NotNull(cyan);
         cyan.Canvas.Clear(SKColors.Cyan);
         using SKImage behind = cyan.Captured();
-        Composition composition = raster.Composed(view, bounds) with { Behind = hasBehind ? Some(behind) : None };
-        using SKImage image = composition.Image(raster.Format, 1f).Run();
-        using SKPixmap pixels = image.PeekPixels();
+        Painting painting = Assert.Single(raster.Composed(view, bounds).Panes).Painting;
+        using SKSurface target = SKSurface.Create(info);
+        Assert.NotNull(target);
+        using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
+        SKRect coverage = partial ? SKRect.Inflate(bounds, -24f, 0f) : bounds;
+        _ = painter.Draw(target.Canvas, painting, [], hasBehind ? Some((behind, coverage)) : None).Run();
+        using SKPixmap pixels = target.PeekPixels();
 
         Assert.Equal(hasBehind ? SKColors.Red : SKColors.White, pixels.GetPixelColor(64, 48));
+        Assert.Equal(hasBehind && !partial ? SKColors.Red : SKColors.White, pixels.GetPixelColor(12, 48));
     }
 
     // --- [FIELDS]
