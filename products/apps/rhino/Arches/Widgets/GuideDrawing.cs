@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Numerics;
 using Arches.Masonry;
 using Arches.Profiles;
@@ -222,7 +221,9 @@ internal static class GuideDrawing {
             Label(Standing.Unavailable(arch, error), arch.Top, LabelPlace.Beside)
             + new Widget(Seq(section.Sections[0], section.Sections[^1]).Map(bed =>
                 Trace(new Primitive.Path(arch.At(bed.Middle)), s_ink with {
-                    Point = PointStyle.Diamond, Width = Some<Scalar>(1.2d), Extent = Some<Scalar>(6d),
+                    Point = PointStyle.Diamond,
+                    Width = Some<Scalar>(1.2d),
+                    Extent = Some<Scalar>(6d),
                 })).Strict())).IfNone(Widget.Empty);
 
     public static Widget ThrustOf(Standing standing, Arch arch) {
@@ -308,7 +309,7 @@ internal static class GuideDrawing {
         }).Strict();
         double size = theme.Typed(TypeRole.Note).Size;
         WidgetStyle captionStyle = new() { FontSize = Some<Scalar>(size), Weight = Font.FontWeight.Normal };
-        double text = captions.Cons(idle).Max(caption => state.Width(caption, size, captionStyle));
+        double text = idle.Cons(captions).Max(caption => state.Width(caption, size, captionStyle));
         double gap = theme.Points(new Metric.Gaps(Gap.Cell));
         double margin = theme.Points(new Metric.Gaps(Gap.Float));
         double footer = 2.5d * size + gap;
@@ -385,20 +386,21 @@ internal static class GuideDrawing {
                 new(new Primitive.Path(point.At)) {
                     Role = WidgetRole.Modified,
                     Style = s_ink with {
-                        Point = mark, Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, mark == PointStyle.Circle ? 0d : 1d),
+                        Point = mark, Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, mark is PointStyle.Circle ? 0d : 1d),
                         Extent = Some((bearing ? 6d : 3.5d) + 3d * lit), Opacity = Some(opacity), OccludedOpacity = 1d,
                     },
                 },
             ];
         });
         ScalarPoint center = new(x, y - footer / 2d, 0d);
-        WidgetPart backdrop = new(new Primitive.Path(
-            new ScalarPoint(x - reach, y - tail, 0d), new ScalarPoint(x + reach, y - tail, 0d),
-            new ScalarPoint(x + reach, y + head, 0d), new ScalarPoint(x - reach, y + head, 0d)) { Closed = true, ScreenRectangle = true }) {
-            Frame = frame,
-            Style = new WidgetStyle {
-                Width = Some<Scalar>(0d), Corners = Corners.Round((float)gap).ThrowIfFail(), Fill = Wash(ground, 0.84d, 0.76d),
-                HaloWidth = 0d, Reveal = WidgetReveal.Always, OccludedOpacity = 1d,
+        WidgetPart plate = Handles.Plate(face.Origin, center, (2d * reach, head + tail));
+        WidgetPart backdrop = plate with {
+            Role = WidgetRole.Trace,
+            Style = plate.Style with {
+                Corners = Corners.Round((float)gap).ThrowIfFail(),
+                Fill = Wash(ground, 0.84d, 0.76d),
+                HaloWidth = 0d,
+                OccludedOpacity = 1d,
             },
         };
         Scalar distance = new Scalar.Proximity(backdrop) { At = center };
