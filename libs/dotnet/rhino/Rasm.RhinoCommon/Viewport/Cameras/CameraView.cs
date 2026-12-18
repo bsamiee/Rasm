@@ -44,16 +44,39 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
                 };
         });
 
-    public Rectangle3d Sheet {
-        get {
-            double distance = -Pose.Frame.DistanceTo(Pose.Target);
-            double scale = Pose.Lens switch {
-                CameraLens.Parallel => 1d,
-                CameraLens.Perspective or CameraLens.TwoPoint => distance / Window.Near,
-            };
-            return new Rectangle3d(Pose.Frame with { Origin = Pose.Frame.Origin - distance * Pose.Frame.ZAxis },
-                new Interval(Window.Left * scale, Window.Right * scale), new Interval(Window.Bottom * scale, Window.Top * scale));
-        }
+    public double TargetDepth => -Pose.Frame.DistanceTo(Pose.Target);
+
+    public Rectangle3d Sheet => SheetAt(TargetDepth);
+
+    public Fin<Seq<Point2d>> Footprint(Plane plane, Interval depths)
+        => Fault.Unless(plane.IsValid && Pose.Frame.IsValid
+            && depths is { IsIncreasing: true, T0: >= 0d, T1: < double.PositiveInfinity },
+            RhinoReason.Invalid, (plane, depths)).Bind(_ => {
+                Transform local = Transform.PlaneToPlane(plane, Plane.WorldXY);
+                return Hull([.. (Corners(depths.T0) + Corners(depths.T1))
+                    .Map(point => local * point).Map(static point => new Point2d(point.X, point.Y))]);
+            });
+
+    private Seq<Point3d> Corners(double depth) {
+        Rectangle3d sheet = SheetAt(depth);
+        return depth is 0d && Pose.Lens is not CameraLens.Parallel ? Seq(Pose.Frame.Origin)
+            : Seq(sheet.Corner(0), sheet.Corner(1), sheet.Corner(2), sheet.Corner(3));
+    }
+
+    private static Fin<Seq<Point2d>> Hull(Point2d[] vertices)
+        => Fault.Unless(System.Array.TrueForAll(vertices, static point => point.IsValid), RhinoReason.Invalid, vertices).Bind(_ => {
+            using PolylineCurve? curve = PolylineCurve.CreateConvexHull2d(vertices, out int[] indices);
+            return Optional(curve).ToFin(Fault.Of(RhinoReason.Invalid, vertices))
+                .Map(_ => toSeq(indices.Take(indices.Length - 1).Select(index => vertices[index])).Strict());
+        });
+
+    private Rectangle3d SheetAt(double distance) {
+        double scale = Pose.Lens switch {
+            CameraLens.Parallel => 1d,
+            CameraLens.Perspective or CameraLens.TwoPoint => distance / Window.Near,
+        };
+        return new Rectangle3d(Pose.Frame with { Origin = Pose.Frame.Origin - distance * Pose.Frame.ZAxis },
+            new Interval(Window.Left * scale, Window.Right * scale), new Interval(Window.Bottom * scale, Window.Top * scale));
     }
 
     // --- [CONVERSIONS]
