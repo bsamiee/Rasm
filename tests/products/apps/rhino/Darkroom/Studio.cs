@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
@@ -60,8 +61,10 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
             })
             from included in ChannelRequest.Include(doc, toSeq(GuideRole.Items).Map(static RenderChannel (role) => role.Channel))
             from stamp in DocumentEvents.Stamp(doc)
+            from source in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
             from picture in scene.Run(doc, session =>
                 (from view in session.Camera
+                 from matched in IO.lift(() => Assert.InRange(view.Pose.Frame.Origin.DistanceTo(source.Pose.Frame.Origin), 0d, doc.ModelAbsoluteTolerance))
                  from frame in use(GradedFrame.Open(new StackRun(Some(doc), EffectChain.Empty), session, view))
                  from saved in shots.MapM(entry => KeptFrames.Keep(entry.Id, 0, frame, 32, Some(stamp)))
                  select view).Bracket())

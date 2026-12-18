@@ -275,29 +275,30 @@ internal static partial class QueueRun {
                         from patch in requested.Match(
                             Some: area => PatchArea(doc, entry, area, stamp),
                             None: static () => IO.pure(Option<(GradedFrame Prior, Rectangle Window)>.None))
-                        from kept in patch.Match(
-                            Some: part => Patched(doc, entry, part, settings, stamp),
-                            None: () => (entry.Job with { Closes = false }).Run(doc, IO<Unit> (RenderSession session) =>
+                        let job = patch.Map(part => entry.Job with {
+                            Start = new RenderStart.Region(entry.View.Target, new RenderRegion.Pixels(part.Window), RegionOutput.Window),
+                        }).IfNone(() => entry.Job)
+                        from kept in job.Run(doc, session =>
+                            patch.Match(
+                            Some: part => Patched(entry, part, settings, stamp, session),
+                            None: () =>
                                 from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
                                 from looks in LookLibrary.Of(doc).Read
                                 from run in DarkroomEffect.Definition.Run(Some(doc), entry.Stack(looks.Head.IfNone(LookLibrary.Empty), stack))
                                 from camera in session.Camera
                                 from graded in use(GradedFrame.Open(run, session, camera))
                                 from saved in KeptFrames.Keep(entry.Id, 0, graded, settings.KeptSide, Some(stamp))
-                                select saved))
-                        from selected in DarkroomState.Write(doc, view => view with { Entry = Some(entry.Id), Moment = 0 })
+                                select saved)
+                            .Bind(_ => DarkroomState.Write(doc, view => view with { Entry = Some(entry.Id), Moment = 0 })))
                         select unit
            from started in IO.lift(() => ignore(Session.StartAsync(render.Bracket().OnMainThread.Ensuring(s_beats.SwapIO(static count => count + 1).Map(unit)))))
            select unit;
 
-    private static IO<Unit> Patched(RhinoDoc doc, QueuedRender entry, (GradedFrame Prior, Rectangle Window) part, QueueSettings settings, DocumentStamp stamp)
-        => (entry.Job with {
-            Start = new RenderStart.Region(entry.View.Target, new RenderRegion.Pixels(part.Window), RegionOutput.Window),
-        }).Run(doc, session =>
-            from result in use(KeptFrames.Patch(entry.Id, 0, part.Prior, session.Frame, part.Window, settings.KeptSide, Some(stamp)))
+    private static IO<Unit> Patched(QueuedRender entry, (GradedFrame Prior, Rectangle Window) part, QueueSettings settings, DocumentStamp stamp, RenderSession session)
+        => (from result in use(KeptFrames.Patch(entry.Id, 0, part.Prior, session.Frame, part.Window, settings.KeptSide, Some(stamp)))
             let percent = double.Round(100d * part.Window.Width * part.Window.Height / result.Extent.Width / result.Extent.Height, MidpointRounding.ToEven)
             from told in IO.lift(() => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Notice.Render.Partial", ("percent", percent)))).OnMainThread
-            select unit);
+            select unit).Bracket();
 
     private static IO<Option<(GradedFrame Prior, Rectangle Window)>> PatchArea(RhinoDoc doc, QueuedRender entry, Rectangle region, DocumentStamp stamp)
         => from camera in new CameraSource.Port(entry.View.Target).Read(doc)

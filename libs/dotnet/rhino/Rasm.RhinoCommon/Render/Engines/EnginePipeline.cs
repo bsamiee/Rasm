@@ -175,16 +175,7 @@ internal sealed class EnginePipeline : RenderPipeline {
         };
 
     private CameraView Narrowed(CameraView camera)
-        => _region.Filter(static held => held.Output is RegionOutput.Enlarged)
-            .Map(static held => (Extent: held.Port.Viewport.Size, held.Area))
-            .Filter(static held => held.Extent is { Width: > 0, Height: > 0 })
-            .Map(held => camera with {
-                Window = camera.Window with {
-                    Left = camera.Window.Left + (camera.Window.Right - camera.Window.Left) * held.Area.Left / held.Extent.Width,
-                    Right = camera.Window.Left + (camera.Window.Right - camera.Window.Left) * held.Area.Right / held.Extent.Width,
-                    Top = camera.Window.Top - (camera.Window.Top - camera.Window.Bottom) * held.Area.Top / held.Extent.Height,
-                    Bottom = camera.Window.Top - (camera.Window.Top - camera.Window.Bottom) * held.Area.Bottom / held.Extent.Height,
-                },
-            })
-            .IfNone(camera);
+        => _start is RenderStart.Region region
+            ? _region.Map(held => region.Framed(camera, held.Area)).IfNone(camera)
+            : camera;
 }

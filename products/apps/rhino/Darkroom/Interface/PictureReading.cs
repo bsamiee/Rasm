@@ -58,10 +58,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     public IO<Unit> Approach(RhinoDoc doc)
         => IO.lift(Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(Frame))))
-            .Bind(frame => new CameraMove(new ViewportSet.One(new ViewportTarget.Active()), frame.Camera.Pose, DarkroomInterface.Move.Length,
-                static share => DarkroomInterface.Move.Easing.At(Fraction.Clamped((float)share)).Map(static at => at.Progress).IfNone(share),
-                new Redraw.AllViews()) { Clock = DarkroomPlugIn.Clock }.Drive(doc))
-            .Bind(static motion => motion.Completed);
+            .Bind(frame => IO.lift(() => ignore(Session.StartAsync(ViewRows.Stand(doc, frame.Camera).Bracket(), nameof(Approach)))));
 
     public Option<FrameSample> Sample(UnitPoint at) => Frame.Bind(frame => frame.At(at));
 

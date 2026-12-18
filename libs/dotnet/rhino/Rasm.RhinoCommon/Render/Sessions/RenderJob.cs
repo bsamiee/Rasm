@@ -62,6 +62,18 @@ public closed record RenderStart {
         internal IO<T> Framed<T>(RhinoDoc doc, RenderSettings settings, Func<ViewportRef, Fin<Rectangle>, IO<T>> body)
             => Viewports.With(doc, Viewport, port => use(() => settings.SafeFrame).Map(frame => Area.Of(port.Viewport.Size, frame))
                 .Bracket().Bind(area => body(port, area)));
+
+        internal CameraView Framed(CameraView camera, Rectangle area)
+            => Output is RegionOutput.Enlarged && camera.Pixels is { Width: > 0, Height: > 0 }
+                ? camera with {
+                    Window = camera.Window with {
+                        Left = camera.Window.Left + (camera.Window.Right - camera.Window.Left) * area.Left / camera.Pixels.Width,
+                        Right = camera.Window.Left + (camera.Window.Right - camera.Window.Left) * area.Right / camera.Pixels.Width,
+                        Top = camera.Window.Top - (camera.Window.Top - camera.Window.Bottom) * area.Top / camera.Pixels.Height,
+                        Bottom = camera.Window.Top - (camera.Window.Top - camera.Window.Bottom) * area.Bottom / camera.Pixels.Height,
+                    },
+                }
+                : camera;
     }
 }
 
@@ -137,7 +149,7 @@ public sealed unsafe record RenderJob {
 
     public static IO<Option<RenderSession>> Current(RhinoDoc doc)
         => IO.lift(() => s_running.Value.Find(doc.RuntimeSerialNumber))
-            .Bind(found => found.Traverse(static held => held.Watch.Current(held.Session).Bind(RenderSession.Find)).As())
+            .Bind(found => found.Traverse(static held => held.Watch.Read(held.Session)).As())
             .Map(static found => found.Flatten());
 
     // --- [RUNS]
@@ -168,7 +180,14 @@ public sealed unsafe record RenderJob {
         => Material.Fold(Watched(doc, window, finished), (body, material) => material.Within(doc, body));
 
     private IO<T> Watched<T>(RhinoDoc doc, Option<Rectangle> window, Func<RenderSession, IO<T>> finished)
-        => (from watch in IO.lift(static () => new RenderObservations())
+        => (from camera in Start switch {
+            RenderStart.Full => new CameraSource.Rendered().Read(doc),
+            RenderStart.Region region => region.Framed(doc, (_, area) =>
+                from rectangle in IO.lift(area)
+                from source in new CameraSource.Port(region.Viewport).Read(doc)
+                select region.Framed(source, rectangle)),
+        }
+            let watch = new RenderObservations(camera)
             from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().Within(watch.Finished)
             from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().Within(watch.Cloned)
             let document = doc.RuntimeSerialNumber
@@ -177,22 +196,25 @@ public sealed unsafe record RenderJob {
                 Renderer.Current => Launched(doc, Guid.Empty),
                 Renderer.Installed { PlugIn: var plugIn } => Launched(doc, plugIn),
             }
-            from ended in s_running.SwapIO(jobs => jobs.AddOrUpdate(document, (this, started, watch)))
-                .Bind(_ => IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
-                    | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted))
-                .Ensuring(s_running.SwapIO(jobs => jobs.Find(document).Exists(held => held.Session == started)
-                    ? jobs.Remove(document) : jobs).Map(unit))
-            from session in RenderSession.Find(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
-            from value in (from state in session.State
-                           from live in IO.lift(Fin<Unit> () => state switch { { Canceled: true } or { Status: RenderStatus.Canceled } => Errors.Cancelled,
-                               { Status: RenderStatus.Failed or RenderStatus.Aborted } => Fault.Of(RhinoReason.Unfinished, (session.Id, state.Status)),
-                               _ => unit,
-                           })
-                           from result in finished(window.Match(Some: held => session with { DataWindow = held }, None: () => session))
-                           select result).Ensuring(when(Closes, session.Close).As())
+            from tracked in s_running.SwapIO(jobs => jobs.AddOrUpdate(document, (this, started, watch)))
+            from value in (from ended in IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
+                               | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted)
+                           from session in watch.Read(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
+                           from result in Completed(session, window, finished).Ensuring(when(Closes, session.Close).As())
+                           select result).Ensuring(s_running.SwapIO(jobs => jobs.Find(document).Exists(held => held.Session == started)
+                               ? jobs.Remove(document) : jobs).Map(unit))
             select value).Bracket();
 
-    private sealed class RenderObservations {
+    private static IO<T> Completed<T>(RenderSession session, Option<Rectangle> window, Func<RenderSession, IO<T>> finished)
+        => from state in session.State
+           from live in IO.lift(Fin<Unit> () => state switch { { Canceled: true } or { Status: RenderStatus.Canceled } => Errors.Cancelled,
+               { Status: RenderStatus.Failed or RenderStatus.Aborted } => Fault.Of(RhinoReason.Unfinished, (session.Id, state.Status)),
+               _ => unit,
+           })
+           from result in finished(window.Match(Some: held => session with { DataWindow = held }, None: () => session))
+           select result;
+
+    private sealed class RenderObservations(CameraView camera) {
         private readonly Atom<(HashSet<Guid> Ended, HashMap<Guid, Guid> Moved)> _changes = Atom((HashSet<Guid>(), HashMap<Guid, Guid>()));
         private readonly AsyncAutoResetEvent _turns = new();
 
@@ -201,6 +223,9 @@ public sealed unsafe record RenderJob {
         internal IO<Unit> Cloned(RenderingEvent.Cloned cloned) => _changes.SwapIO(held => (held.Ended, held.Moved.AddOrUpdate(cloned.From, cloned.To))).Bind(_ => IO.lift(_turns.Set));
 
         internal IO<Guid> Current(Guid session) => _changes.ValueIO.Map(held => Traced(held.Moved, session));
+
+        internal IO<Option<RenderSession>> Read(Guid session)
+            => Current(session).Bind(RenderSession.Find).Map(found => found.Map(render => render with { SourceCamera = Some(camera) }));
 
         internal IO<Guid> Follow(Guid session)
             => _changes.ValueIO.Map(held => {

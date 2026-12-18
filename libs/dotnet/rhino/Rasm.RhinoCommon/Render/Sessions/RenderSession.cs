@@ -145,11 +145,18 @@ public sealed unsafe record RenderSession {
 
     public Rectangle DataWindow { get; init; }
 
+    internal Option<CameraView> SourceCamera { get; init; }
+
     public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));
 
     public EventFamily<RenderWindowEvent> Events => RenderWindowEvent.Of(Id, _document);
 
     public IO<CameraView> Camera
+        => SourceCamera.Match(
+            Some: camera => Frame.Size.Bind(size => IO.lift(camera.Pixels == size ? Fin.Succ(camera) : camera.Sized(size))),
+            None: () => NativeCamera).OnMainThread;
+
+    private IO<CameraView> NativeCamera
         => (from document in IO.lift(() => Document.ToFin(Fault.Of(RhinoReason.Missing, _document)))
             from viewport in use(static () => new ViewportInfo())
             from view in IO.lift(() => Native.Value<rhino_render_view>(Id, read => {
@@ -159,7 +166,7 @@ public sealed unsafe record RenderSession {
             from size in Frame.Size
             from camera in IO.lift(CameraSource.Viewed(viewport, size, document.ModelUnits,
                 Some(new FocalBlur((ViewInfoFocalBlurModes)view.blur, view.blur_distance, view.blur_aperture, view.blur_jitter, view.blur_samples))))
-            select camera).Bracket().OnMainThread;
+            select camera).Bracket();
 
     public IO<RenderSessionState> State
         => Row(new() { id = Id }).Map(static row => new RenderSessionState(
