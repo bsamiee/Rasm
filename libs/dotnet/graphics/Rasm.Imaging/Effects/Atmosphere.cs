@@ -681,7 +681,7 @@ public sealed record ParticleField(
     [Description("Width of a particle's soft edge as a share of its radius")] public float Softness { get; init; } = 0.9f;
     public Angle Heading { get; init; } = Angle.FromDegrees(40);
     [Description("Short sides the nearest particles travel each second")] public float ScreenSpeed { get; init; } = 0.02f;
-    [Description("Rain rate in millimeters per hour. Set a rate to let rainfall set the range of drop sizes and the concentration")]
+    [Description("Rainfall rate controls the range of drop sizes and their concentration")]
     public Option<Speed> Rainfall { get; init; }
     [Description("Largest rain drop diameter")]
     public UnitsNet.Length LargestDrop { get; init; } = UnitsNet.Length.FromMillimeters(4);

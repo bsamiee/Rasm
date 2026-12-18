@@ -24,28 +24,27 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) => (this with { Value = Value with { Format = context.Format } }).Stated(context);
-
-    private View Stated(Context context) {
+    public override View Drawn(Context context) {
+        QuantityFormat format = Value.Formatted(context.Format);
         Option<Seq<double>> values = Numbers<T>.Derived.Bind(numbers => Value.Value.Map(value => numbers.Read(value).Strict()));
         Scale domain = Numbers<T>.Scaled(Value.Domain);
         Scale scale = domain.Over(values.IfNone([]));
         Option<double> number = values.Bind(static held => held.Head);
         Option<ColorValue> tint = from ramp in Thresholds from held in number from color in ramp.At(scale.Share(held)) select color;
         Option<Seq<double>> series = values.Filter(static _ => StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value });
-        Option<string> label = Value.Text;
+        Option<string> label = Value.Value.Map(value => Value.Domain.Written(format, value));
         View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Readout) { States = Value.Marks } })
             .IfNone(Bound.Blank);
         View shown = (Form || series.Map(static _ => ControlForm.Spark)).Match(
             Some: form => form.SwitchPartially(
-                (Reading: this, Scale: scale, Number: number, Tint: tint, Text: text, Series: series, Context: context),
+                (Reading: this, Scale: scale, Number: number, Tint: tint, Text: text, Series: series, Format: format, Label: label),
                 @default: static (held, _) => held.Text,
                 meter: static held => new Flex(PhysicalAxis.Horizontal, Reading.Track(Fractioned(held.Scale, held.Number), held.Tint, [], PhysicalAxis.Horizontal), held.Text) {
                     Align = UnitPoint.Center,
                     BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 },
                 gauge: static held => held.Reading.Gauge(held.Scale, held.Number, held.Tint, held.Text),
-                stat: static held => held.Reading.Stat(held.Scale, held.Number, held.Tint, held.Context),
+                stat: static held => held.Reading.Stat(held.Scale, held.Number, held.Tint, held.Format, held.Label),
                 spark: static held => (held.Series || held.Reading.Trend).Bind(values => Reading.Spark(values, held.Tint)).IfNone(held.Text)),
             None: () => text);
         return shown with {
@@ -53,7 +52,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
                 Role = shown.Spoken.Role || Some(AccessRole.Status),
                 Label = Value.Name,
                 Help = Value.Help,
-                Value = number.Map(held => (AccessValue)new AccessValue.Ranged(held, domain.Ends.Low, domain.Ends.High))
+                Value = number.Map(held => (AccessValue)new AccessValue.Ranged(held, domain.Ends.Low, domain.Ends.High) { Description = label })
                     || label.Map<AccessValue>(static held => new AccessValue.Text(held)),
             },
         };
@@ -73,9 +72,9 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
         };
     }
 
-    private View Stat(Scale scale, Option<double> number, Option<ColorValue> tint, Context context) {
-        Option<(string Figure, Option<string> Unit)> shown = number.Map(held => context.Format.Parts(scale.Notation, held))
-            || Value.Text.Map(static held => (Figure: held, Unit: Option<string>.None));
+    private View Stat(Scale scale, Option<double> number, Option<ColorValue> tint, QuantityFormat format, Option<string> label) {
+        Option<(string Figure, Option<string> Unit)> shown = number.Map(held => format.Parts(scale.Notation, held))
+            || label.Map(static held => (Figure: held, Unit: Option<string>.None));
         Seq<View> head = [
             new Text(Value.Name) { Role = TypeRole.Label, MaxLines = 1, Style = new(StyleRole.Caption) },
             new Flex(PhysicalAxis.Horizontal,
@@ -85,9 +84,9 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
                 + (from prior in Numbers<T>.Derived.Bind(numbers => Prior.Bind(value => numbers.Read(value).Head))
                    from held in number
                    let change = held - prior
-                   let magnitude = prior is 0d ? context.Format.Write(scale.Notation, change) : context.Format.Write(Scale.Percent.Notation, change / double.Abs(prior))
+                   let magnitude = prior is 0d ? format.Write(scale.Notation, change) : format.Write(Scale.Percent.Notation, change / double.Abs(prior))
                    let written = change > 0d && !(prior is 0d && scale.Notation is Notation.Number { Signed: true })
-                       ? context.Format.Culture.NumberFormat.PositiveSign + magnitude
+                       ? format.Culture.NumberFormat.PositiveSign + magnitude
                        : magnitude
                    select (View)new Text(written) {
                        Role = TypeRole.Note,

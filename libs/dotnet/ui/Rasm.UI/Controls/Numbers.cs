@@ -49,7 +49,8 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
         Scale domain = Numbers<T>.Scaled(Value.Domain);
         Scale scale = Neutral.Fold(domain.Over(values.IfNone([])), static (held, origin) => held with { Origin = origin });
         Notation notation = scale.Notation;
-        Func<Seq<double>, string> listed = shown => context.Format.Culture.TextInfo.Listed(shown.Map(held => context.Format.Write(notation, held)));
+        QuantityFormat format = Value.Formatted(context.Format);
+        Func<Seq<double>, string> listed = shown => format.Culture.TextInfo.Listed(shown.Map(held => format.Write(notation, held)));
         NodaTime.Duration repeat = context.Theme.Host.Repeat;
         View text = Value.Mixed
             ? Bound.Blank
@@ -57,15 +58,15 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 Role = TypeRole.Value,
                 MaxLines = 1,
             }).IfNone(Bound.Blank);
-        View entry = new Opening(text, new Lazy<View>(() => Entry(numbers, domain, listed, context))) {
+        View entry = new Opening(text, new Lazy<View>(() => Entry(numbers, domain, listed, format))) {
             Trigger = new Trigger.Typed(),
             Side = UnitPoint.Center,
         };
         View face = Presentation.Map(draw => draw((Barred(numbers, scale, values, None), entry))).IfNone(() => Form.SwitchPartially(
-            (Bar: this, Numbers: numbers, Scale: scale, Values: values, Repeat: repeat, Entry: entry),
+            (Bar: this, Numbers: numbers, Scale: scale, Values: values, Repeat: repeat, Entry: entry, Format: format),
             @default: static (held, _) => held.Bar.Arrowed(held.Numbers, held.Scale, held.Values, held.Repeat,
                 held.Bar.Barred(held.Numbers, held.Scale, held.Values, Some(held.Entry))),
-            scrub: static held => held.Bar.Scrubbed(held.Numbers, held.Scale, held.Entry),
+            scrub: static held => held.Bar.Scrubbed(held.Numbers, held.Scale, held.Entry, held.Format),
             stepper: static held => new Flex(PhysicalAxis.Horizontal,
                 held.Bar.Arrow(held.Numbers, held.Values, held.Repeat, -1),
                 held.Entry with { BoxSizing = held.Entry.BoxSizing with { Width = Sizing.Fill } },
@@ -82,8 +83,10 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 Help = Value.Help,
                 Orientation = Along,
                 Value = values.Bind(shown => shown.Count switch {
-                    1 => shown.Head.Map(held => (AccessValue)new AccessValue.Ranged(held, domain.Ends.Low, domain.Ends.High)),
-                    _ => Value.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
+                    1 => shown.Head.Map(held => (AccessValue)new AccessValue.Ranged(held, domain.Ends.Low, domain.Ends.High) {
+                        Description = Some(format.Write(notation, held)),
+                    }),
+                    _ => Some<AccessValue>(new AccessValue.Text(listed(shown))),
                 }),
             },
         }).Stretched(Along);
@@ -122,7 +125,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 }));
     }
 
-    private Grid Scrubbed(Numbers<T> numbers, Scale scale, View entry) {
+    private Grid Scrubbed(Numbers<T> numbers, Scale scale, View entry, QuantityFormat format) {
         PlotPlane.Track plane = PlotPlane.Track.Unit(PhysicalAxis.Horizontal);
         Option<double> anchor = Value.Value.Bind(value => numbers.Read(value).Head);
         Option<Func<Vector2, Vector2>> travel =
@@ -135,7 +138,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             value => (float)scale.Share(numbers.Read(value).Head.IfNone(scale.Origin)),
             share => value => Moved(numbers, motion, value, 0, share)));
         Option<View> ladder = Ladder.Filter(static steps => !steps.Steps.IsEmpty).Map(steps => (View)new Flex(PhysicalAxis.Vertical,
-            steps.Steps.Rev().Map(step => (View)new Text(Value.Format.Write(scale.Notation, (float)step)) {
+            steps.Steps.Rev().Map(step => (View)new Text(format.Write(scale.Notation, (float)step)) {
                 Role = TypeRole.Value,
                 BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new Metric.Points((float)steps.Spacing)) },
             })) { Style = new(StyleRole.Hud) });
@@ -178,10 +181,10 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 Some: span => Value.Edited(new Edit<T>(EditPhase.Commit, current => numbers.Written(current, numbers.Read(current).Map(held => held + sign * span)))),
                 None: () => Value.Stepped(sign, Gear.Normal));
 
-    private TextField Entry(Numbers<T> numbers, Scale scale, Func<Seq<double>, string> listed, Context context) {
+    private TextField Entry(Numbers<T> numbers, Scale scale, Func<Seq<double>, string> listed, QuantityFormat format) {
         Atom<(Option<Error> Refused, Option<string> Confirmed)> session = Atom((Option<Error>.None, Option<string>.None));
         Bound<string> entry = Value.Focused(value => Some(listed(numbers.Read(value))),
-            (value, typed) => context.Format.Read(scale, numbers.Read(value), typed).Bind(parsed => numbers.Written(value, parsed)));
+            (value, typed) => format.Read(scale, numbers.Read(value), typed).Bind(parsed => numbers.Written(value, parsed)));
         return new TextField(entry with { Edited = Edited }) { Refusal = Some(() => session.Value.Refused) };
 
         IO<Unit> Edited(Edit<string> edit)
@@ -189,7 +192,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 ? session.SwapIO(static _ => (None, None)).Bind(_ => entry.Edited(edit))
                 : (from value in Value.Value.ToFin(Fault.Of(UIReason.Missing, Value.Key))
                    from text in edit.From(entry.Value)
-                   from parsed in context.Format.Read(scale, numbers.Read(value), text)
+                   from parsed in format.Read(scale, numbers.Read(value), text)
                    select Entered(text, parsed, edit.Phase))
                     .IfFail(error => session.SwapIO(_ => (Some(error), None)).Bind(_ => Value.Edited(new Edit<T>(EditPhase.Preview, _ => error))));
 
@@ -199,8 +202,8 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 return (number, at, refusal);
             }).Strict();
             Option<Error> error = stops.Choose(stop => stop.Refusal.Map(reason => Error.New(reason.Code,
-                Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, stop.Number > stop.At ? "Limit.Above" : "Limit.Below",
-                    ("limit", context.Format.Write(scale.Notation, stop.At))), reason))).Head;
+                Messages.Of(typeof(View).Assembly).Write(format.Culture, stop.Number > stop.At ? "Limit.Above" : "Limit.Below",
+                    ("limit", format.Write(scale.Notation, stop.At))), reason))).Head;
             Seq<double> target = stops.Map(static stop => stop.At).Strict();
             Edit<T> accepted = new(phase, current => numbers.Written(current, target).Map(next => Value.Domain.Nearest(next).At));
             Edit<T> direct = new(phase, current => numbers.Written(current, parsed));

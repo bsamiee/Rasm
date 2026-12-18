@@ -118,11 +118,17 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
 }
 
 public abstract record Bound(Key Key, string Name) {
+    private static readonly QuantityFormat s_invariant = new(CultureInfo.InvariantCulture);
+
     public Option<string> Help { get; init; }
     public bool Settable { get; init; }
     public bool Mixed { get; init; }
     public Option<Error> Refused { get; init; }
-    public QuantityFormat Format { get; init; } = new(CultureInfo.InvariantCulture);
+    public QuantityFormat Format { get => Formatted(s_invariant); init => DisplayFormat = Some(value); }
+    internal Option<QuantityFormat> DisplayFormat { get; init; }
+    internal double CoordinateScale { get; init; } = 1d;
+
+    internal QuantityFormat Formatted(QuantityFormat fallback) => DisplayFormat.IfNone(fallback).Rescaled(CoordinateScale);
 
     public abstract bool Changed { get; }
 
@@ -163,7 +169,8 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
             Settable = Settable,
             Mixed = Mixed,
             Refused = Refused,
-            Format = Format,
+            DisplayFormat = DisplayFormat,
+            CoordinateScale = CoordinateScale,
             Default = Default.Bind(read),
         };
 
@@ -184,7 +191,7 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
     public Bound<T> Rescaled(double factor)
         => Domain.Times(factor).Map(times => Focused(value => Domain<T>.Multiplied(value, times).ToOption(), (_, value) => Domain<T>.Multiplied(value, 1d / times)) with {
             Domain = Domain.Rescaled(times),
-            Format = Format.Rescaled(factor),
+            CoordinateScale = CoordinateScale * factor,
         }).IfNone(this);
 
     public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();

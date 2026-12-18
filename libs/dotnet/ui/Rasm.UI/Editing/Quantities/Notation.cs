@@ -27,7 +27,8 @@ public closed record Notation {
         };
 
     internal Notation Stepped(double step) {
-        if (this is Time || step is not (> 0d and < double.PositiveInfinity)) return this;
+        if (this is Time or Spatial { Places.IsSome: true } or Angle { Places.IsSome: true } or Physical { Places.IsSome: true }
+            || step is not (> 0d and < double.PositiveInfinity)) return this;
         double shown = UnitInfo.Map(info => info.ConversionFromBase switch {
             { Exponent: 1, NestedFunction: null, Coefficient: var slope } => (slope * step).ToDouble(),
             var conversion => conversion.Evaluate(step).ToDouble(),
@@ -66,11 +67,9 @@ public sealed record QuantityFormat(CultureInfo Culture) {
     public Func<Notation, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
     public Func<Notation, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
 
-    public QuantityFormat Rescaled(double factor)
-        => this with {
-            Written = (notation, value) => Written(notation, value / notation.Raised(factor)),
-            Parsed = (notation, text) => Parsed(notation, text).Map(read => read.Map(value => value * notation.Raised(factor))),
-        };
+    private double SpatialFactor { get; init; } = 1d;
+
+    public QuantityFormat Rescaled(double factor) => factor is 1d ? this : this with { SpatialFactor = SpatialFactor * factor };
 
     private static readonly Func<CultureInfo, DurationPattern> s_time = memo<CultureInfo, DurationPattern>(static culture => DurationPattern.Create("-H:mm:ss.FFFFFFFFF", culture));
 
@@ -80,17 +79,20 @@ public sealed record QuantityFormat(CultureInfo Culture) {
     }
 
     public (string Figure, Option<string> Unit) Parts(Notation notation, double value)
-        => Written(notation, value).IfNone(() => notation switch {
-            Notation.Number number => (string.Concat(number.Signed && value > 0d ? Culture.NumberFormat.PositiveSign : "", Figure(value, number.Decimals), number.Suffix), None),
-            Notation.Time { Smallest: var smallest } => (s_time(Culture).Format(Rounded(NodaTime.Duration.FromSeconds(value), smallest)), None),
-            Notation.Spatial { Places: var places } => Labeled(notation, value, places),
-            Notation.Angle { Places: var places } => Labeled(notation, value, places),
-            Notation.Physical { Places: var places } => Labeled(notation, value, places),
-        });
+        => (value / notation.Raised(SpatialFactor)) switch {
+            var amount => Written(notation, amount).IfNone(() => notation switch {
+                Notation.Number number => (string.Concat(number.Signed && amount > 0d ? Culture.NumberFormat.PositiveSign : "", Figure(amount, number.Decimals), number.Suffix), None),
+                Notation.Time { Smallest: var smallest } => (s_time(Culture).Format(Rounded(NodaTime.Duration.FromSeconds(amount), smallest)), None),
+                Notation.Spatial { Places: var places } => Labeled(notation, amount, places),
+                Notation.Angle { Places: var places } => Labeled(notation, amount, places),
+                Notation.Physical { Places: var places } => Labeled(notation, amount, places),
+            }),
+        };
 
     public Fin<double> Read(Notation notation, double whole, string text) {
         string held = text.Trim();
         string percent = Culture.NumberFormat.PercentSymbol;
+        double factor = notation.Raised(SpatialFactor);
         Option<Fin<double>> hosted = Parsed(notation, text);
         Option<UnitInfo> unit = notation.UnitInfo;
         Option<double> decoded = hosted.Bind(static parsed => parsed.ToOption())
@@ -98,12 +100,12 @@ public sealed record QuantityFormat(CultureInfo Culture) {
                 ? Some(UnitConverter.Default.ConvertValue(parsed.Value, parsed.UnitKey, info.QuantityInfo.BaseUnitInfo.UnitKey).ToDouble()) : None)
             || (notation is Notation.Time && s_time(Culture).Parse(held).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span)
                 ? Some(span.TotalSeconds) : None)
-            || (held.EndsWith(percent, StringComparison.Ordinal) ? Evaluated(held[..^percent.Length]).Map(value => whole * value / 100d) : None);
+            || (held.EndsWith(percent, StringComparison.Ordinal) ? Evaluated(held[..^percent.Length]).Map(value => whole / factor * value / 100d) : None);
         return (decoded.Map(Fin.Succ) || hosted).IfNone(() =>
             Evaluated(notation is Notation.Number { Suffix: var suffix } && held.EndsWith(suffix, StringComparison.Ordinal) ? held[..^suffix.Length] : held)
                 .Map(number => unit.Map(info => UnitConverter.Default.ConvertValue(number,
                     info.UnitKey, info.QuantityInfo.BaseUnitInfo.UnitKey).ToDouble()).IfNone(number))
-                .ToFin(Fault.Of(UIReason.Unreadable, text)));
+                .ToFin(Fault.Of(UIReason.Unreadable, text))).Map(value => value * factor);
     }
 
     internal Fin<Seq<double>> Read(Scale scale, Seq<double> current, string text) {

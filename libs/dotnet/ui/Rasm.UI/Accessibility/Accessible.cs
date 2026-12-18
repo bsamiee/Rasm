@@ -118,8 +118,8 @@ public closed record AccessValue {
     public string Spoken(QuantityFormat format)
         => this switch {
             Text { Value: var text } => text,
-            Ranged { Value: var value, Min: var min, Max: var max, Axis: var axis } => axis
-                .Map(held => held.Spoken((float)value, format))
+            Ranged { Value: var value, Min: var min, Max: var max, Axis: var axis, Description: var description } =>
+                (description || axis.Map(held => held.Spoken((float)value, format)))
                 .IfNone(() => ((max - min, double.IsFinite(value)) switch {
                     ( > 0d, true) => (value - min) / (max - min),
                     _ => 0d,
@@ -133,6 +133,7 @@ public closed record AccessValue {
         public Ranged(Axis axis, double value) : this(value, axis.Domain.Low, axis.Domain.High) => Axis = axis;
 
         public Option<Axis> Axis { get; private init; }
+        public Option<string> Description { get; init; }
     }
 
     public sealed record Point(PlotPlane Plane, Vector2 At) : AccessValue;

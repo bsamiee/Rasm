@@ -1,5 +1,6 @@
 using System.Globalization;
 using CsCheck;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using UnitsNet.Units;
 using Xunit;
@@ -20,6 +21,28 @@ public sealed class ScaleTests {
 
             Assert.Equal(1d.ToString(string.Create(format.Culture, $"F{places}"), format.Culture), format.Parts(scale.Notation, 274.15d).Figure, StringComparer.Ordinal);
         });
+
+    [Theory]
+    [InlineData(typeof(UnitsNet.Length), 1)]
+    [InlineData(typeof(UnitsNet.Area), 2)]
+    [InlineData(typeof(UnitsNet.Volume), 3)]
+    public void SpatialReadoutsPreserveTheMeasurementAcrossCoordinateScales(Type quantity, int power) {
+        StateShape.Value shape = Assert.IsType<StateShape.Value>(StateShape.Of(quantity));
+        Notation.Spatial spatial = Assert.IsType<Notation.Spatial>(Assert.Single(shape.Notation.ToSeq()));
+        Assert.Equal(power, spatial.Power);
+
+        Scale scale = new(spatial with { Places = Some(2) }) { Step = 1d };
+        QuantityFormat physical = new(CultureInfo.InvariantCulture);
+        QuantityFormat coordinates = physical.Rescaled(2d).Rescaled(4d);
+        double value = 1.25d * double.Pow(8d, power);
+        string label = coordinates.Write(scale.Notation, value);
+
+        Assert.Equal("1.25", coordinates.Parts(scale.Notation, value).Figure);
+        Assert.Equal(physical.Write(scale.Notation, 1.25d), label);
+        Assert.Equal(value, coordinates.Read(scale.Notation, 0d, label).ThrowIfFail());
+        Assert.Equal(value, coordinates.Read(scale.Notation, 0d, "1.25").ThrowIfFail());
+        Assert.Equal(value, coordinates.Read(scale.Notation, value * 2d, "50%").ThrowIfFail());
+    }
 
     [Fact]
     public void AnUnknownPhysicalUnitLeavesTheNumberUnscaledAndUnlabelled() {

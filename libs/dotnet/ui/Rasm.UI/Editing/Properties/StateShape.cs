@@ -191,6 +191,9 @@ public closed partial record StateShape {
                 .IfNone(() => typeof(T) switch {
                     { IsConstructedGenericType: true } optional when optional.GetGenericTypeDefinition() == typeof(Option<>)
                         => Of(optional.GenericTypeArguments[0]).Read(new Optioning<T>(objectShape)),
+                    var length when length == typeof(UnitsNet.Length) => new Value(new Notation.Spatial()) { Source = objectShape },
+                    var area when area == typeof(UnitsNet.Area) => new Value(new Notation.Spatial(2)) { Source = objectShape },
+                    var volume when volume == typeof(UnitsNet.Volume) => new Value(new Notation.Spatial(3)) { Source = objectShape },
                     var quantity when quantity.IsAssignableTo(typeof(UnitsNet.IQuantity))
                         => new Value(new Notation.Physical(UnitsNet.UnitsNetSetup.Default.Quantities.GetQuantityInfo(quantity).BaseUnitInfo.UnitKey)) { Source = objectShape },
                     var day when day == typeof(NodaTime.LocalDate) => new Value(new Notation.Time(NodaTime.Duration.FromDays(1))) { Source = objectShape },
