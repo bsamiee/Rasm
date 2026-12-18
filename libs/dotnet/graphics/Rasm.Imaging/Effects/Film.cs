@@ -85,6 +85,7 @@ public sealed record SensorNoise(
 
     public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1d));
     public Scatter HotPixels { get; init; } = new(ShortSideLength.Create(0.04f), ShortSideLength.Create(PixelExtent.Reference.Share(1d))) { Density = 0f };
+    public Option<HotPixelResponse> HotResponse { get; init; }
 
     private bool Silent => this is { Shot: 0f, Read: 0f, Row: 0f } && HotPixels.IsEmpty;
 
@@ -96,7 +97,7 @@ public sealed record SensorNoise(
               let sample = Clock.At(context)
               from hot in context.Scattered(input, HotPixels with { Seed = Seed ^ HotPixels.Seed }, NoiseSequence.SensorNoise, sample.Time)
               from pass in GrainNoise.Photon(input, Shot, Read, Chroma, context.Exposure - double.Log2((double)Iso / Default.Iso), context.Working,
-                  HashSeed.Of(NoiseSequence.SensorNoise, Seed, sample.Period), Size, Row, hot)
+                  HashSeed.Of(NoiseSequence.SensorNoise, Seed, sample.Period), Size, Row, hot, HotResponse)
               select Some<EffectResult>(pass);
 }
 

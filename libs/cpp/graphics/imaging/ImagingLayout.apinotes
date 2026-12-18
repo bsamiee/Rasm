@@ -313,7 +313,12 @@ Tags:
   - {Name: max_code, SwiftName: maxCode}
   - {Name: preserve_hue, SwiftName: preserveHue}
 - {Name: Palette_parameters, SwiftName: PaletteParameters}
-- {Name: Photon_noise_parameters, SwiftName: PhotonNoiseParameters}
+- Name: Photon_noise_parameters
+  SwiftName: PhotonNoiseParameters
+  Fields:
+  - {Name: defect_weights, SwiftName: defectWeights}
+  - {Name: defect_crosstalk, SwiftName: defectCrosstalk}
+  - {Name: defect_softness, SwiftName: defectSoftness}
 - {Name: Grain_parameters, SwiftName: GrainParameters}
 - {Name: Phosphor_mask_parameters, SwiftName: PhosphorMaskParameters}
 - {Name: Video_noise_parameters, SwiftName: VideoNoiseParameters}

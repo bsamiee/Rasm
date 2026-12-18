@@ -183,10 +183,18 @@ internal static partial class ShaderCalls {
             }).Map(parameters => parameters.Called(Named(pull, pull.Field))),
             PositionalOperation.Matte matte => Parameters.Of(bind => new Matte_parameters { table = bind(matte.Table) }).Called(Named(matte)),
             PositionalOperation.WorldPosition world => Parameters.Of(new World_position_parameters { camera = world.Camera.Parameters, axes = world.Axes }).Called(Named(world)),
-            PositionalOperation.PhotonNoise noise => Parameters.Of(bind => new Photon_noise_parameters {
-                hot = Scattering(noise.Hot, plane => bind(plane)), size = noise.Size, row = noise.Row,
-                shot = noise.Shot, read = noise.Read, mix = noise.Mix, luminance = noise.Working.Luminance, seed = noise.Seed.Parameters,
-            }).Called(Named(noise)),
+            PositionalOperation.PhotonNoise noise =>
+                from response in Fault.Unless(noise.Response.ForAll(static profile =>
+                    Vector4.GreaterThanOrEqualAll(profile.Weights, Vector4.Zero) && Vector4.LessThanOrEqualAll(profile.Weights, Vector4.One) && profile.Weights != Vector4.Zero),
+                    ImagingReason.Range, noise.Response)
+                select Parameters.Of(bind => noise.Response.Fold(
+                    new Photon_noise_parameters {
+                        hot = Scattering(noise.Hot, plane => bind(plane)), size = noise.Size, row = noise.Row,
+                        shot = noise.Shot, read = noise.Read, mix = noise.Mix, luminance = noise.Working.Luminance, seed = noise.Seed.Parameters,
+                    },
+                    static (parameters, profile) => parameters with {
+                        defect_weights = profile.Weights, defect_crosstalk = (float)profile.Crosstalk, defect_softness = (float)profile.Softness,
+                    })).Called(Named(noise)),
             PositionalOperation.Grain grain => Parameters.Of(bind => new Grain_parameters {
                 draws = grain.Draws.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), sizes = grain.Sizes, seed = grain.Seed.Parameters,
                 mix = grain.Mix, bias = grain.Bias, luminance = grain.Working.Luminance, shadows = grain.Weights.Shadows, midtones = grain.Weights.Midtones,

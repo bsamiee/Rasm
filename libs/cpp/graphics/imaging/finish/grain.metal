@@ -14,9 +14,18 @@
     const float4 noise = draws * metal::fast::sqrt(parameters.shot * metal::max(levels, 0.0F) + parameters.read);
     const int row = int(metal::floor(offset.y * pixel / metal::max(parameters.size, pixel)));
     const float band = parameters.row != 0.0F ? parameters.row * normal_draws(int4(0, row, 0, 1), field).x : 0.0F;
+    const float4 authored = float4(parameters.defect_weights);
+    const bool configured = metal::any(authored > 0.0F);
+    const float4 frequencies = configured ? authored : float4(1.0F);
+    const float3 thresholds(frequencies.x, frequencies.x + frequencies.y, metal::dot(frequencies.xyz, float3(1.0F)));
+    const float total = thresholds.z + frequencies.w;
+    const float crosstalk = configured ? parameters.defect_crosstalk : 0.1F;
+    const float softness = configured ? parameters.defect_softness : 0.25F;
     const auto hot_site = [&](const float3 held, const Scattered element, const float2 apart, const Scatter_lattice) {
-        const float weight = scatter_disc(element, apart, 0.25F, pixel) * element.gain * element.share;
-        const float3 sensel = element.draw.z < 0.25F ? float3(1.0F, 0.1F, 0.1F) : element.draw.z < 0.5F ? float3(0.1F, 1.0F, 0.1F) : element.draw.z < 0.75F ? float3(0.1F, 0.1F, 1.0F) : float3(1.0F);
+        const float weight = scatter_disc(element, apart, softness, pixel) * element.gain * element.share;
+        const float3 passed = metal::step(thresholds, float3(element.draw.z * total));
+        const float3 response = float3(1.0F, passed.xy) - passed + passed.z;
+        const float3 sensel = metal::mix(float3(crosstalk), float3(1.0F), response);
         return held + sensel * weight;
     };
     const auto hot_reach = [](const float size, const float, const Scatter_lattice) { return size; };

@@ -15,6 +15,9 @@ typedef struct Photon_noise_parameters {
     packed_float4 mix;
     packed_float3 luminance;
     metal_seed_parameters seed;
+    packed_float4 defect_weights;
+    float defect_crosstalk;
+    float defect_softness;
 } Photon_noise_parameters;
 
 typedef struct Grain_parameters {
@@ -31,7 +34,7 @@ typedef struct Grain_parameters {
     metal_seed_parameters seed;
 } Grain_parameters;
 
-static_assert(sizeof(Photon_noise_parameters) == 176U && alignof(Photon_noise_parameters) == 8U);
+static_assert(sizeof(Photon_noise_parameters) == 200U && alignof(Photon_noise_parameters) == 8U);
 static_assert(sizeof(Grain_parameters) == 88U && alignof(Grain_parameters) == 8U);
 #ifdef __METAL_VERSION__
 

@@ -127,6 +127,11 @@ public sealed record IsolationHatch(SignalLight Color, float Pitch, float Opacit
     public HatchGeometry Geometry { get; init; } = HatchGeometry.Default;
 }
 
+public sealed record HotPixelResponse(
+    [property: Description("Relative frequencies of red, green, blue, and neutral defects")] Vector4 Weights,
+    [property: Description("Share of response in the other channels of a colored defect")] Fraction Crosstalk,
+    [property: Description("Share of the defect radius that fades")] Fraction Softness);
+
 public closed record PositionalOperation {
     public sealed record Difference(PixelPass Reference, DifferenceGain Gain, float Midpoint = 0.5f, Option<DifferenceAlpha> Alpha = default) : PositionalOperation;
     public sealed record Contours(
@@ -150,7 +155,9 @@ public closed record PositionalOperation {
             });
     }
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
-    public sealed record PhotonNoise(float Shot, float Read, Vector4 Mix, Gamut Working, HashSeed Seed, float Size, float Row, PointScatter Hot) : PositionalOperation;
+    public sealed record PhotonNoise(float Shot, float Read, Vector4 Mix, Gamut Working, HashSeed Seed, float Size, float Row, PointScatter Hot) : PositionalOperation {
+        public Option<HotPixelResponse> Response { get; init; }
+    }
     public sealed record Grain(
         Option<PixelPass> Draws, Vector3 Sizes, HashSeed Seed, Vector4 Mix, float Bias, Gamut Working,
         (float Shadows, float Midtones, float Highlights) Weights, Vector2 Slopes, float Onset) : PositionalOperation;
