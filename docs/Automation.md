@@ -20,7 +20,7 @@ Each product runs as a Node process and a Swift process:
 
 ```mermaid
 flowchart LR
-    agent(["Claude Code agent"])
+    agent(["Agent"])
     node["Node server<br/>launchd agent, localhost port"]
     swift["Swift automation server<br/>the app's own executable"]
     apps(["Mac applications"])
@@ -76,10 +76,10 @@ Swift also pushes a stream the Node server keeps current: installed applications
 - `Automation/Session/SessionLifecycle.swift` quits instances
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
 - `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps
-- `Automation/Actions/StepExecution.swift` delivers each step once on one route, and its `PressSurface` judges where a press would start a window drag or resize
-- `Automation/Input/InputRoute.swift` posts input to one window, the one a step aims at or the one its focused element is drawn in, bounded by `from` and `through`
-- `Automation/Session/Standing.swift` reads pointer, front and key-focus process, and window order around each step, and repairs or names what the step disturbed
-- `Automation/Session/ForegroundGrant.swift` brings an application in front only on a `ForegroundConsent`, which `activate` and a step observing `foreground` state
+- `Automation/Actions/StepExecution.swift` delivers each step once. `PressSurface` detects presses that would drag or resize a window
+- `Automation/Input/InputRoute.swift` posts input to the specified window or the focused element’s window within the `from` and `through` bounds
+- `Automation/Session/Standing.swift` records changes to the pointer, front application, key focus, and window order during a step
+- `Automation/Session/ForegroundGrant.swift` grants foreground access when a caller requests `activate` or observes `foreground`
 - `Automation/Interface/InterfaceTree.swift` builds interface tree records from batched concurrent Accessibility reads
 - `Automation/Session/MenuNavigation.swift` reaches menu items and leaves opened panels, popovers, and dialogs shown
 - `Automation/Session/InstanceEvent.swift` lists every event a session can send
@@ -185,16 +185,17 @@ Dialogs in an attached application other than the target name `applications open
 `act` delivers each step once, to the target where it stands behind other applications:
 - Pointer and key input posts to the target's process on one route, leaving the pointer and the front application as the person has them
 - Steps without proof answer `noChangeSeen` or `unansweredMayHaveRun` and are never delivered again, as missing proof leaves delivery unknown
-- Proof waits for the target's receipt of the posted events, then `inputTiming.settle` for an interface change
-- Targets come in front only for `applications open` with `activate` and for an `act` observing `foreground`, which puts the earlier front application back
+- Pixel coordinates target a point in the window. Element references can invoke Accessibility actions directly
+- `accepted` reports action acceptance. `delivered` confirms process receipt. `change` records an observed interface change
+- `activate` brings an application forward. Observing `foreground` does so for the action and restores the previous front application
 
-Three reasons refuse input before it is posted, and each names its next call:
+Input can stop before delivery when it would interfere with another action.
 
-| [INDEX] | [REASON]             | [REFUSES]                                                                        | [NEXT_CALL]                                          |
-| :-----: | :------------------- | :------------------------------------------------------------------------------- | :--------------------------------------------------- |
-|  [01]   | `startsWindowDrag`   | Press on a title bar, toolbar background, or window edge that no control answers | `press` with `to` a frame, or a control by reference |
-|  [02]   | `hardwareButtonHeld` | Press while the person holds a pointer button, whose drag it would join          | Same step again                                      |
-|  [03]   | `foregroundRequired` | Menu bar of an application behind, which opens for the front application alone   | `act` observing `foreground`                         |
+| [INDEX] | [REASON]             | [REFUSES]                                      | [NEXT_CALL]                     |
+| :-----: | :------------------- | :--------------------------------------------- | :------------------------------ |
+|  [01]   | `startsWindowDrag`   | Press on a draggable background or window edge | Set the frame or name a control |
+|  [02]   | `hardwareButtonHeld` | Press while the user holds a pointer button    | Retry after release             |
+|  [03]   | `foregroundRequired` | Access to a background application’s menu bar  | `act` observing `foreground`    |
 
 `ActionRunner` reads a `Standing` before and after each step, and `disturbed` in its outcome lists each invariant the step broke:
 
@@ -227,5 +228,5 @@ Each kind of change has one place:
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
 - Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
 - New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
-- New failure reason -> case and suggestion in `AutomationError.swift`, `ACTIONABLE` row in `errors.ts`, and its next call in `tools.ts`, in one commit
+- Failure reasons pair a case in `AutomationError.swift` with an `ACTIONABLE` suggestion in `errors.ts` and a next call in `tools.ts`
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`
