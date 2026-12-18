@@ -53,9 +53,7 @@ public static class Solutions {
             from watched in HostEvent.Of<SolutionExceptionEventArgs>(handler => document.Solution.SolutionFaulted += handler, handler => document.Solution.SolutionFaulted -= handler)
                 .Choose(args => Conversions.Present(args.Solution.Token == token, Error.New(args.Exception)))
                 .Subscribe(faults.Enqueue)
-            from started in (document.State is DocumentState.Inert
-                    ? IO.lift(() => document.Solution.StartWait(source, mode))
-                    : IO.liftAsync(() => document.Solution.Start(source, mode)))
+            from started in IO.liftAsync(() => document.Solution.Start(source, mode))
                 .Map(static solution => Optional(solution))
                 | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<Solution>.None))
             from stopped in IO.lift(Error () => caller.IsCancellationRequested ? Errors.Cancelled
