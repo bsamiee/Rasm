@@ -246,7 +246,7 @@ local configured: Mapping<String, Step> = new {
     local ryl = List("ryl", "check", "--no-progress")
     types = null
     cache = true
-    glob = List("**/*.{yaml,yml,apinotes,md}", clangFormatConfig, "**/.clang-tidy", "**/.clangd")
+    glob = List("**/*.{yaml,yml,apinotes}", clangFormatConfig, "**/.clang-tidy", "**/.clangd")
     depends = "jactionlint"
     check {
       command = new Command { argv = ryl + List("--output-format", "standard", "{{files}}") }

@@ -193,7 +193,7 @@ Owners in order: compiler warnings of `.config/cmake/package.cmake`, clang-tidy 
 ### [04.8]-[CROSS_LANGUAGE]
 
 Checkers reading every language own facts no one file shows:
-- `jscpd` matches token runs across source, tests, and CSS, and outside tests compares structure with local names and literals normalized
+- `jscpd` compares syntax trees with local names and literals normalized
 - `nx conformance:check` reports dependency, target, and package export defects from the project graph
 - Ruff, rustc, and Clippy keep the invisible code points they report in their own language (zero width space, bidirectional controls)
 

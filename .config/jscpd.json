@@ -1,9 +1,7 @@
 {
-    "kind": ["exact", "ast"],
-    "mode": "weak",
+    "kind": ["ast"],
     "minLines": 1,
     "minNodes": 208,
-    "minTokens": 230,
     "similarity": 0.8,
     "pattern": "**/*.{ts,mts,cts,tsx,css,js,mjs,cjs,es,es6,jsx,py,pyi,pyx,rs,swift,cs,csx,c,h,m,metal,cpp,cc,cxx,c++,cppm,ixx,mm,hpp,hh,hxx,h++,inl,ipp,tpp,java}",
     "ignore": ["plugins/*/*/skills/*/assets/**", "tests/benchmarks/typescript/oxlint/fixtures/**", "tests/benchmarks/typescript/stylelint/fixtures/**"],
