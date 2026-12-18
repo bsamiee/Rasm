@@ -121,16 +121,16 @@ internal static class Marks {
                 Some: shown => Stamp(canvas, pass, layout, shown.Icon, SKRect.Create(diameter, diameter)),
                 None: () => Disc(canvas, diameter)))).Map(image => PaintCache.Recorded(Reach(placed.Map(static sprite => sprite.At), diameter), recording => placed.Iter(sprite => {
                     float shrunk = sprite.Diameter / (diameter * scale);
+                    SKColorF ink = (from at in sprite.Value
+                                    where at is >= 0f and <= 1f
+                                    from stops in ramp
+                                    from mapped in stops[Step(at)]
+                                    select mapped).IfNone(color);
                     using SKAutoCanvasRestore turned = new(recording);
                     recording.Translate(sprite.At);
                     recording.RotateDegrees(sprite.Degrees);
                     recording.DrawImage(image, SKRect.Create(-sprite.Diameter / 2f, -sprite.Diameter / 2f, image.Width * shrunk, image.Height * shrunk),
-                        new SKSamplingOptions(SKFilterMode.Linear),
-                        pass.Cache.Solid((from at in sprite.Value
-                                          where at is >= 0f and <= 1f
-                                          from stops in ramp
-                                          from mapped in stops[Step(at)]
-                                          select mapped).IfNone(color).WithAlpha(color.Alpha * sprite.Opacity), layout.Style.Cascaded.Blend));
+                        new SKSamplingOptions(SKFilterMode.Linear), pass.Cache.Solid(ink.WithAlpha(ink.Alpha * sprite.Opacity), layout.Style.Cascaded.Blend));
                 })));
     }
 
