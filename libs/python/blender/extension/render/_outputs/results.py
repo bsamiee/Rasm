@@ -210,7 +210,7 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
                     .map(lambda _: path)
                 )
 
-        return self.target.to_result_with(partial(Fault.of, Reason.UNMET, scene, member="pre-operator render target slot")).bind(selected)
+        return self.target.to_result_with(partial(Fault.of, Reason.UNMET, scene, member="render target slot")).bind(selected)
 
     def saved(self, scene: bpy.types.Scene, path: Path) -> Outcome[Path]:
         """Retains a borrowed native slot or one authoritative multilayer scene receipt."""
@@ -235,7 +235,7 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
                 ).held(scene.render.image_settings) as formatted:
                     return formatted.bind(lambda _: self.exported(scene, path))
             case _:
-                return self.written.to_result_with(partial(Fault.of, Reason.UNMET, scene, member="pre-operator target or native written receipt")).bind(lambda produced: produced[0].bind(copied))
+                return self.written.to_result_with(partial(Fault.of, Reason.UNMET, scene, member="render target slot or native written receipt")).bind(lambda produced: produced[0].bind(copied))
 
     def codes(self, scene: bpy.types.Scene, frame: _Frame, folder: Path, identity: Identity) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
         """Reads finished native file codes, exporting a no-write preview under captured native formation."""
@@ -384,10 +384,9 @@ class _RenderOrigins:
 
     @contextmanager
     def requested(self, scene: bpy.types.Scene, layer: Option[str], files: Option[_Receipt], *, animation: bool, review: bool) -> Generator[None]:
-        """Owns the native receipt and borrows a review slot for interactive renders."""
+        """Owns the native receipt and declares whether the render is reviewed."""
         key, prior = scene.session_uid, self.requests.get(scene.session_uid)
-        target = built("RENDER_RESULT").to_option().bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image, slot))) if review else NOTHING
-        self.requests[key] = _Job(target=target, layer=layer, files=files, animation=animation, review=review)
+        self.requests[key] = _Job(target=NOTHING, layer=layer, files=files, animation=animation, review=review)
         with ExitStack() as scope:
             match prior:
                 case None:
@@ -416,7 +415,12 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
     def opened(scene: bpy.types.Scene) -> Outcome[None]:
         match service.requests.get(scene.session_uid):
             case _Job() as job if scene.session_uid not in intermediates:
-                service.pending[scene.session_uid] = job
+                target = (
+                    option.of_optional(scene.render_image).bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image, slot)))
+                    if job.review
+                    else NOTHING
+                )
+                service.pending[scene.session_uid] = msgspec.structs.replace(job, target=target)
         return Ok(None)
 
     def captured(scene: bpy.types.Scene) -> Outcome[None]:
@@ -571,11 +575,6 @@ def intermediate(identity: Identity, scene: bpy.types.Scene) -> Generator[None]:
         yield
 
 
-def built(kind: ResultKind) -> Outcome[bpy.types.Image]:
-    """Returns Render Result or shared compositor Viewer image, or absent fault before Blender creates it."""
-    return next((Some(image) for image in bpy.data.images if image.type == kind), NOTHING).to_result_with(partial(Fault.of, Reason.ABSENT, type(bpy.data.images), member=kind))
-
-
 def animation_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
     """Reads native animation paths, preserving each configured individual camera view."""
     render = scene.render
@@ -698,7 +697,6 @@ __all__ = [
     "ResultRead",
     "Written",
     "animation_files",
-    "built",
     "combined",
     "intermediate",
     "rewrite",

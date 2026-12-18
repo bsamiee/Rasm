@@ -20,7 +20,7 @@ from ...data._lifecycle.events import updated
 from ...data._lifecycle.identity import Identity
 from ...data._lifecycle.registration import Acquisitions, Declaration, Handler, Resource, Timer
 from ...ui._elements.panels import Preference
-from .._outputs.results import built, INTERMEDIATES
+from .._outputs.results import INTERMEDIATES
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -85,15 +85,15 @@ class Request:
 
 
 class Backlog:
-    """Registered feeds, requests in arrival order, and last user render slot."""
+    """Registered feeds, requests in arrival order, and each scene's last user render slot."""
 
-    __slots__ = ("feeds", "requests", "slot")
+    __slots__ = ("feeds", "requests", "slots")
 
     def __init__(self, *, feeds: Iterable[Feed] = ()) -> None:
         """Holds feeds with no request and no render slot."""
         self.feeds: list[Feed] = list(feeds)
         self.requests: dict[tuple[Option[Feed], Hashable], Request] = {}
-        self.slot: Option[int] = NOTHING
+        self.slots: dict[int, int] = {}
 
     @property
     def jobs(self) -> tuple[tuple[Feed, Job], ...]:
@@ -310,33 +310,28 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
                 ),
             )).map(lambda _: None)
 
-        match context.window_manager:
-            case bpy.types.WindowManager(is_interface_locked=False) as manager:
-                shifted = backlog.slot.map(lambda slot: built("RENDER_RESULT").map(lambda image: image.render_slots.active_index != slot)).default_value(Ok(False))
-                identity.reports.faulted(shifted.bind(lambda held: Ok(None) if held else stepped(manager)))
-                return Ok(Some(self.interval))
+        match context.window_manager, context.scene:
+            case bpy.types.WindowManager(is_interface_locked=False) as manager, bpy.types.Scene() as scene:
+                image, slot = scene.render_image, backlog.slots.get(scene.session_uid)
+                shifted = image is not None and slot is not None and image.render_slots.active_index != slot
+                identity.reports.faulted(Ok(None) if shifted else stepped(manager))
             case _:
-                return Ok(Some(self.interval))
+                pass
+        return Ok(Some(self.interval))
 
     # --- [REGISTRATION]
 
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
-        """Builds the backlog cell, budget preference, timer, and the deferred record of each finished user render's shown slot.
+        """Builds the backlog, budget, timer, and scene-local render slot tracking."""
 
-        Args:
-            identity: Extension with reports running deferred main-thread writes.
+        def completed(scene: bpy.types.Scene) -> Outcome[None]:
+            match scene.render_image:
+                case bpy.types.Image() as image if scene.session_uid not in INTERMEDIATES[identity]:
+                    BACKLOG[identity].slots[scene.session_uid] = image.render_slots.active_index
+            return Ok(None)
 
-        Yields:
-            State cell, preference, and event rows.
-        """
-
-        def remembered(image: bpy.types.Image) -> Option[str]:
-            BACKLOG[identity].slot = option.of_optional(image.render_slots.active_index)
-            return NOTHING
-
-        with identity.reports.deferred(lambda: built("RENDER_RESULT").map(remembered)) as remember:
-            yield (BACKLOG, self.preference, Timer(body=partial(self.ticked, identity)), Handler(handlers=bpy.app.handlers.render_complete, body=lambda: Ok(remember())))
+        yield (BACKLOG, INTERMEDIATES, self.preference, Timer(body=partial(self.ticked, identity)), Handler(handlers=bpy.app.handlers.render_complete, body=completed))
 
 
 class PreviewFeed(msgspec.Struct, frozen=True, kw_only=True):

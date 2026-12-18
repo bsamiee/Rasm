@@ -34,7 +34,7 @@ from ...data._rna.descriptors import converted_value, Descriptor, Value, written
 from ...data._rna.paths import rooted
 from ...data._rna.properties import case_choices, choices
 from .._color.spaces import viewed
-from .results import built, CompletedRender, RENDER_ORIGINS, ResultKind
+from .results import CompletedRender, RENDER_ORIGINS, ResultKind
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -250,16 +250,18 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return joined(selected, source.read(view=properties.selected_view), source.encoding)
 
-        def native(native: bpy.types.Image) -> Outcome[ImageFile]:
-            space = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR if native.use_view_as_render else PyOpenColorIO.ROLE_DATA).getName()
-            formation = rooted(bpy.types.Scene, call.context).map(lambda scene: Some(viewed(scene))) if native.use_view_as_render else Ok(NOTHING)
-            return joined(image, read(native, space), captured_scene_source(config, space), formation)
+        def native(scene: bpy.types.Scene) -> Outcome[ImageFile]:
+            def opened(viewer: bpy.types.Image) -> Outcome[ImageFile]:
+                space = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR if viewer.use_view_as_render else PyOpenColorIO.ROLE_DATA).getName()
+                return joined(image, read(viewer, space), captured_scene_source(config, space), Ok(Some(viewed(scene)) if viewer.use_view_as_render else NOTHING))
+
+            return option.of_optional(scene.viewer_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="viewer_image")).bind(opened)
 
         return (
             (
                 self.selected(call.identity, call.context).bind(rendered)
                 if properties.source == "RENDER_RESULT"
-                else built("COMPOSITING").bind(native)
+                else rooted(bpy.types.Scene, call.context).bind(native)
                 if properties.selected_view.is_none()
                 else Error(Fault.of(Reason.OUTSIDE, properties.source, properties.selected_view, member="owned render for camera view selection"))
             )

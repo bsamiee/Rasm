@@ -236,7 +236,6 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         identity, record, day = call.identity, call.properties, today()
 
         def scene_render(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Done]:
-            images = tuple(image for image in bpy.data.images if image.type == "RENDER_RESULT")
             member = chosen.default_value(scene.name)
 
             def prepared(captured: Snapshot, versioned: tuple[int, OutputPath]) -> Outcome[None]:
@@ -277,7 +276,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     rollback.callback(written, slots, ("active_index",), slots.active_index)
                     match TargetSlot[record.slot]:
                         case TargetSlot.DISPLAYED:
-                            return option.of_optional(slots.active).to_result_with(lambda: Fault.of(Reason.ABSENT, image, member="render_slots.active")).bind(renamed)
+                            return option.of_optional(slots.active).map(renamed).default_value(Ok(None))
                         case TargetSlot.NEW:
                             return catch(slots.new, exception=RuntimeError)(name=title).map_error(partial(Fault.of, Refusal.REFUSED, f"{image!r}.render_slots.new")).bind(partial(added, image))
 
@@ -289,7 +288,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     rollback.callback(dropped, image, slot)
                     return written(image.render_slots, ("active",), slot).map(lambda _: None)
 
-                return accumulated(map(changed, images)).map(lambda _: None)
+                return option.of_optional(scene.render_image).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="render_image")).bind(changed)
 
             def dropped(image: bpy.types.Image, slot: bpy.types.RenderSlot) -> Outcome[None]:
                 return (
