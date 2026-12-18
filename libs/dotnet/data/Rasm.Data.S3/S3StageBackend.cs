@@ -330,12 +330,14 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
                     HashMap<DigestKind, ContentDigest>(),
                     Some(condition)).Whole());
 
-        internal IO<T> Run<T>(IO<T> body, IO<Unit>? completed = null) => IO.liftVAsync(env => RunAsync(body, completed ?? IO.pure(unit), env.Token));
+        internal IO<T> Run<T>(IO<T> body, IO<Unit>? completed = null)
+            => IO.liftVAsync(env => Interlocked.CompareExchange(ref _busy, 1, 0) is 0
+                ? RunAsync(body, completed ?? IO.pure(unit), env.Token)
+                : IO.fail<T>(Fault.Of(DataReason.Contended, Key)).RunAsync(env.Token));
 
         private async ValueTask<T> RunAsync<T>(IO<T> body, IO<Unit> completed, CancellationToken token) {
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime);
-            await IO.lift(Fault.Unless(Interlocked.CompareExchange(ref _busy, 1, 0) is 0, DataReason.Contended, Key)).RunAsync(token).ConfigureAwait(false);
             try {
+                using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime);
                 await IO.lift(Fault.Unless(Active, DataReason.Contended, Key)).RunAsync(token).ConfigureAwait(false);
                 return await body.RunAsync(linked.Token).ConfigureAwait(false);
             } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested && !token.IsCancellationRequested) {
