@@ -88,7 +88,15 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
         public bool Solid { get; init; }
         public bool SplitsAtTangents { get; init; } = true;
 
-        internal bool Managed => Held.IsEmpty && !Solid && SplitsAtTangents && Start.Managed && End.Managed;
+        internal bool Managed => Held.IsEmpty && SplitsAtTangents && Start.Managed && End.Managed && (!Solid || !Native.Available);
+
+        internal IO<Seq<Brep>> Finished(Conditions conditions, Seq<Brep> pieces)
+            => Solid
+                ? Scopes.Transfer(pieces.Map(piece => piece.IsSolid
+                    ? BrepEdit.Outward(piece)
+                    : Scopes.Transfer(Scopes.Acquired(IO.pure(piece)).Bind(new BrepEdit.Cap().Stepped(conditions).Run).Bracket(),
+                        static capped => Calls.Accepted(() => (capped.IsSolid, capped)))))
+                : IO.pure(pieces);
     }
 
     public sealed record Ruled : Loft;
@@ -121,7 +129,8 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                             Brep.CreateFromLoftRefit(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle, refit.Accuracy)),
                         (true, true, _) or (false, _, _) => Lofted(conditions, loft, sections, start, end),
                     }
-                    select made,
+                    from finished in loft.Finished(conditions, made)
+                    select finished,
                 (Ruled, [var first, var second]) => Scopes.Acquired(Calls.Of(() => NurbsSurface.CreateRuledSurface(first, second)))
                     .Bind(static surface => Calls.Of(() => Brep.CreateFromSurface(surface))).Map(static brep => Seq(brep)).Bracket(),
                 (Developable { Rulings: DevelopableRulings.Density density }, [var first, var second]) =>

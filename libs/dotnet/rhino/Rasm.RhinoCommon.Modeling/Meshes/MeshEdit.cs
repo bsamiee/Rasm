@@ -196,18 +196,19 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         }
 
         private IO<Mesh> Restored(Mesh prior, Mesh made, int level, bool precise)
-            => from naked in IO.lift(made.GetNakedEdgePointStatus)
+            => from naked in IO.lift(prior.GetNakedEdgePointStatus)
                let corners = toHashMap(Scheme is Refinement.Loop
                    ? Enumerable.Range(0, prior.Vertices.Count).DistinctBy(index => prior.Vertices[index]).Index()
                    : Enumerable.Range(0, prior.Vertices.Count).Select(source => (Index: made.Vertices.Count - prior.Vertices.Count + source, Item: source)))
                let textured = made.TextureCoordinates.Count > 0
                from widened in IO.lift(() => made.Vertices.UseDoublePrecisionVertices |= precise)
-               from restored in IO.lift(Fault.Unless(
-                   corners.Filter((index, _) => naked[index]).ForAll((index, source) => made.Vertices.SetVertex(index, prior.Vertices.Point3dAt(source))
-                       && (!textured || made.TextureCoordinates.SetTextureCoordinate(index, prior.TextureCoordinates[source])))
-                   && (!precise || naked.Index().Where(pair => pair.Item && !corners.ContainsKey(pair.Index))
+               from restored in IO.lift(() => Fault.Unless(
+                   corners.Filter((_, source) => naked[source]).ForAll((index, source) => made.Vertices.SetVertex(index, prior.Vertices.Point3dAt(source))
+                       && (!textured || made.TextureCoordinates.SetTextureCoordinate(index, prior.TextureCoordinates[source]))), RhinoReason.Declined, level))
+               from midpoints in IO.lift(() => Fault.Unless(
+                   !precise || made.GetNakedEdgePointStatus().Index().Where(pair => pair.Item && !corners.ContainsKey(pair.Index))
                        .Select(pair => (pair.Index, Ends: made.Vertices.GetConnectedVertices(pair.Index).Where(corners.ContainsKey).Select(end => prior.Vertices.Point3dAt(corners[end])).ToArray()))
-                       .ToArray().All(edge => edge.Ends is [var a, var b] && made.Vertices.SetVertex(edge.Index, (a + b) / 2d))), RhinoReason.Declined, level))
+                       .ToArray().All(edge => edge.Ends is [var a, var b] && made.Vertices.SetVertex(edge.Index, (a + b) / 2d)), RhinoReason.Declined, level))
                from rebuilt in IO.lift(made.RebuildNormals)
                select made;
     }

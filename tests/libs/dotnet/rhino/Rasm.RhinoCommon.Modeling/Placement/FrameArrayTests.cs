@@ -102,11 +102,12 @@ public sealed class FrameArrayTests {
     public void ASaddleRailDistributesItsFrameTwistThroughItsSeam()
         => ModelGrid.Rigid.Select(Gen.Int[1, 4]).Sample(static (place, rise) => {
             const int Samples = 24;
-            using Curve path = Curve.CreateInterpolatedCurve(Enumerable.Range(0, Samples).Select(step => {
+            Point3d[] points = [.. Enumerable.Range(0, Samples).Select(step => {
                 double angle = step * double.Tau / Samples;
                 (double sin, double cos) = double.SinCos(angle);
                 return place * new Point3d(20d * cos, 12d * sin, rise * double.Sin(2d * angle));
-            }), 3, CurveKnotStyle.ChordPeriodic);
+            })];
+            using Curve path = Curve.CreateInterpolatedCurve(points.Append(points[0]), 3, CurveKnotStyle.ChordPeriodic);
             Assert.NotNull(path);
             Assert.True(path.IsClosed);
             Spacing.Count spacing = new(96);

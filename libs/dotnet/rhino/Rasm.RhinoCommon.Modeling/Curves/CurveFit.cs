@@ -1,3 +1,5 @@
+using MathNet.Numerics;
+using MathNet.Numerics.RootFinding;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -21,7 +23,15 @@ public sealed partial class ParabolaPoint {
 public closed record CatenaryShape {
     public sealed record Through(Point3d Point) : CatenaryShape;
 
-    public sealed record Length(double Value) : CatenaryShape;
+    public sealed record Length(double Value) : CatenaryShape {
+        internal double Scale(double chord, double span) {
+            double slack = double.Sqrt((Value - chord) / span) * double.Sqrt((Value + chord) / span);
+            double ratio = double.Hypot(1d, slack);
+            double lower = double.Asinh(slack);
+            double halfWidth = Brent.FindRoot(t => double.Sinh(t) / t - ratio, lower, 2d * lower, Precision.DoublePrecision);
+            return span / (2d * halfWidth);
+        }
+    }
 
     public sealed record Parameter(double Value) : CatenaryShape;
 
@@ -115,6 +125,9 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
                     > 0d and < double.PositiveInfinity and var span => Fin.Succ(span),
                     var span => Fault.Of(RhinoReason.OutOfRange, span),
                 })
+                let span = Vector3d.CrossProduct(end - start, catenary.Axis).Length / catenary.Axis.Length
+                from valid in IO.lift(Fault.Unless(catenary.Shape is not CatenaryShape.Length arc
+                    || (arc.Value > chord && double.IsFinite(arc.Value) && span is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, catenary.Shape))
                 let normalized = Transform.Scale(start, 1d / chord)
                 let restored = Transform.Scale(start, chord)
                 from made in Calls.Of(() => {
@@ -126,7 +139,7 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
                     Curve curve = catenary.Shape switch {
                         CatenaryShape.Through through => Curve.CreateCatenaryCurveThroughPoint(start, near, catenary.Axis, normalized * through.Point,
                             catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
-                        CatenaryShape.Length arc => Curve.CreateCatenaryCurveFromLength(start, near, catenary.Axis, arc.Value / chord,
+                        CatenaryShape.Length arc => Curve.CreateCatenaryCurveFromParameter(start, near, catenary.Axis, arc.Scale(chord, span) / chord,
                             catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
                         CatenaryShape.Parameter shape => Curve.CreateCatenaryCurveFromParameter(start, near, catenary.Axis, shape.Value / chord,
                             catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
