@@ -41,11 +41,17 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     [InlineData(false)]
     [InlineData(true)]
     public async Task TheSemicircularFlyoutUsesTheFirstPickAsTheFootOrMiddleAndEndsOnTheSecondPick(bool centered) {
-        string options = centered ? "_Type=_Semicircular _BothSides=_Yes" : "_Type=_Semicircular";
-        XElement button = Assert.Single(session.File.Descendants("macro_item"), row => row.Element("script")?.Value.EndsWith(options, StringComparison.Ordinal) is true);
-        string script = Assert.Single(button.Elements("script")).Value;
-        string help = centered ? "Semicircular, from the middle of its span" : "Half circle on the span";
-        Assert.Contains(button.Descendants("help_text"), text => string.Equals(text.Value, help, StringComparison.Ordinal));
+        XElement[] toolbars = [.. session.File.Descendants("tool_bar")];
+        XElement toolbar = Assert.Single(toolbars, static row => string.Equals(row.Element("text")?.Value, nameof(Arches), StringComparison.Ordinal));
+        XElement circular = Assert.Single(toolbar.Elements("tool_bar_item"),
+            static row => string.Equals(row.Element("text")?.Value, nameof(ArchFamily.Circular), StringComparison.Ordinal));
+        Guid flyoutId = (Guid)Assert.Single(circular.Elements("link"));
+        XElement flyout = Assert.Single(toolbars, row => (Guid?)row.Attribute("guid") == flyoutId);
+        XElement semicircular = Assert.Single(flyout.Elements("tool_bar_item"),
+            static row => string.Equals(row.Element("text")?.Value, nameof(ArchType.Semicircular), StringComparison.Ordinal));
+        Guid macroId = (Guid)Assert.Single(semicircular.Elements(centered ? "right_macro_id" : "left_macro_id"));
+        XElement macro = Assert.Single(session.File.Descendants("macro_item"), row => (Guid?)row.Attribute("guid") == macroId);
+        string script = Assert.Single(macro.Elements("script")).Value;
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
 
         await RhinoHost.RunAsync(RhinoHost.Native(

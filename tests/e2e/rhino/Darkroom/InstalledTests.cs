@@ -28,7 +28,8 @@ public sealed class InstalledTests(ITestOutputHelper output) {
 
         output.WriteLine(await desktop.RenderAsync("job", job, cancellation));
         Assert.Equal(before, Desktop.Digest(copy));
-        await VerifyFramesAsync(desktop.Root, "animated", "job", phases, cancellation);
+        string[] replayed = await VerifyFramesAsync(desktop.Root, "animated", "job", phases, cancellation);
+        Assert.Equal(images.Order(StringComparer.Ordinal), replayed.Order(StringComparer.Ordinal), StringComparer.Ordinal);
     }
 
     [Fact]

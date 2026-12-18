@@ -53,49 +53,62 @@ public sealed class KeptFrameTests(Studio studio) {
     }
 
     [Fact]
-    public async Task AFeatheredRepairKeepsThePriorPrintAndProxyAndPublishesTheNewStampWithTheNewPixels() {
+    public async Task AFeatheredRepairKeepsThePriorPrintAndSplicesTheGuideWithoutColorBlending() {
         QueuedRender entry = QueuedRender.Of(new RenderView.Active());
         (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(entry);
         Rectangle region = new(13, 11, 48, 36);
+        Rectangle tileBounds = new(System.Drawing.Point.Empty, region.Size);
         ReadOnlyMemory<Vector4> colors = PixelSamples.Create(region.Width, region.Height,
             static p => new Vector4(8f + p.X / 16f, 4f + p.Y / 16f, 2f, 1f));
         ReadOnlyMemory2D<float> patch = colors.Cast<Vector4, float>().AsMemory2D(region.Height, region.Width * 4);
+        float[] distances = [.. Enumerable.Range(0, region.Width * region.Height).Select(static pixel => 64f + pixel / 64f)];
+        ReadOnlyMemory2D<float> distancePatch = new(distances, region.Height, region.Width);
+        const RenderWindow.StandardChannels Depth = RenderWindow.StandardChannels.DistanceFromCamera;
         const int Feather = 8;
-        (Guid id, Memory2D<float> original, Memory2D<float> thumbnail) = await RhinoHost.RunAsync((
+        (Guid id, Memory2D<float> original, Memory2D<float> originalDepth, Memory2D<float> thumbnail, Memory2D<float> thumbnailDepth) = await RhinoHost.RunAsync((
             from found in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Print)
             from prior in use(IO.lift(found.ToFin(Error.New("No original print"))))
             from printed in prior.Read(RenderWindow.StandardChannels.RGBA)
+            from depth in prior.Read(Depth)
             from small in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Picture)
             from proxy in use(IO.lift(small.ToFin(Error.New("No original proxy"))))
             from shrunk in proxy.Read(RenderWindow.StandardChannels.RGBA)
+            from shrunkDepth in proxy.Read(Depth)
             from added in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from stamp in DocumentEvents.Stamp(doc)
             from sized in IO.lift(camera.Sized(region.Size))
             from tile in RenderFrame.Create(doc, sized)
-            from painted in tile.Write(RenderWindow.StandardChannels.RGBA, new Rectangle(System.Drawing.Point.Empty, region.Size), patch)
+            from channels in tile.Add(prior.Channels)
+            from painted in tile.Write(RenderWindow.StandardChannels.RGBA, tileBounds, patch)
+            from ranged in tile.Write(Depth, tileBounds, distancePatch)
             from repaired in use(KeptFrames.Patch(entry.Id, 0, prior, tile, region, 32, Some(stamp), feather: Feather))
-            select (added, printed, shrunk)).OnMainThread);
+            select (added, printed, depth, shrunk, shrunkDepth)).OnMainThread);
 
-        Seq<(KeptSize size, Memory2D<float> earlier, Memory2D<float> later, Option<DocumentStamp> Old, Option<DocumentStamp> New, Option<DocumentStamp> stamp)> reopened =
-            await RhinoHost.RunAsync(toSeq(KeptSize.Items).MapM(size => (
+        var reopened = await RhinoHost.RunAsync(toSeq(KeptSize.Items).MapM(size => (
             from old in KeptFrames.Find(doc, entry.Id, 0, size, KeptSlot.Previous)
             from previous in use(IO.lift(old.ToFin(Error.New($"No previous {size}"))))
             from earlier in previous.Read(RenderWindow.StandardChannels.RGBA)
+            from earlierDepth in previous.Read(Depth)
             from fresh in KeptFrames.Find(doc, entry.Id, 0, size)
             from current in use(IO.lift(fresh.ToFin(Error.New($"No current {size}"))))
             from later in current.Read(RenderWindow.StandardChannels.RGBA)
+            from laterDepth in current.Read(Depth)
             from stamp in KeptFrames.Stamp(entry.Id, 0, size)
-            select (size, earlier, later, Old: previous.Stamp, New: current.Stamp, stamp)).Bracket()).OnMainThread);
+            select (Size: size, Earlier: earlier, Later: later, EarlierDepth: earlierDepth, LaterDepth: laterDepth, Old: previous.Stamp, New: current.Stamp, Stamp: stamp))
+            .Bracket()).OnMainThread);
 
         Assert.All(reopened, row => {
             Assert.False(Assert.Single(row.Old.ToSeq()).Objects.ContainsKey(id));
             Assert.True(Assert.Single(row.New.ToSeq()).Objects.ContainsKey(id));
-            Assert.True(Assert.Single(row.stamp.ToSeq()).Objects.ContainsKey(id));
-            Memory2D<float> before = row.size == KeptSize.Picture ? thumbnail : original;
-            Assert.Equal(before.ToArray(), row.earlier.ToArray());
+            Assert.True(Assert.Single(row.Stamp.ToSeq()).Objects.ContainsKey(id));
+            (Memory2D<float> before, Memory2D<float> beforeDepth) = row.Size == KeptSize.Picture ? (thumbnail, thumbnailDepth) : (original, originalDepth);
+            Assert.Equal(before.ToArray(), row.Earlier.ToArray());
+            Assert.Equal(beforeDepth.ToArray(), row.EarlierDepth.ToArray());
         });
-        Assert.NotEqual(thumbnail.ToArray(), Assert.Single(reopened, static row => row.size == KeptSize.Picture).later.ToArray());
-        Memory2D<float> print = Assert.Single(reopened, static row => row.size == KeptSize.Print).later;
+        Assert.NotEqual(thumbnail.ToArray(), Assert.Single(reopened, static row => row.Size == KeptSize.Picture).Later.ToArray());
+        var restored = Assert.Single(reopened, static row => row.Size == KeptSize.Print);
+        Memory2D<float> print = restored.Later;
+        Memory2D<float> currentDepth = restored.LaterDepth;
         int middle = region.Height / 2;
         float[] ramp = [.. Enumerable.Range(0, Feather + 1).Select(x => {
             int lane = (region.X + x) * 4;
@@ -111,6 +124,7 @@ public sealed class KeptFrameTests(Studio studio) {
         Assert.All(Enumerable.Range(1, Feather / 2 - 1), i => Assert.True(ramp[i] < (float)i / Feather));
 
         Assert.Equal((original.Width, original.Height), (print.Width, print.Height));
+        Assert.Equal((original.Width, original.Height), (currentDepth.Width, currentDepth.Height));
         Assert.All(Enumerable.Range(0, original.Height * original.Width / 4), pixel => {
             (int y, int x) = int.DivRem(pixel, original.Width / 4);
             int inset = int.Min(int.Min(x - region.Left, region.Right - 1 - x), int.Min(y - region.Top, region.Bottom - 1 - y));
@@ -119,6 +133,8 @@ public sealed class KeptFrameTests(Studio studio) {
             Vector4 paint = inset <= 0 ? prior : colors.Span[(y - region.Top) * region.Width + x - region.Left];
             Vector4 expected = inset is <= 0 or >= Feather ? paint : Vector4.Lerp(prior, paint, ramp[inset]);
             Expect.Close(expected, actual, inset <= 0 ? 0f : 1e-5f);
+            Assert.Equal(region.Contains(x, y) ? distances[(y - region.Top) * region.Width + x - region.Left] : originalDepth.Span[y, x * 4],
+                currentDepth.Span[y, x * 4]);
         });
     }
 
@@ -133,6 +149,7 @@ public sealed class KeptFrameTests(Studio studio) {
             let area = new Rectangle(System.Drawing.Point.Empty, size)
             from sized in IO.lift(camera.Sized(size))
             from canvas in RenderFrame.Create(doc, sized)
+            from channels in canvas.Add(original.Channels)
             from colors in Seq(Vector4.UnitX + Vector4.UnitW, Vector4.UnitY + Vector4.UnitW).MapM(color =>
                 canvas.Write(RenderWindow.StandardChannels.RGBA, area, PixelSamples.Create(size.Width, size.Height, _ => color)
                     .AsMemory().Cast<Vector4, float>().AsMemory2D(size.Height, size.Width * 4))
