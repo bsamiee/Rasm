@@ -292,7 +292,7 @@ public static class Viewports {
            from measured in Fault.Unless(current is { Width: > 0, Height: > 0 } && port is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, (current, port))
            from framed in OperatingSystem.IsMacOS()
                ? Framed(view, current, port)
-               : Try.lift(fun(() => { view.Size += port - current; })).Run()
+               : Try.lift(() => { view.Size += port - current; }).Run()
            from sized in Fault.Unless(view.MainViewport.Size == port, RhinoReason.Declined, (view.RuntimeSerialNumber, port))
            select sized;
 
@@ -304,7 +304,7 @@ public static class Viewports {
            let grown = new CGSize((port.Width - current.Width) * scale, (port.Height - current.Height) * scale)
            let frame = window.Frame
            let target = new CGRect(frame.X, frame.Y - grown.Height, frame.Width + grown.Width, frame.Height + grown.Height)
-           from framed in Try.lift(fun(() => window.SetFrame(target, display: true))).Run()
+           from framed in Try.lift(() => window.SetFrame(target, display: true)).Run()
            select framed;
 
     internal static unsafe Option<nint> Content(RhinoView view) => Native.Value<nint>(view, content => HostNative.rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();

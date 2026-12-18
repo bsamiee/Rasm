@@ -69,6 +69,10 @@
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Fixtures" Condition="'$(IsTestApplication)' == 'true'">
+        <Compile Include="../../../../support/dotnet/Imaging/Snapshots.cs" Link="Snapshots.cs" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="ExcludeWindowsPeersFromBundle" AfterTargets="ComputeFilesToPublish" Condition="'@(_WpfPeerBase)' != ''">

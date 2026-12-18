@@ -236,13 +236,13 @@ public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {
         => Shape switch {
             WindowShape.Point => Point.Asked(doc, asked, static () => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release, get2DPoint: true)),
                 (getter, _) => new Route<T>(GetResult.Point2d, IO.lift(() => new WindowPick(
-                    Left<System.Drawing.Point, System.Drawing.Rectangle>(getter.Point2d()),
+                    getter.Point2d(),
                     Optional(getter.View()).Map(static view => ViewFrame.Of(view.ActiveViewport)))).Bind(answered))),
             WindowShape.Rectangle or WindowShape.SolidRectangle => asked.Closed(
                 IO.lift(() => (RhinoGet.Get2dRectangle(Shape is WindowShape.SolidRectangle, out System.Drawing.Rectangle rectangle, out RhinoView view),
                     (Rectangle: rectangle, View: view))),
                 framed => answered(new WindowPick(
-                    Right<System.Drawing.Point, System.Drawing.Rectangle>(framed.Rectangle),
+                    framed.Rectangle,
                     Optional(framed.View).Map(static view => ViewFrame.Of(view.ActiveViewport))))),
         };
 }

@@ -695,7 +695,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private IO<Unit> Posted(IO<bool> step)
         => IO.lift(env => _context.Filter(static seat => !ReferenceEquals(seat.Context, SynchronizationContext.Current) && seat.Thread != Environment.CurrentManagedThreadId).Match(
             Some: seat => {
-                using EnvIO environment = EnvIO.New(token: CancellationToken.None, syncContext: seat.Context);
+                using EnvIO environment = EnvIO.New(env.Resources, env.Token, syncContext: seat.Context);
                 return ignore(step.Map(static _ => unit).Post().RunSafe(environment));
             },
             None: () => ignore(step.RunSafe(env))));

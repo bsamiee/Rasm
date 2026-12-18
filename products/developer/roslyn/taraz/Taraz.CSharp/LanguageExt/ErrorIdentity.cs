@@ -247,9 +247,14 @@ public sealed class CancelledRunRule() : CompilationStartAnalyzer(Descriptors.Ca
         INamedTypeSymbol? source = host.Type(typeof(CancellationTokenSource));
         ImmutableArray<IMethodSymbol> cancel = GetMethods(source, nameof(CancellationTokenSource.Cancel), "CancelAsync", nameof(CancellationTokenSource.CancelAfter));
         ImmutableArray<IMethodSymbol> link = GetMethods(source, nameof(CancellationTokenSource.CreateLinkedTokenSource));
+        ImmutableArray<IMethodSymbol> delayed = GetMethods(source, nameof(CancellationTokenSource.CancelAfter));
+        ImmutableArray<ISymbol> infinite = host.Members("F:System.Threading.Timeout.Infinite", "F:System.Threading.Timeout.InfiniteTimeSpan");
+        bool DisablesTimer(IInvocationOperation call)
+            => IsOneOf(call.TargetMethod, delayed) && call.Arguments is [{ Value: var delay }]
+                && SkipConversions(delay) is IFieldReferenceOperation { Field: var field } && IsOneOf(field, infinite);
         bool Asserted(IOperation value) => ExplicitParent(value) is IArgumentOperation { Parent: IInvocationOperation assertion } && IsOneOf(assertion.TargetMethod, assertions);
         bool Signalled(IOperation read) => ExplicitParent(read) switch {
-            IInvocationOperation call => IsOneOf(call.TargetMethod, cancel),
+            IInvocationOperation call => IsOneOf(call.TargetMethod, cancel) && !DisablesTimer(call),
             IMethodReferenceOperation reference => IsOneOf(reference.Method, cancel),
             IPropertyReferenceOperation { Property.Name: nameof(CancellationTokenSource.IsCancellationRequested) } check => Asserted(check),
             IArgumentOperation { Parent: IInvocationOperation selection } when FirstAncestor<IInvocationOperation>(selection, static _ => true) is { } apply

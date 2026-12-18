@@ -250,8 +250,8 @@ public sealed class PortTests {
                 Assert.Equal([0.25, -0.5], output.NonNullItems);
                 Assert.Equal([0, 2], report.Messages.Where(static row => row.Message.Level is MessageLevel.Warning)
                     .Select(static row => int.Parse(row.Message.Info, CultureInfo.InvariantCulture)));
-                _ = report.Valid.ThrowIfFail();
             })
+            from valid in IO.lift(report.Valid)
             select unit).Bracket());
 
     [Fact]

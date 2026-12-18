@@ -42,7 +42,7 @@ public closed record SearchTerm(System.Range Span) {
                 .Map(static column => Left<Filter<T>, SearchTerm>(new Filter<T>.Compare(column, CompareOp.Eq, new FilterValue.Flag(Value: true)))),
             Negated { Inner: var inner, Span: var span } => inner.Lowered<T>().Map(lowered => lowered.Match(
                 Left: static filter => Left<Filter<T>, SearchTerm>(!filter),
-                Right: text => Right<Filter<T>, SearchTerm>(new Negated(text, span)))),
+                Right: text => new Negated(text, span))),
         };
 }
 
@@ -51,7 +51,7 @@ public sealed record SearchGrammar(Seq<string> Scopes = default, HashMap<string,
         => term switch {
             SearchTerm.Word { Text: var text, Span: var span } => (Scopes.Find(scope => StringComparer.OrdinalIgnoreCase.Equals(scope, text)).Map(Left<string, SearchTerm>)
                     || Flags.Find(flag => StringComparer.OrdinalIgnoreCase.Equals(flag, text)).Map(flag => Right<string, SearchTerm>(new SearchTerm.Flag(flag, span))))
-                .IfNone(Right<string, SearchTerm>(term)),
+                .IfNone(term),
             SearchTerm.Field { Name: var name, Span: var span } field => FieldAliases.AsIterable()
                 .Find(alias => StringComparer.OrdinalIgnoreCase.Equals(alias.Key, name))
                 .Map(SearchTerm (alias) => field with { Name = alias.Value })
@@ -225,13 +225,13 @@ public closed record SearchMode {
             Lexical => lexical,
             Vector => nearest,
             Hybrid { VectorWeight: var weight, Fusion: var fusion, RankConstant: var k } => toSeq((fusion switch {
-                    HybridFusion.ReciprocalRank => lexical.Map((hit, offset) => (hit.Row, Score: (1d - weight) / (k + 1d + offset)))
-                        + nearest.Map((hit, offset) => (hit.Row, Score: weight / (k + 1d + offset))),
-                    HybridFusion.WeightedLinear => (lexical.Fold(0d, static (most, hit) => double.Max(most, hit.Score)) is > 0d and var peak
-                            ? lexical.Map(hit => (hit.Row, Score: (1d - weight) * hit.Score / peak))
-                            : lexical.Map(static hit => (hit.Row, Score: 0d)))
-                        + nearest.Map(hit => (hit.Row, Score: weight * hit.Score)),
-                })
+                HybridFusion.ReciprocalRank => lexical.Map((hit, offset) => (hit.Row, Score: (1d - weight) / (k + 1d + offset)))
+                    + nearest.Map((hit, offset) => (hit.Row, Score: weight / (k + 1d + offset))),
+                HybridFusion.WeightedLinear => (lexical.Fold(0d, static (most, hit) => double.Max(most, hit.Score)) is > 0d and var peak
+                        ? lexical.Map(hit => (hit.Row, Score: (1d - weight) * hit.Score / peak))
+                        : lexical.Map(static hit => (hit.Row, Score: 0d)))
+                    + nearest.Map(hit => (hit.Row, Score: weight * hit.Score)),
+            })
                     .AggregateBy(static hit => hit.Row, 0d, static (sum, hit) => sum + hit.Score))
                 .Map(static total => (Row: total.Key, Score: total.Value)),
         }).OrderByDescending(static hit => hit.Score).Take(limit)).Strict();

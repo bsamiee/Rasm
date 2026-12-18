@@ -61,7 +61,7 @@ TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop a
         .line_opacity = {0.5F, 0.5F},
         .hatch_pitch = 4,
         .burn_opacity = 0.75F,
-        .hatch_geometry = {.duty = 0.5F},
+        .hatch_geometry = {.turn = 0.0F, .duty = 0.5F, .phase = 0.0F, .filter_width = 0.0F},
         .reference_light = reference
     };
     const auto actual = image.color_program("contours", settings, std::vector(32, subject), {light, above, below, burn});
@@ -100,7 +100,7 @@ TEST_CASE("Isolation traces the caller's coverage boundary and leaves the interi
         .hatch_pitch = 4,
         .hatch_opacity = 1,
         .boundary = boundary,
-        .hatch_geometry = {.duty = 0.5F}
+        .hatch_geometry = {.turn = 0.0F, .duty = 0.5F, .phase = 0.0F, .filter_width = 0.0F}
     };
     const auto actual = image.color_program("isolation", settings, std::vector(side * side, subject), {mask, outline, hatch});
     std::ranges::for_each(std::views::indices(side * side), [&](std::size_t pixel) {

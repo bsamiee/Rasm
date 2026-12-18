@@ -116,7 +116,7 @@ auto pick_fixture_of(std::uint32_t count, Deterministic_lcg& lcg) -> Display_lis
             const rhino::interactive::scene::Selection selection{};
             const auto last = measure_batch(state, static_cast<benchmark::IterationCount>(pick_queries), [&] {
                 std::ranges::transform(pointers, picked.begin(), [&](const ON_2dPoint& pointer) {
-                    return rhino::interactive::scene::pick(held, viewport, pointer, selection)
+                    return rhino::interactive::scene::pick(held, viewport, pointer, selection, rhino::interactive::scene::Clock::time_point{})
                         .transform([](const rhino::interactive::scene::Hit& hit) static noexcept { return hit.part; })
                         .value_or(no_part);
                 });

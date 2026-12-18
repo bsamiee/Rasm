@@ -146,8 +146,8 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Assert.Equal(2, guides.Count);
         Assert.All(guides, guide => {
             using Curve path = guide.Rail.Shape.Swap().ToOption().ToFin().ThrowIfFail();
-            double from = guide.Rail.From.Value(ScalarScope.Still);
-            double to = guide.Rail.To.Value(ScalarScope.Still);
+            double from = Assert.IsType<Scalar.Constant>(guide.Rail.From).Amount;
+            double to = Assert.IsType<Scalar.Constant>(guide.Rail.To).Amount;
             double at = (section.Ring.Count - from) / (to - from);
             RhinoHost.PointsClose(guide.Bed.PointAt(0.5), path.PointAt(path.Domain.ParameterAt(at)), 1e-8);
         });

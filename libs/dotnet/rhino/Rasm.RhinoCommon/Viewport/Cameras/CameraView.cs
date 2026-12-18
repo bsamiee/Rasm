@@ -73,7 +73,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
     public Fin<CameraView> Sized(Size pixels)
         => Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels).Bind(_ => {
             using ViewportInfo camera = ViewportInfo.DefaultTop;
-            return from unlocked in Try.lift(fun(camera.UnlockFrustumSymmetry)).Run()
+            return from unlocked in Try.lift(camera.UnlockFrustumSymmetry).Run()
                    from framed in Window.Write(camera)
                    from scaled in Try.lift(() => { camera.FrustumAspect = (double)pixels.Width / pixels.Height; }).Run()
                    from window in FrustumWindow.Read(camera)
@@ -123,7 +123,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
     private Fin<Unit> Projected(ViewportInfo camera)
         => from sized in Fault.Unless(Pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, Pixels)
            from posed in Pose.Write(camera)
-           from unlocked in Try.lift(fun(camera.UnlockFrustumSymmetry)).Run()
+           from unlocked in Try.lift(camera.UnlockFrustumSymmetry).Run()
            from framed in Window.Write(camera)
            from placed in Fault.Unless(camera.SetScreenPort(new Rectangle(System.Drawing.Point.Empty, Pixels)), RhinoReason.Declined, Pixels)
            select placed;

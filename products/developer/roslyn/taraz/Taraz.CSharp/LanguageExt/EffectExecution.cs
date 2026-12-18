@@ -143,7 +143,7 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
         ImmutableArray<ISymbol> failureCases = host.Members("T:LanguageExt.Fin`1.Fail", "T:LanguageExt.Either`2.Left", "T:LanguageExt.Validation`2.Fail");
         ConcurrentDictionary<INamedTypeSymbol, bool> fallibles = new(SymbolEqualityComparer.Default);
         bool HasFailureChannel(INamedTypeSymbol carrier)
-            => fallibles.GetOrAdd(carrier.OriginalDefinition, definition => definition.AllInterfaces.Prepend(definition).Any(type
+            => fallibles.GetOrAdd(carrier, constructed => constructed.AllInterfaces.Prepend(constructed).Any(type
                 => IsSame(type, package.Kind) && type.TypeArguments is [var trait, ..] && trait.AllInterfaces.Any(contract => IsSame(contract, fallible))));
         bool ThrowsFailure(IInvocationOperation call)
             => package.IsUnwrap(call.TargetMethod)

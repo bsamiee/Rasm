@@ -136,8 +136,7 @@ public static class StateSource {
                 Serial(gate, source.Settlement.Accept >> forgotten),
                 Serial(gate, discard >> source.Settlement.Discard)),
             Write = commit => Serial(gate,
-                from prior in opening.ValueIO
-                from first in prior.Match(Some: static values => IO.pure(values), None: () => source.Read)
+                from first in source.Read
                 from saved in (source.Write(commit) >> opening.SwapIO(held => held || Some(first.Strict()))).Uninterrupted
                 select unit),
         };

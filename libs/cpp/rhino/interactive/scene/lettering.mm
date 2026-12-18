@@ -66,16 +66,16 @@ auto font_of(const Rows& rows, const rhino_font& font) -> std::expected<Font, va
         [&rows, &font](ON_Font::Weight weight, ON_Font::Style style, ON_Font::Stretch stretch) {
             const wchar_t* name = text_of(rows, font.family).Array();
             const ON_FontList& installed = ON_Font::InstalledFontList();
-            return values::borrowed(installed.FamilyMemberWithWeightStretchStyle(name, weight, stretch, style))
+            const ON_Font* const managed = values::borrowed(installed.FamilyMemberWithWeightStretchStyle(name, weight, stretch, style))
                 .or_else([&] { return values::borrowed(installed.FromPostScriptName(name)); })
                 .or_else([&] { return values::borrowed(ON_Font::Default.InstalledFamilyMemberWithWeightStretchStyle(weight, stretch, style)); })
                 .value_or(ON_Font::Default)
                 .ManagedFont();
+            return values::present(managed, values::Rhino_error::invalid);
         },
         from_unsigned<&ON_Font::FontWeightFromUnsigned>(font.weight),
         from_unsigned<&ON_Font::FontStyleFromUnsigned>(font.style),
         from_unsigned<&ON_Font::FontStretchFromUnsigned>(font.stretch))
-        .and_then([](const ON_Font* face) { return values::present(face, values::Rhino_error::invalid); })
         .transform([](const ON_Font& face) { return Font{.face = face, .tabular = tabular_advance_of(face)}; });
 }
 

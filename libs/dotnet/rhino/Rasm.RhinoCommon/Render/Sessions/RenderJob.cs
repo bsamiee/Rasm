@@ -196,7 +196,7 @@ public sealed unsafe record RenderJob {
             from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().Within(watch.Finished)
             from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().Within(watch.Cloned)
             let document = doc.RuntimeSerialNumber
-            from value in Started<T>(doc, started =>
+            from value in Started(doc, started =>
                 (from tracked in s_running.SwapIO(jobs => jobs.AddOrUpdate(document, (this, started, watch)))
                  from session in Finished(watch, started)
                  from result in Completed(session, window, finished).Ensuring(when(Closes, session.Close).As())

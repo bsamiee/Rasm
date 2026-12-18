@@ -510,12 +510,12 @@ auto shown_in(List& list, const CRhinoViewport& viewport, std::optional<Clock::t
     return current ? held : held.transform([](const Evaluation& evaluation) { return evaluation.at; }).or_else([&] { return unseen; }).and_then(renewed);
 }
 
-auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit> {
+auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, Clock::time_point now) -> std::optional<Hit> {
     CRhinoPickContext context;
     context.m_view = viewport.ParentView();
     context.m_pick_mode = viewport.DisplayModeIsShaded() ? CRhinoPickContext::shaded_pick : CRhinoPickContext::wireframe_pick;
     context.UpdateClippingPlanes();
-    return pick_point(list, viewport, pointer, selection, context, Clock::now());
+    return pick_point(list, viewport, pointer, selection, context, now);
 }
 
 auto pick(List& list, const CRhinoPickContext& context, const Selection& selection) -> std::optional<Hit> {

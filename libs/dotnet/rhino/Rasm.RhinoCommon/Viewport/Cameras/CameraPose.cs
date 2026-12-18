@@ -162,7 +162,7 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
     public Fin<Unit> Write(ViewportInfo camera)
         => from valid in Fault.Unless(Frame.IsValid && Target.IsValid, RhinoReason.Invalid, (Frame, Target))
            from lens in Lens.Valid
-           from unlocked in Try.lift(fun(camera.UnlockCamera)).Run()
+           from unlocked in Try.lift(camera.UnlockCamera).Run()
            from directed in Fault.Unless(camera.SetCameraDirection(-Frame.ZAxis), RhinoReason.Declined, Frame.ZAxis)
            from aimed in Fault.Unless(camera.SetCameraUp(Frame.YAxis), RhinoReason.Declined, Frame.YAxis)
            from projected in Lens.Project(camera, -Frame.DistanceTo(Target))

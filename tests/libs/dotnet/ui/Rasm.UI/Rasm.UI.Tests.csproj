@@ -46,4 +46,8 @@
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../../../../support/dotnet/Imaging/Snapshots.cs" Link="Snapshots.cs" />
+    </ItemGroup>
 </Project>

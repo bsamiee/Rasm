@@ -311,7 +311,7 @@ public:
     auto on_press(Defined_drag& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void override {
         last_at_ = pointer.at;
         const auto pick = [&] {
-            return scene::pick(*list_, viewport, pointer.screen, scene::Selection{.inputs = hold_inputs}).transform([](const scene::Hit& hit) { return hit.part; }).or_else([this] {
+            return scene::pick(*list_, viewport, pointer.screen, scene::Selection{.inputs = hold_inputs}, pointer.at).transform([](const scene::Hit& hit) { return hit.part; }).or_else([this] {
                 return fallback_of(*list_);
             });
         };

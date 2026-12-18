@@ -27,9 +27,9 @@ struct Placed_primitive {
     auto placement() const -> rhino::interactive::scene::Placement {
         const ON_Xform frame = ON_Xform::TranslationTransformation(origin - ON_3dPoint::Origin);
         return {
-            .frame = {.xform = frame, .sized = frame, .inverse = frame.Inverse(), .origin = origin, .offset = offset, .rotation = rotation, .ahead = true},
             .shown = 1.0,
             .opacity = 1.0,
+            .frame = {.xform = frame, .sized = frame, .inverse = frame.Inverse(), .origin = origin, .offset = offset, .rotation = rotation, .ahead = true},
             .copies = copies,
             .state = rhino_style_state_idle,
             .visible = true

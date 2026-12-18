@@ -61,6 +61,8 @@ internal sealed class BoundTemplate(
 
     private readonly (string Lead, ImmutableArray<Slot> Slots) _replacement = CompileReplacement(replacementLambda, token);
 
+    private readonly bool _replacesExpression = replacementLambda.Syntax is LambdaExpressionSyntax { ExpressionBody: not null };
+
     private readonly ImmutableArray<ISymbol> _referencedMembers = [
         .. replacementLambda.Body.Descendants().Select(TargetSymbol).OfType<ISymbol>().Where(static member => member is not IMethodSymbol { MethodKind: MethodKind.DelegateInvoke })
             .Select(OriginalDeclaration).Distinct(SymbolEqualityComparer.Default),
@@ -329,7 +331,7 @@ internal sealed class BoundTemplate(
 
     private static IEnumerable<ITypeSymbol?> CandidateTypes(IOperation step)
         => step is IInstanceReferenceOperation && step.Type is { } instance
-            ? BaseTypesAndSelf(instance).Concat<ITypeSymbol>(instance.AllInterfaces)
+            ? BaseTypesAndSelf(instance).Concat(instance.AllInterfaces)
             : Enumerable.Repeat(step.Type, 1);
 
     private static bool IsImplicitlyConvertible(SemanticModel? model, ITypeSymbol? from, ITypeSymbol to)
@@ -385,31 +387,40 @@ internal sealed class BoundTemplate(
 
     private (Edit.Replacement Edit, string Display) Render(
         SyntaxNode site, SemanticModel model, Bindings match, string prefix = "", SyntaxNode? declaredType = null, string suffix = "") {
-        (string EditText, string DisplayText, Location? Operand, ITypeSymbol? Type) RenderSlot(Slot slot) {
+        (string EditText, string DisplayText, string After, Location? Operand, ITypeSymbol? Type) RenderSlot(Slot slot) {
             if (slot.Type is { } type) {
                 ITypeSymbol resolved = match.Substitute(type, owner, model.Compilation);
-                return ($"{Edit.Type}{slot.After}", resolved.ToMinimalDisplayString(model, site.SpanStart) + slot.After, null, resolved);
+                return ($"{Edit.Type}", resolved.ToMinimalDisplayString(model, site.SpanStart), slot.After, null, resolved);
             }
 
             Operand operand = match.Operands[slot.Parameter];
             return operand.IsImplicitThis
-                ? slot.DotLength > 0
-                    ? (slot.After[slot.DotLength..], slot.After[slot.DotLength..], null, null)
-                    : ($"this{slot.After}", $"this{slot.After}", null, null)
-                : ($"{operand.LambdaHead}{Edit.Operand}{slot.After}", $"{operand.LambdaHead}{operand.Value.Syntax}{slot.After}", operand.Value.Syntax.GetLocation(), null);
+                ? slot.DotLength > 0 ? ("", "", slot.After[slot.DotLength..], null, null) : ("this", "this", slot.After, null, null)
+                : ($"{operand.LambdaHead}{Edit.Operand}", $"{operand.LambdaHead}{operand.Value.Syntax}", slot.After, operand.Value.Syntax.GetLocation(), null);
         }
 
-        ImmutableArray<(string EditText, string DisplayText, Location? Operand, ITypeSymbol? Type)> parts = [.. _replacement.Slots.Select(RenderSlot)];
+        ImmutableArray<(string EditText, string DisplayText, string After, Location? Operand, ITypeSymbol? Type)> slots = [.. _replacement.Slots.Select(RenderSlot)];
+        ImmutableArray<TextSpan> copies = [
+            .. slots.Aggregate((End: _replacement.Lead.Length, Spans: ImmutableList<TextSpan>.Empty), static (state, slot)
+                => (state.End + slot.DisplayText.Length + slot.After.Length, state.Spans.Add(new TextSpan(state.End, slot.DisplayText.Length)))).Spans,
+        ];
+        string body = _replacement.Lead + string.Concat(slots.Select(static slot => slot.DisplayText + slot.After));
+        SyntaxNode parsed = _replacesExpression ? SyntaxFactory.ParseExpression(body) : SyntaxFactory.ParseStatement(body);
+        ImmutableArray<(string EditText, string DisplayText, string After, Location? Operand, ITypeSymbol? Type)> parts = [
+            .. slots.Zip(copies, (slot, copy) => slot.Operand is null || parsed.DescendantNodesAndSelf(copy).Any(node => node.Span == copy)
+                ? slot
+                : slot with { EditText = $"({slot.EditText})", DisplayText = $"({slot.DisplayText})" }),
+        ];
         string head = prefix + _replacement.Lead;
         return (
             new(
                 site.GetLocation(),
-                (declaredType is null ? head : $"{Edit.Operand}{head}") + string.Concat(parts.Select(static part => part.EditText)) + suffix,
+                (declaredType is null ? head : $"{Edit.Operand}{head}") + string.Concat(parts.Select(static part => part.EditText + part.After)) + suffix,
                 [.. declaredType is null ? [] : new[] { declaredType.GetLocation() }, .. parts.Select(static part => part.Operand).OfType<Location>()]) {
                 Members = _referencedMembers,
                 Types = [.. parts.Select(static part => part.Type).OfType<ITypeSymbol>()],
             },
-            (declaredType is null ? head : $"{declaredType}{head}") + string.Concat(parts.Select(static part => part.DisplayText)) + suffix);
+            (declaredType is null ? head : $"{declaredType}{head}") + string.Concat(parts.Select(static part => part.DisplayText + part.After)) + suffix);
     }
 
     private static string SingleLine(string code) => string.Join(" ", code.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));

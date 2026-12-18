@@ -362,7 +362,7 @@ internal sealed class CommandScope {
                     WorkUnits: region.Size.Width * region.Size.Height * covered.Work)));
     }
 
-    private static nuint PaddedLength(nuint extent, nint lanes) => extent <= (nuint)lanes ? extent : (extent + (nuint)lanes - 1) / (nuint)lanes * (nuint)lanes;
+    private static nuint PaddedLength(nuint extent, nint lanes) => lanes > 0 && extent > (nuint)lanes ? (extent + (nuint)lanes - 1) / (nuint)lanes * (nuint)lanes : extent;
 
     private static long CodecWork(PixelExtent coded, nuint width, nuint height, long work, MTLSize group) {
         (long columns, long rows) = (long.Min((long)width, group.Width), long.Min((long)height, group.Height));

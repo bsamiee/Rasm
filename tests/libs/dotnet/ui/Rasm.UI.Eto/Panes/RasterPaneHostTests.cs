@@ -42,9 +42,9 @@ public sealed class RasterPaneHostTests {
             using SKPaint blue = new() { Color = SKColors.Blue };
             source.Canvas.Clear(SKColors.Red);
             source.Canvas.DrawRect(SKRect.Create(0f, frame.MidY, frame.Width, frame.Height / 2f), blue);
-            using ImageSource.Still bands = new(source.Snapshot());
+            using ImageSource.Still bands = new(source.Captured());
             source.Canvas.Clear(SKColors.Lime);
-            using ImageSource.Still replacement = new(source.Snapshot());
+            using ImageSource.Still replacement = new(source.Captured());
             page.Host.Apply([new PaneChange.Opened(pane, PanePlane.Docked), new PaneChange.Moved(pane, None, frame, frame, 1f)]).Run();
 
             void Paint(ImageSource image, SKRect damage) {
@@ -71,7 +71,9 @@ public sealed class RasterPaneHostTests {
     [Fact]
     public Task ASecondaryReleaseLeavesThePrimaryDragRoutedToItsPaneOutsideTheHitShape()
         => Application.Instance.InvokeAsync(static () => {
-            using RasterPage page = new(new Size(100, 80));
+            using RasterPage page = new();
+            page.Owner.ShowActivated = true;
+            page.Show(new Size(100, 80));
             Drawable view = page.Host.Docked;
             Key pane = new Key.Ordinal(1u);
             SKRect frame = SKRect.Create(17f, 29f, 30f, 20f);
@@ -85,8 +87,13 @@ public sealed class RasterPaneHostTests {
                 ? primary.SwapIO(prior => prior.Add(received)).Map(static _ => true)
                 : IO.pure(value: false)).Run();
             Control.ICallback callbacks = (Control.ICallback)((ICallbackSource)view).Callback;
+            PointF press = new(21f, 36f);
+#if WINDOWS
+            WpfHost.MovePointer(page.Owner, press);
+#endif
             try {
-                callbacks.OnMouseDown(view, new MouseEventArgs(MouseButtons.Primary, Keys.None, new PointF(21f, 36f)));
+                Assert.False(view.IsMouseCaptured);
+                callbacks.OnMouseDown(view, new MouseEventArgs(MouseButtons.Primary, Keys.None, press));
                 Assert.True(view.IsMouseCaptured);
 
                 callbacks.OnMouseUp(view, new MouseEventArgs(MouseButtons.Alternate, Keys.None, new PointF(90f, 70f)));
@@ -221,7 +228,7 @@ public sealed class RasterPaneHostTests {
             using SKSurface replacement = SKSurface.Create(new SKImageInfo(size.Width, size.Height));
             Assert.NotNull(replacement);
             replacement.Canvas.Clear(SKColors.Lime);
-            pending.SetResult(replacement.Snapshot());
+            pending.SetResult(replacement.Captured());
             await replaced.Task.WaitAsync(token);
             Assert.False(await Application.Instance.InvokeAsync(() => Shows(film, SKColors.Magenta)));
         } finally {

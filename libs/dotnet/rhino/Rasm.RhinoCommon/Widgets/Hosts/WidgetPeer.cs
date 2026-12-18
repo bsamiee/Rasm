@@ -258,7 +258,7 @@ internal sealed unsafe class WidgetPeer<TState>(
         => from shown in Shown
            from pressed in _pressed.ValueIO
            let moved = shown.Bounds.Filter(row => pressed.Contains(row.Bound.Key)
-               || (held >= row.First && held - row.First < (uint)row.Codec.Count)
+               || (held >= row.First && held - row.First < row.Codec.Count)
                || !values.AsSpan((int)row.First, row.Codec.Count).SequenceEqual(shown.Values.Span.Slice((int)row.First, row.Codec.Count)))
            from kept in _pressed.SwapIO(_ => phase == EditPhase.Preview ? toHashSet(moved.Map(static row => row.Bound.Key)) : HashSet<Key>())
            from writes in IO.lift(() => moved.Traverse(row => row.Codec.Written(row.Bound, values.AsSpan((int)row.First, row.Codec.Count), phase)).As())

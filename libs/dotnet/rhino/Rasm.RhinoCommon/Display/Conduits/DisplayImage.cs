@@ -24,7 +24,7 @@ public sealed partial class DisplayPixelFormat {
 
     internal Fin<int> Stride(Size size, nuint stride, nuint length)
         => PixelExtent.Validated(size.Width, size.Height).Bind(extent => stride <= int.MaxValue && length <= int.MaxValue
-            && stride % (nuint)Layout.GetBytesPerPixel() == 0 && stride / (nuint)Layout.GetBytesPerPixel() >= (nuint)extent.Width
+            && (long)stride % Layout.GetBytesPerPixel() == 0 && (long)stride / Layout.GetBytesPerPixel() >= extent.Width
             && (long)stride * extent.Height == (long)length
                 ? Fin.Succ((int)stride)
                 : Fault.Of(RhinoReason.OutOfRange, (size, stride, length)));

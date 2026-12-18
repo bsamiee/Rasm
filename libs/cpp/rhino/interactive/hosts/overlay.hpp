@@ -109,7 +109,7 @@ private:
 
     auto draw(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void;
 
-    auto hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse) -> std::optional<Part>;
+    auto hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<Part>;
 
     auto step(const CRhinoMouseEventArgs& mouse, const Scroll& scroll, scene::Clock::time_point now) -> void;
 

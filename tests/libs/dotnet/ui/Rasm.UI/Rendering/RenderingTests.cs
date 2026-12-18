@@ -31,7 +31,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         source.Canvas.Clear(SKColors.Transparent);
         using SKPaint red = new() { Color = SKColors.Red };
         source.Canvas.DrawRect(SKRect.Create(94f, 20f, 12f, 80f), red);
-        using ImageSource.Still stripe = new(source.Snapshot());
+        using ImageSource.Still stripe = new(source.Captured());
         NodaTime.Duration second = NodaTime.Duration.FromSeconds(1);
         StyleSheet motion = new(HashMap((StyleRole.Flex, new ViewStyle {
             Transition = Some<TimingCurve>(new TimingCurve.Eased(second, Easing.Linear)),
@@ -93,7 +93,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         using SKSurface source = SKSurface.Create(raster.Format.WithSize(new SKSizeI(96, 48)));
         Assert.NotNull(source);
         source.Canvas.Clear(SKColors.Red);
-        using ImageSource.Still red = new(source.Snapshot());
+        using ImageSource.Still red = new(source.Captured());
         View view = new View.Layers(new View.Image(red).Grown()) {
             Style = RasterFixture.Styled(ViewStyle.Unpainted with { Shape = Some<Shape>(new Shape.Capsule()), Clip = Clipping.Content }),
         }.Grown();
@@ -133,7 +133,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         source.Canvas.DrawRect(SKRect.Create(48f, 0f, 48f, 32f), paint);
         paint.Color = SKColors.Blue;
         source.Canvas.DrawRect(SKRect.Create(0f, 32f, 48f, 32f), paint);
-        using SKImage stored = source.Snapshot();
+        using SKImage stored = source.Captured();
         using SKData jpeg = stored.Encode(SKEncodedImageFormat.Jpeg, 100);
         byte[] container = [
             .. jpeg.AsSpan()[..2],
@@ -257,7 +257,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         using SKSurface cyan = SKSurface.Create(raster.Format.WithSize(new SKSizeI(128, 96)));
         Assert.NotNull(cyan);
         cyan.Canvas.Clear(SKColors.Cyan);
-        using SKImage behind = cyan.Snapshot();
+        using SKImage behind = cyan.Captured();
         Composition composition = raster.Composed(view, bounds) with { Behind = hasBehind ? Some(behind) : None };
         using SKImage image = composition.Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();
@@ -326,7 +326,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         using SKSurface target = SKSurface.Create(info);
         Assert.NotNull(target);
         int releases = 0;
-        ImageSource.Backed picture = new(info, _ => source.Snapshot(), () => Interlocked.Increment(ref releases));
+        ImageSource.Backed picture = new(info, _ => source.Captured(), () => Interlocked.Increment(ref releases));
         Painting painting = Assert.Single(raster.Composed(new View.Image(picture).Grown(), SKRect.Create(96f, 64f)).Panes).Painting;
         using (Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown))) {
             try {

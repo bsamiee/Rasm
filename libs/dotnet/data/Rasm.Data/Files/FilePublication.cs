@@ -191,7 +191,7 @@ public static partial class FilePublication {
 #if NET11_0_OR_GREATER
         => IO.lift(() => File.CreateHardLink(target, staged))
             .Map(static _ => unit)
-            .MapFail(error => error.Exception.Map<Error>(thrown => thrown switch {
+            .MapFail(error => error.Exception.Map(thrown => thrown switch {
                 UnauthorizedAccessException { InnerException: IOException { HResult: Native.PermDenied } } => Refusal(Native.PermDenied, target),
                 IOException { HResult: Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.LinuxOpNotSupported } failure => Refusal(failure.HResult, target),
                 _ => error,

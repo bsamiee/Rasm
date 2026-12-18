@@ -155,6 +155,7 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
                         .scroll = {},
                         .secondary = {},
                         .click = {},
+                        .viewport = {},
                         .negative_y = 0U,
                         .positive_y = 0U,
                         .group = index,

@@ -60,7 +60,7 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
     private Unit Opened() {
         Settle();
         _before = (from reset in OperatingSystem.IsMacOS() ? DarwinKernel.ResetFootprintInterval()
-                       : OperatingSystem.IsLinux() ? Try.lift(fun(static () => File.WriteAllText("/proc/self/clear_refs", "5"))).Run() : unit
+                       : OperatingSystem.IsLinux() ? Try.lift(static () => File.WriteAllText("/proc/self/clear_refs", "5")).Run() : unit
                    from footprint in Sample()
                    select (footprint, CommittedHeap(), GC.GetTotalMemory(forceFullCollection: false))).ThrowIfFail();
         return unit;

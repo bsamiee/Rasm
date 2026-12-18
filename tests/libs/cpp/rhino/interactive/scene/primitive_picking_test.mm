@@ -38,7 +38,7 @@ auto picked(const test::Placed_primitive& placed, Primitive_cache built, const O
     const auto list = test::evaluated_list(viewport, pickbox_radius, std::array{placed});
     REQUIRE(list.has_value());
     (*list)->evaluations.front().built.front() = std::move(built);
-    return pick(**list, viewport, screen_of(viewport, target), {});
+    return pick(**list, viewport, screen_of(viewport, target), {}, Clock::time_point{});
 }
 
 }
@@ -83,7 +83,7 @@ TEST_CASE("Pointer distance takes precedence over camera depth when grips overla
     const std::array origins{first, second};
     const auto list = test::evaluated_list(viewport, pickbox_radius, std::array{test::Placed_primitive{.origin = first}, test::Placed_primitive{.origin = second}});
     REQUIRE(list.has_value());
-    const auto hit = pick(**list, viewport, screen_of(viewport, ON_3dPoint::Origin), Selection{});
+    const auto hit = pick(**list, viewport, screen_of(viewport, ON_3dPoint::Origin), Selection{}, Clock::time_point{});
     REQUIRE(hit.has_value());
     CHECK(hit->part == winner);
     CHECK(hit->origin == origins[winner]);
@@ -106,13 +106,13 @@ TEST_CASE("A hidden or disabled grip yields the hit to the one behind it", "[rhi
     list.rows = std::make_shared<const Rows>(std::move(disabled_rows));
     list.evaluations.front().placements.front().visible = disabled;
     const ON_2dPoint above = screen_of(viewport, ON_3dPoint::Origin);
-    const auto after = pick(list, viewport, above, {});
+    const auto after = pick(list, viewport, above, {}, Clock::time_point{});
     REQUIRE(after.has_value());
     CHECK(after->part == 1U);
     Rows hidden_rows = *list.rows;
     hidden_rows.presence = rhino_presence_flags_hidden;
     list.rows = std::make_shared<const Rows>(std::move(hidden_rows));
-    CHECK(pick(list, viewport, above, {}) == std::nullopt);
+    CHECK(pick(list, viewport, above, {}, Clock::time_point{}) == std::nullopt);
 }
 
 TEST_CASE("Picking a repeated grip applies its rotation before the translation", "[rhino][picking]") {

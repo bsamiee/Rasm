@@ -49,7 +49,7 @@ internal static class TextChanges {
 
     internal static ImmutableArray<Location> ToLocations(ImmutableArray<Edit> edits)
         => [
-            .. edits.SelectMany<Edit, Location>(static edit => edit switch {
+            .. edits.SelectMany(static edit => edit switch {
                 Edit.Removal removal => [removal.Target],
                 Edit.Replacement replacement => replacement.Operands.Prepend(replacement.Target),
             }),

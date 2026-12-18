@@ -164,9 +164,9 @@ public sealed class DocumentTests(Fixtures fixtures) {
                 Assert.Equal(5d * double.Sqrt(3d) / 6d * metre, Extent(doc, second).Y, doc.ModelAbsoluteTolerance);
             })
             from redone in UndoRecords.Redo(doc)
+            from restoredFirst in IO.lift(Arch.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(first), exactMatch: false)))
+            from restoredSecond in IO.lift(Arch.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(second), exactMatch: false)))
             from replayed in IO.lift(() => {
-                Arch restoredFirst = Arch.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(first), exactMatch: false)).ThrowIfFail();
-                Arch restoredSecond = Arch.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(second), exactMatch: false)).ThrowIfFail();
                 Assert.Equal(ArchType.Equilateral, restoredFirst.Shape.Type);
                 Assert.Equal(ArchType.Semicircular, restoredSecond.Shape.Type);
                 Assert.Contains(nameof(ArchState.Rise), written.Description, StringComparison.OrdinalIgnoreCase);

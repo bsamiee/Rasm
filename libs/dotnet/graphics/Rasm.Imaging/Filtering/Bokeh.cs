@@ -71,7 +71,7 @@ public static class Bokeh {
            let reach = Gaussian.Reach(radius)
            from optics in lens.Traverse(optical =>
                from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))
-               from focus in focusDistance.Match<Fin<LensFocus>>(
+               from focus in focusDistance.Match(
                    Some: distance => LensFocus.Validated(optical.FocalLength, distance, optical.FNumber),
                    None: () => optical)
                select (Projection: projection, Focus: focus)).As()

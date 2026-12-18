@@ -89,7 +89,7 @@ internal static class HostValues {
         => new Wire<THost>().Map(read, static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)));
 
     private static Wire<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
-        => new Wire<double> { Pins = [Grasshopper2.Parameters.Standard.UnitSystemPin.Id] }.Map<TQuantity>(
+        => new Wire<double> { Pins = [Grasshopper2.Parameters.Standard.UnitSystemPin.Id] }.Map(
             (at, number) => at.Length.Map(unit => made(Quantities.Exact(number * double.Pow(LengthUnit.Scale(in unit, in LengthUnit.Meters), power)))),
             (at, quantity) => at.Length.Map(unit => (based(quantity) * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, in unit), power)).ToDouble()));
 

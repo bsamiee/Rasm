@@ -13,7 +13,7 @@ internal static unsafe class ObjectTracking {
     internal static Fin<Unit> Transferred(ObjectTable objects, RhinoObject made, void** replacement)
         => OwnedPointer(made) is not 0 and var native && *replacement is null && made.Document is null
             ? Conversions.Present(made.RuntimeSerialNumber).ToFin(Fault.Of(RhinoReason.Invalid, made.GetType()))
-                .Bind(serial => Try.lift(fun(() => Track(objects, serial, made, native))).Run()
+                .Bind(serial => Try.lift(() => Track(objects, serial, made, native)).Run()
                     .Bind(_ => Fault.Unless(Tracked(objects)?.TryGetValue(serial, out RhinoObject? accepted) is true && ReferenceEquals(accepted, made), RhinoReason.Taken, serial))
                     .BiMap(
                         Succ: _ => {

@@ -24,12 +24,11 @@ public sealed class WidgetTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Atom<Seq<Point3d>> changes = Atom(Seq<Point3d>());
-        StateSource<Point3d> source = new(IO.pure(Seq(Point3d.Origin)), Source.empty<Unit>(), commit => IO.lift(() => {
-            Point3d point = commit.Change(Point3d.Origin).ThrowIfFail();
+        StateSource<Point3d> source = new(IO.pure(Seq(Point3d.Origin)), Source.empty<Unit>(), commit => IO.lift(() => commit.Change(Point3d.Origin)).Bind(point => IO.lift(() => {
             changes.Swap(prior => prior.Add(point));
             Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
             Assert.True(doc.Objects.Delete(id, quiet: true));
-        }));
+        })));
         await RhinoHost.RunAsync(RhinoHost.Native(
             from shown in new WidgetDefinition<Point3d>(static _ => new WidgetPart(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0))))
                 .Show(new WidgetSource<Point3d>.State(source, new WidgetHost.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {

@@ -15,7 +15,7 @@ public sealed class TypeParameterTestRule() : CompilationStartAnalyzer(Descripto
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? typeClass = host.Type(typeof(Type));
         ImmutableArray<IMethodSymbol> typeReads = GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(GetType));
-        bool IsConcrete(ITypeSymbol? type) => type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false } && IsInSource(type);
+        bool IsConcrete(ITypeSymbol? type) => type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false } named && IsInSource(named.OriginalDefinition);
         ITypeSymbol? ParameterOf(IOperation value, OperationAnalysisContext analysis)
             => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value).Select(origin => SkipConversions(origin) switch {
                 ITypeOfOperation { TypeOperand: ITypeParameterSymbol parameter } => parameter,

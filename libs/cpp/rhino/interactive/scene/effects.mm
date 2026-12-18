@@ -918,8 +918,8 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             const auto word = [](double value) static { return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0, 1.0) * 32767.0)); };
             return word(x) | (word(y) << 16U);
         };
-        return converted && polyline.IsClosed() ? polyline.m_pline | std::views::pairwise_transform([point](const ON_3dPoint& a, const ON_3dPoint& b) {
-            return std::array{point(a.x, a.y), point(std::midpoint(a.x, b.x), std::midpoint(a.y, b.y)), point(b.x, b.y)};
+        return converted && polyline.IsClosed() ? polyline.m_pline | std::views::pairwise_transform([point](const ON_3dPoint& from, const ON_3dPoint& to) {
+            return std::array{point(from.x, from.y), point(std::midpoint(from.x, to.x), std::midpoint(from.y, to.y)), point(to.x, to.y)};
         }) | std::views::join | std::ranges::to<std::vector>()
                                                 : std::vector<std::uint32_t>{};
     };
@@ -991,7 +991,6 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
         };
         const std::array corners{corner(-radius, -radius), corner(radius, -radius), corner(-radius, radius), corner(radius, radius)};
         const auto rim_at = [&](ON_2dPoint origin) -> std::optional<ON_2dPoint> {
-            const ON_2dVector delta = origin - at;
             const auto on_clip = [&](const ON_Curve& curve) -> std::optional<ON_2dPoint> {
                 const ON_3dPoint local = in_clip(origin);
                 double parameter{};
@@ -1001,7 +1000,11 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
                 };
                 return RhinoPointInPlanarClosedCurve(local, curve, ON_xy_plane, ON_ZERO_TOLERANCE) == 0 && curve.GetClosestPoint(local, &parameter) ? std::optional{located()} : std::nullopt;
             };
-            return clip ? on_clip(*clip) : delta.Length() > radius ? std::optional{at + radius * delta.UnitVector()} : std::nullopt;
+            const auto on_disc = [&] {
+                const ON_2dVector delta = origin - at;
+                return delta.Length() > radius ? std::optional{at + radius * delta.UnitVector()} : std::nullopt;
+            };
+            return clip ? on_clip(*clip) : on_disc();
         };
         const auto leader =
             candidate.origin.and_then([&](ON_2dPoint origin) { return width > 0.0 ? rim_at(origin).transform([origin](ON_2dPoint tip) { return std::pair{origin, tip}; }) : std::nullopt; });

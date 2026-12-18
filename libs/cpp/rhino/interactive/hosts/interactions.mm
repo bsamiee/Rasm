@@ -171,7 +171,7 @@ auto click(Overlay& overlay, Part part, std::optional<CRhinoDoc&> document, scen
 
 // --- [LISTS]
 
-auto active_viewport(CRhinoDoc& document) -> ON_UUID {
+auto active_viewport(const CRhinoDoc& document) -> ON_UUID {
     return values::borrowed(document.ActiveView()).transform([](const CRhinoView& view) { return view.ActiveViewport().ViewportId(); }).value_or(ON_nil_uuid);
 }
 
@@ -374,7 +374,7 @@ auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport
                   .value_or(false);
 }
 
-auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> std::optional<Part> {
+auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<Part> {
     struct Located : scene::Hit {
         rhino_handle list;
     };
@@ -382,7 +382,7 @@ auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> std
     return values::borrowed(mouse.Viewport()).and_then([&](const CRhinoViewport& viewport) {
         const ON_2dPoint pixel{mouse.MousePositionDP()};
         return scene::nearest_of(overlay.lists(), [&](const std::shared_ptr<scene::List>& list) {
-            const auto picked = waits(overlay, *list, viewport) ? std::nullopt : scene::pick(*list, viewport, pixel, {.responsive = true});
+            const auto picked = waits(overlay, *list, viewport) ? std::nullopt : scene::pick(*list, viewport, pixel, {.responsive = true}, now);
             return picked.transform([&list](const scene::Hit& hit) { return Located{hit, list->handle}; });
         }).transform([](const Located& located) { return Part{.list = located.list, .part = located.part}; });
     });
@@ -410,7 +410,7 @@ auto hover_in(Overlay& overlay, std::optional<Part>& hovered, std::optional<Part
         const auto station = part.and_then([&](std::uint32_t index) {
             const auto motions = scene::drag_slice(*list->rows, index, list->rows->motions, &rhino_drag::motions);
             return (std::ranges::contains(motions, rhino_motion_kind_outward, &rhino_motion::kind) ? pointed : std::nullopt)
-                .and_then([&](const Pointed& at) { return scene::pick(*list, at.viewport.get(), at.at, {.parts = rhino_range{.first = index, .count = 1U}}); })
+                .and_then([&](const Pointed& at) { return scene::pick(*list, at.viewport.get(), at.at, {.parts = rhino_range{.first = index, .count = 1U}}, now); })
                 .transform([](const scene::Hit& found) { return found.selection_point; });
         });
         gestures::interact(*list, now, [&](scene::Interaction& next) {
@@ -444,11 +444,7 @@ auto hover_in(Overlay& overlay, std::optional<Part>& hovered, std::optional<Part
         const auto give_back = [&] { std::ranges::for_each(values::borrowed(overlay.canvas.get()), [&](Canvas& canvas) { canvas.release_keyboard_focus(document); }); };
         resting&& steps ? take() : resting && !overlay.navigated() ? give_back() : skip();
     };
-    std::ranges::for_each(changed, [&](const Hover& hover) {
-        std::ranges::for_each(values::borrowed(overlay.canvas.get()), [&](Canvas& canvas) {
-            canvas.SetCursor(hover.cursor);
-            canvas.SetTooltip(hover.tooltip.Array());
-        });
+    std::ranges::for_each(changed, [&](const Hover&) {
         std::ranges::for_each(pointed.and_then([](const Pointed& at) { return values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(at.viewport.get().DocumentRuntimeSerialNumber())); }), typed_at);
     });
     return changed;
@@ -626,7 +622,7 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene:
         const auto list = overlay.list_of(held.part.list);
         const auto definition = list ? held.definition(*list) : std::nullopt;
         release(overlay, held, now);
-        const bool released = definition && list->current(*definition) && locate_in(overlay, mouse) == held.part;
+        const bool released = definition && list->current(*definition) && locate_in(overlay, mouse, now) == held.part;
         const rhino_input input = released ? list->rows->parts[held.part.part].input : rhino_input{};
         const auto perform = [&] {
             switch (input.kind) {

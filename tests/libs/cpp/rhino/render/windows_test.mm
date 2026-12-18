@@ -37,7 +37,7 @@ TEST_CASE("Playback and capability reads require the main thread before session 
 
 TEST_CASE("Window creation and overlays require the main thread before document lookup", "[rhino][render]") {
     ON::Begin();
-    const ON_Viewport camera;
+    ON_Viewport camera;
     const rhino_render_overlay overlay{
         .view = {.viewport = &camera, .blur_distance = 0.0, .blur_aperture = 0.0, .blur_jitter = 0.0, .blur_samples = 0U, .blur = rhino_focal_blur_none},
         .mode = {},

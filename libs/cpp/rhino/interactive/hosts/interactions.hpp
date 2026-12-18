@@ -175,7 +175,7 @@ auto row_of(std::shared_ptr<scene::List> list, std::vector<Element> scene::Rows:
                                                                       : std::nullopt;
 }
 
-auto active_viewport(CRhinoDoc& document) -> ON_UUID;
+auto active_viewport(const CRhinoDoc& document) -> ON_UUID;
 auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Part>;
 
 inline auto eligible(const scene::List& list, std::uint32_t part) -> bool {
@@ -237,7 +237,7 @@ auto vacate(Overlay& overlay, scene::Clock::time_point now) -> std::expected<voi
 
 auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport& viewport) -> bool;
 
-auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> std::optional<Part>;
+auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<Part>;
 
 auto approach(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> void;
 

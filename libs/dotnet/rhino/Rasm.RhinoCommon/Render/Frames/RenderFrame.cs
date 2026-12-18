@@ -144,11 +144,11 @@ public sealed class RenderFrame : IRenderedFrame {
 
     private static FrameAdjustment Current(LinearWorkflow workflow, Dithering dithering) => new(workflow.PostProcessGamma, dithering.Enabled ? dithering.Method : Dithering.Methods.None);
 
-    public IO<Unit> Rendering(bool on) => Use((window, _) => Try.lift(fun(() => window.SetIsRendering(on))).Run());
+    public IO<Unit> Rendering(bool on) => Use((window, _) => Try.lift(() => window.SetIsRendering(on)).Run());
 
     public IO<Unit> Output(Rectangle region)
         => Use((window, _) => Fault.Unless(RenderRegion.Fits(region, window.Size()), RhinoReason.OutOfRange, region)
-            .Bind(_ => Try.lift(fun(() => window.SetRenderOutputRect(region))).Run()));
+            .Bind(_ => Try.lift(() => window.SetRenderOutputRect(region)).Run()));
 
     // --- [CHANNELS]
 

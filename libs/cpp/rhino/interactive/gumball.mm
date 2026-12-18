@@ -182,6 +182,12 @@ struct Resting {
     bool relocates{};
 };
 
+struct Hover_step {
+    Resting next;
+    std::optional<int> turn;
+    std::vector<unsigned int> redraws;
+};
+
 struct Pressed {
     Pick_origin origin;
     std::optional<Action> action;
@@ -224,6 +230,20 @@ constexpr auto within(GUMBALL_MODE mode, GUMBALL_MODE first, GUMBALL_MODE last) 
 constexpr auto axis_of(GUMBALL_MODE mode) noexcept -> int { return (mode - gb_mode_translatex) % axes; }
 
 static_assert(axis_of(gb_mode_scaley) == 1 && axis_of(gb_mode_rotatez) == 2 && axis_of(gb_mode_extrudex) == 0 && axis_of(gb_mode_cutz) == 2);
+
+// --- [HOVERING]
+
+auto hover_step(const Resting& resting, const CRhinoGumballPickResult& picked, int active, unsigned int serial) -> Hover_step {
+    const auto hovered = picked.m_gumball_mode == gb_mode_nothing ? std::nullopt : std::optional{Hovered{.mode = picked.m_gumball_mode, .viewport = serial}};
+    const bool turned = picked.m_uvn_extraordinary_index != active;
+    const bool changed = resting.hovered != hovered || turned;
+    const auto former = resting.hovered.and_then([serial](const Hovered& held) { return held.viewport == serial ? std::nullopt : std::optional{held.viewport}; });
+    return Hover_step{
+        .next = Resting{.hovered = hovered, .relocates = resting.relocates},
+        .turn = turned ? std::optional{picked.m_uvn_extraordinary_index} : std::nullopt,
+        .redraws = std::views::concat(former, changed ? std::optional{serial} : std::nullopt) | std::ranges::to<std::vector>()
+    };
+}
 
 // --- [ACTIONS]
 
@@ -468,24 +488,19 @@ private:
                                                        return BaseGumball().Pick(context, found) ? std::optional{found} : std::nullopt;
                                                    })
                                                    .value_or(CRhinoGumballPickResult{});
-        const bool turned = picked.m_uvn_extraordinary_index != BaseGumball().m_frame.ActiveUvnExtraordinaryDirection();
-        const auto serial = viewport.RuntimeSerialNumber();
-        const auto hovered = picked.m_gumball_mode == gb_mode_nothing ? std::nullopt : std::optional{Hovered{.mode = picked.m_gumball_mode, .viewport = serial}};
-        const bool changed = resting.hovered != hovered || turned;
-        const auto previous = resting.hovered;
-        state_ = Resting{.hovered = hovered, .relocates = resting.relocates};
-        std::ranges::for_each(turned ? std::optional{BaseGumball()} : std::nullopt, [&](CRhinoGumball shown) {
-            shown.m_frame.SetActiveUvnExtraordinaryDirection(picked.m_uvn_extraordinary_index);
+        const Hover_step step = hover_step(resting, picked, BaseGumball().m_frame.ActiveUvnExtraordinaryDirection(), viewport.RuntimeSerialNumber());
+        state_ = step.next;
+        std::ranges::for_each(step.turn, [this](int direction) {
+            CRhinoGumball shown = BaseGumball();
+            shown.m_frame.SetActiveUvnExtraordinaryDirection(direction);
             const CRhinoGumballDragSettings settings = m_drag_settings;
             rebase(shown);
             m_drag_settings = settings;
         });
-        const auto former = previous.and_then([serial](const Hovered& held) {
-            return held.viewport == serial ? std::nullopt : values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(held.viewport));
+        std::ranges::for_each(step.redraws, [](unsigned int serial) static {
+            std::ranges::for_each(values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)).and_then([](const CRhinoViewport& view) static { return values::borrowed(view.ParentView()); }),
+                [](CRhinoView& parent) static { parent.Redraw(); });
         });
-        const auto redraw = [](const CRhinoViewport& view) static { std::ranges::for_each(values::borrowed(view.ParentView()), [](CRhinoView& parent) static { parent.Redraw(); }); };
-        std::ranges::for_each(former, redraw);
-        std::ranges::for_each(changed ? std::optional<const CRhinoViewport&>{viewport} : std::nullopt, redraw);
     }
 
     // --- [STATE]

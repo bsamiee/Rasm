@@ -267,18 +267,19 @@ struct Part_frame {
 };
 
 struct Placement {
-    Part_frame frame;
     double shown{};
     double opacity{};
+    double entry{1.0};
+    Part_frame frame;
     std::uint32_t copies{};
     rhino_style_state state{};
     rhino_style_state previous_state{};
-    double entry{1.0};
     bool visible{};
     bool crowded{};
     bool seen{true};
     bool second{};
 };
+
 
 struct Projection {
     ON_Xform camera;
@@ -606,7 +607,7 @@ auto fade(Look look, double opacity) -> Look;
 
 auto style_look_of(const List_snapshot& list, Evaluation& evaluation, std::uint32_t style, rhino_style_state state) -> Look;
 
-auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit>;
+auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection, Clock::time_point now) -> std::optional<Hit>;
 
 auto pick(List& list, const CRhinoPickContext& context, const Selection& selection) -> std::optional<Hit>;
 

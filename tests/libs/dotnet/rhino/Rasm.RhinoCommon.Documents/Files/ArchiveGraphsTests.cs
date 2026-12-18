@@ -51,7 +51,7 @@ public sealed class ArchiveGraphsTests {
 
         ArchiveGraph graph = await RhinoHost.RunAsync(ArchiveGraph.Of(model).OnMainThread);
 
-        Assert.Equal(new DanglingLink(id, RelationKind.UsesMaterial, Left<int, Guid>(index)), Assert.Single(graph.Dangling, link => link.Source == id));
+        Assert.Equal(new DanglingLink(id, RelationKind.UsesMaterial, index), Assert.Single(graph.Dangling, link => link.Source == id));
         Assert.Equal(RelationKind.OnLayer, Assert.Single(graph.Components.Edges, edge => edge.Source.Id == id).Kind);
     }
 }

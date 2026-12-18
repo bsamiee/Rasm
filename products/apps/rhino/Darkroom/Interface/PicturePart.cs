@@ -585,7 +585,7 @@ internal static class PicturePart {
         LineCurve rail = new(sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d));
         Seq<Graduation> graduations = [new Graduation(1d, Stops)];
         return new WidgetPart(new Primitive.Ruler(new Rail(rail, LightStops.Low.At, LightStops.High.At), graduations) { Ends = false }) { Role = WidgetRole.Tick }
-            + Monoid.combine(values.Map(value => (Widget)Handles.Along(value, Right<Ray3d, Curve>(rail))));
+            + Monoid.combine(values.Map(value => (Widget)Handles.Along(value, rail)));
     }
 
     private static Widget Patches(WidgetState<DarkroomState> room, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Clouds initial) {
@@ -621,8 +621,8 @@ internal static class PicturePart {
             }, initial)));
         Plane plane = sheet.Plane with { Origin = sheet.PointAt(0.5d, 0.5d) };
         return Handles.Radius(size, plane, 12d, 104d)
-            + softness.Value.Map(_ => (Widget)Handles.Along(softness, Right<Ray3d, Curve>(
-                new LineCurve(sheet.PointAt(0.4d, 0.27d), sheet.PointAt(0.6d, 0.27d))))).IfNone(Widget.Empty);
+            + softness.Value.Map(_ => (Widget)Handles.Along(softness,
+                new LineCurve(sheet.PointAt(0.4d, 0.27d), sheet.PointAt(0.6d, 0.27d)))).IfNone(Widget.Empty);
     }
 
     // --- [FLOOR]
@@ -657,7 +657,7 @@ internal static class PicturePart {
             Domain = new Domain<double>.Measured(Scale.Free.Within(range.Min, range.Max)),
         };
         Ray3d rest = new(origin, forward);
-        Handle handle = Handles.Along(traveled, Left<Ray3d, Curve>(rest));
+        Handle handle = Handles.Along(traveled, rest);
         Point3d center = origin + forward * at;
         Plane depth = new(center, forward);
         Point3d Rim(double edge) {

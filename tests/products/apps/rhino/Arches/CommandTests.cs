@@ -104,10 +104,11 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             let crown = chosen ? string.Create(CultureInfo.InvariantCulture, $" {top}") : ""
             let script = string.Create(CultureInfo.InvariantCulture, $"_-{family}{nameof(Arch)} _{nameof(Placing.Type)}=_{type} 0,0,0 {end}{crown}")
             from drawn in Calls.Script(doc, script)
+            from selected in IO.lift(() => Assert.Single(doc.Objects))
+            from arch in IO.lift(Arch.Definition.State(selected))
             from placed in IO.lift(() => {
-                RhinoObject selected = Assert.Single(doc.Objects);
                 Assert.True(selected.IsSelected(checkSubObjects: false) > 0);
-                Assert.Equal(ArchType.Get(type), Arch.Definition.State(selected).ThrowIfFail().Shape.Type);
+                Assert.Equal(ArchType.Get(type), arch.Shape.Type);
                 Curve line = Assert.IsType<Curve>(selected.Geometry, exactMatch: false);
                 RhinoHost.PointsClose(end, line.PointAtEnd, doc.ModelAbsoluteTolerance);
                 RhinoHost.PointsClose(top, line.PointAtNormalizedLength(0.5), doc.ModelAbsoluteTolerance);
@@ -284,7 +285,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         LengthUnit length = imperial ? LengthUnit.Feet : LengthUnit.Millimeters;
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from assigned in Calls.Accepted(() => doc.ModelUnits == length || doc.AdjustLengthUnits(true, length, scale: false))
+            from assigned in Calls.Accepted(() => doc.ModelUnits == length || doc.AdjustLengthUnits(modelUnits: true, length, scale: false))
             let metre = LengthUnit.Scale(in LengthUnit.Meters, in length)
             from span in IO.lift(ArchSpan.Validated(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis))
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, KeyProjection = metre }) }
@@ -303,17 +304,17 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                     double area = (index is 2 ? 4d : 11d / 12d) * double.Pi * metre * metre;
                     double volume = block.GetVolume();
                     Assert.Equal(area * metre / 2d, volume, area * doc.ModelAbsoluteTolerance);
-                    string figure = Localization.FormatNumber(volume, LengthUnit.None, DistanceDisplayMode.Decimal, doc.ModelDistanceDisplayPrecision, appendUnitSystemName: false);
+                    string figure = Localization.FormatNumber(volume, LengthUnit.None, Rhino.UI.DistanceDisplayMode.Decimal, doc.ModelDistanceDisplayPrecision, appendUnitSystemName: false);
                     string label = $"{figure} {length.DisplaySymbol}³";
                     Assert.Equal(label, stone.Attributes.GetUserString(nameof(VolumeMassProperties.Volume)));
                     Assert.True(Arch.Definition.State(stone).IsFail);
                 });
             }).OnMainThread
             from undone in UndoRecords.Undo(doc)
+            from original in IO.lift(() => Assert.Single(doc.Objects)).OnMainThread
+            from recovered in IO.lift(Arch.Definition.State(original))
             from restored in IO.lift(() => {
-                RhinoObject original = Assert.Single(doc.Objects);
                 Assert.Equal(id, original.Id);
-                Arch recovered = Arch.Definition.State(original).ThrowIfFail();
                 Assert.Equal(arch.Ring, recovered.Ring);
                 Assert.Equal(7d * metre, original.Geometry.GetBoundingBox(accurate: true).Max.Y, doc.ModelAbsoluteTolerance);
             }).OnMainThread

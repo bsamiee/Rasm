@@ -69,10 +69,12 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
             && CallGraph.EnclosingFunction(call) is IAnonymousFunctionOperation function
             && LanguageExtSymbols.DelegateArgument(function) is { Parent: IInvocationOperation transaction } && IsOneOf(transaction.TargetMethod, package.Transactions);
         IOperation? EarlierRead(IInvocationOperation call, IOperation receiver, DataFlow flow, CancellationToken token) {
+            ImmutableArray<IAnonymousFunctionOperation> transitions = [.. call.Arguments.Select(static argument => Lambda(argument.Value)).OfType<IAnonymousFunctionOperation>()];
             bool replacesValue = call.TargetMethod.Name is "Clear" or "writeIO"
-                || (call.Arguments.Select(static argument => Lambda(argument.Value)).OfType<IAnonymousFunctionOperation>().ToImmutableArray()
-                    is [{ Symbol.Parameters: [.., var current], Body: var transition }]
+                || (transitions is [{ Symbol.Parameters: [.., var current], Body: var transition }]
                     && !transition.Descendants().Any(operation => IsSame(Variable(operation), current)));
+            bool ReadsCurrent(IOperation value)
+                => transitions is [{ Symbol.Parameters: [.., var current] }] && value.DescendantsAndSelf().Any(operation => IsSame(Variable(operation), current));
             bool ReadsReceiver(IOperation value) => mutations.CellRead(value) is { } cell && flow.SameOrigin(cell, receiver, IsStable);
             bool IsOutsideCall(IOperation operation) => !call.Syntax.Span.Contains(operation.Syntax.Span);
             IEnumerable<(IOperation Value, bool IsEarlier)> Sources((IOperation Value, bool IsEarlier) result)
@@ -80,6 +82,8 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
                     { } read when package.BoundSource(read, token) is { } source && IsOutsideCall(source)
                         && (mutations.CellRead(source) is not null || !package.IsEffect(source.Type)) => [(source, true)],
                     ILocalFunctionOperation or INameOfOperation => [],
+                    IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
+                        when ReadsCurrent(left) != ReadsCurrent(right) => [(ReadsCurrent(left) ? left : right, result.IsEarlier)],
                     IAnonymousFunctionOperation function => [(function.Body, false)],
                     ILocalReferenceOperation or IParameterReferenceOperation
                         => from write in flow.Definitions(result.Value)

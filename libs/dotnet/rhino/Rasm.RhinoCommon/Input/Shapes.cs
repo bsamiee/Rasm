@@ -389,7 +389,7 @@ public sealed record SphereRequest : ShapeRequest<Solid<Sphere, SphereDensity>> 
                 Some: density => {
                     (GetSphere.MeshSphereStyle style, int vertical, int around, int triangles, int quads) = density;
                     return Acquired(getter.GetMesh(ref style, ref vertical, ref around, ref triangles, ref quads, out Sphere sphere), sphere,
-                        held => new Solid<Sphere, SphereDensity>.Meshed(Left<Sphere, Mesh>(held), new SphereDensity(style, vertical, around, triangles, quads)));
+                        held => new Solid<Sphere, SphereDensity>.Meshed(held, new SphereDensity(style, vertical, around, triangles, quads)));
                 },
                 None: () => Acquired(getter.Get(out Sphere sphere), sphere, static held => new Solid<Sphere, SphereDensity>.Exact(held)));
         }).Bracket();
@@ -509,9 +509,9 @@ public sealed record CylinderRequest : RoundRequest<Either<Cylinder, Extrusion>>
                 BothSides.Iter(both => getter.BothSidesOption = both);
                 return AsExtrusion
                     ? Acquired(getter.Get(out Extrusion extrusion), extrusion,
-                        static held => new Solid<Either<Cylinder, Extrusion>, MeshDensity>.Exact(Right<Cylinder, Extrusion>(held)))
+                        static held => new Solid<Either<Cylinder, Extrusion>, MeshDensity>.Exact(held))
                     : GetSolid<Cylinder, Cylinder>(getter.Get, Left<Cylinder, Extrusion>, getter.GetMesh,
-                        static shape => Left<Either<Cylinder, Extrusion>, Mesh>(Left<Cylinder, Extrusion>(shape)), getter.GetMesh);
+                        static shape => Left<Either<Cylinder, Extrusion>, Mesh>(shape), getter.GetMesh);
             }).Bracket();
 }
 

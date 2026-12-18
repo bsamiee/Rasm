@@ -23,27 +23,26 @@ public sealed class DataTypesAndMetaTests {
 
     [Fact]
     public Task AnAbsentOptionalTagIsEmptyWhileAnAbsentRequiredTagNamesTheMissingMember()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            MetaData only = new(("Piece.Mark", "B"));
-            Tagged<int, Cut> read = Tagged.Of<int, Cut>(Garden.Pear(5, only)).ThrowIfFail();
+        => RhinoHost.RunAsync(IO.lift(static () => Tagged.Of<int, Cut>(Garden.Pear(5, new MetaData(("Piece.Mark", "B"))))).Bind(static read => IO.lift(() => {
             Assert.Equal(new Cut("B", None), read.Meta);
             Fault<UIReason> error = Expect.FailedReason(Tagged.Of<int, Cut>(Garden.Pear(5, MetaData.Empty)), UIReason.Missing);
             Assert.Equal(new Key.Named(nameof(Cut.Mark)), error.Subject);
-        }));
+        })));
 
     [Fact]
     public Task ClearingARevisionRemovesTheOldTagWithoutErasingAnUnrelatedShopField()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            MetaData issued = new(("Shop", "West"), ("Piece.Mark", "A"), (nameof(Cut.Revision), 3));
-            Tagged<int, Cut> cut = Tagged.Of<int, Cut>(Garden.Pear(19, issued)).ThrowIfFail();
-            Assert.Equal(Some(3), cut.Meta.Revision);
-            Pear<int> revised = (cut with { Meta = new Cut("B", None) }).ToPear().ThrowIfFail();
-            Assert.False(revised.Meta.ContainsName(nameof(Cut.Revision)));
-            Assert.False(revised.Meta.ContainsName(nameof(Cut.Mark)));
-            Assert.True(revised.Meta.Get("Piece.Mark", out string mark));
-            Assert.True(revised.Meta.Get("Shop", out string shop));
-            Assert.Equal(("B", "West"), (mark, shop));
-        }));
+        => RhinoHost.RunAsync(
+            from cut in IO.lift(static () => Tagged.Of<int, Cut>(Garden.Pear(19, new MetaData(("Shop", "West"), ("Piece.Mark", "A"), (nameof(Cut.Revision), 3)))))
+            from revised in IO.lift((cut with { Meta = new Cut("B", None) }).ToPear())
+            from observed in IO.lift(() => {
+                Assert.Equal(Some(3), cut.Meta.Revision);
+                Assert.False(revised.Meta.ContainsName(nameof(Cut.Revision)));
+                Assert.False(revised.Meta.ContainsName(nameof(Cut.Mark)));
+                Assert.True(revised.Meta.Get("Piece.Mark", out string mark));
+                Assert.True(revised.Meta.Get("Shop", out string shop));
+                Assert.Equal(("B", "West"), (mark, shop));
+            })
+            select unit);
 
     [Fact]
     public Task OverlappingMetadataWritesMatchIndependentLastValuesWithoutNumericWidening()
@@ -84,13 +83,15 @@ public sealed class DataTypesAndMetaTests {
 
     [Fact]
     public Task SelectingASiteUsesItsPathAndOriginalIndexAcrossNulls()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            Tree<int> source = Garden.TreeFromArrays(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(5), 0),
-                [[3], [5, 0, 7], [11]], nulls: [[false], [false, true, false], [false]]);
-            Tree<int> selected = source.Matching("{6}[2]").ThrowIfFail();
-            Assert.Equal(source.Paths[1], Assert.Single(selected.Paths.Forwards));
-            Assert.Equal(7, Assert.Single(selected.AllItems));
-        }));
+        => RhinoHost.RunAsync(
+            from source in IO.lift(static () => Garden.TreeFromArrays(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(5), 0),
+                [[3], [5, 0, 7], [11]], nulls: [[false], [false, true, false], [false]]))
+            from selected in IO.lift(source.Matching("{6}[2]"))
+            from observed in IO.lift(() => {
+                Assert.Equal(source.Paths[1], Assert.Single(selected.Paths.Forwards));
+                Assert.Equal(7, Assert.Single(selected.AllItems));
+            })
+            select unit);
 
     [Fact]
     public Task AnInvalidSiteExpressionReportsTheUnreadableInput()
@@ -114,10 +115,10 @@ public sealed class DataTypesAndMetaTests {
 
     [Fact]
     public Task AVersionKeyMustBeReadableByGrasshopperAndRejectAnInvalidStoredValue()
-        => RhinoHost.RunAsync(IO.lift(static () => {
+        => RhinoHost.RunAsync(IO.lift(static () => OutputVersion.From(37)).Bind(static saved => IO.lift(() => {
             ITypeAssistant<OutputVersion> assistant = Assert.IsType<ITypeAssistant<OutputVersion>>(TypeAssistantServer.Find<OutputVersion>(), exactMatch: false);
             Node archive = Node.Create(nameof(OutputVersion));
-            Assert.True(assistant.Write(archive, "Saved", OutputVersion.From(37).ThrowIfFail()));
+            Assert.True(assistant.Write(archive, "Saved", saved));
             archive.Integer32("External", 41);
             archive.Integer32("Invalid", 0);
             GrasshopperIO.IReader read = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
@@ -126,36 +127,42 @@ public sealed class DataTypesAndMetaTests {
             Assert.Equal(41, (int)restored);
             Assert.False(assistant.Read(read, "Invalid", out _));
             Assert.False(assistant.Read(read, "Missing", out _));
-        }).OnMainThread);
+        })).OnMainThread);
 
     [Fact]
     public Task AMapArchiveRoundTripsDistinctKeysWithEqualValues()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            Node archive = Node.Create("Schedule");
-            ImmutableDictionary<string, int> quantities = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7);
-            StoredForm<ImmutableDictionary<string, int>> form = ShapeArchive.Stored<ImmutableDictionary<string, int>>();
-            _ = form.Write(archive, "Cuts", quantities).ThrowIfFail();
-            GrasshopperIO.IReader reopened = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
-            Assert.Equal(2, reopened.FindReader("Cuts")?.Integer32("Count"));
-            ImmutableDictionary<string, int> restored = form.Read(reopened, "Cuts").ThrowIfFail();
-            Assert.Equal(quantities.OrderBy(static pair => pair.Key, StringComparer.Ordinal), restored.OrderBy(static pair => pair.Key, StringComparer.Ordinal));
-        }));
+        => RhinoHost.RunAsync(
+            from archive in IO.lift(static () => Node.Create("Schedule"))
+            let quantities = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7)
+            let form = ShapeArchive.Stored<ImmutableDictionary<string, int>>()
+            from written in IO.lift(form.Write(archive, "Cuts", quantities))
+            let reopened = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null)
+            from restored in IO.lift(form.Read(reopened, "Cuts"))
+            from observed in IO.lift(() => {
+                Assert.Equal(2, reopened.FindReader("Cuts")?.Integer32("Count"));
+                Assert.Equal(quantities.OrderBy(static pair => pair.Key, StringComparer.Ordinal), restored.OrderBy(static pair => pair.Key, StringComparer.Ordinal));
+            })
+            select unit);
 
     [Fact]
     public Task ArchivedChoicesUseIdentifiersAndClosedCasesUseTheirRuntimeTypeIndependentlyOfDisplayNames()
-        => RhinoHost.RunAsync(IO.lift(static () => {
-            Node archive = Node.Create("Options");
-            StoredForm<AccessVariability> access = ShapeArchive.Stored<AccessVariability>();
-            StoredForm<BendExtent> extent = ShapeArchive.Stored<BendExtent>();
-            _ = access.Write(archive, "Access", AccessVariability.ItemsAndTwigs).ThrowIfFail();
-            _ = extent.Write(archive, "Extent", new BendExtent.Angle(0.25)).ThrowIfFail();
-            archive.String("External", nameof(AccessVariability.TwigsAndTrees));
-            GrasshopperIO.IReader read = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
-            Assert.Equal(nameof(AccessVariability.ItemsAndTwigs), read.String("Access"));
-            Assert.Equal(AccessVariability.TwigsAndTrees, access.Read(read, "External").ThrowIfFail());
-            Assert.Equal(typeof(BendExtent.Angle), read.FindReader("Extent")?.Type("Case"));
-            Assert.Equal(new BendExtent.Angle(0.25), extent.Read(read, "Extent").ThrowIfFail());
-        }));
+        => RhinoHost.RunAsync(
+            from archive in IO.lift(static () => Node.Create("Options"))
+            let access = ShapeArchive.Stored<AccessVariability>()
+            let extent = ShapeArchive.Stored<BendExtent>()
+            from choice in IO.lift(access.Write(archive, "Access", AccessVariability.ItemsAndTwigs))
+            from angle in IO.lift(extent.Write(archive, "Extent", new BendExtent.Angle(0.25)))
+            from external in IO.lift(() => archive.String("External", nameof(AccessVariability.TwigsAndTrees)))
+            let read = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null)
+            from restoredAccess in IO.lift(access.Read(read, "External"))
+            from restoredExtent in IO.lift(extent.Read(read, "Extent"))
+            from observed in IO.lift(() => {
+                Assert.Equal(nameof(AccessVariability.ItemsAndTwigs), read.String("Access"));
+                Assert.Equal(AccessVariability.TwigsAndTrees, restoredAccess);
+                Assert.Equal(typeof(BendExtent.Angle), read.FindReader("Extent")?.Type("Case"));
+                Assert.Equal(new BendExtent.Angle(0.25), restoredExtent);
+            })
+            select unit);
 
     public static TheoryData<Action<GrasshopperIO.IWriter>, RhinoReason, object> BrokenSequences
         => new() {

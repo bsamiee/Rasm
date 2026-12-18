@@ -71,7 +71,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     internal Option<UnitPoint> Projected(Key region, UnitPoint spot)
         => Sheets.Find(region).Bind(sheet => sheet.TryGetInverse(out Transform forward)
-            ? Within(forward * new Point3d((double)spot.X, (double)spot.Y, 0d))
+            ? Within(forward * new Point3d(spot.X, spot.Y, 0d))
             : None);
 
     private static Option<UnitPoint> Within(Point3d point)

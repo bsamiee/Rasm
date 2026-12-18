@@ -45,8 +45,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             using RhinoViewport viewport = new();
             using ViewportInfo camera = new(viewport);
             Assert.True(camera.ChangeToParallelProjection(symmetricFrustum: true));
-            pose.Write(camera).ThrowIfFail();
-            return (camera.IsTwoPointPerspectiveProjection, camera.CameraLocation, camera.TargetPoint);
+            return pose.Write(camera).Map(_ => (camera.IsTwoPointPerspectiveProjection, camera.CameraLocation, camera.TargetPoint));
         }).OnMainThread);
 
         Assert.True(twoPoint);

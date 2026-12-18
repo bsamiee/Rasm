@@ -96,7 +96,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             scope));
 
     internal Fin<IO<IO<T>>> Locked<T>(Func<DataConnection, Instant, IO<T>> run, Option<Scope> scope = default)
-        => Session<T>(
+        => Session(
             SqlAccess.Direct,
             (db, at) => (
                 from backend in Scalar<int>(db, "SELECT pg_backend_pid()")
@@ -633,3 +633,4 @@ file static class SearchSql {
         ServerSideOnly = true, IsPredicate = true, InlineParameters = true)]
     public static bool Holds(string column, string config, string phrase) => throw new ServerSideOnlyException(nameof(Holds));
 }
+
