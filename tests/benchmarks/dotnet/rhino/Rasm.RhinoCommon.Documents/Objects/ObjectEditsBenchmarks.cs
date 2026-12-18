@@ -45,7 +45,6 @@ public class ObjectEditsBenchmarks {
         _document = document;
         try {
             (_layerA, _layerB, _edited, _untouched) = RhinoBenchHost.OnMainThread(() => {
-                document.UndoRecordingEnabled = false;
                 int first = document.Layers.Add("BatchA", Color.SteelBlue);
                 int second = document.Layers.Add("BatchB", Color.DarkOrange);
                 DigestValidator.Require(nameof(Commit), first >= 0 && second >= 0);

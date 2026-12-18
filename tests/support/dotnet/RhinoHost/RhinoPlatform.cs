@@ -196,48 +196,46 @@ internal static partial class RhinoProcess {
     [STAThread]
     private static int Main(string[] args) {
         string launchDirectory = Environment.CurrentDirectory;
-        (int Status, bool Hosted) result;
+        int status;
+        bool hosted;
         RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"));
         using (JoinableTaskContext mainThread = new()) {
             JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
             using WaitHandle completed = ((IAsyncResult)run.Task).AsyncWaitHandle;
-            result = WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0 && !run.Task.IsCompleted
-                ? Started(run, launchDirectory)
-                : (run.Join(CancellationToken.None), false);
+            if (WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is not 0 || run.Task.IsCompleted)
+                return run.Join(CancellationToken.None);
+
+            Fin<Option<IDisposable>> lease = Reserved();
+            try {
+                _ = lease.Match(Succ: _ => Hosted(run.Task), Fail: static error => s_booted.Failed(error.ToException()));
+                status = run.Join(CancellationToken.None);
+                hosted = lease.IsSucc;
+            } finally {
+                try {
+                    Environment.CurrentDirectory = launchDirectory;
+                } finally {
+                    _ = lease.IfFail(Option<IDisposable>.None).Iter(static held => held.Dispose());
+                }
+            }
         }
 
-        return result.Hosted ? Ended(result.Status) : result.Status;
+        return hosted ? Ended(status) : status;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (int Status, bool Hosted) Started(JoinableTask<int> run, string launchDirectory)
-        => Try.lift(static () => Optional(RhinoPlatform.Reserve(HostKind))).Run().Match(
-            Succ: lease => Hosted(run, launchDirectory, lease),
-            Fail: error => {
-                _ = s_booted.Failed(error.ToException());
-                return (run.Join(CancellationToken.None), false);
-            });
+    private static Fin<Option<IDisposable>> Reserved()
+        => Try.lift(static () => Optional(RhinoPlatform.Reserve(HostKind))).Run();
 
-    private static (int Status, bool Hosted) Hosted(JoinableTask<int> run, string launchDirectory, Option<IDisposable> lease) {
-        try {
-            _ = (Try.lift(() => Pumped(run.Task)).Run(), Try.lift(static () => RhinoFaults.Current.Check(s_booted.Ready ? "during shutdown" : "during startup")).Run())
-                .Apply(static (_, _) => unit).As()
-                .Match(
-                    Succ: static _ => s_stopped.TrySetResult(),
-                    Fail: static error => error.ToException() switch {
-                        var fault when s_booted.Failed(fault) => true,
-                        var fault when s_shutdownRequested.Task.IsCompleted => s_stopped.TrySetException(fault),
-                        var fault => throw new InvalidOperationException($"The Rhino {HostKind} host faulted before its run requested shutdown.", fault),
-                    });
-            return (run.Join(CancellationToken.None), true);
-        } finally {
-            try {
-                Environment.CurrentDirectory = launchDirectory;
-            } finally {
-                _ = lease.Iter(static held => held.Dispose());
-            }
-        }
-    }
+    private static bool Hosted(Task run)
+        => (Try.lift(() => Pumped(run)).Run(), Try.lift(static () => RhinoFaults.Current.Check(s_booted.Ready ? "during shutdown" : "during startup")).Run())
+            .Apply(static (_, _) => unit).As()
+            .Match(
+                Succ: static _ => s_stopped.TrySetResult(),
+                Fail: static error => error.ToException() switch {
+                    var fault when s_booted.Failed(fault) => true,
+                    var fault when s_shutdownRequested.Task.IsCompleted => s_stopped.TrySetException(fault),
+                    var fault => throw new InvalidOperationException($"The Rhino {HostKind} host faulted before its run requested shutdown.", fault),
+                });
 
     private static int Ended(int status) {
         Console.Out.Flush();
