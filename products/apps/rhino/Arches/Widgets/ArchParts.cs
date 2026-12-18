@@ -4,6 +4,7 @@ using Arches.Masonry;
 using Arches.Profiles;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
@@ -292,6 +293,7 @@ internal static class ArchParts {
             Input = grip.Input is PartInput.Hold hold ? hold with { Transverse = transverse } : grip.Input,
             Primitives = [face],
             Rank = middle ? 8 : 9,
+            HoverInstance = new Key.Ordinal((uint)stone),
             Style = s_face,
             Scroll = Counted(state),
             Step = middle ? None : Some<Bound>(state.Of(ArchGuides.Ring)),

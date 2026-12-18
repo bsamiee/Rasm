@@ -7,6 +7,7 @@ using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rhino;
 using Rhino.Display;
@@ -152,12 +153,15 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
     private int Selected(WidgetState<ArchState> widget, RingSection section, Point2d cursor) {
         int last = section.Ring.Count - 1;
         double Distance(double t) => Viewport.WorldToClient(State.Arch.At(section.Across(t).Middle)).DistanceTo(cursor);
+        Option<int> face = widget.Hovered.Filter(static key => key.Within(ArchGuides.Ring.Key) || key.Within(ArchGuides.Foot.Key))
+            .Bind(static key => key is Key.Path { Segments: [.., Key.Ordinal { Index: <= int.MaxValue and var index }] } ? Some((int)index) : None)
+            .Filter(index => index <= last);
         return (Key: Active(widget, ArchGuides.KeyProjection) || Active(widget, ArchGuides.KeyWidth), Foot: Active(widget, ArchGuides.Foot),
             Joint: Active(widget, ArchGuides.Joint) && last > 0) switch {
                 (true, _, _) => last / 2,
-                (_, true, _) => cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.Start)) < cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.End)) ? 0 : last,
+                (_, true, _) => face.IfNone(() => cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.Start)) < cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.End)) ? 0 : last),
                 (_, _, true) => toSeq(Range(1, last)).MinBy(index => Distance(section.Beds[index])),
-                _ => toSeq(Range(0, last + 1)).MinBy(index => Distance((section.Beds[index] + section.Beds[index + 1]) / 2d)),
+                _ => face.IfNone(() => toSeq(Range(0, last + 1)).MinBy(index => Distance((section.Beds[index] + section.Beds[index + 1]) / 2d))),
             };
     }
 

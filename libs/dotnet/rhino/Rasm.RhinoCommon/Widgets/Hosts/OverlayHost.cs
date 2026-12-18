@@ -483,7 +483,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         protected override bool IsMouseOver(MouseState mouse)
             => host.Shown.Parts.Filter(part => part.Viewport.ForAll(id => mouse.View?.ActiveViewportID == id) && host.Live(part))
                 .Find(part => mouse.IsMouseOver(part.Anchor(host.Scope)))
-                .Map(part => ignore(host._hovered.Swap(_ => Some(part))).Return(ignore(host._source.Hovered.Swap(_ => part.Keyed))).Return(anything: true))
+                .Map(part => ignore(host._hovered.Swap(_ => Some(part))).Return(ignore(host._source.Hovered.Swap(_ => part.HoverKey))).Return(anything: true))
                 .IfNone(noneValue: false);
 
         protected override void OnMouseEnter(MouseState mouse) => Tooltip = Conversions.Unset(host._hovered.Value.Bind(static part => part.Tooltip | part.Input.Held.Bind(static bound => bound.Text)));

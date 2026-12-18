@@ -60,6 +60,9 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public Option<Readout> Readout { get; init; }
     public WidgetStyle ReadoutStyle { get; init; } = WidgetStyle.Empty;
     public Option<string> Tooltip { get; init; }
+
+    /// <summary>Distinguishes this target from other parts that edit the same property.</summary>
+    public Option<Key> HoverInstance { get; init; }
     public Option<Scalar> Shown { get; init; }
     public Option<WidgetPart> Group { get; init; }
     public Option<(Scalar Count, ScalarPoint Offset, Scalar Rotation)> Repeat { get; init; }
@@ -111,4 +114,11 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
 
     internal Option<Key> Keyed
         => (Input is PartInput.Press press ? press.Key : None) || (Input.Held || Step).Map(static bound => bound.Key);
+
+    internal Option<Key> HoverKey {
+        get {
+            Option<Key> instance = HoverInstance | Group.Bind(static group => group.HoverInstance);
+            return (Keyed | Group.Bind(static group => group.Keyed)).Map(key => instance.Map(part => part.Under(key)).IfNone(key)) | instance;
+        }
+    }
 }

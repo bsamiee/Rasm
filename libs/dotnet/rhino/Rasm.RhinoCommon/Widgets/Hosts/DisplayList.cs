@@ -167,7 +167,7 @@ internal sealed unsafe class DisplayList {
     public ReadOnlyMemory<double> Values => _values.Held;
 
     internal Option<Key> Hovered(uint part)
-        => part < _laid.Count ? _laid[(int)part].Part.Keyed | _laid[(int)part].Part.Group.Bind(static group => group.Keyed) : None;
+        => part < _laid.Count ? _laid[(int)part].Part.HoverKey : None;
 
     internal Fin<double> Scrubbed(uint index, Point3d motion, Option<Rasm.UI.Styling.SolvedTheme> theme)
         => index < _laid.Count && _laid[(int)index].Part.Input is PartInput.Hold hold
