@@ -326,7 +326,7 @@ Cases that cost sessions time:
 - `swift build` or `swift test` at the root -> run Nx targets of `Rasm-Package`, as SwiftPM compiles every module again without `xcode.xcconfig`
 - App `.xcodeproj` opened alone -> open `.config/xcode/Rasm.xcworkspace`, as a lone project clones and compiles every package again
 - `xcodebuild` outside the Nix shell -> run inside `flakenv exec`, as package targets lose cache, arch, and Metal rows
-- Concurrent `xcodebuild` runs on one workspace -> Nx targets take `lockf` locks beside SourcePackages and each DerivedData folder
+- Concurrent `xcodebuild` runs on one workspace -> Forge's `xcodebuild` wrapper locks each DerivedData, SourcePackages, and test run tree they write
 - Cache folder -> `.cache/.build/<tool>`, as Xcode opens every real folder of a package at each start except `.build`, `.git`, and `.swiftpm`
 - Large ignored folder outside `.cache` (`assets`) -> link it to one outside the checkout, as Xcode follows no link
 - `.cache` or a folder in it linked -> keep them real, as Nx caches no output under a link and Cargo test folders leave the checkout with its shell

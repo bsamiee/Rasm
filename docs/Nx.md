@@ -78,7 +78,7 @@ Task scheduling:
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - Playwright targets set `parallelism: false` unless they wait on a `webServer` task, as each run sizes its workers from every CPU
 - Nx finishes each batch before dispatching other tasks, restores cache hits per batch wave, and records results before the next wave
-- SwiftPM waits on its scratch directory's lock, and `xcodebuild` runs lock DerivedData, cloned packages, and the test run file
+- SwiftPM waits on its scratch directory's lock, and Forge's `xcodebuild` wrapper locks the DerivedData, cloned packages, and test run tree each invocation writes
 - CMake tasks lock their source tree across concurrent Nx runs from configure through build and test
 - Nx reuses local Xcode test products when their stamp matches the cached one. Otherwise it runs `build-for-testing` first
 - Xcode runs the built `.xctestrun` with `test-without-building`, so test execution never needs to resolve the workspace again
