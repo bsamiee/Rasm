@@ -251,7 +251,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                from shown in IO.lift(() => _shown.Value.Find(key).Map(static held => held.Value))
                let ready = shown.Exists(held => held.Request.Matches(request)) && (active.IsNone || prior.IsSome)
                let pending = prior.Exists(static held => held.Pending.Value)
-               from attempt in ready || !complete && pending
+               from attempt in ready || (!complete && pending)
                    ? IO.pure(prior)
                    : Began(key, picture, new Attempt(request, prior.IsNone), view, complete).Map(Some)
                select _shown.Value.Find(key).Map(static held => held.Value).Filter(held => complete
@@ -264,7 +264,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 from prior in _running.Exchange(held => held.AddOrUpdate(key, current))
                 from released in prior.Find(key).Traverse(static held => held.Release).As()
                 let redraw = picture.Projection is PictureProjection.Matched or PictureProjection.Screen
-                    ? IO.lift(view.RedrawOverlays) : IO.lift(() => view.Redraw())
+                    ? IO.lift(view.RedrawOverlays) : IO.lift(view.Redraw)
                 let refresh = IO.lift(() => Current(key, current)).Bind(active => when(active, redraw).As())
                 let finish = attempt.Pending.SwapIO(static _ => false).Map(unit)
                 let preview = attempt.AllowsPreview && _shown.Value.Find(key).Exists(held => held.Value.Request.SharesPreview(attempt.Request)

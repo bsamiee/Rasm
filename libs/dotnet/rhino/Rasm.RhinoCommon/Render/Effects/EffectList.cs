@@ -179,7 +179,7 @@ public static class EffectList {
         AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)>();
 
     internal static IO<Unit> Following
-        => Changes.PerTurn().Within(serials => serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
+        => Changes.PerTurn().Within(static serials => serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
             .MapM(Synced).Map(unit)).Scoped();
 
     internal static Unit Held(PostEffect effect, Func<string, EffectStanding> standing) => s_running.AddOrUpdate(effect.SerialNumber, (effect, standing));
