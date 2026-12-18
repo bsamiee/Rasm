@@ -174,28 +174,41 @@ internal static class RenderPicture {
 
     private static readonly UnitRect s_whole = new(UnitPoint.Start, UnitPoint.BottomTrailing);
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
+    private static readonly SKColorSpace s_linearSrgb = SKColorSpace.CreateSrgbLinear();
     private static readonly Unicolour s_white = new(ColourSpace.Rgb, 1d, 1d, 1d);
     private static readonly Unicolour s_burn = new(ColourSpace.Rgb, 1d, 0.384d, 0.259d);
     private static readonly DifferenceAlpha s_filmAlpha = new(58f / byte.MaxValue, 248f / byte.MaxValue, 1.7f);
 
     public static Func<Size, IO<CameraFrame>> Shown(PictureCache cache, DarkroomState room, GradedFrame frame, PictureKind kind)
         => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent =>
-            (kind switch {
-                PictureKind.Graded graded => frame.Run(graded.Stack, extent, format: MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
-                PictureKind.Plain => frame.Run(EffectChain.Empty, extent, format: MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
-                PictureKind.Stops stops => frame.Run(graph => Contours(graph, stops), stops.Stack, extent, MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
+            kind switch {
+                PictureKind.Graded graded => Displayed(frame, graded.Stack, extent),
+                PictureKind.Plain => Displayed(frame, EffectChain.Empty, extent),
+                PictureKind.Stops stops => frame.Run(graph => Contours(graph, stops), stops.Stack, extent, MTLPixelFormat.RGBA32Float)
+                    .Map(static ran => new CameraFrame(ran.Picture)),
                 PictureKind.Keyed keyed => frame.Run(keyed.Stack, extent, keyed.Key, keyed.Against switch {
                     CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
                     CompareSide.Prior => room.Picture.Previous.Map<FramePicture>(static prior => prior) || Some<FramePicture>(EffectChain.Empty),
                     CompareSide.Channel channel => Some<FramePicture>(channel.Source),
                     CompareSide.Model => None,
-                }).Map(static ran => ran.Picture),
+                }).Map(static ran => new CameraFrame(ran.Picture)),
                 PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated), isolated.Stack, extent,
-                    MTLPixelFormat.RGBA32Float, needs: isolated.Mask.Needs).Map(static ran => ran.Picture),
+                    MTLPixelFormat.RGBA32Float, needs: isolated.Mask.Needs).Map(static ran => new CameraFrame(ran.Picture)),
                 PictureKind.Film film => Differenced(cache, room.Picture, frame, film, extent,
-                    static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))),
-                PictureKind.ModelCapture model => Model(cache, room, room.Now.Id, model, extent),
-            }).Map(texture => new CameraFrame(texture) { Tones = room.Picture.Tones }));
+                    static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))).Map(static texture => new CameraFrame(texture)),
+                PictureKind.ModelCapture model => Model(cache, room, room.Now.Id, model, extent).Map(static texture => new CameraFrame(texture)),
+            }).Map(picture => picture with { Tones = room.Picture.Tones });
+
+    private static IO<CameraFrame> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent)
+        => frame.Run<ColorEncoding>(static graph => (graph.Root, Seq<PixelPass.Measured>(), graph.Context.Encoding),
+                stack, extent, MTLPixelFormat.RGBA32Float)
+            .Map(static ran => new CameraFrame(ran.Picture) {
+                ColorSpace = ran.Value switch {
+                    ColorEncoding { Gamut: var gamut, Transfer: Transfer.Linear } when gamut == Gamut.StandardRgb => Some(s_linearSrgb),
+                    var encoding when encoding == ColorEncoding.Srgb => Some(s_srgb),
+                    _ => None,
+                },
+            });
 
     public static IO<(Rasm.UI.Media.ImageSource Image, MeasuredValue.Reach Reach)> Film(PictureCache cache,
         DarkroomState room, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
