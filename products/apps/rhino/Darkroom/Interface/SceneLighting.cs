@@ -27,12 +27,12 @@ namespace Darkroom.Interface;
 internal static class SceneLighting {
     internal static Command<DarkroomState> AimAtSample { get; } = Row.Run<DarkroomState>(Word("AimSample"), static room =>
         Picking(room, from sample in IO.lift(Sample(room).ToFin(Fault.Of(RhinoReason.Unavailable, nameof(AimAtSample))))
-            from lamp in Selected(room, aiming: true)
-            from changes in DocumentEvents.Diff(room.Document, sample.Stamp)
-            from current in IO.lift(() => Fault.Unless(Aligned(changes, sample.Ray, room.Document.ModelAbsoluteTolerance)
-                && sample.Unit == room.Document.ModelUnits, RhinoReason.Mismatched, sample.Ray.To)).OnMainThread
-            from aimed in Committed(room.Document, "Aim", Lights.AimAt(room.Document, lamp.Id, sample.Ray.To))
-            select unit))
+                      from lamp in Selected(room, aiming: true)
+                      from changes in DocumentEvents.Diff(room.Document, sample.Stamp)
+                      from current in IO.lift(() => Fault.Unless(Aligned(changes, sample.Ray, room.Document.ModelAbsoluteTolerance)
+                          && sample.Unit == room.Document.ModelUnits, RhinoReason.Mismatched, sample.Ray.To)).OnMainThread
+                      from aimed in Committed(room.Document, "Aim", Lights.AimAt(room.Document, lamp.Id, sample.Ray.To))
+                      select unit))
         with { Shown = static room => CanEdit(room) && Sample(room).IsSome };
 
     internal static StateReading<Seq<LightState>> Reading(RhinoDoc doc)

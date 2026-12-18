@@ -170,8 +170,7 @@ private:
 
     auto drain() -> std::expected<std::size_t, std::string> {
         const auto pending = std::exchange(pending_, std::nullopt);
-        return pending ? finish(*pending).transform([&](double) { return last_frame(*pending); })
-                       : std::expected<std::size_t, std::string>{std::unexpect, "No GPU commit ran before the oracle"};
+        return pending ? finish(*pending).transform([&](double) { return last_frame(*pending); }) : std::expected<std::size_t, std::string>{std::unexpect, "No GPU commit ran before the oracle"};
     }
 
     auto check_output(std::size_t frame) const -> std::expected<void, std::string>;
@@ -255,24 +254,18 @@ auto Gpu_session::measure(benchmark::State& state, test::metal::Pipeline_inspect
             const auto totals = std::exchange(recorded_, std::nullopt);
             const auto drained = drain();
             const NSUInteger allocated_after = harness_.device().currentAllocatedSize;
-            const auto replay = [&] {
-                return submit().and_then([&](const Submission& made) { return finish(made).and_then([&](double) { return check_output(last_frame(made)); }); });
-            };
+            const auto replay = [&] { return submit().and_then([&](const Submission& made) { return finish(made).and_then([&](double) { return check_output(last_frame(made)); }); }); };
             return measured.and_then([&] { return drained; })
                 .and_then([&](std::size_t last) {
-                    return std::ranges::fold_left(std::views::indices(frames_.size() - 1U), check_output(last), [&](auto checked, std::size_t) {
-                        return std::move(checked).and_then(replay);
-                    });
+                    return std::ranges::fold_left(std::views::indices(frames_.size() - 1U), check_output(last), [&](auto checked, std::size_t) { return std::move(checked).and_then(replay); });
                 })
                 .and_then([&] {
                     const auto cycle = std::span{commands_}.first(offsets_[frames_.size()]);
                     const auto allocation_growth = allocated_after - std::min(allocated_before, allocated_after);
-                    return inspector.inspect_graph(cycle)
-                        .transform_error([](test::metal::Compute_error error) { return std::move(error.detail); })
-                        .transform([&](const Pipeline_metrics& pipeline) {
-                            record_digest(state, digest(expected_));
-                            record_counters(state, *totals, pipeline, allocation_growth);
-                        });
+                    return inspector.inspect_graph(cycle).transform_error([](test::metal::Compute_error error) { return std::move(error.detail); }).transform([&](const Pipeline_metrics& pipeline) {
+                        record_digest(state, digest(expected_));
+                        record_counters(state, *totals, pipeline, allocation_growth);
+                    });
                 });
         });
 }
@@ -299,7 +292,8 @@ auto finite_texels(MTLPixelFormat format, std::span<const std::byte> bytes) noex
     return std::ranges::contains(singles, format) ? all_finite<float>(bytes) : !std::ranges::contains(halves, format) || all_finite<_Float16>(bytes);
 }
 
-auto verified_digest(const Compute_harness& harness, const std::variant<id<MTLBuffer>, id<MTLTexture>>& output, std::optional<std::uint64_t> reference = {}) -> std::expected<std::uint64_t, std::string> {
+auto verified_digest(const Compute_harness& harness, const std::variant<id<MTLBuffer>, id<MTLTexture>>& output, std::optional<std::uint64_t> reference = {})
+    -> std::expected<std::uint64_t, std::string> {
     const Overloaded digested{
         [&harness](id<MTLBuffer> buffer) -> std::expected<std::uint64_t, std::string> {
             const auto bytes =
@@ -311,7 +305,7 @@ auto verified_digest(const Compute_harness& harness, const std::variant<id<MTLBu
             return harness.read_texture<std::byte>(texture).transform_error(described).and_then([texture, reference](const std::vector<std::byte>& bytes) -> std::expected<std::uint64_t, std::string> {
                 const auto hash = digest(bytes);
                 return reference == hash || finite_texels(texture.pixelFormat, bytes) ? std::expected<std::uint64_t, std::string>{hash}
-                                                                                     : std::unexpected{std::string{"GPU output texture contains non-finite values"}};
+                                                                                      : std::unexpected{std::string{"GPU output texture contains non-finite values"}};
             });
         }
     };

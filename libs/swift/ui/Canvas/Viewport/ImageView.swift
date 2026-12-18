@@ -28,13 +28,11 @@ public struct ImagePixelBucket: Equatable, Hashable, Sendable {
         let clamped = max(1, maximumPixelDimension)
         self.maximumPixelDimension = clamped
         self.targetPixelSize =
-            targetPixelSize.width.isFinite && targetPixelSize.height.isFinite && targetPixelSize.width > 0 && targetPixelSize.height > 0
-            ? targetPixelSize : CGSize(width: clamped, height: clamped)
+            targetPixelSize.width.isFinite && targetPixelSize.height.isFinite && targetPixelSize.width > 0 && targetPixelSize.height > 0 ? targetPixelSize : CGSize(width: clamped, height: clamped)
     }
 
     public static func resolve(
-        endpointSize: CGSize, displayScale: CGFloat, naturalPixelSize: CGSize? = nil, maximumAllowedDimension: Int? = nil, quality: ImageFetchQuality = .standard,
-        stepMultiplier: CGFloat = sqrt(2.0)
+        endpointSize: CGSize, displayScale: CGFloat, naturalPixelSize: CGSize? = nil, maximumAllowedDimension: Int? = nil, quality: ImageFetchQuality = .standard, stepMultiplier: CGFloat = sqrt(2.0)
     ) -> Self {
         let scale = displayScale.isFinite && displayScale > 0 ? displayScale : 1
         let factor = quality.rawValue
@@ -74,8 +72,7 @@ public struct ImagePixelBucket: Equatable, Hashable, Sendable {
             }
         let pixelSize: CGSize =
             aspect >= 1
-            ? CGSize(width: CGFloat(dimension), height: max(1, (CGFloat(dimension) / aspect).rounded()))
-            : CGSize(width: max(1, (CGFloat(dimension) * aspect).rounded()), height: CGFloat(dimension))
+            ? CGSize(width: CGFloat(dimension), height: max(1, (CGFloat(dimension) / aspect).rounded())) : CGSize(width: max(1, (CGFloat(dimension) * aspect).rounded()), height: CGFloat(dimension))
         return Self(maximumPixelDimension: dimension, targetPixelSize: pixelSize)
     }
 }
@@ -173,9 +170,7 @@ public struct ThumbnailRequest: Equatable, Sendable {
     public let maximumPixelDimension: Int
     public let sourceFamily: ImageSourceFamily
 
-    public init(
-        thumbnail: ImageThumbnail, maximumPixelDimension: Int, crop: CGRect? = nil, at index: Int? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil
-    ) {
+    public init(thumbnail: ImageThumbnail, maximumPixelDimension: Int, crop: CGRect? = nil, at index: Int? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil) {
         let version = thumbnail.fileVersion
         let dimension = max(1, maximumPixelDimension)
         source = .encoded(thumbnail, version, crop: crop, index: index, colorProfile: colorProfile, range: range)
@@ -350,8 +345,7 @@ private actor DecodedImageCoalescer {
                     }
                 default: throw RenderingError(.cancelled)
                 }
-            case .raster(let revision, let region, _, _):
-                try await revision.preview(maximumPixelDimension: request.maximumPixelDimension, in: region)
+            case .raster(let revision, let region, _, _): try await revision.preview(maximumPixelDimension: request.maximumPixelDimension, in: region)
             }
         try RenderingError.checkCancellation()
         let dynamicRange: Image.DynamicRange? =
@@ -429,8 +423,8 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
         request: Request?, retainsPreviousImage: Bool = false, fetch: @escaping @Sendable (Request) async throws(Failure) -> Image, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
     ) {
         self.init(
-            request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, isSameFamily: nil,
-            fetch: { value, _ throws(Failure) in try await fetch(value) }, content: { phase in content(phase.asyncImagePhase) })
+            request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, isSameFamily: nil, fetch: { value, _ throws(Failure) in try await fetch(value) },
+            content: { phase in content(phase.asyncImagePhase) })
     }
 
     public init(
@@ -438,8 +432,8 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
         @ContentBuilder phaseContent: @escaping (FetchedImagePhase<Failure>) -> Content
     ) {
         self.init(
-            request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, isSameFamily: isSameFamily,
-            fetch: { value, _ throws(Failure) in try await fetch(value) }, content: phaseContent)
+            request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .unscaled, isSameFamily: isSameFamily, fetch: { value, _ throws(Failure) in try await fetch(value) },
+            content: phaseContent)
     }
 
     private init(
@@ -535,8 +529,8 @@ extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingEr
     }
 
     public init(
-        raster: RasterRevision, bucket: ImagePixelBucket, region: CGRect? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil,
-        retainsPreviousImage: Bool = false, @ContentBuilder phaseContent: @escaping (FetchedImagePhase<RenderingError>) -> Content
+        raster: RasterRevision, bucket: ImagePixelBucket, region: CGRect? = nil, colorProfile: String? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil, retainsPreviousImage: Bool = false,
+        @ContentBuilder phaseContent: @escaping (FetchedImagePhase<RenderingError>) -> Content
     ) {
         self.init(
             ThumbnailRequest(raster: raster, bucket: bucket, region: region, colorProfile: colorProfile, range: range), scale: scale, retainsPreviousImage: retainsPreviousImage,
@@ -550,8 +544,7 @@ extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingEr
     init(_ request: ThumbnailRequest?, scale: CGFloat?, retainsPreviousImage: Bool = false, @ContentBuilder phaseContent: @escaping (FetchedImagePhase<RenderingError>) -> Content) {
         let validOverride = scale.flatMap { value in value.isFinite && value > 0 ? value : nil }
         self.init(
-            request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .display(override: validOverride),
-            isSameFamily: { lhs, rhs in lhs.sourceFamily == rhs.sourceFamily },
+            request: request, retainsPreviousImage: retainsPreviousImage, fetchScale: .display(override: validOverride), isSameFamily: { lhs, rhs in lhs.sourceFamily == rhs.sourceFamily },
             fetch: { requested, effectiveScale throws(RenderingError) in try await requested.image(scale: effectiveScale ?? 1) }, content: phaseContent)
     }
 }

@@ -10,6 +10,7 @@ using Rhino.PlugIns;
 using Rhino.Runtime;
 using Rhino.UI;
 
+using Rasm.Traversals;
 namespace Rasm.RhinoCommon.Toolbars;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -162,18 +163,22 @@ public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
 public sealed record OpenContainer(OpenToolbarFile File, Guid Id, string Name, Option<Guid> DockBar) {
     public PopUpTarget PopUp => new PopUpTarget.Container(Name);
 
-    public IO<ContainerState> State(Option<RhinoDoc> doc = default)
-        => File.State.Bind((ToolbarResourceState fileState) => fileState switch {
+    public IO<ContainerState> State(Option<RhinoDoc> doc = default) {
+        return File.State.Bind(Opened).OnMainThread;
+
+        IO<ContainerState> Opened(ToolbarResourceState fileState) => fileState switch {
             ToolbarResourceState.Closed => IO.pure<ContainerState>(new ContainerState.Closed()),
             ToolbarResourceState.Missing => IO.pure<ContainerState>(new ContainerState.Missing()),
-            ToolbarResourceState.Open => File.Host.Bind(file => OpenToolbars.Groups(file).Find(group => group.Id == Id)
-                .Match(Some: group => IO.lift(() => group.Visible).Bind((bool visible) => visible
-                        ? DockBar.Filter(Panels.DockBarIdInUse)
-                            .Match(Some: bar => ReadTab(bar, doc), None: static () => IO.pure(Option<Guid>.None))
-                            .Map<ContainerState>(static active => new ContainerState.Visible(active))
-                        : IO.pure<ContainerState>(new ContainerState.Hidden())),
-                    None: static () => IO.pure<ContainerState>(new ContainerState.Missing()))),
-        }).OnMainThread;
+            ToolbarResourceState.Open => File.Host.Bind(file => OpenToolbars.Groups(file).Find(group => group.Id == Id).Match(
+                Some: Showing, None: static () => IO.pure<ContainerState>(new ContainerState.Missing()))),
+        };
+
+        IO<ContainerState> Showing(ToolbarGroup group)
+            => group.Visible ? DockBar.Filter(Panels.DockBarIdInUse)
+                .Map(bar => ReadTab(bar, doc)).IfNone(IO.pure(Option<Guid>.None))
+                .Map<ContainerState>(static active => new ContainerState.Visible(active))
+                : IO.pure<ContainerState>(new ContainerState.Hidden());
+    }
 
     private static IO<Option<Guid>> ReadTab(Guid bar, Option<RhinoDoc> doc)
         => ToolbarCallbacks.ActiveTab(bar, doc).Map(static tab => Some(tab))
@@ -195,25 +200,24 @@ public sealed record OpenContainer(OpenToolbarFile File, Guid Id, string Name, O
 
     public IO<bool> Docked => Group.Map(static group => group.IsDocked).OnMainThread;
 
-    private IO<Unit> ApplyVisibility(bool shown, Option<RhinoDoc> doc)
-        => (from container in Group
-            from applied in when(IO.lift(() => container.Visible != shown),
-                from siblings in File.Containers
-                from preserved in siblings
-                    .Filter(sibling => sibling.Id != Id)
-                    .Choose(static sibling => sibling.DockBar.Filter(Panels.DockBarIdInUse))
-                    .MapM((Guid bar) => ReadTab(bar, doc).Map(selected => selected.Map(tab => (DockBar: bar, Selected: tab))))
-                    .Map(static rows => rows.Choose(identity).Strict())
-                from written in IO.lift(() => {
-                    container.Visible = shown;
-                    return Fault.Unless(container.Visible == shown, RhinoReason.Declined, (Id, shown));
-                })
-                from restored in preserved.MapM(entry =>
-                    ToolbarCallbacks.ActiveTab(entry.DockBar, doc)
-                        .Bind(current => current == entry.Selected ? unitIO : ToolbarCallbacks.SelectTab(entry.DockBar, entry.Selected, doc))
-                    | @catch(static error => !error.Is(Errors.Cancelled), _ => unitIO))
-                select unit).As()
-            select unit).OnMainThread;
+    private IO<Unit> ApplyVisibility(bool shown, Option<RhinoDoc> doc) {
+        return Group.Bind(group => when(group.Visible != shown, Rebuilt(group)).As()).OnMainThread;
+
+        IO<Unit> Rebuilt(ToolbarGroup target)
+            => from siblings in File.Containers
+               let bars = siblings.Filter(sibling => sibling.Id != Id).Choose(static sibling => sibling.DockBar.Filter(Panels.DockBarIdInUse))
+               from tabs in bars.MapM(bar => ReadTab(bar, doc).Map(selected => (Bar: bar, Selected: selected)))
+               from written in IO.lift(() => {
+                   target.Visible = shown;
+                   return Fault.Unless(target.Visible == shown, RhinoReason.Declined, (Id, shown));
+               })
+               from restored in tabs.MapM(entry => entry.Selected.Map(tab =>
+                       ToolbarCallbacks.ActiveTab(entry.Bar, doc)
+                           .Bind(current => current == tab ? unitIO : ToolbarCallbacks.SelectTab(entry.Bar, tab, doc))
+                       | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO))
+                   .IfNone(unitIO))
+               select unit;
+    }
 
     private IO<Guid> Bar => IO.lift(() => DockBar.Filter(Panels.DockBarIdInUse).ToFin(Fault.Of(RhinoReason.Unavailable, Id))).OnMainThread;
 

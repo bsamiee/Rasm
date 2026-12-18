@@ -105,8 +105,7 @@ public enum PaperMarkupAdornmentEvent: Sendable {
 
     private func authoredFeatureSet(for options: PaperMarkupCanvas<ID>) -> FeatureSet {
         let base = options.features ?? .latest
-        let authoredLimits = [options.features?.colorMaximumLinearExposure, options.maximumLinearExposure]
-            .compactMap { value in value.flatMap { $0.isFinite ? max(1, $0) : nil } }
+        let authoredLimits = [options.features?.colorMaximumLinearExposure, options.maximumLinearExposure].compactMap { value in value.flatMap { $0.isFinite ? max(1, $0) : nil } }
         var features = base
         features.colorMaximumLinearExposure = authoredLimits.min() ?? base.colorMaximumLinearExposure
         return features

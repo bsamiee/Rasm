@@ -11,8 +11,8 @@ from rasm.testing import settled
 from rasm.testing.fonts import draw_ttf, probe_font
 from rasm.typography.faces.declaration import Face, TextNaskh
 from rasm.typography.faces.glyphs import Component, Joining, Source
-from rasm.typography.faces.layout import Contextual, Lifts, Single
 from rasm.typography.faces.importing import imported
+from rasm.typography.faces.layout import Contextual, Lifts, Single
 from rasm.typography.rules.anchors import Anchors
 from rasm.typography.rules.plans import planned
 from rasm.typography.shaping.corpus import Corpus

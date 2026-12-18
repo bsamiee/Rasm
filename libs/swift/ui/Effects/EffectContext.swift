@@ -41,9 +41,7 @@ public struct EffectContext: Equatable, Sendable {
         public let destination: PixelColorSpace
         fileprivate let resolvedColors: [Color: ResolvedColor]
 
-        fileprivate init(
-            theme: ThemeUniforms, appearance: ResolvedAppearance, pixelLength: CGFloat, isRTL: Bool, destination: PixelColorSpace, resolvedColors: [Color: ResolvedColor]
-        ) {
+        fileprivate init(theme: ThemeUniforms, appearance: ResolvedAppearance, pixelLength: CGFloat, isRTL: Bool, destination: PixelColorSpace, resolvedColors: [Color: ResolvedColor]) {
             self.theme = theme
             self.appearance = appearance
             self.pixelLength = pixelLength
@@ -129,8 +127,8 @@ public struct EffectContext: Equatable, Sendable {
     }
 
     private init(
-        interaction: SurfaceInteraction, time: Double, theme: ThemeUniforms, appearance: ResolvedAppearance, pixelLength: CGFloat, isRTL: Bool, destination: PixelColorSpace,
-        frameTiming: FrameTiming?, resolvedColors: [Color: ResolvedColor]
+        interaction: SurfaceInteraction, time: Double, theme: ThemeUniforms, appearance: ResolvedAppearance, pixelLength: CGFloat, isRTL: Bool, destination: PixelColorSpace, frameTiming: FrameTiming?,
+        resolvedColors: [Color: ResolvedColor]
     ) {
         self.interaction = interaction
         self.time = time.isFinite ? time : 0
@@ -152,8 +150,8 @@ public struct EffectContext: Equatable, Sendable {
         let pixel = environment.pixelLength.isFinite && environment.pixelLength > 0 ? environment.pixelLength : resolvedAppearance.pixelLength
         let colors = Dictionary(uniqueKeysWithValues: authoredColors.map { color in (color, ResolvedColor(resolvedAppearance.resolveHDR(color, in: environment))) })
         self.init(
-            interaction: interaction, time: time, theme: environment.resolvedTheme.uniforms, appearance: resolvedAppearance, pixelLength: pixel,
-            isRTL: environment.layoutDirection == .rightToLeft, destination: .extendedLinearDisplayP3, frameTiming: nil, resolvedColors: colors)
+            interaction: interaction, time: time, theme: environment.resolvedTheme.uniforms, appearance: resolvedAppearance, pixelLength: pixel, isRTL: environment.layoutDirection == .rightToLeft,
+            destination: .extendedLinearDisplayP3, frameTiming: nil, resolvedColors: colors)
     }
 
     public func isContentEqual(to other: Self) -> Bool { contentIdentity == other.contentIdentity }
@@ -169,8 +167,8 @@ public struct EffectContext: Equatable, Sendable {
                 colorScheme: appearance.colorScheme, contrast: appearance.contrast, displayScale: 1 / nextPixel, dynamicRange: appearance.dynamicRange,
                 reduceTransparency: appearance.reduceTransparency, differentiateWithoutColor: appearance.differentiateWithoutColor)
         return Self(
-            interaction: interaction ?? self.interaction, time: newTime, theme: theme, appearance: nextAppearance, pixelLength: nextPixel, isRTL: isRTL,
-            destination: destination ?? self.destination, frameTiming: frameTiming ?? self.frameTiming, resolvedColors: resolvedColors)
+            interaction: interaction ?? self.interaction, time: newTime, theme: theme, appearance: nextAppearance, pixelLength: nextPixel, isRTL: isRTL, destination: destination ?? self.destination,
+            frameTiming: frameTiming ?? self.frameTiming, resolvedColors: resolvedColors)
     }
 
     internal func resolveLinearSRGB(_ color: Color) -> SIMD4<Float> {

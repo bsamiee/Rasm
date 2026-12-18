@@ -26,8 +26,8 @@ package enum CrashReportFixture {
     }
 
     package static func write(
-        to file: URL, pid: pid_t, captured: String, launched: String? = nil, executable: String? = nil, bundleIdentifier: String? = nil, isSimulated: Bool = false,
-        generated: String? = nil, modifiedAt: Date? = nil
+        to file: URL, pid: pid_t, captured: String, launched: String? = nil, executable: String? = nil, bundleIdentifier: String? = nil, isSimulated: Bool = false, generated: String? = nil,
+        modifiedAt: Date? = nil
     ) throws {
         let name = executable.map { path in URL(filePath: path).lastPathComponent }
         let metadata = Metadata(name: name, timestamp: generated, bundleID: bundleIdentifier)

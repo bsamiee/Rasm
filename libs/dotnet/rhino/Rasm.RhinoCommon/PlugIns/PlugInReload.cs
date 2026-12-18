@@ -42,7 +42,7 @@ public static class PlugInReload {
             .Scoped();
 
     public static IO<Seq<(string Name, Fin<Unit> Outcome)>> RefreshAssets
-        => IO.lift(static () => toSeq(s_steps.Values.AsEnumerable().OrderBy(static step => step.Name, StringComparer.Ordinal)))
+        => IO.lift(static () => toSeq(Enumerable.OrderBy(s_steps.Values, static step => step.Name, StringComparer.Ordinal)))
             .Bind(static steps => steps.MapM(static step => step.Refresh.Try().runFin.As().Map(outcome => (step.Name, Outcome: outcome))))
             .OnMainThread;
 

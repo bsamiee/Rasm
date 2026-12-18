@@ -70,7 +70,7 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
     }
 
     protected override GeometryBase NewGeometry()
-        => Session.Run(Rebuilt.Catch(error => Moved(EditPhase.Cancel) >> IO.fail<GeometryBase>(error)))
+        => Session.Run(Rebuilt.Ensuring(result => result.Match(Succ: static _ => unitIO, Fail: _ => Moved(EditPhase.Cancel))))
             .IfFail(_ => OwnerObject.Geometry.Duplicate());
 
     private IO<GeometryBase> Rebuilt

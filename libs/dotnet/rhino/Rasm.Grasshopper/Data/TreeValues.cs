@@ -69,7 +69,7 @@ public static class TreeValues {
                from valid in rows.Traverse(static row => Fault.Unless(row.Site.Item < Array.MaxLength, RhinoReason.OutOfRange, row.Site)).As()
                let edits = rows.ToLookup(static row => row.Site.Path)
                let growth = edits.Select(group => (Last: group.Max(static row => row.Site.Item), Branch: tree.Paths.Index(group.Key)))
-               from capacity in Fault.Unless(growth.Sum(row => long.Max(0, 1L + row.Last - (row.Branch < 0 ? 0 : tree.Twigs[row.Branch].LeafCount))) <= int.MaxValue - (long)tree.LeafCount,
+               from capacity in Fault.Unless(growth.Sum(row => long.Max(0, 1L + row.Last - (row.Branch< 0 ? 0 : tree.Twigs[row.Branch].LeafCount))) <= int.MaxValue - (long) tree.LeafCount,
                    RhinoReason.OutOfRange, tree.LeafCount)
                let added = edits.Select(static group => group.Key).Where(path => !tree.Paths.Exists(path)).ToArray()
                select Replaced(tree, added.Length == 0 ? tree.Paths : Paths.FromUnsorted(tree.Paths.Forwards.Concat(added)), edits);

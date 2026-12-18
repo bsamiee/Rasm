@@ -51,41 +51,32 @@ public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Senda
         self.viewportTolerance = viewportTolerance.isFinite && viewportTolerance >= 0 ? viewportTolerance : 6
     }
 
-    public func snap(
-        moving bounds: CGRect, excluding excluded: Set<ID>, in viewport: CanvasViewport, searchMargin: CGFloat = 400
-    ) -> CanvasAlignmentSnapResult {
+    public func snap(moving bounds: CGRect, excluding excluded: Set<ID>, in viewport: CanvasViewport, searchMargin: CGFloat = 400) -> CanvasAlignmentSnapResult {
         let worldTolerance = viewport.scale > 0 && viewport.scale.isFinite ? viewportTolerance / viewport.scale : viewportTolerance
         switch bounds.isFiniteNonEmpty && worldTolerance.isFinite && worldTolerance > 0 {
         case false: return CanvasAlignmentSnapResult(origin: bounds.origin)
         case true:
             let searchRect = bounds.insetBy(dx: -max(searchMargin, worldTolerance * 4), dy: -max(searchMargin, worldTolerance * 4))
             let neighbors = index.entriesIntersecting(searchRect).filter { !excluded.contains($0.id) }
-            let xAnchors: [(moving: CGFloat, delta: CGFloat, reference: CGFloat, rect: CGRect)] = neighbors.flatMap { entry in
-                let target = entry.bounds
-                let candidateX = [target.minX, target.midX, target.maxX]
-                let movingX = [bounds.minX, bounds.midX, bounds.maxX]
-                return movingX.flatMap { mx in candidateX.map { tx in (mx, tx - mx, tx, target) } }
+            func closest(_ positions: (CGRect) -> [CGFloat]) -> (delta: CGFloat, reference: CGFloat, rect: CGRect)? {
+                let moving = positions(bounds)
+                return neighbors.flatMap { entry in
+                    let candidates = positions(entry.bounds)
+                    return moving.flatMap { source in
+                        candidates.map { target in (delta: target - source, reference: target, rect: entry.bounds) }
+                    }
+                }.filter { abs($0.delta) <= worldTolerance }.min { lhs, rhs in abs(lhs.delta) < abs(rhs.delta) }
             }
-            let yAnchors: [(moving: CGFloat, delta: CGFloat, reference: CGFloat, rect: CGRect)] = neighbors.flatMap { entry in
-                let target = entry.bounds
-                let candidateY = [target.minY, target.midY, target.maxY]
-                let movingY = [bounds.minY, bounds.midY, bounds.maxY]
-                return movingY.flatMap { my in candidateY.map { ty in (my, ty - my, ty, target) } }
-            }
-            let bestX = xAnchors.filter { abs($0.delta) <= worldTolerance }.min { abs($0.delta) < abs($1.delta) }
-            let bestY = yAnchors.filter { abs($0.delta) <= worldTolerance }.min { abs($0.delta) < abs($1.delta) }
+            let bestX = closest { [$0.minX, $0.midX, $0.maxX] }
+            let bestY = closest { [$0.minY, $0.midY, $0.maxY] }
             let dx = bestX?.delta ?? 0
             let dy = bestY?.delta ?? 0
             let snappedBounds = bounds.offsetBy(dx: dx, dy: dy)
             let verticalGuide = bestX.map { match in
-                CanvasAlignmentGuide(
-                    axis: .vertical, coordinate: match.reference,
-                    span: min(snappedBounds.minY, match.rect.minY)...max(snappedBounds.maxY, match.rect.maxY))
+                CanvasAlignmentGuide(axis: .vertical, coordinate: match.reference, span: min(snappedBounds.minY, match.rect.minY)...max(snappedBounds.maxY, match.rect.maxY))
             }
             let horizontalGuide = bestY.map { match in
-                CanvasAlignmentGuide(
-                    axis: .horizontal, coordinate: match.reference,
-                    span: min(snappedBounds.minX, match.rect.minX)...max(snappedBounds.maxX, match.rect.maxX))
+                CanvasAlignmentGuide(axis: .horizontal, coordinate: match.reference, span: min(snappedBounds.minX, match.rect.minX)...max(snappedBounds.maxX, match.rect.maxX))
             }
             return CanvasAlignmentSnapResult(origin: snappedBounds.origin, guides: [verticalGuide, horizontalGuide].compactMap(\.self))
         }
@@ -98,9 +89,9 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
         fileprivate let index: SpatialIndex<ID>
 
         public init(_ points: [ID: CGPoint]) {
-            let valid = points.filter { $0.value.isFinite }
+            let valid = points.filter(\.value.isFinite)
             self.points = valid
-            let ordered = valid.sorted { $0.key < $1.key }.map { (id: $0.key, point: $0.value) }
+            let ordered = valid.sorted { lhs, rhs in lhs.key < rhs.key }.map { (id: $0.key, point: $0.value) }
             index = SpatialIndex(points: ordered)
         }
 
@@ -146,7 +137,7 @@ public struct CanvasPointSnapping<ID: Comparable & Hashable & Sendable>: Equatab
             let distance = hypot(projected.x - point.x, projected.y - point.y)
             return id != movingID && distance.isFinite ? (id, target, distance) : nil
         }
-        let captured = targets.near(finiteSearch ? search : nil).lazy.compactMap { candidate($0.id, $0.point) }.filter { $0.distance <= radius }.min { ($0.distance, $0.id) < ($1.distance, $1.id) }
+        let captured = targets.near(finiteSearch ? search : nil).lazy.compactMap { candidate($0.id, $0.point) }.filter { $0.distance <= radius }.min { lhs, rhs in (lhs.distance, lhs.id) < (rhs.distance, rhs.id) }
         let retained = lockedID.flatMap { id in targets.points[id].flatMap { candidate(id, $0) } }.flatMap { entry in entry.distance <= viewportRadii.upperBound ? entry : nil }
         let solution = retained.flatMap { active in captured.map { candidate in candidate.distance + switchingDistance < active.distance ? candidate : active } ?? active } ?? captured
         return solution.map { entry in (entry.id, entry.target) }
@@ -221,9 +212,7 @@ public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: V
     private let pinned: Set<ID>
     private let content: (SpatialEntry<ID>) -> Content
 
-    public init(
-        viewport: CanvasViewport, index: SpatialIndex<ID>, viewportMargin: CGFloat = 96, pinned: Set<ID> = [], @ViewBuilder content: @escaping (SpatialEntry<ID>) -> Content
-    ) {
+    public init(viewport: CanvasViewport, index: SpatialIndex<ID>, viewportMargin: CGFloat = 96, pinned: Set<ID> = [], @ViewBuilder content: @escaping (SpatialEntry<ID>) -> Content) {
         self.viewport = viewport
         self.index = index
         self.viewportMargin = viewportMargin
@@ -235,7 +224,7 @@ public struct CanvasSpatialCollection<ID: Hashable & Sendable, Content: View>: V
         let visible = viewport.visibleEntries(in: index, viewportMargin: viewportMargin)
         let visibleIDs = Set(visible.map(\.id))
         let retained = pinned.isEmpty ? [] : index.entries.filter { pinned.contains($0.id) && !visibleIDs.contains($0.id) }
-        let entries = retained.isEmpty ? visible : (visible + retained).sorted { $0.order < $1.order }
+        let entries = retained.isEmpty ? visible : (visible + retained).sorted { lhs, rhs in lhs.order < rhs.order }
         ForEach(entries, id: \.id) { entry in content(entry) }
     }
 }

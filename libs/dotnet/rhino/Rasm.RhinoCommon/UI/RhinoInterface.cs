@@ -90,23 +90,25 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored, Ref<PanelState> presence) {
+internal sealed class DockedPane(
+    RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored, Atom<(PanelState Current, Option<PanelState> Prior)> presence) {
     internal StateSource<SessionLayout> Layout
         => Preference.Of(
-            stored.Read.Map(layout => layout with { Panel = presence.Value }),
+            stored.Read.Map(layout => layout with { Panel = presence.Value.Current }),
             next => stored.Swap(next).Bind(restore => Preference.Exchange(Apply(next.Panel), restore)).Map(unit),
-            Some(stored.Signal + HostEvent.Of(presence).Signal())).State;
+            Some(stored.Signal + HostEvent.Of(presence).Choose(static state => state.Prior).Signal())).State;
 
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read
            from visible in panel.Traverse(host => host.Visible(doc, isSelectedTab: true)).As()
-           let presence = Ref(visible.Match(
+           let initial = visible.Match(
                Some: shown => (shown, saved.Panel) switch {
                    (true, _) => PanelState.Docked,
                    (false, var state) when state == PanelState.Docked => PanelState.Closed,
                    (false, var state) => state,
                },
-               None: () => saved.Panel))
+               None: () => saved.Panel)
+           from presence in atomIO((Current: initial, Prior: Option<PanelState>.None))
            let dock = new DockedPane(doc, panel, stored, presence)
            let opened = dock.Transition(static current => Conversions.Present(current != PanelState.Docked, PanelState.Docked)).Map(unit)
            from watched in panel.Traverse(host => host.Shown(doc).Within(selected => selected ? opened : dock.Closed)).As()
@@ -129,8 +131,7 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
             .OnMainThread;
 
     private IO<Option<PanelState>> Transition(Func<PanelState, Option<PanelState>> change)
-        => atomicIO(() => {
-            PanelState prior = presence.Value;
-            return change(prior).Map(next => (Before: prior, After: presence.Swap(_ => next)).Before);
-        });
+        => presence.SwapIO(held => change(held.Current).Match(
+            Some: next => (next, Some(held.Current)),
+            None: () => (held.Current, Option<PanelState>.None))).Map(static state => state.Prior);
 }

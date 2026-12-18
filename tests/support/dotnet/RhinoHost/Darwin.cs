@@ -156,10 +156,10 @@ internal static partial class RhinoPlatform {
 
         private IO<Unit> Activate(string hostKind)
             => from preferences in IO.lift(() => {
-                   DirectoryInfo library = home.CreateSubdirectory("Library");
-                   RhinoProfile.Seed(library.CreateSubdirectory("Application Support"), SdkBuild.Major);
-                   return Path.Combine(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName);
-               })
+                DirectoryInfo library = home.CreateSubdirectory("Library");
+                RhinoProfile.Seed(library.CreateSubdirectory("Application Support"), SdkBuild.Major);
+                return Path.Combine(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName);
+            })
                from redirected in Calls.Each(homes.Bind(prior => UpdateHome(prior.Name, home.FullName, home.FullName)))
                from moved in IO.lift(() => { Environment.CurrentDirectory = home.FullName; })
                from installed in IO.lift(() => Install(preferences, _alerts) ? unit : throw new InvalidOperationException($"Could not install the Rhino {hostKind} host hooks."))

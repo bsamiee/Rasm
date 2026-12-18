@@ -237,7 +237,7 @@ public sealed record Wire<T> : Wire where T : notnull {
 
     private Fin<Unit> Twigs(Solving at, int index, IEnumerable<Pear<T>?> pears)
         => toSeq(pears).Traverse(pear => {
-                at.Token.ThrowIfCancellationRequested();
-                return pear is null ? Fin.Succ<IPear?>(value: null) : Encode(at, pear.Item).Map(item => (IPear?)Garden.IPear(item, pear.Meta));
-            }).As().Map(items => Garden.ITwigFromPears(items)).Map(twig => at.Write(() => at.Access.SetTwig(index, twig)));
+            at.Token.ThrowIfCancellationRequested();
+            return pear is null ? Fin.Succ<IPear?>(value: null) : Encode(at, pear.Item).Map(item => (IPear?)Garden.IPear(item, pear.Meta));
+        }).As().Map(items => Garden.ITwigFromPears(items)).Map(twig => at.Write(() => at.Access.SetTwig(index, twig)));
 }

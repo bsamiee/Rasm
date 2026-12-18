@@ -162,8 +162,8 @@ internal static class ArchGeometry {
         => (from outline in Scopes.Acquired(arch.Section.Match(
                 Some: section => Roof(conditions, arch, section),
                 None: () => arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length)))
-             from bay in Solid(conditions, arch, depth => OpeningFace(conditions, arch, outline, depth), through.T0, through.T1)
-             select bay).Bracket();
+            from bay in Solid(conditions, arch, depth => OpeningFace(conditions, arch, outline, depth), through.T0, through.T1)
+            select bay).Bracket();
 
     private static IO<Curve> OpeningFace(Conditions conditions, Arch arch, Curve roof, double depth)
         => Joined(conditions, Placed(roof.DuplicateCurve, arch.Deep(depth)), curve => {

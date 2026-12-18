@@ -236,7 +236,7 @@ public static class DeterministicFixtures {
         double step = span / (count - 1);
         double displacement = step * 0.35d;
         double jitter = (step, span + displacement) switch {
-            (> 0d, < double.PositiveInfinity) => displacement,
+            ( > 0d, < double.PositiveInfinity) => displacement,
             _ => throw new ArgumentOutOfRangeException(nameof(span), span, "Fixture control point spacing and extent must fit in finite coordinates."),
         };
 
@@ -333,7 +333,7 @@ public static class DeterministicFixtures {
 
     private static void RequireMeshRange(double step, double maximum, double perturbation, string extentParameter)
         => _ = ((float)step, float.IsFinite((float)maximum), float.IsFinite((float)(maximum + perturbation))) switch {
-            (<= 0f, _, _) or (_, false, _) =>
+            ( <= 0f, _, _) or (_, false, _) =>
                 throw new ArgumentOutOfRangeException(extentParameter, "Fixture mesh coordinates must fit in single precision."),
             (_, _, false) =>
                 throw new ArgumentOutOfRangeException(nameof(perturbation), perturbation, "Displaced fixture mesh coordinates must fit in single precision."),

@@ -51,29 +51,28 @@ auto draw_mask(CRhinoDisplayPipeline& pipeline, CRhinoDib& drawn, const CDisplay
     -> std::expected<void, values::Rhino_error> {
     const bool wires = request.kind == rhino_frame_image_kind_wires_alpha || request.kind == rhino_frame_image_kind_wires;
     const auto dimensions = values::require(size.cx > 0 && size.cy > 0 && (!wires || request.scale > 0)
-            && static_cast<std::uint64_t>(size.cx) * static_cast<std::uint64_t>(size.cy) <= std::numeric_limits<DWORD>::max() / sizeof(std::uint32_t),
+                                                && static_cast<std::uint64_t>(size.cx) * static_cast<std::uint64_t>(size.cy) <= std::numeric_limits<DWORD>::max() / sizeof(std::uint32_t),
         values::Rhino_error::out_of_range);
-    return dimensions.and_then([&] -> std::expected<void, values::Rhino_error> {
-        switch (request.kind) {
-        case rhino_frame_image_kind_wires_alpha:
-            return values::require(pipeline.GetWiresAlphaMask(drawn, size.cx, size.cy, attributes, request.scale,
-                values::color_of(request.mask), values::color_of(request.background)), values::Rhino_error::declined);
-        case rhino_frame_image_kind_objects_alpha:
-            return values::require(pipeline.GetObjectsAlphaMask(drawn, size.cx, size.cy, attributes,
-                values::color_of(request.mask), values::color_of(request.background)), values::Rhino_error::declined);
-        case rhino_frame_image_kind_wires:
-            return values::require(pipeline.GetWiresMask(drawn, size.cx, size.cy, attributes, request.scale,
-                values::color_of(request.background)), values::Rhino_error::declined);
-        case rhino_frame_image_kind_specular:
-            return values::require(pipeline.GetSpecularMask(drawn, size.cx, size.cy, attributes, request.ignores_transparency), values::Rhino_error::declined);
-        case rhino_frame_image_kind_depth:
-        case rhino_frame_image_kind_selection:
-            return std::unexpected{values::Rhino_error::unsupported};
-        }
-        return std::unexpected{values::Rhino_error::invalid};
-    }).and_then([&] {
-        return values::require(drawn.Width() == size.cx && (drawn.Height() == size.cy || drawn.Height() == -size.cy), values::Rhino_error::mismatched);
-    });
+    return dimensions
+        .and_then([&] -> std::expected<void, values::Rhino_error> {
+            switch (request.kind) {
+            case rhino_frame_image_kind_wires_alpha:
+                return values::require(pipeline.GetWiresAlphaMask(drawn, size.cx, size.cy, attributes, request.scale, values::color_of(request.mask), values::color_of(request.background)),
+                    values::Rhino_error::declined);
+            case rhino_frame_image_kind_objects_alpha:
+                return values::require(
+                    pipeline.GetObjectsAlphaMask(drawn, size.cx, size.cy, attributes, values::color_of(request.mask), values::color_of(request.background)), values::Rhino_error::declined);
+            case rhino_frame_image_kind_wires:
+                return values::require(pipeline.GetWiresMask(drawn, size.cx, size.cy, attributes, request.scale, values::color_of(request.background)), values::Rhino_error::declined);
+            case rhino_frame_image_kind_specular:
+                return values::require(pipeline.GetSpecularMask(drawn, size.cx, size.cy, attributes, request.ignores_transparency), values::Rhino_error::declined);
+            case rhino_frame_image_kind_depth:
+            case rhino_frame_image_kind_selection:
+                return std::unexpected{values::Rhino_error::unsupported};
+            }
+            return std::unexpected{values::Rhino_error::invalid};
+        })
+        .and_then([&] { return values::require(drawn.Width() == size.cx && (drawn.Height() == size.cy || drawn.Height() == -size.cy), values::Rhino_error::mismatched); });
 }
 
 namespace {
@@ -160,8 +159,9 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image,
         case rhino_frame_image_kind_depth:
             return values::require(pipeline.CopyDepthBufferTo(drawn, true, image.inverts_depth), values::Rhino_error::declined).transform([&] { return std::ref(drawn); });
         case rhino_frame_image_kind_selection:
-            return values::require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined)
-                .and_then([&pipeline] { return values::present(pipeline.GetSelectionMap(), values::Rhino_error::declined); });
+            return values::require(!pipeline.GeneratingSelectionMap(), values::Rhino_error::declined).and_then([&pipeline] {
+                return values::present(pipeline.GetSelectionMap(), values::Rhino_error::declined);
+            });
         case rhino_frame_image_kind_wires_alpha:
         case rhino_frame_image_kind_objects_alpha:
         case rhino_frame_image_kind_wires:
@@ -172,7 +172,8 @@ auto read_image(CRhinoDisplayPipeline& pipeline, const rhino_frame_image& image,
                         .kind = kind, .scale = image.scale, .mask = image.mask, .background = image.background, .ignores_transparency = image.ignores_transparency, .reserved = {}
                     };
                     return draw_mask(pipeline, drawn, attributes, {image.width, image.height}, mask);
-                }).transform([&] { return std::ref(drawn); });
+                })
+                .transform([&] { return std::ref(drawn); });
         }
         return std::unexpected{values::Rhino_error::unsupported};
     };

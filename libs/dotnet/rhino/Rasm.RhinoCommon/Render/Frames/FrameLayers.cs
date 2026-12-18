@@ -58,25 +58,28 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
            let meters = (float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
            from objects in IO.lift(() => captured.IsNone && read.Exists(channel => Mattes.Exists(matte => matte == channel.Channel))
                ? Objects(Document) : Seq<RhinoObject>()).OnMainThread
-           from rendered in read.MapM((RenderChannel.Standard channel) =>
-               from pixels in frame.Read(channel.Channel, Some(window))
-               from aligned in IO.lift(Fault.Unless(pixels.Height == window.Height && pixels.Width == (long)window.Width * 4,
-                   RhinoReason.Mismatched, (channel, window, pixels.Width, pixels.Height)))
-               let picture = Framed(pixels, channel.Wireframe || channel.Channel is RenderWindow.StandardChannels.AlbedoRGB
-                   ? Light(Working) : new PixelContent.Values(), cropped, extent, window.Location)
-               from owners in IO.lift(() => Mattes.Exists(matte => matte == channel.Channel)
-                   ? captured.Map((GradedFrame kept) => Captured(kept, channel.Channel)).IfNone(() => Owners(Document, objects, channel.Channel))
-                   : Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)>()).OnMainThread
-               from present in IO.lift(() => owners.IsEmpty ? [] : Present(picture.View))
-               from identities in IO.lift(() => owners.IsEmpty ? Seq<(ushort Id, Option<string> Name, Vector3 Color)>()
-                   : Identified(owners, present)).OnMainThread
-               from layers in IO.lift(Planes(channel, picture, meters, identities, registration.View, registration.Position))
-               from samples in layers.Planes.Filter((FramePlane<PixelPass> plane) => includes?.Invoke(channel, plane.Kind) ?? true)
-                   .MapM((FramePlane<PixelPass> plane) => Rendered(plane.Layer, window.Location, cropped, extent)
-                       .Map((ExrLayer<PixelFrame> layer) => new FramePlane<PixelFrame>(plane.Kind, layer)))
-               from mattes in layers.Mattes.MapM(layer => Rendered(layer, window.Location, cropped, extent))
-               select new FrameChannelLayers(channel, samples, mattes))
+           from rendered in read.MapM(channel => ReadChannel(frame, channel, (window, cropped, extent), registration, meters, objects, includes))
            select rendered;
+
+    private IO<FrameChannelLayers> ReadChannel(IRenderedFrame frame, RenderChannel.Standard channel,
+        (Rectangle Window, PixelExtent Cropped, PixelExtent Extent) area, (Option<Camera> View, Option<Camera> Position) registration,
+        float meters, Seq<RhinoObject> objects, Func<RenderChannel.Standard, FramePlaneKind, bool>? includes)
+        => from pixels in frame.Read(channel.Channel, Some(area.Window))
+           from aligned in IO.lift(Fault.Unless(pixels.Height == area.Window.Height && pixels.Width == (long)area.Window.Width * 4,
+               RhinoReason.Mismatched, (channel, area.Window, pixels.Width, pixels.Height)))
+           let picture = Framed(pixels, channel.Wireframe || channel.Channel is RenderWindow.StandardChannels.AlbedoRGB
+               ? Light(Working) : new PixelContent.Values(), area.Cropped, area.Extent, area.Window.Location)
+           from owners in IO.lift<Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)>>(() =>
+               !Mattes.Exists(matte => matte == channel.Channel) ? [] : frame is GradedFrame captured ? Captured(captured, channel.Channel) : Owners(Document, objects, channel.Channel)).OnMainThread
+           from present in IO.lift(() => owners.IsEmpty ? [] : Present(picture.View))
+           from identities in IO.lift(() => owners.IsEmpty ? Seq<(ushort Id, Option<string> Name, Vector3 Color)>()
+               : Identified(owners, present)).OnMainThread
+           from layers in IO.lift(Planes(channel, picture, meters, identities, registration.View, registration.Position))
+           from samples in layers.Planes.Filter(plane => includes?.Invoke(channel, plane.Kind) ?? true)
+               .MapM(plane => Rendered(plane.Layer, area.Window.Location, area.Cropped, area.Extent)
+                   .Map(layer => new FramePlane<PixelFrame>(plane.Kind, layer)))
+           from mattes in layers.Mattes.MapM(layer => Rendered(layer, area.Window.Location, area.Cropped, area.Extent))
+           select new FrameChannelLayers(channel, samples, mattes);
 
     private Fin<Seq<RenderChannel.Standard>> Requested(FrameChannels frame, Option<Seq<RenderChannel>> channels) {
         static bool Auxiliary(RenderChannel.Standard row) => row.Channel is not (

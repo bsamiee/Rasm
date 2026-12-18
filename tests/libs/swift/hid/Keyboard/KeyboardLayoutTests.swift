@@ -48,10 +48,10 @@ struct KeyboardLayoutTests {
         let graveKey = CGKeyCode(kVK_ANSI_Grave)
         let x = CGKeyCode(kVK_ANSI_X)
         let started = try #require(try layout.translate(e, modifiers: .option))
-        #expect(started.text == "")
+        #expect(started.text.isEmpty)
         let acute = try #require(started.deadKey)
         let continued = try #require(try layout.translate(graveKey, modifiers: .option, after: acute))
-        #expect(continued.text == "")
+        #expect(continued.text.isEmpty)
         let stacked = try #require(continued.deadKey)
 
         let composed = try #require(try layout.translate(a, after: stacked))

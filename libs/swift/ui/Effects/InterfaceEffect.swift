@@ -386,8 +386,7 @@ public enum InterfaceEffect: DrawnEffect {
             let anchor = CGPoint(x: region.frame.midX, y: region.frame.midY)
             let safeCenter = CGPoint(x: center.x.isFinite ? center.x : anchor.x, y: center.y.isFinite ? center.y : anchor.y)
             let reach = CGSize(
-                width: abs(safeCenter.x - anchor.x) + region.frame.width / 2 * (1 - 1 / zoom) + pixel,
-                height: abs(safeCenter.y - anchor.y) + region.frame.height / 2 * (1 - 1 / zoom) + pixel)
+                width: abs(safeCenter.x - anchor.x) + region.frame.width / 2 * (1 - 1 / zoom) + pixel, height: abs(safeCenter.y - anchor.y) + region.frame.height / 2 * (1 - 1 / zoom) + pixel)
             let record = PixelLoupeRecord(
                 region: resolved(region), grid: color(grid), mark: color(mark), center: SIMD2(Float(safeCenter.x), Float(safeCenter.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)),
                 marked: SIMD2<Float>(marked), zoom: Float(zoom))

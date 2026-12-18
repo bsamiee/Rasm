@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Toolbars;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.FileIO;
@@ -101,14 +102,10 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
     private HostedNode Hosted(NodeDefinition node, Option<HostedNode> owner)
         => _nodes.FindOrAdd(node.Key, () => new Lazy<HostedNode>(() => new HostedNode(this, node, owner))).Value.Restated(node, owner);
 
-    protected override void Dispose(bool disposing) {
-        if (disposing) {
-            ignore(_disposed.Swap(static _ => true));
-            toSeq(_nodes.Values).Choose(static node => node.IsValueCreated ? Some(node.Value) : None).Iter(static node => node.Dispose());
-        }
-
-        base.Dispose(disposing);
-    }
+    protected override void Dispose(bool disposing)
+        => when(disposing, _disposed.SwapIO(static _ => true).Bind(_ => IO.lift(() =>
+                toSeq(_nodes.Values).Choose(static node => node.IsValueCreated ? Some(node.Value) : None).Iter(static node => node.Dispose()))))
+            .As().Ensuring(IO.lift(() => base.Dispose(disposing))).Run();
 }
 
 internal sealed class HostedNode(HostedExtension extension, NodeDefinition definition, Option<HostedNode> owner) : ObjectManagerNode {
@@ -205,28 +202,20 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     // --- [VIEWS]
 
-    public override void AddUiSections(ICollapsibleSectionHolder holder) {
-        if (_disposed.Value)
-            return;
-        Definition.Sections.Filter(static section => section.Presentation.Platforms.IsCurrent).Iter(section => holder.Add(new DefinedSection(section, _ =>
+    public override void AddUiSections(ICollapsibleSectionHolder holder)
+        => (_disposed.Value ? [] : Definition.Sections).Filter(static section => section.Presentation.Platforms.IsCurrent)
+            .Iter(section => holder.Add(new DefinedSection(section, _ =>
             new DocumentSource.Modeless().Use(doc => HostedView.Opened(section, new RowScope(section.Identity, Some(doc), new CommitMode.Immediate()))))));
-    }
 
-    public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen) {
-        if (!_disposed.Value)
-            ignore(Definition.Highlight.Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
-    }
+    public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen)
+        => ignore(Definition.Highlight.Filter(_ => !_disposed.Value).Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
 
-    protected override void Dispose(bool disposing) {
-        if (disposing) {
-            ignore(_disposed.Swap(static _ => true));
-            (toSeq(_commands.Values).Choose(static command => command.IsValueCreated ? Some<IDisposable>(command.Value) : None)
-                + toSeq(_parameters.Values).Choose(static parameter => parameter.IsValueCreated ? Some<IDisposable>(parameter.Value) : None))
-                .Iter(static held => held.Dispose());
-        }
-
-        base.Dispose(disposing);
-    }
+    protected override void Dispose(bool disposing)
+        => when(disposing, _disposed.SwapIO(static _ => true).Bind(_ => IO.lift(() =>
+                (toSeq(_commands.Values).Choose(static command => command.IsValueCreated ? Some<IDisposable>(command.Value) : None)
+                    + toSeq(_parameters.Values).Choose(static parameter => parameter.IsValueCreated ? Some<IDisposable>(parameter.Value) : None))
+                    .Iter(static held => held.Dispose()))))
+            .As().Ensuring(IO.lift(() => base.Dispose(disposing))).Run();
 }
 
 internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> entry, Seq<NodeKey> keys, int order) : ObjectManagerNodeCommand {

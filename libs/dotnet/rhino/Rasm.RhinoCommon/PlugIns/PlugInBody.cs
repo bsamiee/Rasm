@@ -62,8 +62,8 @@ public sealed class PlugInBody {
                 { Startup: true } => PlugInLoadTime.AtStartup,
                 { Views: var views } when views.Exists(static view => view is HostView.Panel) => PlugInLoadTime.WhenNeededOrTabbedDockBar,
                 { Views: var views } when views.Exists(static view => view is HostView.Page) => PlugInLoadTime.WhenNeededOrOptionsDialog,
-                _ => PlugInLoadTime.WhenNeeded,
-            });
+                    _ => PlugInLoadTime.WhenNeeded,
+                });
 
     public static void CreateCommands() { }
 

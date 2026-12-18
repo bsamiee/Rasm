@@ -37,9 +37,7 @@ extension CGImage {
         case (1..., 1...):
             let space = try namedColorSpace(colorSpace)
             let bitmap =
-                bitsPerComponent > 0
-                ? unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: 0, space: space, bitmapInfo: bitmapInfo)
-                : nil
+                bitsPerComponent > 0 ? unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: bitsPerComponent, bytesPerRow: 0, space: space, bitmapInfo: bitmapInfo) : nil
             switch bitmap {
             case let context?:
                 context.setBlendMode(.copy)
@@ -86,15 +84,12 @@ extension CGImage {
         let layout = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
         var pixels = [SIMD4<UInt8>](repeating: .zero, count: pixelCount)
         try pixels.withUnsafeMutableBufferPointer { buffer throws(CGImageFixtureError) in
-            switch unsafe CGContext(
-                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: UInt8.bitWidth, bytesPerRow: width * bytesPerPixel, space: space, bitmapInfo: layout
-            ) {
+            switch unsafe CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: UInt8.bitWidth, bytesPerRow: width * bytesPerPixel, space: space, bitmapInfo: layout) {
             case let context?:
                 context.contentToneMappingInfo = .none
                 context.setBlendMode(.copy)
                 context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
-            case nil:
-                throw .bitmapCreationFailed(width: width, height: height, bitsPerComponent: UInt8.bitWidth, bitmapInfo: layout, colorSpace: colorSpace as String)
+            case nil: throw .bitmapCreationFailed(width: width, height: height, bitsPerComponent: UInt8.bitWidth, bitmapInfo: layout, colorSpace: colorSpace as String)
             }
         }
         return RGBA8Raster(width: width, height: height, pixels: pixels)

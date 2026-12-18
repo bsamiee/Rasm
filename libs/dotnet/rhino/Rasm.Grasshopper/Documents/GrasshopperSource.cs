@@ -283,11 +283,11 @@ public closed record GrasshopperTarget {
 
         IO<Unit> Returned(DocumentBag bag)
             => DocumentEdit.Exclusive(document, (from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document.Identity))
-                from hidden in Scopes.Changed(
-                    () => document.Display.Enabled,
-                    enabled => ignore((!enabled || document.State is not (DocumentState.Closing or DocumentState.Closed)) && (document.Display.Enabled = enabled)),
-                    value: false)
-                from popped in IO.lift(() => Fault.Unless(bag.Pop(document, this is Parent), RhinoReason.Declined, document.Identity))
-                select unit).Bracket().OnMainThread);
+                                                 from hidden in Scopes.Changed(
+                                                     () => document.Display.Enabled,
+                                                     enabled => ignore((!enabled || document.State is not (DocumentState.Closing or DocumentState.Closed)) && (document.Display.Enabled = enabled)),
+                                                     value: false)
+                                                 from popped in IO.lift(() => Fault.Unless(bag.Pop(document, this is Parent), RhinoReason.Declined, document.Identity))
+                                                 select unit).Bracket().OnMainThread);
     }
 }

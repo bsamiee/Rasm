@@ -68,7 +68,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
             ? new Polyline(points.Where((point, index) => index is 0 || point != points[index - 1]))
             : [first, last];
         Polyline drawn = (path.Count, Radius) switch {
-            (> 2, > 0f and < float.PositiveInfinity) => Rounded(path),
+            ( > 2, > 0f and < float.PositiveInfinity) => Rounded(path),
             _ => path,
         };
         return (drawn, ReferenceEquals(Opacity, s_opaque) ? 1f : Opacity(endpoints, (float)drawn.Length) switch {
@@ -147,14 +147,14 @@ internal sealed class RoutedWire : WireShape {
 
     private PointF[][] Runs(Pen ink)
         => (_opacity, _line.SegmentCount, ink.DashStyle) switch {
-            (<= 0f, _, _) or (_, <= 0, _) => [],
+            ( <= 0f, _, _) or (_, <= 0, _) => [],
             (_, _, { IsSolid: false }) => Dashed,
             _ => [Solid],
         };
 
     public override void Draw(Graphics graphics, Pen edge) {
         using Pen? faded = (_opacity, edge.Brush) switch {
-            (> 0f and < 1f, SolidBrush solid) => new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) {
+            ( > 0f and < 1f, SolidBrush solid) => new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) {
                 DashStyle = edge.DashStyle, LineCap = edge.LineCap, LineJoin = edge.LineJoin, MiterLimit = edge.MiterLimit,
             },
             _ => null,

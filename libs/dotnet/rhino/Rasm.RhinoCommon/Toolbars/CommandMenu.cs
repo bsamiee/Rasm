@@ -82,29 +82,31 @@ public sealed record CommandMenu<TAction>(
     // --- [PROJECTION]
 
     private IO<Seq<Rendered>> Render(Seq<MenuEntry<TAction>> entries)
-        => from built in entries.MapM((MenuEntry<TAction> entry) => entry switch {
-               MenuEntry<TAction>.Separator => use(static () => new SeparatorMenuItem()).Map(static item => new Rendered(item, [])),
-               MenuEntry<TAction>.Item item => RenderItem(item),
-               MenuEntry<TAction>.Submenu submenu => SubmenuItem(submenu),
-           })
+        => from built in entries.MapM(Render)
            from linked in toSeq(built.Map(static entry => entry.Item).Segment(static item => item is SeparatorMenuItem))
                .Map(static run => toSeq(run.OfType<RadioMenuItem>()).Strict())
                .Bind(static radios => radios.Tail.Map(radio => (Radio: radio, Head: radios[0])))
                .IterM(static held => IO.lift(() => ignore(held.Radio.Controller = held.Head)))
            select built.Strict();
 
-    private IO<Rendered> RenderItem(MenuEntry<TAction>.Item item)
-        => from made in use<MenuItem>(() => (item.Run.Marked.IsSome, item.Mark == MenuMark.Radio) switch {
-               (true, true) => new RadioMenuItem(),
-               (true, false) => new CheckMenuItem(),
-               (false, _) => new ButtonMenuItem(),
-           })
-           from decorated in Decorated(made, item.Run.Presentation)
-           from activated in HostEvent.Of<EventArgs>(handler => made.Click += handler, handler => made.Click -= handler).Within(_ =>
-               Context.Bind(state => when(state.Available,
-                   MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(DispatchLive(item.Run, state.Document), item.Run.Presentation.Name))))).As()))
-           select new Rendered(made, [new(item.Run.Enabled.ToSeq() + item.Run.Marked.ToSeq(),
-               (doc, live) => State(made, live ? item.Run.Read(doc) : Disabled))]);
+    private IO<Rendered> Render(MenuEntry<TAction> entry)
+        => entry switch {
+            MenuEntry<TAction>.Separator => use(static () => new SeparatorMenuItem()).Map(static item => new Rendered(item, [])),
+            MenuEntry<TAction>.Item item =>
+                from made in use<MenuItem>(() =>
+                (item.Run.Marked.IsSome, item.Mark == MenuMark.Radio) switch {
+                    (true, true) => new RadioMenuItem(),
+                    (true, false) => new CheckMenuItem(),
+                    (false, _) => new ButtonMenuItem(),
+                })
+                from decorated in Decorated(made, item.Run.Presentation)
+                from activated in HostEvent.Of<EventArgs>(handler => made.Click += handler, handler => made.Click -= handler).Within(_ =>
+                    Context.Bind(state => when(state.Available,
+                        MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(DispatchLive(item.Run, state.Document), item.Run.Presentation.Name))))).As()))
+                select new Rendered(made, [new(item.Run.Enabled.ToSeq() + item.Run.Marked.ToSeq(),
+               (doc, live) => State(made, live ? item.Run.Read(doc) : Disabled))]),
+            MenuEntry<TAction>.Submenu submenu => SubmenuItem(submenu),
+        };
 
     private IO<Unit> DispatchLive(CommandItem<TAction>.Run run, Option<RhinoDoc> prior)
         => IO.lift(() => prior.Map(static doc => doc.RuntimeSerialNumber).Bind(Live)).Bind(doc =>
@@ -127,8 +129,8 @@ public sealed record CommandMenu<TAction>(
         => from state in read | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, item.Text)).Bind(_ => Disabled))
            from enabled in IO.lift(() => ignore(item.Enabled = state.Enabled))
            from check in item switch {
-               RadioMenuItem radio => IO.lift(() => ignore(radio.Checked = state.Marked.IfNone(false))),
-               CheckMenuItem checkbox => IO.lift(() => ignore(checkbox.Checked = state.Marked.IfNone(false))),
+               RadioMenuItem radio => IO.lift(() => ignore(radio.Checked = state.Marked.Exists(static shown => shown))),
+               CheckMenuItem checkbox => IO.lift(() => ignore(checkbox.Checked = state.Marked.Exists(static shown => shown))),
                _ => unitIO,
            }
            select unit;

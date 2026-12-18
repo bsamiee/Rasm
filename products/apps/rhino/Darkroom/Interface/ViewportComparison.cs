@@ -128,7 +128,10 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
                     from displayed in DisplayModes.Select(viewport, mode)
                     select unit, new Redraw.AllViews())
                 from shown in DarkroomState.Write(doc, view => OwnsPage(view.ViewportComparison) ? view with {
-                    ViewportComparison = None, ShowViewport = true, Tool = None, Preview = None,
+                    ViewportComparison = None,
+                    ShowViewport = true,
+                    Tool = None,
+                    Preview = None,
                 } : view)
                 select shown).OnMainThread | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO);
     }

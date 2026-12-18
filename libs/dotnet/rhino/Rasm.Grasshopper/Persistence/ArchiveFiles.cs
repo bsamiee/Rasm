@@ -198,10 +198,10 @@ public static class ArchiveFiles {
     public static IO<int> Write(Archive archive, FilePath path, Option<Compression> compression = default)
         => Staged(path.Folder, s_archiveExtension, staged =>
             IO.lift(() => Try.lift(() => {
-                   archive.Compression = compression.IfNone(archive.Compression);
-                   archive.Write(staged.To(), out int byteCount);
-                   return byteCount;
-               }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error)))
+                archive.Compression = compression.IfNone(archive.Compression);
+                archive.Write(staged.To(), out int byteCount);
+                return byteCount;
+            }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, path, inner: error)))
                .Bind(byteCount => FilePublication.Publish(staged, path).Map(_ => byteCount)));
 
     public static IO<int> WriteWithSidecars(
@@ -225,9 +225,9 @@ public static class ArchiveFiles {
 
     internal static IO<T> Staged<T>(FolderPath folder, FileExtension extension, Func<FilePath, IO<T>> body)
         => Scopes.Acquired(IO.lift(() => {
-                _ = Directory.CreateDirectory(folder.To());
-                return folder[NamePart.Create(Guid.NewGuid().ToString("N")), extension];
-            }), static path => IO.lift(() => File.Delete(path.To())))
+            _ = Directory.CreateDirectory(folder.To());
+            return folder[NamePart.Create(Guid.NewGuid().ToString("N")), extension];
+        }), static path => IO.lift(() => File.Delete(path.To())))
             .Bind(body).Bracket();
 
     // --- [ENTRIES]

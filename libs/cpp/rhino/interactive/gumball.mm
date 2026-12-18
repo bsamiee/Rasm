@@ -283,7 +283,7 @@ auto quantize(const CRhinoGumballFrame& base, const CRhinoGumballFrame& moved, c
         },
         [&](Scale scale) -> std::optional<CRhinoGumballFrame> {
             CRhinoGumballFrame frame = moved;
-            const auto distances = std::views::iota(0, axes);
+            const auto distances = std::views::indices(axes);
             const double start = base.ScaleGripDistance(scale.axis);
             const double ratio = std::isnormal(start) ? moved.ScaleGripDistance(scale.axis) / start : 0.0;
             const double target = 1.0 + gestures::stepped(ratio - 1.0, step);

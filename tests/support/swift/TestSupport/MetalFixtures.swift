@@ -41,9 +41,7 @@ extension MTLDevice {
         (0..<(width * height)).map { index in
             let (y, x) = index.quotientAndRemainder(dividingBy: width)
             return texel(x, y)
-        }.withUnsafeBytes { data in
-            unsafe texture.replace(region: region, mipmapLevel: 0, withBytes: data.baseAddress.unsafelyUnwrapped, bytesPerRow: width * bytesPerTexel)
-        }
+        }.withUnsafeBytes { data in unsafe texture.replace(region: region, mipmapLevel: 0, withBytes: data.baseAddress.unsafelyUnwrapped, bytesPerRow: width * bytesPerTexel) }
         return texture
     }
 }
@@ -77,11 +75,9 @@ extension MTLTexture {
         let origin = bounds.origin
         let size = bounds.size
         switch (origin.z, size.depth, size.width, size.height) {
-        case (0, 1, 1...extent.width, 1...extent.height)
-            where (0...(extent.width - size.width)).contains(origin.x) && (0...(extent.height - size.height)).contains(origin.y):
+        case (0, 1, 1...extent.width, 1...extent.height) where (0...(extent.width - size.width)).contains(origin.x) && (0...(extent.height - size.height)).contains(origin.y):
             return (bounds, size.width * (try texelByteCount(type, format: pixelFormat)))
-        default:
-            throw .region(origin: SIMD3(origin.x, origin.y, origin.z), size: SIMD3(size.width, size.height, size.depth), mipmapLevel: mipmapLevel)
+        default: throw .region(origin: SIMD3(origin.x, origin.y, origin.z), size: SIMD3(size.width, size.height, size.depth), mipmapLevel: mipmapLevel)
         }
     }
 }

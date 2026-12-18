@@ -527,7 +527,8 @@ struct MetalPipelineUnitTests {
             }
         }
         let completion = try await ring.awaitCompletion(ticket)
-        try #require(completion.error == nil)
+        let completed = completion.error == nil
+        try #require(completed)
         let expected: [SIMD4<UInt8>] = (0..<(width * height)).map { index in
             let x = index % width
             let y = index / width
@@ -541,7 +542,9 @@ struct MetalPipelineUnitTests {
         _ = try await renderer.run { Pass.vector(scene, into: renderTarget) }
         try [("compute", texture), ("render", renderTarget)].forEach { pass, target in
             let pixels = try target.texels()
-            try #require(pixels.count == expected.count, "\(pass) readback")
+            let fullImage = pixels.count == expected.count
+            let readback: Comment = "\(pass) readback"
+            try #require(fullImage, readback)
             let mismatch = pixels.indices.first { pixels[$0].maximumDifference(from: expected[$0]) > 2 }
             if let mismatch {
                 #expect(pixels[mismatch] == expected[mismatch], "\(pass) first out-of-tolerance texel at (\(mismatch % width), \(mismatch / width))")
@@ -673,7 +676,8 @@ struct MetalPipelineUnitTests {
             try graph.computePass(usages: [PassResourceUsage(resource: output, access: .read(stages: .blit))]) { pass in pass.copy(from: output, to: readback) }
         }
         let completion = try await ring.awaitCompletion(ticket)
-        try #require(completion.error == nil)
+        let completed = completion.error == nil
+        try #require(completed)
         let pixels = try readback.texels()
         let mismatch = pixels.enumerated().first { $0.element.maximumDifference(from: uniform) > 3 }
         if let (index, actual) = mismatch {

@@ -62,8 +62,8 @@ public:
         : held_{std::move(owned)} {}
 
     constexpr auto span() const noexcept -> std::span<const Element> {
-        return held_.visit(Overloaded{[](std::span<const Element> view) static noexcept { return view; },
-            [](const std::vector<Element>& owned) static noexcept -> std::span<const Element> { return owned; }});
+        return held_.visit(
+            Overloaded{[](std::span<const Element> view) static noexcept { return view; }, [](const std::vector<Element>& owned) static noexcept -> std::span<const Element> { return owned; }});
     }
 
 private:
@@ -141,12 +141,11 @@ constexpr auto product_of(Factors&& factors, Count seed = 1) -> std::expected<Co
 }
 
 constexpr auto strided_bounds(std::size_t rows, std::size_t width, std::size_t element_size, std::size_t stride, std::size_t buffer_length) noexcept -> std::expected<Strided_bounds, Rhino_error> {
-    return require(element_size != 0U && stride / element_size >= width, Rhino_error::invalid)
-        .and_then([=] { return product_of(std::array{rows, stride}); })
-        .and_then([=](std::size_t total) {
-            return require(total <= buffer_length, Rhino_error::out_of_range)
-                .transform([=] { return Strided_bounds{.rows = rows, .row_bytes = width * element_size, .stride = stride, .total_bytes = total}; });
+    return require(element_size != 0U && stride / element_size >= width, Rhino_error::invalid).and_then([=] { return product_of(std::array{rows, stride}); }).and_then([=](std::size_t total) {
+        return require(total <= buffer_length, Rhino_error::out_of_range).transform([=] {
+            return Strided_bounds{.rows = rows, .row_bytes = width * element_size, .stride = stride, .total_bytes = total};
         });
+    });
 }
 
 inline auto disjoint(std::span<const std::byte> left, std::span<const std::byte> right) noexcept -> bool {
@@ -174,12 +173,10 @@ auto ensure_slot(std::vector<Element>& items) -> void {
 
 template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
 constexpr auto each(Rows&& rows, Step step) -> Out {
-    auto refusals = std::forward<Rows>(rows)
-                    | std::views::transform([&step](auto&& row) -> std::optional<typename Out::error_type> {
-                          auto result = std::invoke(step, std::forward<decltype(row)>(row));
-                          return result ? std::nullopt : std::optional<typename Out::error_type>{std::move(result).error()};
-                      })
-                    | std::views::join;
+    auto refusals = std::forward<Rows>(rows) | std::views::transform([&step](auto&& row) -> std::optional<typename Out::error_type> {
+        auto result = std::invoke(step, std::forward<decltype(row)>(row));
+        return result ? std::nullopt : std::optional<typename Out::error_type>{std::move(result).error()};
+    }) | std::views::join;
     const auto first = refusals.begin();
     return first == refusals.end() ? Out{} : std::unexpected{std::move(*first)};
 }
@@ -187,10 +184,7 @@ constexpr auto each(Rows&& rows, Step step) -> Out {
 template <std::ranges::input_range Rows, typename Decode, typename Out = std::invoke_result_t<Decode&, std::ranges::range_reference_t<Rows>>>
 constexpr auto traverse(Rows&& rows, Decode decode) -> std::expected<std::vector<typename Out::value_type>, typename Out::error_type> {
     std::vector<typename Out::value_type> values;
-    constexpr Overloaded reserve{
-        [](auto& target, std::ranges::sized_range auto& source) static { target.reserve(std::ranges::size(source)); },
-        [](auto&, std::ranges::range auto&) static noexcept {}
-    };
+    constexpr Overloaded reserve{[](auto& target, std::ranges::sized_range auto& source) static { target.reserve(std::ranges::size(source)); }, [](auto&, std::ranges::range auto&) static noexcept {}};
     reserve(values, rows);
     return each(std::forward<Rows>(rows), [&](auto&& row) {
         return std::invoke(decode, std::forward<decltype(row)>(row)).transform([&values](auto&& value) { values.emplace_back(std::forward<decltype(value)>(value)); });

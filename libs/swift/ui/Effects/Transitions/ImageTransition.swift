@@ -622,8 +622,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
     public mutating func update(key: Key, source: Source, transition: ImageTransition, at timestamp: TimeInterval, duration: TimeInterval, motionPolicy: MotionPolicy) {
         let effectiveDuration = duration.isFinite ? max(0, duration) : 0
         switch active {
-        case nil where key == presentedKey:
-            presentedSource = source
+        case nil where key == presentedKey: presentedSource = source
         case nil where motionPolicy == .disabled || effectiveDuration <= 0:
             presentedKey = key
             presentedSource = source
@@ -652,8 +651,7 @@ public struct ImageTransitionState<Key: Hashable & Sendable, Source: Sendable>: 
             let anchor = current >= 0.5 ? (key: flight.toKey, source: flight.toSource) : (key: flight.fromKey, source: flight.fromSource)
             presentedKey = anchor.key
             presentedSource = anchor.source
-            active = Active(
-                fromKey: anchor.key, fromSource: anchor.source, toKey: key, toSource: source, transition: transition, startedAt: timestamp, duration: effectiveDuration, startProgress: 0)
+            active = Active(fromKey: anchor.key, fromSource: anchor.source, toKey: key, toSource: source, transition: transition, startedAt: timestamp, duration: effectiveDuration, startProgress: 0)
         }
     }
 
@@ -711,10 +709,8 @@ public struct ImageTransitionView<Key: Hashable & Sendable, Source: Sendable, Co
                 let size = proxy.size
                 ZStack {
                     switch activeTransition {
-                    case nil:
-                        content(key == currentState.presentedKey ? source : currentState.presentedSource).frame(width: size.width, height: size.height)
-                    case let flight? where policy.motion == .disabled || resolvedDuration <= 0:
-                        content(key == flight.toKey ? source : flight.toSource).frame(width: size.width, height: size.height)
+                    case nil: content(key == currentState.presentedKey ? source : currentState.presentedSource).frame(width: size.width, height: size.height)
+                    case let flight? where policy.motion == .disabled || resolvedDuration <= 0: content(key == flight.toKey ? source : flight.toSource).frame(width: size.width, height: size.height)
                     case let flight? where usesShader:
                         let incoming = key == flight.toKey ? source : flight.toSource
                         let targetImage = destinationImage?(incoming)

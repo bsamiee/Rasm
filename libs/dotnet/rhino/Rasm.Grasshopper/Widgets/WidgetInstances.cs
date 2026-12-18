@@ -97,10 +97,10 @@ internal sealed class WidgetInstances<TState>(
     public override IO<BoundingBox> BoundsIn(RhinoDoc model, Guid viewport)
         => _model.Value == Some(model.RuntimeSerialNumber)
             ? (from scoped in widget.View switch {
-                   ViewScope.Every => IO.pure(true),
-                   ViewScope.Active => IO.lift(() => model.Views.ActiveView?.ActiveViewportID == viewport),
-                   ViewScope.One { Target: var target } => Viewports.With(model, target, held => IO.pure(held.Viewport.Id == viewport)),
-               }
+                ViewScope.Every => IO.pure(true),
+                ViewScope.Active => IO.lift(() => model.Views.ActiveView?.ActiveViewportID == viewport),
+                ViewScope.One { Target: var target } => Viewports.With(model, target, held => IO.pure(held.Viewport.Id == viewport)),
+            }
                from accepted in widget.Viewports.Match(
                    Some: shows => Viewports.With(model, new ViewportTarget.Id(viewport), held => IO.pure(shows(held.View))),
                    None: static () => IO.pure(true))
@@ -260,11 +260,11 @@ internal sealed class WidgetInstances<TState>(
 
     private static Option<Key> LinkOf(WidgetPart part)
         => (part.Input switch {
-                PartInput.Choose { Of.Key: var key } => Some(key),
-                PartInput.Hold { Drag.Motions: [.., var motion] } => Some(motion.By.Key),
-                PartInput.Press { Key: var key } => key,
-                _ => None,
-            })
+            PartInput.Choose { Of.Key: var key } => Some(key),
+            PartInput.Hold { Drag.Motions: [.., var motion] } => Some(motion.By.Key),
+            PartInput.Press { Key: var key } => key,
+            _ => None,
+        })
             || part.Step.Map(static held => held.Key) || part.Scroll.Map(static held => held.Key) || part.Group.Bind(LinkOf);
 
     // --- [ANIMATION]

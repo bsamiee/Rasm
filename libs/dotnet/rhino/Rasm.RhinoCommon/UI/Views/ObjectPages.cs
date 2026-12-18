@@ -160,14 +160,14 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
             Selected = IO.lift(() => read().Match(Some: static held => held.Selection, None: static () => Selection.Empty)).OnMainThread,
             Modify = edit => Calls.Captured<ObjectPropertiesPageEventArgs, Unit>(
                 callback => ModifyPage(args => callback(args)),
-                args => (_state.SwapIO(static held => held with { PendingEdit = true, ShouldRefresh = false, RefreshSelection = false }) >> edit.Ensuring(
-                    IO.lift(() => Capture(args)).Bind(after => _state.SwapIO(held => held with {
-                                Context = Some(after),
-                                PendingEdit = false,
-                                PendingRefresh = false,
-                                ShouldRefresh = held.Active,
-                                RefreshSelection = false,
-                            })).Bind(Reread))).OnMainThread,
+                args => _state.SwapIO(static held => held with { PendingEdit = true, ShouldRefresh = false, RefreshSelection = false })
+                    .Bind(_ => edit.Ensuring(IO.lift(() => Capture(args)).Bind(after => _state.SwapIO(held => held with {
+                        Context = Some(after),
+                        PendingEdit = false,
+                        PendingRefresh = false,
+                        ShouldRefresh = held.Active,
+                        RefreshSelection = false,
+                    })).Bind(Reread)))).OnMainThread,
         };
 
     private IO<Unit> Changes(Mounted mounted)

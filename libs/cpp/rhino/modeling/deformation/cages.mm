@@ -299,25 +299,27 @@ auto decode_localizer(const ON_Localizer& localizer) -> std::optional<rhino_loca
     switch (localizer.m_type) {
     case ON_Localizer::sphere_type:
         return localizer.m_P.IsValid()
-            ? std::optional{rhino_localizer{
-                  .kind = rhino_localizer_kind_sphere, .reserved = 0U, .support_distance = support, .falloff_distance = falloff, .shape = {.center = std::bit_cast<rhino_point>(localizer.m_P)}}}
-            : std::nullopt;
+                   ? std::optional{rhino_localizer{
+                         .kind = rhino_localizer_kind_sphere, .reserved = 0U, .support_distance = support, .falloff_distance = falloff, .shape = {.center = std::bit_cast<rhino_point>(localizer.m_P)}
+                     }}
+                   : std::nullopt;
     case ON_Localizer::cylinder_type:
         return localizer.m_P.IsValid() && localizer.m_V.IsValid() && !localizer.m_V.IsTiny()
-            ? std::optional{rhino_localizer{.kind = rhino_localizer_kind_cylinder,
-                  .reserved = 0U,
-                  .support_distance = support,
-                  .falloff_distance = falloff,
-                  .shape = {.axis = {.from = std::bit_cast<rhino_point>(localizer.m_P), .to = std::bit_cast<rhino_point>(localizer.m_P + localizer.m_V)}}}}
-            : std::nullopt;
+                   ? std::optional{rhino_localizer{
+                         .kind = rhino_localizer_kind_cylinder,
+                         .reserved = 0U,
+                         .support_distance = support,
+                         .falloff_distance = falloff,
+                         .shape = {.axis = {.from = std::bit_cast<rhino_point>(localizer.m_P), .to = std::bit_cast<rhino_point>(localizer.m_P + localizer.m_V)}}
+                     }}
+                   : std::nullopt;
     case ON_Localizer::plane_type: {
         const ON_Plane plane{localizer.m_P, localizer.m_V};
-        return !localizer.m_V.IsTiny() && plane.IsValid() ? std::optional{rhino_localizer{.kind = rhino_localizer_kind_plane,
-                                                                .reserved = 0U,
-                                                                .support_distance = support,
-                                                                .falloff_distance = falloff,
-                                                                .shape = {.plane = values::plane_record(plane)}}}
-                                                          : std::nullopt;
+        return !localizer.m_V.IsTiny() && plane.IsValid()
+                   ? std::optional{rhino_localizer{
+                         .kind = rhino_localizer_kind_plane, .reserved = 0U, .support_distance = support, .falloff_distance = falloff, .shape = {.plane = values::plane_record(plane)}
+                     }}
+                   : std::nullopt;
     }
     case ON_Localizer::no_type:
     case ON_Localizer::curve_type:

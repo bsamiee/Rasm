@@ -169,11 +169,9 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
             }
         let build = Self.makePassBuilder(passes: passes, worldDamage: worldDamage, displayed: displayed)
         InfiniteCanvas(
-            viewport: $viewport, presentation: effectivePresentation, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled,
-            navigation: navigation, wheelPolicy: wheelPolicy, shortcuts: shortcuts, onNavigation: onNavigation,
-            onSelection: onSelection.map { select in
-                { point in select(point, displayed ?? CanvasPresentation(viewport: viewport, content: content, revision: revision)) }
-            },
+            viewport: $viewport, presentation: effectivePresentation, contentBounds: contentBounds, fit: fit, rubberBand: rubberBand, isNavigationEnabled: isNavigationEnabled, navigation: navigation,
+            wheelPolicy: wheelPolicy, shortcuts: shortcuts, onNavigation: onNavigation,
+            onSelection: onSelection.map { select in { point in select(point, displayed ?? CanvasPresentation(viewport: viewport, content: content, revision: revision)) } },
             background: { current in
                 let requested = CanvasPresentation(viewport: current, content: content, revision: revision)
                 let scheduling: MetalSurfaceScheduling<CanvasPresentation<Content>> =
@@ -185,13 +183,9 @@ public struct MetalCanvasSurface<Content: Equatable & Sendable, Overlay: View>: 
                     }
                 MetalSurface(
                     scheduling: scheduling, configuration: configuration, authoredColors: authoredColors, pipelines: pipelines,
-                    onPresentation: { presentation in withTransaction(\.disablesAnimations, true) { presented = presentation } },
-                    onStatusChange: { next in surfaceStatus = next }
+                    onPresentation: { presentation in withTransaction(\.disablesAnimations, true) { presented = presentation } }, onStatusChange: { next in surfaceStatus = next }
                 ).allowsHitTesting(false)
-            },
-            content: { activeViewport in
-                overlay(displayed ?? CanvasPresentation(viewport: activeViewport, content: content, revision: revision))
-            })
+            }, content: { activeViewport in overlay(displayed ?? CanvasPresentation(viewport: activeViewport, content: content, revision: revision)) })
     }
 
     private static func makePassBuilder(

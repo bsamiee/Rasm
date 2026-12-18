@@ -1,22 +1,21 @@
 """Drawn in-memory TrueType probes with deterministic metrics and OpenType features."""
 
-from array import array
 from collections.abc import Collection, Iterable, Mapping
 from functools import lru_cache
 from hashlib import blake2s
 from io import BytesIO, StringIO
-from itertools import accumulate, chain
+from itertools import chain
 import re
 from unicodedata import normalize
 
+from expression.collections import seq
 from fontTools import agl
 from fontTools.feaLib.ast import FeatureBlock, GlyphClass, LanguageSystemStatement, SingleSubstStatement
 from fontTools.feaLib.builder import addOpenTypeFeatures
 from fontTools.feaLib.parser import Parser
 from fontTools.fontBuilder import FontBuilder
 from fontTools.misc.timeTools import timestampSinceEpoch
-from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates, flagOnCurve
-from fontTools.ttLib.tables.ttProgram import Program
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -64,16 +63,16 @@ def _polygon(contour: _Contour, /) -> tuple[tuple[int, int], ...]:
     return () if len(points) < 2 else points[:-1] if points[0] == points[-1] else points
 
 
-def _glyph(contours: tuple[_Contour, ...], /) -> Glyph:
-    polygons = tuple(filter(None, map(_polygon, contours)))
-    glyph = Glyph()
-    glyph.numberOfContours = len(polygons)
-    glyph.coordinates = GlyphCoordinates(chain.from_iterable(polygons))
-    glyph.endPtsOfContours = [stop - 1 for stop in accumulate(map(len, polygons))]
-    glyph.flags = array("B", [flagOnCurve]) * len(glyph.coordinates)
-    glyph.program = Program()
-    glyph.program.fromBytecode(b"")
-    return glyph
+def _pen(contours: tuple[_Contour, ...], /) -> TTGlyphPen:
+    pen = TTGlyphPen(outputImpliedClosingLine=True)
+
+    def trace(points: tuple[tuple[int, int], ...], /) -> None:
+        pen.moveTo(points[0])
+        seq.iter(pen.lineTo)(points[1:])
+        pen.closePath()
+
+    seq.iter(trace)(filter(None, map(_polygon, contours)))
+    return pen
 
 
 def _validate_scalars(codes: Iterable[int], /) -> None:
@@ -154,7 +153,7 @@ def _drawn(
 ) -> bytes:
     drawings: dict[str, _Drawing] = {".notdef": (500, ()), **dict(glyphs)}
     encoding, uvs = _character_map(drawings.keys(), cmap, variations)
-    outlines = {name: _glyph(contours) for name, (_, contours) in drawings.items()}
+    outlines = {name: _pen(contours).glyph() for name, (_, contours) in drawings.items()}
     words = style.casefold().split()
     bold, italic = "bold" in words, "italic" in words
     builder = FontBuilder(1000, isTTF=True)
@@ -196,6 +195,9 @@ def draw_ttf(
     Glyph IDs follow drawing order after `.notdef`. An omitted `cmap` derives character mappings from unsuffixed Adobe Glyph List names. Variation keys are `(base, selector)` pairs, with `None` selecting the base mapping.
 
     Drawn `.isol`, `.init`, `.medi`, and `.fina` glyphs substitute their drawn base under the declared language systems before custom features.
+
+    Returns:
+        Compiled TrueType bytes.
     """
     compile_font = _drawn if re.search(r"include\s*\(", features) else _cached_font
     return compile_font(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())) if variations else (), features, family, style, ascent, descent)
@@ -205,6 +207,9 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
     """Returns a Perso-Arabic font, joining rows, and selected letters in glyph order.
 
     Required letters come first in repertoire order and can exceed `letter_count`. Additional letters fill the count up to the available repertoire.
+
+    Raises:
+        ValueError: The count is negative or a required codepoint is outside the repertoire.
     """
     wanted = frozenset(required)
     _validate_scalars(wanted)

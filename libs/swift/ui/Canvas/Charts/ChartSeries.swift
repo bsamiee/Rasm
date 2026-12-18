@@ -163,9 +163,7 @@ struct HistogramModel: Equatable, Sendable {
         }
     }
 
-    func rangeLabel(for bin: HistogramBin, locale: Locale) -> String {
-        "\(bin.lowerBound.formatted(.number.locale(locale)))–\(bin.upperBound.formatted(.number.locale(locale)))"
-    }
+    func rangeLabel(for bin: HistogramBin, locale: Locale) -> String { "\(bin.lowerBound.formatted(.number.locale(locale)))–\(bin.upperBound.formatted(.number.locale(locale)))" }
 
     func accessibilityProjection(locale: Locale, layoutDirection: LayoutDirection) -> ChartAccessibilityProjection {
         var valueTitle = LocalizedStringResource("Value", bundle: .module)
@@ -177,9 +175,8 @@ struct HistogramModel: Equatable, Sendable {
         let categories = bins.map { rangeLabel(for: $0, locale: locale) }
         let points = zip(bins, categories).map { bin, label in ChartAccessibilityProjection.Point(x: .category(label), y: Double(bin.count), label: label) }
         return ChartAccessibilityProjection(
-            title: String(localized: titleResource), xAxis: .categorical(title: String(localized: valueTitle), categories: categories),
-            yAxisTitle: String(localized: countTitle), yRange: 0...Double(max(1, maximumCount)),
-            series: [ChartAccessibilityProjection.Series(name: String(localized: countTitle), isContinuous: false, points: points)], locale: locale,
+            title: String(localized: titleResource), xAxis: .categorical(title: String(localized: valueTitle), categories: categories), yAxisTitle: String(localized: countTitle),
+            yRange: 0...Double(max(1, maximumCount)), series: [ChartAccessibilityProjection.Series(name: String(localized: countTitle), isContinuous: false, points: points)], locale: locale,
             layoutDirection: layoutDirection)
     }
 }
@@ -254,18 +251,14 @@ struct ActivityCalendar: Equatable, Sendable {
 
     func date(atWeek index: Int, weekday: Int) -> Date? {
         week(at: index).flatMap { range in
-            let weekDates = sequence(first: range.lowerBound) { date -> Date? in
-                calendar.dateInterval(of: .day, for: date).map(\.end).flatMap { end in end > date && range.contains(end) ? end : nil }
+            let weekDates = sequence(first: range.lowerBound) { date -> Date? in calendar.dateInterval(of: .day, for: date).map(\.end).flatMap { end in end > date && range.contains(end) ? end : nil }
             }
             return weekDates.first { date in calendar.component(.weekday, from: date) == weekday }
         }
     }
 
     func allDates() -> [Date] {
-        Array(
-            sequence(first: days.lowerBound) { date -> Date? in
-                calendar.dateInterval(of: .day, for: date).map(\.end).flatMap { end in end > date && days.contains(end) ? end : nil }
-            })
+        Array(sequence(first: days.lowerBound) { date -> Date? in calendar.dateInterval(of: .day, for: date).map(\.end).flatMap { end in end > date && days.contains(end) ? end : nil } })
     }
 }
 
@@ -328,9 +321,7 @@ struct ActivityHeatmapModel: Equatable, Sendable {
         }
     }
 
-    func visibleProjection(
-        weeks: ClosedRange<Int>, colors: [Color], fillRatio: Double, locale: Locale
-    ) -> (cells: [ActivityCell], months: OrderedDictionary<Double, Date>) {
+    func visibleProjection(weeks: ClosedRange<Int>, colors: [Color], fillRatio: Double, locale: Locale) -> (cells: [ActivityCell], months: OrderedDictionary<Double, Date>) {
         let calendar = dates.calendar
         func monthStart(for week: Range<Date>?) -> Date? { week.flatMap { range in calendar.dateInterval(of: .month, for: range.lowerBound)?.start } }
         let weekRanges = weeks.map { index in (index: index, range: dates.week(at: index)) }
@@ -349,8 +340,8 @@ struct ActivityHeatmapModel: Equatable, Sendable {
                     let level = min(max(0, colors.count - 1), max(0, value))
                     let outcome: ChartProbeOutcome<Date, ActivityDay> = input.map { .hit(position: date, value: $0) } ?? .missing(position: date)
                     return ActivityCell(
-                        date: date, week: Double(entry.index), weekday: calendar.component(.weekday, from: date), level: value, hasSample: input != nil,
-                        color: colors.isEmpty ? .clear : colors[level], labelText: label(for: date, locale: locale), valueText: valueLabel(for: outcome, locale: locale), fillRatio: fillRatio)
+                        date: date, week: Double(entry.index), weekday: calendar.component(.weekday, from: date), level: value, hasSample: input != nil, color: colors.isEmpty ? .clear : colors[level],
+                        labelText: label(for: date, locale: locale), valueText: valueLabel(for: outcome, locale: locale), fillRatio: fillRatio)
                 }
             } ?? []
         }
@@ -371,9 +362,8 @@ struct ActivityHeatmapModel: Equatable, Sendable {
             return ChartAccessibilityProjection.Point(x: .category(title), y: level, label: title)
         }
         return ChartAccessibilityProjection(
-            title: String(localized: titleResource), xAxis: .categorical(title: String(localized: dateTitle), categories: categories),
-            yAxisTitle: String(localized: levelTitle), yRange: 0...Double(max(1, maxLevel)),
-            series: [ChartAccessibilityProjection.Series(name: String(localized: levelTitle), isContinuous: false, points: points)], locale: locale,
+            title: String(localized: titleResource), xAxis: .categorical(title: String(localized: dateTitle), categories: categories), yAxisTitle: String(localized: levelTitle),
+            yRange: 0...Double(max(1, maxLevel)), series: [ChartAccessibilityProjection.Series(name: String(localized: levelTitle), isContinuous: false, points: points)], locale: locale,
             layoutDirection: layoutDirection)
     }
 }
@@ -413,9 +403,7 @@ struct ChartAccessibilityProjection: Sendable {
         let validLower = yRange.lowerBound.isFinite ? yRange.lowerBound : 0
         let validUpper = yRange.upperBound.isFinite ? max(validLower, yRange.upperBound) : max(validLower, 1)
         let effectiveRange = validLower == validUpper ? validLower...(validLower + 1) : validLower...validUpper
-        let yAxis = AXNumericDataAxisDescriptor(title: yAxisTitle, range: effectiveRange, gridlinePositions: []) { [locale] value in
-            value.formatted(.number.locale(locale))
-        }
+        let yAxis = AXNumericDataAxisDescriptor(title: yAxisTitle, range: effectiveRange, gridlinePositions: []) { [locale] value in value.formatted(.number.locale(locale)) }
         let resolvedXAxis: any AXDataAxisDescriptor =
             switch xAxis {
             case .numeric(let axisTitle, let range, let format):
@@ -425,8 +413,7 @@ struct ChartAccessibilityProjection: Sendable {
                     let axisRange = low == high ? low...(low + 1) : low...high
                     return AXNumericDataAxisDescriptor(title: axisTitle, range: axisRange, gridlinePositions: [], valueDescriptionProvider: format)
                 }()
-            case .categorical(let axisTitle, let categories):
-                AXCategoricalDataAxisDescriptor(title: axisTitle, categoryOrder: categories)
+            case .categorical(let axisTitle, let categories): AXCategoricalDataAxisDescriptor(title: axisTitle, categoryOrder: categories)
             }
         let descriptors = series.map { entry in
             AXDataSeriesDescriptor(
@@ -644,9 +631,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             seriesDescriptors = labels.map { seriesID, name in
                 let byPos = Dictionary(observations.filter { $0.series == seriesID }.map { ($0.position, $0.value) }, uniquingKeysWith: { _, latest in latest })
                 let points: [ChartAccessibilityProjection.Point] = positions.compactMap { position in
-                    Self.distance(from: start, to: position).map { dx in
-                        ChartAccessibilityProjection.Point(x: .numeric(dx), y: byPos[position], label: String(describing: position))
-                    }
+                    Self.distance(from: start, to: position).map { dx in ChartAccessibilityProjection.Point(x: .numeric(dx), y: byPos[position], label: String(describing: position)) }
                 }
                 return ChartAccessibilityProjection.Series(name: name, isContinuous: isContinuous && points.count > 1, points: points)
             }
@@ -655,14 +640,11 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             xAxis = .categorical(title: posName, categories: categoryLabels)
             seriesDescriptors = labels.map { seriesID, name in
                 let byPos = Dictionary(observations.filter { $0.series == seriesID }.map { ($0.position, $0.value) }, uniquingKeysWith: { _, latest in latest })
-                let points = positions.map { position in
-                    ChartAccessibilityProjection.Point(x: .category(String(describing: position)), y: byPos[position], label: String(describing: position))
-                }
+                let points = positions.map { position in ChartAccessibilityProjection.Point(x: .category(String(describing: position)), y: byPos[position], label: String(describing: position)) }
                 return ChartAccessibilityProjection.Series(name: name, isContinuous: isContinuous && points.count > 1, points: points)
             }
         }
-        return ChartAccessibilityProjection(
-            title: posName, xAxis: xAxis, yAxisTitle: valName, yRange: lower...upper, series: seriesDescriptors, locale: locale, layoutDirection: layoutDirection)
+        return ChartAccessibilityProjection(title: posName, xAxis: xAxis, yAxisTitle: valName, yRange: lower...upper, series: seriesDescriptors, locale: locale, layoutDirection: layoutDirection)
     }
 
     static func distance(from start: Position.PrimitivePlottable, to end: Position.PrimitivePlottable) -> Double? {
@@ -691,8 +673,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
     ) {
         let reserved = Dictionary(series.enumerated().compactMap { index, item in item.id.map { ($0, index) } }, uniquingKeysWith: { first, _ in first })
         let available = (0...).lazy.filter { reserved[$0] == nil }
-        let populated = zip(series.enumerated(), available).compactMap {
-            entry, fallback -> (id: Int, name: String, style: ChartSeriesStyle?, runs: [ArraySlice<ChartSeries<Position>.Sample>])? in
+        let populated = zip(series.enumerated(), available).compactMap { entry, fallback -> (id: Int, name: String, style: ChartSeriesStyle?, runs: [ArraySlice<ChartSeries<Position>.Sample>])? in
             let (index, item) = entry
             let runs = item.samples.split { sample in sample.value == nil }
             let id = item.id.flatMap { reserved[$0] == index ? $0 : nil } ?? fallback
@@ -969,8 +950,7 @@ struct ChartInspectionRuleOverlay<Callout: View>: View {
     var body: some View {
         switch (plotCoordinate, frames) {
         case (let coord?, let frames?) where coord.isFinite && frames.container.width > 0 && frames.container.height > 0:
-            let containerCoord =
-                axis == .horizontal ? (coord + frames.plot.minX - frames.container.minX) : (coord + frames.plot.minY - frames.container.minY)
+            let containerCoord = axis == .horizontal ? (coord + frames.plot.minX - frames.container.minX) : (coord + frames.plot.minY - frames.container.minY)
             let inBounds = axis == .horizontal ? (0...frames.container.width).contains(containerCoord) : (0...frames.container.height).contains(containerCoord)
             switch inBounds {
             case false: EmptyView()
@@ -980,17 +960,11 @@ struct ChartInspectionRuleOverlay<Callout: View>: View {
                 ZStack(alignment: .topLeading) {
                     switch axis {
                     case .horizontal:
-                        Rectangle().fill(theme.colors.secondary).frame(width: 1, height: frames.container.height)
-                            .position(x: lineX, y: frames.container.midY)
-                        callout().fixedSize().position(
-                            x: min(max(frames.container.minX + 72, lineX), frames.container.maxX - 72),
-                            y: max(frames.container.minY + 24, frames.container.minY + 28))
+                        Rectangle().fill(theme.colors.secondary).frame(width: 1, height: frames.container.height).position(x: lineX, y: frames.container.midY)
+                        callout().fixedSize().position(x: min(max(frames.container.minX + 72, lineX), frames.container.maxX - 72), y: max(frames.container.minY + 24, frames.container.minY + 28))
                     case .vertical:
-                        Rectangle().fill(theme.colors.secondary).frame(width: frames.container.width, height: 1)
-                            .position(x: frames.container.midX, y: lineY)
-                        callout().fixedSize().position(
-                            x: max(frames.container.minX + 72, frames.container.maxX - 80),
-                            y: min(max(frames.container.minY + 24, lineY), frames.container.maxY - 24))
+                        Rectangle().fill(theme.colors.secondary).frame(width: frames.container.width, height: 1).position(x: frames.container.midX, y: lineY)
+                        callout().fixedSize().position(x: max(frames.container.minX + 72, frames.container.maxX - 80), y: min(max(frames.container.minY + 24, lineY), frames.container.maxY - 24))
                     }
                 }.allowsHitTesting(false).accessibilityHidden(true)
             }

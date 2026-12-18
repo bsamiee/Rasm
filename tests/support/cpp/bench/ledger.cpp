@@ -264,8 +264,10 @@ extern "C" void bench_contended() noexcept { bench::Allocation_event{}.contended
 
 #if defined(BENCH_COUNTING_VARIABLE) && defined(__linux__)
 namespace {
+
 constinit std::atomic<const void*> interposer_marker{};
 static_assert(decltype(interposer_marker)::is_always_lock_free);
+
 }
 
 auto bench::interposer_address() noexcept -> const void* _Nullable { return interposer_marker.load(std::memory_order_acquire); }

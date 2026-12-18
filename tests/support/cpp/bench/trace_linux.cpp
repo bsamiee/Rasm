@@ -29,7 +29,7 @@ struct Allocation_frames {
 
     auto holds(std::uintptr_t address, _Unwind_Context* context) const noexcept -> bool {
         return std::ranges::any_of(images, [address](const bench::Image& image) noexcept { return image.holds(address); })
-            || std::ranges::contains(operators | std::views::join, _Unwind_GetRegionStart(context));
+               || std::ranges::contains(operators | std::views::join, _Unwind_GetRegionStart(context));
     }
 };
 
@@ -40,8 +40,10 @@ constinit pthread_once_t initialized = PTHREAD_ONCE_INIT;
 class Callback_scope final {
 public:
     Callback_scope() noexcept { recording = true; }
+
     Callback_scope(Callback_scope&&) = delete;
     auto operator=(Callback_scope&&) -> Callback_scope& = delete;
+
     ~Callback_scope() { recording = false; }
 };
 
@@ -63,18 +65,16 @@ auto image_of(std::uintptr_t symbol) noexcept -> bench::Image {
 
 template <class... Arguments>
 auto allocation_operators() noexcept -> std::array<std::uintptr_t, 2> {
-    return {
-        bench::function_address(static_cast<void* (*)(std::size_t, Arguments...)>(&::operator new)),
-        bench::function_address(static_cast<void* (*)(std::size_t, Arguments...)>(&::operator new[]))
-    };
+    return {bench::function_address(static_cast<void* (*)(std::size_t, Arguments...)>(&::operator new)), bench::function_address(static_cast<void* (*)(std::size_t, Arguments...)>(&::operator new[]))};
 }
 
 extern "C" {
 void initialize_tracing() noexcept {
     allocation_frames = {
         .images = {image_of(bench::function_address(&initialize_tracing)), bench::interposer_image(image_of), image_of(bench::function_address(&__libc_malloc))},
-        .operators = {allocation_operators<>(), allocation_operators<const std::nothrow_t&>(), allocation_operators<std::align_val_t>(),
-                      allocation_operators<std::align_val_t, const std::nothrow_t&>()}
+        .operators = {
+            allocation_operators<>(), allocation_operators<const std::nothrow_t&>(), allocation_operators<std::align_val_t>(), allocation_operators<std::align_val_t, const std::nothrow_t&>()
+        }
     };
 }
 
@@ -84,9 +84,7 @@ auto visit_frame(_Unwind_Context* context, void* argument) noexcept -> _Unwind_R
     const auto ip = _Unwind_GetIPInfo(context, &at_instruction);
     const auto return_address = ip + static_cast<std::uintptr_t>(at_instruction != 0);
     const bool caller = ip != 0U && (walk.depth != 0U || !allocation_frames.holds(return_address - 1U, context));
-    std::ranges::for_each(caller ? std::optional{return_address} : std::nullopt, [&walk](std::uintptr_t address) noexcept {
-        walk.stack[walk.depth++] = std::bit_cast<const void*>(address);
-    });
+    std::ranges::for_each(caller ? std::optional{return_address} : std::nullopt, [&walk](std::uintptr_t address) noexcept { walk.stack[walk.depth++] = std::bit_cast<const void*>(address); });
     return ip == 0U || walk.depth == walk.stack.size() ? _URC_END_OF_STACK : _URC_NO_REASON;
 }
 }
@@ -126,7 +124,7 @@ auto bench::trace_hooked() noexcept -> bool {
         return libc.holds(function_address(&malloc_usable_size)) && libc.holds(function_address(&pthread_mutex_trylock));
     };
     return interposer_binds(image_of, &std::malloc, &std::calloc, &std::realloc, &std::free, &std::aligned_alloc, &memalign, &valloc, &pvalloc, &posix_memalign, &pthread_mutex_lock)
-        && native_dependencies();
+           && native_dependencies();
 }
 
 auto bench::start_trace() noexcept -> void { static_cast<void>(pthread_once(&initialized, &initialize_tracing)); }

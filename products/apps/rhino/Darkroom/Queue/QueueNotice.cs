@@ -82,12 +82,12 @@ internal sealed partial class NoticeSender(HttpClient client) {
     public IO<Unit> Notify(NoticeSettings settings, QueueNotice notice, Option<(string Caption, IO<Unit> Run)> action = default,
         Option<RhinoDoc> document = default)
         => Reported(from culture in IO.lift(static () => LocalText.Culture)
-            let title = notice.Title(culture)
-            let description = notice.Description(DarkroomPlugIn.Zone, culture)
-            from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, title, description)))
-            from shown in when(settings.Here, Reported(Posted(notice, title, description, action, document))).As()
-            from sent in settings.Topic.Filter(_ => settings.Phone).Traverse(topic => Sent(settings, topic, notice, title, description)).As()
-            select unit);
+                    let title = notice.Title(culture)
+                    let description = notice.Description(DarkroomPlugIn.Zone, culture)
+                    from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, title, description)))
+                    from shown in when(settings.Here, Reported(Posted(notice, title, description, action, document))).As()
+                    from sent in settings.Topic.Filter(_ => settings.Phone).Traverse(topic => Sent(settings, topic, notice, title, description)).As()
+                    select unit);
 
     private static IO<Unit> Reported(IO<Unit> delivery)
         => delivery | @catch(static error => !error.Is(Errors.Cancelled) && !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)));

@@ -136,7 +136,8 @@ internal static class ToneScope {
 
     internal static Scale ExposureScale(Domain<float> domain)
         => (domain is Domain<float>.Measured measured ? measured.Scale : PicturePart.LightStops) with {
-            Notation = PicturePart.Stops with { Decimals = 2 }, Step = 0.01d,
+            Notation = PicturePart.Stops with { Decimals = 2 },
+            Step = 0.01d,
         };
 
     internal static Chart Histogram(LevelsReading levels, Bound<float> exposure, bool compact, Option<IO<Unit>> activated = default,
@@ -161,8 +162,8 @@ internal static class ToneScope {
             ? new Figure.Bars(centers, picture) { MinimumPixels = Factor.Clamped(1.4f) }
             : new Figure.Curve(centers, picture) { Fill = new Floor.Baseline(0f), Interpolation = Interpolation.Monotone };
         Seq<Series> series = rgb ? channels.Map(channel => new Series(channel.Key, channel.Name, new Figure.Curve(centers, channel.Counts) {
-                Interpolation = Interpolation.Monotone,
-            }) { Role = s_channel, Color = channel.Color }) : [
+            Interpolation = Interpolation.Monotone,
+        }) { Role = s_channel, Color = channel.Color }) : [
             new Series(s_picture, DarkroomWords.Write(culture, "Levels.Current"), density) { Role = s_density },
             new Series(s_source, DarkroomWords.Write(culture, "Levels.Formation"), new Figure.Curve(centers, reference) {
                 Interpolation = Interpolation.Monotone,
@@ -195,12 +196,14 @@ internal static class ToneScope {
             }) {
                 Activated = activated.Map<Func<SKRect, IO<Unit>>>(run => _ => run),
                 Ground = CursorShape.Resizing(PhysicalAxis.Horizontal),
-                Face = (_, _) => new View.Layers { Spoken = Accessible.Derived with {
-                    Role = AccessRole.Slider,
-                    Value = exposure.Value.Map<AccessValue>(value => new AccessValue.Ranged(value, light.Limits.Low, light.Limits.High) {
-                        Description = exposure.Format.Write(light.Notation, value),
-                    }),
-                } },
+                Face = (_, _) => new View.Layers {
+                    Spoken = Accessible.Derived with {
+                        Role = AccessRole.Slider,
+                        Value = exposure.Value.Map<AccessValue>(value => new AccessValue.Ranged(value, light.Limits.Low, light.Limits.High) {
+                            Description = exposure.Format.Write(light.Notation, value),
+                        }),
+                    }
+                },
             },
         };
 
@@ -229,9 +232,11 @@ internal static class ToneScope {
     internal static Fin<Figure.Field> Density(int columns, int rows, ReadOnlyMemory<float> values) {
         Samples counts = new(values);
         return Figure.Field.Validated(columns, rows, counts)
-            .Map(field => field with { Intensity = new Axis.Linear(AxisRange.Validated(0f, Peak(counts.Reach)).ThrowIfFail()) {
-                Exponent = Factor.Clamped(0.3f), Notation = s_count,
-            } });
+            .Map(field => field with {
+                Intensity = new Axis.Linear(AxisRange.Validated(0f, Peak(counts.Reach)).ThrowIfFail()) {
+                    Exponent = Factor.Clamped(0.3f), Notation = s_count,
+                }
+            });
     }
 
     private static View Expanded(DarkroomState room, LevelsReading levels, Bound<float> exposure, SKSize size) {
@@ -239,8 +244,8 @@ internal static class ToneScope {
         CultureInfo culture = exposure.Format.Culture;
         bool rgb = room.View.Waveform == WaveformSignal.Rgb;
         View chart = scope == ScopeKind.Histogram ? Histogram(levels, exposure, compact: false, rgb: rgb) with {
-                Behavior = Behavior.None with { Help = new View.Text(DarkroomWords.Write(culture, rgb ? "Levels.RgbHint" : "Levels.HistogramHint")) },
-            }
+            Behavior = Behavior.None with { Help = new View.Text(DarkroomWords.Write(culture, rgb ? "Levels.RgbHint" : "Levels.HistogramHint")) },
+        }
             : levels.ScopePlot.Filter(held => held.Kind == scope).Bind(held => held.Fields
                 .At(held.Specification is Scope.Waveform ? room.View.Waveform.Key : 0)
                 .Map<View>(plot => FieldChart(room, held.Specification, plot, exposure.Format)))
@@ -304,8 +309,8 @@ internal static class ToneScope {
                  from count in plot.Cell(sample.Index)
                  select Readout(plane, sample.Value, new View.Text(DarkroomWords.Write(format.Culture, "Levels.Cell",
                      ("coordinates", plane.Spoken(sample.Value, format)), ("count", format.Write(s_count, count)))) {
-                         Role = TypeRole.Note, Style = new(StyleRole.Readout),
-                     }, horizontal: true))
+                     Role = TypeRole.Note, Style = new(StyleRole.Readout),
+                 }, horizontal: true))
                     .IfNone(static () => new View.Layers())),
         };
     }
@@ -315,9 +320,9 @@ internal static class ToneScope {
         Seq<(Vector2 At, string Label)> points = Seq(
             (Vector3.UnitX, "R"), (Vector3.One - Vector3.UnitZ, "Ye"), (Vector3.UnitY, "G"), (Vector3.One - Vector3.UnitX, "Cy"),
             (Vector3.UnitZ, "B"), (Vector3.One - Vector3.UnitY, "Mg")).Map(target => {
-            Vector4 encoded = Vector4.Transform(new Vector4(ReferenceSignal * target.Item1, 1f), scope.ToYpbpr);
-            return (new Vector2(encoded.Y, encoded.Z), target.Item2);
-        }).Strict();
+                Vector4 encoded = Vector4.Transform(new Vector4(ReferenceSignal * target.Item1, 1f), scope.ToYpbpr);
+                return (new Vector2(encoded.Y, encoded.Z), target.Item2);
+            }).Strict();
         return [
             Pin(plane, Grid(PhysicalAxis.Horizontal, 0f, s_reference)),
             Pin(plane, Grid(PhysicalAxis.Vertical, 0f, s_reference)),

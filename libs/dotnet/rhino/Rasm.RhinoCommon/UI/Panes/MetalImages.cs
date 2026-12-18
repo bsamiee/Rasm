@@ -130,13 +130,13 @@ public static class MetalImages {
         using IMTLCommandBuffer? commands = queue.CommandBuffer();
         using IMTLBlitCommandEncoder? blit = commands?.BlitCommandEncoder;
         return (commands, blit) switch {
-            ({ } buffer, { } encoder) => (from copied in IO.lift(() =>
+            ( { } buffer, { } encoder) => (from copied in IO.lift(() =>
                     encoder.CopyFromTexture(texture, 0, 0, region.Origin, region.Size, target, 0, 0, region.Origin)).Ensuring(IO.lift(encoder.EndEncoding))
-                from committed in IO.lift(buffer.Commit)
-                from waited in IO.lift(buffer.WaitUntilCompleted)
-                from completed in IO.lift(() => Fault.Unless(buffer.Status is MTLCommandBufferStatus.Completed, RhinoReason.Failed, buffer.Status,
-                    inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error)))))
-                select unit).RunSafe(),
+                                           from committed in IO.lift(buffer.Commit)
+                                           from waited in IO.lift(buffer.WaitUntilCompleted)
+                                           from completed in IO.lift(() => Fault.Unless(buffer.Status is MTLCommandBufferStatus.Completed, RhinoReason.Failed, buffer.Status,
+                                               inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error)))))
+                                           select unit).RunSafe(),
             _ => Fault.Of(RhinoReason.Declined, queue.Device.Name),
         };
     }

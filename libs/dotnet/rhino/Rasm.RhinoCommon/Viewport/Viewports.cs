@@ -293,8 +293,9 @@ public static class Viewports {
         };
 
     private static Option<ViewportRef> DetailByObject(RhinoDoc doc, Guid id, Option<Guid> layout)
-        => doc.Objects.FindId(id) is DetailViewObject { ParentPageView: { } page } detail && layout.ForAll(expected => page.MainViewport.Id == expected)
-            ? Some(Detailed(page, detail)) : None;
+        => from detail in Optional(doc.Objects.FindId(id) as DetailViewObject)
+           from page in Optional(detail.ParentPageView).Filter(page => layout.ForAll(expected => page.MainViewport.Id == expected))
+           select Detailed(page, detail);
 
     private static Option<ViewportRef> DetailByViewport(RhinoDoc doc, Guid id) {
         using RhinoViewport? viewport = RhinoViewport.FromId(id);

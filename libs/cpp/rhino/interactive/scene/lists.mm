@@ -76,16 +76,17 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
         states.resize(count);
         return states;
     };
-    const auto value_of = [&live, edit = live.editing.lock(), shaped = live.values.size() == rows->values.size(),
-                              keyframed = magic_enum::enum_flags_test(rows->presence, rhino_presence_flags_keyframed)](std::uint32_t component, double given) {
-        const Value fresh{.current = given, .initial = given, .requested = given, .from = given};
-        const bool writes = edit && edit->components.contains(component);
-        const Value& shown = writes || shaped ? live.values[component] : fresh;
-        const Value& kept = writes || (!keyframed && identical(shown.requested, given)) ? shown : fresh;
-        Value successor = kept;
-        successor.initial = writes ? shown.initial : given;
-        return successor;
-    };
+    const auto value_of =
+        [&live, edit = live.editing.lock(), shaped = live.values.size() == rows->values.size(), keyframed = magic_enum::enum_flags_test(rows->presence, rhino_presence_flags_keyframed)](
+            std::uint32_t component, double given) {
+            const Value fresh{.current = given, .initial = given, .requested = given, .from = given};
+            const bool writes = edit && edit->components.contains(component);
+            const Value& shown = writes || shaped ? live.values[component] : fresh;
+            const Value& kept = writes || (!keyframed && identical(shown.requested, given)) ? shown : fresh;
+            Value successor = kept;
+            successor.initial = writes ? shown.initial : given;
+            return successor;
+        };
     auto values = std::views::zip_transform(value_of, indices_of(rows->values), rows->values) | std::ranges::to<std::vector>();
     auto changes = resized(live.changes);
     const double longest = rows->longest_transition;
@@ -175,9 +176,7 @@ auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& vie
         return (list.rows->styles[part.style].flags & tested) != 0U && belongs_to(part, view.ViewportId());
     };
     return std::ranges::fold_left_first(hosts_of(state, list.handle) | std::views::values | std::views::filter(shows) | std::views::transform(overlaid), std::logical_and{})
-        .transform([&](bool all_overlays) {
-            return all_overlays && !std::ranges::any_of(list.rows->parts, reads_depth) ? CRhinoView::refresh_display_hint : CRhinoView::regenerate_display_hint;
-        });
+        .transform([&](bool all_overlays) { return all_overlays && !std::ranges::any_of(list.rows->parts, reads_depth) ? CRhinoView::refresh_display_hint : CRhinoView::regenerate_display_hint; });
 }
 
 auto redraw(const List& list) -> void {
@@ -193,9 +192,8 @@ auto redraw(const List& list) -> void {
             auto targets = std::views::concat(std::array{&view.ActiveViewport(), &view.MainViewport()},
                 list.evaluations | std::views::transform(viewport) | std::views::join | std::views::filter(belongs) | std::views::transform([](CRhinoViewport& port) { return &port; }));
             return std::ranges::fold_left(std::move(targets) | std::views::transform([&](const CRhinoViewport* port) { return redraw_hint(*state, list, *port); }) | std::views::join,
-                std::optional<unsigned int>{}, [](std::optional<unsigned int> prior, unsigned int next) {
-                    return prior == CRhinoView::regenerate_display_hint ? prior : std::optional{next};
-                });
+                std::optional<unsigned int>{},
+                [](std::optional<unsigned int> prior, unsigned int next) { return prior == CRhinoView::regenerate_display_hint ? prior : std::optional{next}; });
         };
         const auto hint = hosted ? bound() : std::optional<unsigned int>{CRhinoView::regenerate_display_hint};
         std::ranges::for_each(hint, [&view](unsigned int mode) { view.Redraw(mode); });

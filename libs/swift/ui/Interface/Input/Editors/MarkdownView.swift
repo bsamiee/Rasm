@@ -109,16 +109,17 @@ public struct MarkdownView: View {
 
     public var body: some View {
         let activeNodes = renderedSource == source ? nodes : (MarkdownNode.cached(source) ?? nodes)
-        MarkdownNodesView(nodes: activeNodes, spacing: theme.spacing.sm, syntax: syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast), highlight: highlight)
-            .font(theme.typography.body).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: EditorDocument.Content.source(source)) {
-                let parsed = await MarkdownNode.parse(source)
-                switch Task.isCancelled ? nil : parsed {
-                case let current?:
-                    nodes = current
-                    renderedSource = source
-                case nil: break
-                }
+        MarkdownNodesView(nodes: activeNodes, spacing: theme.spacing.sm, syntax: syntaxTheme.resolved(palette: theme.colors, colorScheme: colorScheme, contrast: contrast), highlight: highlight).font(
+            theme.typography.body
+        ).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: EditorDocument.Content.source(source)) {
+            let parsed = await MarkdownNode.parse(source)
+            switch Task.isCancelled ? nil : parsed {
+            case let current?:
+                nodes = current
+                renderedSource = source
+            case nil: break
             }
+        }
     }
 }
 

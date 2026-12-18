@@ -303,9 +303,11 @@ public sealed class NamedViews : NamedTable {
         });
     }
 
+    private static (bool Projection, bool Plane, bool Clipping, bool Mode) Settings
+        => (ViewSettings.DefinedViewSetProjection, ViewSettings.DefinedViewSetCPlane, ViewSettings.DefinedViewSetClippingPlanes, ViewSettings.DefinedViewSetDisplayMode);
+
     private static Fin<Unit> WithSettings((bool Projection, bool Plane, bool Clipping, bool Mode) settings, Func<Fin<Unit>> restore) {
-        (bool Projection, bool Plane, bool Clipping, bool Mode) prior =
-            (ViewSettings.DefinedViewSetProjection, ViewSettings.DefinedViewSetCPlane, ViewSettings.DefinedViewSetClippingPlanes, ViewSettings.DefinedViewSetDisplayMode);
+        (bool Projection, bool Plane, bool Clipping, bool Mode) prior = Settings;
         try {
             (ViewSettings.DefinedViewSetProjection, ViewSettings.DefinedViewSetCPlane, ViewSettings.DefinedViewSetClippingPlanes, ViewSettings.DefinedViewSetDisplayMode) = settings;
             return restore();

@@ -649,11 +649,7 @@ typedef enum rhino_geometry_display : uint32_t {
     rhino_geometry_display_silhouette
 } rhino_geometry_display;
 
-typedef enum rhino_preview_lighting : uint32_t {
-    rhino_preview_lighting_automatic,
-    rhino_preview_lighting_shaded,
-    rhino_preview_lighting_unlit
-} rhino_preview_lighting;
+typedef enum rhino_preview_lighting : uint32_t { rhino_preview_lighting_automatic, rhino_preview_lighting_shaded, rhino_preview_lighting_unlit } rhino_preview_lighting;
 
 typedef struct rhino_geometry_primitive {
     rhino_range texture;

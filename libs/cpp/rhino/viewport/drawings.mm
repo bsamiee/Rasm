@@ -223,8 +223,8 @@ auto gradient_of(const rhino_path_gradient& gradient) -> std::expected<Path::Fil
                 }
                 const ON_3dPoint from{gradient.from.x, gradient.from.y, 0.0};
                 const ON_3dPoint to{gradient.to.x, gradient.to.y, 0.0};
-                const bool valid = from.IsValid() && to.IsValid() && from != to && std::isfinite(gradient.repeat)
-                                   && std::ranges::all_of(stops, [](float stop) static { return std::isfinite(stop); }) && std::ranges::is_sorted(stops);
+                const bool valid = from.IsValid() && to.IsValid() && from != to && std::isfinite(gradient.repeat) && std::ranges::all_of(stops, [](float stop) static { return std::isfinite(stop); })
+                                   && std::ranges::is_sorted(stops);
                 return values::require(valid, values::Rhino_error::invalid).transform([&] {
                     return Path::Fill{Path::Gradient{
                         .colors = colors | std::views::transform([](rhino_color color) static { return std::bit_cast<std::int32_t>(color.argb); }) | std::ranges::to<std::vector>(),
@@ -259,16 +259,15 @@ auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, value
             .and_then([&source, bgra](const rhino_pixels& target) {
                 return values::build_from(
                     [bgra](auto to, auto from) {
-                        const auto row_copy = bgra
-                            ? +[](std::span<const std::byte> input, std::span<std::byte> output) static { std::ranges::copy(input, output.begin()); }
-                            : +[](std::span<const std::byte> input, std::span<std::byte> output) static {
-                                  constexpr auto pixel = sizeof(std::uint32_t);
-                                  std::ranges::for_each(std::views::indices(input.size() / pixel), [&](std::size_t index) {
-                                      const auto offset = index * pixel;
-                                      const auto rgba = input.subspan(offset, pixel);
-                                      std::ranges::copy(std::array{rgba[2], rgba[1], rgba[0], rgba[3]}, output.subspan(offset, pixel).begin());
-                                  });
-                              };
+                        const auto row_copy = bgra ? +[](std::span<const std::byte> input, std::span<std::byte> output) static { std::ranges::copy(input, output.begin()); }
+                                                   : +[](std::span<const std::byte> input, std::span<std::byte> output) static {
+                                                         constexpr auto pixel = sizeof(std::uint32_t);
+                                                         std::ranges::for_each(std::views::indices(input.size() / pixel), [&](std::size_t index) {
+                                                             const auto offset = index * pixel;
+                                                             const auto rgba = input.subspan(offset, pixel);
+                                                             std::ranges::copy(std::array{rgba[2], rgba[1], rgba[0], rgba[3]}, output.subspan(offset, pixel).begin());
+                                                         });
+                                                     };
                         std::ranges::for_each(std::views::zip(from, to), [row_copy](const auto& row) { std::apply(row_copy, row); });
                     },
                     values::rows_of(target),
@@ -279,17 +278,19 @@ auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, value
 }
 
 auto texture_of(decltype(Displays::drawings)& drawings, const rhino_path_texture& texture) -> std::expected<Path::Fill, values::Rhino_error> {
-    return values::require(texture.opacity >= 0.0F && texture.opacity <= 1.0F, values::Rhino_error::out_of_range).and_then([&] { return values::build_from(
-        [&texture](std::unique_ptr<CRhinoDib> image, const ON_Xform& placement) { return Path::Fill{Path::Texture{.image = std::move(image), .placement = placement, .opacity = texture.opacity}}; },
-        drawings.find(texture.bitmap)
-            .and_then([](const std::shared_ptr<Drawing>& found) static {
-                return found->visit(values::Overloaded{
-                    [](Bitmap& bitmap) static -> std::expected<std::reference_wrapper<Bitmap>, values::Rhino_error> { return bitmap; },
-                    [](const Path&) static -> std::expected<std::reference_wrapper<Bitmap>, values::Rhino_error> { return std::unexpected{values::Rhino_error::missing}; }
-                });
-            })
-            .and_then(image_of),
-        values::check(std::bit_cast<ON_Xform>(texture.placement))); });
+    return values::require(texture.opacity >= 0.0F && texture.opacity <= 1.0F, values::Rhino_error::out_of_range).and_then([&] {
+        return values::build_from([&texture](std::unique_ptr<CRhinoDib> image,
+                                      const ON_Xform& placement) { return Path::Fill{Path::Texture{.image = std::move(image), .placement = placement, .opacity = texture.opacity}}; },
+            drawings.find(texture.bitmap)
+                .and_then([](const std::shared_ptr<Drawing>& found) static {
+                    return found->visit(values::Overloaded{
+                        [](Bitmap& bitmap) static -> std::expected<std::reference_wrapper<Bitmap>, values::Rhino_error> { return bitmap; },
+                        [](const Path&) static -> std::expected<std::reference_wrapper<Bitmap>, values::Rhino_error> { return std::unexpected{values::Rhino_error::missing}; }
+                    });
+                })
+                .and_then(image_of),
+            values::check(std::bit_cast<ON_Xform>(texture.placement)));
+    });
 }
 
 auto fill_of(decltype(Displays::drawings)& drawings, const rhino_path_fill& fill) -> std::expected<Path::Fill, values::Rhino_error> {
@@ -409,9 +410,8 @@ auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expec
             values::Overloaded{
                 [&](magic_enum::enum_constant<rhino_drawing_kind_bitmap>) -> std::expected<Drawing, values::Rhino_error> { return bitmap_of(drawing.data.bitmap); },
                 [&](magic_enum::enum_constant<rhino_drawing_kind_path>) -> std::expected<Drawing, values::Rhino_error> { return path_of(displays.drawings, drawing.data.path); }
-            }).transform([](Drawing held) static {
-                return std::shared_ptr<Drawing>{new Drawing{std::move(held)}, values::Release_on_main_thread<Drawing>{}};
-            });
+            })
+            .transform([](Drawing held) static { return std::shared_ptr<Drawing>{new Drawing{std::move(held)}, values::Release_on_main_thread<Drawing>{}}; });
     });
 }
 

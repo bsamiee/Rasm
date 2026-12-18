@@ -109,26 +109,27 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
                         None: () => (_, _) => new AnalysisSamples.Computed((mesh, index, destination) => mode.Measure(obj, index, mesh, destination)));
                     return mode.Cache.Match(
                         Some: cache => cache.PaintExisting(obj, meshes, mode.Name.English, sampler, lookup),
-                        None: () => Calls.Each(toSeq(meshes), Fin<Unit> (mesh, index) => {
-                            if (mesh is null)
-                                return Fault.Of(RhinoReason.Missing, obj.Id, index);
-                            int count = mesh.Vertices.Count;
-                            if (count is 0)
-                                return unit;
-                            double[] scratch = ArrayPool<double>.Shared.Rent(count);
-                            try {
-                                scratch.AsSpan(0, count).Fill(double.NaN);
-                                return sampler(mesh, index)
-                                    .Bind(field => field.Fill(mesh, index, scratch.AsSpan(0, count)))
-                                    .Bind(_ => {
-                                        Color[] colors = new Color[count];
-                                        return lookup.Paint(scratch.AsSpan(0, count), colors)
-                                            .Bind((Unit _) => Fault.Unless(mesh.VertexColors.SetColors(colors), RhinoReason.Declined, obj.Id, index));
-                                    });
-                            } finally {
-                                ArrayPool<double>.Shared.Return(scratch);
-                            }
-                        }).Map(static _ => unit));
+                        None: () => Calls.Each(toSeq(meshes), Painted).Map(static _ => unit));
+
+                    Fin<Unit> Painted(Mesh mesh, int index) => mesh switch {
+                        null => Fault.Of(RhinoReason.Missing, obj.Id, index),
+                        { Vertices.Count: 0 } => unit,
+                        _ => Filled(mesh, index, mesh.Vertices.Count),
+                    };
+
+                    Fin<Unit> Filled(Mesh mesh, int index, int count) {
+                        double[] scratch = ArrayPool<double>.Shared.Rent(count);
+                        try {
+                            scratch.AsSpan(0, count).Fill(double.NaN);
+                            Color[] colors = new Color[count];
+                            return sampler(mesh, index)
+                                .Bind(field => field.Fill(mesh, index, scratch.AsSpan(0, count)))
+                                .Bind(_ => lookup.Paint(scratch.AsSpan(0, count), colors))
+                                .Bind(_ => Fault.Unless(mesh.VertexColors.SetColors(colors), RhinoReason.Declined, obj.Id, index));
+                        } finally {
+                            ArrayPool<double>.Shared.Return(scratch);
+                        }
+                    }
                 }),
             AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => unit,
         }).IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));

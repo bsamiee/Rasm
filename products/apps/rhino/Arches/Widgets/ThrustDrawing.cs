@@ -124,7 +124,7 @@ internal static class ThrustDrawing {
         Readout distance = Readout.Length(double.Abs(clearance));
         string edge = eccentricity < 0d ? "intrados" : "extrados";
         return (normal, clearance) switch {
-            (< 0d, _) => "Tension required across bed",
+            ( < 0d, _) => "Tension required across bed",
             (0d, _) => "No compression across bed",
             (_, < 0d) => Readout.Of($"{distance} beyond {edge}"),
             _ => Readout.Of($"{distance} to {edge}"),
@@ -207,7 +207,11 @@ internal static class ThrustDrawing {
 
         Widget Drawn(Arch bay, int index, Standing standing, Option<(Arch Bay, Standing Solution)> previous) {
             Widget past = previous.Map(held => (Widget)Stroke(Path(held.Bay, held.Solution.Line.Polygon.Vertices), s_section with {
-                Stroke = Some<WidgetPaint>(s_ink), Width = Some<Scalar>(1d), Dash = (3d, 4d), Opacity = Some<Scalar>(0.48d), HaloWidth = 0d,
+                Stroke = Some<WidgetPaint>(s_ink),
+                Width = Some<Scalar>(1d),
+                Dash = (3d, 4d),
+                Opacity = Some<Scalar>(0.48d),
+                HaloWidth = 0d,
             })).IfNone(Widget.Empty);
             Option<int> contact = index == pinnedBay ? selectedBed | stone.Bind(at =>
                 from left in standing.AtBed(at)
@@ -235,7 +239,9 @@ internal static class ThrustDrawing {
     private static Widget DrawSection(Standing standing, Arch arch, int bay, Option<Guid> owner) {
         (Seq<Complex> inside, Seq<Complex> outside) = standing.Band;
         WidgetPart ribbon = Stroke(Path(arch, inside + outside.Rev()) with { Closed = true }, s_section with {
-            Width = Some<Scalar>(0d), HaloWidth = 0d, Fill = WidgetStyleSheet.Tint(s_compression, 0.17d),
+            Width = Some<Scalar>(0d),
+            HaloWidth = 0d,
+            Fill = WidgetStyleSheet.Tint(s_compression, 0.17d),
         });
         WidgetPart edges = new(Path(arch, inside), Path(arch, outside)) {
             Role = WidgetRole.Trace,
@@ -250,7 +256,9 @@ internal static class ThrustDrawing {
         Scalar weight = (arch.Section.Map(section => Complex.Abs(section.Across(1d).Span) * arch.Length).IfNone(0d) / (9d * depth))
             .Min(2.55d).Max(1.45d);
         Seq<WidgetPart> trace = standing.Traces.Map(span => Stroke(Path(arch, span.Points), s_section with {
-            Stroke = Some<WidgetPaint>(Ink(span.Pressure)), Width = Some(weight), Dash = Broken(span.Pressure),
+            Stroke = Some<WidgetPaint>(Ink(span.Pressure)),
+            Width = Some(weight),
+            Dash = Broken(span.Pressure),
         }));
         Seq<WidgetPart> marks = standing.Beds.Choose(bed => {
             bool visible = bed.IsBearing || bed.Pressure is BedPressure.Edge or BedPressure.Departure;
@@ -258,7 +266,8 @@ internal static class ThrustDrawing {
                 Role = WidgetRole.Modified,
                 HoverInstance = owner.Map(target => BedKey(target, bay, bed.Ordinal)),
                 Style = MarkerStyle(bed.Pressure, bed.IsBearing, 0d, s_section) with {
-                    Opacity = Some<Scalar>(visible ? 1d : 0.72d), Extent = Some<Scalar>(visible ? 5.4d : 2.6d),
+                    Opacity = Some<Scalar>(visible ? 1d : 0.72d),
+                    Extent = Some<Scalar>(visible ? 5.4d : 2.6d),
                 },
                 Tooltip = owner.Map(static _ => "Hold Control for bed detail"),
             }) : None;
@@ -283,18 +292,25 @@ internal static class ThrustDrawing {
     };
 
     private static WidgetStyle MarkerStyle(BedPressure pressure, bool bearing, Scalar strength, WidgetStyle style) => style with {
-        Point = Symbol(pressure, bearing), Stroke = Some<WidgetPaint>(Ink(pressure)),
+        Point = Symbol(pressure, bearing),
+        Stroke = Some<WidgetPaint>(Ink(pressure)),
         Fill = WidgetStyleSheet.Tint(Ink(pressure), pressure is BedPressure.Central ? 1d : 0d),
-        Extent = Some((bearing ? 5.8d : 3.8d) + 3d * strength), Width = Some(1.25d + 0.45d * strength), PickboxRadius = 6d,
+        Extent = Some((bearing ? 5.8d : 3.8d) + 3d * strength),
+        Width = Some(1.25d + 0.45d * strength),
+        PickboxRadius = 6d,
     };
 
     private static Widget Witness(Arch arch, Standing.Bed current, Scalar strength) {
         Joint bed = current.Governing.Joint;
         double third = (double)ThrustBand.MiddleThird;
         return Stroke(new Primitive.Path(arch.At(bed.Intrados), arch.At(bed.Extrados)), s_section with {
-            Stroke = Some<WidgetPaint>(s_ink), Width = Some<Scalar>(1d), Opacity = Some(0.55d + 0.45d * strength),
+            Stroke = Some<WidgetPaint>(s_ink),
+            Width = Some<Scalar>(1d),
+            Opacity = Some(0.55d + 0.45d * strength),
         }) + Stroke(new Primitive.Path(arch.At(bed.At(-third)), arch.At(bed.At(third))), s_section with {
-            Width = Some<Scalar>(2.7d), Opacity = Some(0.60d + 0.40d * strength), HaloWidth = 0d,
+            Width = Some<Scalar>(2.7d),
+            Opacity = Some(0.60d + 0.40d * strength),
+            HaloWidth = 0d,
         }) + Marker(arch.At(Contact(current.Governing)), current.Pressure, current.IsBearing, strength, s_section);
     }
 
@@ -305,13 +321,17 @@ internal static class ThrustDrawing {
         => standing.Beds.Filter(static bed => bed.Pressure is BedPressure.Departure)
             .OrderBy(static bed => (bed.Governing.Normal > 0d, bed.Governing.Normal <= 0d ? bed.Governing.Normal : bed.Governing.EdgeClearance))
             .Take(1).Select(bed => (Widget)Marker(bay.At(Contact(bed.Governing)), bed.Pressure, bed.IsBearing, 0.64d * strength, s_section with {
-                Opacity = Some<Scalar>(0.56d * strength), OccludedOpacity = 0.60d,
+                Opacity = Some<Scalar>(0.56d * strength),
+                OccludedOpacity = 0.60d,
             })).FirstOrDefault() ?? Widget.Empty;
 
     private static Widget Swept(Standing standing, Arch bay, double phase) {
         ColorBinding sheen = Ink(standing.Limiting).With(new ColorModifier.Mix(s_ink, 0.5d));
         return new(standing.Sweep(phase, 0.095d).Map(path => Stroke(Path(bay, path), s_section with {
-            Stroke = Some<WidgetPaint>(sheen), Width = Some<Scalar>(2.7d), HaloWidth = 0d, Opacity = Some<Scalar>(0.58d * double.SinPi(phase)),
+            Stroke = Some<WidgetPaint>(sheen),
+            Width = Some<Scalar>(2.7d),
+            HaloWidth = 0d,
+            Opacity = Some<Scalar>(0.58d * double.SinPi(phase)),
         })));
     }
 
@@ -396,9 +416,11 @@ internal static class ThrustDrawing {
                 WidgetStyle ray = axis with { Dash = (2d, 3d) };
                 WidgetPart plate = Handles.Plate(origin, Vector2d.Zero, new Vector2d(width, height)) with {
                     Style = s_chart with {
-                        Stroke = Some<WidgetPaint>(Fade(s_ink, 0.26d)), Width = Some<Scalar>(0.75d),
+                        Stroke = Some<WidgetPaint>(Fade(s_ink, 0.26d)),
+                        Width = Some<Scalar>(0.75d),
                         Fill = GuideDrawing.Wash(s_paper.With(new ColorModifier.Mix(s_ink, 0.045d)), 0.97d, 0.94d),
-                        Corners = Corners.Round(6f).ThrowIfFail(), Shadow = new WidgetShadow(new Vector2d(0d, -5d), 13d, 0.17d),
+                        Corners = Corners.Round(6f).ThrowIfFail(),
+                        Shadow = new WidgetShadow(new Vector2d(0d, -5d), 13d, 0.17d),
                         Leave = ArchMotion.Leaving,
                     },
                 };
@@ -414,11 +436,14 @@ internal static class ThrustDrawing {
                 Seq<WidgetPart> segments = standing.Beds.Zip(standing.Beds.Tail, (start, end) => {
                     BedPressure pressure = Worse(start.Pressure, end.Pressure);
                     return Stroke(new Primitive.Path(points[start.Ordinal], points[end.Ordinal]), s_chart with {
-                        Stroke = Some<WidgetPaint>(Ink(pressure)), Width = Some<Scalar>(1.4d), Dash = Broken(pressure),
+                        Stroke = Some<WidgetPaint>(Ink(pressure)),
+                        Width = Some<Scalar>(1.4d),
+                        Dash = Broken(pressure),
                     });
                 });
                 Seq<WidgetPart> marks = standing.Beds.Map(bed => Marker(points[bed.Ordinal], bed.Pressure, bed.IsBearing, 0d, s_chart) with {
-                    HoverInstance = Some(BedKey(owner, bay, bed.Ordinal)), Tooltip = "Hold Control for bed detail",
+                    HoverInstance = Some(BedKey(owner, bay, bed.Ordinal)),
+                    Tooltip = "Hold Control for bed detail",
                 }).Strict();
                 double unit = forces.Reach / 4d;
                 double unitWidth = unit * scale;
@@ -447,7 +472,9 @@ internal static class ThrustDrawing {
                         Standing.Bed bed = standing.Beds[index];
                         Scalar lit = inspected == Some(index) ? 1d : near;
                         WidgetPart spoke = Stroke(new Primitive.Path(pole, point.At), ray with {
-                            Stroke = Some<WidgetPaint>(Ink(bed.Pressure)), Width = Some(1d + lit), Opacity = Some<Scalar>(0.65d + 0.35d * lit),
+                            Stroke = Some<WidgetPaint>(Ink(bed.Pressure)),
+                            Width = Some(1d + lit),
+                            Opacity = Some<Scalar>(0.65d + 0.35d * lit),
                         }).While(bed.IsBearing ? 1d : lit > 0d);
                         return [spoke, marks[index] with { Style = MarkerStyle(bed.Pressure, bed.IsBearing, lit, s_chart) with { PickboxRadius = 11d } }];
                     });

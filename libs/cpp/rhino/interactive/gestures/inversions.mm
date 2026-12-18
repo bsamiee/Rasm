@@ -134,9 +134,8 @@ auto solve_turn(const Solving& solving, const ON_Xform& target) -> void {
         };
         const std::array alternate{euler[0] + std::numbers::pi, std::numbers::pi - euler[1], euler[2] + std::numbers::pi};
         const auto& nearest = error(alternate) < error(euler) ? alternate : euler;
-        solve_axes(solving, [&](std::size_t index, std::size_t axis) {
-            return value_of(solving, index, motion_value_of(solving.reader, solving.motion, index, solving.current[index]) + residual(nearest, axis));
-        });
+        solve_axes(solving,
+            [&](std::size_t index, std::size_t axis) { return value_of(solving, index, motion_value_of(solving.reader, solving.motion, index, solving.current[index]) + residual(nearest, axis)); });
     });
 }
 
@@ -245,9 +244,7 @@ auto solve_along(const Solving& solving) -> void {
     const rhino_motion& motion = solving.motion;
     const rhino_rail& rail = solving.reader.rows().rails[motion.rail];
     const Motion_start& pressed = solving.pressed;
-    const ON_3dPoint pointer = solving.sample.get().snapped || !pressed.station.IsValid()
-                                   ? solving.pointer
-                                   : pressed.station + (solving.pointer - solving.start);
+    const ON_3dPoint pointer = solving.sample.get().snapped || !pressed.station.IsValid() ? solving.pointer : pressed.station + (solving.pointer - solving.start);
     double parameter{};
     solving.next[0] = (pressed.rail && pressed.rail->GetClosestPoint(pointer, &parameter) ? std::optional{parameter} : std::nullopt)
                           .and_then([&](double at) {

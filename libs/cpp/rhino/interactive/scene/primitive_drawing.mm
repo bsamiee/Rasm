@@ -426,14 +426,8 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
     std::ranges::for_each(built.strokes, [&](Stroke& stroke) { draw_heads(stroke, stroke.inked ? base.accent : base.stroke); });
 }
 
-auto draw_geometry(Scene& state,
-    const Reader& reader,
-    const rhino_geometry_primitive& row,
-    Primitive_cache& built,
-    const Look& look,
-    Occlusion occlusion,
-    const View& view,
-    CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_geometry(
+    Scene& state, const Reader& reader, const rhino_geometry_primitive& row, Primitive_cache& built, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     const Geometry& geometry = reader.rows().geometries[row.geometry];
     const ON_Color fill = with_opacity(look.fill, look.opacity);
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
@@ -547,9 +541,8 @@ auto draw_geometry(Scene& state,
             const Ink pen{.color = color, .spread = 0.0F, .halo = halo_of(look)};
             std::ranges::for_each(built.strokes, [&](Stroke& edge) {
                 const ON_Interval domain = edge.curve->Domain();
-                draw_stroke(state, trace_of(edge.lines(domain), ON_Interval::ZeroToOne, pen, std::nullopt), look, occlusion, view, pipeline)
-                    ? skip()
-                    : draw_curve(pipeline, *edge.curve, pen, look, edge.cache);
+                draw_stroke(state, trace_of(edge.lines(domain), ON_Interval::ZeroToOne, pen, std::nullopt), look, occlusion, view, pipeline) ? skip()
+                                                                                                                                             : draw_curve(pipeline, *edge.curve, pen, look, edge.cache);
             });
         });
     };

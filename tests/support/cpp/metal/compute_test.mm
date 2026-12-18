@@ -119,14 +119,14 @@ TEST_CASE("Two sparse threadgroup allocations serve full and partial groups with
 
         constexpr NSUInteger maximum = std::numeric_limits<NSUInteger>::max();
         constexpr NSUInteger half_range = maximum / 2U + 1U;
-        const std::array<std::vector<Threadgroup_memory>, 6> invalid{{
-            {reversed},
-            {reversed, rotated, reversed},
-            {{.index = reversed.index, .length = aligned_limit}, rotated},
-            {{.index = reversed.index, .length = remaining + 1U}, {.index = rotated.index, .length = rotated_allocation - 1U}},
-            {{.index = reversed.index, .length = maximum}, rotated},
-            {{.index = reversed.index, .length = half_range}, {.index = rotated.index, .length = half_range + rotated_allocation}}
-        }};
+        const std::array<std::vector<Threadgroup_memory>, 6> invalid{
+            {{reversed},
+                {reversed, rotated, reversed},
+                {{.index = reversed.index, .length = aligned_limit}, rotated},
+                {{.index = reversed.index, .length = remaining + 1U}, {.index = rotated.index, .length = rotated_allocation - 1U}},
+                {{.index = reversed.index, .length = maximum}, rotated},
+                {{.index = reversed.index, .length = half_range}, {.index = rotated.index, .length = half_range + rotated_allocation}}}
+        };
         std::ranges::for_each(invalid, [&](const auto& memory) {
             const auto allocations = memory | std::views::transform([](Threadgroup_memory allocation) { return std::pair{allocation.index, allocation.length}; }) | std::ranges::to<std::vector>();
             CAPTURE(allocations);
@@ -223,20 +223,12 @@ TEST_CASE("Function constant order leaves output unchanged while values and pres
         constexpr Function_constant stride{.index = stride_slot, .value = -5};
         constexpr Function_constant zero_stride{.index = stride_slot, .value = 0};
         const std::array constants{
-            std::vector{addend, stride},
-            std::vector{stride, addend},
-            std::vector{Function_constant{.index = addend_slot, .value = 23}, stride},
-            std::vector{addend, zero_stride},
-            std::vector{addend}
+            std::vector{addend, stride}, std::vector{stride, addend}, std::vector{Function_constant{.index = addend_slot, .value = 23}, stride}, std::vector{addend, zero_stride}, std::vector{addend}
         };
         constexpr int sentinel = std::numeric_limits<int>::min();
         constexpr std::array shifts{2, -3, 4};
         constexpr std::array expected{
-            std::array{-39, -49, -47, sentinel},
-            std::array{-39, -49, -47, sentinel},
-            std::array{25, 15, 17, sentinel},
-            std::array{-39, -44, -37, sentinel},
-            std::array{-41, -40, -39, sentinel}
+            std::array{-39, -49, -47, sentinel}, std::array{-39, -49, -47, sentinel}, std::array{25, 15, 17, sentinel}, std::array{-39, -44, -37, sentinel}, std::array{-41, -40, -39, sentinel}
         };
         const auto output = checked(harness.upload(std::vector(expected.size() * expected.front().size(), sentinel)));
         const auto input = checked(harness.upload(shifts));
@@ -251,9 +243,9 @@ TEST_CASE("Function constant order leaves output unchanged while values and pres
                 .constants = std::views::concat(values, std::views::single(Function_constant{.index = shifts_enabled_slot, .value = enabled})) | std::ranges::to<std::vector>()
             }};
         };
-        const auto steps = std::views::indices(constants.size()) | std::views::transform([&](std::size_t at) {
-            return progression(constants[at], at * sizeof(expected.front()), true);
-        }) | std::ranges::to<std::vector>();
+        const auto steps = std::views::indices(constants.size())
+                           | std::views::transform([&](std::size_t at) { return progression(constants[at], at * sizeof(expected.front()), true); })
+                           | std::ranges::to<std::vector>();
 
         checked(harness.run(steps));
         CHECK_THAT(checked(harness.read<std::array<int, shifts.size() + 1U>>(output)), Catch::Matchers::RangeEquals(expected));
@@ -280,12 +272,7 @@ TEST_CASE("Texture passes read rows without padding and report the first unwritt
         const auto bytes = std::as_bytes(std::span{source});
         const Texture_layout layout{.bytes_per_row = stride * sizeof(source.front())};
         const auto input = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, bytes, layout));
-        Dispatch probe{
-            .entry = "texture_probe",
-            .grid = grid,
-            .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::array{-1.0F}))}},
-            .textures = {{.index = 1U, .texture = input}}
-        };
+        Dispatch probe{.entry = "texture_probe", .grid = grid, .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::array{-1.0F}))}}, .textures = {{.index = 1U, .texture = input}}};
         const auto pixels = rgba32f_pass(harness, probe);
         REQUIRE(pixels.size() == grid.width * grid.height);
         std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t at) {

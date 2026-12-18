@@ -175,8 +175,8 @@ public struct EffectBudget: Hashable, Sendable {
     public var power: EffectPowerSnapshot { EffectPowerSnapshot(thermalState: thermalState, isLowPowerModeEnabled: isLowPowerModeEnabled) }
 
     public init(
-        observingSystem: Bool = true, thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState,
-        isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled, activityOverride: RenderActivity? = nil
+        observingSystem: Bool = true, thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState, isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
+        activityOverride: RenderActivity? = nil
     ) {
         self.thermalState = thermalState
         self.isLowPowerModeEnabled = isLowPowerModeEnabled
@@ -186,8 +186,7 @@ public struct EffectBudget: Hashable, Sendable {
             ? [
                 NotificationCenter.default.addObserver(for: ProcessInfo.PowerStateDidChangeMessage.self) { [weak self] _ in await self?.refresh() },
                 NotificationCenter.default.addObserver(for: ProcessInfo.ThermalStateDidChangeMessage.self) { [weak self] _ in await self?.refresh() }
-            ]
-            : []
+            ] : []
     }
 
     isolated deinit { observers = [] }

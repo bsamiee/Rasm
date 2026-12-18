@@ -96,11 +96,9 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
                 pendingFocus = reconciled
             default: break
             }
-        }.onChange(
-            of: pendingFocus.map { target in snapshot.columnID(containing: target.card) != target.column } ?? false
-        ) { _, stale in pendingFocus = stale ? nil : pendingFocus }.onChange(of: focusedCard) { _, target in pendingFocus = target == nil || pendingFocus == target ? pendingFocus : nil }.onDisappear {
-            pendingFocus = nil
-        }
+        }.onChange(of: pendingFocus.map { target in snapshot.columnID(containing: target.card) != target.column } ?? false) { _, stale in pendingFocus = stale ? nil : pendingFocus }.onChange(
+            of: focusedCard
+        ) { _, target in pendingFocus = target == nil || pendingFocus == target ? pendingFocus : nil }.onDisappear { pendingFocus = nil }
     }
 
     private func columnView(_ column: BoardColumn<ColumnID, Card>, in snapshot: BoardSnapshot<ColumnID, Card>) -> some View {

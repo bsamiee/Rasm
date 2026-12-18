@@ -59,7 +59,7 @@ public static class MenuEntry {
         => Walked(RuiFile.MenuId(file, menu), Groups(menu, menu.Presentation.Platforms), menu.Enabled, menu.Presentation.Platforms, "menu_item");
 
     private static Seq<Seq<CommandItem<TAction>>> Groups<TAction>(CommandItem<TAction>.Menu menu, HostPlatforms scope) where TAction : notnull {
-        Seq<CommandItem<TAction>> leading = CommandItem<TAction>.Leading(menu.Primary, menu.Alternate, scope).Map<CommandItem<TAction>>(static run => run);
+        Seq<CommandItem<TAction>> leading = CommandItem.Leading(menu.Primary, menu.Alternate, scope).Map<CommandItem<TAction>>(static run => run);
         return leading.IsEmpty ? menu.Groups : leading.Cons(menu.Groups);
     }
 
@@ -109,7 +109,7 @@ public static class MenuEntry {
                     None: static () => Seq<Func<Guid, Seq<MenuEntry<TAction>>>>()),
                 CommandItem<TAction>.Link link => includeLinks
                     ? link.Presentation.Platforms.Within(platforms).Match(
-                        Some: scoped => CommandItem<TAction>.Leading(link.Primary, link.Alternate, scoped)
+                        Some: scoped => CommandItem.Leading(link.Primary, link.Alternate, scoped)
                             .Map<Func<Guid, Seq<MenuEntry<TAction>>>>(run => id => Presses(menu, id, run.Within(Condition.Within(link.Enabled, enabled)), MenuMark.Check)),
                         None: static () => Seq<Func<Guid, Seq<MenuEntry<TAction>>>>())
                     : Seq<Func<Guid, Seq<MenuEntry<TAction>>>>(),

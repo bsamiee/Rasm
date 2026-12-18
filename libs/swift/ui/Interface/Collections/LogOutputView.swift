@@ -62,8 +62,7 @@ public struct LogOutputLine<ID: Hashable & Sendable>: Identifiable, Equatable, S
     func resolve(instance: UUID, lines: [LogOutputLine<ID>], query: String, locale: Locale) -> (isEmpty: Bool, matches: [LogOutputLine<ID>]?) {
         let key = FilterKey(query: query, locale: locale)
         switch cachedFilter {
-        case let hit? where hit.key == key && (hit.instance == instance || hit.lines == lines):
-            return (hit.matcherEmpty, hit.matches)
+        case let hit? where hit.key == key && (hit.instance == instance || hit.lines == lines): return (hit.matcherEmpty, hit.matches)
         case let hit? where hit.key == key && !hit.matcherEmpty && lines.count > hit.lines.count && lines.prefix(hit.lines.count).elementsEqual(hit.lines):
             let search = SearchMatcher(query, locale: locale)
             let appended = lines.dropFirst(hit.lines.count).filter { line in search.score(title: line.text) != nil }

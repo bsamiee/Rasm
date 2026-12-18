@@ -1,3 +1,5 @@
+#include "rhino/values/pixels.h"
+
 #include <Accelerate/Accelerate.h>
 
 #include <array>
@@ -14,7 +16,6 @@
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/pixels.h"
 
 namespace rhino::values {
 
@@ -61,9 +62,7 @@ auto storage_of(const CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<
                 const auto row = (static_cast<std::size_t>(header.biWidth) * header.biBitCount + CHAR_BIT - 1U) / CHAR_BIT;
                 return require(row > 0U && stride >= row, Rhino_error::out_of_range).and_then([&] { return product_of(std::array{stride, height}); });
             })
-            .and_then([&](std::size_t length) {
-                return require(length <= std::numeric_limits<DWORD>::max() && (header.biSizeImage == 0U || header.biSizeImage >= length), Rhino_error::out_of_range);
-            })
+            .and_then([&](std::size_t length) { return require(length <= std::numeric_limits<DWORD>::max() && (header.biSizeImage == 0U || header.biSizeImage >= length), Rhino_error::out_of_range); })
             .and_then([&] { return present(dib.FindDIBBits(), Rhino_error::missing); })
             .transform([&](BYTE& first) {
                 return Dib_storage{.bytes = {.data = &first, .height = height, .width = static_cast<std::size_t>(header.biWidth), .rowBytes = stride}, .bottom_up = header.biHeight > 0};

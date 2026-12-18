@@ -380,7 +380,7 @@ auto subd_edges(const ON_SubD& subd, rhino_geometry_display display) -> Primitiv
             std::unique_ptr<ON_Curve> curve{edge->EdgeSurfaceCurve(true)};
             curve ? collected.push_back(Stroke{.curve = std::move(curve)}) : static_cast<void>(0);
         };
-        edge && shown(*edge) ? build() : static_cast<void>(0);
+        edge&& shown(*edge) ? build() : static_cast<void>(0);
         return prior;
     });
     return {.strokes = std::move(strokes)};

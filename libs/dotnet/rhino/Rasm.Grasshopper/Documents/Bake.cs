@@ -58,8 +58,8 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                                         Optional(file.AllLayers.FindId(parent.Id)).Map(static layer => layer.Color).IfNone(System.Drawing.Color.Black), parent.Id))
                                     .ToFin(Fault.Of(RhinoReason.Declined, (path, name)))),
                                     index => IO.lift(() => Fault.Unless(file.AllLayers.Delete(index), RhinoReason.Declined, index))).Scoped(Some(staging))
-                                from layer in IO.lift(() => Conversions.Required(file.AllLayers.FindIndex(created), subject: (path, name)))
-                                select (layer.Id, layer.Index)))).Map(static layer => layer.Index))),
+                                        from layer in IO.lift(() => Conversions.Required(file.AllLayers.FindIndex(created), subject: (path, name)))
+                                        select (layer.Id, layer.Index)))).Map(static layer => layer.Index))),
         };
 
     internal IO<Unit> LayerAt(int index, EnvIO staging) {

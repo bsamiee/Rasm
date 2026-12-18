@@ -269,24 +269,23 @@ auto run_effects(IRhRdkRenderWindow& window, const rhino_effect_run& spec, const
 // --- [OVERLAYS]
 
 auto copy_overlay(const rhino_pixels& from, const rhino_pixels& into, std::invocable<const vImage_Buffer&, const vImage_Buffer&> auto convert) -> std::expected<void, values::Rhino_error> {
-    return values::require(from.region.width == into.region.width && from.region.height == into.region.height, values::Rhino_error::mismatched)
-        .and_then([&] { return values::build_from(
-        [&](auto sources, auto targets) {
-            if (from.bottom_up == into.bottom_up) {
-                const vImage_Buffer read{.data = from.data, .height = static_cast<vImagePixelCount>(from.region.height),
-                    .width = static_cast<vImagePixelCount>(from.region.width), .rowBytes = from.stride};
-                const vImage_Buffer written{.data = into.data, .height = read.height, .width = read.width, .rowBytes = into.stride};
-                return values::require(std::invoke(convert, read, written) == kvImageNoError, values::Rhino_error::failed);
-            }
-            return values::each(std::views::zip(sources, targets), [&](const auto& rows) {
-                const auto& [source, target] = rows;
-                const vImage_Buffer read{.data = source.data(), .height = 1U, .width = static_cast<vImagePixelCount>(from.region.width), .rowBytes = source.size()};
-                const vImage_Buffer written{.data = target.data(), .height = 1U, .width = read.width, .rowBytes = target.size()};
-                return values::require(std::invoke(convert, read, written) == kvImageNoError, values::Rhino_error::failed);
-            });
-        },
-        values::rows_of(from),
-        values::rows_of(into)); });
+    return values::require(from.region.width == into.region.width && from.region.height == into.region.height, values::Rhino_error::mismatched).and_then([&] {
+        return values::build_from(
+            [&](auto sources, auto targets) {
+                const auto copy = [&](void* source, void* target, vImagePixelCount height, std::size_t source_stride, std::size_t target_stride) {
+                    const vImage_Buffer read{.data = source, .height = height, .width = static_cast<vImagePixelCount>(from.region.width), .rowBytes = source_stride};
+                    const vImage_Buffer written{.data = target, .height = height, .width = read.width, .rowBytes = target_stride};
+                    return values::require(std::invoke(convert, read, written) == kvImageNoError, values::Rhino_error::failed);
+                };
+                return from.bottom_up == into.bottom_up ? copy(from.data, into.data, static_cast<vImagePixelCount>(from.region.height), from.stride, into.stride)
+                                                        : values::each(std::views::zip(sources, targets), [&](const auto& pair) {
+                                                              const auto& [source, target] = pair;
+                                                              return copy(source.data(), target.data(), 1U, source.size(), target.size());
+                                                          });
+            },
+            values::rows_of(from),
+            values::rows_of(into));
+    });
 }
 
 auto overlay(const rhino_render_overlay& spec, const rhino_pixels& output) -> std::expected<void, values::Rhino_error> {
@@ -302,23 +301,24 @@ auto overlay(const rhino_render_overlay& spec, const rhino_pixels& output) -> st
                 return values::read_dib_pixels(image, [&](const rhino_pixels& from) { return copy_overlay(from, output, convert); }, rhino_pixel_format_bgra8);
             };
             const auto render_dib = [&](std::uint32_t expected_pixel_size, auto finish) {
-                return values::all(
-                    values::require(output.pixel_size == expected_pixel_size, values::Rhino_error::mismatched),
+                return values::all(values::require(output.pixel_size == expected_pixel_size, values::Rhino_error::mismatched),
                     values::require(left == 0 && top == 0 && width > 0 && height > 0, values::Rhino_error::out_of_range))
                     .and_then([&] { return values::rows_of(output); })
                     .and_then([&](auto rows) -> std::expected<void, values::Rhino_error> {
-                        if (flags == 0U) {
-                            if (spec.format != rhino_overlay_format_combined)
-                                std::ranges::for_each(rows, [](std::span<std::byte> row) static { std::ranges::fill(row, std::byte{}); });
+                        const auto empty = [&] -> std::expected<void, values::Rhino_error> {
+                            std::ranges::for_each(rows, [](std::span<std::byte> row) static { std::ranges::fill(row, std::byte{}); });
                             return {};
-                        }
-                        CRhinoRenderOverlays overlays{doc};
-                        CRhinoDib dib;
-                        return values::require(overlays.CreateOverlays(view, attributes, width, height, flags, combine), values::Rhino_error::failed)
-                            .and_then([&] { return values::require(overlays.GetOverlay(dib, flags) && dib.IsAllocated(), values::Rhino_error::missing); })
-                            .and_then([&] { return values::require(dib.Width() == width && (dib.Height() == height || dib.Height() == -height), values::Rhino_error::mismatched); })
-                            .and_then([&] { return values::require(dib.ColorDepth() == 32, values::Rhino_error::unsupported); })
-                            .and_then([&] { return std::invoke(finish, overlays, dib); });
+                        };
+                        const auto rendered = [&] {
+                            CRhinoRenderOverlays overlays{doc};
+                            CRhinoDib dib;
+                            return values::require(overlays.CreateOverlays(view, attributes, width, height, flags, combine), values::Rhino_error::failed)
+                                .and_then([&] { return values::require(overlays.GetOverlay(dib, flags) && dib.IsAllocated(), values::Rhino_error::missing); })
+                                .and_then([&] { return values::require(dib.Width() == width && (dib.Height() == height || dib.Height() == -height), values::Rhino_error::mismatched); })
+                                .and_then([&] { return values::require(dib.ColorDepth() == 32, values::Rhino_error::unsupported); })
+                                .and_then([&] { return std::invoke(finish, overlays, dib); });
+                        };
+                        return flags != 0U ? rendered() : spec.format == rhino_overlay_format_combined ? std::expected<void, values::Rhino_error>{} : empty();
                     });
             };
             return values::visit_enumerator(spec.format,
@@ -380,9 +380,10 @@ auto unique_frame_session(const CRhinoDoc& document, auto matches) -> std::optio
     const auto frames = IRhinoSdkRenderFrame::RenderFrames(document);
     auto matching = std::span{frames} | std::views::transform(frame_session) | std::views::filter([&](const auto& held) { return held && matches(*held); });
     const auto first = matching.begin();
-    return first != matching.end() && std::ranges::none_of(std::ranges::subrange{std::ranges::next(first), matching.end()}, [&](const auto& other) {
-               return other->RenderSessionId() != (*first)->RenderSessionId();
-           }) ? *first : std::nullopt;
+    return first != matching.end()
+                   && std::ranges::none_of(std::ranges::subrange{std::ranges::next(first), matching.end()}, [&](const auto& other) { return other->RenderSessionId() != (*first)->RenderSessionId(); })
+               ? *first
+               : std::nullopt;
 }
 
 auto launched(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_output output, const rhino_render_request& request) -> std::expected<rhino_render_launch, values::Rhino_error> {
@@ -392,7 +393,8 @@ auto launched(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_
     const auto matches = [&](const IRhRdkRenderSession& candidate) { return candidate.RhinoDocSerialNumber() == serial && candidate.RenderEngineId() == engine; };
     const auto latest = [&] { return values::borrowed(RhRdkFindRenderSession(engine, flags)); };
     const auto shown = IRhinoSdkRenderFrame::RenderFrames(doc);
-    auto before = std::span{shown} | std::views::transform(frame_session)
+    auto before = std::span{shown}
+                  | std::views::transform(frame_session)
                   | std::views::filter([&](const auto& candidate) { return candidate && matches(*candidate); })
                   | std::views::transform([](const auto& candidate) static { return candidate->RenderSessionId(); })
                   | std::ranges::to<std::vector>();
@@ -401,9 +403,9 @@ auto launched(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_
         const auto eligible = [&](const IRhRdkRenderSession& candidate) { return matches(candidate) && !std::ranges::contains(before, candidate.RenderSessionId()); };
         const auto found = [&] -> std::optional<IRhRdkRenderSession&> {
             const auto recent = latest();
-            return recent && eligible(*recent) ? recent : values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).and_then([&](const CRhinoDoc& related) {
-                return unique_frame_session(related, eligible);
-            });
+            return recent && eligible(*recent)
+                       ? recent
+                       : values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).and_then([&](const CRhinoDoc& related) { return unique_frame_session(related, eligible); });
         };
         const auto id = code == CRhinoCommand::success ? found().transform(&IRhRdkRenderSession::RenderSessionId).value_or(ON_nil_uuid) : ON_nil_uuid;
         return rhino_render_launch{.session = std::bit_cast<rhino_uuid>(id), .command_result = static_cast<std::uint32_t>(code)};
@@ -419,8 +421,7 @@ auto session_of(const ON_UUID& id, std::optional<unsigned int> renderer = {}, un
             const auto eligible = [&](const IRhRdkRenderSession& held) {
                 using enum IRhRdkRenderSession::Status;
                 const auto phase = held.GetStatus();
-                return held.RenderEngineId() == id && matches(held) && phase != Disposed && phase != Deleted
-                       && (phase != Quiescent || (flags & frs_quiescent_ok) != 0U)
+                return held.RenderEngineId() == id && matches(held) && phase != Disposed && phase != Deleted && (phase != Quiescent || (flags & frs_quiescent_ok) != 0U)
                        && (phase != Initializing || (flags & frs_initializing_ok) != 0U);
             };
             return doc.and_then([&](const CRhinoDoc& held) {
@@ -528,9 +529,8 @@ extern "C" rhino_status rhino_render_window_channel_show(rhino_uuid session, rhi
 }
 
 extern "C" rhino_status rhino_render_window_channel_shown(rhino_uuid session, rhino_uuid* channel) noexcept {
-    return values::boundary(values::borrowed(channel), [session] {
-        return window_of(session).transform([](const IRhRdkRenderWindow& window) static { return std::bit_cast<rhino_uuid>(window.ShowingChannel()); });
-    });
+    return values::boundary(
+        values::borrowed(channel), [session] { return window_of(session).transform([](const IRhRdkRenderWindow& window) static { return std::bit_cast<rhino_uuid>(window.ShowingChannel()); }); });
 }
 
 extern "C" rhino_status rhino_render_window_finish(rhino_uuid session, rhino_render_outcome outcome) noexcept {
@@ -595,8 +595,9 @@ extern "C" rhino_status rhino_post_effect_parameter_write(void* collection, rhin
                                     values::Rhino_error::declined);
                             });
                     };
-                    return values::require(effect == nullptr || effect->Type() == type, values::Rhino_error::mismatched)
-                        .and_then([&] { return effect != nullptr && effect->SetParameter(key, variant) ? std::expected<void, values::Rhino_error>{} : add_parameter(); });
+                    return values::require(effect == nullptr || effect->Type() == type, values::Rhino_error::mismatched).and_then([&] {
+                        return effect != nullptr && effect->SetParameter(key, variant) ? std::expected<void, values::Rhino_error>{} : add_parameter();
+                    });
                 },
                 post_effect_stages.decode(stage),
                 values::terminated_text(name),

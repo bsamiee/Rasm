@@ -51,8 +51,10 @@ internal static class ArchGuides {
 
     private static Property<ArchState, T> Stone<T>(Expression<Func<ArchRing, T>> member) where T : notnull {
         Property<ArchState, T> property = Property.Of(static (ArchState state) => state.Arch.Ring, member);
-        return property with { Write = property.Write.Map<Func<ArchState, T, Fin<ArchState>>>(static write =>
-            (state, value) => write(state, value).Bind(next => state.Fitted(next.Arch))) };
+        return property with {
+            Write = property.Write.Map<Func<ArchState, T, Fin<ArchState>>>(static write =>
+            (state, value) => write(state, value).Bind(next => state.Fitted(next.Arch)))
+        };
     }
 
     private static Property<ArchState, T> Own<T>(Property<ArchState, T> value) where T : notnull
@@ -166,8 +168,8 @@ internal static class ArchGuides {
             Property.Of(static (ArchState state) => state.Span, (state, span) => state.Spanned(still, (held, foot) => held.Reaching(span, foot))),
             state => state.Arch.Row.Rail.IsSome ? OnCurve(state.Span)
                 : Scale.Length.Within(Limit.Of(Narrowest * state.Metre, ArchReason.SpanClosed), still is 0.5 ? s_maximumDistance : double.PositiveInfinity) with {
-                Landmarks = Shared(state, "span", static other => other.Length),
-            })), still);
+                    Landmarks = Shared(state, "span", static other => other.Length),
+                })), still);
 
     private static Property<ArchState, double> Headed(double still)
         => Beside(Own(Ruled(

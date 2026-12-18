@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -67,7 +68,7 @@ public closed record DepthSource {
                 from projection in use(IO.lift(() => new ViewportInfo(computed.Projection)).OnMainThread)
                 let area = new Rectangle(System.Drawing.Point.Empty, computed.Size)
                 from unproject in IO.lift(() => Unproject(projection, area)).OnMainThread
-                from held in computed.Objects.MapM((DepthObject entry) => entry.Geometry.IsDocumentControlled
+                from held in computed.Objects.MapM(entry => entry.Geometry.IsDocumentControlled
                     ? Scopes.Acquired(Calls.Of<GeometryBase>(entry.Geometry.Duplicate)).Map(copy => entry with { Geometry = copy })
                     : IO.pure(entry)).OnMainThread
                 from rendered in Rendered(computed with { Objects = held }, projection)

@@ -23,12 +23,7 @@ target_link_libraries(
 )
 
 if(address IN_LIST TOOLCHAIN_SANITIZERS)
-    execute_process(
-        COMMAND "${CMAKE_OBJCXX_COMPILER}" -print-file-name=libclang_rt.asan_osx_dynamic.dylib
-        OUTPUT_VARIABLE asan_runtime
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        COMMAND_ERROR_IS_FATAL ANY
-    )
+    execute_process(COMMAND "${CMAKE_OBJCXX_COMPILER}" -print-file-name=libclang_rt.asan_osx_dynamic.dylib OUTPUT_VARIABLE asan_runtime OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
     if(NOT IS_ABSOLUTE "${asan_runtime}" OR NOT IS_READABLE "${asan_runtime}" OR IS_DIRECTORY "${asan_runtime}")
         message(FATAL_ERROR "${CMAKE_OBJCXX_COMPILER} could not locate its macOS AddressSanitizer runtime: ${asan_runtime}")
     endif()

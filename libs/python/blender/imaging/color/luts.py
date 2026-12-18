@@ -293,13 +293,7 @@ def tetrahedral_eval(plane: NDArray[numpy.float32], encoded: NDArray[numpy.float
     g_ge_b = fg >= fb
     r_ge_b = fr >= fb
 
-    cases = (
-        r_ge_g & g_ge_b,
-        r_ge_g & ~g_ge_b & r_ge_b,
-        r_ge_g & ~g_ge_b & ~r_ge_b,
-        ~r_ge_g & g_ge_b & r_ge_b,
-        ~r_ge_g & g_ge_b & ~r_ge_b,
-    )
+    cases = (r_ge_g & g_ge_b, r_ge_g & ~g_ge_b & r_ge_b, r_ge_g & ~g_ge_b & ~r_ge_b, ~r_ge_g & g_ge_b & r_ge_b, ~r_ge_g & g_ge_b & ~r_ge_b)
     values = (
         (1.0 - fr) * c000 + (fr - fg) * cube[b0, g0, r1] + (fg - fb) * cube[b0, g1, r1] + fb * c111,
         (1.0 - fr) * c000 + (fr - fb) * cube[b0, g0, r1] + (fb - fg) * cube[b1, g0, r1] + fg * c111,

@@ -136,8 +136,7 @@ public struct RulerDial: View {
                             lastHapticMark = hapticMark(for: scale.clamp(value))
                         case false:
                             switch previewEdit.take() {
-                            case let draft? where commitPolicy == .onEnd && draft.current.bitPattern != draft.origin.bitPattern:
-                                value = draft.current
+                            case let draft? where commitPolicy == .onEnd && draft.current.bitPattern != draft.origin.bitPattern: value = draft.current
                             default: ()
                             }
                             lastHapticMark = nil

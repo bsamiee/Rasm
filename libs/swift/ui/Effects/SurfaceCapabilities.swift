@@ -149,8 +149,7 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
     public func resolvedHeadroom(for requested: PixelContract, dynamicRange: SurfaceDynamicRange) -> CGFloat {
         switch dynamicRange {
         case .standard: 1.0
-        case .automatic, .constrainedHigh, .high:
-            CGFloat(display.supportsExtendedDynamicRange ? min(requested.dynamicRange.effectiveHeadroom, display.potentialEDRHeadroom) : 1.0)
+        case .automatic, .constrainedHigh, .high: CGFloat(display.supportsExtendedDynamicRange ? min(requested.dynamicRange.effectiveHeadroom, display.potentialEDRHeadroom) : 1.0)
         }
     }
 
@@ -178,10 +177,8 @@ public struct SurfaceCapabilities: Equatable, Hashable, Sendable {
         let requested = configuration.frameRateRange
         let screenHz = display.maximumFramesPerSecond
         return [
-            supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable,
-            configuration.pixels.dynamicRange.isExtended && !display.supportsExtendedDynamicRange ? .standardDynamicRange : nil,
-            configuration.pixels.drawablePixelFormat == .rgba32Float && !supports32BitFloatFiltering ? .reducedPrecisionIntermediate : nil,
-            supportsResidencySets ? nil : .perSubmissionResidency,
+            supportsMetal4 ? nil : SurfaceFallback.metal4Unavailable, configuration.pixels.dynamicRange.isExtended && !display.supportsExtendedDynamicRange ? .standardDynamicRange : nil,
+            configuration.pixels.drawablePixelFormat == .rgba32Float && !supports32BitFloatFiltering ? .reducedPrecisionIntermediate : nil, supportsResidencySets ? nil : .perSubmissionResidency,
             requested.maximum > Float(screenHz) ? .clampedFrameRate(maximumHz: screenHz) : nil
         ].compactMap(\.self)
     }

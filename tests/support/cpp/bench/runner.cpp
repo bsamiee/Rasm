@@ -188,17 +188,17 @@ auto call_sites(double iterations) -> std::vector<Call_site> {
     }
     const auto sites = std::span{storage}.first(required);
     const auto addresses_of = [](const bench_site& site) static {
-        return std::span{site.stack} | std::views::take_while([](const void* address) static { return address != nullptr; }) | std::views::transform([](const void* address) static {
-            return std::bit_cast<cpptrace::frame_ptr>(address) - 1U;
-        });
+        return std::span{site.stack}
+               | std::views::take_while([](const void* address) static { return address != nullptr; })
+               | std::views::transform([](const void* address) static { return std::bit_cast<cpptrace::frame_ptr>(address) - 1U; });
     };
     auto addresses = sites | std::views::transform(addresses_of) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::sort(addresses);
     const auto duplicates = std::ranges::unique(addresses);
     addresses.erase(duplicates.begin(), duplicates.end());
     const auto trace = cpptrace::raw_trace{.frames = std::move(addresses)}.resolve();
-    auto frames = trace.frames | std::views::chunk_by([](const cpptrace::stacktrace_frame& frame, const cpptrace::stacktrace_frame&) static { return frame.is_inline; })
-                  | std::ranges::to<std::vector>();
+    auto frames =
+        trace.frames | std::views::chunk_by([](const cpptrace::stacktrace_frame& frame, const cpptrace::stacktrace_frame&) static { return frame.is_inline; }) | std::ranges::to<std::vector>();
     const auto address_of = [](const auto& group) static { return group.back().raw_address; };
     std::ranges::sort(frames, {}, address_of);
     const auto symbols_at = [&](cpptrace::frame_ptr address) -> std::span<const cpptrace::stacktrace_frame> {
@@ -207,7 +207,10 @@ auto call_sites(double iterations) -> std::vector<Call_site> {
     };
     const auto resolved = [&](const bench_site& site) {
         return Call_site{
-            .stack = addresses_of(site) | std::views::transform(symbols_at) | std::views::join | std::views::transform(&cpptrace::stacktrace_frame::symbol)
+            .stack = addresses_of(site)
+                     | std::views::transform(symbols_at)
+                     | std::views::join
+                     | std::views::transform(&cpptrace::stacktrace_frame::symbol)
                      | std::views::drop_while([](const std::string& symbol) static { return symbol.starts_with("operator new"); })
                      | std::views::transform(cpptrace::prune_symbol)
                      | std::ranges::to<std::vector<std::string>>(),
@@ -280,8 +283,7 @@ struct Measurement::Session {
 
         auto accumulate(const Reading& previous, const Reading& baseline) -> Reading {
             constexpr std::array counters{
-                Quantity::instructions, Quantity::cycles, Quantity::performance_instructions, Quantity::performance_cycles,
-                Quantity::energy_nj, Quantity::branch_misses, Quantity::cache_misses
+                Quantity::instructions, Quantity::cycles, Quantity::performance_instructions, Quantity::performance_cycles, Quantity::energy_nj, Quantity::branch_misses, Quantity::cache_misses
             };
             const auto ended = sample();
             const auto next = previous.after(baseline, ended, overhead);
@@ -356,8 +358,7 @@ auto Measurement::publish() -> void {
         });
         const std::array defects{
             Defect_check{
-                .triggered = state_.threads() == 1 && total[Quantity::cycles] > settled_cycles
-                             && total[Quantity::performance_cycles] < minimum_performance_share * total[Quantity::cycles],
+                .triggered = state_.threads() == 1 && total[Quantity::cycles] > settled_cycles && total[Quantity::performance_cycles] < minimum_performance_share * total[Quantity::cycles],
                 .defect = Defect::efficiency_core
             },
             Defect_check{.triggered = hardware && hardware->interrupted, .defect = Defect::host_stopped_counting},
@@ -372,9 +373,8 @@ auto Measurement::publish() -> void {
         std::ranges::for_each(label, [this](const std::string& value) { state_.SetLabel(value); });
     };
     constexpr std::array required{Quantity::alloc_count, Quantity::alloc_bytes, Quantity::live_bytes};
-    const auto missing = hardware != nullptr ? published.end() : std::ranges::find_if(published, [&](const Published& row) {
-        return std::ranges::contains(required, row.value) && !std::isfinite(total[row.value]);
-    });
+    const auto missing =
+        hardware != nullptr ? published.end() : std::ranges::find_if(published, [&](const Published& row) { return std::ranges::contains(required, row.value) && !std::isfinite(total[row.value]); });
     return missing == published.end()
                ? publish()
                : state_.SkipWithError(std::format("Allocation trace could not report {}. Check allocator logger ownership and whether the allocator exposes block sizes.", missing->metric.name));
@@ -406,9 +406,11 @@ auto run(std::span<char*> arguments, const std::function<void(std::string_view)>
     auto count = static_cast<int>(arguments.size());
     benchmark::MaybeReenterWithoutASLR(count, argv.data());
     benchmark::Initialize(&count, argv.data());
+
     const struct Shutdown {
         ~Shutdown() { benchmark::Shutdown(); }
     } shutdown{};
+
     if (benchmark::ReportUnrecognizedArguments(count, argv.data())) {
         return EXIT_FAILURE;
     }

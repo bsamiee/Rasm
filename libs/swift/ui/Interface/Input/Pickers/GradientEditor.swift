@@ -233,11 +233,11 @@ public struct GradientEditor: View {
                 ZStack {
                     ColorCheckerboard().overlay(LinearGradient(stops: stopsCache.sampledStops(for: gradient), startPoint: reversed ? .trailing : .leading, endPoint: reversed ? .leading : .trailing))
                         .clipShape(barShape).hairlineBorder(theme.colors.border, in: barShape).frame(width: geometry.travel, height: metrics.barHeight).onTapGesture { location in
-                        switch isEnabled && geometry.travel > 0 ? location : nil {
-                        case let point?: insertStop(at: geometry.fraction(at: point.x + geometry.thumbDiameter / 2))
-                        case nil: ()
-                        }
-                    }.accessibilityAddTraits(.isButton).accessibilityLabel(Text("Add Stop", bundle: .module)).accessibilityAction { (isEnabled ? insertStop : nil)?(0.5) }
+                            switch isEnabled && geometry.travel > 0 ? location : nil {
+                            case let point?: insertStop(at: geometry.fraction(at: point.x + geometry.thumbDiameter / 2))
+                            case nil: ()
+                            }
+                        }.accessibilityAddTraits(.isButton).accessibilityLabel(Text("Add Stop", bundle: .module)).accessibilityAction { (isEnabled ? insertStop : nil)?(0.5) }
 
                     ForEach(gradient.stops) { stop in
                         stopHandle(stop, geometry: geometry).position(x: geometry.position(at: stop.location), y: proxy.size.height / 2).zIndex(activeStopID == stop.id ? 1 : 0)
@@ -342,17 +342,17 @@ public struct GradientEditor: View {
                     gradient = ColorGradient(stops: stops, geometry: gradient.geometry, interpolation: gradient.interpolation)
                 } label: {
                     Image(systemName: "distribute.horizontal.center").font(theme.typography.caption)
-                }.buttonStyle(.plain).focused($focusedToolbar, equals: .distribute).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .distribute).disabled(
-                    gradient.stops.count < 2
-                ).accessibilityLabel(Text("Space stops evenly", bundle: .module))
+                }.buttonStyle(.plain).focused($focusedToolbar, equals: .distribute).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .distribute).disabled(gradient.stops.count < 2)
+                    .accessibilityLabel(Text("Space stops evenly", bundle: .module))
 
                 (gradient.stops.count > 2 ? stopID : nil).map { id in
                     Button(role: .destructive) {
                         removeStop(id)
                     } label: {
                         Image(systemName: "trash").font(theme.typography.caption)
-                    }.buttonStyle(.plain).focused($focusedToolbar, equals: .remove).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .remove)
-                        .foregroundStyle(theme.colors.destructive).accessibilityLabel(Text("Remove Stop", bundle: .module))
+                    }.buttonStyle(.plain).focused($focusedToolbar, equals: .remove).focusEffectDisabled().focusVisibleRing(isFocused: focusedToolbar == .remove).foregroundStyle(
+                        theme.colors.destructive
+                    ).accessibilityLabel(Text("Remove Stop", bundle: .module))
                 }
             }
 

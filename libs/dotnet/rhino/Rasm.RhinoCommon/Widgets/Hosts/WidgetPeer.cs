@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -364,11 +365,11 @@ internal sealed unsafe class WidgetPeer<TState>(
                        double[] next = [.. System.Linq.Enumerable.Range((int)row.First, row.Codec.Count)
                    .Select(index => System.Array.BinarySearch(columns, (uint)index) is >= 0 and var at ? values[at] : shown.Values.Span[index])];
                        return Conversions.Present(pressed.ContainsKey(row.Bound.Key) || !next.AsSpan().SequenceEqual(shown.Values.Span.Slice((int)row.First, row.Codec.Count)),
-                           (Bound: row.Bound, Codec: row.Codec, Next: next));
+                           (row.Bound, row.Codec, Next: next));
                    })
-           from writes in changed.MapM(row => IO.lift(() => from write in row.Codec.Written(row.Bound, row.Next, phase)
-                                                            from cancel in row.Codec.Written(row.Bound, row.Next, EditPhase.Cancel)
-                                                            select (Key: row.Bound.Key, Write: write, Cancel: cancel)))
+           from writes in IO.lift(changed.Traverse(row => row.Codec.Written(row.Bound, row.Next, phase)
+               .Bind(write => row.Codec.Written(row.Bound, row.Next, EditPhase.Cancel)
+                   .Map(cancel => (row.Bound.Key, Write: write, Cancel: cancel)))).As())
            from kept in when(phase == EditPhase.Preview, _pressed.Exchange(_ => writes.Map(static row => (row.Key, row.Cancel))).Map(unit)).As()
            from written in source.Together(writes.Traverse(static row => row.Write).As().Map(static _ => unit))
            from released in when(phase == EditPhase.Commit, _pressed.Exchange(static _ => []).Map(unit)).As()

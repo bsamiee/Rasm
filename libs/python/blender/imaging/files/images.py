@@ -258,12 +258,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def inspected(image: OpenImageIO.ImageInput) -> Outcome[tuple[str, ...]]:
             specs = tuple(image.spec() for _ in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count()))
-            names = dict.fromkeys(
-                owner if separator else spec.get_string_attribute("name")
-                for spec in specs
-                for channel in spec.channelnames
-                for owner, separator, _ in (channel.rpartition("."),)
-            )
+            names = dict.fromkeys(owner if separator else spec.get_string_attribute("name") for spec in specs for channel in spec.channelnames for owner, separator, _ in (channel.rpartition("."),))
             return Ok(tuple(names))
 
         return opened(path, inspected)
@@ -284,15 +279,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             lambda image: pixels(image).map(lambda values: msgspec.structs.replace(self, pixels=values, header=image.spec()))
         )
 
-    def written(
-        self,
-        path: pathlib.Path,
-        storage: Storage,
-        fields: Mapping[str, str],
-        config: PyOpenColorIO.Config,
-        *,
-        color_config: OpenImageIO.ColorConfig | None = None,
-    ) -> Outcome[pathlib.Path]:
+    def written(self, path: pathlib.Path, storage: Storage, fields: Mapping[str, str], config: PyOpenColorIO.Config, *, color_config: OpenImageIO.ColorConfig | None = None) -> Outcome[pathlib.Path]:
         """Writes pixels at the storage depth, integer depths coded through its coding, with header, text fields, compression, and colorspace tags to the writer `path` suffix names.
 
         Returns:
@@ -314,10 +301,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 *(("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(data)}]"), numpy.frombuffer(data, numpy.uint8)) for data in icc.to_list() if channels >= 3),
                 *(
                     ("CICP", OpenImageIO.TypeDesc("int[4]"), (code[0], code[1], 0, 1))
-                    for code in identifier
-                    .bind(lambda name: cicp_code(name, color_config))
-                    .filter(lambda code: tagged and code[1] != bt709_transfer)
-                    .to_list()
+                    for code in identifier.bind(lambda name: cicp_code(name, color_config)).filter(lambda code: tagged and code[1] != bt709_transfer).to_list()
                 ),
                 *(("colorInteropID", OpenImageIO.TypeString, name) for name in identifier.filter(lambda _: not tagged).to_list()),
             )

@@ -275,8 +275,7 @@ extension FrameRing {
         }
         let encodeNs = elapsedNanoseconds(ContinuousClock.now - start)
         return switch recording {
-        case let encoded?:
-            Submitted(submission: submission, frame: frame, output: encoded.output, encodeNs: encodeNs, gpuBytes: encoded.gpuBytes, argumentTables: encoded.argumentTables)
+        case let encoded?: Submitted(submission: submission, frame: frame, output: encoded.output, encodeNs: encodeNs, gpuBytes: encoded.gpuBytes, argumentTables: encoded.argumentTables)
         case nil: throw WorkloadFailure.pixelsInvalid(workload.label)
         }
     }

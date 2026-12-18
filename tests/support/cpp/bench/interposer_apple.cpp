@@ -25,9 +25,7 @@ counted_\function:
 .p2align 3
 .quad counted_\function, _\function
 .endm
-)"
-        BENCH_OBJC_HOOKS(BENCH_OBJC_INTERPOSE)
-        ".text\n");
+)" BENCH_OBJC_HOOKS(BENCH_OBJC_INTERPOSE) ".text\n");
 #undef BENCH_OBJC_INTERPOSE
 
 namespace {

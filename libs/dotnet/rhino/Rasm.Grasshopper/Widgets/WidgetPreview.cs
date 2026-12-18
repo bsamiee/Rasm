@@ -126,7 +126,14 @@ internal sealed record WidgetPreview(
             _ => WidgetStyle.Empty,
         };
         WidgetPart inert = Wires ? part : part with {
-            Group = None, Input = s_passive, Click = None, Secondary = None, Scroll = None, Step = None, Tooltip = None, Readout = None,
+            Group = None,
+            Input = s_passive,
+            Click = None,
+            Secondary = None,
+            Scroll = None,
+            Step = None,
+            Tooltip = None,
+            Readout = None,
         };
         return Conversions.Present(!marks.Hidden && (part.Primitives.IsEmpty ? Wires : !primitives.IsEmpty),
             inert with { Primitives = primitives, Style = role.Combine(part.Style).Combine(masked) });

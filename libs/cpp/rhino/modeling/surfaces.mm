@@ -138,7 +138,8 @@ auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, val
         [&](double tolerance, double angle_tolerance, enum CArgsRhinoLoftEx::LoftType kind, CArgsRhinoLoftEx::LoftSimplify simplification) {
             return values::require(simplification != CArgsRhinoLoftEx::LoftSimplify::Rebuild || loft.rebuild_points >= 2, values::Rhino_error::out_of_range)
                 .and_then([&] {
-                    return simplification == CArgsRhinoLoftEx::LoftSimplify::Refit ? values::positive(loft.refit_tolerance).transform(refitting) : std::expected<CArgsRhinoLoftEx, values::Rhino_error>{};
+                    return simplification == CArgsRhinoLoftEx::LoftSimplify::Refit ? values::positive(loft.refit_tolerance).transform(refitting)
+                                                                                   : std::expected<CArgsRhinoLoftEx, values::Rhino_error>{};
                 })
                 .transform([&](const CArgsRhinoLoftEx& base) {
                     arguments = base;
@@ -322,10 +323,8 @@ auto intersection(const ON_Surface& first, const ON_Surface& second, const rhino
                     };
                     std::ranges::for_each(crossings, [&](ON_SSX_EVENT& event) {
                         const bool curved = has_curves(event);
-                        rows.push_back(crossing_of(event,
-                            curved ? harvest(event.m_curve3d) : std::nullopt,
-                            curved ? harvest(event.m_curveA) : std::nullopt,
-                            curved ? harvest(event.m_curveB) : std::nullopt));
+                        rows.push_back(
+                            crossing_of(event, curved ? harvest(event.m_curve3d) : std::nullopt, curved ? harvest(event.m_curveA) : std::nullopt, curved ? harvest(event.m_curveB) : std::nullopt));
                     });
                     values::deliver(receiver, rows);
                     curves = std::move(output);

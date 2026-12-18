@@ -196,9 +196,7 @@ auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
     };
     const auto finish = [&] {
         CRhinoViewport* const sampled = sampled_ ? CRhinoViewport::FromRuntimeSerialNumber(sampled_->viewport) : nullptr;
-        CRhinoViewport* const viewport = sampled != nullptr && (!ended.view || sampled->ParentView() == &*ended.view)
-                                              ? sampled
-                                              : ended.view ? &ended.view->ActiveViewport() : nullptr;
+        CRhinoViewport* const viewport = sampled != nullptr && (!ended.view || sampled->ParentView() == &*ended.view) ? sampled : ended.view ? &ended.view->ActiveViewport() : nullptr;
         return values::present(viewport, values::Rhino_error::missing).and_then(complete).transform([&ended](const std::optional<Movement>& motion) {
             Drag_result placed = ended;
             placed.transform = motion.transform([](const Movement& moved) { return moved.xform; });
@@ -420,12 +418,7 @@ private:
             const scene::Look look = scene::look_of(scene::Reader{*list_, evaluation, active.part}, now);
             const double dpi = scene::dpi_of(pipeline);
             const scene::Run& run = measured(caption_, {.text = capture.name, .rows = list_->rows, .style = &look.row.get(), .measures = {look.font_size, dpi}});
-            scene::label(pipeline,
-                run,
-                scene::anchor_of(run, ON_2dPoint{pixel.x + (look.extent * dpi), pixel.y}, 0.0, look.row, dpi),
-                look,
-                false,
-                *list_->rows);
+            scene::label(pipeline, run, scene::anchor_of(run, ON_2dPoint{pixel.x + (look.extent * dpi), pixel.y}, 0.0, look.row, dpi), look, false, *list_->rows);
         });
     }
 

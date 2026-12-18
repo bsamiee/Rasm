@@ -197,7 +197,7 @@ public closed record ObjectPlacement {
 
     private static Seq<PointF> Spaced(Space space, Seq<(PointF Pivot, RectangleF Bounds)> boxes)
         => (boxes.Count, space.Gap.IsSome) switch {
-            (<= 1, _) or (<= 2, false) => boxes.Map(static box => box.Pivot),
+            ( <= 1, _) or ( <= 2, false) => boxes.Map(static box => box.Pivot),
             _ => Distributed(space.Axis, space.Gap, toSeq(boxes.Map(static (box, index) => (Index: index, box.Pivot, box.Bounds))
                 .OrderBy(box => space.Axis.Edge(box.Bounds, 0f))).Strict()),
         };

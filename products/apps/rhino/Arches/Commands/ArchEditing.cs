@@ -56,8 +56,8 @@ internal static class ArchEditing {
 
     public static CommandDefinition Edit { get; } = new("ArchEdit", CommandInput.Editing(
         "Value to change", s_editable, static run => from ids in s_arches.Ask(run.Document)
-            from selected in Selected(run.Document, ids)
-            select ArchState.Selected(run.Document, ids.Head),
+                                                     from selected in Selected(run.Document, ids)
+                                                     select ArchState.Selected(run.Document, ids.Head),
         static (run, source) => RowOptions(run.Document, commit => run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name)))) {
         Presentation = new("ArchEdit") { Caption = "Edit", Help = "Edit arches by typing their values", Icon = ArchesPlugIn.Icon("Edit") },
     };
@@ -104,7 +104,9 @@ internal static class ArchEditing {
                                      .Choose(Owner).Map(static found => found.Id).Distinct().Strict()).OnMainThread
                                  from seeded in Scopes.Acquired(Scopes.Transfer(selected.Map(id => Calls.Of(() => new ObjRef(run.Document, id)))))
                                  from shown in Asked(s_pickArches with {
-                                     PreSelect = false, DeselectAllBeforePostSelect = false, Picked = seeded,
+                                     PreSelect = false,
+                                     DeselectAllBeforePostSelect = false,
+                                     Picked = seeded,
                                  })
                                  select shown).Bracket(),
             RunMode.Interactive => Asked(s_arches.Request),

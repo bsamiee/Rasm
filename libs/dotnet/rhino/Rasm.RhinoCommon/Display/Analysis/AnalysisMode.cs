@@ -150,21 +150,22 @@ public record AnalysisMode(Guid Id) {
         uint serial = doc.RuntimeSerialNumber;
         return (from closed in IO.lift(static () => Ref(value: false))
                 from watched in DocumentEvents.Closing.WithHeadless(HeadlessSources.All).In(doc).Within(_ => closed.Exchange(static _ => true).Map(unit))
-                from activated in Scopes.Acquired(
+                from activated in Scopes.Acquired<Activation>(
                     Set(doc, target, enabled: true, redraw, supportedKinds).Map(static result => new Activation(result)),
-                    held => IO.lift(() => closed.Value).Bind(isClosed => isClosed || held.Result.Changed.IsEmpty
-                        ? unitIO
-                        : Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
-                            .Traverse((RhinoDoc open) => Calls.Of(() => VisualAnalysisMode.Find(Id)).Bind((VisualAnalysisMode mode) =>
-                                IO.lift(() => held.Result.Changed.Fold(state: false, (bool any, AnalysisObjectId item) =>
-                                        open.Objects.FindId(item.ObjectId) is { } current
-                                        && current.Document?.RuntimeSerialNumber == serial
-                                        && current.InVisualAnalysisMode(mode)
-                                        && current.EnableVisualAnalysisMode(mode, enable: false)
-                                        || any))
-                                    .Bind((bool any) => when(any, Commits.Drawn(open, redraw, unitIO)).As())))
-                            .As().Map(unit)).OnMainThread.Uninterrupted)
+                    held => IO.lift(() => closed.Value || held.Result.Changed.IsEmpty)
+                        .Bind(done => done ? unitIO : Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Match(
+                            Some: open => Disable(open, held), None: static () => unitIO)).OnMainThread.Uninterrupted)
                 select activated.Result).OnMainThread;
+
+        IO<Unit> Disable(RhinoDoc open, Activation held)
+            => from mode in Calls.Of(() => VisualAnalysisMode.Find(Id))
+               from changed in IO.lift(() => held.Result.Changed.Aggregate(seed: false, (any, item) =>
+                   (open.Objects.FindId(item.ObjectId) is { } current
+                   && current.Document?.RuntimeSerialNumber == serial
+                   && current.InVisualAnalysisMode(mode)
+                   && current.EnableVisualAnalysisMode(mode, enable: false)) || any))
+               from drawn in when(changed, Commits.Drawn(open, redraw, unitIO)).As()
+               select unit;
     }
 
     public IO<Seq<AnalysisObjectId>> Active(RhinoDoc doc)

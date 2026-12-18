@@ -204,11 +204,11 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
         Func<Effect, Option<TState>> Project, Func<Effect, TState, Fin<Effect>> Replace) : IShapeReader<Seq<TestBand>> where TState : notnull {
         public Seq<TestBand> Read<T>() where T : notnull
             => Property is Property<TState, T> member ? (from current in Project(Effect)
-                from range in member.Domain(current) is Domain<T>.Measured measured ? Some(measured.Scale) : None
-                let step = Bands.Strip.Step(range)
-                where double.IsFinite(step) && step > 0d
-                from center in member.Read(current).Bind(static value => Domain.Number(value))
-                select Around(range, center, step)).IfNone([]) : [];
+                                                         from range in member.Domain(current) is Domain<T>.Measured measured ? Some(measured.Scale) : None
+                                                         let step = Bands.Strip.Step(range)
+                                                         where double.IsFinite(step) && step > 0d
+                                                         from center in member.Read(current).Bind(static value => Domain.Number(value))
+                                                         select Around(range, center, step)).IfNone([]) : [];
 
         private Seq<TestBand> Around(Scale scale, double center, double step) {
             double low = double.Clamp(center - 2d * step, scale.Low.At, double.Max(scale.Low.At, scale.High.At - 4d * step));

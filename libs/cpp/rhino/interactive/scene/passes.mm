@@ -298,9 +298,9 @@ auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selec
             const Frame& frame = *evaluation.frame;
             declutter(state, list, evaluation, pipeline);
             const auto departed = evaluation.complete ? std::expected<void, values::Rhino_error>{} : paint_departures(list, state, pipeline, selection, frame);
-            const auto painted = paint_parts(state, list, evaluation, frame, pipeline,
-                indices_of(parts_of(list, selection)) | std::views::transform([&](std::uint32_t part) { return Reader{list, evaluation, part}; })
-                    | std::views::filter([&selection](const Reader& reader) { return is_selected(reader, selection); }));
+            const auto painted = paint_parts(state, list, evaluation, frame, pipeline, indices_of(parts_of(list, selection)) | std::views::transform([&](std::uint32_t part) {
+                return Reader{list, evaluation, part};
+            }) | std::views::filter([&selection](const Reader& reader) { return is_selected(reader, selection); }));
             const auto result = departed ? painted : departed;
             with_depth(pipeline, Occlusion::front, [&] { draw_labels(list, evaluation, pipeline, selection, frame.at); });
             std::ranges::for_each(animated_window(list, evaluation, pipeline), [&](CRhinoView& window) {

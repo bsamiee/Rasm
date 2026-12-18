@@ -178,8 +178,7 @@ extension EditorSession {
             case .insertionPoint: position.typing = selection.typingAttributes(in: text)
             case .ranges:
                 document.commit(
-                    .attributed(text), selection: position, in: self, at: document.revision, version: document.version, actionName: String(localized: command.label),
-                    attributedRanges: selectedRanges)
+                    .attributed(text), selection: position, in: self, at: document.revision, version: document.version, actionName: String(localized: command.label), attributedRanges: selectedRanges)
             }
         }
     }

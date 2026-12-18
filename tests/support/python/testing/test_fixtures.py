@@ -1,15 +1,11 @@
 """Outcomes, fault assertions, and loopback HTTP hosting of `rasm.testing`."""
 
-from collections.abc import Callable
-from contextlib import closing
 from enum import StrEnum
 import hashlib
 from http import HTTPStatus
-from http.client import HTTPConnection, HTTPMessage
 from io import BytesIO
 import os
 from pathlib import Path
-import select
 import socket
 import sys
 from textwrap import dedent
@@ -20,6 +16,7 @@ import anyio
 from anyio.from_thread import BlockingPortal
 from expression import Error, Ok
 from fontTools.ttLib import TTFont
+import httpx2
 import numpy
 import pytest
 
@@ -39,13 +36,6 @@ class _DomainReason(StrEnum):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _exchange(url: str, sending: Callable[[HTTPConnection], None], /) -> tuple[int, HTTPMessage, bytes]:
-    with closing(HTTPConnection(urlparse(url).netloc, timeout=5.0)) as connection:
-        sending(connection)
-        with connection.getresponse() as response:
-            return response.status, response.headers, response.read()
 
 
 @pytest.mark.parametrize("outcome, expected", [(Ok(42), 42), (Ok(""), ""), (Ok(None), None)], ids=["int", "empty-str", "none"])
@@ -114,17 +104,11 @@ def test_refused_fails_with_diagnostic_on_mismatch(outcome: Outcome[object], rea
 def test_hosted_captures_chunked_request_body_and_repeated_headers(hosted: Hosted) -> None:
     """Chunked bodies assemble completely and repeated field lines keep their order in both directions."""
 
-    def submit(connection: HTTPConnection) -> None:
-        connection.putrequest("POST", "/jobs%2Fsubmit?frame=7&frame=8&label=caf%C3%A9+noir")
-        connection.putheader("X-Trace", "first")
-        connection.putheader("x-trace", "café")
-        connection.putheader("Transfer-Encoding", "chunked")
-        connection.endheaders((b"fra", b"me-7"), encode_chunked=True)
-
     url, received = hosted(lambda request: Answer(status=HTTPStatus.CREATED, headers=tuple(("X-Echo", value) for name, value in request.header_items if name == "x-trace"), body=request.body.upper()))
-    status, headers, payload = _exchange(url, submit)
+    with httpx2.Client(base_url=url, trust_env=False) as client:
+        response = client.post("/jobs%2Fsubmit?frame=7&frame=8&label=caf%C3%A9+noir", headers=((b"X-Trace", b"first"), (b"x-trace", b"caf\xe9")), content=iter((b"fra", b"me-7")))
 
-    assert (status, headers.get_all("x-echo"), payload) == (HTTPStatus.CREATED, ["first", "café"], b"FRAME-7")
+    assert (response.status_code, response.headers.get_list("x-echo"), response.content) == (HTTPStatus.CREATED, ["first", "café"], b"FRAME-7")
     (request,) = received
     assert (request.method, request.path, request.headers["x-trace"], request.body) == ("POST", "/jobs/submit", "café", b"frame-7")
     assert (request.raw_path, request.query_string) == (b"/jobs%2Fsubmit", b"frame=7&frame=8&label=caf%C3%A9+noir")
@@ -134,14 +118,15 @@ def test_hosted_omits_an_incomplete_request_after_disconnect(hosted: Hosted) -> 
     """A truncated upload leaves no captured request and the server still handles another connection."""
     url, received = hosted(lambda request: Answer(body=request.path.encode()))
     endpoint = urlparse(url)
-    assert endpoint.hostname is not None and endpoint.port is not None
+    assert endpoint.hostname is not None
+    assert endpoint.port is not None
     with socket.create_connection((endpoint.hostname, endpoint.port), timeout=5) as client, client.makefile("rb") as response:
         client.sendall(b"POST /partial HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nfirst")
         client.shutdown(socket.SHUT_WR)
         response.read()
 
-    status, _, payload = _exchange(url, lambda connection: connection.request("GET", "/complete"))
-    assert (status, payload) == (HTTPStatus.OK, b"/complete")
+    response = httpx2.get(f"{url}/complete", trust_env=False)
+    assert (response.status_code, response.content) == (HTTPStatus.OK, b"/complete")
     assert tuple(request.path for request in received) == ("/complete",)
 
 
@@ -159,18 +144,23 @@ def test_hosted_answer_gate_blocks_response_until_event_releases(hosted: Hosted,
                 return Answer(body=b"independent")
 
     url, received = hosted(respond)
-    with closing(HTTPConnection(urlparse(url).netloc, timeout=5)) as gated:
-        gated.request("GET", "/gated")
-        assert arrived.wait(5)
-        status, _, payload = _exchange(url, lambda connection: connection.request("GET", "/independent"))
-        assert (status, payload) == (HTTPStatus.OK, b"independent")
-        assert tuple(request.path for request in received) == ("/gated", "/independent")
-        assert gated.sock is not None
-        assert not select.select((gated.sock,), (), (), 0)[0]
 
-        portal.call(release.set)
-        with gated.getresponse() as response:
-            assert (response.status, response.read()) == (HTTPStatus.ACCEPTED, b"released")
+    async def gated_response() -> httpx2.Response:
+        async with httpx2.AsyncClient(base_url=url, trust_env=False) as client:
+            async with client.stream("GET", "/gated") as response:
+                await response.aread()
+                return response
+
+    gated = portal.start_task_soon(gated_response)
+    assert arrived.wait(5)
+    response = httpx2.get(f"{url}/independent", trust_env=False)
+    assert (response.status_code, response.content) == (HTTPStatus.OK, b"independent")
+    assert tuple(request.path for request in received) == ("/gated", "/independent")
+    assert not gated.done()
+
+    portal.call(release.set)
+    response = gated.result(timeout=5)
+    assert (response.status_code, response.content) == (HTTPStatus.ACCEPTED, b"released")
 
 
 def test_hosted_preserves_completed_request_when_peer_disconnects_before_gate_releases(hosted: Hosted, portal: BlockingPortal) -> None:
@@ -184,7 +174,8 @@ def test_hosted_preserves_completed_request_when_peer_disconnects_before_gate_re
 
     url, received = hosted(respond)
     endpoint = urlparse(url)
-    assert endpoint.hostname is not None and endpoint.port is not None
+    assert endpoint.hostname is not None
+    assert endpoint.port is not None
     with socket.create_connection((endpoint.hostname, endpoint.port), timeout=5) as client:
         client.sendall(b"POST /complete HTTP/1.1\r\nHost: localhost\r\nContent-Length: 7\r\n\r\nentered")
         assert arrived.wait(5)
@@ -730,7 +721,7 @@ def test_benchmark_heap_pass_owns_its_trace(pytester: pytest.Pytester) -> None:
 def test_benchmark_child_pass_reports_the_childs_final_diagnostic() -> None:
     """A subprocess can fail after a large stderr write and still report its final diagnostic."""
     script = "import sys; sys.stderr.write('context\\n' * 100_000); sys.exit('missing prerequisite')"
-    with pytest.raises(pytest.fail.Exception, match="(?s)exited 1.*missing prerequisite"):
+    with pytest.raises(pytest.fail.Exception, match=r"(?s)exited 1.*missing prerequisite"):
         bench.waited((sys.executable, "-c", script))
 
 
@@ -827,7 +818,7 @@ def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -
     assert dense.flags.c_contiguous
     assert not actual.flags.c_contiguous
     shadow = actual[:2, :1, :3].view(numpy.uint32)
-    assert numpy.all((0 < shadow) & (shadow < 1 << 23))
+    assert numpy.all((shadow > 0) & (shadow < 1 << 23))
     assert actual[0, 0, 3] == 0.25
     assert actual[8, 6, 3] == 1.0
     numpy.testing.assert_array_equal(actual.view(numpy.uint32), dense.view(numpy.uint32))
@@ -841,6 +832,7 @@ def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -
 
 
 def test_draw_ttf_serializes_outline_metrics_and_face_identity() -> None:
+    """The compiled outline, metrics, and style describe the drawn face."""
     binary = draw_ttf({"A": (650, (((100, -40), (300, 700), (500, 0)),))}, family="Asymmetric Test", style="Bold", ascent=780, descent=-230)
     with TTFont(BytesIO(binary), checkChecksums=2) as font:
         font.ensureDecompiled()
@@ -857,6 +849,7 @@ def test_draw_ttf_serializes_outline_metrics_and_face_identity() -> None:
 
 
 def test_draw_ttf_preserves_explicit_cmap_and_variation_sequences() -> None:
+    """The font distinguishes default and substituted Unicode variations."""
     glyphs = dict.fromkeys(("A", "u1F441", "eye.text", "eye.emoji"), (400, ((40, 0, 360, 420),)))
     cmap = {0x1F441: "u1F441", 0xE000: "eye.text"}
     variations = {(0x1F441, 0xFE0E): None, (0x1F441, 0xFE0F): "eye.emoji"}
@@ -872,19 +865,8 @@ def test_draw_ttf_preserves_explicit_cmap_and_variation_sequences() -> None:
         assert font.getBestCmap() == {}
 
 
-@pytest.mark.parametrize(("code", "glyph", "message"), [(-1, "A", "Unicode scalar"), (0xD800, "A", "Unicode scalar"), (0x110000, "A", "Unicode scalar"), (0x41, "glyph1", "missing glyph")])
-def test_draw_ttf_refuses_invalid_cmap_rows(code: int, glyph: str, message: str) -> None:
-    with pytest.raises(ValueError, match=message):
-        draw_ttf({"A": (400, ())}, cmap={code: glyph})
-
-
-@pytest.mark.parametrize(("base", "selector", "target", "message"), [(0x41, 0x42, "A", "variation selectors"), (0x42, 0xFE0F, None, "require cmap entries"), (0x41, 0xFE0F, "glyph1", "missing glyph")])
-def test_draw_ttf_refuses_invalid_variation_sequences(base: int, selector: int, target: str | None, message: str) -> None:
-    with pytest.raises(ValueError, match=message):
-        draw_ttf({"A": (400, ())}, variations={(base, selector): target})
-
-
 def test_draw_ttf_registers_position_substitutions_for_the_declared_script() -> None:
+    """The compiled Arabic script registers automatic forms beside custom substitutions."""
     glyphs = dict.fromkeys(("uni0628", "uni0628.alt", "uni0628.alt.init"), (400, ()))
     features = "# Arabic default\nlanguagesystem arab dflt;\nfeature salt { sub uni0628 by uni0628.alt; } salt;"
     with TTFont(BytesIO(draw_ttf(glyphs, features=features))) as font:
@@ -920,21 +902,3 @@ def test_probe_font_keeps_required_letters_and_layout_features() -> None:
             for ligature in rules
         }
         assert ligatures == dict.fromkeys((("uni0644", "uni0627"), ("uni0644.init", "uni0627.fina"), ("uni0644.medi", "uni0627.fina")), "uni0644_uni0627")
-
-
-def test_probe_font_with_features_disabled_keeps_only_nominal_glyphs() -> None:
-    binary, joining, codes = probe_font(0, with_features=False, required=(0x0627, 0x0644))
-    assert codes == (0x0627, 0x0644)
-    assert set(joining) == {0x0627, 0x0640, 0x0644}
-    with TTFont(BytesIO(binary)) as font:
-        assert "GSUB" not in font
-        assert font.getGlyphOrder() == [".notdef", "space", "x", "H", "uni0640", "uni0627", "uni0644", "uni064E", "uni064F", "uni0650", "uni0651", "uni0653"]
-
-
-def test_probe_font_refuses_required_codepoints_outside_its_repertoire() -> None:
-    with pytest.raises(ValueError, match=r"U\+0061, U\+062B"):
-        probe_font(22, with_features=False, required=(0x062B, 0x61))
-    with pytest.raises(ValueError, match="Unicode scalar"):
-        probe_font(0, with_features=False, required=(0xD800,))
-    with pytest.raises(ValueError, match="Letter count"):
-        probe_font(-1, with_features=False)

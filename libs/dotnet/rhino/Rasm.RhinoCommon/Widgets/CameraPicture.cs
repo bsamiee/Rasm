@@ -89,7 +89,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             .Map(picture => picture.In(part.Viewport))
             .Choose(picture => from words in picture.Unavailable
                                let status = picture.Status(readiness)
-                               where status != Some(true)
+                               where status != Some(value: true)
                                select (Picture: picture, Label: status.IsNone ? words.Loading : words.Failed)).Strict();
         return waiting.IsEmpty
             ? [part]

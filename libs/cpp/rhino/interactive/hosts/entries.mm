@@ -173,10 +173,7 @@ auto Entry::refuse(ON_wString reason, scene::Clock::time_point now) -> void {
 }
 
 auto Entry::accept(Overlay& overlay, scene::Clock::time_point now) -> bool {
-    const auto keep = [&](const Reading&) {
-        return commit(overlay, std::move(held_), now)
-            .transform_error([](values::Rhino_error) { return ON_wString{refused}; });
-    };
+    const auto keep = [&](const Reading&) { return commit(overlay, std::move(held_), now).transform_error([](values::Rhino_error) { return ON_wString{refused}; }); };
     const auto offered = [&](Reading reading) -> std::expected<Reading, ON_wString> {
         const bool takes = reading.refusal.IsEmpty() || std::exchange(asked_, true);
         return takes ? std::expected<Reading, ON_wString>{std::move(reading)} : std::unexpected{std::move(reading.refusal)};

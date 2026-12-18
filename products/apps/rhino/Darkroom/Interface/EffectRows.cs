@@ -78,7 +78,9 @@ internal static class EffectRows {
             View button = Form.Button(Row.Change<DarkroomState>(label, state => (state.Picture.Frame.IsSome, state.Walking) switch {
                 _ when state.View.Held<TTool>().IsSome => state.Tooled(None),
                 (false, _) => Error.New(DarkroomWords.Write(culture, tool switch {
-                    PictureTool.Layers => "Layers.NoPicture", PictureTool.Light => "Picture.EmptyHint", _ => "Levels.NoPicture",
+                    PictureTool.Layers => "Layers.NoPicture",
+                    PictureTool.Light => "Picture.EmptyHint",
+                    _ => "Levels.NoPicture",
                 })),
                 (true, true) => Error.New(DarkroomWords.Write(culture, "Picture.ReturnToCamera")),
                 (true, false) => state with { View = DarkroomPanes.OpenTool(state, tool) },
@@ -234,9 +236,11 @@ internal static class EffectRows {
         View Original() {
             string name = DarkroomWords.Write(culture, "Picture.Original");
             Bound<bool> shown = Property.Of(static (DarkroomState state) => state.View.Plain).In(form.State) with {
-                Name = name, Settable = room.Picture.Frame.IsSome,
+                Name = name,
+                Settable = room.Picture.Frame.IsSome,
             };
-            Toggle button = new(shown) { Form = ControlForm.Momentary, Icon = DarkroomPanes.IconFor("Original"),
+            Toggle button = new(shown) {
+                Form = ControlForm.Momentary, Icon = DarkroomPanes.IconFor("Original"),
                 Behavior = Behavior.None with { Help = new View.Text(room.Picture.Frame.IsSome ? name : DarkroomWords.Write(culture, "Layers.NoPicture")) },
             };
             return new View.Fitted(button with { Content = [new View.Text(name)] }, button) { Along = PhysicalAxis.Horizontal };
@@ -253,7 +257,8 @@ internal static class EffectRows {
         Field<DarkroomState, T> Tone<T>(Property<DarkroomState, T> property, Func<Domain<T>, Scale>? scale = null, bool pictured = false) where T : notnull
             => WithSamples(scale is null ? property : property with { Domain = state => new Domain<T>.Measured(scale(property.Domain(state))) },
                 pictured && room.Picture.Frame.IsSome) with {
-                Arrangement = new Arrangement.List(), Control = new FieldForm<T>.Drawn(bound => Track(bound, proof: pictured && room.Picture.Frame.IsSome)),
+                Arrangement = new Arrangement.List(),
+                Control = new FieldForm<T>.Drawn(bound => Track(bound, proof: pictured && room.Picture.Frame.IsSome)),
             };
     }
 
@@ -262,7 +267,8 @@ internal static class EffectRows {
 
     private static Scale KelvinScale(Domain<double> domain)
         => Measured(domain, Measured(Property.Of(static (WhiteBalance balance) => balance.White.Cct).Domain(WhiteBalance.Default), Scale.Free)) with {
-            Notation = new Notation.Physical(TemperatureUnit.Kelvin), Step = 1d,
+            Notation = new Notation.Physical(TemperatureUnit.Kelvin),
+            Step = 1d,
         };
 
     private static readonly Limits s_graph = new(new Metric.Controls(2f), new Metric.Controls(3f));
@@ -379,7 +385,8 @@ internal static class EffectRows {
     ]);
 
     private static ViewStyle TrackLine(ColorValue ink) => ViewStyle.Unpainted with {
-        Strokes = Seq(new Stroke(ink)), Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
+        Strokes = Seq(new Stroke(ink)),
+        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
     };
 
     // --- [RENDER]
@@ -710,8 +717,8 @@ internal static class EffectRows {
                     Layer.Channel { Guide: var guide } => Plate(layer, GuideName(guide, culture), None, Room.Picture.Frame.Map<ItemPicture>(frame =>
                         new ItemPicture.Live((frame, Room.Picture.Revision, guide), size => RenderPicture.Channel(frame, guide.Channel, size))),
                         visible, true, near, channelHeld == Some((RenderChannel)guide.Channel), Some(InspectChannel(guide.Channel))) with {
-                            Section = DarkroomWords.Write(culture, "Layers.CapturedChannels"),
-                        },
+                        Section = DarkroomWords.Write(culture, "Layers.CapturedChannels"),
+                    },
                     Layer.Render => Plate(layer, DarkroomWords.Write(culture, "Files.Layer.Render"),
                         Room.Chosen.Filter(entry => entry.Id == Room.Picture.SourceId).Bind(_ => RenderTiming(Room, culture))
                             || Some(DarkroomWords.Write(culture, "Layers.Base")),
@@ -741,15 +748,19 @@ internal static class EffectRows {
             }
 
             IO<Unit> Edit(Guid effect) => DarkroomState.Write(Room.Document, view => view with {
-                Open = view.Open.Filter(id => id != effect).Add(effect), Tool = None, Preview = None,
+                Open = view.Open.Filter(id => id != effect).Add(effect),
+                Tool = None,
+                Preview = None,
             });
 
             IO<Unit> InspectChannel(RenderChannel channel) => DarkroomState.Write(Room.Document, view => view.Held<PictureTool.Layers>().Map(tool => view with {
-                Tool = Some<PictureTool>(tool with { Channel = tool.Channel == Some(channel) ? None : Some(channel) }), Preview = None,
+                Tool = Some<PictureTool>(tool with { Channel = tool.Channel == Some(channel) ? None : Some(channel) }),
+                Preview = None,
             }).IfNone(view));
 
             IO<Unit> InspectProof(Option<PicturePreview> proof) => DarkroomState.Write(Room.Document, view => view.Held<PictureTool.Layers>().Map(tool => view with {
-                Tool = Some<PictureTool>(tool with { Channel = None }), Preview = view.Preview == proof ? None : proof,
+                Tool = Some<PictureTool>(tool with { Channel = None }),
+                Preview = view.Preview == proof ? None : proof,
             }).IfNone(view));
 
             Item<Layer> Plate(Layer layer, string label, Option<string> note, Option<ItemPicture> picture, bool shown, bool enabled, bool near,
@@ -759,14 +770,17 @@ internal static class EffectRows {
                 string inspect = DarkroomWords.Write(culture, selected ? "Layers.LeaveInspection" : "Layers.Inspect", ("layer", label));
                 Bound<bool> visibility = new(new Key.Named(nameof(PictureTool.Layers.Hidden)).Under(id), show, Some(shown),
                     edit => IO.lift(edit.Change(shown)).Bind(display => DarkroomState.Write(Room.Document, view =>
-                        view.Held<PictureTool.Layers>().Map(tool => view with { Tool = Some<PictureTool>(tool with {
-                            Hidden = display ? tool.Hidden.Remove(id) : tool.Hidden.Add(id),
-                            Channel = tool.Channel.Filter(channel => display || layer is not Layer.Channel hiddenChannel || hiddenChannel.Guide.Channel != channel),
-                        }), Preview = view.Preview.Filter(current => display || ((layer, current) switch {
-                            (Layer.Render, PicturePreview.Chain) => false,
-                            (Layer.Film { Effect.Id: var effect }, PicturePreview.Layer held) => effect != held.Id,
-                            _ => true,
-                        })) }).IfNone(view)))) { Settable = picture.IsSome };
+                        view.Held<PictureTool.Layers>().Map(tool => view with {
+                            Tool = Some<PictureTool>(tool with {
+                                Hidden = display ? tool.Hidden.Remove(id) : tool.Hidden.Add(id),
+                                Channel = tool.Channel.Filter(channel => display || layer is not Layer.Channel hiddenChannel || hiddenChannel.Guide.Channel != channel),
+                            }),
+                            Preview = view.Preview.Filter(current => display || ((layer, current) switch {
+                                (Layer.Render, PicturePreview.Chain) => false,
+                                (Layer.Film { Effect.Id: var effect }, PicturePreview.Layer held) => effect != held.Id,
+                                _ => true,
+                            }))
+                        }).IfNone(view)))) { Settable = picture.IsSome };
                 return new(label) {
                     Picture = picture.Filter(_ => shown),
                     Presentation = Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts =>

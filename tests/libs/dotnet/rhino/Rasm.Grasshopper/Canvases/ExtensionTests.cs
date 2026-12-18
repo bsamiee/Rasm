@@ -69,9 +69,9 @@ public sealed class ExtensionTests {
             from denied in (
                 from attached in CanvasExtension.Attach(canvas, new CanvasExtension.Denied(CanvasAllowance.Drag))
                 from observed in IO.lift(() => {
-                    Assert.False(canvas.AllowedActions.AllowDrag);
-                    Assert.Equal((false, false, true), (group.Available(canvas, None), nested.Available(canvas, None), child.Available(canvas, None)));
-                })
+                Assert.False(canvas.AllowedActions.AllowDrag);
+                Assert.Equal((false, false, true), (group.Available(canvas, None), nested.Available(canvas, None), child.Available(canvas, None)));
+})
                 select unit).Bracket()
             from released in IO.lift(() => {
                 Assert.True(canvas.AllowedActions.AllowDrag);
@@ -79,38 +79,38 @@ public sealed class ExtensionTests {
             })
             select unit).Bracket().OnMainThread);
 
-    [Fact]
-    public Task ScopedWiringHonoursEitherVetoAtBothEndsAndRestoresTheOriginalFilters()
-        => RhinoHost.RunAsync((
-            from canvas in use(static () => new Canvas())
-            let actions = canvas.AllowedActions
-            let locked = new Relay()
-            let open = new Relay()
-            let sink = new Relay()
-            let other = new Relay()
-            let make = actions.MakeWireFilter = wire => wire.source != locked
-            let protect = actions.DeleteWireFilter = wire => wire.target == sink
-            let focus = canvas.FocusObject
-            let policy = new CanvasExtension.Wiring((_, target) => target != sink, (source, _) => source == locked)
-            from applied in (
-                from attached in CanvasExtension.Attach(canvas, policy)
-                from observed in IO.lift(() => {
-                    Assert.False(actions.MakeWireFilter((locked, other)));
-                    Assert.False(actions.MakeWireFilter((open, sink)));
-                    Assert.True(actions.MakeWireFilter((open, other)));
-                    Assert.True(actions.DeleteWireFilter((locked, other)));
-                    Assert.True(actions.DeleteWireFilter((open, sink)));
-                    Assert.False(actions.DeleteWireFilter((open, other)));
-                    Assert.False(actions.AllowModifyWire);
-                    Assert.False(actions.AllowWireMenu);
-                })
-                select unit).Bracket()
-            from released in IO.lift(() => {
-                Assert.Same(make, actions.MakeWireFilter);
-                Assert.Same(protect, actions.DeleteWireFilter);
-                Assert.Same(focus, canvas.FocusObject);
-                Assert.True(actions.AllowModifyWire);
-                Assert.True(actions.AllowWireMenu);
+[Fact]
+public Task ScopedWiringHonoursEitherVetoAtBothEndsAndRestoresTheOriginalFilters()
+    => RhinoHost.RunAsync((
+        from canvas in use(static () => new Canvas())
+        let actions = canvas.AllowedActions
+        let locked = new Relay()
+        let open = new Relay()
+        let sink = new Relay()
+        let other = new Relay()
+        let make = actions.MakeWireFilter = wire => wire.source != locked
+        let protect = actions.DeleteWireFilter = wire => wire.target == sink
+        let focus = canvas.FocusObject
+        let policy = new CanvasExtension.Wiring((_, target) => target != sink, (source, _) => source == locked)
+        from applied in (
+            from attached in CanvasExtension.Attach(canvas, policy)
+            from observed in IO.lift(() => {
+                Assert.False(actions.MakeWireFilter((locked, other)));
+                Assert.False(actions.MakeWireFilter((open, sink)));
+                Assert.True(actions.MakeWireFilter((open, other)));
+                Assert.True(actions.DeleteWireFilter((locked, other)));
+                Assert.True(actions.DeleteWireFilter((open, sink)));
+                Assert.False(actions.DeleteWireFilter((open, other)));
+                Assert.False(actions.AllowModifyWire);
+                Assert.False(actions.AllowWireMenu);
             })
-            select unit).Bracket().OnMainThread);
+            select unit).Bracket()
+        from released in IO.lift(() => {
+            Assert.Same(make, actions.MakeWireFilter);
+            Assert.Same(protect, actions.DeleteWireFilter);
+            Assert.Same(focus, canvas.FocusObject);
+            Assert.True(actions.AllowModifyWire);
+            Assert.True(actions.AllowWireMenu);
+        })
+        select unit).Bracket().OnMainThread);
 }

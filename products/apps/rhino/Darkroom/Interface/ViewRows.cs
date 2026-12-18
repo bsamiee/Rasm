@@ -317,27 +317,30 @@ internal static class ViewRows {
 
     private static IO<Unit> Land(RhinoDoc doc, CameraView camera, Option<Guid> viewport = default)
         => (from shown in DarkroomPanel.Interface.Show(doc)
-           from mount in shown.Session.Mounted
-           from port in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
-               static row => IO.pure((row.Target, Redraw: new Redraw.View(row.View))))
-           let target = port.Target
-           let viewports = new ViewportSet.One(target)
-           let timing = DarkroomInterface.Move
-           from here in new CameraSource.Port(target).Read(doc)
-           from destination in IO.lift(camera.In(here.Unit).Sized(here.Pixels))
-           from moved in destination.SameProjection(here) ? unitIO : mount.Theme.Motion == MotionLevel.Full
-               ? new CameraMove(viewports, destination, timing.Length,
-                   share => timing.Easing.At(Fraction.Clamped((float)share)).Map(static at => at.Progress).IfNone(share),
-                   port.Redraw) { Clock = DarkroomPlugIn.Clock }.Drive(doc).Bind(static motion => motion.Completed)
-               : destination.Write(doc, viewports, port.Redraw).Map(unit)
-           select unit).Bracket().OnMainThread;
+            from mount in shown.Session.Mounted
+            from port in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
+                static row => IO.pure((row.Target, Redraw: new Redraw.View(row.View))))
+            let target = port.Target
+            let viewports = new ViewportSet.One(target)
+            let timing = DarkroomInterface.Move
+            from here in new CameraSource.Port(target).Read(doc)
+            from destination in IO.lift(camera.In(here.Unit).Sized(here.Pixels))
+            from moved in destination.SameProjection(here) ? unitIO : mount.Theme.Motion == MotionLevel.Full
+                ? new CameraMove(viewports, destination, timing.Length,
+                    share => timing.Easing.At(Fraction.Clamped((float)share)).Map(static at => at.Progress).IfNone(share),
+                    port.Redraw) { Clock = DarkroomPlugIn.Clock }.Drive(doc).Bind(static motion => motion.Completed)
+                : destination.Write(doc, viewports, port.Redraw).Map(unit)
+            select unit).Bracket().OnMainThread;
 
     private static IO<Unit> Select(DarkroomState room, QueuedRender entry)
         => CameraRows.Stop(room.Document) >> DarkroomState.Write(room.Document, view => Positioned(view, entry, Moment(view, entry, None)));
 
     private static DarkroomView Positioned(DarkroomView view, QueuedRender entry, int moment)
         => view with {
-            Entry = Some(entry.Id), Moment = moment, PinnedPrints = [], PinnedGrade = None,
+            Entry = Some(entry.Id),
+            Moment = moment,
+            PinnedPrints = [],
+            PinnedGrade = None,
             CameraFrame = Conversions.Present(entry.Series.Exists(static series => series.Moves), (Entry: entry.Id, Frame: moment)),
         };
 
@@ -487,7 +490,8 @@ internal static class ViewRows {
             bool sideBySide = !wide && context.Width >= minimum;
             float available = float.Max(context.Theme.Control, layout.Height - minimum);
             float mapWidth = float.Min(sideBySide ? context.Width / 2f : context.Width, available * (float)KeyPlanSnapshot.Aspect);
-            View camera = new Plan(room) { Hover = form.State.Hovered,
+            View camera = new Plan(room) {
+                Hover = form.State.Hovered,
                 BoxSizing = new BoxSizing(DarkroomInterface.Fixed(mapWidth), Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) },
             };
             return new View.Flex(sideBySide ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical,
@@ -1029,7 +1033,9 @@ internal static class ViewRows {
             from grade in IO.lift(room.Run.Grade(entry, room.Looks, room.Stack))
             from stood in stored.Camera.Traverse(held => Land(room.Document, held, room.Picture.LiveViewport)).As()
             from shown in Page(room, DarkroomInterface.Views, view => Located(room, view, entry, stored.Kept.Moment.To(), Some((stored.Kept, grade))) with {
-                ShowViewport = false, Plain = false, Preview = None,
+                ShowViewport = false,
+                Plain = false,
+                Preview = None,
             })
             select unit);
 
@@ -1208,7 +1214,8 @@ internal static class ViewRows {
             ViewStyle Ink(float alpha) => new() { Strokes = Seq(new Stroke(Gray(alpha))) };
             ViewStyle pointed = Ink(1f);
             return Ink(0.68f) with {
-                Fills = [], Lengths = [(StyleLength.Reach, new Metric.Points(StationReach))],
+                Fills = [],
+                Lengths = [(StyleLength.Reach, new Metric.Points(StationReach))],
                 States = [(StyleState.Chosen, Ink(0.87f)),
                     (StyleState.Hovered, pointed), (StyleState.Focused, pointed)],
                 Transition = timing,
@@ -1279,8 +1286,8 @@ internal static class ViewRows {
             Seq<(QueuedRender Entry, string Name)> names = choices.Map((choice, index) => (choice.Entry, Name: repeated.Contains(choice.Caption)
                 ? string.Create(LocalText.Culture, $"{choice.Caption} ({index + 1})") : choice.Caption)).Strict();
             Seq<Command<Unit>> options = names.Map(choice => (Command<Unit>)Row.Run<Unit>(choice.Name, _ => Visit(choice.Entry)) with {
-                    Key = DarkroomInterface.KeyOf(choice.Entry.Id),
-                }).Strict();
+                Key = DarkroomInterface.KeyOf(choice.Entry.Id),
+            }).Strict();
             string label = !choices.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Views.OverlappingCameras",
                 ("count", choices.Count)) : caption;
             IO<Unit> Open(QueuedRender queued) => !choices.IsEmpty

@@ -29,8 +29,9 @@ public:
         NSError* error = nil;
         NSURL* const volume = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
         NSURL* const directory = [NSFileManager.defaultManager URLForDirectory:NSItemReplacementDirectory inDomain:NSUserDomainMask appropriateForURL:volume create:YES error:&error];
-        return present(directory, Compute_failure::pipeline, "Cannot create temporary Metal archive directory", error)
-            .and_then([serializer](NSURL* _Nonnull created) { return Temporary_archive{created}.write_size(serializer); });
+        return present(directory, Compute_failure::pipeline, "Cannot create temporary Metal archive directory", error).and_then([serializer](NSURL* _Nonnull created) {
+            return Temporary_archive{created}.write_size(serializer);
+        });
     }
 
     Temporary_archive(Temporary_archive&&) = delete;
@@ -58,9 +59,8 @@ private:
                     NSNumber* const size = attributes[NSURLFileSizeKey];
                     NSNumber* const regular = attributes[NSURLIsRegularFileKey];
                     const auto bytes = size.unsignedLongLongValue;
-                    return regular.boolValue == YES && bytes != 0U
-                               ? std::expected<std::uint64_t, Compute_error>{bytes}
-                               : failure(Compute_failure::pipeline, "Expected a nonempty regular Metal archive file");
+                    return regular.boolValue == YES && bytes != 0U ? std::expected<std::uint64_t, Compute_error>{bytes}
+                                                                   : failure(Compute_failure::pipeline, "Expected a nonempty regular Metal archive file");
                 });
         });
     }
@@ -170,15 +170,14 @@ auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill
         return measure(bytes);
     };
     const auto accumulate = [](std::expected<Pipeline_metrics, Compute_error> total, auto measure) {
-        return std::move(total).and_then([&](const Pipeline_metrics& held) {
-            return measure().transform([&](const Pipeline_metrics& next) { return joined(held, next); });
-        });
+        return std::move(total).and_then([&](const Pipeline_metrics& held) { return measure().transform([&](const Pipeline_metrics& next) { return joined(held, next); }); });
     };
     const Overloaded live_metrics{
         [&](const Kernel& kernel) {
             return observe(kernel, pipeline_key(kernel.dispatch), [&](NSUInteger allocated_bytes) {
                 const auto pipeline = kernel.pipeline;
-                const auto threadgroup_bytes = std::ranges::fold_left(kernel.dispatch.threadgroup_memory, pipeline.staticThreadgroupMemoryLength,
+                const auto threadgroup_bytes = std::ranges::fold_left(kernel.dispatch.threadgroup_memory,
+                    pipeline.staticThreadgroupMemoryLength,
                     [](NSUInteger bytes, const Threadgroup_memory& binding) { return bytes + binding.blocks() * Threadgroup_memory::alignment; });
                 return Pipeline_metrics{
                     .max_threads_per_threadgroup = pipeline.maxTotalThreadsPerThreadgroup,
@@ -200,9 +199,8 @@ auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill
         [](const Fill&) { return std::expected<Pipeline_metrics, Compute_error>{}; },
         [](const Copy&) { return std::expected<Pipeline_metrics, Compute_error>{}; }
     };
-    const auto runtime = std::ranges::fold_left(commands, std::expected<Pipeline_metrics, Compute_error>{}, [&](auto total, const auto& command) {
-        return accumulate(std::move(total), [&] { return command.visit(live_metrics); });
-    });
+    const auto runtime = std::ranges::fold_left(
+        commands, std::expected<Pipeline_metrics, Compute_error>{}, [&](auto total, const auto& command) { return accumulate(std::move(total), [&] { return command.visit(live_metrics); }); });
     return runtime.and_then([&](Pipeline_metrics usage) {
         const auto library = harness.library();
         const auto archive_size = [&](const auto&... descriptor_inputs) {
@@ -210,10 +208,7 @@ auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill
                 return pipeline_descriptor(library, descriptor_inputs...).and_then([&](auto* descriptor) { return serialized_bytes(device, descriptor); });
             }
         };
-        const Overloaded capture{
-            [&](const Kernel* kernel) { return archive_size(kernel->dispatch); },
-            [&](const Compiled_draw* draw) { return archive_size(draw->draw, draw->color_formats); }
-        };
+        const Overloaded capture{[&](const Kernel* kernel) { return archive_size(kernel->dispatch); }, [&](const Compiled_draw* draw) { return archive_size(draw->draw, draw->color_formats); }};
         const auto archives = std::ranges::fold_left(definitions, std::expected<std::uint64_t, Compute_error>{0U}, [&](auto measured, const auto& item) {
             const auto& [key, definition] = item;
             return std::move(measured).and_then([&](std::uint64_t total) {

@@ -435,11 +435,9 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         case (true, .escape, _) where drag != nil || wheel != nil || inertia != nil || zoomFlight != nil:
             cancelNavigation()
             return .handled
-        case (true, _, let action?) where action.isAvailable(in: navigation) && drag == nil:
-            return triggerZoomAction(action) ? .handled : .ignored
+        case (true, _, let action?) where action.isAvailable(in: navigation) && drag == nil: return triggerZoomAction(action) ? .handled : .ignored
         case (true, .home, _) where drag == nil:
-            let homeTarget =
-                contentBounds.flatMap { viewport.fitted(to: $0, policy: fit) } ?? viewport.centering(on: .zero, scale: 1)
+            let homeTarget = contentBounds.flatMap { viewport.fitted(to: $0, policy: fit) } ?? viewport.centering(on: .zero, scale: 1)
             return navigate(to: homeTarget.constrained(to: contentBounds)) ? .handled : .ignored
         case (true, _, _) where navigation.contains(.pan) && drag == nil && key.modifiers.isSubset(of: [.shift, .numericPad]):
             let multiplier: CGFloat = key.modifiers.contains(.shift) ? 5 : 1
@@ -502,7 +500,8 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     private func tracking(_ input: CanvasGesture, from current: CanvasDrag) -> CanvasDrag {
         let anchor = current.anchor ?? input.anchor.flatMap { $0.isFinite ? $0 : nil }
         let worldAnchor = current.worldAnchor ?? anchor.map { $0.applying(current.base.viewportToWorld) }.flatMap { $0.isFinite ? $0 : nil }
-        let updated = CanvasDrag(source: current.source, origin: current.origin, base: current.base, preview: current.preview, anchor: anchor, worldAnchor: worldAnchor, recentVelocity: current.recentVelocity)
+        let updated = CanvasDrag(
+            source: current.source, origin: current.origin, base: current.base, preview: current.preview, anchor: anchor, worldAnchor: worldAnchor, recentVelocity: current.recentVelocity)
         let preview =
             switch input {
             case .pan: input.projected(from: current.base, anchor: anchor).constrained(to: contentBounds, rubberBand: rubberBand)
@@ -527,8 +526,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             let pinnedWorld = current.worldAnchor ?? focalPoint.applying(current.base.viewportToWorld)
             let targetScale = min(max(current.base.scale * (scaleFactor > 0 ? scaleFactor : 1), current.base.scaleRange.lowerBound), current.base.scaleRange.upperBound)
             let targetRotation = current.base.rotation + rotationDelta
-            return current.base.placing(pinnedWorld, at: focalPoint, scale: targetScale, rotation: targetRotation, followsFit: false)
-                ?? input.projected(from: current.base, anchor: focalPoint)
+            return current.base.placing(pinnedWorld, at: focalPoint, scale: targetScale, rotation: targetRotation, followsFit: false) ?? input.projected(from: current.base, anchor: focalPoint)
         case .pan: return input.projected(from: current.base, anchor: current.anchor)
         }
     }
@@ -551,10 +549,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         case var active? where allowsAnimatedZoom && active.applied == viewport:
             let elapsed = max(0, timestamp - active.startedAt)
             let settled = active.spring.isSettled(at: elapsed)
-            let next =
-                settled
-                ? active.targetViewport
-                : viewport.transformed(to: active.spring.scale(at: elapsed), anchoredAt: active.spring.anchor).constrained(to: contentBounds)
+            let next = settled ? active.targetViewport : viewport.transformed(to: active.spring.scale(at: elapsed), anchoredAt: active.spring.anchor).constrained(to: contentBounds)
             active.applied = next
             zoomFlight = settled ? nil : active
             viewport = next
@@ -694,8 +689,7 @@ public struct CanvasDotGrid: View {
                 case true: ()
                 case false:
                     Self.drawPattern(
-                        pattern, in: graphics, visibleWorld: visibleWorld, worldStep: worldStep, transform: viewport.worldToViewport, radius: radius, strokeWidth: activePolicy.strokeWidth,
-                        tint: tint)
+                        pattern, in: graphics, visibleWorld: visibleWorld, worldStep: worldStep, transform: viewport.worldToViewport, radius: radius, strokeWidth: activePolicy.strokeWidth, tint: tint)
                 }
             }
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
@@ -765,9 +759,8 @@ public struct CanvasDotGrid: View {
                         switch (ix + iy).isMultiple(of: 2) {
                         case true:
                             let wx = CGFloat(ix) * effectiveStep
-                            let corners = [
-                                CGPoint(x: wx, y: wy), CGPoint(x: wx + effectiveStep, y: wy), CGPoint(x: wx + effectiveStep, y: wy + effectiveStep), CGPoint(x: wx, y: wy + effectiveStep)
-                            ].map { $0.applying(transform) }
+                            let corners = [CGPoint(x: wx, y: wy), CGPoint(x: wx + effectiveStep, y: wy), CGPoint(x: wx + effectiveStep, y: wy + effectiveStep), CGPoint(x: wx, y: wy + effectiveStep)]
+                                .map { $0.applying(transform) }
                             path.addLines(corners)
                             path.closeSubpath()
                         case false: ()

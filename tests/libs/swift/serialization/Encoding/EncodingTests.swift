@@ -529,8 +529,7 @@ struct CaseEncodingTests {
         let decoder = JSONDecoder()
         let message = "Multiple button, candidates: A and B"
         let expected: JSONValue = .object([
-            "_tag": .string("SampleError"), "reason": .string("unmatched"), "message": .string("unmatched \(message)"), "recoverySuggestion": .string("choose"),
-            "values": .array([.string(message)]),
+            "_tag": .string("SampleError"), "reason": .string("unmatched"), "message": .string("unmatched \(message)"), "recoverySuggestion": .string("choose"), "values": .array([.string(message)]),
             "cause": .object([
                 "_tag": .string("SearchError"), "reason": .object(["_tag": .string("Ambiguous")]), "message": .string(message), "subject": .string("button"),
                 "candidates": .array([.string("A"), .string("B")])

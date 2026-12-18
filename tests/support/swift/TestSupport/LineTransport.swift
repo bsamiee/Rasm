@@ -14,9 +14,9 @@ package struct LineTransport: Sendable {
         (written, output) = AsyncStream.makeStream()
     }
 
-    package func write(_ line: Data) async throws {
+    package func write(_ line: Data) throws {
         try Task.checkCancellation()
-        return switch output.yield(line) {
+        switch output.yield(line) {
         case .enqueued: ()
         case .terminated: throw Errno.brokenPipe
         case .dropped: throw Errno.noBufferSpace

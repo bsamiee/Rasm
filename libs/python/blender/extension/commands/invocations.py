@@ -71,27 +71,10 @@ class Popup[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
     draw: Option[Callable[[bpy.types.UILayout, bpy.types.Context, Identity], None]] = NOTHING
 
     @classmethod
-    def dialog(
-        cls,
-        *,
-        width: int = 300,
-        title: str = "",
-        confirm_text: str = "",
-        cancel_default: bool = False,
-        text_ctxt: str = "",
-        translate: bool = True,
-    ) -> Self:
+    def dialog(cls, *, width: int = 300, title: str = "", confirm_text: str = "", cancel_default: bool = False, text_ctxt: str = "", translate: bool = True) -> Self:
         """Builds a Blender 5.4 properties dialog exposing `confirm_text` and `cancel_default`."""
         return cls(
-            call=partial(
-                bpy.types.WindowManager.invoke_props_dialog,
-                width=width,
-                title=title,
-                confirm_text=confirm_text,
-                cancel_default=cancel_default,
-                text_ctxt=text_ctxt,
-                translate=translate,
-            )
+            call=partial(bpy.types.WindowManager.invoke_props_dialog, width=width, title=title, confirm_text=confirm_text, cancel_default=cancel_default, text_ctxt=text_ctxt, translate=translate)
         )
 
     @classmethod
@@ -113,33 +96,13 @@ class Popup[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
     ) -> Self:
         """Builds a Blender 5.4 `invoke_confirm` dialog with explicit `title`, `message`, `confirm_text`, and `icon`."""
         return cls(
-            call=partial(
-                bpy.types.WindowManager.invoke_confirm,
-                title=title,
-                message=message,
-                confirm_text=confirm_text,
-                icon=icon,
-                text_ctxt=text_ctxt,
-                translate=translate,
-            ),
-            message=dynamic_message,
+            call=partial(bpy.types.WindowManager.invoke_confirm, title=title, message=message, confirm_text=confirm_text, icon=icon, text_ctxt=text_ctxt, translate=translate), message=dynamic_message
         )
 
     @classmethod
-    def popover(
-        cls,
-        draw: Callable[[bpy.types.UILayout, bpy.types.Context, Identity], None],
-        /,
-        *,
-        ui_units_x: int = 0,
-        from_active_button: bool = False,
-        auto_keymap: bool = False,
-    ) -> Self:
+    def popover(cls, draw: Callable[[bpy.types.UILayout, bpy.types.Context, Identity], None], /, *, ui_units_x: int = 0, from_active_button: bool = False, auto_keymap: bool = False) -> Self:
         """Builds a Blender 5.4 `WindowManager.popover` exposing `auto_keymap`."""
-        return cls(
-            call=partial(bpy.types.WindowManager.popover, ui_units_x=ui_units_x, from_active_button=from_active_button, auto_keymap=auto_keymap),
-            draw=Some(draw),
-        )
+        return cls(call=partial(bpy.types.WindowManager.popover, ui_units_x=ui_units_x, from_active_button=from_active_button, auto_keymap=auto_keymap), draw=Some(draw))
 
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
         """Derives the class invoking the bound host function."""

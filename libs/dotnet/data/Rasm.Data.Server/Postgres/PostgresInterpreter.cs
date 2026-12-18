@@ -231,16 +231,20 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 from saved in IO.liftAsync(env => session.SaveChangesAsync(env.Token).ToUnit())
                 select Receipt(built[^1]), stream));
 
-        IO<StreamAction> Append(IDocumentSession session, IEvent[] built) => IO.lift(() => stream.Switch(id => session.Events.Append(id, built), key => session.Events.Append(key, built)));
+        IO<StreamAction> Append(IDocumentSession session, IEvent[] built) => IO.lift(() => stream.Switch(state: (session.Events, Built: built),
+            guid: static (state, id) => state.Events.Append(id, state.Built),
+            @string: static (state, key) => state.Events.Append(key, state.Built)));
 
         return when.Match(
             Some: stated => stated switch {
                 Precondition.Absent => Save((session, built) => IO.lift(() =>
-                    stream.Switch(id => session.Events.StartStream(id, built), key => session.Events.StartStream(key, built)))),
+                    stream.Switch(state: (session.Events, Built: built),
+                        guid: static (state, id) => state.Events.StartStream(id, state.Built),
+                        @string: static (state, key) => state.Events.StartStream(key, state.Built)))),
                 Precondition.Exists => Save((session, built) =>
-                    from state in IO.liftAsync(env => stream.Switch(
-                        id => session.Events.FetchStreamStateAsync(id, env.Token),
-                        key => session.Events.FetchStreamStateAsync(key, env.Token)))
+                    from state in IO.liftAsync(env => stream.Switch(state: (session.Events, env.Token),
+                        guid: static (held, id) => held.Events.FetchStreamStateAsync(id, held.Token),
+                        @string: static (held, key) => held.Events.FetchStreamStateAsync(key, held.Token)))
                     from present in guard<Error>(state is not null, () => Fault.Of(DataReason.NotFound, (Stream: stream, When: stated)))
                     from added in Append(session, built)
                     select added),
@@ -248,7 +252,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                     from valid in Fault.Unless(version >= 0 && version <= long.MaxValue - events.Count, DataReason.Invalid, (Stream: stream, When: stated))
                     let expected = version + events.Count
                     from plan in Save((session, built) => IO.lift(() =>
-                        stream.Switch(id => session.Events.Append(id, expected, built), key => session.Events.Append(key, expected, built))))
+                        stream.Switch(state: (session.Events, Expected: expected, Built: built),
+                            guid: static (state, id) => state.Events.Append(id, state.Expected, state.Built),
+                            @string: static (state, key) => state.Events.Append(key, state.Expected, state.Built))))
                     select plan | @catch(DataReason.Taken.IsCauseOf, error =>
                         IO.fail<IO<StreamReceipt>>(Fault.Of(DataReason.Conflict, (Stream: stream, When: stated), inner: error))),
                 Precondition.Matching => Fault.Of(DataReason.Unsupported, (Stream: stream, When: stated)),
@@ -311,9 +317,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             .Fold(
                 stream.Fold(
                     session.Events.QueryAllRawEvents(),
-                    static (IQueryable<IEvent> rows, StreamKey key) => key.Switch(
-                        id => rows.Where(recorded => recorded.StreamId == id),
-                        text => rows.Where(recorded => recorded.StreamKey == text))),
+                    static (IQueryable<IEvent> rows, StreamKey key) => key.Switch(state: rows,
+                        guid: static (query, id) => query.Where(recorded => recorded.StreamId == id),
+                        @string: static (query, text) => query.Where(recorded => recorded.StreamKey == text))),
                 static (rows, types) => rows.Where(recorded => recorded.EventTypesAre(types)));
 
     private static StreamKey Streamed(IEvent recorded) => recorded.StreamKey is { } text ? new StreamKey(text) : new StreamKey(recorded.StreamId);

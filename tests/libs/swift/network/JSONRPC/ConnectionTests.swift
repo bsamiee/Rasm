@@ -90,11 +90,8 @@ private struct Peer: Sendable {
         expectNoDifference(failure.reason[case: \.refused]?.code, -32_602)
     }
 
-    @Test(
-        arguments: [
-            #""jsonrpc":"1.0","result":5"#, #""jsonrpc":"2.0""#, #""jsonrpc":"2.0","result":5,"error":{"code":-32603,"message":"Internal error"}"#
-        ]) func refusesAReplyThatIsNoJSONRPC2Response(fields: String) async throws
-    {
+    @Test(arguments: [#""jsonrpc":"1.0","result":5"#, #""jsonrpc":"2.0""#, #""jsonrpc":"2.0","result":5,"error":{"code":-32603,"message":"Internal error"}"#])
+    func refusesAReplyThatIsNoJSONRPC2Response(fields: String) async throws {
         let failure = try await #require(throws: JSONRPCError.self) {
             try await Peer.connect { connection, peer in
                 async let answer = connection.request(.sum)
@@ -168,11 +165,8 @@ private struct Peer: Sendable {
         try await Peer.connect { connection, peer in
             let progress = connection.subscribe(.progress, to: [String: Int].self)
             let sum = connection.subscribe(.sum, to: [String: Int].self)
-            [
-                #"{"jsonrpc":"2.0","method":"progress","params":{"done":4}}"#,
-                #"{"jsonrpc":"2.0","method":"sum","params":{"total":17}}"#,
-                #"{"jsonrpc":"2.0","method":"progress","params":{"done":9}}"#
-            ].forEach { line in peer.incoming.yield(Data((line + "\n").utf8)) }
+            [#"{"jsonrpc":"2.0","method":"progress","params":{"done":4}}"#, #"{"jsonrpc":"2.0","method":"sum","params":{"total":17}}"#, #"{"jsonrpc":"2.0","method":"progress","params":{"done":9}}"#]
+                .forEach { line in peer.incoming.yield(Data((line + "\n").utf8)) }
             peer.incoming.finish(throwing: reset)
 
             _ = await connection.waitUntilClosed()

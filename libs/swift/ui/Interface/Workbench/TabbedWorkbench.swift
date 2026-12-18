@@ -266,11 +266,9 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).restoresLayout(restore).onChange(
                 of: pinned, initial: true
             ) { _, current in self.pinned = current }
-        }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in mounts.retain(ids) }.onChange(of: visibleTabIDs, initial: true) {
-            _, visible in mounts.pruneDetached(keeping: visible)
-        }.onChange(of: Set(layout.groups.keys)) { _, panes in
-            tabSplits = tabSplits.filter { pane, _ in panes.contains(pane) }
-        }
+        }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in mounts.retain(ids) }.onChange(of: visibleTabIDs, initial: true) { _, visible in
+            mounts.pruneDetached(keeping: visible)
+        }.onChange(of: Set(layout.groups.keys)) { _, panes in tabSplits = tabSplits.filter { pane, _ in panes.contains(pane) } }
     }
 
     private func groupView(_ pane: Pane, entries: [UUID: Subview]) -> some View {
@@ -377,8 +375,8 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                         Task { await close(tab.id, panel: panel) }
                     } label: {
                         Image(systemName: "xmark").accessibilityLabel(Text(WorkbenchStrings.closeNamed(String(localized: name))))
-                    }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled()
-                        .focusVisibleRing(isFocused: focusedTabControl == .close(tab.id), tier: .pill).disabled(closing.contains(tab.id))
+                    }.buttonStyle(.plain).focused($focusedTabControl, equals: .close(tab.id)).focusEffectDisabled().focusVisibleRing(isFocused: focusedTabControl == .close(tab.id), tier: .pill)
+                        .disabled(closing.contains(tab.id))
             }.font(theme.typography.caption).foregroundStyle(isTabActive ? theme.colors.primary : theme.colors.secondary).opacity(appearsActive ? 1 : theme.controls.inactiveOpacity).padding(
                 .horizontal, metrics.tabHorizontalPadding ?? theme.spacing.sm
             ).padding(.vertical, metrics.tabVerticalPadding ?? theme.spacing.xs).background(

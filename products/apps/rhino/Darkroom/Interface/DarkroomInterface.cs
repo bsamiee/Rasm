@@ -67,9 +67,9 @@ internal static class DarkroomInterface {
                 Focused = look.Query,
             };
         }))) with {
-            Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
-            Shown = static room => !room.RenderingPreview && room.View.Naming.IsNone,
-        };
+        Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
+        Shown = static room => !room.RenderingPreview && room.View.Naming.IsNone,
+    };
 
     public static Interface<DarkroomState> Definition { get; } = new(
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Render"), EffectRows.Render) {

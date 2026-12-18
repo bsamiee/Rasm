@@ -166,8 +166,7 @@ private func cause(of reply: JSONValue) -> (id: JSONValue?, reasons: [[String: J
         async let server: Void = {
             defer { transport.finishWriting() }
             try await Server.serve(
-                reading: transport.lines, writing: transport.write, onDrop: { Issue.record($0) },
-                { (request: WideRequest) in .value([request.wide.description, request.absent?.description]) })
+                reading: transport.lines, writing: transport.write, onDrop: { Issue.record($0) }, { (request: WideRequest) in .value([request.wide.description, request.absent?.description]) })
         }()
         defer { transport.input.finish() }
         let call = #"{"jsonrpc":"2.0","id":1,"method":"wide","params":18446744073709551617}"#

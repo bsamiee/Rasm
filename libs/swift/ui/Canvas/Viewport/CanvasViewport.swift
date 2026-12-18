@@ -186,8 +186,7 @@ public struct CanvasViewport: Equatable, Sendable {
     public func centering(on worldPoint: CGPoint, at anchor: CGPoint? = nil, scale requestedScale: CGFloat? = nil) -> Self {
         let targetScale = requestedScale.map { min(max($0, scaleRange.lowerBound), scaleRange.upperBound) } ?? scale
         let viewportAnchor = anchor.flatMap { $0.isFinite ? $0 : nil } ?? center
-        return worldPoint.isFinite && targetScale.isFinite && targetScale > 0
-            ? (placing(worldPoint, at: viewportAnchor, scale: targetScale, rotation: rotation, followsFit: false) ?? self) : self
+        return worldPoint.isFinite && targetScale.isFinite && targetScale > 0 ? (placing(worldPoint, at: viewportAnchor, scale: targetScale, rotation: rotation, followsFit: false) ?? self) : self
     }
 
     // --- [NAVIGATION]

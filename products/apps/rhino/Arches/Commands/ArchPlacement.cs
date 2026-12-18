@@ -146,8 +146,10 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
     public (ArchState State, Seq<PlacementRefusal> Refusals) Proportioned(Arch arch) {
         Option<ArchRing> ring = Stones ? Some(Ring.Sized(arch.Length, Metres)) : None;
         ArchState bare = new(arch with {
-            Row = Row, Stilt = StiltRatio * arch.Length,
-            Wall = None, Ring = ring.Map(stones => PickedWall.Filter(_ => Opening).Map(held => stones with { Depth = held.Depth }).IfNone(stones)),
+            Row = Row,
+            Stilt = StiltRatio * arch.Length,
+            Wall = None,
+            Ring = ring.Map(stones => PickedWall.Filter(_ => Opening).Map(held => stones with { Depth = held.Depth }).IfNone(stones)),
         }, Beside, Metres);
         return ArchPlacement.DimensionOrder.Choose(key => Edits.Find(key))
             .Filter(edit => !(Opening && Wall.IsSome) || edit.Key != ArchGuides.Depth.Key)
@@ -216,7 +218,9 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
     public ArchState Risen(PlacementSite.Span site) => site.State with {
         Arch = Dressed(site.State.Arch with { Shape = Standing, Span = site.Draft.Span }),
         Draft = site.Draft with {
-            Picks = site.Draft.Picks.Add(site.Draft.Turned ? site.Draft.Span.Start : site.Draft.Span.End), Named = Named, Dressed = Dressed,
+            Picks = site.Draft.Picks.Add(site.Draft.Turned ? site.Draft.Span.Start : site.Draft.Span.End),
+            Named = Named,
+            Dressed = Dressed,
         },
     };
 }
@@ -391,8 +395,8 @@ internal static class ArchPlacement {
         }, pick => IO.lift(ArchGround.Of(pick))
             .Map(ground => stage with { Site = Some<PlacementSite>(new PlacementSite.Springing(ground)) })
             .Bind(grounded => IO.lift(grounded.Begun).Map(StageStep<Placing, PlacedArch> (_) => new StageStep<Placing, PlacedArch>.Next(grounded)))) with {
-                Options = PromptOptions.Choose("FromLine", _ => FromLine(run, stage)),
-            };
+            Options = PromptOptions.Choose("FromLine", _ => FromLine(run, stage)),
+        };
 
     private static IO<StageStep<Placing, PlacedArch>> FromLine(CommandRun run, Placing stage)
         => (from tolerance in IO.lift(() => run.Document.ModelAbsoluteTolerance)

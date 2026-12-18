@@ -99,12 +99,12 @@ public sealed record PlugInDefinition {
            from body in IO.lift(static () => Session.Assembly)
            from dependencies in toSeq(Dependencies.Distinct()).MapM(static reference => InstalledPlugIns.Load(reference, new LoadOptions()))
            let root = HostLifecycle.PackageFolder().ToOption() || FilePath.From(body.Location).ToOption().Map(static file => file.Folder)
-           from folders in IO.lift(AssemblyFolders.Traverse(K<Fin, FolderPath> (folder) => folder switch {
-               OutputFolder.Absolute { Folder: var absolute } => Fin.Succ(absolute),
+           from folders in AssemblyFolders.MapM(folder => IO.lift<FolderPath>(folder switch {
+               OutputFolder.Absolute { Folder: var absolute } => absolute,
                OutputFolder.BesideDocument { Segments: var segments } => root
                    .ToFin(Fault.Of(RhinoReason.Missing, folder))
                    .Bind(baseFolder => FolderPath.From(Path.Join([baseFolder.To(), .. segments.Map(static segment => segment.To())]))),
-           }).As())
+           }))
            from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
            from scanned in Registrations.Register(plugIn, body, registered)
            from endpoints in ComputeEndpoint.Register(Endpoints)

@@ -104,8 +104,8 @@ public static class CommandInvocation {
                                         or (Correlation.Active, CommandPhase.Ended)
                                         or (Correlation.Finished or Correlation.Closed, CommandPhase.Begun or CommandPhase.Ended) => held,
                                 })))
-                            from submitted in IO.lift(bool () => SubmitRaw(open, macro, checkedCall.Text, display, echo))
-                            from result in IO.lift(Fin<InvocationOutcome> () => (submitted, state.Value) switch {
+                            from submitted in IO.lift(() => SubmitRaw(open, macro, checkedCall.Text, display, echo))
+                            from result in IO.lift<InvocationOutcome>((submitted, state.Value) switch {
                                 (true or false, Correlation.Closed) => Fault.Of(RhinoReason.Unavailable, serial),
                                 (false, Correlation.Waiting or Correlation.Active or Correlation.Finished) => Fault.Of(RhinoReason.Declined, macro.Command),
                                 (true, Correlation.Finished { Result: var ended }) => new InvocationOutcome.Completed(targetId, serial, ended),

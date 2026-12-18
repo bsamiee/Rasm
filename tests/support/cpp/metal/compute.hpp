@@ -378,9 +378,9 @@ public:
             const auto source = [&] -> std::expected<id<MTLTexture>, Compute_error> {
                 const bool readable = texture != nil && texture.device == device() && texture.storageMode == MTLStorageModeShared && !texture.framebufferOnly;
                 const bool slice_matches = slice ? texture.textureType == MTLTextureType2DArray && *slice < texture.arrayLength : texture.textureType == MTLTextureType2D;
-                return !readable ? failure(Compute_failure::readback, "Expected a shared CPU-readable texture on the harness device")
-                                 : !slice_matches ? failure(Compute_failure::readback, "Expected a 2D texture or an explicit in-range slice of a 2D array texture")
-                                                  : std::expected<id<MTLTexture>, Compute_error>{texture};
+                return !readable        ? failure(Compute_failure::readback, "Expected a shared CPU-readable texture on the harness device")
+                       : !slice_matches ? failure(Compute_failure::readback, "Expected a 2D texture or an explicit in-range slice of a 2D array texture")
+                                        : std::expected<id<MTLTexture>, Compute_error>{texture};
             };
             return source().and_then([&](id<MTLTexture> image) -> std::expected<std::vector<T>, Compute_error> {
                 const auto region = MTLRegionMake2D(0U, 0U, image.width, image.height);
@@ -390,8 +390,8 @@ public:
                           : [image getBytes:destination.data() bytesPerRow:layout->row_bytes fromRegion:region mipmapLevel:0U];
                 };
                 return layout && (std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, *layout))
-                         ? readback<T>(layout->required_bytes, copy)
-                         : failure(Compute_failure::readback, "Texture format or dimensions do not match the requested element layout");
+                           ? readback<T>(layout->required_bytes, copy)
+                           : failure(Compute_failure::readback, "Texture format or dimensions do not match the requested element layout");
             });
         }
     }
@@ -414,9 +414,8 @@ private:
             std::invoke(std::move(copy), std::as_writable_bytes(std::span{output}));
             return std::expected<std::vector<T>, Compute_error>{std::move(output)};
         };
-        return byte_count % sizeof(T) == 0U && count != 0U && count <= std::vector<T>{}.max_size()
-                 ? copy_elements()
-                 : failure(Compute_failure::readback, "Output byte count cannot be represented as complete elements");
+        return byte_count % sizeof(T) == 0U && count != 0U && count <= std::vector<T>{}.max_size() ? copy_elements()
+                                                                                                   : failure(Compute_failure::readback, "Output byte count cannot be represented as complete elements");
     }
 
     struct Footprint {

@@ -52,7 +52,7 @@ public struct GraphConnectionPolicy<PortKind: Hashable & Sendable>: Sendable {
 
     public init(
         allowsSelfLinks: Bool = false, allowsCycles: Bool = false, allowsParallelEdges: Bool = false,
-        areKindsCompatible: @escaping @Sendable (PortKind, PortKind) -> Bool = { $0 == $1 }
+        areKindsCompatible: @escaping @Sendable (PortKind, PortKind) -> Bool = { lhs, rhs in lhs == rhs }
     ) {
         self.allowsSelfLinks = allowsSelfLinks
         self.allowsCycles = allowsCycles
@@ -71,9 +71,7 @@ public struct GraphNodeSpec<NodeID: Hashable & Sendable, PortID: Hashable & Send
     public var isPinned: Bool
     public var isObstacle: Bool
 
-    public init(
-        id: NodeID, frame: CGRect, ports: [GraphPortDescriptor<PortID, PortKind>] = [], groupID: UUID? = nil, isPinned: Bool = false, isObstacle: Bool = true
-    ) {
+    public init(id: NodeID, frame: CGRect, ports: [GraphPortDescriptor<PortID, PortKind>] = [], groupID: UUID? = nil, isPinned: Bool = false, isObstacle: Bool = true) {
         self.id = id
         self.frame = frame.standardized
         self.ports = ports
@@ -92,9 +90,7 @@ public struct GraphEdgeSpec<EdgeID: Hashable & Sendable, NodeID: Hashable & Send
     public var relays: [CGPoint]
     public var style: GraphEdgeStyle
 
-    public init(
-        id: EdgeID, sourceNodeID: NodeID, sourcePortID: PortID, targetNodeID: NodeID, targetPortID: PortID, relays: [CGPoint] = [], style: GraphEdgeStyle = .obstacleAware()
-    ) {
+    public init(id: EdgeID, sourceNodeID: NodeID, sourcePortID: PortID, targetNodeID: NodeID, targetPortID: PortID, relays: [CGPoint] = [], style: GraphEdgeStyle = .obstacleAware()) {
         self.id = id
         self.sourceNodeID = sourceNodeID
         self.sourcePortID = sourcePortID
@@ -112,7 +108,7 @@ public struct GraphGroup<NodeID: Hashable & Sendable>: Equatable, Identifiable, 
     public var padding: CGFloat
     public var isCollapsed: Bool
 
-    public init(id: UUID = UUID(), title: LocalizedStringResource, memberNodeIDs: Set<NodeID> = [], padding: CGFloat = 20, isCollapsed: Bool = false) {
+    public init(title: LocalizedStringResource, id: UUID = UUID(), memberNodeIDs: Set<NodeID> = [], padding: CGFloat = 20, isCollapsed: Bool = false) {
         self.id = id
         self.title = title
         self.memberNodeIDs = memberNodeIDs
@@ -121,9 +117,7 @@ public struct GraphGroup<NodeID: Hashable & Sendable>: Equatable, Identifiable, 
     }
 }
 
-public struct GraphModel<
-    NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable
->: Equatable, Sendable {
+public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable>: Equatable, Sendable {
     public struct Snapshot: Equatable, Sendable {
         public let nodes: [GraphNodeSpec<NodeID, PortID, PortKind>]
         public let edges: [GraphEdgeSpec<EdgeID, NodeID, PortID>]
@@ -153,16 +147,16 @@ public struct GraphModel<
     private var redoStack: [Snapshot] = []
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.layoutDirection == rhs.layoutDirection && lhs.undoLimit == rhs.undoLimit
-            && lhs.currentSnapshot() == rhs.currentSnapshot() && lhs.undoStack == rhs.undoStack && lhs.redoStack == rhs.redoStack
+        lhs.layoutDirection == rhs.layoutDirection && lhs.undoLimit == rhs.undoLimit && lhs.currentSnapshot() == rhs.currentSnapshot() && lhs.undoStack == rhs.undoStack
+            && lhs.redoStack == rhs.redoStack
     }
 
     public init(
-        nodes: [GraphNodeSpec<NodeID, PortID, PortKind>] = [], edges: [GraphEdgeSpec<EdgeID, NodeID, PortID>] = [], groups: [GraphGroup<NodeID>] = [],
-        selection: Set<NodeID> = [], selectedEdges: Set<EdgeID> = [], pinnedNodes: Set<NodeID> = [], focusedNodeID: NodeID? = nil, focusedPortID: PortID? = nil,
-        layoutDirection: LayoutDirection = .leftToRight, undoLimit: Int = 64
+        nodes: [GraphNodeSpec<NodeID, PortID, PortKind>] = [], edges: [GraphEdgeSpec<EdgeID, NodeID, PortID>] = [], groups: [GraphGroup<NodeID>] = [], selection: Set<NodeID> = [],
+        selectedEdges: Set<EdgeID> = [], pinnedNodes: Set<NodeID> = [], focusedNodeID: NodeID? = nil, focusedPortID: PortID? = nil, layoutDirection: LayoutDirection = .leftToRight, undoLimit: Int = 64
     ) {
-        self.nodeStorage = OrderedDictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let nodesByID = OrderedDictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        self.nodeStorage = nodesByID
         self.edgeStorage = OrderedDictionary(uniqueKeysWithValues: edges.map { ($0.id, $0) })
         self.groupStorage = OrderedDictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
         self.layoutDirection = layoutDirection
@@ -171,13 +165,14 @@ public struct GraphModel<
         self.pinnedNodes = pinnedNodes.union(explicitPinned).intersection(Set(nodes.map(\.id)))
         self.selection = selection.intersection(Set(nodes.map(\.id)))
         self.selectedEdges = selectedEdges.intersection(Set(edges.map(\.id)))
-        self.focusedNodeID = focusedNodeID.flatMap { nodeStorage[$0] != nil ? $0 : nil }
-        self.portOwners = Self.buildPortOwners(from: nodeStorage)
-        self.focusedPortID = focusedPortID.flatMap { portOwners[$0] != nil ? $0 : nil }
+        self.focusedNodeID = focusedNodeID.flatMap { id in nodesByID[id] != nil ? id : nil }
+        let owners = Self.buildPortOwners(from: nodesByID)
+        self.portOwners = owners
+        self.focusedPortID = focusedPortID.flatMap { id in owners[id] != nil ? id : nil }
         self.nodeIndex = SpatialIndex(nodes.map { ($0.id, $0.frame) })
-        let placements = Self.buildPortPlacements(from: nodeStorage, layoutDirection: layoutDirection, overrides: [:])
+        let placements = Self.buildPortPlacements(from: nodesByID, layoutDirection: layoutDirection, overrides: [:])
         self.portPlacements = placements
-        self.portIndex = SpatialIndex(points: placements.sorted { $0.key < $1.key }.map { ($0.key, $0.value.center) })
+        self.portIndex = SpatialIndex(points: placements.sorted { lhs, rhs in lhs.key < rhs.key }.map { ($0.key, $0.value.center) })
     }
 
     public var nodes: [GraphNodeSpec<NodeID, PortID, PortKind>] { Array(nodeStorage.values) }
@@ -192,19 +187,13 @@ public struct GraphModel<
     public func ownerNodeID(for portID: PortID) -> NodeID? { portOwners[portID]?.nodeID }
     public func portDescriptor(for portID: PortID) -> GraphPortDescriptor<PortID, PortKind>? { portOwners[portID]?.descriptor }
 
-    public func edgeCount(for portID: PortID) -> Int {
-        edgeStorage.values.reduce(0) { count, edge in count + (edge.sourcePortID == portID || edge.targetPortID == portID ? 1 : 0) }
-    }
+    public func edgeCount(for portID: PortID) -> Int { edgeStorage.values.reduce(0) { count, edge in count + (edge.sourcePortID == portID || edge.targetPortID == portID ? 1 : 0) } }
 
-    public func incidentEdgeIDs(for nodeID: NodeID) -> [EdgeID] {
-        edgeStorage.values.filter { $0.sourceNodeID == nodeID || $0.targetNodeID == nodeID }.map(\.id)
-    }
+    public func incidentEdgeIDs(for nodeID: NodeID) -> [EdgeID] { edgeStorage.values.filter { $0.sourceNodeID == nodeID || $0.targetNodeID == nodeID }.map(\.id) }
 
     public func groupBounds(for group: GraphGroup<NodeID>) -> CGRect? {
         let rects = group.memberNodeIDs.compactMap { nodeStorage[$0]?.frame }
-        return rects.first.map { first in
-            rects.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -group.padding, dy: -group.padding)
-        }
+        return rects.first.map { first in rects.dropFirst().reduce(first) { bounds, rect in bounds.union(rect) }.insetBy(dx: -group.padding, dy: -group.padding) }
     }
 
     // --- [VALIDATION]
@@ -229,9 +218,7 @@ public struct GraphModel<
                 case true: return .failure(.selfLinkDisallowed)
                 case false: ()
                 }
-                let duplicate = edgeStorage.values.contains { edge in
-                    edge.sourcePortID == sourcePortID && edge.targetPortID == targetPortID
-                }
+                let duplicate = edgeStorage.values.contains { edge in edge.sourcePortID == sourcePortID && edge.targetPortID == targetPortID }
                 switch !policy.allowsParallelEdges && duplicate {
                 case true: return .failure(.duplicateEdge)
                 case false: ()
@@ -276,8 +263,7 @@ public struct GraphModel<
     // --- [MUTATIONS]
 
     @discardableResult public mutating func connect(
-        id: EdgeID, from firstPortID: PortID, to secondPortID: PortID, style: GraphEdgeStyle = .obstacleAware(), relays: [CGPoint] = [],
-        policy: GraphConnectionPolicy<PortKind> = .standard
+        id: EdgeID, from firstPortID: PortID, to secondPortID: PortID, style: GraphEdgeStyle = .obstacleAware(), relays: [CGPoint] = [], policy: GraphConnectionPolicy<PortKind> = .standard
     ) -> GraphConnectionResult<EdgeID, NodeID, PortID> {
         switch validateConnection(from: firstPortID, to: secondPortID, policy: policy) {
         case .failure(let rejection): return .rejected(rejection)
@@ -419,10 +405,10 @@ public struct GraphModel<
         let visibleSet = Set(visibleEntries.map(\.id))
         let retainedIDs = pinnedNodes.union(selection).union(focusedNodeID.map { [$0] } ?? [])
         let extras = retainedIDs.subtracting(visibleSet).compactMap { id in nodeIndex.entries.first { $0.id == id } }
-        return (visibleEntries + extras).sorted { $0.order < $1.order }.map(\.id)
+        return (visibleEntries + extras).sorted { lhs, rhs in lhs.order < rhs.order }.map(\.id)
     }
 
-    public func visibleEdgeIDs(in viewport: CanvasViewport, margin: CGFloat = 96, routeCache: GraphRouteCache<EdgeID>) -> [EdgeID] {
+    public func visibleEdgeIDs(in viewport: CanvasViewport, routeCache: GraphRouteCache<EdgeID>, margin: CGFloat = 96) -> [EdgeID] {
         let worldRect = viewport.visibleWorldBounds(margin: margin)
         switch worldRect.isNull {
         case true: return []
@@ -434,10 +420,8 @@ public struct GraphModel<
                     ?? {
                         switch (portPlacements[edge.sourcePortID], portPlacements[edge.targetPortID]) {
                         case (let from?, let to?):
-                            CGRect(
-                                x: min(from.center.x, to.center.x), y: min(from.center.y, to.center.y), width: abs(to.center.x - from.center.x),
-                                height: abs(to.center.y - from.center.y)
-                            ).insetBy(dx: -32, dy: -32)
+                            CGRect(x: min(from.center.x, to.center.x), y: min(from.center.y, to.center.y), width: abs(to.center.x - from.center.x), height: abs(to.center.y - from.center.y)).insetBy(
+                                dx: -32, dy: -32)
                         default: nil
                         }
                     }()
@@ -446,24 +430,18 @@ public struct GraphModel<
         }
     }
 
-    public func routeRequest(
-        for edge: GraphEdgeSpec<EdgeID, NodeID, PortID>, edgeStyle: GraphStyle.Edge = .standard, previewOrigins: [NodeID: CGPoint] = [:]
-    ) -> GraphRouteRequest? {
+    public func routeRequest(for edge: GraphEdgeSpec<EdgeID, NodeID, PortID>, edgeStyle: GraphStyle.Edge = .standard, previewOrigins: [NodeID: CGPoint] = [:]) -> GraphRouteRequest? {
         let sourceGeometry = resolvedPortGeometry(for: edge.sourcePortID, previewOrigins: previewOrigins)
         let targetGeometry = resolvedPortGeometry(for: edge.targetPortID, previewOrigins: previewOrigins)
         switch (sourceGeometry, targetGeometry) {
         case (let from?, let to?):
-            let corridor = CGRect(
-                x: min(from.center.x, to.center.x), y: min(from.center.y, to.center.y), width: abs(to.center.x - from.center.x), height: abs(to.center.y - from.center.y)
-            ).insetBy(dx: -max(120, edgeStyle.obstacleClearance * 6), dy: -max(120, edgeStyle.obstacleClearance * 6))
+            let corridor = CGRect(x: min(from.center.x, to.center.x), y: min(from.center.y, to.center.y), width: abs(to.center.x - from.center.x), height: abs(to.center.y - from.center.y)).insetBy(
+                dx: -max(120, edgeStyle.obstacleClearance * 6), dy: -max(120, edgeStyle.obstacleClearance * 6))
             let nearbyNodes = nodeIndex.entriesIntersecting(corridor)
             let obstacles: [CGRect] = nearbyNodes.compactMap { entry in
                 switch entry.id != edge.sourceNodeID && entry.id != edge.targetNodeID {
                 case false: nil
-                case true:
-                    nodeStorage[entry.id].flatMap { spec in
-                        spec.isObstacle ? previewOrigins[spec.id].map { CGRect(origin: $0, size: spec.frame.size) } ?? spec.frame : nil
-                    }
+                case true: nodeStorage[entry.id].flatMap { spec in spec.isObstacle ? previewOrigins[spec.id].map { CGRect(origin: $0, size: spec.frame.size) } ?? spec.frame : nil }
                 }
             }
             return GraphRouteRequest(
@@ -474,8 +452,8 @@ public struct GraphModel<
     }
 
     public func snapPort(
-        near viewportPoint: CGPoint, from sourcePortID: PortID, in viewport: CanvasViewport, retaining lockedPortID: PortID? = nil,
-        policy: GraphConnectionPolicy<PortKind> = .standard, radii: ClosedRange<CGFloat> = GraphStyle.Port.standard.snapViewportRadii
+        near viewportPoint: CGPoint, from sourcePortID: PortID, in viewport: CanvasViewport, retaining lockedPortID: PortID? = nil, policy: GraphConnectionPolicy<PortKind> = .standard,
+        radii: ClosedRange<CGFloat> = GraphStyle.Port.standard.snapViewportRadii
     ) -> (portID: PortID, geometry: GraphPortGeometry)? {
         let worldPoint = viewportPoint.applying(viewport.viewportToWorld)
         let worldRadius = radii.upperBound / max(0.001, viewport.scale)
@@ -492,7 +470,7 @@ public struct GraphModel<
             }
         }
         let retained = lockedPortID.flatMap { id in projected.first { $0.id == id && $0.distance <= radii.upperBound } }
-        let captured = projected.filter { $0.distance <= radii.lowerBound }.min { ($0.distance, $0.id) < ($1.distance, $1.id) }
+        let captured = projected.filter { $0.distance <= radii.lowerBound }.min { lhs, rhs in (lhs.distance, lhs.id) < (rhs.distance, rhs.id) }
         let chosen = retained.flatMap { active in captured.map { candidate in candidate.distance + 2 < active.distance ? candidate : active } ?? active } ?? captured
         return chosen.map { ($0.id, $0.geometry) }
     }
@@ -545,9 +523,7 @@ public struct GraphModel<
     }
 
     private func currentSnapshot() -> Snapshot {
-        Snapshot(
-            nodes: nodes, edges: edges, groups: groups, selection: selection, selectedEdges: selectedEdges, pinnedNodes: pinnedNodes, focusedNodeID: focusedNodeID,
-            focusedPortID: focusedPortID)
+        Snapshot(nodes: nodes, edges: edges, groups: groups, selection: selection, selectedEdges: selectedEdges, pinnedNodes: pinnedNodes, focusedNodeID: focusedNodeID, focusedPortID: focusedPortID)
     }
 
     private mutating func pushUndoSnapshot() {
@@ -572,14 +548,11 @@ public struct GraphModel<
         nodeIndex = SpatialIndex(snapshot.nodes.map { ($0.id, $0.frame) })
         let placements = Self.buildPortPlacements(from: nodeStorage, layoutDirection: layoutDirection, overrides: [:])
         portPlacements = placements
-        portIndex = SpatialIndex(points: placements.sorted { $0.key < $1.key }.map { ($0.key, $0.value.center) })
+        portIndex = SpatialIndex(points: placements.sorted { lhs, rhs in lhs.key < rhs.key }.map { ($0.key, $0.value.center) })
     }
 
-    private static func buildPortOwners(
-        from nodes: OrderedDictionary<NodeID, GraphNodeSpec<NodeID, PortID, PortKind>>
-    ) -> [PortID: (nodeID: NodeID, descriptor: GraphPortDescriptor<PortID, PortKind>)] {
-        Dictionary(uniqueKeysWithValues: nodes.values.flatMap { spec in spec.ports.map { port in (port.id, (spec.id, port)) } })
-    }
+    private static func buildPortOwners(from nodes: OrderedDictionary<NodeID, GraphNodeSpec<NodeID, PortID, PortKind>>) -> [PortID: (nodeID: NodeID, descriptor: GraphPortDescriptor<PortID, PortKind>)]
+    { Dictionary(uniqueKeysWithValues: nodes.values.flatMap { spec in spec.ports.map { port in (port.id, (spec.id, port)) } }) }
 
     private static func buildPortPlacements(
         from nodes: OrderedDictionary<NodeID, GraphNodeSpec<NodeID, PortID, PortKind>>, layoutDirection: LayoutDirection, overrides: [PortID: GraphPortPlacement]
@@ -698,9 +671,7 @@ public struct GraphNode<ContextMenuContent: View>: View {
     }
 }
 
-public struct GraphOverview<
-    NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable
->: View {
+public struct GraphOverview<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable>: View {
     @Environment(\.graphStyle) private var graphStyle
     @Environment(\.resolvedTheme) private var resolvedTheme
     private let model: GraphModel<NodeID, PortID, EdgeID, PortKind>
@@ -742,8 +713,7 @@ public struct GraphOverview<
             default: ()
             }
         }.frame(width: size.width, height: size.height).background(resolvedTheme.palette[.panel].swiftUIColor, in: shape).hairlineBorder(resolvedTheme.palette[.border].swiftUIColor, in: shape)
-            .contentShape(Rectangle())
-            .gesture(
+            .contentShape(Rectangle()).gesture(
                 DragGesture(minimumDistance: 0).onChanged { value in
                     switch model.contentBounds.map({ $0.insetBy(dx: -40, dy: -40) }) {
                     case let bounds? where bounds.isFiniteNonEmpty && size.width > 0 && size.height > 0:
@@ -759,9 +729,7 @@ public struct GraphOverview<
     }
 }
 
-public struct GraphCanvas<
-    NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable, NodeContent: View
->: View {
+public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comparable & Hashable & Sendable, EdgeID: Hashable & Sendable, PortKind: Hashable & Sendable, NodeContent: View>: View {
     private struct DraggingNode {
         let id: NodeID
         let startOrigin: CGPoint
@@ -817,19 +785,21 @@ public struct GraphCanvas<
         let alignmentColor = theme.colors.accent.color(for: colorScheme, contrast: contrast).swiftUIColor
 
         ZStack(alignment: .bottomTrailing) {
-            InfiniteCanvas(viewport: $viewport, navigation: .all, onSelection: { _ in
-                model.setSelection([])
-                model.setSelectedEdges([])
-                keyboardPendingPortID = nil
-            }) { activeViewport in
+            InfiniteCanvas(
+                viewport: $viewport, navigation: .all,
+                onSelection: { _ in
+                    model.setSelection([])
+                    model.setSelectedEdges([])
+                    keyboardPendingPortID = nil
+                }
+            ) { activeViewport in
                 let activeWorld = activeViewport.visibleWorldBounds(margin: 96)
                 ForEach(model.groups) { group in
                     switch model.groupBounds(for: group) {
                     case let rect? where !activeWorld.isNull && rect.intersects(activeWorld):
-                        RoundedRectangle(cornerRadius: theme.radii.panel, style: .continuous).fill(theme.colors.panel.color(for: colorScheme, contrast: contrast).swiftUIColor.opacity(0.35))
-                            .overlay { RoundedRectangle(cornerRadius: theme.radii.panel, style: .continuous).strokeBorder(theme.colors.border, lineWidth: 1) }
-                            .overlay(alignment: .topLeading) { Text(group.title).font(theme.typography.caption2).padding(theme.spacing.xs) }
-                            .allowsHitTesting(false).canvasPlacement(.bounds(rect))
+                        RoundedRectangle(cornerRadius: theme.radii.panel, style: .continuous).fill(theme.colors.panel.color(for: colorScheme, contrast: contrast).swiftUIColor.opacity(0.35)).overlay {
+                            RoundedRectangle(cornerRadius: theme.radii.panel, style: .continuous).strokeBorder(theme.colors.border, lineWidth: 1)
+                        }.overlay(alignment: .topLeading) { Text(group.title).font(theme.typography.caption2).padding(theme.spacing.xs) }.allowsHitTesting(false).canvasPlacement(.bounds(rect))
                     default: EmptyView()
                     }
                 }
@@ -842,12 +812,10 @@ public struct GraphCanvas<
                         } ?? .noRoute(.invalidEndpoints)
                     let from = model.portPlacements[edge.sourcePortID]?.center ?? .zero
                     let to = model.portPlacements[edge.targetPortID]?.center ?? .zero
-                    let rawBounds =
-                        outcome.route?.boundingBox ?? CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: max(1, abs(to.x - from.x)), height: max(1, abs(to.y - from.y)))
+                    let rawBounds = outcome.route?.boundingBox ?? CGRect(x: min(from.x, to.x), y: min(from.y, to.y), width: max(1, abs(to.x - from.x)), height: max(1, abs(to.y - from.y)))
                     let hitPadding = max(24, graphStyle.edge.minimumHitWidth) / max(0.001, activeViewport.scale)
                     let paddedBounds = rawBounds.insetBy(dx: -hitPadding, dy: -hitPadding)
-                    let toLocal = CGAffineTransform(translationX: -paddedBounds.minX, y: -paddedBounds.minY)
-                        .concatenating(CGAffineTransform(scaleX: activeViewport.scale, y: activeViewport.scale))
+                    let toLocal = CGAffineTransform(translationX: -paddedBounds.minX, y: -paddedBounds.minY).concatenating(CGAffineTransform(scaleX: activeViewport.scale, y: activeViewport.scale))
                     GraphEdge(
                         outcome: outcome.applying(toLocal), fallbackStart: from.applying(toLocal), fallbackEnd: to.applying(toLocal), isSelected: model.selectedEdges.contains(edge.id),
                         isViewportScaled: true,
@@ -870,8 +838,7 @@ public struct GraphCanvas<
                             height: max(1, abs(endPoint.y - sourceGeom.center.y)))
                         let hitPadding = max(24, graphStyle.edge.minimumHitWidth) / max(0.001, activeViewport.scale)
                         let paddedBounds = rawBounds.insetBy(dx: -hitPadding, dy: -hitPadding)
-                        let toLocal = CGAffineTransform(translationX: -paddedBounds.minX, y: -paddedBounds.minY)
-                            .concatenating(CGAffineTransform(scaleX: activeViewport.scale, y: activeViewport.scale))
+                        let toLocal = CGAffineTransform(translationX: -paddedBounds.minX, y: -paddedBounds.minY).concatenating(CGAffineTransform(scaleX: activeViewport.scale, y: activeViewport.scale))
                         GraphEdge(
                             from: sourceGeom.center.applying(toLocal), to: endPoint.applying(toLocal), startEdge: sourceGeom.edge, endEdge: endEdge, style: .bezier(), isSelected: true,
                             isViewportScaled: true
@@ -904,8 +871,7 @@ public struct GraphCanvas<
                             let highlighted = connectingDraft?.snappedPortID == descriptor.id || keyboardPendingPortID == descriptor.id || model.focusedPortID == descriptor.id
                             GraphPortView(
                                 descriptor.port(isConnected: isConnected), isHighlighted: highlighted,
-                                onDrag: { transition in handlePortDrag(from: descriptor.id, transition: transition, viewport: activeViewport) },
-                                onDetach: { _ = model.detachAll(for: descriptor.id) },
+                                onDrag: { transition in handlePortDrag(from: descriptor.id, transition: transition, viewport: activeViewport) }, onDetach: { _ = model.detachAll(for: descriptor.id) },
                                 onAction: { handlePortActivate(descriptor.id) }
                             ).canvasPlacement(.point(point, anchor: .center))
                         case nil: EmptyView()
@@ -933,9 +899,7 @@ public struct GraphCanvas<
                     case true: ()
                     }
                 }
-            }.focusable(true, interactions: .edit).focused($canvasFocused).onKeyPress { handleKeyPress($0) }.onChange(of: model, initial: true) { _, updated in
-                refreshRouteCache(for: updated)
-            }
+            }.focusable(true, interactions: .edit).focused($canvasFocused).onKeyPress { handleKeyPress($0) }.onChange(of: model, initial: true) { _, updated in refreshRouteCache(for: updated) }
 
             switch showsOverview {
             case true: GraphOverview(model: model, viewport: $viewport).padding(theme.spacing.sm)
@@ -979,8 +943,7 @@ public struct GraphCanvas<
         switch (transition.phase, transition.sample) {
         case (.active, let sample?):
             let worldPointer = sample.location.applying(viewport.viewportToWorld)
-            let snapped = model.snapPort(
-                near: sample.location, from: portID, in: viewport, retaining: connectingDraft?.snappedPortID, policy: policy, radii: graphStyle.port.snapViewportRadii)
+            let snapped = model.snapPort(near: sample.location, from: portID, in: viewport, retaining: connectingDraft?.snappedPortID, policy: policy, radii: graphStyle.port.snapViewportRadii)
             connectingDraft = ConnectingDraft(sourcePortID: portID, pointerWorld: worldPointer, snappedPortID: snapped?.portID)
         case (.ended, _):
             let draft = connectingDraft.take()
@@ -1051,8 +1014,7 @@ public struct GraphCanvas<
             case (true, _):
                 Array(model.selectedEdges).forEach { _ = model.detach(edgeID: $0) }
                 return .handled
-            case (false, let portID?):
-                return model.detachAll(for: portID) > 0 ? .handled : .ignored
+            case (false, let portID?): return model.detachAll(for: portID) > 0 ? .handled : .ignored
             case (false, nil): return .ignored
             }
         case (KeyEquivalent("z"), let modifiers) where modifiers.contains(.command):

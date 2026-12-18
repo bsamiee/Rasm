@@ -96,10 +96,8 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     return Sample{float4(corner.clip), float3(corner.world), float2(corner.plane)};
 }
 
-[[vertex]] auto stroke(const uint corner [[vertex_id]],
-    const uint segment [[instance_id]],
-    constant Stroke_point* const points [[buffer(0)]],
-    constant Stroke_uniforms& uniforms [[buffer(1)]]) -> Stroke_fragment {
+[[vertex]] auto stroke(const uint corner [[vertex_id]], const uint segment [[instance_id]], constant Stroke_point* const points [[buffer(0)]], constant Stroke_uniforms& uniforms [[buffer(1)]])
+    -> Stroke_fragment {
     const Stroke_point start = points[segment + 1U];
     const Stroke_point finish = points[segment + 2U];
     const auto screen = [&](const Stroke_point point) { return point.clip.xy / point.clip.w * uniforms.port; };
@@ -154,13 +152,11 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     return color * (1.0F - metal::smoothstep(0.15F, 0.5F, metal::distance(point, float2(0.5F))));
 }
 
-[[fragment]] auto magnified(
-    const Sample sample [[stage_in]],
+[[fragment]] auto magnified(const Sample sample [[stage_in]],
     const metal::texture2d<float> image [[texture(0)]],
     const metal::texture2d<float> annotations [[texture(1)]],
     constant Inset_uniforms& uniforms [[buffer(0)]],
-    const device uint32_t* const outline [[buffer(1)]])
-    -> float4 {
+    const device uint32_t* const outline [[buffer(1)]]) -> float4 {
     constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
     constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
     const float2 uv = uniforms.center + sample.plane * uniforms.texel;
@@ -177,8 +173,9 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     const auto lettered = [&] {
         const float2 direction = float2(1.0F, uniforms.annotations == inset_annotations_bottom_up ? -1.0F : 1.0F);
         const float2 at = float2(0.5F) + sample.plane * direction / (2.0F * uniforms.radius);
-        return blend_normal_premul(tinted, bilinear(annotations, at * float2(texture_extent(annotations)), metal_wrap_mode_code_black,
-            metal_wrap_mode_code_black, float2(0.0F), [](const float4 color) { return premultiply(color); }));
+        return blend_normal_premul(tinted,
+            bilinear(
+                annotations, at * float2(texture_extent(annotations)), metal_wrap_mode_code_black, metal_wrap_mode_code_black, float2(0.0F), [](const float4 color) { return premultiply(color); }));
     };
     const float2 delta = metal::abs(sample.plane - float2(0.0F, uniforms.baseline));
     const float end = delta.x - uniforms.ruler;

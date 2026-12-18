@@ -83,8 +83,8 @@ internal static class QueueChecks {
         Seq<StandardCheck> without)
         => QueuePlan.Capture(from findings in RenderFindings.Of(new RenderPlan(doc, [row.Take.Job], []),
                    Some(Standard(s_perView, settings, target is QueueTarget.JobFile ? without.Add(StandardCheck.Memory) : without))).OnMainThread
-               from motion in when(!findings.Found.Exists(static finding => finding.Grade is CheckGrade.Refusal), Motion(doc, row.Entry, row.Take.Job.Camera)).As()
-               select findings.Found.Map(finding => finding with { Job = Some(row.Index), Remedy = finding.Remedy || Some(TurnOff(doc, row.Entry)) }))
+                             from motion in when(!findings.Found.Exists(static finding => finding.Grade is CheckGrade.Refusal), Motion(doc, row.Entry, row.Take.Job.Camera)).As()
+                             select findings.Found.Map(finding => finding with { Job = Some(row.Index), Remedy = finding.Remedy || Some(TurnOff(doc, row.Entry)) }))
             .Map(result => result.Match(Succ: identity,
                 Fail: error => Seq(Refusal(doc, row.Entry, row.Index, error))));
 
@@ -109,11 +109,11 @@ internal static class QueueChecks {
            from placed in plan.Entries.Choose(static row => row.Take.Output.Map(output => (Row: row, Output: output)))
                .MapM(row => QueuePlan.Capture(from place in IO.lift((row.Output.Folder.Of(job.Origin || job.Model), row.Output.Stem.Of(job.Origin || job.Model))
                        .Apply(static (folder, stem) => (Folder: folder, Stem: stem)).As())
-                   from number in IO.lift(row.Row.Entry.Series.Traverse(_ => SequenceNumber.From(row.Row.Entry.Frames - 1)).As())
-                   let positions = number.Map(static last => Seq(Some(SequenceNumber.MinValue), Some(last)).Distinct()).IfNone(Seq(Option<SequenceNumber>.None))
-                   let names = plan.Formats.Bind(format => positions.Map(position => new OutputName(row.Output.Scope, row.Output.Version, format.Parts, position, format.Extension)))
-                   from files in OutputName.Plan(place.Folder, place.Stem, names, row.Output.Convention, row.Output.Mode)
-                   select files.Map(static file => file.Path)).Map(result => (row.Row, Result: result)))
+                                              from number in IO.lift(row.Row.Entry.Series.Traverse(_ => SequenceNumber.From(row.Row.Entry.Frames - 1)).As())
+                                              let positions = number.Map(static last => Seq(Some(SequenceNumber.MinValue), Some(last)).Distinct()).IfNone(Seq(Option<SequenceNumber>.None))
+                                              let names = plan.Formats.Bind(format => positions.Map(position => new OutputName(row.Output.Scope, row.Output.Version, format.Parts, position, format.Extension)))
+                                              from files in OutputName.Plan(place.Folder, place.Stem, names, row.Output.Convention, row.Output.Mode)
+                                              select files.Map(static file => file.Path)).Map(result => (row.Row, Result: result)))
            let refused = placed.Choose(row => row.Result.Match(Succ: static _ => Option<RenderFinding>.None,
                Fail: error => Some(Refusal(plan.Checked.Document, row.Row.Entry, row.Row.Index, error))))
            let files = placed.Bind(row => row.Result.ToOption().IfNone([]).Map(path => (row.Row, Path: path.To())))

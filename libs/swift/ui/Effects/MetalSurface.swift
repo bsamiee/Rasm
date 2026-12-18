@@ -846,9 +846,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
     private let passContinuation: AsyncStream<PassJob>.Continuation
     private let workers: Mutex<[Task<Void, Never>]>
 
-    init(
-        id: UUID, snapshot: BackgroundRenderSnapshot<State>, frameRing: FrameRing, session: ComputeEffectSession, requests: SurfacePresentationRequests, scheduler: SharedTickScheduler?
-    ) {
+    init(id: UUID, snapshot: BackgroundRenderSnapshot<State>, frameRing: FrameRing, session: ComputeEffectSession, requests: SurfacePresentationRequests, scheduler: SharedTickScheduler?) {
         self.surfaceID = id
         self.frameRing = frameRing
         self.session = session
@@ -868,9 +866,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                 self?.finish(result, job: job)
             }
         }
-        let passWorker = Task<Void, Never> { [weak self] in
-            await passStream.forEach { job in await self?.executePassJob(job) }
-        }
+        let passWorker = Task<Void, Never> { [weak self] in await passStream.forEach { job in await self?.executePassJob(job) } }
         workers.withLock { $0 = [completionWorker, passWorker] }
     }
 
@@ -1122,8 +1118,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
                 }
             }
             let job = CompletionJob(
-                ticket: ticket, ring: frameRing, session: session, generation: generation, revision: revision, available: available,
-                presentation: presentation ?? .immediate, drawableID: drawableID)
+                ticket: ticket, ring: frameRing, session: session, generation: generation, revision: revision, available: available, presentation: presentation ?? .immediate, drawableID: drawableID)
             completionContinuation.yield(job)
         case nil:
             lifecycle.withLock { current in
@@ -1147,8 +1142,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             default: ()
             }
             let shouldWake =
-                !current.isStopped && current.snapshot.isActive
-                && (current.waitingForCapacity || current.pendingAttempt || current.needsDemandFrame)
+                !current.isStopped && current.snapshot.isActive && (current.waitingForCapacity || current.pendingAttempt || current.needsDemandFrame)
                 && job.ring.inFlightCount < current.snapshot.configuration.ringDepth.rawValue
             current.waitingForCapacity = false
             return (current.generation, shouldWake ? current.wakeLink : nil)
@@ -1264,8 +1258,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
     }
 
     private enum PresentationEvent: Sendable {
-        case presented(
-            generation: UInt64, timestamp: CFTimeInterval, drawableID: Int, state: State?, committed: Bool, presentation: MetalSurfaceConfiguration.Presentation)
+        case presented(generation: UInt64, timestamp: CFTimeInterval, drawableID: Int, state: State?, committed: Bool, presentation: MetalSurfaceConfiguration.Presentation)
         case cleared(generation: UInt64)
     }
 
@@ -1366,18 +1359,14 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         case nil:
             let (stream, continuation) = AsyncStream.makeStream(of: MainPassJob.self, bufferingPolicy: .bufferingNewest(1))
             passContinuation = continuation
-            passWorkerTask = Task<Void, Never> { @MainActor [weak self] in
-                await stream.forEach { job in await self?.executeMainPassJob(job) }
-            }
+            passWorkerTask = Task<Void, Never> { @MainActor [weak self] in await stream.forEach { job in await self?.executeMainPassJob(job) } }
         case .some: ()
         }
         switch presentationTask {
         case nil:
             let (stream, continuation) = AsyncStream.makeStream(of: PresentationEvent.self)
             presentationContinuation = continuation
-            presentationTask = Task<Void, Never> { @MainActor [weak self] in
-                await stream.forEach { event in self?.handlePresentationEvent(event) }
-            }
+            presentationTask = Task<Void, Never> { @MainActor [weak self] in await stream.forEach { event in self?.handlePresentationEvent(event) } }
         case .some: ()
         }
         switch statusTask {
@@ -1596,9 +1585,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         }
     }
 
-    private static func contentChanged(
-        previousScheduling: MetalSurfaceScheduling<State>, nextScheduling: MetalSurfaceScheduling<State>, previousRevision: UInt64?, nextRevision: UInt64?
-    ) -> Bool {
+    private static func contentChanged(previousScheduling: MetalSurfaceScheduling<State>, nextScheduling: MetalSurfaceScheduling<State>, previousRevision: UInt64?, nextRevision: UInt64?) -> Bool {
         switch (previousRevision, nextRevision) {
         case (let previous?, let next?): return previous != next
         case (.some, nil), (nil, .some): return true
@@ -1607,20 +1594,15 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             return switch (previousScheduling, nextScheduling) {
             case (.onDemandPasses(let prev, let prevBundle, let prevRev?, _), .onDemandPasses(let next, let nextBundle, let nextRev?, _)):
                 prevRev != nextRev || prevBundle != nextBundle || prev != next
-            case (.onDemandPasses(let prev, let prevBundle, nil, _), .onDemandPasses(let next, let nextBundle, nil, _)):
-                isOpaque || prevBundle != nextBundle || prev != next
+            case (.onDemandPasses(let prev, let prevBundle, nil, _), .onDemandPasses(let next, let nextBundle, nil, _)): isOpaque || prevBundle != nextBundle || prev != next
             case (.dedicatedPasses(_, let prev, let prevBundle, let prevCadence, let prevRev?, _), .dedicatedPasses(_, let next, let nextBundle, let nextCadence, let nextRev?, _)):
                 prevRev != nextRev || prevBundle != nextBundle || prev != next || prevCadence != nextCadence
             case (.dedicatedPasses(_, let prev, let prevBundle, let prevCadence, nil, _), .dedicatedPasses(_, let next, let nextBundle, let nextCadence, nil, _)):
                 isOpaque || prevBundle != nextBundle || prev != next || prevCadence != nextCadence
-            case (.statefulSession(let prev, let prevCadence, _), .statefulSession(let next, let nextCadence, _)):
-                isOpaque || prev != next || prevCadence != nextCadence
-            case (.dedicatedThread(_, let prev, _), .dedicatedThread(_, let next, _)):
-                isOpaque || prev != next
-            case (.dedicatedSession(_, let prev, let prevCadence, _), .dedicatedSession(_, let next, let nextCadence, _)):
-                isOpaque || prev != next || prevCadence != nextCadence
-            case (.session(let prevCadence, _), .session(let nextCadence, _)):
-                isOpaque || prevCadence != nextCadence
+            case (.statefulSession(let prev, let prevCadence, _), .statefulSession(let next, let nextCadence, _)): isOpaque || prev != next || prevCadence != nextCadence
+            case (.dedicatedThread(_, let prev, _), .dedicatedThread(_, let next, _)): isOpaque || prev != next
+            case (.dedicatedSession(_, let prev, let prevCadence, _), .dedicatedSession(_, let next, let nextCadence, _)): isOpaque || prev != next || prevCadence != nextCadence
+            case (.session(let prevCadence, _), .session(let nextCadence, _)): isOpaque || prevCadence != nextCadence
             default: true
             }
         }
@@ -1675,16 +1657,14 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
         switch (canSubmit, mainCadence, scheduling) {
         case (false, _, _): .dormant
         case (true, _, .dedicatedSession(_, _, .demand, _)), (true, _, .dedicatedPasses(_, _, _, .demand, _, _)): .onDemand
-        case (true, .demand, .mainDisplayLink), (true, .demand, .onDemand), (true, .demand, .session), (true, .demand, .statefulSession), (true, .demand, .reflected),
-            (true, .demand, .onDemandPasses):
+        case (true, .demand, .mainDisplayLink), (true, .demand, .onDemand), (true, .demand, .session), (true, .demand, .statefulSession), (true, .demand, .reflected), (true, .demand, .onDemandPasses):
             .onDemand
         case (true, _, _): budget.isPaused ? .dormant : .resident
         }
     }
 
     private func resolvedFrameRateRange() -> CAFrameRateRange {
-        capabilities?.resolvedFrameRateRange(for: configuration, renderActivity: renderActivity, budget: budget)
-            ?? configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget)
+        capabilities?.resolvedFrameRateRange(for: configuration, renderActivity: renderActivity, budget: budget) ?? configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget)
     }
 
     private func resolvedFrameLatency(cadence: EffectPass.Cadence) -> Float {
@@ -2094,8 +2074,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
     private func resolvedBackgroundMode(requestedStackSize: Int) -> BackgroundExecutionMode {
         let clampedRequested = max(MetalSurfaceRenderThread.minimumStackSize, requestedStackSize)
         return switch configuration.executionPolicy {
-        case .dedicatedThread(let configuredStack):
-            .dedicatedThread(stackSize: max(MetalSurfaceRenderThread.minimumStackSize, max(configuredStack, clampedRequested)))
+        case .dedicatedThread(let configuredStack): .dedicatedThread(stackSize: max(MetalSurfaceRenderThread.minimumStackSize, max(configuredStack, clampedRequested)))
         case .sharedRunLoop(let maxTicks):
             clampedRequested == MetalSurfaceRenderThread.defaultStackSize ? .sharedRunLoop(maxTicksPerTurn: max(1, maxTicks)) : .dedicatedThread(stackSize: clampedRequested)
         }
@@ -2194,8 +2173,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             return { @Sendable state, drawable, gate in
                 drawable.addPresentedHandler { presented in
                     continuation.yield(
-                        .presented(
-                            generation: origin, timestamp: presented.presentedTime, drawableID: presented.drawableID, state: state, committed: gate.isCommitted, presentation: presentation))
+                        .presented(generation: origin, timestamp: presented.presentedTime, drawableID: presented.drawableID, state: state, committed: gate.isCommitted, presentation: presentation))
                 }
             }
         default: return nil
@@ -2204,10 +2182,8 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
 
     private func handlePresentationEvent(_ event: PresentationEvent) {
         switch event {
-        case .cleared(let origin) where origin == presentationGeneration && lastPresentation == nil:
-            onPresentation?(nil)
-        case .presented(let origin, let timestamp, let drawableID, let state, let committed, let presentation)
-        where origin == presentationGeneration:
+        case .cleared(let origin) where origin == presentationGeneration && lastPresentation == nil: onPresentation?(nil)
+        case .presented(let origin, let timestamp, let drawableID, let state, let committed, let presentation) where origin == presentationGeneration:
             let order = (timestamp, drawableID)
             switch timestamp {
             case 0 where committed && lastPresentation.map({ $0.order.1 < order.1 }) != false:
@@ -2263,8 +2239,8 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             isSubmittingPasses = true
             presentationObserver()?(state, tick.drawable, gate)
             let job = MainPassJob(
-                passes: passes, renderer: renderer, bundle: bundle, tick: tick, ring: ring, clock: clock, generation: generation, revision: revision, state: state,
-                presentation: presentation, drawablePresentation: drawablePresentation, transactional: transactionally, gate: gate)
+                passes: passes, renderer: renderer, bundle: bundle, tick: tick, ring: ring, clock: clock, generation: generation, revision: revision, state: state, presentation: presentation,
+                drawablePresentation: drawablePresentation, transactional: transactionally, gate: gate)
             passContinuation?.yield(job)
         }
     }
@@ -2418,7 +2394,8 @@ public struct MetalSurface<State: Equatable & Sendable>: View {
         scheduling: MetalSurfaceScheduling<State>, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), authoredColors: Set<Color> = [], pipelines: Set<EffectLibrary.Pipeline> = [],
         onPresentation: (@MainActor @Sendable (State?) -> Void)? = nil, onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)? = nil
     ) {
-        host = MetalSurfaceHost(configuration: configuration, scheduling: scheduling, authoredColors: authoredColors, pipelines: pipelines, onPresentation: onPresentation, statusHandler: onStatusChange)
+        host = MetalSurfaceHost(
+            configuration: configuration, scheduling: scheduling, authoredColors: authoredColors, pipelines: pipelines, onPresentation: onPresentation, statusHandler: onStatusChange)
     }
 
     private init(host: MetalSurfaceHost<State>) { self.host = host }

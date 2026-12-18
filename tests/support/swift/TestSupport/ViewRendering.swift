@@ -23,11 +23,12 @@ package struct ViewRendering: Equatable, Sendable {
         scale: CGFloat = 2, colorScheme: ColorScheme = .dark, layoutDirection: LayoutDirection = .leftToRight, dynamicTypeSize: DynamicTypeSize = .large, locale: Locale = .testPOSIX,
         timeZone: TimeZone = .gmt
     ) {
-        self.scale = switch scale {
-        case let value where !value.isFinite: 2
-        case ...0: 1
-        default: scale
-        }
+        self.scale =
+            switch scale {
+            case let value where !value.isFinite: 2
+            case ...0: 1
+            default: scale
+            }
         self.colorScheme = colorScheme
         self.layoutDirection = layoutDirection
         self.dynamicTypeSize = dynamicTypeSize
@@ -78,9 +79,7 @@ package struct ViewRendering: Equatable, Sendable {
         host.layoutSubtreeIfNeeded()
         let bounds = host.bounds
         return try image(in: bounds, dimensions: rasterDimensions(for: bounds)) { context in
-            host.effectiveAppearance.performAsCurrentDrawingAppearance {
-                host.displayIgnoringOpacity(bounds, in: NSGraphicsContext(cgContext: context, flipped: false))
-            }
+            host.effectiveAppearance.performAsCurrentDrawingAppearance { host.displayIgnoringOpacity(bounds, in: NSGraphicsContext(cgContext: context, flipped: false)) }
         }
     }
 
@@ -90,7 +89,7 @@ package struct ViewRendering: Equatable, Sendable {
         let width = Int(exactly: (size.width * scale).rounded(.up))
         let height = Int(exactly: (size.height * scale).rounded(.up))
         return switch (width, height) {
-        case let (columns?, rows?) where columns > 0 && rows > 0 && columns <= Int.max / bytesPerPixel / rows: (columns, rows, columns * bytesPerPixel)
+        case (let columns?, let rows?) where columns > 0 && rows > 0 && columns <= Int.max / bytesPerPixel / rows: (columns, rows, columns * bytesPerPixel)
         default: throw .invalidBounds(bounds, scale: scale)
         }
     }
@@ -104,9 +103,8 @@ package struct ViewRendering: Equatable, Sendable {
             switch (finiteEdges, CGColorSpace(name: CGColorSpace.sRGB)) {
             case (true, let colorSpace?):
                 switch unsafe CGContext(
-                    data: nil, width: width, height: height, bitsPerComponent: UInt8.bitWidth, bytesPerRow: bytesPerRow, space: colorSpace,
-                    bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)
-                ) {
+                    data: nil, width: width, height: height, bitsPerComponent: UInt8.bitWidth, bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))
+                {
                 case let bitmap?: bitmap
                 case nil: throw .bitmapUnavailable
                 }

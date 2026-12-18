@@ -138,12 +138,12 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
         => Operation.For<PostgresInterpreter, Option<TState>>(Replay.Idempotent, (postgres, scope) => postgres.Evented(
             SqlAccess.Read,
             (_, session) => atVersion.Match(
-                Some: version => IO.liftAsync(env => stream.Switch(
-                    id => session.Events.AggregateStreamAsync<TState>(id, version, token: env.Token),
-                    key => session.Events.AggregateStreamAsync<TState>(key, version, token: env.Token))),
-                None: () => IO.liftVAsync(env => stream.Switch(
-                    id => session.Events.FetchLatest<TState>(id, env.Token),
-                    key => session.Events.FetchLatest<TState>(key, env.Token))))
+                Some: version => IO.liftAsync(env => stream.Switch(state: (session.Events, Version: version, env.Token),
+                    guid: static (state, id) => state.Events.AggregateStreamAsync<TState>(id, state.Version, token: state.Token),
+                    @string: static (state, key) => state.Events.AggregateStreamAsync<TState>(key, state.Version, token: state.Token))),
+                None: () => IO.liftVAsync(env => stream.Switch(state: (session.Events, env.Token),
+                    guid: static (state, id) => state.Events.FetchLatest<TState>(id, state.Token),
+                    @string: static (state, key) => state.Events.FetchLatest<TState>(key, state.Token))))
                 .Map(Optional),
             stream,
             scope));
@@ -151,9 +151,9 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     /// <summary>Writes the latest aggregate as JSON and returns whether it was found.</summary>
     public static Operation<bool> StreamLatestJson<TState>(StreamKey stream, Stream destination) where TState : class
         => Operation.For<PostgresInterpreter, bool>(Replay.Once, (postgres, scope) => postgres.Evented(SqlAccess.Read,
-            (_, session) => IO.liftAsync(env => stream.Switch(
-                id => session.Events.StreamLatestJson<TState>(id, destination, env.Token),
-                key => session.Events.StreamLatestJson<TState>(key, destination, env.Token))), stream, scope));
+            (_, session) => IO.liftAsync(env => stream.Switch(state: (session.Events, Destination: destination, env.Token),
+                guid: static (state, id) => state.Events.StreamLatestJson<TState>(id, state.Destination, state.Token),
+                @string: static (state, key) => state.Events.StreamLatestJson<TState>(key, state.Destination, state.Token))), stream, scope));
 
     public static Operation<Option<StreamReceipt>> Decide<TState, TEvent>(DecisionTarget target, Func<Option<TState>, Fin<Seq<TEvent>>> decide)
         where TState : class where TEvent : class
@@ -167,9 +167,9 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
         where TState : class where TEvent : class
         => from read in target switch {
             StreamKey stream => IO
-                .liftAsync(env => stream.Switch(
-                    id => session.Events.FetchForWriting<TState>(id, env.Token),
-                    key => session.Events.FetchForWriting<TState>(key, env.Token)))
+                .liftAsync(env => stream.Switch(state: (session.Events, env.Token),
+                    guid: static (state, id) => state.Events.FetchForWriting<TState>(id, state.Token),
+                    @string: static (state, key) => state.Events.FetchForWriting<TState>(key, state.Token)))
                 .Map<(Option<TState> State, Action<IEnumerable<object>> Append)>(static writing => (Optional(writing.Aggregate), writing.AppendMany)),
             EventTagQuery query => IO
                 .liftAsync(env => session.Events.FetchForWritingByTags<TState>(query, env.Token))

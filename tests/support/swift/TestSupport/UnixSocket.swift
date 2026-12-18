@@ -68,20 +68,18 @@ package enum UnixSocket: Sendable {
             return switch outcome {
             case .failure(let error): .failure(error)
             case .success(let bytes) where bytes.isEmpty: .end
-            case .success(let bytes):
-                bytes.firstIndex(of: delimiter).map { newline in
-                    .complete(bytes[...newline], remaining: bytes.suffix(from: bytes.index(after: newline)))
-                } ?? .partial(bytes)
+            case .success(let bytes): bytes.firstIndex(of: delimiter).map { newline in .complete(bytes[...newline], remaining: bytes.suffix(from: bytes.index(after: newline))) } ?? .partial(bytes)
             }
         }
 
         private static func readLine(from descriptor: FileDescriptor, pending: Data) -> (Data, Result<Data?, Errno>) {
-            let chunks = Array(sequence(first: receive(from: descriptor)) { chunk in
-                switch chunk {
-                case .partial: receive(from: descriptor)
-                case .complete, .end, .failure: nil
-                }
-            })
+            let chunks = Array(
+                sequence(first: receive(from: descriptor)) { chunk in
+                    switch chunk {
+                    case .partial: receive(from: descriptor)
+                    case .complete, .end, .failure: nil
+                    }
+                })
             let line =
                 switch (pending.isEmpty, chunks.count, chunks.first?.lineBytes) {
                 case (true, 1, let bytes?): bytes
@@ -145,7 +143,7 @@ package enum UnixSocket: Sendable {
                     case false: throw Errno.socketNotConnected
                     }
                 }
-                let socket = try open(at: path, timeout: timeout, attachment: .connect)
+                let socket = try open(at: path, attachment: .connect, timeout: timeout)
                 let descriptor = socket.descriptor.rawValue
                 var client = Client(socket)
                 defer { withExtendedLifetime(client) {} }
@@ -168,20 +166,15 @@ package enum UnixSocket: Sendable {
         }
     }
 
-    package static func bind(to path: FilePath) throws(Errno) -> OwnedFileDescriptor {
-        try open(at: path, attachment: .bind)
-    }
+    package static func bind(to path: FilePath) throws(Errno) -> OwnedFileDescriptor { try open(at: path, attachment: .bind) }
 
-    private static func open(at path: FilePath, timeout: Duration = .zero, attachment: Attachment) throws(Errno) -> OwnedFileDescriptor {
+    private static func open(at path: FilePath, attachment: Attachment, timeout: Duration = .zero) throws(Errno) -> OwnedFileDescriptor {
         var address = sockaddr_un()
         let capacity = MemoryLayout.size(ofValue: address.sun_path)
         let length = unsafe path.withPlatformString { name in
             let length = unsafe strlen(name)
             switch length {
-            case ..<capacity:
-                withUnsafeMutableBytes(of: &address.sun_path) { target in
-                    unsafe target.copyBytes(from: UnsafeRawBufferPointer(start: name, count: length))
-                }
+            case ..<capacity: withUnsafeMutableBytes(of: &address.sun_path) { target in unsafe target.copyBytes(from: UnsafeRawBufferPointer(start: name, count: length)) }
             default: ()
             }
             return length
@@ -205,9 +198,7 @@ package enum UnixSocket: Sendable {
             let attosecondsPerMicrosecond = Duration.microseconds(1).components.attoseconds
             let microseconds = max(seconds == 0 ? 1 : 0, attoseconds / attosecondsPerMicrosecond)
             var interval = timeval(tv_sec: Int(seconds), tv_usec: Int32(microseconds))
-            func setTimeout(_ option: Int32) throws(Errno) {
-                _ = try fileCall { unsafe Darwin.setsockopt(descriptor.rawValue, SOL_SOCKET, option, &interval, socklen_t(MemoryLayout<timeval>.size)) }
-            }
+            func setTimeout(_ option: Int32) throws(Errno) { _ = try fileCall { unsafe Darwin.setsockopt(descriptor.rawValue, SOL_SOCKET, option, &interval, socklen_t(MemoryLayout<timeval>.size)) } }
             try setTimeout(SO_RCVTIMEO)
             try setTimeout(SO_SNDTIMEO)
         }

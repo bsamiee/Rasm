@@ -76,23 +76,25 @@ public sealed record SchemeDefinition {
     public Seq<IO<Unit>> FirstStart { get; init; }
     public Seq<IO<Unit>> Load { get; init; }
 
-    internal IO<Unit> Applied(Scheme scheme, Assembly assembly)
-        => from record in IO.lift(() => SettingsNode.Current.Map(node => Preference.Stored<string>(node.Child(nameof(Scheme)), new Key.Named(scheme.FolderName))))
-           from version in IO.lift(() => Conversions.Required(assembly.GetName().Version, subject: assembly))
-           let edition = Some(version.ToString())
-           from held in record.Read
-           from first in when(held != edition,
-               from modes in Modes.Traverse(DisplayModes.Declared).As()
-               from themes in unless(Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
-               from started in FirstStart.IterM(identity).Scoped()
-               let recorded = record.Write(edition)
-               from applied in Layout.Match(
-                   Some: layout => HostLifecycle.WhenInitialized(
-                       IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-                           .Bind((Option<RhinoDoc> document) => document.Traverse((RhinoDoc doc) => layout.Restore(doc) >> recorded).As())
-                           .Map(unit)),
-                   None: () => recorded)
-               select unit).As()
-           from loaded in Load.IterM(identity).Scoped()
-           select unit;
+    internal IO<Unit> Applied(Scheme scheme, Assembly assembly) {
+        static IO<Unit> Initialized(WindowLayout layout, IO<Unit> recorded)
+            => IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).Bind(document => document.Match(
+                Some: doc => layout.Restore(doc) >> recorded, None: static () => unitIO));
+
+        return from record in IO.lift(() => SettingsNode.Current.Map(node => Preference.Stored<string>(node.Child(nameof(Scheme)), new Key.Named(scheme.FolderName))))
+               from version in IO.lift(() => Conversions.Required(assembly.GetName().Version, subject: assembly))
+               let edition = Some(version.ToString())
+               from held in record.Read
+               from first in when(held != edition,
+                   from modes in Modes.Traverse(DisplayModes.Declared).As()
+                   from themes in unless(Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
+                   from started in FirstStart.IterM(identity).Scoped()
+                   let recorded = record.Write(edition)
+                   from applied in Layout.Match(
+                       Some: layout => HostLifecycle.WhenInitialized(Initialized(layout, recorded)),
+                       None: () => recorded)
+                   select unit).As()
+               from loaded in Load.IterM(identity).Scoped()
+               select unit;
+    }
 }

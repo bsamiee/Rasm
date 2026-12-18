@@ -24,9 +24,7 @@ public import SwiftUI
 
     private var cached: (key: SortKey, value: Result)?
 
-    func resolve(
-        key: DataKey, rows: [Row], include: ((Row) -> Bool)?, isSelectable: (Row) -> Bool, sortOrder: [KeyPathComparator<Row>]
-    ) -> Result {
+    func resolve(key: DataKey, rows: [Row], include: ((Row) -> Bool)?, isSelectable: (Row) -> Bool, sortOrder: [KeyPathComparator<Row>]) -> Result {
         let lookup = SortKey(data: key, sortOrder: sortOrder)
         switch cached {
         case let hit? where hit.key == lookup: return hit.value
@@ -240,8 +238,8 @@ public struct ValidatedTableField<ID: Hashable, Value: Equatable>: View {
                     draft = Draft(origin: live, text: text)
                 } label: {
                     Text(verbatim: text).frame(maxWidth: .infinity, alignment: .leading)
-                }.buttonStyle(.plain).focused($isEditButtonFocused).focusEffectDisabled().focusVisibleRing(isFocused: isEditButtonFocused).help(Text("Edit", bundle: .module))
-                    .accessibilityLabel(title).accessibilityValue(Text(verbatim: text))
+                }.buttonStyle(.plain).focused($isEditButtonFocused).focusEffectDisabled().focusVisibleRing(isFocused: isEditButtonFocused).help(Text("Edit", bundle: .module)).accessibilityLabel(title)
+                    .accessibilityValue(Text(verbatim: text))
             case (nil, nil): EmptyView()
             }
         }.onChange(of: live) { _, latest in draft = draft?.origin == latest ? draft : nil }.onChange(of: isEnabled) { _, enabled in draft = enabled ? draft : nil }.onChange(of: isEditingFocused) {

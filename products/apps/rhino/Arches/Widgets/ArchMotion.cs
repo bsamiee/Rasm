@@ -137,21 +137,21 @@ internal static class ArchMotion {
         Arch before = state.Arch;
         return FrameChange.Of(before.Span.Frame, transform).Bind(change => before.Moved(transform).Map(moved => (change, moved)))
             .ToOption().Filter(result => result.moved != before).Map(result => {
-            (FrameChange change, Arch moved) = result;
-            Point3d origin = before.Span.Frame.Origin;
-            Point3d here = moved.Span.Frame.Origin;
-            Vector3d shift = here - origin;
-            Widget ground = ArchParts.Contour(before, s_trace)
-                + Line(new Primitive.Path(before.Span.Start, before.Span.End), s_trace)
-                + Line(new Primitive.Path(moved.Span.Start, moved.Span.End), s_active);
-            Widget motion = (change.Scale - new Vector3d(1d, 1d, 1d)).Length > RhinoMath.SqrtEpsilon
-                ? Sized(moved, Graduation.Linear(widget.Units))
-                : Turned(before.Span.Frame, moved.Span.Frame).Match(
-                    Some: turn => Sweep(before, moved, turn.Axis, turn.Angle, viewport, Graduation.Angular(widget.Document))
-                        + Travel(here - (shift * turn.Axis) * turn.Axis, here, Graduation.Linear(widget.Units)),
-                    None: () => Travel(origin, here, Graduation.Linear(widget.Units)) + Clearance(state, moved, widget.Units.Tolerances));
-            return ground + motion + new ArchDetail(state.With(moved), viewport).Moved(before, widget);
-        }).IfNone(Widget.Empty);
+                (FrameChange change, Arch moved) = result;
+                Point3d origin = before.Span.Frame.Origin;
+                Point3d here = moved.Span.Frame.Origin;
+                Vector3d shift = here - origin;
+                Widget ground = ArchParts.Contour(before, s_trace)
+                    + Line(new Primitive.Path(before.Span.Start, before.Span.End), s_trace)
+                    + Line(new Primitive.Path(moved.Span.Start, moved.Span.End), s_active);
+                Widget motion = (change.Scale - new Vector3d(1d, 1d, 1d)).Length > RhinoMath.SqrtEpsilon
+                    ? Sized(moved, Graduation.Linear(widget.Units))
+                    : Turned(before.Span.Frame, moved.Span.Frame).Match(
+                        Some: turn => Sweep(before, moved, turn.Axis, turn.Angle, viewport, Graduation.Angular(widget.Document))
+                            + Travel(here - (shift * turn.Axis) * turn.Axis, here, Graduation.Linear(widget.Units)),
+                        None: () => Travel(origin, here, Graduation.Linear(widget.Units)) + Clearance(state, moved, widget.Units.Tolerances));
+                return ground + motion + new ArchDetail(state.With(moved), viewport).Moved(before, widget);
+            }).IfNone(Widget.Empty);
     }
 
     private static Widget Travel(Point3d from, Point3d to, Seq<Graduation> graduation) {
@@ -229,12 +229,12 @@ internal static class ArchMotion {
                 || double.Abs(delta * frame.YAxis) > tolerances.Absolute || double.Abs(delta * frame.ZAxis) > tolerances.Absolute
                 ? None : Gap(bay, other, frame, delta * frame.XAxis >= 0d, alignment > 0d);
         })).Map(Some).DefaultIfEmpty(None).MinBy(static pair => pair.Map(static gap => gap.Distance).IfNone(double.PositiveInfinity)).Map(pair => {
-                bool overlap = pair.Distance < -tolerances.Absolute;
-                WidgetStyle style = overlap ? s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Fault) } : s_ink;
-                Readout readout = double.Abs(pair.Distance) <= tolerances.Absolute ? "Bearings meet"
-                    : (Readout)(overlap ? "Bearing overlap  " : "Clear between bearings  ") + Readout.Length(double.Abs(pair.Distance));
-                return Line(new Primitive.Path(pair.Start, pair.End), style) + Note(pair.Start + (pair.End - pair.Start) / 2d, readout);
-            }).IfNone(Widget.Empty);
+            bool overlap = pair.Distance < -tolerances.Absolute;
+            WidgetStyle style = overlap ? s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Fault) } : s_ink;
+            Readout readout = double.Abs(pair.Distance) <= tolerances.Absolute ? "Bearings meet"
+                : (Readout)(overlap ? "Bearing overlap  " : "Clear between bearings  ") + Readout.Length(double.Abs(pair.Distance));
+            return Line(new Primitive.Path(pair.Start, pair.End), style) + Note(pair.Start + (pair.End - pair.Start) / 2d, readout);
+        }).IfNone(Widget.Empty);
 
         static Option<(Point3d Start, Point3d End, double Distance)> Gap(Arch bay, Arch other, Plane frame, bool right, bool aligned) {
             Point3d start = Bearing(bay, right);

@@ -86,8 +86,8 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
         => this switch {
             Run run => [run],
             Choice choice => choice.Members.Choose(Inherit),
-            Menu menu => (Leading(menu.Primary, menu.Alternate, Presentation.Platforms) + menu.Groups.Flatten().Bind(static item => item.Runs)).Choose(Inherit),
-            Link link => Leading(link.Primary, link.Alternate, Presentation.Platforms).Choose(Inherit),
+            Menu menu => (CommandItem.Leading(menu.Primary, menu.Alternate, Presentation.Platforms) + menu.Groups.Flatten().Bind(static item => item.Runs)).Choose(Inherit),
+            Link link => CommandItem.Leading(link.Primary, link.Alternate, Presentation.Platforms).Choose(Inherit),
         };
 
     public (Option<Run> Primary, Option<Run> Alternate) DirectPresses(HostPlatforms platform)
@@ -102,16 +102,6 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
             Option<Run> primary = first.Filter(Eligible);
             return (primary, alternate.Filter(Eligible) | primary.Bind(static run => run.Alternate).Filter(Eligible));
         }, None: static () => (Option<Run>.None, Option<Run>.None));
-
-    internal static Seq<CommandItem<TAction>.Run> Leading(Option<Run> primary, Option<Run> alternate, HostPlatforms scope) {
-        Option<Run> left = primary.Bind(run => run.Presentation.Platforms.Within(scope).Map(run.Within));
-        Option<Run> right = alternate.Bind(run => run.Presentation.Platforms.Within(scope).Map(run.Within));
-        return right.Match(
-            Some: press => left.Map(run => run with {
-                Alternate = run.Alternate.Bind(fallback => fallback.Presentation.Platforms.Without(press.Presentation.Platforms).Map(fallback.Within)),
-            }).ToSeq().Add(left.Map(run => run.NamedAlternate(press)).IfNone(press) with { Alternate = None }),
-            None: () => left.ToSeq());
-    }
 
     public Option<Run> Inherit(Run run)
         => run.Presentation.Platforms.Within(Presentation.Platforms)
@@ -162,6 +152,19 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class CommandItem {
+    internal static Seq<CommandItem<TAction>.Run> Leading<TAction>(Option<CommandItem<TAction>.Run> primary, Option<CommandItem<TAction>.Run> alternate, HostPlatforms scope)
+        where TAction : notnull {
+        Option<CommandItem<TAction>.Run> left = primary.Bind(run => run.Presentation.Platforms.Within(scope).Map(run.Within));
+        Option<CommandItem<TAction>.Run> right = alternate.Bind(run => run.Presentation.Platforms.Within(scope).Map(run.Within));
+        return right.Match(
+            Some: press => left.Map(run => run with {
+                Alternate = run.Alternate.Bind(fallback => fallback.Presentation.Platforms.Without(press.Presentation.Platforms).Map(fallback.Within)),
+            }).ToSeq().Add(left.Map(run => run.NamedAlternate(press)).IfNone(press) with { Alternate = None }),
+            None: () => left.ToSeq());
+    }
+}
 
 public static class Condition {
     public static Condition<TSubject> Over<TSubject, T>(Func<TSubject, Preference<T>> store, Func<T, bool> holds) where T : notnull

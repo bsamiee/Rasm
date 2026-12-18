@@ -87,42 +87,40 @@ public struct ActivityHeatmap: View {
             let spoken: Text? = selected.wrappedValue.flatMap { date in
                 let outcome = model.probe(date: date)
                 return switch outcome {
-                case .hit(let day, _), .missing(let day):
-                    Text("\(model.label(for: day, locale: locale)): \(model.valueLabel(for: outcome, locale: locale))", bundle: .module)
+                case .hit(let day, _), .missing(let day): Text("\(model.label(for: day, locale: locale)): \(model.valueLabel(for: outcome, locale: locale))", bundle: .module)
                 case .outOfRange: nil
                 }
             }
-            chart(model, colors: colors)
-                .accessibilityChartDescriptor(ChartAccessibilityDescriptorBridge(projection: accessibility))
-                .accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil)
-                .chartLegend(position: .bottom, alignment: .trailing) { (showsLegend ? colors : nil).map(legend(colors:)) }
-                .focusable(isEnabled)
-                .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]) { press in
-                    switch press.modifiers {
-                    case [] where isEnabled:
-                        let forward = (press.key == .rightArrow) == (layoutDirection == .leftToRight)
-                        switch press.key {
-                        case .escape: selected.wrappedValue = nil
-                        case .home: setSelection(model.dates.days.lowerBound, in: model.dates)
-                        case .end:
-                            switch model.dates.calendar.date(byAdding: .day, value: -1, to: model.dates.days.upperBound) {
-                            case let date?: setSelection(date, in: model.dates)
-                            case nil: break
-                            }
-                        case .upArrow: step(-1, in: model.dates)
-                        case .downArrow: step(1, in: model.dates)
-                        default: step(forward ? 7 : -7, in: model.dates)
+            chart(model, colors: colors).accessibilityChartDescriptor(ChartAccessibilityDescriptorBridge(projection: accessibility)).accessibilityValue(
+                spoken ?? Text(verbatim: ""), isEnabled: spoken != nil
+            ).chartLegend(position: .bottom, alignment: .trailing) { (showsLegend ? colors : nil).map(legend(colors:)) }.focusable(isEnabled).onKeyPress(
+                keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
+            ) { press in
+                switch press.modifiers {
+                case [] where isEnabled:
+                    let forward = (press.key == .rightArrow) == (layoutDirection == .leftToRight)
+                    switch press.key {
+                    case .escape: selected.wrappedValue = nil
+                    case .home: setSelection(model.dates.days.lowerBound, in: model.dates)
+                    case .end:
+                        switch model.dates.calendar.date(byAdding: .day, value: -1, to: model.dates.days.upperBound) {
+                        case let date?: setSelection(date, in: model.dates)
+                        case nil: break
                         }
-                        return .handled
-                    default: return .ignored
+                    case .upArrow: step(-1, in: model.dates)
+                    case .downArrow: step(1, in: model.dates)
+                    default: step(forward ? 7 : -7, in: model.dates)
                     }
-                }.accessibilityAdjustableAction { direction in
-                    switch direction {
-                    case .increment where isEnabled: step(1, in: model.dates)
-                    case .decrement where isEnabled: step(-1, in: model.dates)
-                    default: break
-                    }
+                    return .handled
+                default: return .ignored
                 }
+            }.accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment where isEnabled: step(1, in: model.dates)
+                case .decrement where isEnabled: step(-1, in: model.dates)
+                default: break
+                }
+            }
         case nil: ContentUnavailableView(LocalizedStringResource("No Chart Data", bundle: .module), systemImage: "calendar")
         }
     }
@@ -145,59 +143,52 @@ public struct ActivityHeatmap: View {
         let weekdayDomain: [Int] = model.weekdayOrder.reversed()
         let axes: Axis.Set = lastScrollWeek > 0 ? .horizontal : []
 
-        return ActivityHeatmapMarksView(cells: cells, fillRatio: chartStyle.heatmap.cellFillRatio)
-            .chartXScale(domain: weekDomain, range: .plotDimension(padding: 0), type: .linear)
-            .chartYScale(domain: weekdayDomain, type: .category)
-            .chartScrollableAxes(axes)
-            .chartXVisibleDomain(length: Double(count))
-            .chartScrollPosition(x: Binding(get: { left }, set: { scrollPosition.wrappedValue = $0 }))
-            .chartGesture { proxy in
-                SpatialTapGesture().onEnded { tap in
-                    switch probedDate(at: tap.location, in: model, using: proxy) {
-                    case let day? where isEnabled: setSelection(day, in: dates)
-                    default: break
-                    }
+        return ActivityHeatmapMarksView(cells: cells, fillRatio: chartStyle.heatmap.cellFillRatio).chartXScale(domain: weekDomain, range: .plotDimension(padding: 0), type: .linear).chartYScale(
+            domain: weekdayDomain, type: .category
+        ).chartScrollableAxes(axes).chartXVisibleDomain(length: Double(count)).chartScrollPosition(x: Binding(get: { left }, set: { scrollPosition.wrappedValue = $0 })).chartGesture { proxy in
+            SpatialTapGesture().onEnded { tap in
+                switch probedDate(at: tap.location, in: model, using: proxy) {
+                case let day? where isEnabled: setSelection(day, in: dates)
+                default: break
                 }
-            }.chartOverlay { proxy in
-                ZStack {
-                    ChartPlotHoverOverlay(
-                        proxy: proxy, revision: dates,
-                        onFramesChange: { frames in
-                            plotFrames = frames
-                            let weekWidth = max(theme.spacing.sm, cellMetric)
-                            let width = frames?.container.width ?? 0
-                            visibleWeekCount = max(1, Int(exactly: (width / weekWidth).rounded(.down)) ?? 1)
-                        },
-                        onHover: { point, frames in
-                            hovered = point.flatMap { location in frames.flatMap { probedDate(at: $0.plotPoint(at: location), in: model, using: proxy) } }
-                        })
-                    switch inspectedOutcome {
-                    case .hit(let day, _)?, .missing(let day)?:
-                        let coordinate = dates.weekIndex(containing: day).flatMap { proxy.position(forX: Double($0) + 0.5) }
-                        ChartInspectionRuleOverlay(axis: .horizontal, plotCoordinate: coordinate, frames: plotFrames) {
-                            ChartInspectionCallout(heading: Text(verbatim: model.label(for: day, locale: locale))) {
-                                Text(verbatim: model.valueLabel(for: inspectedOutcome ?? .outOfRange, locale: locale))
-                            }
+            }
+        }.chartOverlay { proxy in
+            ZStack {
+                ChartPlotHoverOverlay(
+                    proxy: proxy, revision: dates,
+                    onFramesChange: { frames in
+                        plotFrames = frames
+                        let weekWidth = max(theme.spacing.sm, cellMetric)
+                        let width = frames?.container.width ?? 0
+                        visibleWeekCount = max(1, Int(exactly: (width / weekWidth).rounded(.down)) ?? 1)
+                    }, onHover: { point, frames in hovered = point.flatMap { location in frames.flatMap { probedDate(at: $0.plotPoint(at: location), in: model, using: proxy) } } })
+                switch inspectedOutcome {
+                case .hit(let day, _)?, .missing(let day)?:
+                    let coordinate = dates.weekIndex(containing: day).flatMap { proxy.position(forX: Double($0) + 0.5) }
+                    ChartInspectionRuleOverlay(axis: .horizontal, plotCoordinate: coordinate, frames: plotFrames) {
+                        ChartInspectionCallout(heading: Text(verbatim: model.label(for: day, locale: locale))) {
+                            Text(verbatim: model.valueLabel(for: inspectedOutcome ?? .outOfRange, locale: locale))
                         }
-                    case .outOfRange?, nil: EmptyView()
                     }
+                case .outOfRange?, nil: EmptyView()
                 }
-            }.chartPlotHover(showsHover).chartXAxis {
-                AxisMarks(values: months.keys.elements) { tick in
-                    switch tick.as(Double.self).flatMap({ months[$0] }) {
-                    case let date?: AxisValueLabel { Text(date, format: dateFormat.month(.abbreviated)).font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
-                    case nil: AxisMarkBuilder.buildBlock()
-                    }
+            }
+        }.chartPlotHover(showsHover).chartXAxis {
+            AxisMarks(values: months.keys.elements) { tick in
+                switch tick.as(Double.self).flatMap({ months[$0] }) {
+                case let date?: AxisValueLabel { Text(date, format: dateFormat.month(.abbreviated)).font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
+                case nil: AxisMarkBuilder.buildBlock()
                 }
-            }.chartYAxis {
-                AxisMarks(position: .leading, values: model.weekdayOrder) { tick in
-                    switch tick.as(Int.self) {
-                    case let weekday? where weekdays.indices.contains(weekday - 1):
-                        AxisValueLabel { Text(verbatim: weekdays[weekday - 1]).font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
-                    default: AxisMarkBuilder.buildBlock()
-                    }
+            }
+        }.chartYAxis {
+            AxisMarks(position: .leading, values: model.weekdayOrder) { tick in
+                switch tick.as(Int.self) {
+                case let weekday? where weekdays.indices.contains(weekday - 1):
+                    AxisValueLabel { Text(verbatim: weekdays[weekday - 1]).font(theme.typography.caption) }.foregroundStyle(theme.colors.secondary)
+                default: AxisMarkBuilder.buildBlock()
                 }
-            }.background(theme.colors.canvas)
+            }
+        }.background(theme.colors.canvas)
     }
 
     private func probedDate(at point: CGPoint, in model: ActivityHeatmapModel, using proxy: ChartProxy) -> Date? {
@@ -255,10 +246,8 @@ private struct ActivityHeatmapMarksView: View, Equatable {
     var body: some View {
         let weekLabel = Text("Week", bundle: .module)
         Chart {
-            RectanglePlot(
-                cells, xStart: .value(weekLabel, \.start), xEnd: .value(weekLabel, \.end), y: .value(Text("Weekday", bundle: .module), \.weekday),
-                height: .ratio(CGFloat(fillRatio))
-            ).foregroundStyle(\.color).accessibilityLabel(\.labelText).accessibilityValue(\.valueText)
+            RectanglePlot(cells, xStart: .value(weekLabel, \.start), xEnd: .value(weekLabel, \.end), y: .value(Text("Weekday", bundle: .module), \.weekday), height: .ratio(CGFloat(fillRatio)))
+                .foregroundStyle(\.color).accessibilityLabel(\.labelText).accessibilityValue(\.valueText)
         }
     }
 }

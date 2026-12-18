@@ -146,11 +146,13 @@ public sealed class StandingTests {
         Assert.NotNull(wall);
         ArchWall fit = WallFit.Around(wall, arch, ModelGrid.Model).ToFin().ThrowIfFail();
         Arch loaded = arch with { Wall = Some(fit) };
-        Arch taller = arch with { Wall = Some(fit with {
-            Top = fit.Top + 3d,
-            CrestElevation = fit.CrestElevation.Map(static crest => crest + 3d),
-            Stations = fit.Stations.Map(static station => station with { CrestElevation = station.CrestElevation + 3d }).Strict(),
-        }) };
+        Arch taller = arch with {
+            Wall = Some(fit with {
+                Top = fit.Top + 3d,
+                CrestElevation = fit.CrestElevation.Map(static crest => crest + 3d),
+                Stations = fit.Stations.Map(static station => station with { CrestElevation = station.CrestElevation + 3d }).Strict(),
+            })
+        };
         double lower = Standing.Of(loaded).ToFin().ThrowIfFail().Weight * 100d;
         double upper = Standing.Of(taller).ToFin().ThrowIfFail().Weight * 100d;
         double missingSectors = 49d * (double.Pi - 40d * double.SinPi(1d / 40d));

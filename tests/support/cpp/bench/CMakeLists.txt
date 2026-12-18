@@ -23,7 +23,9 @@ if(NOT allocator_sanitizers)
                 set(CMAKE_TRY_COMPILE_OSX_ARCHITECTURES "${CMAKE_OSX_ARCHITECTURES}")
                 try_compile(
                     counting_available
-                    SOURCE_FROM_CONTENT counting.cpp [=[
+                    SOURCE_FROM_CONTENT
+                        counting.cpp
+                        [=[
 static_assert(__aarch64__ && __ARM_FEATURE_ATOMICS);
 ]=]
                     NO_CACHE
@@ -33,7 +35,9 @@ static_assert(__aarch64__ && __ARM_FEATURE_ATOMICS);
                 set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
                 try_compile(
                     counting_available
-                    SOURCE_FROM_CONTENT counting.c [=[
+                    SOURCE_FROM_CONTENT
+                        counting.c
+                        [=[
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdbit.h>

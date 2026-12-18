@@ -463,28 +463,28 @@ internal static class FileRows {
             from print in Preview(room, snapshot.Hovered)
             from target in plan.Capture.Targets.At(print.Index)
             select (Plan: plan, Print: print, Target: target)).Map(proof => {
-            CultureInfo culture = snapshot.Format.Culture;
-            string detail = string.Join(" · ", Seq(DarkroomWords.Write(culture,
-                proof.Target.SupportsLayers ? "Files.WhatOneFileHolds" : "Files.OnePictureAlone")) + PrintDescription(proof.Print).ToSeq());
-            Fin<EffectChain> grade = GradeFor(proof.Plan, proof.Target, proof.Print);
-            return grade.Match(Succ: stack => {
-                Seq<string> absent = proof.Target.UnavailableGuides(stack, proof.Print.Channels.IfNone([]))
-                    .Map(key => key.Title(stack, culture)).Strict();
-                Seq<LayerKey> layers = proof.Target.Layers(stack, Some(proof.Print.Channels.IfNone([]))).Strict();
-                string shown = absent.IsEmpty ? detail : string.Join(" · ", detail,
-                    DarkroomWords.Write(culture, "Files.GuidesUnavailable", ("layers", DarkroomWords.FormatList(absent, culture))));
-                Option<LayerKey> focused = room.View.OutputProof.Bind(picked => picked is OutputProof.Planned scheduled
-                    && scheduled.Path == proof.Print.Destination && scheduled.Delivery == Some(proof.Plan.Key) ? scheduled.Focus.Filter(layers.Contains) : None);
-                return Header(room, proof.Print.Destination, shown,
-                    Conversions.Present(room.View.OutputProof.IsSome && Inspectable(room, proof.Print), Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.Open"),
-                        held => Open(held, proof.Print.Destination, Some(proof.Plan.Key)))), Some(proof.Plan.Key))
-                    .Cons(focused.Map(layer => Seq<Row<DarkroomState>>(PlannedFocus(room, proof.Plan, proof.Print, proof.Target, stack, layers, layer, culture)))
-                        .IfNone(() => ProofLayers(culture, layers, proof.Print.Extent, LayerIdentity, key => LayerTitle(proof.Target, stack, key, culture),
-                            (held, key) => PlannedSheet(held, proof.Print, proof.Target, stack, key),
-                            (held, key) => Some(FocusPlan(held, proof.Plan, proof.Print, Some(key))))));
-            },
-                Fail: error => Seq(Header(room, proof.Print.Destination, error.Message, delivery: Some(proof.Plan.Key))));
-        }).IfNone([]);
+                CultureInfo culture = snapshot.Format.Culture;
+                string detail = string.Join(" · ", Seq(DarkroomWords.Write(culture,
+                    proof.Target.SupportsLayers ? "Files.WhatOneFileHolds" : "Files.OnePictureAlone")) + PrintDescription(proof.Print).ToSeq());
+                Fin<EffectChain> grade = GradeFor(proof.Plan, proof.Target, proof.Print);
+                return grade.Match(Succ: stack => {
+                    Seq<string> absent = proof.Target.UnavailableGuides(stack, proof.Print.Channels.IfNone([]))
+                        .Map(key => key.Title(stack, culture)).Strict();
+                    Seq<LayerKey> layers = proof.Target.Layers(stack, Some(proof.Print.Channels.IfNone([]))).Strict();
+                    string shown = absent.IsEmpty ? detail : string.Join(" · ", detail,
+                        DarkroomWords.Write(culture, "Files.GuidesUnavailable", ("layers", DarkroomWords.FormatList(absent, culture))));
+                    Option<LayerKey> focused = room.View.OutputProof.Bind(picked => picked is OutputProof.Planned scheduled
+                        && scheduled.Path == proof.Print.Destination && scheduled.Delivery == Some(proof.Plan.Key) ? scheduled.Focus.Filter(layers.Contains) : None);
+                    return Header(room, proof.Print.Destination, shown,
+                        Conversions.Present(room.View.OutputProof.IsSome && Inspectable(room, proof.Print), Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.Open"),
+                            held => Open(held, proof.Print.Destination, Some(proof.Plan.Key)))), Some(proof.Plan.Key))
+                        .Cons(focused.Map(layer => Seq<Row<DarkroomState>>(PlannedFocus(room, proof.Plan, proof.Print, proof.Target, stack, layers, layer, culture)))
+                            .IfNone(() => ProofLayers(culture, layers, proof.Print.Extent, LayerIdentity, key => LayerTitle(proof.Target, stack, key, culture),
+                                (held, key) => PlannedSheet(held, proof.Print, proof.Target, stack, key),
+                                (held, key) => Some(FocusPlan(held, proof.Plan, proof.Print, Some(key))))));
+                },
+                    Fail: error => Seq(Header(room, proof.Print.Destination, error.Message, delivery: Some(proof.Plan.Key))));
+            }).IfNone([]);
 
     private static Row<DarkroomState> Header(DarkroomState room, FilePath path, string detail, Option<Operation<DarkroomState>> action = default,
         Option<Guid> delivery = default)
@@ -659,9 +659,9 @@ internal static class FileRows {
 
     private sealed record FileStamp(Option<(ulong VolumeId, ulong FileId)> Identity, long Length, DateTime Changed) {
         internal static IO<FileStamp> Read(FilePath path) => from identity in FilePublication.Identity(path, follow: true)
-            from metadata in IO.lift(() => new FileInfo(path.To()))
-            from result in IO.lift(() => new FileStamp(identity, metadata.Length, metadata.LastWriteTimeUtc))
-            select result;
+                                                             from metadata in IO.lift(() => new FileInfo(path.To()))
+                                                             from result in IO.lift(() => new FileStamp(identity, metadata.Length, metadata.LastWriteTimeUtc))
+                                                             select result;
 
         internal IO<Unit> Check(FilePath path)
             => Read(path).Bind(current => IO.lift(Fault.Unless(current == this, DataReason.Contended, path)));
@@ -716,11 +716,13 @@ internal static class FileRows {
         => write(static view => view with { OutputProof = None });
 
     internal static IO<Unit> Back(Func<Func<DarkroomView, DarkroomView>, IO<Unit>> write)
-        => write(static view => view with { OutputProof = view.OutputProof.Bind(static proof => proof switch {
-            OutputProof.Planned { Focus.IsSome: true } plan => Some<OutputProof>(plan with { Focus = None }),
-            OutputProof.Read { Focus.IsSome: true } opened => Some<OutputProof>(opened with { Focus = None }),
-            _ => None,
-        }) });
+        => write(static view => view with {
+            OutputProof = view.OutputProof.Bind(static proof => proof switch {
+                OutputProof.Planned { Focus.IsSome: true } plan => Some<OutputProof>(plan with { Focus = None }),
+                OutputProof.Read { Focus.IsSome: true } opened => Some<OutputProof>(opened with { Focus = None }),
+                _ => None,
+            })
+        });
 
     private static Seq<Row<DarkroomState>> Reading(DarkroomState room, OutputProof.Read proof, CultureInfo culture)
         => proof.Result.Match(
@@ -751,7 +753,8 @@ internal static class FileRows {
         string action = DarkroomWords.Write(culture, "Files.Proof.Inspect");
         Arrangement.Sheets projected = DarkroomInterface.Sheets with {
             Aspect = extent.Map(static size => Factor.Clamped((float)size.Width / size.Height)).IfNone(Factor.Unit),
-            Width = new Metric.Controls(30f), WidthShare = Fraction.Create(0.64f),
+            Width = new Metric.Controls(30f),
+            WidthShare = Fraction.Create(0.64f),
             Rise = Some<Metric>(Gap.Row),
         };
         return [
@@ -811,8 +814,10 @@ internal static class FileRows {
 
     private static View LayerDetail(View navigation, string title, string summary, ItemPicture.Live picture,
         Option<DisplayMapping> mapping, Seq<View> settings = default) {
-        ImageRules rules = new() { Fit = ImageFit.Contain, Rendering = mapping.ForAll(static display => display is DisplayMapping.Color)
-            ? ImageRendering.Auto : ImageRendering.CrispEdges };
+        ImageRules rules = new() {
+            Fit = ImageFit.Contain, Rendering = mapping.ForAll(static display => display is DisplayMapping.Color)
+            ? ImageRendering.Auto : ImageRendering.CrispEdges
+        };
         return new View.Flex(PhysicalAxis.Vertical, [
             navigation, new View.Text(title) { Role = TypeRole.Heading, MaxLines = 2 }, new View.Text(summary) { Role = TypeRole.Note, MaxLines = 2 },
             .. settings, new LivePicture(picture) {

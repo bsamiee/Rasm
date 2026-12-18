@@ -124,8 +124,8 @@ public sealed record TextForm<T>(Func<T, string> Format, Func<string, string, Op
     internal Fin<Seq<string>> Named
         => from names in Conversions.Unique(Constructors switch {
                { IsEmpty: true } => [typeof(T).Name.Split('`', 2)[0].ToLowerInvariant()],
-               var declared => declared,
-           }, static name => name, StringComparer.OrdinalIgnoreCase)
+            var declared => declared,
+        }, static name => name, StringComparer.OrdinalIgnoreCase)
            from valid in names.Traverse(static name => name.ToLowerInvariant().IsVariableName(out string invalid)
                ? Fault.Unless(TypeAssistantServer.FindConstructor(name) is null, RhinoReason.Taken, name)
                : Fault.Of(RhinoReason.Invalid, name, inner: Error.New(invalid))).As()
@@ -209,8 +209,8 @@ internal static class DerivedDefaults<T> where T : notnull {
                         { Success: true, Value: { } parsed } accepted => keyed.FromKey(parsed)
                             .Bind(static made => Conversions.Cast<T>(made, typeof(T)))
                             .MapFail(error => TextForm.Refused(RhinoReason.Invalid, text, accepted.Start, accepted.After, error)),
-                        var refused => TextForm.Refused(RhinoReason.Unreadable, text, refused.Start, refused.After, Error.New(refused.Error)),
-                    })))
+                            var refused => TextForm.Refused(RhinoReason.Unreadable, text, refused.Start, refused.After, Error.New(refused.Error)),
+                        })))
             || (s_shape is not StateShape.Choice || presets.IsEmpty ? None : Some(new TextForm<T>(
                 value => presets.Find(preset => Equals(preset.Value, value)).Map(static preset => preset.Name).IfNone(() => Worded(value)),
                 (_, text, _) => Choice(presets, text).ToFin(TextForm.Refused(RhinoReason.Unreadable, text, 0, text.Length)))));

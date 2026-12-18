@@ -64,7 +64,8 @@ public final class ComputeEffectSession: Sendable {
         public func texture(
             width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
         ) throws(RenderingError) -> any MTLTexture {
-            let built = try ComputeEffectSession.allocateTexture(on: device, width: width, height: height, pixelFormat: pixelFormat, label: label, depth: depth, slices: slices, levels: levels, usage: usage)
+            let built = try ComputeEffectSession.allocateTexture(
+                on: device, width: width, height: height, pixelFormat: pixelFormat, label: label, depth: depth, slices: slices, levels: levels, usage: usage)
             track(built)
             return built
         }
@@ -75,9 +76,8 @@ public final class ComputeEffectSession: Sendable {
             return built
         }
 
-        public func buffer<Element: BitwiseCopyable>(
-            of type: Element.Type, count: Int, options: MTLResourceOptions = .storageModePrivate, label: String? = nil
-        ) throws(RenderingError) -> any MTLBuffer {
+        public func buffer<Element: BitwiseCopyable>(of type: Element.Type, count: Int, options: MTLResourceOptions = .storageModePrivate, label: String? = nil) throws(RenderingError) -> any MTLBuffer
+        {
             let built = try device.buffer(of: type, count: count, options: options, label: label)
             track(built)
             return built
@@ -275,9 +275,7 @@ public final class ComputeEffectSession: Sendable {
         self.scope = scope
     }
 
-    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession {
-        ComputeEffectSession(device: device, storage: storage, scope: scope + [ConcurrencyExtras.AnyHashableSendable(id)])
-    }
+    public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, scope: scope + [ConcurrencyExtras.AnyHashableSendable(id)]) }
 
     // --- [RESIDENCY]
 
@@ -546,7 +544,7 @@ public final class ComputeEffectSession: Sendable {
     }
 
     private static func rootAllocations(of allocation: any MTLAllocation) -> [any MTLAllocation] {
-        return switch allocation {
+        switch allocation {
         case let texture as any MTLTexture where texture.storageMode == .memoryless: []
         case let texture as any MTLTexture:
             switch texture.parent {
@@ -610,9 +608,7 @@ public final class ComputeEffectSession: Sendable {
         return try device.texture(descriptor, label: label)
     }
 
-    private static func allocateSeedArguments(
-        on device: any MTLDevice, grids: [MTLSize], label: String, threadsPerThreadgroup explicitGroup: MTLSize?
-    ) throws(RenderingError) -> any MTLBuffer {
+    private static func allocateSeedArguments(on device: any MTLDevice, grids: [MTLSize], label: String, threadsPerThreadgroup explicitGroup: MTLSize?) throws(RenderingError) -> any MTLBuffer {
         try RenderingError.require(!grids.isEmpty, .parameters)
         let limit = device.maxThreadsPerThreadgroup
         let records = try grids.map { grid throws(RenderingError) -> MTLDispatchThreadsIndirectArguments in
@@ -631,8 +627,7 @@ public final class ComputeEffectSession: Sendable {
                     }()
                 case nil: MTLSize(width: min(grid.width, min(32, limit.width)), height: min(grid.height, min(8, limit.height)), depth: 1)
                 }
-            return MTLDispatchThreadsIndirectArguments(
-                threadsPerGrid: (width, height, depth), threadsPerThreadgroup: (UInt32(group.width), UInt32(group.height), UInt32(group.depth)))
+            return MTLDispatchThreadsIndirectArguments(threadsPerGrid: (width, height, depth), threadsPerThreadgroup: (UInt32(group.width), UInt32(group.height), UInt32(group.depth)))
         }
         return try device.buffer(copying: records.span, label: label)
     }

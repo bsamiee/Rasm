@@ -161,9 +161,7 @@ auto check(const Rows& rows, const rhino_style& style) -> std::expected<void, va
             values::Rhino_error::invalid),
         values::enumerator_of(style.reveal),
         values::require(style.approach.t0 >= 0.0 && style.approach.t1 >= style.approach.t0 && std::isfinite(style.approach.t1) && std::isfinite(style.cover), values::Rhino_error::invalid),
-        values::require(style.occluded_dash.t0 >= 0.0 && style.occluded_dash.t1 >= 0.0 && std::isfinite(style.occluded_dash.t0)
-                            && std::isfinite(style.occluded_dash.t1),
-            values::Rhino_error::invalid),
+        values::require(style.occluded_dash.t0 >= 0.0 && style.occluded_dash.t1 >= 0.0 && std::isfinite(style.occluded_dash.t0) && std::isfinite(style.occluded_dash.t1), values::Rhino_error::invalid),
         transition_of(style.leave),
         values::each(style.states, [&rows](const rhino_state_style& surface) { return check(rows, surface); }));
 }
@@ -308,10 +306,11 @@ auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, 
         .and_then([&rows, &primitive] -> std::expected<void, values::Rhino_error> {
             return primitive.shape.visit(values::Overloaded{
                 [&rows](const rhino_geometry_primitive& geometry) {
-                    return values::all(within(rows.geometries.size(), geometry.geometry), values::enumerator_of(geometry.display),
-                        values::enumerator_of(geometry.lighting), values::require(geometry.gloss >= 0.0F && geometry.gloss <= 1.0F, values::Rhino_error::out_of_range),
-                        values::require(geometry.display != rhino_geometry_display_features || (geometry.feature_angle > 0.0 && geometry.feature_angle <= ON_PI),
-                            values::Rhino_error::out_of_range));
+                    return values::all(within(rows.geometries.size(), geometry.geometry),
+                        values::enumerator_of(geometry.display),
+                        values::enumerator_of(geometry.lighting),
+                        values::require(geometry.gloss >= 0.0F && geometry.gloss <= 1.0F, values::Rhino_error::out_of_range),
+                        values::require(geometry.display != rhino_geometry_display_features || (geometry.feature_angle > 0.0 && geometry.feature_angle <= ON_PI), values::Rhino_error::out_of_range));
                 },
                 [](const values::One_of<rhino_place, rhino_image, rhino_uuid> auto&) -> std::expected<void, values::Rhino_error> { return {}; },
                 [](const rhino_sector& sector) {
@@ -334,8 +333,9 @@ auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, 
                     const bool bitmap = inset.image != rhino_handle{};
                     const bool annotations = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_annotations);
                     const bool picture = surface != nil || (bitmap && !annotations);
-                    const bool readable = surface == nil || (surface.textureType == MTLTextureType2D && !surface.framebufferOnly && surface.storageMode != MTLStorageModeMemoryless
-                                                              && (surface.usage == MTLTextureUsageUnknown || (surface.usage & MTLTextureUsageShaderRead) != 0U));
+                    const bool readable = surface == nil
+                                          || (surface.textureType == MTLTextureType2D && !surface.framebufferOnly && surface.storageMode != MTLStorageModeMemoryless
+                                              && (surface.usage == MTLTextureUsageUnknown || (surface.usage & MTLTextureUsageShaderRead) != 0U));
                     const bool model = inset.objects.count != 0U || inset.layers.count != 0U || inset.geometry.count != 0U || inset.section.count != 0U || inset.edge.count != 0U
                                        || inset.camera_axes.count != 0U || magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_selection) || !ON_UuidIsNil(std::bit_cast<ON_UUID>(inset.mode))
                                        || !ON_UuidIsNil(std::bit_cast<ON_UUID>(inset.viewport));
@@ -357,7 +357,8 @@ auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, 
                         either(rows.scalars.size(), inset.camera_axes, pair * coordinates),
                         values::require(inset.camera_axes.count == 0U || inset.edge.count == 0U, values::Rhino_error::mismatched),
                         within(rows.scalars.size(), inset.section),
-                        values::require(inset.section.count % (pair * coordinates) == 0U && inset.section.count / (pair * coordinates) <= static_cast<std::uint32_t>(ON_ClippingRegion::max_clip_plane_count),
+                        values::require(
+                            inset.section.count % (pair * coordinates) == 0U && inset.section.count / (pair * coordinates) <= static_cast<std::uint32_t>(ON_ClippingRegion::max_clip_plane_count),
                             values::Rhino_error::out_of_range),
                         inset.clip == 0U ? std::expected<void, values::Rhino_error>{} : outline(),
                         values::require(readable && (surface == nil || !bitmap) && (!annotations || bitmap) && !(picture && model), values::Rhino_error::mismatched),
@@ -422,10 +423,9 @@ auto check_images(const decltype(viewport::Displays::drawings)& drawings, Rows r
         };
         const auto owned = rows.drawing(image);
         return image == rhino_handle{} ? std::expected<void, values::Rhino_error>{}
-             : owned ? check(*owned)
-             : drawings.find(image).and_then([&](const std::shared_ptr<viewport::Drawing>& drawing) {
-                   return check(*drawing).transform([&] { rows.drawings.try_emplace(Rows::drawing_key(image), drawing); });
-               });
+               : owned ? check(*owned)
+                       : drawings.find(image).and_then(
+                             [&](const std::shared_ptr<viewport::Drawing>& drawing) { return check(*drawing).transform([&] { rows.drawings.try_emplace(Rows::drawing_key(image), drawing); }); });
     };
     const auto style = [&](std::uint32_t row) { return retain(rows.styles[row].shadow.image, true).transform_error(refused_in(rhino_display_pool_styles, row)); };
     const auto primitive = [&](std::uint32_t row) {

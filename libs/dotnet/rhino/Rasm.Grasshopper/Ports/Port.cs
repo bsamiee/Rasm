@@ -150,12 +150,12 @@ public sealed record Port<T> : Port where T : notnull {
     private Option<BarItem> Faced(IDocumentObject owner, T current) {
         Fin<T> Read() => Session.Run(ObjectValue.Of(owner, Key, Default.IfNone(current), Nomen).Read);
         Fin<T> Write(T value, Func<T, bool> matches, Guid gesture) => from latest in Read()
-            from unchanged in Fault.Unless(matches(latest), RhinoReason.Declined, Key)
-            from checkedValue in Rules.FoldM(value, (held, rule) => rule.Entered(held, Key)).As()
-            from stored in EqualityComparer<T>.Default.Equals(latest, checkedValue)
-                ? Fin.Succ(unit)
-                : Session.Run(ObjectValue.Written(owner, Key, checkedValue, ("Set", Nomen.Name), gesture))
-            select checkedValue;
+                                                                      from unchanged in Fault.Unless(matches(latest), RhinoReason.Declined, Key)
+                                                                      from checkedValue in Rules.FoldM(value, (held, rule) => rule.Entered(held, Key)).As()
+                                                                      from stored in EqualityComparer<T>.Default.Equals(latest, checkedValue)
+                                                                          ? Fin.Succ(unit)
+                                                                          : Session.Run(ObjectValue.Written(owner, Key, checkedValue, ("Set", Nomen.Name), gesture))
+                                                                      select checkedValue;
         T Changed(T value, Guid gesture) => Write(value, static _ => true, gesture).IfFail(error => Session.Failed(error).Return(Read().IfFail(current)));
         Seq<Preset<T>> presets = Wire is Wire<T> { Presets.IsEmpty: false } typed
             ? typed.Presets

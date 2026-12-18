@@ -113,9 +113,9 @@ public closed record DocumentEdit {
 
     internal static IO<T> Exclusive<T>(Document document, IO<T> body)
         => (from entered in Scopes.Acquired(IO.lift(() => {
-                SemaphoreSlim gate = s_editing.GetValue(document, static _ => new SemaphoreSlim(1));
-                return Fault.Unless(gate.Wait(0), RhinoReason.Taken, document.Identity).Map(_ => gate);
-            }), static gate => IO.lift(() => ignore(gate.Release())))
+            SemaphoreSlim gate = s_editing.GetValue(document, static _ => new SemaphoreSlim(1));
+            return Fault.Unless(gate.Wait(0), RhinoReason.Taken, document.Identity).Map(_ => gate);
+        }), static gate => IO.lift(() => ignore(gate.Release())))
             from ready in IO.lift(() => Fault.Unless(document.State is not (DocumentState.Closing or DocumentState.Closed),
                 RhinoReason.Unavailable, document.Identity)).OnMainThread
             from result in body
@@ -482,13 +482,13 @@ public closed record WireEdit {
 
     private static Fin<Unit> Transfer(Document document, IParameter original, IParameter replacement, Side side, ActionList actions)
         => from linked in toSeq((side switch {
-                Side.Input => original.Inputs,
-                Side.Output => original.Outputs,
-            }).Forwards).Traverse(id => Conversions.Required(document.Objects.FindParameter(id), subject: id).Bind(other => {
-                (IParameter source, IParameter target) = side is Side.Input ? (other, original) : (original, other);
-                return WireData.TryCreate(source, target, out WireData wire) ? Fin.Succ((Other: other, Wire: wire))
-                    : Fault.Of(RhinoReason.Missing, (source.InstanceId, target.InstanceId));
-            })).As()
+            Side.Input => original.Inputs,
+            Side.Output => original.Outputs,
+        }).Forwards).Traverse(id => Conversions.Required(document.Objects.FindParameter(id), subject: id).Bind(other => {
+            (IParameter source, IParameter target) = side is Side.Input ? (other, original) : (original, other);
+            return WireData.TryCreate(source, target, out WireData wire) ? Fin.Succ((Other: other, Wire: wire))
+                : Fault.Of(RhinoReason.Missing, (source.InstanceId, target.InstanceId));
+        })).As()
            from moved in linked.FoldM(unit, (_, link) => {
                (IParameter source, IParameter target) = side is Side.Input ? (link.Other, replacement) : (replacement, link.Other);
                return Fault.Unless(link.Wire.TryDisconnect(document, actions)
@@ -588,11 +588,11 @@ public static class DocumentHistory {
 
     public static IO<Unit> Restore(History history, Node node)
         => DocumentEdit.Exclusive(history.Document, (from held in IO.lift(() => Fault.Unless(node == history.Root || history.Root.IsDescendantNode(node), RhinoReason.Missing, node))
-            from restored in IO.lift(() => {
-                Action<Node> move = node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo ? history.Undo : history.Redo;
-                move(node);
-            })
-            select unit).OnMainThread);
+                                                     from restored in IO.lift(() => {
+                                                         Action<Node> move = node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo ? history.Undo : history.Redo;
+                                                         move(node);
+                                                     })
+                                                     select unit).OnMainThread);
 
     public static IO<Unit> Withdraw(History history, Node node)
         => DocumentEdit.Exclusive(history.Document,

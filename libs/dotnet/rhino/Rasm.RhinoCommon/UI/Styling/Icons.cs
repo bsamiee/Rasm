@@ -53,7 +53,7 @@ public sealed partial class IconSlot {
     public static readonly IconSlot RenderTab = new(IO.lift(static () => HostUtils.RunningOnWindows switch { true => 16, false => 20 }), None);
     public static readonly IconSlot Page = new(IO.pure(128), None);
     public static readonly IconSlot Splash = new(IO.pure(128), None);
-    public static readonly IconSlot Application = new(IO.pure(256), None);
+    public static readonly IconSlot ApplicationIcon = new(IO.pure(256), None);
 
     public IO<int> Extent { get; }
 
@@ -62,7 +62,7 @@ public sealed partial class IconSlot {
     internal IO<System.Drawing.Size> Square => Extent.Map(static extent => new System.Drawing.Size(extent, extent));
 
     internal IO<System.Drawing.Size> Device(Option<Control> owner)
-        => Native.Filter(_ => owner.IsNone && Eto.Forms.Application.Instance is not null).IfNone(() =>
+        => Native.Filter(_ => owner.IsNone && Application.Instance is not null).IfNone(() =>
             from extent in Extent
             from scale in RhinoAppearance.Scale(owner)
             let side = (int)MathF.Ceiling(extent * scale)

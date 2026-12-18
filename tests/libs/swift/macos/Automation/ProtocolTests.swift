@@ -158,8 +158,8 @@ struct ProtocolTests {
 
     @Test func writesEachInstanceChangeWithLabelsBesideTag() throws {
         let changes: [InstanceEvent.Change] = [
-            .frontmost(active: false), .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping, source: .accessibility)), .status(status: .launching),
-            .prompting(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, activation: nil),
+            .frontmost(active: false), .hidden(hidden: true), .started(identifier: nil, name: "Finder", url: nil), .status(status: .unresponsive(thread: .sleeping, source: .accessibility)),
+            .status(status: .launching), .prompting(container: 4, kind: .dialog, title: "Save", text: ["Save changes?"], answers: [], default: 7, cancel: 8, close: nil, secure: nil, activation: nil),
             .announced(text: "Exported", priority: .high)
         ]
         expectNoDifference(
@@ -275,13 +275,10 @@ struct ProtocolTests {
               {"onConsole":true,"locked":false,"asleep":false,"secureInput":true},
               {"onConsole":false,"locked":true,"asleep":false,"secureInput":false}
             ]}
-            """#,
-            #"{"jsonrpc":"2.0","id":"sub-1","result":null}"#
+            """#, #"{"jsonrpc":"2.0","id":"sub-1","result":null}"#
         ]
         let decoder = JSONDecoder()
-        expectNoDifference(
-            try frames.map { try decoder.decode(JSONValue.self, from: $0) },
-            try expected.map { try decoder.decode(JSONValue.self, from: Data($0.utf8)) })
+        expectNoDifference(try frames.map { try decoder.decode(JSONValue.self, from: $0) }, try expected.map { try decoder.decode(JSONValue.self, from: Data($0.utf8)) })
     }
 
     @Test(.temporaryDirectory) func encodesAllInstanceEventChangesIncludingPriorities() throws {
@@ -294,8 +291,8 @@ struct ProtocolTests {
         let executable = "/Applications/Worker.app/Contents/MacOS/Worker"
         let bundleID = "com.example.worker"
         try CrashReportFixture.write(
-            to: reportURL, pid: process.pid, captured: "2025-01-01 00:00:01.1250 +0000", launched: "2025-01-01 00:00:00.2500 +0000", executable: executable,
-            bundleIdentifier: bundleID, generated: "2025-01-01 00:00:04.00 +0000")
+            to: reportURL, pid: process.pid, captured: "2025-01-01 00:00:01.1250 +0000", launched: "2025-01-01 00:00:00.2500 +0000", executable: executable, bundleIdentifier: bundleID,
+            generated: "2025-01-01 00:00:04.00 +0000")
         let report = try #require(try CrashReport(reportURL))
         let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: .pending)
         let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
@@ -387,8 +384,7 @@ struct ProtocolTests {
         let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: multiple)))
         expectNoDifference(fields["cause"], expectedRefused)
 
-        let aggregate = AggregateError(
-            first: JSONRPC.Reason.fail(error: EncodedError(error: refused)), remaining: [JSONRPC.Reason.die(defect: EncodedError(error: absent))])
+        let aggregate = AggregateError(first: JSONRPC.Reason.fail(error: EncodedError(error: refused)), remaining: [JSONRPC.Reason.die(defect: EncodedError(error: absent))])
         let causeFields = try decoder.decode([String: JSONValue].self, from: encoder.encode(Cause(error: aggregate)))
         expectNoDifference(causeFields["_tag"], .string("Cause"))
         expectNoDifference(causeFields["message"], .string("refused"))

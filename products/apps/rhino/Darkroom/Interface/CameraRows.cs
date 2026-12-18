@@ -146,7 +146,8 @@ internal static class CameraRows {
             return Monoid.combine(points.Map(point => (Widget)Handles.Point(point).Gripped(grip => grip with {
                 Style = grip.Style with {
                     Point = target ? Rhino.Display.PointStyle.ControlPoint : Rhino.Display.PointStyle.RoundControlPoint,
-                    Reveal = WidgetReveal.Always, OccludedOpacity = 0.65d,
+                    Reveal = WidgetReveal.Always,
+                    OccludedOpacity = 0.65d,
                 },
                 Tooltip = point.Name,
             }))) + (guides && points.Count > 1 ? new Widget(RailStroke(points.Map(static point => (ScalarPoint)point), target, closed)) : Widget.Empty);
@@ -201,7 +202,9 @@ internal static class CameraRows {
            from linked in RenderQueue.Of(doc).Write(new Commit<RenderQueue>(Word("Camera.Link"), queue =>
                queue.Entries.Find(held => held.Id == entry.Id && held.View == entry.View && held.SourceId == entry.SourceId && held.Series == entry.Series)
                    .ToFin(Fault.Of(RhinoReason.Mismatched, entry.Label)).Map(held => queue.Replaced(held with {
-                       View = source, SourceId = id, Series = held.Series.Map(series => series with { Opening = opening }),
+                       View = source,
+                       SourceId = id,
+                       Series = held.Series.Map(series => series with { Opening = opening }),
                    }))))
            from reset in ClearedFrame(doc, entry.Id)
            select unit;
@@ -323,8 +326,8 @@ internal static class CameraRows {
            from pair in Answer(doc, new Question<KeyPair>(Word("Camera.Connect"), new(first, last), new Group<KeyPair>(
                ChoiceField<KeyPair, Guid>("Camera.FirstView", static pair => pair.Start, static (pair, id) => pair with { Start = id }, ids, id => NamedItem(names, id)),
                ChoiceField<KeyPair, Guid>("Camera.LastView", static pair => pair.End, static (pair, id) => pair with { End = id }, ids, id => NamedItem(names, id)))) {
-                   Accept = Some(Word("Views.Apply")),
-               })
+               Accept = Some(Word("Views.Apply")),
+           })
            from distinct in IO.lift(Fault.Unless(pair.Start != pair.End, RhinoReason.Mismatched, Word("Camera.NeedTwoViews")))
            select new AnimationKind.Keyframes([pair.Start, pair.End]);
 
@@ -460,9 +463,9 @@ internal static class CameraRows {
                             (held.View, held.Departure, RemovalStation(held.Station, at == 0 || at == remaining.Count - 1)))))).ToSeq(),
                     ]) { Gap = Gap.Inner },
                 ]) { Gap = Gap.Inner })) {
-                    Key = key,
-                    Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = caption },
-                };
+                Key = key,
+                Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = caption },
+            };
         }
     }
 
@@ -643,7 +646,8 @@ internal static class CameraRows {
                 Accept = Some(Word("Views.Apply")),
             })
             from changed in ChangedMotion(room, entry, series with {
-                Rate = timing.Rate, Sequence = series.Sequence with { Frames = timing.Frames },
+                Rate = timing.Rate,
+                Sequence = series.Sequence with { Frames = timing.Frames },
             })
             select changed);
 
@@ -708,7 +712,10 @@ internal static class CameraRows {
            from camera in current.Camera(doc, frame)
            from shown in CameraPlayer.Show(doc, new ViewportTarget.Active(), camera)
            from selected in DarkroomState.Write(doc, view => view with {
-               Entry = Some(entry.Id), Moment = frame, CameraFrame = Some((entry.Id, frame)), ShowViewport = true,
+               Entry = Some(entry.Id),
+               Moment = frame,
+               CameraFrame = Some((entry.Id, frame)),
+               ShowViewport = true,
                PinnedPrints = view.Entry == Some(entry.Id) ? view.PinnedPrints : [],
                PinnedGrade = view.PinnedGrade.Filter(_ => view.Entry == Some(entry.Id)),
            })

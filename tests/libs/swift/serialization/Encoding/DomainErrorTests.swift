@@ -331,9 +331,7 @@ struct ErrorsTests {
     @Test func stopsAtFirstMatchWithoutVisitingLaterSiblingsOrDeeperCauses() {
         let descendant = NSError(domain: "Test", code: 6)
         let match = NSError(domain: "Test", code: 4, userInfo: [NSUnderlyingErrorKey: descendant])
-        let root = MultiCauseError(
-            causes: [MultiCauseError(causes: [NSError(domain: "Test", code: 3), match], code: 1), MultiCauseError(causes: [NSError(domain: "Test", code: 5)], code: 2)],
-            code: 0)
+        let root = MultiCauseError(causes: [MultiCauseError(causes: [NSError(domain: "Test", code: 3), match], code: 1), MultiCauseError(causes: [NSError(domain: "Test", code: 5)], code: 2)], code: 0)
         let visited = Mutex<[Int]>([])
         let walked = EncodedError(error: root, maximumDepth: 3).causes(
             underlying: { cause in

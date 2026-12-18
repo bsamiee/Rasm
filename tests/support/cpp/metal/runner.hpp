@@ -82,8 +82,7 @@ auto settle(Submit& submit) -> std::expected<double, std::string> {
         constexpr std::size_t warm_window = 8U;
         const auto times = std::views::indices(warm_window) | std::views::transform([&submit](std::size_t) {
             return std::invoke(submit).and_then([](double elapsed) -> std::expected<double, std::string> {
-                return std::isfinite(elapsed) && elapsed > 0.0 ? std::expected<double, std::string>{elapsed}
-                                                             : std::unexpected{std::string{"GPU warmup returned an invalid interval"}};
+                return std::isfinite(elapsed) && elapsed > 0.0 ? std::expected<double, std::string>{elapsed} : std::unexpected{std::string{"GPU warmup returned an invalid interval"}};
             });
         });
         return test::metal::collected(times).transform([](std::vector<double> samples) {
@@ -124,9 +123,8 @@ auto lift(Transform&& transform, std::expected<Values, test::metal::Compute_erro
     auto ready = refused == errors.end() ? std::expected<void, test::metal::Compute_error>{} : std::unexpected{std::move(**refused)};
     const auto invoke = [&] -> decltype(auto) { return std::invoke(std::forward<Transform>(transform), *std::move(parts)...); };
     return test::metal::Overloaded{
-        [&]<typename Value>(std::type_identity<std::expected<Value, test::metal::Compute_error>>) {
-            return std::move(ready).and_then([&] -> std::expected<Value, test::metal::Compute_error> { return invoke(); });
-        },
+        [&]<typename Value>(
+            std::type_identity<std::expected<Value, test::metal::Compute_error>>) { return std::move(ready).and_then([&] -> std::expected<Value, test::metal::Compute_error> { return invoke(); }); },
         [&](auto) { return std::move(ready).transform(invoke); }
     }(std::type_identity<std::invoke_result_t<Transform, Values...>>{});
 }

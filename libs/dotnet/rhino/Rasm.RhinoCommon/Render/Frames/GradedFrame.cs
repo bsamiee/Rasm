@@ -403,7 +403,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         try {
             held = await pending.WaitAsync(cancellation).ConfigureAwait(false);
         } catch (OperationCanceledException) when (cancellation.IsCancellationRequested) {
-            ReleasePendingAsync().Forget();
+            pending.Map(Released).Forget();
             throw;
         }
 
@@ -412,11 +412,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         Lifetime<GradedFrame> Retired() {
             ignore(Released(held));
             throw new OperationCanceledException(_closed);
-        }
-
-        async Task ReleasePendingAsync() {
-            await ((Task)pending).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            ignore(pending.IsCompletedSuccessfully ? Released(await pending.ConfigureAwait(false)) : unit);
         }
 
         Unit Released(Lifetime<GradedFrame> lease) {
@@ -641,16 +636,17 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private PixelPass Visualized(GuideRole role, Lazy<(float Least, float Most)> ends) {
         PixelPass source = new PixelPass.Guide(role);
-        return role.Switch(
+        return role.Switch((Source: source, Range: ends, Extent),
             depth: Scalars,
-            normal: () => new PixelPass.Point(role.Measured(source, Extent, None), new ColorTransform.Range(Some((-1f, 0f)), Some((1f, 1f)))),
-            albedo: () => source,
+            normal: static plane => new PixelPass.Point(GuideRole.Normal.Measured(plane.Source, plane.Extent, None), new ColorTransform.Range(Some((-1f, 0f)), Some((1f, 1f)))),
+            albedo: static plane => plane.Source,
             objectId: Scalars,
             materialId: Scalars);
 
-        PixelPass Scalars() => ends.Value is var range && float.IsFinite(range.Least) && float.IsFinite(range.Most) && range.Most > range.Least
-            ? new PixelPass.Point(source, new ColorTransform.Range(Some((range.Least, 0f)), Some((range.Most, 1f))))
-            : source;
+        static PixelPass Scalars((PixelPass Source, Lazy<(float Least, float Most)> Range, PixelExtent Extent) plane)
+            => plane.Range.Value is var range && float.IsFinite(range.Least) && float.IsFinite(range.Most) && range.Most > range.Least
+                ? new PixelPass.Point(plane.Source, new ColorTransform.Range(Some((range.Least, 0f)), Some((range.Most, 1f))))
+                : plane.Source;
     }
 
     private Option<Vector4> Guided(GuideRole role, UnitPoint point) => _guides.Find(guide => guide.Role == role).Map(guide => Texel(guide.Frame, point));

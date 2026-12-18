@@ -76,7 +76,7 @@ package struct KeyboardLayoutFixture: Sendable {
         let ordinary = Dictionary(uniqueKeysWithValues: mappings)
         let vowels: [(key: Int, acute: String, grave: String)] = [(kVK_ANSI_A, "áÁ", "àÀ"), (kVK_ANSI_E, "éÉ", "èÈ"), (kVK_ANSI_I, "íÍ", "ìÌ"), (kVK_ANSI_O, "óÓ", "òÒ"), (kVK_ANSI_U, "úÚ", "ùÙ")]
         let triggers: [(table: Table, key: Int, bytes: [UInt8])] = [
-            (.option, kVK_ANSI_E, terminalRecord(output: noOutput, next: .acute, entries: [])),
+            (.option, kVK_ANSI_E, terminalRecord(output: noOutput, entries: [], next: .acute)),
             (.option, kVK_ANSI_Grave, words([noOutput, State.grave.rawValue, 1, UInt16(kUCKeyStateEntryRangeFormat), State.acute.rawValue]) + [0, 1] + words([noOutput, State.stacked.rawValue]))
         ]
         let records =
@@ -200,10 +200,12 @@ package struct KeyboardLayoutFixture: Sendable {
 
     private static func boundaries(_ sections: [[UInt8]], startingAt start: Int) -> [Int] {
         let first = (index: sections.startIndex, offset: start)
-        let positions = sequence(first: first) { boundary in
-            sections.indices.contains(boundary.index)
-                ? (index: sections.index(after: boundary.index), offset: boundary.offset + sections[boundary.index].count)
-                : nil
+        let positions = sequence(first: first) { (boundary: (index: Int, offset: Int)) -> (index: Int, offset: Int)? in
+            let index = boundary.index
+            return switch index < sections.count {
+            case true: (index: index + 1, offset: boundary.offset + sections[index].count)
+            case false: nil
+            }
         }
         return positions.map(\.offset)
     }
@@ -217,7 +219,7 @@ package struct KeyboardLayoutFixture: Sendable {
         absoluteIndex(tables, prefix: words([UInt16(kUCKeyToCharTableIndexFormat), UInt16(keyCount)]) + words([UInt32(tables.count)]), at: address)
     }
 
-    private static func terminalRecord(output: UInt16, next: State? = nil, entries: [(State, UInt16)]) -> [UInt8] {
+    private static func terminalRecord(output: UInt16, entries: [(State, UInt16)], next: State? = nil) -> [UInt8] {
         words([output, next?.rawValue ?? 0, UInt16(entries.count), UInt16(kUCKeyStateEntryTerminalFormat)] + entries.flatMap { state, character in [state.rawValue, character] })
     }
 }

@@ -51,8 +51,15 @@ public sealed class StatisticsTests {
             Assert.Throws<ArgumentOutOfRangeException>(nameof(SceneSpec.ObjectsPerBlock),
                 () => DeterministicFixtures.PopulateScene(doc, spec with { SurfaceCount = 0, ObjectsPerBlock = 0 }));
             Assert.Throws<OverflowException>(() => DeterministicFixtures.PopulateScene(doc,
-                spec with { SurfaceCount = 0, CurveCount = int.MaxValue - 1, BrepCount = 0, MeshResolution = 0,
-                    BlockDefinitionCount = 1, InstancesPerBlock = 1, ObjectsPerBlock = 1 }));
+                spec with {
+                    SurfaceCount = 0,
+                    CurveCount = int.MaxValue - 1,
+                    BrepCount = 0,
+                    MeshResolution = 0,
+                    BlockDefinitionCount = 1,
+                    InstancesPerBlock = 1,
+                    ObjectsPerBlock = 1
+                }));
 
             Assert.Equal(layers, doc.Layers.Count);
             Assert.Equal(definitions, doc.InstanceDefinitions.Count);

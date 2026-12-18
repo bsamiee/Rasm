@@ -115,19 +115,16 @@ public sealed record Rail {
     internal Fin<Curve> Shaped(ScalarScope scope)
         => Shape switch {
             RailShape.Geometry { Curve: { Disposed: false } curve } => curve,
-            RailShape.Path { Value: var path } => PathCurve(path, scope),
+            RailShape.Path { Value: var path } => path.Through.Map(place => place.Value(scope)).Strict() switch {
+                { Count: < 2 } points => Fault.Of(RhinoReason.Missing, points.Count),
+                var points when path.Degree > 1 => Optional(Curve.CreateInterpolatedCurve(points, path.Degree)).ToFin(Fault.Of(RhinoReason.Missing, path.Degree)),
+                var points => new PolylineCurve(points),
+            },
             RailShape.Circular or RailShape.Stationed => Fixed(),
             RailShape.Geometry => Fault.Of(RhinoReason.Unavailable, Shape),
         };
 
     internal Curve Fixed() => _curve?.Value ?? throw new InvalidOperationException();
-
-    private static Fin<Curve> PathCurve(Primitive.Path path, ScalarScope scope)
-        => path.Through.Map(place => place.Value(scope)).Strict() switch {
-            { Count: < 2 } points => Fault.Of(RhinoReason.Missing, points.Count),
-            var points when path.Degree > 1 => Conversions.Required(Curve.CreateInterpolatedCurve(points, path.Degree), subject: path.Degree),
-            var points => new PolylineCurve(points),
-        };
 
     private (double From, double To) Warped(ScalarScope scope) => (Scaling.Warped(From.Value(scope)), Scaling.Warped(To.Value(scope)));
 

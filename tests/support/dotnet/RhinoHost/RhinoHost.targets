@@ -59,9 +59,9 @@
 
     <ItemGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true'">
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj;
-                                   $(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj;
-                                   $(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj"
-                          Exclude="@(ProjectReference->'%(FullPath)')" />
+            $(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj;
+            $(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj"
+            Exclude="@(ProjectReference->'%(FullPath)')" />
     </ItemGroup>
 
     <ItemGroup Label="Plug-In Shells" Condition="'$(RhinoInProcess)' == 'true'">

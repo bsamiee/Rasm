@@ -143,9 +143,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.metadata == rhs.metadata && lhs.entries.elementsEqual(rhs.entries) { lhs, rhs in lhs.key == rhs.key && lhs.effect.matches(rhs.effect) }
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.metadata == rhs.metadata && lhs.entries.elementsEqual(rhs.entries) { lhs, rhs in lhs.key == rhs.key && lhs.effect.matches(rhs.effect) } }
 
     // --- [BUILDING]
 
@@ -165,8 +163,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
         metadata = Metadata(
             drivers: EffectDriver(allEffects.lazy.map(\.drivers)), reducedTransparencyDrivers: EffectDriver(reducedEffects.lazy.map(\.drivers)),
             authoredColors: Set(allEffects.lazy.flatMap(\.authoredColors)), degradesOnReduceTransparency: allEffects.contains(where: \.degradesOnReduceTransparency),
-            hasFiniteAnimations: allEffects.contains { $0 is any FiniteSurfaceEffect },
-            allClockEffectsAreFinite: !allClock.isEmpty && allClock.allSatisfy { $0 is any FiniteSurfaceEffect },
+            hasFiniteAnimations: allEffects.contains { $0 is any FiniteSurfaceEffect }, allClockEffectsAreFinite: !allClock.isEmpty && allClock.allSatisfy { $0 is any FiniteSurfaceEffect },
             reducedTransparencyAllClockEffectsAreFinite: !reducedClock.isEmpty && reducedClock.allSatisfy { $0 is any FiniteSurfaceEffect })
     }
 
@@ -210,7 +207,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
     public func encode(
         source: any MTLTexture, encodedAs sourceColor: PixelEncoding, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
-        highlights: HighlightMapping? = nil, into graph: inout PassGraph
+        into graph: inout PassGraph, highlights: HighlightMapping? = nil
     ) throws(RenderingError) {
         let active = effects.enumerated().filter { $0.element.isEnabled(context: context, budget: budget) }
         let finalColor = PixelEncoding(space: context.destination)
@@ -248,10 +245,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
             let working = context.withTime(context.time, destination: context.destination.linear)
             let firstEffect = prepare ? 1 : 0
             let lastEffect = firstEffect + active.count - 1
-            let preparation: Pass? =
-                prepare
-                ? try ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor))
-                : nil
+            let preparation: Pass? = prepare ? try ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)) : nil
             switch preparation {
             case let pass?: try graph.encode(pass)
             case nil: ()
@@ -265,8 +259,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
             let completion: Pass? =
                 finish
                 ? try Self.transfer(
-                    links[max(0, lastEffect) % count], into: destination, color: ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights),
-                    renderOnly: renderOnly)
+                    links[max(0, lastEffect) % count], into: destination, color: ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights), renderOnly: renderOnly)
                 : nil
             switch completion {
             case let pass?: try graph.encode(pass)

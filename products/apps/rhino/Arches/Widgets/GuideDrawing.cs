@@ -232,7 +232,9 @@ internal static class GuideDrawing {
         Seq<ScalarPoint> outline = roof.Add(new Complex(roof[^1].Real, floor)).Add(new Complex(roof[0].Real, floor))
             .Map(at => (ScalarPoint)bay.At(at)).Strict();
         return Trace(new Primitive.Path(outline) { Closed = true }, s_enclosing with {
-            Stroke = Some<WidgetPaint>(Active), Fill = WidgetStyleSheet.Tint(Active, 0.085d), OccludedOpacity = 0.55d,
+            Stroke = Some<WidgetPaint>(Active),
+            Fill = WidgetStyleSheet.Tint(Active, 0.085d),
+            OccludedOpacity = 0.55d,
         });
     }).Strict());
 }

@@ -39,9 +39,11 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
         }).Map<View>(static row => row.Stretched(PhysicalAxis.Horizontal)).IfNone(() => Caption.Stretched(PhysicalAxis.Horizontal));
 
     private View Sized(View picture, float width) {
-        View card = new View.Layers(picture.Grown() with { Style = picture.Style with {
-            Opacity = Enabled || Selected ? Fraction.MaxValue : Fraction.Half,
-        } }) {
+        View card = new View.Layers(picture.Grown() with {
+            Style = picture.Style with {
+                Opacity = Enabled || Selected ? Fraction.MaxValue : Fraction.Half,
+            }
+        }) {
             Style = new(s_edge) { Rules = s_plate, States = Selected ? [StyleState.Chosen] : Near ? [StyleState.Hovered] : [] },
             Behavior = Behavior.None with {
                 Part = Inspection.Map<Part>(held => new Part.Press(_ => held.Run)),

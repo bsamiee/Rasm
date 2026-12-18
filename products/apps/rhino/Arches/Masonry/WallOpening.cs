@@ -224,7 +224,8 @@ internal static class WallOpening {
             let recovering = prior.Exists(link => Live(run.Document, link.Result).IsNone) && arches.Exists(oldOwners.Contains)
             let attach = additions.MapM(row => Arch.Definition.Edit(run.Document, row.Object, _ =>
                 Linked(run.Document, row.Object.Id, row.Arch).Map(cuts => row.Arch with {
-                    Wall = Some(row.Fit), OpeningSources = cuts.Map(static cut => cut.Source.Id).Add(source.Id).Distinct().Strict(),
+                    Wall = Some(row.Fit),
+                    OpeningSources = cuts.Map(static cut => cut.Source.Id).Add(source.Id).Distinct().Strict(),
                 }), transaction)).Map(unit).As()
             let owners = oldOwners.Filter(id => Live(run.Document, id).IsSome) + additions.Map(static row => row.Object.Id)
             from touched in IO.lift(() => Fault.Unless(!additions.IsEmpty || (recovering && !owners.IsEmpty), ArchReason.WallMissed, source.Id))
@@ -313,9 +314,9 @@ internal static class WallOpening {
            let present = EditableOwners(run.Document, link.Owners)
            from restored in Publish(run, transaction, source, Some(link), keepArches ? present.Map(static owner => owner.Id).Strict() : [])
            from detached in unless(keepArches, present.MapM(owner => Arch.Definition.Edit(run.Document, owner, state => state with {
-                   Wall = state.Wall.Filter(fit => fit.Source != source.Id),
-                   OpeningSources = state.OpeningSources.Filter(id => id != source.Id).Strict(),
-               }, transaction)).Map(unit)).As()
+               Wall = state.Wall.Filter(fit => fit.Source != source.Id),
+               OpeningSources = state.OpeningSources.Filter(id => id != source.Id).Strict(),
+           }, transaction)).Map(unit)).As()
            select unit;
 
     // --- [COMMAND]

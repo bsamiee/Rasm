@@ -166,7 +166,8 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
             responder.KeyUpHook -= Up;
             responder.TextInputHook -= Text;
             responder.LostFocus -= Lost;
-        });
+        }
+        );
     }
 
     private static Keys Modifier(Keys key)

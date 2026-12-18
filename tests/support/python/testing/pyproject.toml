@@ -29,6 +29,9 @@ hosting   = ["anyio", "hypercorn"]                                              
 ocio      = ["opencolorio; python_version == '3.13'"]                                                                   # Session OCIO config on Blender's interpreter
 telemetry = ["opentelemetry-api", "opentelemetry-test-utils", "structlog"]                                               # Context, provider state and logging isolation
 
+[dependency-groups]
+test = ["httpx2"] # Client for the hosting fixture tests
+
 [project.entry-points.pytest11]
 rasm_testing = "rasm.testing.plugin"
 

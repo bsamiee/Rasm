@@ -77,16 +77,16 @@ public closed record IconTreatment : Monoid<IconTreatment> {
 public static class ComponentIcons {
     public static Fin<IIcon> Embedded(Assembly assembly, string resource)
         => Try.lift(() => {
-                using Stream? source = assembly.GetManifestResourceStream(resource);
-                using StreamReader? reader = source is not null && resource.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
-                    ? new StreamReader(source, leaveOpen: true)
-                    : null;
-                return (source, reader) switch {
-                    (null, _) => Fault.Of(RhinoReason.Missing, resource),
-                    (_, { } svg) => Svg(svg.ReadToEnd()).Map(static IIcon (icon) => icon).MapFail(error => Fault.Of(RhinoReason.Invalid, resource, inner: error)),
-                    (var stream, null) => Optional(AbstractIcon.FromStream(stream)).ToFin(Fault.Of(RhinoReason.Invalid, resource)),
-                };
-            }).Run()
+            using Stream? source = assembly.GetManifestResourceStream(resource);
+            using StreamReader? reader = source is not null && resource.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)
+                ? new StreamReader(source, leaveOpen: true)
+                : null;
+            return (source, reader) switch {
+                (null, _) => Fault.Of(RhinoReason.Missing, resource),
+                (_, { } svg) => Svg(svg.ReadToEnd()).Map(static IIcon (icon) => icon).MapFail(error => Fault.Of(RhinoReason.Invalid, resource, inner: error)),
+                (var stream, null) => Optional(AbstractIcon.FromStream(stream)).ToFin(Fault.Of(RhinoReason.Invalid, resource)),
+            };
+        }).Run()
             .MapFail(error => Fault.Of(RhinoReason.Invalid, resource, inner: error))
             .Bind(identity);
 

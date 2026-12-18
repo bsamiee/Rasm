@@ -106,7 +106,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
 
     private var resolvedColorOverrides: [Int: Color] {
         let declared = model.seriesStyles.compactMapValues(\.color)
-        return Dictionary(uniqueKeysWithValues: declared.merging(colors) { _, explicit in explicit })
+        let merged = declared.merging(colors) { _, explicit in explicit }
+        return Dictionary(uniqueKeysWithValues: merged.map { entry in (entry.key, entry.value) })
     }
 
     private var isContinuousPlot: Bool {
@@ -124,10 +125,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         default:
             let spoken: Text? = selectedPosition.flatMap { position in
                 switch model.probe(at: position) {
-                case .hit(let pos, let values):
-                    values.reduce(inspectionHeading(pos)) { summary, observation in Text("\(summary); \(inspectionReading(observation))", bundle: .module) }
-                case .missing(let pos):
-                    Text("\(inspectionHeading(pos)); \(Text("Missing", bundle: .module))", bundle: .module)
+                case .hit(let pos, let values): values.reduce(inspectionHeading(pos)) { summary, observation in Text("\(summary); \(inspectionReading(observation))", bundle: .module) }
+                case .missing(let pos): Text("\(inspectionHeading(pos)); \(Text("Missing", bundle: .module))", bundle: .module)
                 case .outOfRange: nil
                 }
             }
@@ -141,16 +140,17 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
                     ).onChange(of: model.lineViewport?.positions) { updatePlotFrames(plotFrames, using: proxy) }
                     inspectionOverlay(using: proxy)
                 }
-            }.accessibilityChartDescriptor(ChartAccessibilityDescriptorBridge(projection: accessibility)).chartPlotHover(showsHover).focusable(isEnabled)
-                .accessibilityValue(spoken ?? Text(verbatim: ""), isEnabled: spoken != nil).onKeyPress(
-                    keys: model.verticalDomain ? [.upArrow, .downArrow, .home, .end, .escape] : [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]
-                ) { press in navigate(press) }.accessibilityAdjustableAction { direction in
-                    switch direction {
-                    case .increment where isEnabled: advance(forward: true)
-                    case .decrement where isEnabled: advance(forward: false)
-                    default: break
-                    }
-                }.modifier(appearance)
+            }.accessibilityChartDescriptor(ChartAccessibilityDescriptorBridge(projection: accessibility)).chartPlotHover(showsHover).focusable(isEnabled).accessibilityValue(
+                spoken ?? Text(verbatim: ""), isEnabled: spoken != nil
+            ).onKeyPress(keys: model.verticalDomain ? [.upArrow, .downArrow, .home, .end, .escape] : [.leftArrow, .rightArrow, .home, .end, .escape], phases: [.down, .repeat]) { press in
+                navigate(press)
+            }.accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment where isEnabled: advance(forward: true)
+                case .decrement where isEnabled: advance(forward: false)
+                default: break
+                }
+            }.modifier(appearance)
         }
     }
 
@@ -159,9 +159,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         case .hit(let position, let values)?:
             let coordinate = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)
             ChartInspectionRuleOverlay(axis: model.verticalDomain ? .vertical : .horizontal, plotCoordinate: coordinate, frames: plotFrames) {
-                ChartInspectionCallout(heading: inspectionHeading(position)) {
-                    ForEach(values.enumerated(), id: \.offset) { _, observation in inspectionReading(observation) }
-                }
+                ChartInspectionCallout(heading: inspectionHeading(position)) { ForEach(values.enumerated(), id: \.offset) { _, observation in inspectionReading(observation) } }
             }
         case .missing(let position)?:
             let coordinate = model.verticalDomain ? proxy.position(forY: position) : proxy.position(forX: position)
@@ -449,8 +447,7 @@ private struct SeriesChartMarksView<Position: Plottable & Sendable>: View where 
                 let shape = model.seriesStyles[seriesID]?.symbol?.shape ?? .circle
                 PointPlot(subset, x: x, y: y).foregroundStyle(by: series).symbol(shape).accessibilityHidden(true)
             }
-        case false:
-            PointPlot(points, x: x, y: y).foregroundStyle(by: series).accessibilityHidden(true)
+        case false: PointPlot(points, x: x, y: y).foregroundStyle(by: series).accessibilityHidden(true)
         }
     }
 

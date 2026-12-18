@@ -171,15 +171,13 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let dropped = Mutex<[WindowControlError]>([])
         try await UnixSocket.withClient(at: socketPath, timeout: .seconds(2)) { ready in
             try await controller.serve(
-                at: socketPath, requestTimeout: .seconds(2), allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1), onReady: ready,
-                onDrop: { error in dropped.withLock { $0.append(error) } })
+                at: socketPath, requestTimeout: .seconds(2), allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1), onReady: ready, onDrop: { error in dropped.withLock { $0.append(error) } })
         } client: { peer in
             let reply = try await peer.readLine()
-            #expect(reply == nil)
+            expectNoDifference(reply, nil)
         }
         let failures: [WindowControlError] = dropped.withLock { $0 }
-        let failureCount = failures.count
-        #expect(failureCount == 1)
+        expectNoDifference(failures.count, 1)
         expectNoDifference(try #require(failures.first).reason[case: \.rpc]?.reason[case: \.peer], UserID(rawValue: Darwin.geteuid()))
     }
 
@@ -200,7 +198,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
             try await peer.write(Data(queries.lazy.flatMap { ($0 + "\n").utf8 }))
             var replies: [SocketReply<WindowControlReply>] = []
             for _ in queries { replies.append(try decoder.decode(SocketReply<WindowControlReply>.self, from: #require(try await peer.readLine()))) }
-            let ordered = replies.sorted { $0.id < $1.id }
+            let ordered = replies.sorted { left, right in left.id < right.id }
             let snapshot = await controller.snapshot
             expectNoDifference(ordered.map(\.id), [2, 3])
             expectNoDifference(ordered.map(\.result), [.desktop(snapshot: snapshot), .windows(items: snapshot.windows, projected: snapshot.projectedWindowIDs)])

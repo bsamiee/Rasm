@@ -293,7 +293,6 @@ struct Placement {
     bool second{};
 };
 
-
 struct Projection {
     ON_Xform camera;
     std::array<std::array<double, 4>, 3> device{};
@@ -434,8 +433,8 @@ struct Evaluation {
     auto remember() -> void {
         const auto previous = [&] {
             chosen.clear();
-            std::ranges::for_each(candidates,
-                [this](const Candidate& held) { std::ranges::for_each(held.chosen, [&](std::uint32_t option) { chosen.insert_or_assign(candidate_key_of(held), option); }); });
+            std::ranges::for_each(
+                candidates, [this](const Candidate& held) { std::ranges::for_each(held.chosen, [&](std::uint32_t option) { chosen.insert_or_assign(candidate_key_of(held), option); }); });
         };
         candidates.empty() ? static_cast<void>(0) : previous();
         candidates.clear();

@@ -502,9 +502,9 @@ internal sealed class RingSection {
         double h1 = surface.At(to).Height - panel.Height(to);
         double Crossing() => double.Lerp(from, to, h0 / (h0 - h1));
         return (h0, h1) switch {
-            (<= 0d, <= 0d) => None,
-            (< 0d, > 0d) => Filled(Crossing(), to),
-            (> 0d, < 0d) => Filled(from, Crossing()),
+            ( <= 0d, <= 0d) => None,
+            ( < 0d, > 0d) => Filled(Crossing(), to),
+            ( > 0d, < 0d) => Filled(from, Crossing()),
             _ => Filled(from, to),
         };
 

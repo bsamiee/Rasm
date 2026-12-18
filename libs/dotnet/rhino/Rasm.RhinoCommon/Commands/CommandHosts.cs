@@ -173,7 +173,7 @@ public static class ActiveCommands {
                        select live)
                    from scope in IO.env
                    from answer in atomIO(Option<Fin<Unit>>.None)
-                   from invoked in IO.lift(Fin<Unit> () => Try.lift(() => Command.RunProxyCommand((RhinoDoc _, RunMode _, object _) => {
+                   from invoked in IO.lift(Fin<Unit> () => Try.lift(() => Command.RunProxyCommand((_, _, _) => {
                        Fin<Unit> outcome = Session.Run(body.Scoped(Some(scope)));
                        ignore(answer.Swap(_ => Some(outcome)));
                        return outcome.ToResult().IfFail(Result.Failure);

@@ -113,10 +113,10 @@ internal static class PicturePart {
             var mode when mode == PartBy.Light => Isolated(LightBar(frame.Camera.Sheet, Seq(true, false)
                 .Map(first => room.Of(PartLight(quantities.Culture, effect.Id, first))).Filter(static bound => bound.Value.IsSome))),
             var mode when mode == PartBy.Distance => (from range in frame.DepthRange
-                let start = (range.Near + range.Far) / 2d
-                let layer = DistanceLayer(effect.Where, start)
-                select Isolated(FloorLines(frame, room.Of(PartDistance(quantities.Culture, effect.Id, start)),
-                    (at, _) => PartDistanceText(quantities, layer, at)), dim: false)).IfNone(() => Isolated(Widget.Empty)),
+                                                      let start = (range.Near + range.Far) / 2d
+                                                      let layer = DistanceLayer(effect.Where, start)
+                                                      select Isolated(FloorLines(frame, room.Of(PartDistance(quantities.Culture, effect.Id, start)),
+                                                          (at, _) => PartDistanceText(quantities, layer, at)), dim: false)).IfNone(() => Isolated(Widget.Empty)),
             _ => Picking(room, frame, tool.By, effect),
         };
     }
@@ -193,7 +193,8 @@ internal static class PicturePart {
     internal static Widget PickCaption(string action, string detail, Point3d at) {
         Readout heading = ((Readout)action).Weighted(Rhino.DocObjects.Font.FontWeight.Semibold);
         Readout plate = detail.Length is 0 ? heading : heading + (Readout)$"
-{detail}";
+{ detail}
+        ";
         return new WidgetPart(new Primitive.Grip(at) { Marker = GripUserInterfaceObjectShape.Circle }) { Role = WidgetRole.Handle }
             + new WidgetPart(new Primitive.Label(plate, at) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
     }
@@ -236,8 +237,10 @@ internal static class PicturePart {
             .Bind(static source => source is CoverageSource.Light value ? Some(value) : None).Map<Row<DarkroomState>>(value =>
                 Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Part.LightBand"), state => state.Edited(effect.Id, current => {
                     CoverageLayer held = LightLayer(current.Where);
-                    return current with { Where = SetMaskLayer(current.Where, held.Source is CoverageSource.Light lightKey
-                        ? held with { Source = lightKey with { Levels = Band(lightKey.Levels) } } : held) };
+                    return current with {
+                        Where = SetMaskLayer(current.Where, held.Source is CoverageSource.Light lightKey
+                        ? held with { Source = lightKey with { Levels = Band(lightKey.Levels) } } : held)
+                    };
                 })) with { Emphasis = IsBand(value.Levels) ? Emphasis.Primary : Emphasis.Standard }).ToSeq();
         return [
             Words(nameof(PictureTool.Part), tool.By == PartBy.Distance && mask.Layers.Exists(static layer => layer.Source is CoverageSource.Distance)
@@ -396,7 +399,8 @@ internal static class PicturePart {
                 distance: unkeyed => Covered(unkeyed, slots, prior, depth.Filter(at => at > UnitsNet.Length.FromMeters(2d))
                     .Map(at => new CoverageSource.Distance(at / 2d, at * 1.5d)).IfNone(CoverageSource.Distance.Default)),
                 light: unkeyed => Covered(unkeyed, slots, prior, CoverageSource.Light.Default with {
-                    Levels = new LevelRange(LightAt(-2d), LightAt(2d)), LuminanceRamp = true,
+                    Levels = new LevelRange(LightAt(-2d), LightAt(2d)),
+                    LuminanceRamp = true,
                 }),
                 patches: unkeyed => Covered(unkeyed, slots, prior, CoverageSource.Clouds.Default),
                 frames: unkeyed => duration.ToFin(Fault.Of(UIReason.Unfit, DarkroomWords.Write(LocalText.Culture, "Refusal.Vary.Single"))).Bind(end => Cleared(unkeyed, slots)

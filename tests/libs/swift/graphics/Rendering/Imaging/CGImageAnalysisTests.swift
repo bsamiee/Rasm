@@ -17,29 +17,23 @@ struct CGImageAnalysisTests {
     @Test func readsPremultipliedRGBAFromPaddedBGRARows() throws {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let bytes = Data([
-            0x10, 0x20, 0x30, 0x80, 0x81, 0x21, 0x11, 0xFF, 0, 0, 0, 0, 0xDE, 0xAD, 0xBE, 0xEF,
-            0x09, 0x08, 0x07, 0x7F, 0x17, 0x19, 0x13, 0x45, 0x86, 0x74, 0x90, 0xA0, 0xEF, 0xBE, 0xAD, 0xDE
+            0x10, 0x20, 0x30, 0x80, 0x81, 0x21, 0x11, 0xFF, 0, 0, 0, 0, 0xDE, 0xAD, 0xBE, 0xEF, 0x09, 0x08, 0x07, 0x7F, 0x17, 0x19, 0x13, 0x45, 0x86, 0x74, 0x90, 0xA0, 0xEF, 0xBE, 0xAD, 0xDE
         ])
         let provider = try #require(CGDataProvider(data: bytes as CFData))
         let image = try #require(
             unsafe CGImage(
-                width: 3, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 16, space: space, bitmapInfo: .init(alpha: .premultipliedFirst, byteOrder: .order32Little),
-                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+                width: 3, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 16, space: space, bitmapInfo: .init(alpha: .premultipliedFirst, byteOrder: .order32Little), provider: provider,
+                decode: nil, shouldInterpolate: false, intent: .defaultIntent))
         let raster = try image.premultipliedRGBA8(in: CGColorSpace.sRGB)
-        expectNoDifference(raster.pixels, [
-            SIMD4(0x30, 0x20, 0x10, 0x80), SIMD4(0x11, 0x21, 0x81, 0xFF), .zero,
-            SIMD4(0x07, 0x08, 0x09, 0x7F), SIMD4(0x13, 0x19, 0x17, 0x45), SIMD4(0x90, 0x74, 0x86, 0xA0)
-        ])
+        expectNoDifference(
+            raster.pixels, [SIMD4(0x30, 0x20, 0x10, 0x80), SIMD4(0x11, 0x21, 0x81, 0xFF), .zero, SIMD4(0x07, 0x08, 0x09, 0x7F), SIMD4(0x13, 0x19, 0x17, 0x45), SIMD4(0x90, 0x74, 0x86, 0xA0)])
         expectNoDifference(raster[0, 1], SIMD4(0x07, 0x08, 0x09, 0x7F))
-        #expect(throws: CGImageFixtureError.nonRGBColorSpace(name: CGColorSpace.genericGrayGamma2_2 as String)) {
-            _ = try image.premultipliedRGBA8(in: CGColorSpace.genericGrayGamma2_2)
-        }
+        #expect(throws: CGImageFixtureError.nonRGBColorSpace(name: CGColorSpace.genericGrayGamma2_2 as String)) { _ = try image.premultipliedRGBA8(in: CGColorSpace.genericGrayGamma2_2) }
     }
 
     @Test func preservesQuartzMaskCoverageAndColorKeyTransparency() throws {
         let maskProvider = try #require(CGDataProvider(data: Data([0, 128, 255]) as CFData))
-        let mask = try #require(
-            unsafe CGImage(maskWidth: 3, height: 1, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 3, provider: maskProvider, decode: nil, shouldInterpolate: false))
+        let mask = try #require(unsafe CGImage(maskWidth: 3, height: 1, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: 3, provider: maskProvider, decode: nil, shouldInterpolate: false))
         let stencil = try mask.premultipliedRGBA8(in: CGColorSpace.sRGB)
         expectNoDifference(stencil.pixels, [SIMD4(0, 0, 0, 255), SIMD4(0, 0, 0, 127), .zero])
 
@@ -63,8 +57,8 @@ struct CGImageAnalysisTests {
         let provider = try #require(CGDataProvider(data: Data([128, 64, 255, 128, 255, 128, 64, 0]) as CFData))
         let image = try #require(
             unsafe CGImage(
-                width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8, space: space, bitmapInfo: .init(alpha: .last, byteOrder: .order32Big), provider: provider,
-                decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+                width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 8, space: space, bitmapInfo: .init(alpha: .last, byteOrder: .order32Big), provider: provider, decode: nil,
+                shouldInterpolate: false, intent: .defaultIntent))
         let raster = try image.premultipliedRGBA8(in: CGColorSpace.linearSRGB)
         expectNoDifference(raster.pixels, [SIMD4(28, 7, 128, 128), .zero])
     }
@@ -77,8 +71,8 @@ struct CGImageAnalysisTests {
         let bitmap = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little)
         let image = try #require(
             unsafe CGImage(
-                width: sample.count, height: 1, bitsPerComponent: MemoryLayout<Float>.size * UInt8.bitWidth, bitsPerPixel: MemoryLayout<SIMD4<Float>>.size * UInt8.bitWidth,
-                bytesPerRow: bytes.count, space: space, bitmapInfo: bitmap, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+                width: sample.count, height: 1, bitsPerComponent: MemoryLayout<Float>.size * UInt8.bitWidth, bitsPerPixel: MemoryLayout<SIMD4<Float>>.size * UInt8.bitWidth, bytesPerRow: bytes.count,
+                space: space, bitmapInfo: bitmap, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
         let raster = try image.premultipliedRGBA8(in: CGColorSpace.linearSRGB)
         expectNoDifference(raster.pixels, [SIMD4(128, 0, 64, 128), SIMD4(32, 96, 0, 191)])
     }

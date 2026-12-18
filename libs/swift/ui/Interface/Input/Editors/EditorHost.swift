@@ -150,9 +150,7 @@ internal import os
 
 @MainActor final class EditorScrollView: NSScrollView {
     var motionScale = MotionScale.standard
-    var isRightToLeft = false {
-        didSet { (oldValue == isRightToLeft ? nil : self)?.tile() }
-    }
+    var isRightToLeft = false { didSet { (oldValue == isRightToLeft ? nil : self)?.tile() } }
     var leadingGutterView: NSView? {
         didSet {
             switch oldValue {
@@ -208,8 +206,7 @@ internal import os
             default: break
             }
             switch horizontalScroller {
-            case let scroller? where !scroller.isHidden:
-                scroller.frame = NSRect(x: contentX, y: bounds.maxY - scroller.frame.height, width: contentWidth, height: scroller.frame.height)
+            case let scroller? where !scroller.isHidden: scroller.frame = NSRect(x: contentX, y: bounds.maxY - scroller.frame.height, width: contentWidth, height: scroller.frame.height)
             default: break
             }
         case nil: break
@@ -611,11 +608,7 @@ internal import os
         let foldActions: [NSAccessibilityCustomAction] =
             incoming.content.isAttributed
             ? []
-            : [
-                NSAccessibilityCustomAction(name: String(localized: "Toggle Fold", bundle: .module, locale: requested.locale)) { [weak controller = self] in
-                    controller?.perform(.toggleFold) ?? false
-                }
-            ]
+            : [NSAccessibilityCustomAction(name: String(localized: "Toggle Fold", bundle: .module, locale: requested.locale)) { [weak controller = self] in controller?.perform(.toggleFold) ?? false }]
                 + (presentation.position.folds.isEmpty
                     ? []
                     : [
@@ -732,9 +725,7 @@ internal import os
                 case .some:
                     {
                         var succeeded = false
-                        contentStorage.performEditingTransaction {
-                            succeeded = delta.edit.applyingIncrementally(to: storage, attributed: attributed, attributedRanges: delta.attributedRanges)
-                        }
+                        contentStorage.performEditingTransaction { succeeded = delta.edit.applyingIncrementally(to: storage, attributed: attributed, attributedRanges: delta.attributedRanges) }
                         return succeeded
                     }()
                 }
@@ -874,8 +865,7 @@ internal import os
                         case .markdown(let configuration): .markdown(await MarkdownSourceRendering.render(source, configuration: configuration), .pending)
                         }
                     switch self {
-                    case let controller?
-                    where !Task.isCancelled && controller.highlightKey == key && controller.mounted?.version == key.version && controller.editor?.document.version == key.version:
+                    case let controller? where !Task.isCancelled && controller.highlightKey == key && controller.mounted?.version == key.version && controller.editor?.document.version == key.version:
                         controller.highlightTask = nil
                         controller.highlight = result
                         switch result {

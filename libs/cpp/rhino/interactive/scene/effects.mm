@@ -14,6 +14,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -569,8 +570,10 @@ struct Capture {
             [&](const std::shared_ptr<const ON_PointCloud>& shape) {
                 return transformed(std::type_identity<CRhinoPointCloudObject>{}, std::make_unique<ON_PointCloud>(*shape), [](auto& object, auto copy) static { object.SetPointCloud(*copy); });
             },
-            [](const auto&) static -> std::unique_ptr<CRhinoObject> { return nullptr; }
-        });
+            []<typename Shape>(const std::shared_ptr<const Shape>&) static -> std::unique_ptr<CRhinoObject>
+                requires(std::same_as<Shape, ON_Hatch> || std::same_as<Shape, ON_Annotation> || std::same_as<Shape, ON_TextDot> || std::same_as<Shape, ON_Light> || std::same_as<Shape, ON_NurbsCage>)
+            { return nullptr; }
+            });
     }
 
     static auto slot_at(std::vector<Slot>& slots, std::uint32_t run, std::uint32_t copies) -> Slot& {

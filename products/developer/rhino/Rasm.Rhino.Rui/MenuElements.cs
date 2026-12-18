@@ -55,7 +55,7 @@ internal static class MenuElements {
                from platform in ToolbarElements.Hosted(scope).AsEnumerable()
                from gap in visible.Filter(group => On(group.Rows, platform)).Skip(1).Choose(static group => group.Gap)
                group platform by gap into placement
-               select (placement.Key, Coverage(placement).IfNone(scope))))
+               select(placement.Key, Coverage(placement).IfNone(scope))))
            select visible.Bind(group => (from id in group.Gap
                                         from platform in gaps.Find(id)
                                         select Separator(id, path, platform)).ToSeq() + group.Rows);

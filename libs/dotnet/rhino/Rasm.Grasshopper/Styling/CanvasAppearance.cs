@@ -201,9 +201,9 @@ public static class CanvasAppearance {
 
         private IO<Unit> Detach(object token)
             => _state.Exchange(current => current.Bind(held => {
-                    HashMap<object, Action<Unit>> next = held.Listeners.Remove(token);
-                    return next.IsEmpty ? None : Some((held.Scope, next));
-                }))
+                HashMap<object, Action<Unit>> next = held.Listeners.Remove(token);
+                return next.IsEmpty ? None : Some((held.Scope, next));
+            }))
                 .Bind(prior => prior.Filter(held => held.Listeners.Count is 1 && held.Listeners.ContainsKey(token))
                     .Traverse(static held => IO.lift(held.Scope.Dispose)).As().Map(unit))
                 .OnMainThread;

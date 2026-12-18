@@ -58,50 +58,41 @@ struct Image {
 #ifdef __APPLE__
 #ifdef __arm64e__
 #define BENCH_OBJC_REGISTER_HOOK(visit, reg) visit(objc_retain_x##reg, retain) visit(objc_release_x##reg, release)
-#define BENCH_OBJC_REGISTER_HOOKS(visit)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 1)      \
-    BENCH_OBJC_REGISTER_HOOK(visit, 2)      \
-    BENCH_OBJC_REGISTER_HOOK(visit, 3)      \
-    BENCH_OBJC_REGISTER_HOOK(visit, 4)      \
-    BENCH_OBJC_REGISTER_HOOK(visit, 5)      \
-    BENCH_OBJC_REGISTER_HOOK(visit, 6)      \
-    BENCH_OBJC_REGISTER_HOOK(visit, 7)      \
-    BENCH_OBJC_REGISTER_HOOK(visit, 8)      \
-    BENCH_OBJC_REGISTER_HOOK(visit, 9)      \
-    BENCH_OBJC_REGISTER_HOOK(visit, 10)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 11)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 12)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 13)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 14)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 15)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 19)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 20)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 21)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 22)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 23)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 24)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 25)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 26)     \
-    BENCH_OBJC_REGISTER_HOOK(visit, 27)     \
+#define BENCH_OBJC_REGISTER_HOOKS(visit) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 1) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 2) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 3) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 4) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 5) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 6) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 7) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 8) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 9) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 10) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 11) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 12) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 13) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 14) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 15) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 19) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 20) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 21) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 22) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 23) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 24) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 25) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 26) \
+    BENCH_OBJC_REGISTER_HOOK(visit, 27) \
     BENCH_OBJC_REGISTER_HOOK(visit, 28)
 #define BENCH_OBJC_REGISTER_ALIASES(visit) BENCH_OBJC_REGISTER_HOOK(visit, 0)
 #else
 #define BENCH_OBJC_REGISTER_HOOKS(visit)
 #define BENCH_OBJC_REGISTER_ALIASES(visit)
 #endif
-#define BENCH_OBJC_HOOKS(visit)                            \
-    visit(objc_msgSend, msg_send)                          \
-    visit(objc_msgSendSuper2, msg_send)                    \
-    visit(objc_alloc, msg_send)                            \
-    visit(objc_alloc_init, msg_send)                       \
-    visit(objc_retain, retain)                             \
-    visit(objc_retainAutoreleasedReturnValue, retain)      \
-    visit(objc_claimAutoreleasedReturnValue, retain)        \
-    visit(objc_storeStrong, retain)                        \
-    visit(objc_release, release)                           \
-    visit(objc_autorelease, autorelease)                   \
-    visit(objc_autoreleaseReturnValue, autorelease)         \
-    BENCH_OBJC_REGISTER_HOOKS(visit)
+#define BENCH_OBJC_HOOKS(visit) \
+    visit(objc_msgSend, msg_send) visit(objc_msgSendSuper2, msg_send) visit(objc_alloc, msg_send) visit(objc_alloc_init, msg_send) visit(objc_retain, retain) \
+        visit(objc_retainAutoreleasedReturnValue, retain) visit(objc_claimAutoreleasedReturnValue, retain) visit(objc_storeStrong, retain) visit(objc_release, release) \
+            visit(objc_autorelease, autorelease) visit(objc_autoreleaseReturnValue, autorelease) BENCH_OBJC_REGISTER_HOOKS(visit)
 #define BENCH_OBJC_IMPORTS(visit) BENCH_OBJC_HOOKS(visit) BENCH_OBJC_REGISTER_ALIASES(visit)
 
 struct Objc_traffic {

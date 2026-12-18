@@ -225,7 +225,9 @@ internal static class ArchParts {
     private static readonly Handle<ArchState> s_foot = RingPart(ArchGuides.Foot, static (foot, arch, section, _) =>
         Seq(0d, 2d).Map(station => Handles.Along(foot, ArchGuides.FootRay(arch, section, station))
             .Gripped(grip => grip with {
-                Rank = 1, Style = Square(120d, 12d), HoverInstance = new Key.Ordinal(station is 0d ? 0U : (uint)section.Ring.Count),
+                Rank = 1,
+                Style = Square(120d, 12d),
+                HoverInstance = new Key.Ordinal(station is 0d ? 0U : (uint)section.Ring.Count),
             }))) with {
         Offered = static state => state.Arch.Ring.IsSome && state.Type.Focus.IsNone,
     };
@@ -262,8 +264,10 @@ internal static class ArchParts {
             Point3d back = arch.Deep(state.Value.Depth, belowSpringing: true) * front;
             Handle Grip(Bound<double> target)
                 => Handles.Of(new Motion.Rotate(target, plane)).Gripped(grip => grip with {
-                    Frame = new PartFrame.Model(Plane.WorldXY with { Origin = back }), Motions = [],
-                    Rank = 4, Style = Square(100d, 11d),
+                    Frame = new PartFrame.Model(Plane.WorldXY with { Origin = back }),
+                    Motions = [],
+                    Rank = 4,
+                    Style = Square(100d, 11d),
                 });
             return Handles.Paired(KeyModifiers.Primary, [Grip(value)], [Grip(state.Of(paired))]);
         }) with {
@@ -309,7 +313,8 @@ internal static class ArchParts {
         .Bind(middle => ArchGuides.KeySideGuides(arch, section, middle).Map(guide =>
             BedGrip(width, guide.Rail, guide.Bed, 6, section.Ring.Crown * arch.Length)
                 .Gripped(grip => grip with {
-                    Scroll = Some<Bound>(count), Tooltip = "Drag to widen the keystone · Scroll for stones",
+                    Scroll = Some<Bound>(count),
+                    Tooltip = "Drag to widen the keystone · Scroll for stones",
                     HoverInstance = new Key.Ordinal((uint)guide.Index),
                 }) with {
                 Follows = "of a stone",
@@ -319,7 +324,9 @@ internal static class ArchParts {
         Point3d middle = bed.PointAt(0.5d);
         Vector3d half = bed.Direction / 2d;
         return Handles.Of(new Motion.Along(value, rail)).Gripped(grip => grip with {
-            Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY with { Origin = middle }), Motions = [],
+            Role = WidgetRole.Edge,
+            Frame = new PartFrame.Model(Plane.WorldXY with { Origin = middle }),
+            Motions = [],
             Primitives = [new Primitive.Path(Point3d.Origin - half, Point3d.Origin + half)],
             Rank = rank,
             Style = grip.Style with { PickboxRadius = 6d, Reveal = WidgetReveal.Near(15d) },
@@ -471,8 +478,13 @@ internal static class ArchParts {
     };
 
     private static readonly WidgetStyle s_rear = s_beds with {
-        Depth = WidgetDepth.XRay, Width = Some<Scalar>(0.85d), Opacity = Some<Scalar>(0.49d),
-        Dash = (4d, 3d), OccludedDash = (2d, 4d), OccludedOpacity = 0.32d, HaloWidth = 0d,
+        Depth = WidgetDepth.XRay,
+        Width = Some<Scalar>(0.85d),
+        Opacity = Some<Scalar>(0.49d),
+        Dash = (4d, 3d),
+        OccludedDash = (2d, 4d),
+        OccludedOpacity = 0.32d,
+        HaloWidth = 0d,
     };
 
     internal static Widget Contour(Arch arch, WidgetStyle style)
@@ -564,17 +576,19 @@ internal static class ArchParts {
 
     private static WidgetDefinition<ArchState> Over(Seq<Handle<ArchState>> handles, bool proposed = false) {
         WidgetDefinition<ArchState> parts = new(handles) { Clock = TimeProvider.System };
-        return parts with { Of = state => {
-            Widget outline = state.Value.Draft.Map(held => Drafted(state.Value.Arch, held)).IfNone(() => state.Held
-                ? Contour(state.Value.Placed, s_old) + Monoid.combine(state.Targets.Map(static held => Preview(held.Arch)))
-                : proposed ? Preview(state.Value.Arch) : Widget.Empty);
-            Widget menu = !state.Held && state.Value.Draft.IsNone
-                ? ArchDetail.InViewport(state, viewport => ArchMenu.At(state, viewport), Widget.Empty, state.Value.Menu.Bind(static menu => menu.Viewport)) : Widget.Empty;
-            return state.Value.Menu.IsSome && !state.Held && !menu.Parts.IsEmpty
-                ? (proposed ? outline : Widget.Empty) + menu + (state.Value.Thrust ? Pressure(state) : Widget.Empty)
-                : outline + parts.Of(state).Styled(s_figures) + menu + Pressure(state, state.Inspecting || state.Held || state.Hovered.IsSome)
-                    + (state.Value is { Draft.IsNone: true, Touched: true } ? Standing.PreparePlaces(state.Value) : Widget.Empty);
-        } };
+        return parts with {
+            Of = state => {
+                Widget outline = state.Value.Draft.Map(held => Drafted(state.Value.Arch, held)).IfNone(() => state.Held
+                    ? Contour(state.Value.Placed, s_old) + Monoid.combine(state.Targets.Map(static held => Preview(held.Arch)))
+                    : proposed ? Preview(state.Value.Arch) : Widget.Empty);
+                Widget menu = !state.Held && state.Value.Draft.IsNone
+                    ? ArchDetail.InViewport(state, viewport => ArchMenu.At(state, viewport), Widget.Empty, state.Value.Menu.Bind(static menu => menu.Viewport)) : Widget.Empty;
+                return state.Value.Menu.IsSome && !state.Held && !menu.Parts.IsEmpty
+                    ? (proposed ? outline : Widget.Empty) + menu + (state.Value.Thrust ? Pressure(state) : Widget.Empty)
+                    : outline + parts.Of(state).Styled(s_figures) + menu + Pressure(state, state.Inspecting || state.Held || state.Hovered.IsSome)
+                        + (state.Value is { Draft.IsNone: true, Touched: true } ? Standing.PreparePlaces(state.Value) : Widget.Empty);
+            }
+        };
     }
 
     public static WidgetDefinition<ArchState> Definition { get; } = Over(All) with {

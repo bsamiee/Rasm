@@ -224,7 +224,7 @@ auto scaled(std::size_t factor) {
                                 .defect_weights = {},
                                 .defect_crosstalk = 0.0F,
                                 .defect_softness = 0.0F,
-                                .window = {},
+                                .window = {}
                             }),
                         step("grain",
                             Grain_parameters{
@@ -238,7 +238,7 @@ auto scaled(std::size_t factor) {
                                 .onset = 0.5F,
                                 .sizes = {.x = 0.0007F, .y = 0.0008F, .z = 0.001F},
                                 .seed = default_seed(0U),
-                                .window = {},
+                                .window = {}
                             },
                             {draws}),
                         step("raster",

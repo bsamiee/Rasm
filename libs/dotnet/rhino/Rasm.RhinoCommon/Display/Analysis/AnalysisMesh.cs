@@ -791,7 +791,7 @@ public sealed class AnalysisMeshCache : IDisposable {
             }
         }
 
-        return buildMeshes().Bind(meshes => {
+        return buildMeshes().Bind<AnalysisPrepared>(meshes => {
             double[][] results = new double[meshes.Length][];
             for (int index = 0; index < meshes.Length; index++) {
                 Mesh mesh = meshes[index];
@@ -807,9 +807,8 @@ public sealed class AnalysisMeshCache : IDisposable {
                         .Map(source => LengthUnit.Scale(in source, in units))
                         .IfNone(1d);
                     int vertexCount = mesh.Vertices.Count;
-                    if (vertexCount is 0) {
+                    if (vertexCount is 0)
                         return System.Array.Empty<double>();
-                    }
 
                     double[] scratch = ArrayPool<double>.Shared.Rent(vertexCount);
                     try {
@@ -832,7 +831,7 @@ public sealed class AnalysisMeshCache : IDisposable {
             BoundingBox bounds = BoundingBox.Empty;
             foreach (Mesh mesh in meshes)
                 bounds = BoundingBox.Union(bounds, mesh.GetBoundingBox(accurate: false));
-            var (valid, missing, zeros, min, max) = scalars.SelectMany(static values => values).Aggregate(
+            (int valid, int missing, int zeros, double min, double max) = scalars.SelectMany(static values => values).Aggregate(
                 (Valid: 0, Missing: 0, Zeros: 0, Min: double.PositiveInfinity, Max: double.NegativeInfinity),
                 static (stats, value) => RhinoMath.IsValidDouble(value)
                     ? (stats.Valid + 1, stats.Missing, stats.Zeros + (value is 0d ? 1 : 0), double.Min(stats.Min, value), double.Max(stats.Max, value))

@@ -39,15 +39,16 @@ public:
 
     static auto create(CRhinoDoc& found) -> std::expected<std::shared_ptr<Snapshot_hold>, values::Rhino_error> {
         const auto document = found.RuntimeSerialNumber();
-        return values::filled(ON_UUID{ON_nil_uuid}, values::Rhino_error::declined, [&found](ON_UUID& id) { return found.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id); })
-            .and_then([&found, document](const ON_UUID& id) {
-                auto unowned = boost::scope::make_scope_exit([&found, &id] noexcept { values::contain([&] { discard(found, id); }); });
-                return events::on_close_document(std::bind_back(discard, id), document).transform([&](events::Close_listener listener) {
-                    auto held = std::make_shared<Snapshot_hold>(document, id, std::move(listener));
-                    unowned.set_active(false);
-                    return held;
-                });
+        return values::filled(ON_UUID{ON_nil_uuid}, values::Rhino_error::declined, [&found](ON_UUID& id) {
+            return found.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id);
+        }).and_then([&found, document](const ON_UUID& id) {
+            auto unowned = boost::scope::make_scope_exit([&found, &id] noexcept { values::contain([&] { discard(found, id); }); });
+            return events::on_close_document(std::bind_back(discard, id), document).transform([&](events::Close_listener listener) {
+                auto held = std::make_shared<Snapshot_hold>(document, id, std::move(listener));
+                unowned.set_active(false);
+                return held;
             });
+        });
     }
 
     auto restore() const -> std::expected<void, values::Rhino_error> {

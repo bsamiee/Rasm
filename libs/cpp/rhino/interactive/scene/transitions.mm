@@ -123,7 +123,9 @@ auto span_of(const rhino_transition& transition) -> double { return transition.s
 
 auto progress(const rhino_transition& transition, double duration, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
     const double elapsed = Clock::elapsed(since, now);
-    const auto moved = [&] { return physical(transition) ? 1.0 - remaining(transition, elapsed) : transition.easing == rhino_easing_linear ? elapsed / duration : eased(transition, elapsed / duration); };
+    const auto moved = [&] {
+        return physical(transition) ? 1.0 - remaining(transition, elapsed) : transition.easing == rhino_easing_linear ? elapsed / duration : eased(transition, elapsed / duration);
+    };
     return elapsed < duration ? std::optional{moved()} : std::nullopt;
 }
 
@@ -147,7 +149,9 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
             std::ranges::for_each(moved, [&](std::uint32_t component) {
                 Value& value = list.values[component];
                 const double target = values[component - first];
-                value = Value{.current = duration > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition, .duration = duration};
+                value = Value{
+                    .current = duration > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition, .duration = duration
+                };
             });
             const auto settled = moved.empty() ? std::nullopt : std::optional{Clock::after(now, std::max(list.rows->longest_transition, duration))};
             std::ranges::for_each(settled, [&list](Clock::time_point at) {

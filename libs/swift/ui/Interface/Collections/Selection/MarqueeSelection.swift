@@ -59,8 +59,7 @@ extension View {
     ) -> some View {
         modifier(
             MarqueeSelectionModifier(
-                selection: selection, source: .index(spatialIndex, isSelectable), coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled,
-                shouldBegin: shouldBegin))
+                selection: selection, source: .index(spatialIndex, isSelectable), coordinateSpace: coordinateSpace, minimumDistance: minimumDistance, isEnabled: isEnabled, shouldBegin: shouldBegin))
     }
 }
 
@@ -133,8 +132,7 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
 
     private func resolve(_ state: MarqueeState<ID>) -> Set<ID> {
         switch source {
-        case .index(let provide, let filter):
-            return state.resolvedSelection(in: provide(), filter: filter)
+        case .index(let provide, let filter): return state.resolvedSelection(in: provide(), filter: filter)
         case .frames(let provide):
             let items = provide()
             let signature = items.reduce(into: Hasher()) { hasher, item in

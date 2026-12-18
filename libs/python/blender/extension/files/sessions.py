@@ -120,7 +120,7 @@ def _move_directory_no_clobber(source: Path, target: Path, /) -> None:
             return
         raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target))
     try:
-        os.rename(source, target)
+        source.rename(target)
     except OSError as error:
         if error.errno != errno.EXDEV:
             raise
@@ -130,7 +130,7 @@ def _move_directory_no_clobber(source: Path, target: Path, /) -> None:
             _flushed(staged, *staged.rglob("*"))
             if target.exists() or target.is_symlink():
                 raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(target)) from error
-            os.rename(staged, target)
+            staged.rename(target)
         shutil.rmtree(source)
 
 

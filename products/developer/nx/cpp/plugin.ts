@@ -263,7 +263,9 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
                 const launchers = Array.dedupe(checks.flatMap(({ launcher }) => launcher.split(';', 1))).filter((p) => !posix.isAbsolute(p));
                 const configs = checks.map(Struct.get('config'));
                 const tidyFiles = [
-                    ...Array.dedupe(Array.getSomes(configs)).filter(NxWorkspace.isContained).map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })),
+                    ...Array.dedupe(Array.getSomes(configs))
+                        .filter(NxWorkspace.isContained)
+                        .map((at) => ({ fileset: NxWorkspace.fileset(at), includeIgnored: true })),
                     ...(configs.some(Option.isNone) ? clangTidy : ['!{projectRoot}/**/.clang-tidy', '!{workspaceRoot}/**/.clang-tidy']),
                 ];
                 const steps = Array.dedupeWith(

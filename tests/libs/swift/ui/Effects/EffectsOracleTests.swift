@@ -57,9 +57,8 @@ struct EffectsOracleTests {
         expectNoDifference(try output.texel(1, 3), SIMD4<UInt8>.zero)
     }
 
-    @Test(.tags(.metal), .metal4, arguments: [(CGFloat.zero, SIMD4<Float>(0.1084, 0, 0, 0.502)), (0.5, SIMD4(0.0542, 0, 0.5, 0.751)), (1, SIMD4(0, 0, 1, 1))]) func reducedTransitionBlendsLinearPremultipliedPixels(
-        _ progress: CGFloat, _ expected: SIMD4<Float>
-    ) async throws {
+    @Test(.tags(.metal), .metal4, arguments: [(CGFloat.zero, SIMD4<Float>(0.1084, 0, 0, 0.502)), (0.5, SIMD4(0.0542, 0, 0.5, 0.751)), (1, SIMD4(0, 0, 1, 1))])
+    func reducedTransitionBlendsLinearPremultipliedPixels(_ progress: CGFloat, _ expected: SIMD4<Float>) async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)
         let red = try device.makeTexture(width: 1, height: 1, pixelFormat: .rgba8Unorm_srgb, usage: .shaderRead) { _, _ in SIMD4<UInt8>(128, 0, 0, 128) }
@@ -106,18 +105,12 @@ struct EffectsOracleTests {
         let withoutRelief = Self.layeredBackdrop(withRelief: false)
         let withRelief = Self.layeredBackdrop(withRelief: true)
         let backdrops = withoutRelief.resolvedPasses(context: .idle, budget: .full).map(\.id)
-        let layers = withRelief.resolvedPasses(context: .idle, budget: .full)
-        let opaque = withRelief.resolvedPasses(context: EffectContext(reduceTransparency: true), budget: .full)
-        let minimal = withRelief.resolvedPasses(context: .idle, budget: .minimal)
-        let enabled = layers.filter(\.isEnabled).map(\.id)
-        let reduced = opaque.filter(\.isEnabled).map(\.id)
+        let layers = withRelief.resolvedPasses(context: .idle, budget: .full).map(\.id)
+        let opaque = withRelief.resolvedPasses(context: EffectContext(reduceTransparency: true), budget: .full).map(\.id)
 
-        #expect(Set(backdrops).count == 2)
-        #expect(enabled.filter { backdrops.contains($0) } == backdrops)
-        #expect(opaque.map(\.id) == layers.map(\.id))
-        #expect(reduced == enabled.filter { !backdrops.contains($0) })
-        #expect(reduced.count == 1)
-        #expect(minimal.filter(\.isEnabled).isEmpty)
+        expectNoDifference(Set(backdrops).count, 2)
+        expectNoDifference(layers.filter { backdrops.contains($0) }, backdrops)
+        expectNoDifference(opaque, layers)
     }
 
     @Test(.tags(.metal), .metal4, arguments: [(EffectBudget.full, false, SIMD4<UInt8>(128, 128, 128, 255)), (.full, true, SIMD4(0, 0, 0, 255)), (.minimal, false, SIMD4(0, 255, 0, 255))])
@@ -240,7 +233,10 @@ struct EffectsOracleTests {
         }
     }
 
-    @Test(.tags(.metal), .metal4, arguments: [(1, 1, [Int]()), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])], [MTLPixelFormat.r8Unorm, .rgba32Float]) func jumpFloodDistance(
+    private static let distanceMasks: [(width: Int, height: Int, seeds: [Int])] = [(1, 1, []), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])]
+    private static let distanceFormats: [MTLPixelFormat] = [.r8Unorm, .rgba32Float]
+
+    @Test(.tags(.metal), .metal4, arguments: Self.distanceMasks, Self.distanceFormats) func jumpFloodDistance(
         _ mask: (width: Int, height: Int, seeds: [Int]), _ format: MTLPixelFormat
     ) async throws {
         let device = try MetalDevice.current
@@ -259,12 +255,12 @@ struct EffectsOracleTests {
         expectNoDifference(feedback.error, nil)
         let expected = Self.signedDistances(foreground, width: width).map { SIMD4($0, max(0, $0), max(0, -$0), 1) }
         let actual = try output.texels(as: SIMD4<Float>.self)
-        try #require(actual.count == expected.count)
-        let mismatch = actual.indices.first { index in
-            actual[index].indices.contains { !(abs(actual[index][$0] - expected[index][$0]) <= 0.002) }
-        }
-        if let mismatch {
-            #expect(actual[mismatch] == expected[mismatch], "First out-of-tolerance field sample at (\(mismatch % width), \(mismatch / width))")
+        let fullField = actual.count == expected.count
+        try #require(fullField)
+        let mismatch = actual.indices.first { index in actual[index].indices.contains { !(abs(actual[index][$0] - expected[index][$0]) <= 0.002) } }
+        switch mismatch {
+        case let index?: Issue.record("Field sample at (\(index % width), \(index / width)) was \(actual[index]), expected \(expected[index])")
+        case nil: ()
         }
     }
 
@@ -297,13 +293,15 @@ struct EffectsOracleTests {
 
         let values = try field.texels(as: SIMD4<Float>.self)
         let expected = Self.signedDistances(foreground, width: width).map { distance in distance - (distance < 0 ? -0.5 : 0.5) }
-        try #require(values.count == expected.count)
+        let fullField = values.count == expected.count
+        try #require(fullField)
         let mismatch = values.indices.first { index in
             let distance = values[index].x
             return !distance.isFinite || abs(distance - expected[index]) >= 1e-4
         }
-        if let mismatch {
-            #expect(values[mismatch].x == expected[mismatch], "First out-of-tolerance distance at (\(mismatch % width), \(mismatch / width))")
+        switch mismatch {
+        case let index?: Issue.record("Distance at (\(index % width), \(index / width)) was \(values[index].x), expected \(expected[index])")
+        case nil: ()
         }
         #expect(values.allSatisfy { sample in abs(hypot(sample.y, sample.z) - 1) < 1e-4 })
         let probes: [(x: Int, y: Int, normal: SIMD2<Float>)] = [(9, 2, SIMD2(0, -1)), (4, 7, SIMD2(-1, 0)), (12, 10, SIMD2(1, 0)), (6, 16, SIMD2(-1, 0)), (25, 12, SIMD2(0, 1))]

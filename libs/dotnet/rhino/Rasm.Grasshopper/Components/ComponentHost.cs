@@ -452,8 +452,7 @@ internal sealed class ComponentHost {
         _runs.AddOrUpdate(solution, run);
         try {
             return Settled(solution, run, compute(solution, stack), label);
-        }
-        finally {
+        } finally {
             _ = _runs.Remove(solution);
         }
     }

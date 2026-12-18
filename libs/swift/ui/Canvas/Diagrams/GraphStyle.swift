@@ -34,8 +34,7 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
             self.dragMinimumDistance = dragMinimumDistance.isFinite && dragMinimumDistance >= 0 ? dragMinimumDistance : 3
             self.readableZoomThreshold = readableZoomThreshold.isFinite && readableZoomThreshold > 0 ? readableZoomThreshold : 0.45
             self.alignmentTolerance = alignmentTolerance.isFinite && alignmentTolerance >= 0 ? alignmentTolerance : 6
-            self.overviewSize =
-                overviewSize.width.isFinite && overviewSize.height.isFinite && overviewSize.width > 0 && overviewSize.height > 0 ? overviewSize : CGSize(width: 180, height: 120)
+            self.overviewSize = overviewSize.width.isFinite && overviewSize.height.isFinite && overviewSize.width > 0 && overviewSize.height > 0 ? overviewSize : CGSize(width: 180, height: 120)
         }
     }
 
@@ -57,8 +56,8 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
 
         public init(
             curvature: CGFloat = 0.45, minimumCurvature: CGFloat = 0.05, orthogonalCornerRadius: CGFloat = 8, lineWidth: CGFloat = 1.5, minimumLineWidth: CGFloat = 0.5,
-            selectedLineWidthMinimum: CGFloat? = nil, selectedLineWidthIncrement: CGFloat = 0.5, minimumHitWidth: CGFloat = 12, hitWidthMultiplier: CGFloat = 4,
-            selectedDashPattern: [CGFloat]? = nil, obstacleClearance: CGFloat = 16, hysteresisMargin: CGFloat = 12
+            selectedLineWidthMinimum: CGFloat? = nil, selectedLineWidthIncrement: CGFloat = 0.5, minimumHitWidth: CGFloat = 12, hitWidthMultiplier: CGFloat = 4, selectedDashPattern: [CGFloat]? = nil,
+            obstacleClearance: CGFloat = 16, hysteresisMargin: CGFloat = 12
         ) {
             self.minimumCurvature = minimumCurvature.isFinite && minimumCurvature > 0 ? minimumCurvature : 0.05
             self.curvature = curvature.isFinite ? max(self.minimumCurvature, curvature) : max(self.minimumCurvature, 0.45)

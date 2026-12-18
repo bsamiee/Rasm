@@ -78,9 +78,9 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
                 : Mean(row.Samples.Count, row.Samples.Total)) || mean)).Strict();
         var pending = timed.Filter(static row => row.Count > row.Done).Strict();
         HashMap<Guid, NodaTime.Duration> remaining = toHashMap(pending.Choose(row => from each in row.Rate
-            let elapsed = progress.FrameStarted.Filter(_ => progress.Rendering == Some(row.Id)).Map(at => now - at).IfNone(NodaTime.Duration.Zero)
-            where elapsed < each
-            select (row.Id, each * (row.Count - row.Done) - NodaTime.Duration.Max(NodaTime.Duration.Zero, elapsed))));
+                                                                                     let elapsed = progress.FrameStarted.Filter(_ => progress.Rendering == Some(row.Id)).Map(at => now - at).IfNone(NodaTime.Duration.Zero)
+                                                                                     where elapsed < each
+                                                                                     select (row.Id, each * (row.Count - row.Done) - NodaTime.Duration.Max(NodaTime.Duration.Zero, elapsed))));
         Option<NodaTime.Duration> span = Conversions.Present(!pending.IsEmpty && remaining.Count == pending.Count,
             remaining.Values.Aggregate(NodaTime.Duration.Zero, static (total, each) => total + each));
         return new QueueEstimate(progress.Batch.Completed, rows.Sum(static row => (long)row.Count), span.Map(left => (left, now + left)), progress.Peak) {
@@ -303,20 +303,20 @@ internal static class KeptFrames {
             .Using(staging => {
                 int longSide = int.Max(frame.Extent.Width, frame.Extent.Height);
                 return from full in frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Print.File, s_layers], longSide, stamp)
-                from proxy in when(side < longSide,
-                    frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Picture.File, s_layers], side, stamp)).As()
-                from kept in FilePublication.Serialized(folder, EntryName(entry), (from last in IO.lift(() =>
-                        Rows(folder, entry, Some(number.To())).Select(static row => row.Generation).DefaultIfEmpty().Max())
-                    from available in IO.lift(Fault.Unless(last < long.MaxValue, DataReason.Invalid, (entry, number, last)))
-                    let generation = long.Max(last + 1, DarkroomPlugIn.Clock.GetUtcNow().UtcTicks)
-                    from target in IO.lift(FolderPath.From(Path.Combine(MomentFolder(folder, entry, number.To()), Suffix(generation))))
-                    from parent in IO.lift(() => Directory.CreateDirectory(MomentFolder(folder, entry, number.To())))
-                    from published in FilePublication.PublishDirectory(staging, target)
-                    from reference in IO.lift(() => Reference(entry, number, generation, target))
-                    from changed in s_latest.SwapIO(frames => frames.AddOrUpdate(entry, reference))
-                    from notified in IO.lift(() => Published?.Invoke(null, reference))
-                    select reference).Uninterrupted)
-                select kept;
+                       from proxy in when(side < longSide,
+                           frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Picture.File, s_layers], side, stamp)).As()
+                       from kept in FilePublication.Serialized(folder, EntryName(entry), (from last in IO.lift(() =>
+                               Rows(folder, entry, Some(number.To())).Select(static row => row.Generation).DefaultIfEmpty().Max())
+                                                                                          from available in IO.lift(Fault.Unless(last < long.MaxValue, DataReason.Invalid, (entry, number, last)))
+                                                                                          let generation = long.Max(last + 1, DarkroomPlugIn.Clock.GetUtcNow().UtcTicks)
+                                                                                          from target in IO.lift(FolderPath.From(Path.Combine(MomentFolder(folder, entry, number.To()), Suffix(generation))))
+                                                                                          from parent in IO.lift(() => Directory.CreateDirectory(MomentFolder(folder, entry, number.To())))
+                                                                                          from published in FilePublication.PublishDirectory(staging, target)
+                                                                                          from reference in IO.lift(() => Reference(entry, number, generation, target))
+                                                                                          from changed in s_latest.SwapIO(frames => frames.AddOrUpdate(entry, reference))
+                                                                                          from notified in IO.lift(() => Published?.Invoke(null, reference))
+                                                                                          select reference).Uninterrupted)
+                       select kept;
             },
                 static staging => IO.lift(() => DeleteFolder(staging.To())));
 

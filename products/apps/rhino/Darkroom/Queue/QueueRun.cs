@@ -311,9 +311,9 @@ internal static partial class QueueRun {
     private static Seq<WorkItem<QueueJob, QueueProgress>> Recent(Seq<WorkItem<QueueJob, QueueProgress>> rows) {
         var split = rows.Partition(static row => row.Status is WorkStatus.Ready or WorkStatus.Leased);
         return toSeq((split.First + toSeq(split.Second.GroupBy(static item => {
-                Option<FilePath> origin = item.Data.Origin || Conversions.Present(!item.Data.OwnedSnapshot, item.Data.Model).Flatten();
-                return (Path: origin, Serial: origin.IsNone ? item.Data.Document : 0u, Author: origin.IsNone ? item.Data.Author : None);
-            }).Select(static group => group.MaxBy(static item => item.Id.To())!))).OrderBy(static item => item.Id.To())).Strict();
+            Option<FilePath> origin = item.Data.Origin || Conversions.Present(!item.Data.OwnedSnapshot, item.Data.Model).Flatten();
+            return (Path: origin, Serial: origin.IsNone ? item.Data.Document : 0u, Author: origin.IsNone ? item.Data.Author : None);
+        }).Select(static group => group.MaxBy(static item => item.Id.To())!))).OrderBy(static item => item.Id.To())).Strict();
     }
 
     private static IO<StoreRevision> Revision => Location.Bind(file => IO.liftAsync(() => Task.Run(() => new StoreRevision(FileRevision(file), FileRevision(file + "-wal")))));
@@ -356,7 +356,9 @@ internal static partial class QueueRun {
         => act switch {
             RunAct.Now now => Previewed(doc, now.Entry),
             RunAct.Patch patch => Previewed(doc, patch.Entry with {
-                Id = Guid.CreateVersion7(), Region = new RenderRegion.Pixels(patch.Region), Active = false,
+                Id = Guid.CreateVersion7(),
+                Region = new RenderRegion.Pixels(patch.Region),
+                Active = false,
                 Name = Some(DarkroomWords.Write(LocalText.Culture, "Pill.RegionName", ("view", patch.Entry.Label))),
             }, Some(patch.Entry.Id)),
             RunAct.Start start => RenderQueue.Read(doc).Bind(queue => Started(doc, queue, start.Target)),
@@ -422,7 +424,13 @@ internal static partial class QueueRun {
                    let continued = remaining ? Some(prior with {
                        Batch = new BatchProgress(prior.Batch.Takes.Map((held, index) => work.Data.Entries[index].Id == id
                            ? new TakeProgress(None, [], None) { PriorFailure = held.PriorFailure } : held).Strict()),
-                       Generations = prior.Generations.Remove(id), Grades = [], Rendering = None, Position = None, FrameStarted = None, DeliveringAt = None, RetrySealed = false,
+                       Generations = prior.Generations.Remove(id),
+                       Grades = [],
+                       Rendering = None,
+                       Position = None,
+                       FrameStarted = None,
+                       DeliveringAt = None,
+                       RetrySealed = false,
                    }) : None
                    from retried in Started(doc, current with { Entries = originals, Starts = None }, new QueueTarget.Here(),
                        continuation: continued, grades: remaining ? work.Data.GradesAt(work.Checkpoint).Remove(id) : [])
@@ -502,8 +510,12 @@ internal static partial class QueueRun {
                || held.Entry.Filter(id => id == source).Map(_ => held.Moment)).IfNone(0), 0, int.Max(0, entry.Frames - 1))
            from job in entry.JobFor(doc)
            from selected in entry.PreviewMoment(doc, moment, job.Camera)
-           let prepared = job with { Camera = selected.Moment.Camera || job.Camera, Time = selected.Moment.Time,
-               Settings = job.Settings + selected.Moment.Settings, PreviousCamera = selected.Previous || job.PreviousCamera }
+           let prepared = job with {
+               Camera = selected.Moment.Camera || job.Camera,
+               Time = selected.Moment.Time,
+               Settings = job.Settings + selected.Moment.Settings,
+               PreviousCamera = selected.Previous || job.PreviousCamera
+           }
            from findings in RenderFindings.Of(new RenderPlan(doc, [prepared], []), Some(RenderCheck.Standard(settings.DiskReserve)))
            from accepted in IO.lift(findings.Accepted)
            from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(doc).Write(new Rasm.UI.Editing.Commit<RenderQueue>(
@@ -627,9 +639,9 @@ internal static partial class QueueRun {
                Fail: error => (environment.Token.IsCancellationRequested, error.Is(Errors.Cancelled) || error.IsCancellation, DataReason.Fenced.IsCauseOf(error)) switch {
                    (true, _, _) => IO.fail<Unit>(error),
                    (false, true, _) => from stopped in Finished(store, lease, new WorkOutcome.Cancel())
-                       from state in store.Run(Items(new WorkFilter(Id: Some(lease.Id))))
-                       from told in NoticeSender.Default.Notify(settings.Notices, Stopped(lease.Data, held.Value), ResumeAction(state.Head, settings), origin)
-                       select unit,
+                                       from state in store.Run(Items(new WorkFilter(Id: Some(lease.Id))))
+                                       from told in NoticeSender.Default.Notify(settings.Notices, Stopped(lease.Data, held.Value), ResumeAction(state.Head, settings), origin)
+                                       select unit,
                    (false, false, true) => NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Failed(error), document: origin),
                    (false, false, false) =>
                        from finished in Finished(store, lease, new WorkOutcome.Retry(settings.Delay, Some(error.Message)))
@@ -650,11 +662,11 @@ internal static partial class QueueRun {
         Store store, Lease<QueueJob, QueueProgress> lease, QueueSettings settings, Atom<QueueProgress> held, Execution run)
         => Opened(lease.Data).Use(doc => (from registered in Scopes.Acquired(run.Document.SwapIO(_ => Some(doc)),
                 _ => run.Document.SwapIO(static _ => None).Map(unit))
-            from closing in DocumentEvents.Closing.In(doc).Subscribe(_ => ignore(run.Stop.TrySetResult(unit)))
-            from ran in Ran(doc, store, lease, settings, held, run)
-            from progress in held.ValueIO
-            from image in CompletionImage(doc, lease.Data, progress, settings.Notices)
-            select image).Bracket());
+                                          from closing in DocumentEvents.Closing.In(doc).Subscribe(_ => ignore(run.Stop.TrySetResult(unit)))
+                                          from ran in Ran(doc, store, lease, settings, held, run)
+                                          from progress in held.ValueIO
+                                          from image in CompletionImage(doc, lease.Data, progress, settings.Notices)
+                                          select image).Bracket());
 
     private static QueueNotice.Stopped Stopped(QueueJob job, QueueProgress progress) {
         Seq<(QueuedRender Entry, Option<TakeProgress> Take)> entries = job.Entries.Map((entry, index) => (Entry: entry, Take: progress.Batch.Takes.At(index)));
@@ -750,7 +762,10 @@ internal static partial class QueueRun {
                 let batch = Reopened(lease.Data, previous.Batch, toHashSet(requests.Map(static row => row.Data)))
                 let remaining = lease.Data with { Continuation = Some(previous with { Batch = batch }) }
                 let progress = previous with {
-                    Batch = batch, Rendering = None, Position = None, FrameStarted = None,
+                    Batch = batch,
+                    Rendering = None,
+                    Position = None,
+                    FrameStarted = None,
                     RetrySealed = requests.IsEmpty && !batch.Takes.Map(static (_, index) => index).Exists(remaining.Pending),
                 }
                 from persisted in scoped.Run(lease.Checkpoint(progress))
@@ -775,9 +790,9 @@ internal static partial class QueueRun {
 
         return happened => happened switch {
             BatchEvent.Rendering start => from released in run.AwaitTurn
-                from now in Clock
-                from written in Checkpoint(was => was with { Rendering = Some(entries[start.Take].Entry.Id), Position = start.Moment.Number, FrameStarted = Some(now) })
-                select written,
+                                          from now in Clock
+                                          from written in Checkpoint(was => was with { Rendering = Some(entries[start.Take].Entry.Id), Position = start.Moment.Number, FrameStarted = Some(now) })
+                                          select written,
             BatchEvent.Deferred => unitIO,
             BatchEvent.Skipped { Take: var take, Reason: var reason } => IO.lift(() => Session.Logger.Iter(logger => Skipped(logger, entries[take].Index, reason.Message))),
             BatchEvent.Saved { Take: var take, Moment: var moment, Timing: var timing } =>
@@ -835,8 +850,8 @@ internal static partial class QueueRun {
                    new QueueNotice.Complete(ready.Count, rows.Count, progress.Batch.Completed, now - progress.Started, skipped, retried, image),
                    armed.Map(static _ => (Caption: DarkroomWords.Write(LocalText.Culture, "Picture.Cancel"), Run: After(None)))
                        || origin.Map(doc => (Caption: DarkroomWords.Write(LocalText.Culture, "Morning.Review"), Run: ViewRows.Review(doc))), origin)
-                from powered in armed.Traverse(enable => HasPending(store).Bind(queued => IO.lift(() => ignore(enable.TrySetResult(!queued))))).As()
-                select unit).Ensuring(IO.lift(() => armed.Iter(enable => ignore(enable.TrySetResult(false)))))
+                         from powered in armed.Traverse(enable => HasPending(store).Bind(queued => IO.lift(() => ignore(enable.TrySetResult(!queued))))).As()
+                         select unit).Ensuring(IO.lift(() => armed.Iter(enable => ignore(enable.TrySetResult(false)))))
            select unit;
 
     private static IO<bool> HasPending(Store store)

@@ -36,8 +36,8 @@ struct ContrastSolverTests {
         }
     }
 
-    @Test(arguments: [SchemeVariant.fidelity, .tonal, .vibrant], SchemeContrast.allCases)
-    func chromaticVariantsKeepBodyInkReadableInBothModes(variant: SchemeVariant, contrast: SchemeContrast) throws {
+    @Test(arguments: [SchemeVariant.fidelity, .tonal, .vibrant], SchemeContrast.allCases) func chromaticVariantsKeepBodyInkReadableInBothModes(variant: SchemeVariant, contrast: SchemeContrast) throws
+    {
         let scheme = try SolvedColorScheme.derive(variant: variant, contrast: contrast)
         let modes: [(roles: SolvedSchemeRoles, viewing: ViewingConditions)] = [(scheme.light, scheme.lightViewing), (scheme.dark, scheme.darkViewing)]
         try modes.forEach { roles, viewing in

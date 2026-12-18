@@ -1,4 +1,6 @@
 internal import CustomDump
+internal import Interface
+internal import Interface
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency internal import QuartzCore
 internal import Rendering
@@ -38,7 +40,7 @@ internal import Testing
 
         let resized = try await ring.submit { graph throws(RenderingError) in
             let replacement = try texture(in: alpha, side: 64, graph: graph)
-            #expect(replacement.width == 64)
+            expectNoDifference(replacement.width, 64)
         }
         _ = try await resized.completion()
         expectNoDifference(session.residency.trackedAllocationCount, 3)
@@ -73,9 +75,7 @@ internal import Testing
         let submitted = try await ringA.submit(encode: encode)
         _ = try await submitted.completion()
 
-        await #expect(throws: RenderingError(.unmet(.sameRing))) {
-            _ = try await ringB.submit(encode: encode)
-        }
+        await #expect(throws: RenderingError(.unmet(.sameRing))) { _ = try await ringB.submit(encode: encode) }
     }
 
     @Test func deduplicatesRootStorageAndSkipsMemorylessTextures() throws {
@@ -120,8 +120,8 @@ internal import Testing
 struct SurfaceCapabilitiesAndTimingTests {
     @Test func downgradesCapabilitiesAndReportsExactFallbacks() {
         let sdrDisplay = SurfaceDisplayMetrics(
-            maximumFramesPerSecond: 60, minimumRefreshInterval: 1.0 / 60.0, maximumRefreshInterval: 1.0 / 60.0, updateGranularity: 1.0 / 60.0, currentEDRHeadroom: 1.0,
-            potentialEDRHeadroom: 1.0, referenceEDRHeadroom: 0, backingScaleFactor: 2.0)
+            maximumFramesPerSecond: 60, minimumRefreshInterval: 1.0 / 60.0, maximumRefreshInterval: 1.0 / 60.0, updateGranularity: 1.0 / 60.0, currentEDRHeadroom: 1.0, potentialEDRHeadroom: 1.0,
+            referenceEDRHeadroom: 0, backingScaleFactor: 2.0)
         let capabilities = SurfaceCapabilities(
             supportsMetal4: false, supportsResidencySets: false, supports32BitFloatFiltering: false, supportsRaytracing: false, hasUnifiedMemory: true, recommendedMaxWorkingSetSize: 1 << 30,
             maximumConcurrentCompilationTaskCount: 4, maxThreadsPerThreadgroup: SIMD3(1024, 1024, 64), display: sdrDisplay)
@@ -140,8 +140,7 @@ struct SurfaceCapabilitiesAndTimingTests {
         expectNoDifference(range.minimum, 30)
 
         expectNoDifference(
-            capabilities.fallbacks(for: configuration),
-            [.metal4Unavailable, .standardDynamicRange, .reducedPrecisionIntermediate, .perSubmissionResidency, .clampedFrameRate(maximumHz: 60)])
+            capabilities.fallbacks(for: configuration), [.metal4Unavailable, .standardDynamicRange, .reducedPrecisionIntermediate, .perSubmissionResidency, .clampedFrameRate(maximumHz: 60)])
     }
 
     @Test func resolvesDynamicRangeAndHeadroomAcrossFocusAndBudget() {

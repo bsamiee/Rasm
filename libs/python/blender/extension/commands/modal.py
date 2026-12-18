@@ -24,9 +24,6 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type WindowCursor = "rna_enums.WindowCursorItems"
-
-
 class Gesture(Enum):
     """Pointer movement with the modal cursor it shows and the cursor grab flag it declares."""
 
@@ -129,7 +126,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
     asks: ClassVar[bool] = False
     begin: Callable[[bpy.types.Context, Travel], Outcome[S]]
     gesture: Gesture = Gesture.TIMED
-    cursor: Option[WindowCursor] = NOTHING
+    cursor: Option["rna_enums.WindowCursorItems"] = NOTHING
     use_cursor_region: bool = False
     preview: Callable[[bpy.types.Context, S, Travel], Outcome[Option[str]]] = lambda _context, _state, _travel: Ok(NOTHING)
     restore: Callable[[bpy.types.Context, S], Outcome[None]] = lambda _context, _state: Ok(None)
@@ -241,7 +238,9 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
             prior = runs.get(operator)
             if prior is None:
                 return Ok("CANCELLED")
-            watched = ((prior.window, context.window), (prior.area, context.area)) if self.use_cursor_region else ((prior.window, context.window), (prior.area, context.area), (prior.region, context.region))
+            watched = (
+                ((prior.window, context.window), (prior.area, context.area)) if self.use_cursor_region else ((prior.window, context.window), (prior.area, context.area), (prior.region, context.region))
+            )
             if any(origin is not None and origin != current for origin, current in watched):
                 return Ok("CANCELLED")
             held = prior.pressed - {event.type} if event.value == "RELEASE" else prior.pressed
@@ -329,4 +328,4 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Gesture", "Modal", "Press", "Tick", "Travel", "WindowCursor"]
+__all__ = ["Gesture", "Modal", "Press", "Tick", "Travel"]

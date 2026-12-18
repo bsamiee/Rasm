@@ -19,9 +19,9 @@ struct SurfaceEffectClock: Equatable, Sendable {
 
     func timestamp(for elapsed: TimeInterval) -> TimeInterval? { resumed.map { $0 + elapsed - self.elapsed } }
 
-    func step(at timestamp: TimeInterval, previousSample: TimeInterval?, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> (
-        time: TimeInterval, timing: EffectContext.FrameTiming, nextSample: TimeInterval?
-    ) {
+    func step(
+        at timestamp: TimeInterval, previousSample: TimeInterval?, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil
+    ) -> (time: TimeInterval, timing: EffectContext.FrameTiming, nextSample: TimeInterval?) {
         let now = max(timestamp, reachedBoundary)
         let raw = resumed == nil ? 0 : previousSample.map { max(0, now - $0) } ?? 0
         let delta = maximumStep.flatMap { cap in cap.isFinite && cap > 0 ? min(raw, cap) : nil } ?? raw
@@ -183,8 +183,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                         let sampled = frameCursor.sample(clock: clock, running: true, at: CACurrentMediaTime(), nominalInterval: nominalInterval)
                         return colors.withTime(sampled.time, interaction: interaction, frameTiming: sampled.timing)
                     }()
-                case false:
-                    colors.withTime(clock.frozenTime, interaction: interaction, frameTiming: nil)
+                case false: colors.withTime(clock.frozenTime, interaction: interaction, frameTiming: nil)
                 }
             content.modifier(EffectPassModifier(chain: effect, passes: effect.resolvedPasses(context: context, budget: budget), isEnabled: rendersEffect, context: context, clock: clock))
         }
@@ -192,40 +191,38 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             proxy.size
         } action: { size in
             surfaceSize = size
-        }.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in hoverLocation = sample.isInside ? sample.location : nil }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
-                    interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
-                }, isEnabled: tracksDrag
-            ).simultaneousGesture(SpatialTapGesture().onEnded { event in emitRipple(at: event.location) }, isEnabled: motionAllowed && ripple?.onTap == true).onChange(of: trigger) {
-                switch (motionAllowed, ripple) {
-                case (true, let ripple?): emitRipple(at: CGPoint(x: ripple.origin.x * surfaceSize.width, y: ripple.origin.y * surfaceSize.height))
-                default: ()
-                }
-            }.onAppear { appeared = true }.onDisappear {
-                appeared = false
-                hoverLocation = nil
-                updateClock(running: false)
-            }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: clockRunning) { _, running in
-                switch running {
-                case true: ()
-                case false: frameCursor.reset()
-                }
-            }.onChange(of: tracksHover) { _, isTracking in hoverLocation = isTracking ? hoverLocation : nil }
-            .task(id: wakeup) {
-                switch wakeup {
-                case let wakeup?:
-                    let delay = max(0, wakeup - CACurrentMediaTime())
-                    switch await Result(catching: { try await SuspendingClock().sleep(for: .seconds(delay)) }) {
-                    case .success:
-                        clock.reachBoundary(wakeup)
-                        let elapsed = clock.time(at: CACurrentMediaTime())
-                        waves = waves.filter { wave in wave.lifetime?.contains(elapsed) == true }
-                    case .failure: ()
-                    }
-                case nil: ()
-                }
+        }.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in hoverLocation = sample.isInside ? sample.location : nil }.simultaneousGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
+                interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
+            }, isEnabled: tracksDrag
+        ).simultaneousGesture(SpatialTapGesture().onEnded { event in emitRipple(at: event.location) }, isEnabled: motionAllowed && ripple?.onTap == true).onChange(of: trigger) {
+            switch (motionAllowed, ripple) {
+            case (true, let ripple?): emitRipple(at: CGPoint(x: ripple.origin.x * surfaceSize.width, y: ripple.origin.y * surfaceSize.height))
+            default: ()
             }
+        }.onAppear { appeared = true }.onDisappear {
+            appeared = false
+            hoverLocation = nil
+            updateClock(running: false)
+        }.onChange(of: motionAllowed, initial: true) { _, running in updateClock(running: running) }.onChange(of: clockRunning) { _, running in
+            switch running {
+            case true: ()
+            case false: frameCursor.reset()
+            }
+        }.onChange(of: tracksHover) { _, isTracking in hoverLocation = isTracking ? hoverLocation : nil }.task(id: wakeup) {
+            switch wakeup {
+            case let wakeup?:
+                let delay = max(0, wakeup - CACurrentMediaTime())
+                switch await Result(catching: { try await SuspendingClock().sleep(for: .seconds(delay)) }) {
+                case .success:
+                    clock.reachBoundary(wakeup)
+                    let elapsed = clock.time(at: CACurrentMediaTime())
+                    waves = waves.filter { wave in wave.lifetime?.contains(elapsed) == true }
+                case .failure: ()
+                }
+            case nil: ()
+            }
+        }
     }
 
     private func normalized(_ location: CGPoint) -> CGPoint {

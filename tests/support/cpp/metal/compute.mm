@@ -387,8 +387,8 @@ auto bind_arguments(id<MTL4ArgumentTable> _Nonnull table, std::span<const Buffer
 template <typename Encoder>
 auto launch(Encoder _Nonnull encoder, const Kernel& kernel) -> void {
     [encoder setComputePipelineState:kernel.pipeline];
-    std::ranges::for_each(kernel.dispatch.threadgroup_memory,
-        [encoder](const Threadgroup_memory& memory) { [encoder setThreadgroupMemoryLength:memory.blocks() * Threadgroup_memory::alignment atIndex:memory.index]; });
+    std::ranges::for_each(
+        kernel.dispatch.threadgroup_memory, [encoder](const Threadgroup_memory& memory) { [encoder setThreadgroupMemoryLength:memory.blocks() * Threadgroup_memory::alignment atIndex:memory.index]; });
     kernel.dispatch.threadgroups ? [encoder dispatchThreadgroups:*kernel.dispatch.threadgroups threadsPerThreadgroup:kernel.group]
                                  : [encoder dispatchThreads:kernel.dispatch.grid threadsPerThreadgroup:kernel.group];
 }
@@ -883,8 +883,8 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
                             const bool valid = feedback.error == nil && interval.start > 0.0 && interval.end > interval.start && std::isfinite(interval.end);
                             auto outcome =
                                 require(valid, Compute_failure::command, std::format("{} reported a failed Metal 4 commit or missing GPU interval", device.name.UTF8String), feedback.error)
-                                .and_then([&] { return resolved_spans(recorded, device); })
-                                .transform([&](std::vector<Pass_timing> spans) { return Commit_timing{.gpu = interval, .encode_ns = 0.0, .cpu_wait_ns = 0.0, .spans = std::move(spans)}; });
+                                    .and_then([&] { return resolved_spans(recorded, device); })
+                                    .transform([&](std::vector<Pass_timing> spans) { return Commit_timing{.gpu = interval, .encode_ns = 0.0, .cpu_wait_ns = 0.0, .spans = std::move(spans)}; });
                             const std::scoped_lock guard{delivery->lock};
                             delivery->residency.reset();
                             delivery->retained_objects.clear();
@@ -940,19 +940,19 @@ auto require(bool holds, Compute_failure kind, std::string detail, NSError* _Nul
 }
 
 auto pipeline_key(const Dispatch& dispatch) -> std::string {
-    const auto graph = dispatch.stitched.transform([](const Stitched_graph& stitched) {
-        const auto advance = stitched.steps.size() > 1 ? std::string_view{stitched.next_step} : std::string_view{};
-        return std::format("{:?}|{:?}|{::?}", stitched.function_name, advance, stitched.steps);
-    }).value_or(std::string{});
+    const auto graph = dispatch.stitched
+                           .transform([](const Stitched_graph& stitched) {
+                               const auto advance = stitched.steps.size() > 1 ? std::string_view{stitched.next_step} : std::string_view{};
+                               return std::format("{:?}|{:?}|{::?}", stitched.function_name, advance, stitched.steps);
+                           })
+                           .value_or(std::string{});
     const auto encoded = [](const Function_constant& constant) {
         return constant.value.visit([&constant]<typename Value>(const Value& value) {
             const auto payload = std::bit_cast<std::array<unsigned char, sizeof(Value)>>(value);
             return std::format("{}:{}={}", constant.index, std::to_underlying(scalar_type<Value>()), payload);
         });
     };
-    const auto key = [&](std::span<const Function_constant> constants) {
-        return std::format("{:?}|{}|{}", dispatch.entry, graph, constants | std::views::transform(encoded));
-    };
+    const auto key = [&](std::span<const Function_constant> constants) { return std::format("{:?}|{}|{}", dispatch.entry, graph, constants | std::views::transform(encoded)); };
     const auto ordered = [&] {
         auto constants = dispatch.constants;
         std::ranges::stable_sort(constants, {}, &Function_constant::index);

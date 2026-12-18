@@ -101,8 +101,8 @@ public struct GraphPortDescriptor<ID: Hashable & Sendable, Kind: Hashable & Send
     public let title: LocalizedStringResource?
 
     public init(
-        id: ID, edge: Edge, direction: GraphPortDirection = .bidirectional, kind: Kind, cardinality: GraphPortCardinality = .unlimited, offsetFraction: CGFloat? = nil,
-        tangent: CGVector? = nil, title: LocalizedStringResource? = nil
+        id: ID, edge: Edge, kind: Kind, direction: GraphPortDirection = .bidirectional, cardinality: GraphPortCardinality = .unlimited, offsetFraction: CGFloat? = nil, tangent: CGVector? = nil,
+        title: LocalizedStringResource? = nil
     ) {
         self.id = id
         self.edge = edge
@@ -124,9 +124,7 @@ extension GraphPortDescriptor where Kind == EmptyPortKind {
     public init(
         id: ID, edge: Edge, direction: GraphPortDirection = .bidirectional, cardinality: GraphPortCardinality = .unlimited, offsetFraction: CGFloat? = nil, tangent: CGVector? = nil,
         title: LocalizedStringResource? = nil
-    ) {
-        self.init(id: id, edge: edge, direction: direction, kind: EmptyPortKind(), cardinality: cardinality, offsetFraction: offsetFraction, tangent: tangent, title: title)
-    }
+    ) { self.init(id: id, edge: edge, kind: EmptyPortKind(), direction: direction, cardinality: cardinality, offsetFraction: offsetFraction, tangent: tangent, title: title) }
 }
 
 public struct GraphPortPlacement: Equatable, Hashable, Sendable {
@@ -166,8 +164,7 @@ public enum GraphPortLayout: Sendable {
             let count = group.count
             return group.enumerated().map { index, descriptor in
                 switch overrides[descriptor.id] {
-                case let measured?:
-                    return (descriptor.id, GraphPortGeometry(center: measured.center, edge: measured.edge, tangent: descriptor.tangent))
+                case let measured?: return (descriptor.id, GraphPortGeometry(center: measured.center, edge: measured.edge, tangent: descriptor.tangent))
                 case nil:
                     let fraction = descriptor.offsetFraction ?? (CGFloat(index + 1) / CGFloat(count + 1))
                     let point: CGPoint =
@@ -255,13 +252,14 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
                 isDragging = transition.phase == .active
                 onDrag?(transition)
             }
-        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }
-            .onKeyPress(keys: [.escape, .delete, .deleteForward]) { press in
+        ).pointerStyle(pointerStyle).anchorPreference(key: GraphPortAnchorKey<ID>.self, value: .center) { anchor in [port.id: .location(anchor, port.edge.physical(in: layoutDirection))] }.onKeyPress(
+            keys: [.escape, .delete, .deleteForward]) { press in
                 switch press.key {
                 case .escape where pendingConnection?.wrappedValue != nil:
                     pendingConnection?.wrappedValue = nil
                     return .handled
-                case .delete, .deleteForward where port.isConnected && onDetach != nil:
+                case .delete,
+                    .deleteForward where port.isConnected && onDetach != nil:
                     onDetach?()
                     return .handled
                 default: return .ignored
@@ -273,7 +271,12 @@ public struct GraphPortView<ID: Hashable & Sendable>: View {
                 default: EmptyView()
                 }
                 switch (pendingConnection?.wrappedValue != nil, pendingConnection) {
-                case (true, let pending?): Button { pending.wrappedValue = nil } label: { Text("Cancel Connection", bundle: .module) }
+                case (true, let pending?):
+                    Button {
+                        pending.wrappedValue = nil
+                    } label: {
+                        Text("Cancel Connection", bundle: .module)
+                    }
                 default: EmptyView()
                 }
             }

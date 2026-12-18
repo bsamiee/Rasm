@@ -120,7 +120,7 @@ public sealed class SkinBody {
 
     public System.Drawing.Bitmap? MainRhinoIcon
         => OperatingSystem.IsWindows()
-            ? Session.Run(IconResource.PlugIn(_assembly).Traverse(static art => IconSlot.Application.Square.Bind(pixels => Icons.Raster(art, pixels))).As())
+            ? Session.Run(IconResource.PlugIn(_assembly).Traverse(static art => IconSlot.ApplicationIcon.Square.Bind(pixels => Icons.Raster(art, pixels))).As())
                 .IfFail(Option<System.Drawing.Bitmap>.None).ValueUnsafe()
             : null;
 
@@ -170,7 +170,7 @@ public sealed class SkinBody {
 
     [SupportedOSPlatform("macos")]
     private IO<Unit> ApplicationIcon
-        => IconResource.PlugIn(_assembly).Traverse(static art => Icons.Frames(art, IconSlot.Application).Bind(icon => IO.lift(() => {
+        => IconResource.PlugIn(_assembly).Traverse(static art => Icons.Frames(art, IconSlot.ApplicationIcon).Bind(icon => IO.lift(() => {
             using NSData data = NSData.FromArray(icon.GetFrame(scale: 1).Bitmap.ToByteArray(ImageFormat.Png));
             using NSImage image = new(data);
             NSApplication.SharedApplication.ApplicationIconImage = image;

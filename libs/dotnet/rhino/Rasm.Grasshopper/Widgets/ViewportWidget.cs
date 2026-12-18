@@ -156,116 +156,116 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
                _ => Fin.Fail<(Site Site, Option<Pear<T>> Pear)>(Fault.Of(RhinoReason.Mismatched, (Key, group.Key))),
            }).As()
            from written in tree.UpsertSites(edits.Map(static edit => (edit.Site, edit.Pear.ValueUnsafe())))
-           select (ITree)written;
+           select(ITree)written;
 
     private static Option<Pear<T>> At(Tree<T> tree, Site site)
         => tree.Paths.Index(site.Path) is >= 0 and var twig && site.Item < tree.Twigs[twig].LeafCount
             ? Optional(tree.Pears[twig, site.Item])
             : None;
 
-    // --- [POSES]
+// --- [POSES]
 
-    internal override Seq<(double Value, Option<Scale> Scale)> Split(TState state)
-        => (from value in Property.Read(state)
-            let domain = Property.Domain(state)
-            from values in Encoded(value, domain).ToOption().Filter(static parts => parts.ForAll(double.IsFinite))
-            let scale = (values.Count, domain, typeof(T)) switch {
-                (1, Domain<T>.Measured { Scale: var measured }, _) => Some(measured),
-                (1, Domain<T>.Offered { Items.Count: var count }, _) => Some(Scale.Count.Within(0d, count - 1d)),
-                (1, _, var flag) when flag == typeof(bool) => Some(Scale.Count.Within(0d, 1d)),
-                (1, _, { IsEnum: true }) => Some(Scale.Count.Within(0d, Enum.GetValues(typeof(T)).Length - 1d)),
-                _ => Option<Scale>.None,
-            }
-            select values.Map(component => (component, scale)).Strict()).IfNone([]);
+internal override Seq<(double Value, Option<Scale> Scale)> Split(TState state)
+    => (from value in Property.Read(state)
+        let domain = Property.Domain(state)
+        from values in Encoded(value, domain).ToOption().Filter(static parts => parts.ForAll(double.IsFinite))
+        let scale = (values.Count, domain, typeof(T)) switch {
+            (1, Domain<T>.Measured { Scale: var measured }, _) => Some(measured),
+            (1, Domain<T>.Offered { Items.Count: var count }, _) => Some(Scale.Count.Within(0d, count - 1d)),
+            (1, _, var flag) when flag == typeof(bool) => Some(Scale.Count.Within(0d, 1d)),
+            (1, _, { IsEnum: true }) => Some(Scale.Count.Within(0d, Enum.GetValues(typeof(T)).Length - 1d)),
+            _ => Option<Scale>.None,
+        }
+        select values.Map(component => (component, scale)).Strict()).IfNone([]);
 
-    internal override Fin<TState> Posed(TState state, double progress, Func<int, Option<(double From, double To)>> values)
-        => (from value in Property.Read(state)
-            let domain = Property.Domain(state)
-            from components in Encoded(value, domain).ToOption()
-            let ends = components.Map((_, index) => values(index)).Strict()
-            where !ends.ForAll(static end => end.IsNone)
-            select Sampled(value, domain, components, ends, progress)
-                .Bind(sample => EqualityComparer<T>.Default.Equals(value, sample) ? Fin.Succ(state) : Property.Written(state, sample)))
-            .IfNone(() => Fin.Succ(state));
+internal override Fin<TState> Posed(TState state, double progress, Func<int, Option<(double From, double To)>> values)
+    => (from value in Property.Read(state)
+        let domain = Property.Domain(state)
+        from components in Encoded(value, domain).ToOption()
+        let ends = components.Map((_, index) => values(index)).Strict()
+        where !ends.ForAll(static end => end.IsNone)
+        select Sampled(value, domain, components, ends, progress)
+            .Bind(sample => EqualityComparer<T>.Default.Equals(value, sample) ? Fin.Succ(state) : Property.Written(state, sample)))
+        .IfNone(() => Fin.Succ(state));
 
-    private Fin<T> Sampled(T value, Domain<T> domain, Seq<double> components, Seq<Option<(double From, double To)>> ends, double progress)
-        => progress switch {
-            0d => Endpoint(value, domain, components, ends, static end => end.From),
-            1d => Endpoint(value, domain, components, ends, static end => end.To),
-            _ => from first in Endpoint(value, domain, components, ends, static end => end.From)
-                 from last in Endpoint(value, domain, components, ends, static end => end.To)
-                 from sample in EqualityComparer<T>.Default.Equals(first, last) ? Fin.Succ(first)
-                     : Interpolate.Map(blend => blend(first, last, progress)).IfNone(() => Blended(domain, first, last, progress))
-                 select sample,
-        };
+private Fin<T> Sampled(T value, Domain<T> domain, Seq<double> components, Seq<Option<(double From, double To)>> ends, double progress)
+    => progress switch {
+        0d => Endpoint(value, domain, components, ends, static end => end.From),
+        1d => Endpoint(value, domain, components, ends, static end => end.To),
+        _ => from first in Endpoint(value, domain, components, ends, static end => end.From)
+             from last in Endpoint(value, domain, components, ends, static end => end.To)
+             from sample in EqualityComparer<T>.Default.Equals(first, last) ? Fin.Succ(first)
+                 : Interpolate.Map(blend => blend(first, last, progress)).IfNone(() => Blended(domain, first, last, progress))
+             select sample,
+    };
 
-    private static Fin<T> Endpoint(T value, Domain<T> domain, Seq<double> components, Seq<Option<(double From, double To)>> ends, Func<(double From, double To), double> read)
-        => Decoded(value, domain, components.Zip(ends, (number, end) => end.Map(read).IfNone(number)).Strict());
+private static Fin<T> Endpoint(T value, Domain<T> domain, Seq<double> components, Seq<Option<(double From, double To)>> ends, Func<(double From, double To), double> read)
+    => Decoded(value, domain, components.Zip(ends, (number, end) => end.Map(read).IfNone(number)).Strict());
 
-    private static Fin<Seq<double>> Encoded(T value, Domain<T> domain)
-        => (domain, value) switch {
-            (Domain<T>.Offered { Items: var items }, _) => items.Map(static (item, index) => (Item: item, Index: (double)index))
-                .Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => Seq(row.Index))
-                .ToFin(Fault.Of(RhinoReason.Missing, value)),
-            (_, Transform { IsValid: true, IsAffine: true } affine)
-                => Seq(affine.M00, affine.M01, affine.M02, affine.M03, affine.M10, affine.M11, affine.M12, affine.M13, affine.M20, affine.M21, affine.M22, affine.M23),
-            (_, Quaternion { IsValid: true, IsZero: false } turn) => Seq(turn.A, turn.B, turn.C, turn.D),
-            _ => BoundComponents.Of(value),
-        };
+private static Fin<Seq<double>> Encoded(T value, Domain<T> domain)
+    => (domain, value) switch {
+        (Domain<T>.Offered { Items: var items }, _) => items.Map(static (item, index) => (Item: item, Index: (double)index))
+            .Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => Seq(row.Index))
+            .ToFin(Fault.Of(RhinoReason.Missing, value)),
+        (_, Transform { IsValid: true, IsAffine: true } affine)
+            => Seq(affine.M00, affine.M01, affine.M02, affine.M03, affine.M10, affine.M11, affine.M12, affine.M13, affine.M20, affine.M21, affine.M22, affine.M23),
+        (_, Quaternion { IsValid: true, IsZero: false } turn) => Seq(turn.A, turn.B, turn.C, turn.D),
+        _ => BoundComponents.Of(value),
+    };
 
-    private static Fin<T> Decoded(T held, Domain<T> domain, Seq<double> values)
-        => (domain, held) switch {
-            (Domain<T>.Offered { Items: var items }, _) => items
-                .At(int.Clamp(int.CreateSaturating(double.Round(values[0])), 0, items.Count - 1)).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0])),
-            (_, Quaternion) => Conversions.Cast<T>(new Quaternion(values[0], values[1], values[2], values[3])),
-            (_, Transform) => Conversions.Cast<T>(Transform.Identity with {
-                M00 = values[0],
-                M01 = values[1],
-                M02 = values[2],
-                M03 = values[3],
-                M10 = values[4],
-                M11 = values[5],
-                M12 = values[6],
-                M13 = values[7],
-                M20 = values[8],
-                M21 = values[9],
-                M22 = values[10],
-                M23 = values[11],
-            }),
-            _ => BoundComponents.With(held, values),
-        };
+private static Fin<T> Decoded(T held, Domain<T> domain, Seq<double> values)
+    => (domain, held) switch {
+        (Domain<T>.Offered { Items: var items }, _) => items
+            .At(int.Clamp(int.CreateSaturating(double.Round(values[0])), 0, items.Count - 1)).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0])),
+        (_, Quaternion) => Conversions.Cast<T>(new Quaternion(values[0], values[1], values[2], values[3])),
+        (_, Transform) => Conversions.Cast<T>(Transform.Identity with {
+            M00 = values[0],
+            M01 = values[1],
+            M02 = values[2],
+            M03 = values[3],
+            M10 = values[4],
+            M11 = values[5],
+            M12 = values[6],
+            M13 = values[7],
+            M20 = values[8],
+            M21 = values[9],
+            M22 = values[10],
+            M23 = values[11],
+        }),
+        _ => BoundComponents.With(held, values),
+    };
 
-    private Fin<T> Blended(Domain<T> domain, T start, T end, double progress)
-        => (domain, start, end) switch {
-            (not Domain<T>.Offered, Plane first, Plane last) => Transformed(Transform.PlaneToPlane(Plane.WorldXY, first), Transform.PlaneToPlane(Plane.WorldXY, last), progress)
-                .Bind(static moved => Conversions.Cast<T>(new Plane(moved * Point3d.Origin, moved * Vector3d.XAxis, moved * Vector3d.YAxis))),
-            (not Domain<T>.Offered, Transform first, Transform last) => Transformed(first, last, progress).Bind(static moved => Conversions.Cast<T>(moved)),
-            (not Domain<T>.Offered, Quaternion first, Quaternion last) => Conversions.Cast<T>(
-                Quaternion.Slerp(first, (first.Conjugate * last).Scalar < 0d ? last * -1d : last, double.Clamp(progress, 0d, 1d))),
-            (Domain<T>.Measured { Scale: var scale }, _, _) when Domain.Number(start) is { IsSome: true } first
-                && Domain.Number(end) is { IsSome: true } last =>
-                (from initial in first
-                 from to in last
-                 from result in Domain.Numbered(Some(start), Measured(scale, initial, to, progress))
-                 select result).ToFin(Fault.Of(RhinoReason.Invalid, Property.Key)).Bind(static result => result),
-            _ => from first in Encoded(start, domain)
-                 from last in Encoded(end, domain)
-                 from blended in Decoded(start, domain, first.Zip(last, (from, to) => double.Lerp(from, to, progress)).Strict())
-                 select blended,
-        };
+private Fin<T> Blended(Domain<T> domain, T start, T end, double progress)
+    => (domain, start, end) switch {
+        (not Domain<T>.Offered, Plane first, Plane last) => Transformed(Transform.PlaneToPlane(Plane.WorldXY, first), Transform.PlaneToPlane(Plane.WorldXY, last), progress)
+            .Bind(static moved => Conversions.Cast<T>(new Plane(moved * Point3d.Origin, moved * Vector3d.XAxis, moved * Vector3d.YAxis))),
+        (not Domain<T>.Offered, Transform first, Transform last) => Transformed(first, last, progress).Bind(static moved => Conversions.Cast<T>(moved)),
+        (not Domain<T>.Offered, Quaternion first, Quaternion last) => Conversions.Cast<T>(
+            Quaternion.Slerp(first, (first.Conjugate * last).Scalar < 0d ? last * -1d : last, double.Clamp(progress, 0d, 1d))),
+        (Domain<T>.Measured { Scale: var scale }, _, _) when Domain.Number(start) is { IsSome: true } first
+            && Domain.Number(end) is { IsSome: true } last =>
+            (from initial in first
+             from to in last
+             from result in Domain.Numbered(Some(start), Measured(scale, initial, to, progress))
+             select result).ToFin(Fault.Of(RhinoReason.Invalid, Property.Key)).Bind(static result => result),
+        _ => from first in Encoded(start, domain)
+             from last in Encoded(end, domain)
+             from blended in Decoded(start, domain, first.Zip(last, (from, to) => double.Lerp(from, to, progress)).Strict())
+             select blended,
+    };
 
-    private static Fin<Transform> Transformed(Transform start, Transform end, double progress)
-        => Decomposition.Between(start, end, Rhino.RhinoMath.ZeroTolerance).Bind(sample => sample(double.Clamp(progress, 0d, 1d)));
+private static Fin<Transform> Transformed(Transform start, Transform end, double progress)
+    => Decomposition.Between(start, end, Rhino.RhinoMath.ZeroTolerance).Bind(sample => sample(double.Clamp(progress, 0d, 1d)));
 
-    internal static double Measured(Scale scale, double start, double end, double progress)
-        => scale.Nearest((scale.Curve switch {
-                ScaleCurve.Periodic => start + PoseFrame.Delta(scale, start, end) * progress,
-                var curve => curve.Unwarped(double.Lerp(curve.Warped(start), curve.Warped(end), progress)) switch {
-                    > double.NegativeInfinity and < double.PositiveInfinity and var warped => warped,
-                    _ => double.Lerp(start, end, progress),
-                },
-            }, scale.Step) switch {
-                (var value, > 0d and < double.PositiveInfinity and var step) => scale.Origin + double.Round((value - scale.Origin) / step, MidpointRounding.ToEven) * step,
-                (var value, _) => value,
-            }).At;
+internal static double Measured(Scale scale, double start, double end, double progress)
+    => scale.Nearest((scale.Curve switch {
+        ScaleCurve.Periodic => start + PoseFrame.Delta(scale, start, end) * progress,
+        var curve => curve.Unwarped(double.Lerp(curve.Warped(start), curve.Warped(end), progress)) switch {
+            > double.NegativeInfinity and < double.PositiveInfinity and var warped => warped,
+            _ => double.Lerp(start, end, progress),
+        },
+    }, scale.Step) switch {
+        (var value, > 0d and < double.PositiveInfinity and var step) => scale.Origin + double.Round((value - scale.Origin) / step, MidpointRounding.ToEven) * step,
+        (var value, _) => value,
+    }).At;
 }

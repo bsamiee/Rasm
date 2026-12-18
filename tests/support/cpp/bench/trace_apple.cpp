@@ -66,10 +66,11 @@ struct Malloc_request {
         const auto* const allocated = allocates ? std::bit_cast<const void*>(result) : nullptr;
         const auto released = frees ? old : 0U;
         const bool valid = (type & has_zone) != 0U && (allocates ? allocated != nullptr : released != 0U);
-        return valid ? std::optional{Malloc_request{
-                           .zone = std::bit_cast<malloc_zone_t*>(zone), .allocated = allocated, .released = released, .resize = allocates && frees ? std::optional<std::size_t>{requested} : std::nullopt
-                       }}
-                     : std::nullopt;
+        return valid
+                   ? std::optional{Malloc_request{
+                         .zone = std::bit_cast<malloc_zone_t*>(zone), .allocated = allocated, .released = released, .resize = allocates && frees ? std::optional<std::size_t>{requested} : std::nullopt
+                     }}
+                   : std::nullopt;
     }
 };
 
@@ -83,6 +84,7 @@ public:
     Saved_errno() noexcept = default;
     Saved_errno(Saved_errno&&) = delete;
     auto operator=(Saved_errno&&) -> Saved_errno& = delete;
+
     ~Saved_errno() { errno = value_; }
 
 private:
@@ -131,8 +133,7 @@ auto configuration() noexcept -> const std::optional<Configuration>& {
 }
 
 auto allocator_bindings() noexcept -> bool {
-    return bench::interposer_binds(
-        image_of,
+    return bench::interposer_binds(image_of,
         &system_realloc,
         &reallocf,
         &system_reallocarray,
@@ -154,8 +155,10 @@ class Callback_scope final {
 public:
     explicit Callback_scope(const pthread_key_t* context [[clang::lifetimebound]]) noexcept
         : previous{context == nullptr ? std::nullopt : exchange_context(*context, &callback_marker)}, context_{context} {}
+
     Callback_scope(Callback_scope&&) = delete;
     auto operator=(Callback_scope&&) -> Callback_scope& = delete;
+
     ~Callback_scope() {
         std::ranges::for_each(previous, [this](const void* value) noexcept { static_cast<void>(pthread_setspecific(*context_, value)); });
     }
@@ -187,7 +190,8 @@ auto old_size(const void* original, malloc_zone_t* zone, const pthread_key_t* co
 auto callers_of(void* frame, std::uint32_t hot, std::span<const bench::Image> allocators) noexcept -> std::array<const void*, bench_stack_depth> {
     std::array<void*, 20> frames{};
     const auto depth = backtrace_from_fp(frame, frames.data(), static_cast<int>(frames.size()));
-    auto callers = std::span{frames}.first(static_cast<std::size_t>(std::clamp(depth, 0, static_cast<int>(frames.size())))) | std::views::drop(hot)
+    auto callers = std::span{frames}.first(static_cast<std::size_t>(std::clamp(depth, 0, static_cast<int>(frames.size()))))
+                   | std::views::drop(hot)
                    | std::views::drop_while([allocators](const void* address) noexcept {
                          return std::ranges::any_of(allocators, [address](const bench::Image& image) { return image.holds(std::bit_cast<std::uintptr_t>(address)); });
                      })
@@ -207,9 +211,8 @@ static void logged(std::uint32_t type, std::uintptr_t zone, std::uintptr_t old, 
         const Callback_scope guarded{config == nullptr ? nullptr : &config->context};
         std::ranges::for_each(guarded.previous, [&](void* previous) noexcept {
             auto* const resize = static_cast<bench::Resize_event*>(previous);
-            const auto freed = change.resize && change.released != 0U
-                                   ? (resize == nullptr ? std::nullopt : resize->released(change.released, *change.resize, change.zone))
-                                   : size_of(std::bit_cast<const void*>(change.released), change.zone);
+            const auto freed = change.resize && change.released != 0U ? (resize == nullptr ? std::nullopt : resize->released(change.released, *change.resize, change.zone))
+                                                                      : size_of(std::bit_cast<const void*>(change.released), change.zone);
             const auto used = size_of(change.allocated, change.zone);
             const auto missing = (used ? 0U : std::to_underlying(Missing_size::allocated)) | (freed ? 0U : std::to_underlying(Missing_size::released));
             std::ranges::for_each(missing == 0U ? std::nullopt : std::make_optional(missing), [](auto mask) static noexcept { missing_sizes.fetch_or(mask, std::memory_order_relaxed); });
@@ -226,7 +229,11 @@ static void logged(std::uint32_t type, std::uintptr_t zone, std::uintptr_t old, 
 auto bench::Resize_event::recording() noexcept -> bool { return active_context() != nullptr; }
 
 bench::Resize_event::Resize_event(const void* original, std::size_t requested, malloc_zone_t* zone) noexcept
-    : context_{original == nullptr ? nullptr : active_context()}, original_{std::bit_cast<std::uintptr_t>(original)}, requested_{requested}, zone_{zone}, size_{old_size(original, zone, context_)},
+    : context_{original == nullptr ? nullptr : active_context()},
+      original_{std::bit_cast<std::uintptr_t>(original)},
+      requested_{requested},
+      zone_{zone},
+      size_{old_size(original, zone, context_)},
       previous_{context_ == nullptr ? std::nullopt : exchange_context(*context_, this)} {}
 
 bench::Resize_event::~Resize_event() {
@@ -267,16 +274,13 @@ auto bench::start_trace() noexcept -> void {
 
 auto bench::stop_trace() noexcept -> void {
     decltype(malloc_logger) expected = &logged;
-    logger_complete = active.exchange(nullptr, std::memory_order_acq_rel) != nullptr
-                      && std::atomic_ref{malloc_logger}.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+    logger_complete = active.exchange(nullptr, std::memory_order_acq_rel) != nullptr && std::atomic_ref{malloc_logger}.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
 }
 
 auto bench::traced_events() noexcept -> bench_reading {
     const auto interposer = interposer_image(image_of);
     const auto total = [interposer](const std::atomic<std::uint64_t>& counter) noexcept {
-        const bool bound = std::ranges::all_of(objc_bindings, [&](const Objc_binding& hook) noexcept {
-            return hook.counter != &counter || interposer.holds(function_address(hook.entry));
-        });
+        const bool bound = std::ranges::all_of(objc_bindings, [&](const Objc_binding& hook) noexcept { return hook.counter != &counter || interposer.holds(function_address(hook.entry)); });
         return bound ? static_cast<double>(counter.load(std::memory_order_relaxed)) : unavailable;
     };
     const bool collected = logger_complete && (active.load(std::memory_order_relaxed) == nullptr || std::atomic_ref{malloc_logger}.load(std::memory_order_acquire) == &logged);

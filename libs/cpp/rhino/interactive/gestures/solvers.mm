@@ -65,10 +65,8 @@ auto grid_of(const Drag& drag, const scene::Reader& reader, const ON_Xform& oute
     const auto motions = scene::drag_slice(reader.rows(), drag.part, reader.rows().motions, &rhino_drag::motions);
     const auto& grid = viewport.ConstructionPlane();
     const auto planar_grid = [&] -> std::optional<Snap_grid> {
-        const auto planar = drag.settings.constraint.visit(values::Overloaded{
-            [&grid](const ON_Plane& plane) { return plane.zaxis.IsParallelTo(grid.m_plane.zaxis) != 0; },
-            [](const auto&) static { return false; }
-        });
+        const auto planar =
+            drag.settings.constraint.visit(values::Overloaded{[&grid](const ON_Plane& plane) { return plane.zaxis.IsParallelTo(grid.m_plane.zaxis) != 0; }, [](const auto&) static { return false; }});
         return planar ? std::optional<Snap_grid>{Planar_grid{.plane = grid.m_plane, .spacing = grid.m_snap_spacing}} : std::nullopt;
     };
     const auto axis = [&] -> std::optional<ON_Line> {
@@ -91,8 +89,7 @@ auto grid_of(const Drag& drag, const scene::Reader& reader, const ON_Xform& oute
         const ON_3dPoint zero = origin + offset;
         return construction || parallel(ON_Plane::World_xy) ? std::optional<Snap_grid>{ON_Line{zero, zero + grid.m_snap_spacing * direction}} : std::nullopt;
     };
-    const bool enabled = !motions.empty() && drag.settings.sets(rhino_drag_flags_grid_snap) && RhinoApp().AppSettings().GridSnap()
-                         && grid.m_snap_spacing > 0.0 && ON_IsValid(grid.m_snap_spacing);
+    const bool enabled = !motions.empty() && drag.settings.sets(rhino_drag_flags_grid_snap) && RhinoApp().AppSettings().GridSnap() && grid.m_snap_spacing > 0.0 && ON_IsValid(grid.m_snap_spacing);
     return !enabled ? std::nullopt : motions.size() > 1U ? planar_grid() : axis().and_then(rail);
 }
 
@@ -202,9 +199,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
     const bool bypass = (pointer.modifiers & NSEventModifierFlagOption) != 0U;
     const bool geared = !exact && reader.row().frame_kind == rhino_frame_kind_facing;
     const bool grid = !exact && !bypass && drag.grid.has_value();
-    drag.geared = grid ? drag.grid->snapped(pointer.point)
-                  : geared ? drag.geared + (pointer.point - drag.sampled) * gear_of(pointer.modifiers)
-                           : pointer.point;
+    drag.geared = grid ? drag.grid->snapped(pointer.point) : geared ? drag.geared + (pointer.point - drag.sampled) * gear_of(pointer.modifiers) : pointer.point;
     drag.sampled = pointer.point;
     const Resolution resolution = resolution_of(held);
     const std::span<double> requested = resolution.requested;
@@ -524,8 +519,8 @@ auto abandon(scene::List& list, std::uint32_t document) -> void {
 auto raise(const scene::List& list, const Event& event) -> std::expected<void, values::Rhino_error> {
     const bool writes = event.kind == rhino_display_event_kind_moved || event.kind == rhino_display_event_kind_dropped;
     const auto editing = writes ? list.editing.lock() : nullptr;
-    const auto components = editing ? editing->components | std::views::filter([&list](std::uint32_t component) { return !scene::is_locked(*list.rows, component); })
-                                                               | std::ranges::to<std::vector>() : std::vector<std::uint32_t>{};
+    const auto components = editing ? editing->components | std::views::filter([&list](std::uint32_t component) { return !scene::is_locked(*list.rows, component); }) | std::ranges::to<std::vector>()
+                                    : std::vector<std::uint32_t>{};
     const auto values = components | std::views::transform([&list](std::uint32_t component) { return list.values[component].current; }) | std::ranges::to<std::vector>();
     return list.registration.ask(encode(list, event, values, components));
 }

@@ -204,8 +204,8 @@ struct ImagingUnitTests {
             let actualSize = SIMD2(actual.width, actual.height)
             let expectedSize = SIMD2(expected.width, expected.height)
             #expect(actualSize == expectedSize, sourceLocation: sourceLocation)
-            let mismatch = zip(actual.pixels, expected.pixels).enumerated().first { _, pair in pair.0.maximumDifference(from: pair.1) > 2 }
-            #expect(mismatch == nil, sourceLocation: sourceLocation)
+            let matches = zip(actual.pixels, expected.pixels).allSatisfy { measured, reference in measured.maximumDifference(from: reference) <= 2 }
+            #expect(matches, sourceLocation: sourceLocation)
         }
 
         let width = 64

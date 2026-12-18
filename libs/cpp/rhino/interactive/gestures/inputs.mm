@@ -154,9 +154,8 @@ auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::opti
     -> std::expected<rhino_snap, values::Rhino_error> {
     const auto line = [](const ON_Line& held) { return rhino_line{.from = std::bit_cast<rhino_point>(held.from), .to = std::bit_cast<rhino_point>(held.to)}; };
     const bool snapped = event.m_snap_mode != CRhinoAppSettings::os_none || event.m_bInferred || event.m_bConstructionPointSnap;
-    const auto edge = accepted.or_else([&] {
-        return snapped ? edge_of(event.m_objref, values::borrowed(event.m_objref.Edge()), event.m_snap_t, values::borrowed(event.m_objref.Trim())) : std::nullopt;
-    });
+    const auto edge =
+        accepted.or_else([&] { return snapped ? edge_of(event.m_objref, values::borrowed(event.m_objref.Edge()), event.m_snap_t, values::borrowed(event.m_objref.Trim())) : std::nullopt; });
     return values::require(snapped || locked || edge || elevator, values::Rhino_error::declined).transform([&] {
         return rhino_snap{
             .point = std::bit_cast<rhino_point>(snapped ? event.m_snap___point : ON_3dPoint::UnsetPoint),
@@ -356,9 +355,10 @@ extern "C" rhino_status rhino_number_option_add(void* getter, const rhino_number
 }
 
 extern "C" rhino_status rhino_snap_read(void* getter, rhino_point resolved, rhino_snap* snap) noexcept {
-    return values::boundary(values::borrowed(snap), [resolved](CRhinoGetPoint& held) {
-        return values::require_main_thread().and_then([&] { return snap_of(held, std::bit_cast<ON_3dPoint>(resolved)); });
-    }, values::borrowed(static_cast<CRhinoGetPoint*>(getter)));
+    return values::boundary(
+        values::borrowed(snap),
+        [resolved](CRhinoGetPoint& held) { return values::require_main_thread().and_then([&] { return snap_of(held, std::bit_cast<ON_3dPoint>(resolved)); }); },
+        values::borrowed(static_cast<CRhinoGetPoint*>(getter)));
 }
 
 extern "C" rhino_status rhino_snap_find(uint32_t view, rhino_point near, rhino_snap* snap) noexcept {
@@ -370,7 +370,8 @@ extern "C" rhino_status rhino_snap_find(uint32_t view, rhino_point near, rhino_s
                     ON_3dPoint resolved;
                     return values::require(RhinoGetSnapPoint(held, point, resolved, &event), values::Rhino_error::declined).and_then([&] { return snap_of(event, resolved); });
                 },
-                values::view_of(view), values::point_of(near));
+                values::view_of(view),
+                values::point_of(near));
         });
     });
 }

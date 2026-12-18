@@ -192,9 +192,8 @@ auto radial_of(const Radial& radial) -> std::expected<Shape, Rhino_error> {
 inline auto circle_of(const rhino_circle& circle) -> std::expected<ON_Circle, Rhino_error> { return radial_of<ON_Circle>(circle); }
 
 inline auto arc_of(const rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
-    return radial_of<ON_Circle>(arc).and_then([angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) {
-        return filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); });
-    });
+    return radial_of<ON_Circle>(arc).and_then(
+        [angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) { return filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); }); });
 }
 
 inline auto sphere_of(const rhino_sphere& sphere) -> std::expected<ON_Sphere, Rhino_error> { return radial_of<ON_Sphere>(sphere); }

@@ -191,9 +191,9 @@ internal sealed partial class ArchRail {
                 (1, _) => Positive(_ends.Length),
                 (_, true) => Positive((_ends.Length - (_count - 1d) * _pier) / _count),
                 _ => _circle.Match(Some: circle => from gap in Angle(_pier, circle)
-                                                  let opening = (circle.Angle - (_count - 1d) * gap) / _count
-                                                  from width in Positive(2d * circle.Radius * double.Sin(opening / 2d))
-                                                  select width,
+                                                   let opening = (circle.Angle - (_count - 1d) * gap) / _count
+                                                   from width in Positive(2d * circle.Radius * double.Sin(opening / 2d))
+                                                   select width,
                     None: () => _rail.Read(curve => Positive((curve.GetLength() - (_count - 1d) * _pier) / _count)
                         .Bind(widest => Fitted(curve, widest)))),
             };
@@ -571,10 +571,12 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
         (Guid Owner, Arch State) Current((Guid Owner, Arch State) row) => (row.Owner, WallOpening.Current(doc, row.Owner, row.State));
         StateSource<(Guid Owner, Arch State)> arches = raw with {
             Read = raw.Read.Bind(rows => IO.lift(() => rows.Map(Current).Strict()).OnMainThread),
-            Write = commit => raw.Write(commit with { Change = row => {
-                (Guid Owner, Arch State) current = Current(row);
-                return commit.Change(current).Map(next => next == current ? row : next);
-            } }),
+            Write = commit => raw.Write(commit with {
+                Change = row => {
+                    (Guid Owner, Arch State) current = Current(row);
+                    return commit.Change(current).Map(next => next == current ? row : next);
+                }
+            }),
         };
         HostEvent<Unit> nearby = (HostEvent.Of(Index(doc)).Signal() + ArchIncrements.Changed
             + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
@@ -634,19 +636,19 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     public static IO<(Seq<Arch> All, double Metres, Option<(Guid Owner, ArchFamily Family)> Primary)> Read(RhinoDoc doc, bool includeSelected = false)
         => (from view in IO.lift(() => Optional(doc.Views.ActiveView))
-           from viewport in view.Traverse(active => Scopes.Acquired(Calls.Of(() => active.ActiveViewport))).As()
-           from all in Index(doc).Value.Match(
-               Some: rows => IO.lift(() => toSeq(rows.AsIterable()).Choose(row => Optional(doc.Objects.FindId(row.Key))
-                   .Filter(static found => !found.IsDeleted && !Arch.Definition.IsDetached(found)).Map(found => (Object: found, Arch: row.Value))).Strict()),
-               None: () => Arch.Found(doc))
-           let selected = all.Filter(static row => row.Object.IsSelected(checkSubObjects: false) is not 0)
-           let neighbours = all.Filter(row => (includeSelected || row.Object.IsSelected(checkSubObjects: false) is 0)
-               && viewport.ForAll(seen => seen.IsVisible(row.Object.Geometry.GetBoundingBox(accurate: false))
-                   || Arch.Definition.ObjectIds(row.Object).Tail.Exists(id => doc.Objects.FindId(id) is { } member && seen.IsVisible(member.Geometry.GetBoundingBox(accurate: false)))))
-           select (
-               All: neighbours.Map(row => WallOpening.Current(doc, row.Object.Id, row.Arch)).Strict(),
-               Metres: LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters),
-               Primary: selected.Head.Map(static row => (row.Object.Id, row.Arch.Shape.Type.Family)))).Bracket().OnMainThread;
+            from viewport in view.Traverse(active => Scopes.Acquired(Calls.Of(() => active.ActiveViewport))).As()
+            from all in Index(doc).Value.Match(
+                Some: rows => IO.lift(() => toSeq(rows.AsIterable()).Choose(row => Optional(doc.Objects.FindId(row.Key))
+                    .Filter(static found => !found.IsDeleted && !Arch.Definition.IsDetached(found)).Map(found => (Object: found, Arch: row.Value))).Strict()),
+                None: () => Arch.Found(doc))
+            let selected = all.Filter(static row => row.Object.IsSelected(checkSubObjects: false) is not 0)
+            let neighbours = all.Filter(row => (includeSelected || row.Object.IsSelected(checkSubObjects: false) is 0)
+                && viewport.ForAll(seen => seen.IsVisible(row.Object.Geometry.GetBoundingBox(accurate: false))
+                    || Arch.Definition.ObjectIds(row.Object).Tail.Exists(id => doc.Objects.FindId(id) is { } member && seen.IsVisible(member.Geometry.GetBoundingBox(accurate: false)))))
+            select (
+                All: neighbours.Map(row => WallOpening.Current(doc, row.Object.Id, row.Arch)).Strict(),
+                Metres: LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters),
+                Primary: selected.Head.Map(static row => (row.Object.Id, row.Arch.Shape.Type.Family)))).Bracket().OnMainThread;
 
 }
 

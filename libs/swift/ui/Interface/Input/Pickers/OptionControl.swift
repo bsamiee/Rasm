@@ -418,10 +418,8 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                             return true
                         case .closed, .returningFocus: return false
                         }
-                    },
-                    onMoveUp: { modifiers in stepHighlight(offset: -1, modifiers: modifiers, query: draft ?? "", opens: true) },
-                    onMoveDown: { modifiers in stepHighlight(offset: 1, modifiers: modifiers, query: draft ?? "", opens: true) },
-                    onDeleteWhenEmpty: { text.wrappedValue.isEmpty && removeLastToken() })
+                    }, onMoveUp: { modifiers in stepHighlight(offset: -1, modifiers: modifiers, query: draft ?? "", opens: true) },
+                    onMoveDown: { modifiers in stepHighlight(offset: 1, modifiers: modifiers, query: draft ?? "", opens: true) }, onDeleteWhenEmpty: { text.wrappedValue.isEmpty && removeLastToken() })
             ).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
                 list(searchable: false, maxHeight: maxHeight, dismiss: true, showsTokens: false).frame(minWidth: theme.panels.popoverMinWidth).padding(theme.spacing.xs)
             }
@@ -502,20 +500,20 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         let clearLabel = selection.allowsEmpty && !selected.isEmpty ? LocalizedStringResource("Clear Selection", bundle: .module) : nil
         let search =
             searchable
-            ? FieldControl(.search, mode: .search(query, onSubmit: { activateHighlighted(query: query.wrappedValue, dismiss: dismiss) }), chrome: .inset, initiallyFocused: dismiss)
-                .fieldComposing($isSearchComposing).fieldCommands(
-                    NativeFieldCommands(
-                        onCancel: {
-                            switch dismiss && dropdown == .open {
-                            case true:
-                                dropdown = .returningFocus
-                                return true
-                            case false: return false
-                            }
-                        },
-                        onMoveUp: { modifiers in stepHighlight(offset: -1, modifiers: modifiers, query: query.wrappedValue, opens: false) },
-                        onMoveDown: { modifiers in stepHighlight(offset: 1, modifiers: modifiers, query: query.wrappedValue, opens: false) },
-                        onDeleteWhenEmpty: { query.wrappedValue.isEmpty && removeLastToken() })) : nil
+            ? FieldControl(.search, mode: .search(query, onSubmit: { activateHighlighted(query: query.wrappedValue, dismiss: dismiss) }), chrome: .inset, initiallyFocused: dismiss).fieldComposing(
+                $isSearchComposing
+            ).fieldCommands(
+                NativeFieldCommands(
+                    onCancel: {
+                        switch dismiss && dropdown == .open {
+                        case true:
+                            dropdown = .returningFocus
+                            return true
+                        case false: return false
+                        }
+                    }, onMoveUp: { modifiers in stepHighlight(offset: -1, modifiers: modifiers, query: query.wrappedValue, opens: false) },
+                    onMoveDown: { modifiers in stepHighlight(offset: 1, modifiers: modifiers, query: query.wrappedValue, opens: false) },
+                    onDeleteWhenEmpty: { query.wrappedValue.isEmpty && removeLastToken() })) : nil
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
             search
@@ -541,13 +539,14 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             default:
                 HStack(spacing: theme.spacing.xs) {
                     bulk.map { action in
-                        Button(action.title) { _ = selection.applyBulkSelection(in: available) }.buttonStyle(.plain).focused($listActionFocus, equals: .bulk).focusEffectDisabled()
-                            .focusVisibleRing(isFocused: listActionFocus == .bulk).disabled(action.update == nil)
+                        Button(action.title) { _ = selection.applyBulkSelection(in: available) }.buttonStyle(.plain).focused($listActionFocus, equals: .bulk).focusEffectDisabled().focusVisibleRing(
+                            isFocused: listActionFocus == .bulk
+                        ).disabled(action.update == nil)
                     }
                     Spacer(minLength: 0)
                     clearLabel.map { label in
-                        Button(label, action: selection.clear).buttonStyle(.plain).focused($listActionFocus, equals: .clear).focusEffectDisabled()
-                            .focusVisibleRing(isFocused: listActionFocus == .clear)
+                        Button(label, action: selection.clear).buttonStyle(.plain).focused($listActionFocus, equals: .clear).focusEffectDisabled().focusVisibleRing(
+                            isFocused: listActionFocus == .clear)
                     }
                 }.font(theme.typography.caption).padding(.horizontal, theme.spacing.xs)
             }

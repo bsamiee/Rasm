@@ -27,13 +27,15 @@ namespace test::metal {
 
 template <typename Value>
 auto checked(std::expected<Value, Compute_error> result, std::source_location source = std::source_location::current()) -> Value {
-    return std::move(result).or_else([source](Compute_error&& error) -> std::expected<Value, Compute_error> {
-        const bool unsupported = error.kind == Compute_failure::feature;
-        Catch::AssertionHandler assertion(unsupported ? "SKIP" : "FAIL", {source.file_name(), source.line()}, {}, Catch::ResultDisposition::Normal);
-        assertion.handleMessage(unsupported ? Catch::ResultWas::ExplicitSkip : Catch::ResultWas::ExplicitFailure, std::move(error.detail));
-        assertion.complete();
-        __builtin_verbose_trap("Metal test failure", "Catch2 returned from a fatal failure or skip");
-    }).value();
+    return std::move(result)
+        .or_else([source](Compute_error&& error) -> std::expected<Value, Compute_error> {
+            const bool unsupported = error.kind == Compute_failure::feature;
+            Catch::AssertionHandler assertion(unsupported ? "SKIP" : "FAIL", {source.file_name(), source.line()}, {}, Catch::ResultDisposition::Normal);
+            assertion.handleMessage(unsupported ? Catch::ResultWas::ExplicitSkip : Catch::ResultWas::ExplicitFailure, std::move(error.detail));
+            assertion.complete();
+            __builtin_verbose_trap("Metal test failure", "Catch2 returned from a fatal failure or skip");
+        })
+        .value();
 }
 
 inline auto run_rgba32f(const Compute_harness& harness, Dispatch pass, std::vector<Step> leading = {}) -> std::expected<std::vector<std::array<float, 4>>, Compute_error> {
@@ -41,13 +43,12 @@ inline auto run_rgba32f(const Compute_harness& harness, Dispatch pass, std::vect
     constexpr NSUInteger output_slot = 0U;
     const auto make_output = [&] -> std::expected<id<MTLTexture>, Compute_error> {
         const bool image = extent.width != 0U && extent.height != 0U && extent.depth == 1U;
-        return !image
-                 ? failure(Compute_failure::texture, std::format("{} requires a nonempty 2D RGBA32Float output, received {} × {} × {}", pass.entry, extent.width, extent.height, extent.depth))
+        return !image ? failure(Compute_failure::texture, std::format("{} requires a nonempty 2D RGBA32Float output, received {} × {} × {}", pass.entry, extent.width, extent.height, extent.depth))
                : std::ranges::contains(pass.textures, output_slot, &Texture_binding::index)
-                 ? failure(Compute_failure::binding, std::format("{} reserves texture slot {} for its RGBA32Float output", pass.entry, output_slot))
+                   ? failure(Compute_failure::binding, std::format("{} reserves texture slot {} for its RGBA32Float output", pass.entry, output_slot))
                : extent.width > std::vector<std::array<float, 4>>{}.max_size() / extent.height
-                 ? failure(Compute_failure::texture, std::format("{} RGBA32Float output extent {} × {} exceeds host storage", pass.entry, extent.width, extent.height))
-                 : harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite);
+                   ? failure(Compute_failure::texture, std::format("{} RGBA32Float output extent {} × {} exceeds host storage", pass.entry, extent.width, extent.height))
+                   : harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite);
     };
 
     return make_output().and_then([&](id<MTLTexture> output) {
