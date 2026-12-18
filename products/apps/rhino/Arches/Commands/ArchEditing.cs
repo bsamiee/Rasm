@@ -57,10 +57,9 @@ internal static class ArchEditing {
          from tolerances in Tolerances.Read(run.Document, Space.Model)
          from cut in ids.MapM(id => Cut(run.Document, tolerances, id))
          let said = Said(cut.Sum(static held => held.Stones.Count))
-         let format = RhinoQuantities.Of(run.Document)
-         let cubicMetre = double.Pow(LengthUnit.Scale(run.Document.ModelUnits, in LengthUnit.Meters), 3d)
+         let format = RhinoQuantities.Of(run.Document, coordinates: true)
          from placed in run.Commit(said,
-             from pieces in cut.MapM(held => Loosened(run.Document, held, volume => format.Write(new Notation.Spatial { Power = 3 }, volume * cubicMetre)))
+             from pieces in cut.MapM(held => Loosened(run.Document, held, volume => format.Write(new Notation.Spatial { Power = 3 }, volume)))
              from selected in Selected(run.Document, pieces.Flatten().Strict())
              select unit)
          from told in CommandRun.Tell(said)

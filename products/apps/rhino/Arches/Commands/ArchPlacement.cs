@@ -245,7 +245,7 @@ internal static class ArchPlacement {
         => stage.Rising.Match(
             Some: rising => Held("Crown of arch or rise", ArchGuides.Rise, rising, state => new StageStep<Placing, Placing>.Done(stage.Reached(state))),
             None: () => stage.Begun.Match(
-                Succ: begun => Held("End of span", stage.BothSides ? ArchGuides.BothFeet : ArchGuides.Span, begun, state => state.Reach.IsSome
+                Succ: begun => Held("End of span", stage.BothSides ? ArchGuides.BothFeet : ArchGuides.Span, begun, state => state.Type.Own.IsSome
                     ? new StageStep<Placing, Placing>.Next(stage.Reached(state))
                     : new StageStep<Placing, Placing>.Done(stage.Reached(state))),
                 Fail: _ => Started(stage, stage.BothSides ? "Middle of span" : "Start of span")));

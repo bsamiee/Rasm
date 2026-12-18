@@ -38,9 +38,11 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             Macro.Of(command).Run(doc))));
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task TheSemicircularFlyoutUsesTheFirstPickAsTheFootOrMiddleAndEndsOnTheSecondPick(bool centered) {
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task TheCircularToolbarUsesTheFirstPickAsTheFootOrMiddleAndEndsOnTheSecondPick(bool named, bool centered) {
         XElement[] toolbars = [.. session.File.Descendants("tool_bar")];
         XElement toolbar = Assert.Single(toolbars, static row => string.Equals(row.Element("text")?.Value, nameof(Arches), StringComparison.Ordinal));
         XElement circular = Assert.Single(toolbar.Elements("tool_bar_item"),
@@ -49,7 +51,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         XElement flyout = Assert.Single(toolbars, row => (Guid?)row.Attribute("guid") == flyoutId);
         XElement semicircular = Assert.Single(flyout.Elements("tool_bar_item"),
             static row => string.Equals(row.Element("text")?.Value, nameof(ArchType.Semicircular), StringComparison.Ordinal));
-        Guid macroId = (Guid)Assert.Single(semicircular.Elements(centered ? "right_macro_id" : "left_macro_id"));
+        Guid macroId = (Guid)Assert.Single((named ? semicircular : circular).Elements(centered ? "right_macro_id" : "left_macro_id"));
         XElement macro = Assert.Single(session.File.Descendants("macro_item"), row => (Guid?)row.Attribute("guid") == macroId);
         string script = Assert.Single(macro.Elements("script")).Value;
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
@@ -275,11 +277,15 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         }).OnMainThread);
     }
 
-    [Fact]
-    public async Task SeparatingStonesNumbersTheGroupFromTheLeftAndUndoRestoresTheEditableRing() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SeparatingStonesNumbersTheGroupFromTheLeftAndUndoRestoresTheEditableRing(bool imperial) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        LengthUnit length = imperial ? LengthUnit.Feet : LengthUnit.Millimeters;
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            from assigned in Calls.Accepted(() => doc.ModelUnits == length || doc.AdjustLengthUnits(true, length, scale: false))
+            let metre = LengthUnit.Scale(in LengthUnit.Meters, in length)
             from span in IO.lift(ArchSpan.Validated(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis))
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, KeyProjection = metre }) }
             from id in Arch.Definition.Add(doc, arch)
@@ -297,7 +303,8 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                     double area = (index is 2 ? 4d : 11d / 12d) * double.Pi * metre * metre;
                     double volume = block.GetVolume();
                     Assert.Equal(area * metre / 2d, volume, area * doc.ModelAbsoluteTolerance);
-                    string label = Localization.FormatVolume(volume, doc.ModelUnits.ToUnitSystem(out double _), doc.DimStyles.Current, alternate: false);
+                    string figure = Localization.FormatNumber(volume, LengthUnit.None, DistanceDisplayMode.Decimal, doc.ModelDistanceDisplayPrecision, appendUnitSystemName: false);
+                    string label = $"{figure} {length.DisplaySymbol}³";
                     Assert.Equal(label, stone.Attributes.GetUserString(nameof(VolumeMassProperties.Volume)));
                     Assert.True(Arch.Definition.State(stone).IsFail);
                 });
