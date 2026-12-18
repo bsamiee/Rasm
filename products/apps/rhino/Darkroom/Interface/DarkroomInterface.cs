@@ -91,8 +91,9 @@ internal static class DarkroomInterface {
         bool look = page.Key == Picture;
         PhysicalAxis axis = session.Stage.PanelAxis.IfNone(() => size.Width > size.Height * 1.6f ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical);
         bool wide = axis == PhysicalAxis.Horizontal;
-        bool finding = look && search.Value.Value.IsSome;
-        bool field = look && (finding || form.State.Targets.Head.Exists(static room => room.Picture.Frame.IsSome));
+        bool ready = look && form.State.Targets.Head.Exists(static room => !room.RenderingPreview && room.View.Naming.IsNone);
+        bool finding = ready && search.Value.Value.IsSome;
+        bool field = ready && (finding || form.State.Targets.Head.Exists(static room => room.Picture.Frame.IsSome));
         string prompt = DarkroomWords.Write(LocalText.Culture, "Picture.Search");
         View entry = new View.Flex(PhysicalAxis.Horizontal, [
             search with {
@@ -114,7 +115,7 @@ internal static class DarkroomInterface {
         View body = form.State.Targets.Head.Map(room => page.Key switch {
             var key when key == Views => ViewRows.Body(room, layout, form),
             var key when key == Files => FileRows.Body(room, layout, form),
-            _ when !look || finding || room.Picture.Frame.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
+            _ when !look || finding || room.RenderingPreview || room.Picture.Frame.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ => EffectRows.Picture(room, form, axis),
         }).IfNone(static () => new View.Layers());
         return new View.Flex(PhysicalAxis.Vertical, rail, body) {

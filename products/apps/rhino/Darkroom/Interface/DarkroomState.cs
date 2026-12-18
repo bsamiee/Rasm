@@ -120,6 +120,10 @@ internal sealed record DarkroomState(
     }
 
     public bool Walking => Picture.Tolerance.Exists(Picture.Walking);
+    public bool RenderingPreview => !Run.Running && !Run.Paused && Picture.Active.IsSome;
+    public bool CanRender => !Run.Running && Picture.Active.IsNone;
+    public bool CanPreview => Picture.Frame.IsSome && Picture.Active.IsNone && !Walking && !Walled
+        && !View.Plain && !View.CornerHeld && View.Preview.IsNone;
     public bool StoppedBanner => Picture.Stopped.Exists(stopped => View.DismissedStop != Some(stopped.Id));
     public bool HasWordsPill(SessionView session)
         => !Walled && !Run.Running && !Run.Paused

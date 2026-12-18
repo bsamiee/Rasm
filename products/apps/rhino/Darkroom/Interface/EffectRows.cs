@@ -71,7 +71,9 @@ internal static class EffectRows {
     public static Seq<Group<DarkroomState>> Groups { get; } = [
         new() {
             Content = static (snapshot, _, _, query) => snapshot.Targets.Head.ToSeq().Bind(room =>
-                query.Value.Match(Some: text => Gallery(room, query, text), None: () => room.Picture.Frame.IsNone ? Rendering(room, snapshot.Format.Culture) : [])),
+                room.RenderingPreview ? Rendering(room, snapshot.Format.Culture) : query.Value.Match(
+                    Some: text => Gallery(room, query, text),
+                    None: () => room.Picture.Frame.IsNone ? Rendering(room, snapshot.Format.Culture) : [])),
         },
     ];
 
@@ -240,7 +242,7 @@ internal static class EffectRows {
     private static readonly Limits s_graph = new(Some<Metric>(new Metric.Points(54f)), Some<Metric>(new Metric.Points(85f)));
     private static readonly Limits s_setting = new(Some<Metric>(new Metric.Points(150f)), Some<Metric>(new Metric.Points(210f)));
     private static readonly Limits s_detail = new(Some<Metric>(new Metric.Points(410f)), None);
-    private static readonly Sizing s_shared = Sizing.Fill with { Limits = new(None, Some<Metric>(new Metric.Points(64f))) };
+    private static readonly Sizing s_shared = Sizing.Fill with { Limits = new(Some<Metric>(new Metric.Points(35f)), Some<Metric>(new Metric.Points(64f))) };
     private static readonly Sizing s_docked = DarkroomInterface.Fixed(38f);
 
     private static View Title(DarkroomState room, Snapshot<DarkroomState> snapshot) {
@@ -365,11 +367,32 @@ internal static class EffectRows {
         Content = static (snapshot, _, _, _) => snapshot.Targets.Head.ToSeq().Bind(room => Rendering(room, snapshot.Format.Culture)),
     };
 
-    private static Seq<Row<DarkroomState>> Rendering(DarkroomState room, CultureInfo culture) {
+    private static Seq<Row<DarkroomState>> Rendering(DarkroomState room, CultureInfo culture)
+        => room.Picture.Active.Filter(_ => room.RenderingPreview).Match(
+            Some: active => DarkroomPanes.ActiveRender(room, culture) + Some(room.Picture)
+                .Filter(picture => picture.SourceId == active.Id && picture.Frame.IsSome)
+                .Map<Row<DarkroomState>>(_ => RenderSource(culture, DarkroomWords.FormatSpan(active.State.Elapsed, culture))).ToSeq(),
+            None: () => Rendered(room, culture));
+
+    internal static Key RenderSourceKey { get; } = new Key.Named(nameof(RenderSource));
+
+    private static Items<DarkroomState, GradedFrame> RenderSource(CultureInfo culture, string note) {
+        string render = DarkroomWords.Write(culture, "Files.Layer.Render");
+        return new(new(new Key.Named(nameof(PictureReading.Frame)), render, static state => Some(state.Picture.Frame.ToSeq()))) {
+            Ordered = false, Removable = false,
+            Identity = Some<Func<GradedFrame, Key>>(static _ => RenderSourceKey),
+            Face = (state, source) => new Item<GradedFrame>(render) {
+                Pinned = true, Note = note,
+                Picture = Some<ItemPicture>(new ItemPicture.Live((source, state.Picture.Revision), size =>
+                    RenderPicture.Frame(PictureCache.Of(state.Document), state, EffectChain.Empty, None, size))),
+            },
+        };
+    }
+
+    private static Seq<Row<DarkroomState>> Rendered(DarkroomState room, CultureInfo culture) {
         Seq<Row<DarkroomState>> content = room.Picture.Frame.Match<Seq<Row<DarkroomState>>>(
             Some: frame => {
                 QueuedRender entry = room.Now;
-                string render = DarkroomWords.Write(culture, "Files.Layer.Render");
                 string span = room.Run.Time(entry).Map(time => DarkroomWords.FormatSpan(time, culture))
                     .Map(text => entry.Clay.IsSome ? DarkroomWords.Write(culture, "Picture.ClaySpan", ("span", text)) : text)
                     .IfNone(() => DarkroomWords.Write(culture, "Picture.SizeNoTime", ("w", frame.Extent.Width), ("h", frame.Extent.Height)));
@@ -379,15 +402,7 @@ internal static class EffectRows {
                     new Group<DarkroomState>(Samples(LightPoint.Light), Samples(LightPoint.Kelvin), Samples(s_contrast)) {
                         Name = DarkroomWords.Write(LocalText.Culture, "Picture.Test"), Folded = true,
                     },
-                    new Items<DarkroomState, GradedFrame>(new(new Key.Named(nameof(PictureReading.Frame)), render, static state => Some(state.Picture.Frame.ToSeq()))) {
-                        Ordered = false, Removable = false,
-                        Face = (state, source) => new Item<GradedFrame>(render) {
-                            Pinned = true,
-                            Note = clock.Map(at => DarkroomWords.Write(culture, "Picture.SpanClock", ("span", span), ("clock", at))).IfNone(span),
-                            Picture = Some<ItemPicture>(new ItemPicture.Live((source, state.Picture.Revision), size =>
-                                RenderPicture.Frame(PictureCache.Of(state.Document), state, EffectChain.Empty, None, size))),
-                        },
-                    },
+                    RenderSource(culture, clock.Map(at => DarkroomWords.Write(culture, "Picture.SpanClock", ("span", span), ("clock", at))).IfNone(span)),
                     .. Some(room.Picture.Changes.Count).Filter(static count => count > 0).Map(count => (Row<DarkroomState>)Row.Change<DarkroomState>(
                         DarkroomWords.Write(culture, "Picture.ChangesCount", ("count", count)),
                         static state => state.Tooled(state.View.Held<PictureTool.Changes>().IsSome ? None : Some<PictureTool>(new PictureTool.Changes())))).ToSeq(),
@@ -402,7 +417,7 @@ internal static class EffectRows {
         return content.Add(Row.Run<DarkroomState>(action, static state =>
             QueueRun.Act(state.Document, new RunAct.Now(state.Now))) with {
             Emphasis = Emphasis.Primary,
-            Shown = static state => !state.Run.Running,
+            Shown = static state => state.CanRender,
         });
 
         static Field<DarkroomState, T> Samples<T>(Property<DarkroomState, T> property) where T : notnull
@@ -418,6 +433,14 @@ internal static class EffectRows {
     // --- [FILMS]
 
     private static Seq<Effect> Visible(EffectChain stack) => stack.Effects.Filter(effect => !stack.IsBase(effect)).Rev();
+
+    private static Key EffectNameKey(Effect effect) => new Key.Named(nameof(EffectKind.Name)).Under(DarkroomInterface.KeyOf(effect.Id));
+
+    internal static Option<Effect> Pointed(DarkroomState room, Option<Key> hover)
+        => hover.Bind(key => room.Stack.Effects.Find(effect => key == EffectNameKey(effect)));
+
+    internal static Fin<EffectChain> Without(EffectChain stack, Effect effect)
+        => stack.Applied(new EffectEdit.Replace(effect with { On = false }));
 
     private static Fin<DarkroomState> Written(DarkroomState room, Seq<Effect> films) {
         HashMap<Guid, Effect> next = toHashMap(films.Map(static effect => (effect.Id, effect)));
@@ -479,10 +502,11 @@ internal static class EffectRows {
                     new Operation<DarkroomState>(_ => command.Effect(effect)) { Icon = command.Icon, Help = command.Name }, snapshot)) {
                     Style = new(open || range.IsSome ? None : Some(StyleRole.Actions)),
                 });
+                Key title = EffectNameKey(effect);
                 Seq<View> label = [
-                    new View.Text(effect.Kind.Name) { Role = TypeRole.Label, MaxLines = 1 },
-                    .. Some(effect).Filter(static held => !held.On).Map<View>(static _
-                        => new View.Text(DarkroomWords.Write(LocalText.Culture, "Picture.Off")) { Role = TypeRole.Label }).ToSeq(),
+                    new View.Layers(new View.Text(effect.Kind.Name) { Key = title, Role = TypeRole.Label, MaxLines = 1 }) {
+                        Behavior = Behavior.None with { Part = new Part.Choose([title]) { Ordered = false } },
+                    },
                     .. Some(effect.Where).Filter(static where => where != Coverage.Whole).Map<View>(where =>
                         new View.Text(PicturePart.Title(room, where, brief: true)) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq(),
                 ];
@@ -627,7 +651,7 @@ internal static class EffectRows {
 
         Fin<EffectChain> enabled = room.Stack.Applied(new EffectEdit.Replace(effect with { On = true }));
         return new View.Flex(PhysicalAxis.Horizontal, Hold(DarkroomWords.Write(LocalText.Culture, "Picture.With"), enabled),
-            Hold(DarkroomWords.Write(LocalText.Culture, "Picture.Without"), room.Stack.Applied(new EffectEdit.Replace(effect with { On = false }))),
+            Hold(DarkroomWords.Write(LocalText.Culture, "Picture.Without"), Without(room.Stack, effect)),
             Hold(DarkroomWords.Write(LocalText.Culture, "Picture.Where"), enabled, Some(effect.Id)));
     }
 

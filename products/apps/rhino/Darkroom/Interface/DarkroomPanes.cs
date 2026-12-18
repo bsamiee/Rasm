@@ -97,13 +97,13 @@ internal static class DarkroomPanes {
     public static Pane<DarkroomState> Title { get; } = new(nameof(Title), new Place.Floating(UnitPoint.Start) { Region = Region.Active },
         new Group<DarkroomState> {
             Content = static (state, _, _, _) => [
-                new Display<DarkroomState>((room, _) => ViewportNote(room, state.Format.Culture)
+                new Display<DarkroomState>((room, _) => ViewportNote(room, state.Hovered.Filter(_ => state.Held.IsNone), state.Format.Culture)
                     .Map<View>(static note => new View.Text(note) { Role = TypeRole.Prose })),
             ],
         }) {
         Tier = Tier.Tag,
         Shown = static (room, session) => session.Panel != PanelState.Closed && !session.Hidden
-            && (room.View.Plain || room.StoppedBanner || (room.Run.Running && room.Now.Frames > 1)),
+            && (room.CanPreview || room.View.Plain || room.StoppedBanner || (room.Run.Running && room.Now.Frames > 1)),
     };
 
     public static Pane<DarkroomState> Words { get; } = new(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
@@ -177,15 +177,19 @@ internal static class DarkroomPanes {
 
     internal static string CameraName(DarkroomState room) => room.Chosen.Map(static entry => entry.Label).IfNone(() => room.Document.Views.ActiveView?.ActiveViewport.Name ?? room.Now.Label);
 
-    private static Option<string> ViewportNote(DarkroomState room, CultureInfo culture)
-        => room.View switch {
-            { Plain: true } => Some(DarkroomWords.Write(culture, "Picture.AsRhinoMadeIt")),
+    private static Option<string> ViewportNote(DarkroomState room, Option<Key> pointed, CultureInfo culture) {
+        Option<Key> hover = pointed.Filter(_ => room.CanPreview);
+        return room.View switch {
+            _ when room.View.Plain || hover == Some(EffectRows.RenderSourceKey)
+                => Some(DarkroomWords.Write(culture, "Picture.AsRhinoMadeIt")),
             _ when room.StoppedBanner => room.Picture.Stopped.Map(stopped => DarkroomWords.Write(culture,
                 "Picture.StoppedElapsed", ("span", DarkroomWords.FormatSpan(stopped.State.Elapsed, culture)))),
             _ when room.Run.Running && room.Now is { Frames: > 1 } current => room.Run.TakeOf(current.Id)
                 .Map(take => DarkroomWords.Write(culture, "Run.RowFrame", ("current", int.Min(take.Frames.Count + 1, current.Frames)), ("total", current.Frames))),
-            _ => None,
+            _ => EffectRows.Pointed(room, hover).Map(effect => DarkroomWords.Write(culture,
+                effect.On ? "Picture.WithoutEffect" : "Picture.EffectOff", ("effect", effect.Kind.Name))),
         };
+    }
 
     private static View.Layers CornerPrint(DarkroomState room, GradedFrame frame, CultureInfo culture) {
         string caption = CameraName(room);
@@ -258,7 +262,8 @@ internal static class DarkroomPanes {
                     (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation))),
             }
             : new View.Flex(PhysicalAxis.Vertical,
-            Button("Render", DarkroomWords.Write(culture, "Picture.RenderEmpty"), room.Run.Running ? None : Some(QueueRun.Act(room.Document, new RunAct.Now(room.Now))), [], [
+            Button("Render", DarkroomWords.Write(culture, room.Picture.Frame.IsSome ? "Picture.Again" : "Picture.RenderEmpty"),
+                room.CanRender ? Some(QueueRun.Act(room.Document, new RunAct.Now(room.Now))) : None, [], [
                 Row.Run<Unit>(DarkroomWords.Write(culture, "Rail.Plain"),
                     _ => DarkroomState.Write(room.Document, view => view with { Plain = !view.Plain })),
                 Row.Run<Unit>(DarkroomWords.Write(culture, "Rail.Loupe"),
@@ -314,7 +319,7 @@ internal static class DarkroomPanes {
         };
     }
 
-    private static Seq<Row<DarkroomState>> ActiveRender(DarkroomState room, CultureInfo culture)
+    internal static Seq<Row<DarkroomState>> ActiveRender(DarkroomState room, CultureInfo culture)
         => room.Picture.Active.Map(active => {
             bool paused = active.State.Status is RenderStatus.Paused;
             Row<DarkroomState> Control(string label, Func<RenderSession, IO<Unit>> act)

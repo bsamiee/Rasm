@@ -44,14 +44,18 @@ internal static class DarkroomModel {
         DarkroomView view = state.View;
         bool walking = state.Walking && !view.CornerHeld;
         bool editing = !session.Hidden && !view.CornerHeld && !walking && !view.Plain && session.Tool != DarkroomInterface.Views;
+        Option<Key> hover = room.Hovered.Filter(_ => editing && !room.Held && state.CanPreview);
+        Option<Effect> omitted = EffectRows.Pointed(state, hover).Filter(static effect => effect.On);
         Option<PictureTool> tool = view.Tool.Filter(_ => editing);
         (Widget handles, Option<PictureKind> preview) = tool.Exists(static active => active is PictureTool.Part or PictureTool.Vary)
             ? PicturePart.Of(room, frame) : (Widget.Empty, None);
-        PictureKind kind = view.Preview.Filter(_ => editing).Map(held => held switch {
+        Option<PictureKind> pointed = hover == Some(EffectRows.RenderSourceKey) ? Some<PictureKind>(new PictureKind.Plain())
+            : omitted.Bind(effect => EffectRows.Without(state.Stack, effect).ToOption()).Map<PictureKind>(static stack => new PictureKind.Graded(stack));
+        PictureKind kind = (view.Preview.Filter(_ => editing).Map(held => held switch {
             PicturePreview.Chain chain => chain.Difference.Map<PictureKind>(effect => new PictureKind.Film(chain.Stack, effect,
                 DarkroomWords.FilmGain(hovered: true), room.Theme.Exists(static theme => !theme.Dark))).IfNone(() => new PictureKind.Graded(chain.Stack)),
             PicturePreview.Look => new PictureKind.Graded(state.EffectiveStack),
-        }).IfNone(() => preview.IfNone(() => state.Shown(session)));
+        }) || pointed).IfNone(() => preview.IfNone(() => state.Shown(session)));
         PictureCache cache = PictureCache.Of(room.Document);
         CameraPicture active = new(frame.Camera, typeof(DarkroomModel), (state.Picture.SourceId, state.Picture.Revision, kind, state.Picture.Previous),
             RenderPicture.Shown(cache, state, frame, kind)) {
@@ -64,6 +68,7 @@ internal static class DarkroomModel {
         Widget composed = session.Hidden || view.CornerHeld ? picture
             : walking ? picture + Prints(state, cache)
             : !editing || view.Preview.IsSome ? picture
+            : pointed.IsSome ? picture + Brackets(room, frame)
             : picture + tool.Map(current => current switch {
                 PictureTool.Layers or PictureTool.Strip => Widget.Empty,
                 PictureTool.Light => LightPoint.Of(room, frame, view.Spot),
@@ -79,7 +84,7 @@ internal static class DarkroomModel {
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
                     state.OwnerName(id), s_white, None))),
             }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty) + Brackets(room, frame));
-        return view.Held<PictureTool.Strip>().Filter(_ => editing).Map(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed);
+        return view.Held<PictureTool.Strip>().Filter(_ => editing && pointed.IsNone).Map(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed);
     }
 
     private static Widget Prints(DarkroomState state, PictureCache cache)
