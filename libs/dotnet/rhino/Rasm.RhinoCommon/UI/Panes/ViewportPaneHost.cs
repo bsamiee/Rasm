@@ -76,11 +76,10 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
     private static unsafe bool Allowed(RhinoDoc document, KeyGuardContext context) {
         NSEventModifierMask modifiers = context.Event.ModifierFlags & (NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.CommandKeyMask
             | NSEventModifierMask.ControlKeyMask | NSEventModifierMask.ShiftKeyMask);
-        return context.InOwnedWindow && context.Event.CharactersIgnoringModifiers is [var key, ..] && (
-            (modifiers == (NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.CommandKeyMask) && key is 'k' or 'K')
-            || (context.FirstResponder.ForAll(static responder => responder is not NSText)
-                && Native.Value<rhino_input_state_flags>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state))
-                    is Fin<rhino_input_state_flags>.Succ(var flags) && Accepts(flags, modifiers, key)));
+        return context.InOwnedWindow && context.Event.CharactersIgnoringModifiers is [var key, ..]
+            && context.FirstResponder.ForAll(static responder => responder is not NSText)
+            && Native.Value<rhino_input_state_flags>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state))
+                is Fin<rhino_input_state_flags>.Succ(var flags) && Accepts(flags, modifiers, key);
     }
 
     [SupportedOSPlatform("macos")]

@@ -188,12 +188,12 @@ public sealed class AppKitPaneHost : IPaneHost {
         return new Stage(
             SKRect.Create((float)bounds.Width, (float)bounds.Height),
             Scale) {
-            Panel = Origin.Bind(_ => PaneHost.Edged(Flat(bounds), Flat(Across(_docked, _docked.Bounds, staging)))),
+            Panel = Origin.Filter(_ => !_docked.IsHiddenOrHasHiddenAncestor)
+                .Bind(_ => Across(_docked, _docked.Bounds, staging).Bind(frame => PaneHost.Edged(Flat(bounds), Flat(frame)))),
             Regions = _overlays.Bind(held => toSeq(held.Views.AsIterable())
-                .Filter(static view => Optional(view.Value.Window).IsSome)
-                .Map(view => new StageRegion(view.Key, Flat(Across(view.Value, view.Value.Bounds, staging))) {
-                    Window = Some(held.View).Filter(cover => !ReferenceEquals(cover, staging)).Map(cover => Flat(Across(cover, cover.Bounds, staging))),
-                })).Strict(),
+                .Choose(view => Across(view.Value, view.Value.Bounds, staging).Map(frame => new StageRegion(view.Key, Flat(frame)) {
+                    Window = Some(held.View).Filter(cover => !ReferenceEquals(cover, staging)).Bind(cover => Across(cover, cover.Bounds, staging)).Map(Flat),
+                }))).Strict(),
             Window = Docked.Parent is Window,
             Activity = staging.Activity,
         };
@@ -201,12 +201,12 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private static SKRect Flat(CGRect rect) => SKRect.Create((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
 
-    private static CGRect Across(NSView origin, CGRect rect, NSView destination)
-        => (from source in Optional(origin.Window)
-            from target in Optional(destination.Window)
-            where !ReferenceEquals(source, target)
-            select destination.ConvertRectFromView(target.ConvertRectFromScreen(source.ConvertRectToScreen(origin.ConvertRectToView(rect, aView: null))), aView: null))
-           .IfNone(() => destination.ConvertRectFromView(rect, origin));
+    private static Option<CGRect> Across(NSView origin, CGRect rect, NSView destination)
+        => from source in Optional(origin.Window)
+           from target in Optional(destination.Window)
+           select source.Equals(target)
+               ? destination.ConvertRectFromView(rect, origin)
+               : destination.ConvertRectFromView(target.ConvertRectFromScreen(source.ConvertRectToScreen(origin.ConvertRectToView(rect, aView: null))), aView: null);
 
     private AppKitHostView Housed(Option<Key> region) => region.Bind(key => _overlays.Find(held => held.Views.ContainsKey(key))).Map(static held => held.View).IfNone(() => Staging);
 
@@ -236,7 +236,8 @@ public sealed class AppKitPaneHost : IPaneHost {
             .Iter(window => held.Panel.SetFrame(window.ConvertRectToScreen(staging.ConvertRectToView(rect, aView: null)), display: true)));
         return (from seat in Optional(pane.Root.Superview)
                 from window in Optional(seat.Window)
-                select pane.Laid(Across(staging, rect, seat), (float)window.BackingScaleFactor)).IfNone(unit);
+                from frame in Across(staging, rect, seat)
+                select pane.Laid(frame, (float)window.BackingScaleFactor)).IfNone(unit);
     }
 
     // --- [SIGNALS]
@@ -471,8 +472,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 PaintDevice.Graphite graphite = new(device.Recorder);
                 Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable, SKColorType Color, SKColorSpace? Space, Action<SKCanvas> Paint)> frames = stale
                     .Choose(pane => pane.Framed(device.Device, extended => Painting(graphite, extended))).Strict();
-                return (from ready in Fault.Unless(frames.Count == stale.Count, UIReason.Refused, nameof(CAMetalLayer.NextDrawable))
-                        from drawn in device.Draw(frames.Map(static frame => (frame.Drawable.Texture, frame.Color, frame.Space, frame.Paint)))
+                return frames.IsEmpty ? unit : (from drawn in device.Draw(frames.Map(static frame => (frame.Drawable.Texture, frame.Color, frame.Space, frame.Paint)))
                         from buffer in Optional(device.Queue.CommandBuffer()).ToFin(Fault.Of(UIReason.Refused, nameof(IMTLCommandQueue.CommandBuffer)))
                         select Shown(device, buffer, frames.Map(static frame => (frame.Pane, frame.Drawable))))
                     .MapFail(error => frames.Iter(static frame => frame.Drawable.Dispose()).Return(error));

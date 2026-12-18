@@ -13,6 +13,7 @@ using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
+using Rhino.Resources;
 using Rhino.UI;
 using SkiaSharp;
 
@@ -23,14 +24,11 @@ namespace Rasm.RhinoCommon.UI.Styling;
 public sealed record HostFont(Fonts.Style Style, Fonts.Size Size) {
     public IO<System.Drawing.Font> Read => IO.lift(() => Fonts.GetUiFont(Style, Size)).OnMainThread;
 
-    public IO<TextFace> Face => Read.Map(Faced);
-
-    internal static TextFace Faced(System.Drawing.Font font)
-        => new() {
-            Family = font.Name,
-            Weight = font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
-            Italic = font.Italic,
-        };
+    public IO<TextFace> Face => Read.Map(static font => new TextFace {
+        Family = font.Name,
+        Weight = font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
+        Italic = font.Italic,
+    });
 }
 
 public sealed record AppearanceOptions(
@@ -82,14 +80,18 @@ public static class RhinoAppearance {
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => IO.lift(() => {
-            System.Drawing.Font font = Fonts.NormalFont;
+            Eto.Drawing.Font? font = OperatingSystem.IsMacOS() ? null : EtoFonts.NormalFont;
             return platform with {
                 Palette = platform.Palette with {
                     Ground = RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
                     Ink = RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
                 },
-                Face = HostFont.Faced(font),
-                TextSize = font.SizeInPoints,
+                Face = font is null ? platform.Face : platform.Face with {
+                    Family = font.FamilyName,
+                    Weight = font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
+                    Italic = font.Italic,
+                },
+                TextSize = font?.Size ?? platform.TextSize,
                 Format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)),
             };
         }).OnMainThread;
