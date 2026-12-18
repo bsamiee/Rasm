@@ -74,7 +74,13 @@ public sealed record GumballSnap {
         => stated.Traverse(static step => Fault.Unless(QuantityValue.IsFinite(step.Value) && QuantityValue.IsPositive(step.Value), RhinoReason.OutOfRange, step)).As();
 }
 
-public sealed record GumballMove(Transform Moved, GumballFrame Frame, Either<GumballMode, Vector3d> By) {
+public closed record GumballPick {
+    public sealed record Handle(GumballMode Mode) : GumballPick;
+
+    public sealed record Direction(int Index, Vector3d Along) : GumballPick;
+}
+
+public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballPick By) {
     public Option<string> Command { get; init; }
     public bool Relocating { get; init; }
 }
@@ -184,7 +190,8 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             }).Bracket();
 
     private static GumballMove Raised(rhino_gumball_drag move, Seq<Option<Vector3d>> axes)
-        => new(move.xform, GumballFrames.Raised(move.frame), Conversions.Present(move.direction).Bind(index => axes.At(index)).Flatten().ToEither(move.mode)) {
+        => new(move.xform, GumballFrames.Raised(move.frame), Conversions.Present(move.direction).Bind(index => axes.At(index).Flatten()
+            .Map<GumballPick>(along => new GumballPick.Direction(index, along))).IfNone(() => new GumballPick.Handle(move.mode))) {
             Relocating = move.relocating is not 0u,
         };
 
@@ -277,7 +284,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
     private static Transform ObjectTransform(GumballDisplayConduit conduit) => conduit.InRelocate ? conduit.PreTransform : conduit.TotalTransform;
 
     private static GumballMove Move(GumballDisplayConduit conduit)
-        => new(ObjectTransform(conduit), conduit.Gumball.Frame, conduit.PickResult.Mode) { Relocating = conduit.InRelocate };
+        => new(ObjectTransform(conduit), conduit.Gumball.Frame, new GumballPick.Handle(conduit.PickResult.Mode)) { Relocating = conduit.InRelocate };
 
     // --- [PREVIEW]
 

@@ -160,6 +160,7 @@ struct Turn {
 
 struct Scale {
     int axis;
+    bool planar;
 };
 
 struct Slide {
@@ -168,6 +169,10 @@ struct Slide {
 
 struct Action : std::variant<Turn, Scale, Slide> {
     using variant::variant;
+
+    auto accepts_number() const -> bool {
+        return visit(values::Overloaded{[](Turn) static { return true; }, [](Scale) static { return true; }, [](const Slide& held) static { return held.along.size() == 1U; }});
+    }
 };
 
 struct Hovered {
@@ -260,7 +265,7 @@ auto action_of(const CRhinoGumballFrame& frame, const CRhinoGumballPickResult& p
         return std::optional<Action>{Slide{{frame.TryGetUvnExtraordinaryDirection(picked.m_uvn_extraordinary_index, direction) ? direction : ON_3dVector::ZeroVector}}};
     };
     return within(mode, gb_mode_rotatex, gb_mode_rotatez)                                                         ? std::optional<Action>{Turn{axis}}
-           : within(mode, gb_mode_scalex, gb_mode_scalez)                                                         ? std::optional<Action>{Scale{axis}}
+           : within(mode, gb_mode_scalex, gb_mode_scalezx)                                                        ? std::optional<Action>{Scale{.axis = axis, .planar = mode >= gb_mode_scalexy}}
            : within(mode, gb_mode_translatex, gb_mode_translatez) || within(mode, gb_mode_extrudex, gb_mode_cutz) ? along(axis)
            : within(mode, gb_mode_translatexy, gb_mode_translatezx)                                               ? along(axis, (axis + 1) % axes)
            : mode == gb_mode_translatefree                                                                        ? along(0, 1, 2)
@@ -340,6 +345,7 @@ public:
         const ON_3dPoint& center = BaseGumball().m_frame.Center();
         const bool snaps = CRhinoGumballAppearance::default_bSnappy || m_pick_result.m_gumball_mode == gb_mode_translatefree;
         const bool relocates = state_.relocates();
+        auto action = picked ? action_of(BaseGumball().m_frame, m_pick_result) : std::nullopt;
         const auto ready =
             values::require(picked, values::Rhino_error::declined)
                 .and_then([&] {
@@ -351,9 +357,8 @@ public:
                     m_pick_result.SetToDefaultPickResult();
                     return std::unexpected{refusal};
                 });
-        state_ = ready ? Drag_state{Pressed{
-                             .origin = {.screen = pointer.screen, .viewport = viewport.RuntimeSerialNumber()}, .action = action_of(BaseGumball().m_frame, m_pick_result), .relocates = relocates
-                         }}
+        getter.AcceptNumber(ready && action && action->accepts_number());
+        state_ = ready ? Drag_state{Pressed{.origin = {.screen = pointer.screen, .viewport = viewport.RuntimeSerialNumber()}, .action = std::move(action), .relocates = relocates}}
                        : Drag_state{Resting{.relocates = relocates}};
     }
 
@@ -387,12 +392,29 @@ public:
 
     auto relocates() const -> bool { return state_.relocates(); }
 
+    auto enter(std::uint32_t document) const -> std::expected<std::optional<double>, values::Rhino_error> {
+        const auto read = [&]() -> std::expected<std::optional<double>, values::Rhino_error> {
+            CRhinoGetNumber getter;
+            getter.SetDocument(document);
+            std::ranges::for_each(prompt_.IsEmpty() ? std::nullopt : std::optional<const ON_wString&>{prompt_}, [&getter](const ON_wString& text) { getter.SetCommandPrompt(text); });
+            getter.AcceptNothing();
+            const auto answer = getter.GetNumber();
+            return answer == CRhinoGet::number    ? std::optional{getter.Number()}
+                   : answer == CRhinoGet::nothing ? std::optional<double>{}
+                                                  : std::expected<std::optional<double>, values::Rhino_error>{std::unexpected{gestures::refusal_of(getter.CommandResult())}};
+        };
+        return state_.action().transform(&Action::accepts_number).value_or(false) ? read() : std::expected<std::optional<double>, values::Rhino_error>{};
+    }
+
     auto place(double number) -> bool {
         CRhinoGumballFrame frame = BaseGumball().m_frame;
         const auto placed = [&](const Action& action) {
             return action.visit(values::Overloaded{
                 [&](Turn turn) { return frame.m_plane.Rotate(ON_RadiansFromDegrees(number), ON_3dVector{frame.Axis(turn.axis)}, frame.Center()); },
-                [&](Scale scale) { return frame.SetScaleGripDistance(scale.axis, number * frame.ScaleGripDistance(scale.axis)); },
+                [&](Scale scale) {
+                    const auto stretched = [&](int axis) { return frame.SetScaleGripDistance(axis, number * frame.ScaleGripDistance(axis)); };
+                    return stretched(scale.axis) && (!scale.planar || stretched((scale.axis + 1) % axes));
+                },
                 [&](Slide slide) { return slide.along.size() == 1U && slide.along.front().Unitize() && frame.Translate(number * slide.along.front()); }
             });
         };
@@ -436,12 +458,6 @@ public:
                                                  : gb_menu_nothing;
         std::ranges::for_each(view, [&](CRhinoView& shown) { std::invoke(responses.decode(item).value_or(ignore), *this, shown.ActiveViewport(), item); });
         repick(item == gb_menu_relocate);
-    }
-
-    auto relocate() -> std::expected<void, values::Rhino_error> {
-        const bool moved = RelocateBaseGumball(Gumball().m_frame);
-        repick(false);
-        return values::require(moved, values::Rhino_error::failed);
     }
 
 private:
@@ -668,15 +684,11 @@ auto direction_at(const CRhinoGumballPickResult& picked) -> int {
                                                                                   : picked.m_gumball_mode - gb_mode_uvn_east;
 }
 
-auto end_of(Dragger& dragger, const gestures::Drag_result& answer) -> std::optional<std::expected<rhino_gumball_drag, values::Rhino_error>> {
+auto end_of(Dragger& dragger, const gestures::Drag_result& answer, std::uint32_t document) -> std::optional<std::expected<rhino_gumball_drag, values::Rhino_error>> {
     const GUMBALL_MODE mode = dragger.m_pick_result.m_gumball_mode;
     const auto again = [&](bool menu) {
         menu ? dragger.choose(answer.view) : dragger.repick(dragger.relocates());
         return std::nullopt;
-    };
-    const auto relocate = [&] -> std::optional<std::expected<rhino_gumball_drag, values::Rhino_error>> {
-        const auto moved = dragger.relocate();
-        return moved ? std::nullopt : std::optional{std::unexpected{moved.error()}};
     };
     const auto resting_frame = [&] -> rhino_gumball_drag {
         return rhino_gumball_drag{
@@ -684,14 +696,19 @@ auto end_of(Dragger& dragger, const gestures::Drag_result& answer) -> std::optio
         };
     };
     const bool typed = answer.number.has_value();
-    const auto placed = typed ? answer.number.and_then([&](double number) { return dragger.place(number) ? std::optional{dragger.TotalTransform()} : std::nullopt; }) : answer.transform;
-    const bool resting = answer.result == CRhinoGet::nothing || (answer.result == CRhinoGet::point && mode != gb_mode_nothing && mode != gb_mode_menu && !placed);
-    return resting                                         ? std::expected<rhino_gumball_drag, values::Rhino_error>{resting_frame()}
-           : !typed && answer.result != CRhinoGet::point   ? std::unexpected{gestures::refusal_of(answer.command)}
-           : mode == gb_mode_nothing || (typed && !placed) ? again(false)
-           : mode == gb_mode_menu                          ? again(true)
-           : dragger.m_drag_settings.m_bRelocateGumball    ? relocate()
-                                                           : std::expected<rhino_gumball_drag, values::Rhino_error>{reading(dragger)};
+    const bool placed = typed ? dragger.place(*answer.number) : answer.transform.has_value();
+    const auto enter = [&]() -> std::optional<std::expected<rhino_gumball_drag, values::Rhino_error>> {
+        const auto number = dragger.enter(document);
+        return !number                              ? std::optional{std::unexpected{number.error()}}
+               : *number && dragger.place(**number) ? std::optional{std::expected<rhino_gumball_drag, values::Rhino_error>{reading(dragger)}}
+                                                    : again(false);
+    };
+    return answer.result == CRhinoGet::nothing           ? std::expected<rhino_gumball_drag, values::Rhino_error>{resting_frame()}
+           : !typed && answer.result != CRhinoGet::point ? std::unexpected{gestures::refusal_of(answer.command)}
+           : mode == gb_mode_menu                        ? again(true)
+           : mode == gb_mode_nothing                     ? again(false)
+           : !placed                                     ? enter()
+                                                         : std::expected<rhino_gumball_drag, values::Rhino_error>{reading(dragger)};
 }
 
 auto drag_gumball(CRhinoDoc& document, Preview& preview, Drag_options options, CRhinoGumballFrame frame, const std::vector<std::reference_wrapper<const CRhinoObject>>& objects)
@@ -725,8 +742,9 @@ auto drag_gumball(CRhinoDoc& document, Preview& preview, Drag_options options, C
                         Dragger dragger{base, std::move(references), options, preview};
                         return shown(dragger, base, [&] {
                             const auto step = [&] {
-                                const auto answer = gestures::Defined_drag::run(dragger, document.RuntimeSerialNumber());
-                                return answer ? end_of(dragger, *answer) : std::optional{std::unexpected{answer.error()}};
+                                const auto serial = document.RuntimeSerialNumber();
+                                const auto answer = gestures::Defined_drag::run(dragger, serial);
+                                return answer ? end_of(dragger, *answer, serial) : std::optional{std::unexpected{answer.error()}};
                             };
                             return gestures::settle(step);
                         });
@@ -738,7 +756,9 @@ auto drag_gumball(CRhinoDoc& document, Preview& preview, Drag_options options, C
                             getter.SetDocument(document.RuntimeSerialNumber());
                             getter.SetCommandPrompt(options.prompt);
                             const CRhinoGet::result answer = getter.DragGumball();
-                            return values::require(answer == CRhinoGet::point, gestures::refusal_of(getter.CommandResult())).transform([&conduit] { return reading(conduit); });
+                            return values::require(answer == CRhinoGet::point, gestures::refusal_of(getter.CommandResult()))
+                                .and_then([&conduit] { return values::require(picked_handle(conduit), values::Rhino_error::declined); })
+                                .transform([&conduit] { return reading(conduit); });
                         });
                     }
                 });
