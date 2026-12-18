@@ -8,7 +8,6 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Input;
 using Rasm.UI.Styling;
-using SkiaSharp;
 
 namespace Rasm.UI.Eto.Input;
 
@@ -19,17 +18,22 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     // --- [STATE]
 
+    private readonly NSView? _pane;
     private readonly Func<Act, bool> _performed;
+    private Seq<Act> _actions;
+    private AccessRole _role = AccessRole.Group;
+    private CGRect _frame;
 
-    internal AppKitAccessibility(Func<Act, bool> performed) => _performed = performed;
+    internal AppKitAccessibility(NSView pane, Func<Act, bool> performed) => (_pane, _performed) = (pane, performed);
 
     internal AppKitAccessibility(NativeHandle handle) : base(handle) => _performed = static _ => false;
 
     // --- [SPEECH]
 
-    internal Unit Voiced(AccessibilityNode node, NSObject parent, SKPoint origin, Seq<NSObject> children, Option<NSObject> title, Seq<NSObject> titles,
+    internal Unit Voiced(AccessibilityNode node, NSObject parent, Seq<NSObject> children, Option<NSObject> title, Seq<NSObject> titles,
         Option<TextSession> entering, QuantityFormat format) {
-        (AccessibilityParent, AccessibilityFrameInParentSpace) = (parent, new CGRect(node.Frame.Left - origin.X, node.Frame.Top - origin.Y, node.Frame.Width, node.Frame.Height));
+        (AccessibilityParent, _frame, _actions, _role) =
+            (parent, new CGRect(node.Frame.Left, node.Frame.Top, node.Frame.Width, node.Frame.Height), node.Actions, node.Role);
         Option<AccessValue> value = node.Value(entering);
         Option<AccessValue.Ranged> ranged = value.Bind(static held => held is AccessValue.Ranged range ? Some(range) : None);
         (NSString role, Option<NSString> subrole) = node.Role.Map<(NSString Role, Option<NSString> Subrole)>(
@@ -55,11 +59,19 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         AccessibilityHelp = node.Spoken.Help.ValueUnsafe();
         AccessibilityEnabled = !node.Phase.Has(StyleState.Disabled);
         AccessibilityFocused = node.Phase.Has(StyleState.Focused);
-        AccessibilitySelected = node.Phase.Has(StyleState.Chosen);
+        bool selected = node.Phase.Has(StyleState.Chosen);
+        AccessibilitySelected = selected;
+        AccessibilityModal = node.Role == AccessRole.Dialog;
         Option<string> description = value.Map(held => held.Spoken(format));
         AccessibilityValueDescription = description.ValueUnsafe();
-        AccessibilityValue = (ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Value))
-            || description.Map<NSObject>(static spoken => new NSString(spoken))).ValueUnsafe();
+        AccessibilityValue = (node.Role == AccessRole.CheckBox || node.Role == AccessRole.Switch || node.Role == AccessRole.Radio || node.Role == AccessRole.Tab)
+            ? NSNumber.FromInt64((long)((node.Phase.Has(StyleState.Mixed), selected) switch {
+                (true, _) => NSCellStateValue.Mixed,
+                (false, true) => NSCellStateValue.On,
+                (false, false) => NSCellStateValue.Off,
+            }))
+            : (ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Value))
+                || (description || node.Spoken.Label.Filter(_ => node.Role == AccessRole.Text)).Map<NSObject>(static spoken => new NSString(spoken))).ValueUnsafe();
         AccessibilityMinValue = ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Min)).ValueUnsafe();
         AccessibilityMaxValue = ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Max)).ValueUnsafe();
         AccessibilityExpanded = node.Spoken.Expanded.IfNone(noneValue: false);
@@ -67,9 +79,13 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             .Map(static along => along.Map(horizontal: NSAccessibilityOrientation.Horizontal, vertical: NSAccessibilityOrientation.Vertical))
             .IfNone(NSAccessibilityOrientation.Unknown);
         AccessibilityChildren = [.. children];
-        AccessibilityCustomActions = [.. node.Actions.Choose(act => Custom(act).Map(name => new NSAccessibilityCustomAction(name, () => _performed(act))))];
+        AccessibilityCustomActions = AccessibilityEnabled
+            ? [.. node.Actions.Choose(act => Custom(act).Map(name => new NSAccessibilityCustomAction(name, () => Sent(act))))]
+            : [];
         return unit;
     }
+
+    public override CGRect AccessibilityFrame => _pane is { Window: not null } pane ? NSAccessibility.GetFrameInView(pane, _frame) : CGRect.Empty;
 
     private static Option<string> Custom(Act act)
         => act.Map<Option<string>>(
@@ -103,19 +119,39 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     // --- [ACTIONS]
 
-    public override bool AccessibilityPerformPress() => _performed(Act.Press);
+    public override bool IsAccessibilitySelectorAllowed(Selector selector)
+        => selector.Name switch {
+            "accessibilityPerformPress" => Offers(Act.Press),
+            "accessibilityPerformIncrement" => Offers(Act.Increment),
+            "accessibilityPerformDecrement" => Offers(Act.Decrement),
+            "accessibilityPerformShowMenu" => Offers(Act.ShowMenu),
+            "accessibilityPerformCancel" => Offers(Act.Cancel),
+            "accessibilityPerformConfirm" => Offers(Act.Confirm),
+            "accessibilityPerformPick" => Selectable && Offers(Act.Press),
+            "accessibilityPerformDelete" => Offers(Act.Delete),
+            _ => base.IsAccessibilitySelectorAllowed(selector),
+        };
 
-    public override bool AccessibilityPerformIncrement() => _performed(Act.Increment);
+    private bool Selectable => _role == AccessRole.Radio || _role == AccessRole.Tab || _role == AccessRole.ListItem
+        || _role == AccessRole.TreeItem || _role == AccessRole.GridCell || _role == AccessRole.MenuItem;
 
-    public override bool AccessibilityPerformDecrement() => _performed(Act.Decrement);
+    private bool Offers(Act act) => AccessibilityEnabled && _actions.Contains(act);
 
-    public override bool AccessibilityPerformShowMenu() => _performed(Act.ShowMenu);
+    private bool Sent(Act act) => Offers(act) && _performed(act);
 
-    public override bool AccessibilityPerformCancel() => _performed(Act.Cancel);
+    public override bool AccessibilityPerformPress() => Sent(Act.Press);
 
-    public override bool AccessibilityPerformConfirm() => _performed(Act.Confirm);
+    public override bool AccessibilityPerformIncrement() => Sent(Act.Increment);
 
-    public override bool AccessibilityPerformPick() => _performed(Act.Press);
+    public override bool AccessibilityPerformDecrement() => Sent(Act.Decrement);
 
-    public override bool AccessibilityPerformDelete() => _performed(Act.Delete);
+    public override bool AccessibilityPerformShowMenu() => Sent(Act.ShowMenu);
+
+    public override bool AccessibilityPerformCancel() => Sent(Act.Cancel);
+
+    public override bool AccessibilityPerformConfirm() => Sent(Act.Confirm);
+
+    public override bool AccessibilityPerformPick() => Selectable && Sent(Act.Press);
+
+    public override bool AccessibilityPerformDelete() => Sent(Act.Delete);
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Eto.Forms;
+using ObjCRuntime;
 using Rasm.Testing;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
@@ -136,6 +137,11 @@ public sealed class AppKitPaneHostTests {
 
             Assert.Same(focused, current);
             Assert.Equal("Resume", current.AccessibilityLabel);
+            Assert.Equal(Assert.IsType<NSWindow>(surface.Window, exactMatch: false).ConvertRectToScreen(surface.ConvertRectToView(
+                new CGRect(next.Frame.Left, next.Frame.Top, next.Frame.Width, next.Frame.Height), aView: null)), current.AccessibilityFrame);
+            Assert.True(current.IsAccessibilitySelectorAllowed(new Selector("accessibilityPerformPress")));
+            Assert.False(current.IsAccessibilitySelectorAllowed(new Selector("accessibilityPerformIncrement")));
+            Assert.False(current.AccessibilityPerformIncrement());
             Assert.True(current.AccessibilityPerformPress());
             Assert.Equal(new HostSignal.Received(pane, new InputEvent.Perform(Act.Press, new Target.Element(button))), Assert.Single(performed.Value));
         });
