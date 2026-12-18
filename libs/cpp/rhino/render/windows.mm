@@ -275,27 +275,23 @@ auto overlay(const rhino_render_overlay& spec, const rhino_pixels& output) -> st
         [&](const ON_3dmView& view, const CRhinoDoc& doc, const CDisplayPipelineAttributes& attributes, rhino_overlay_features_flags mask) {
             const auto flags = std::to_underlying(mask);
             const auto colored = +[](const vImage_Buffer& image, const vImage_Buffer& block) static { return vImagePermuteChannels_ARGB8888(&image, &block, rgba_from_bgra.data(), kvImageDoNotTile); };
-            const auto covered = +[](const vImage_Buffer& image, const vImage_Buffer& block) static { return vImageExtractChannel_ARGB8888(&image, &block, rgba_from_bgra.front(), kvImageDoNotTile); };
+            const auto covered = +[](const vImage_Buffer& image, const vImage_Buffer& block) static { return vImageExtractChannel_ARGB8888(&image, &block, rgba_from_bgra.back(), kvImageDoNotTile); };
             const auto shown = [&](CRhinoDib& image, auto convert) { return values::pixels_of(image).and_then([&](const rhino_pixels& from) { return copy_overlay(from, output, convert); }); };
-            const auto render_dib = [&](std::uint32_t expected_pixel_size, bool (CRhinoRenderOverlays::*read)(CRhinoDib&, unsigned int) const, auto finish) {
+            const auto render_dib = [&](std::uint32_t expected_pixel_size, auto finish) {
                 CRhinoRenderOverlays overlays{doc};
                 CRhinoDib dib;
                 return values::all(values::require(output.pixel_size == expected_pixel_size, values::Rhino_error::mismatched),
                     values::require(left == 0 && top == 0 && width > 0 && height > 0, values::Rhino_error::out_of_range))
-                    .and_then([&] { return values::require(overlays.CreateOverlays(view, attributes, width, height, flags, true) && (overlays.*read)(dib, flags), values::Rhino_error::declined); })
+                    .and_then([&] { return values::require(overlays.CreateOverlays(view, attributes, width, height, flags, true) && overlays.GetOverlay(dib, flags), values::Rhino_error::declined); })
                     .and_then([&] { return values::require(dib.Width() == width && dib.Height() == height, values::Rhino_error::mismatched); })
                     .and_then([&] { return std::invoke(finish, overlays, dib); });
             };
             return values::visit_enumerator(spec.format,
                 values::Overloaded{
-                    [&](magic_enum::enum_constant<rhino_overlay_format_rgba>) {
-                        return render_dib(4U, &CRhinoRenderOverlays::GetOverlay, [&](const CRhinoRenderOverlays&, CRhinoDib& dib) { return shown(dib, colored); });
-                    },
-                    [&](magic_enum::enum_constant<rhino_overlay_format_coverage>) {
-                        return render_dib(1U, &CRhinoRenderOverlays::GetOverlayAsAlpha, [&](const CRhinoRenderOverlays&, CRhinoDib& dib) { return shown(dib, covered); });
-                    },
+                    [&](magic_enum::enum_constant<rhino_overlay_format_rgba>) { return render_dib(4U, [&](const CRhinoRenderOverlays&, CRhinoDib& dib) { return shown(dib, colored); }); },
+                    [&](magic_enum::enum_constant<rhino_overlay_format_coverage>) { return render_dib(1U, [&](const CRhinoRenderOverlays&, CRhinoDib& dib) { return shown(dib, covered); }); },
                     [&](magic_enum::enum_constant<rhino_overlay_format_combined>) {
-                        return render_dib(4U, &CRhinoRenderOverlays::GetOverlay, [&](CRhinoRenderOverlays& overlays, const CRhinoDib& dib) {
+                        return render_dib(4U, [&](CRhinoRenderOverlays& overlays, const CRhinoDib& dib) {
                             CRhinoDib image{width, height, 32};
                             return values::pixels_of(image)
                                 .and_then([&](const rhino_pixels& under) { return copy_overlay(output, under, colored); })
