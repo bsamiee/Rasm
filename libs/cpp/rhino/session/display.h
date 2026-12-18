@@ -71,6 +71,10 @@ extern "C" {
 
 [[gnu::nothrow]] rhino_status rhino_host_widgets_read(rhino_session* session, rhino_object object, rhino_rows handles);
 
+[[gnu::nothrow]] rhino_status rhino_panel_visible(uint32_t document, rhino_uuid panel, bool selected, bool* visible);
+
+[[gnu::nothrow]] rhino_status rhino_panel_open(uint32_t document, rhino_uuid panel, bool selected);
+
 #pragma clang assume_nonnull end
 
 #ifdef __cplusplus

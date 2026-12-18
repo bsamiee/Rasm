@@ -95,7 +95,7 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
 
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read
-           from visible in panel.Traverse(static host => host.Visible(isSelectedTab: false)).As()
+           from visible in panel.Traverse(host => host.Visible(doc, isSelectedTab: false)).As()
            from presence in atomIO(visible.Match(
                Some: shown => (shown, saved.Panel) switch {
                    (true, _) => PanelState.Docked,
@@ -119,6 +119,6 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
     internal IO<Unit> Apply(PanelState next)
         => from prior in presence.ValueIO
            from placed in when(prior != next, presence.SwapIO(_ => next).Bind(_ => panel.Traverse(host =>
-               next == PanelState.Docked ? host.Place(new DockPlacement.Last()) : host.Close(doc)).As().Map(unit))).As()
+               next == PanelState.Docked ? host.Open(doc) : host.Close(doc)).As().Map(unit))).As()
            select unit;
 }

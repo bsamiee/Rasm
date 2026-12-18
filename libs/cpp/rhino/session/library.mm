@@ -353,4 +353,20 @@ extern "C" rhino_status rhino_host_widgets_read(rhino_session* session, rhino_ob
         values::receiver_of(handles));
 }
 
+extern "C" rhino_status rhino_panel_visible(uint32_t document, rhino_uuid panel, bool selected, bool* visible) noexcept {
+    return values::boundary(values::borrowed(visible), [=] {
+        return values::require_main_thread()
+            .and_then([=] { return values::document_of(document); })
+            .transform([=](const CRhinoDoc& doc) { return RhinoUiIsTabVisible(doc, std::bit_cast<ON_UUID>(panel), selected); });
+    });
+}
+
+extern "C" rhino_status rhino_panel_open(uint32_t document, rhino_uuid panel, bool selected) noexcept {
+    return values::boundary([=] {
+        return values::require_main_thread()
+            .and_then([=] { return values::document_of(document); })
+            .transform([=](const CRhinoDoc& doc) { RhinoUiShowDockbarTab(doc, std::bit_cast<ON_UUID>(panel), true, selected); });
+    });
+}
+
 }

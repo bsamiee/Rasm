@@ -39,6 +39,13 @@ public sealed record HostPanel(Guid Id) {
 
     public IO<bool> Visible(bool isSelectedTab) => IO.lift(() => Panels.IsPanelVisible(Id, isSelectedTab)).OnMainThread;
 
+    public IO<bool> Visible(RhinoDoc doc, bool isSelectedTab) => IO.lift(() => Visibility(doc, isSelectedTab)).OnMainThread;
+
+    private unsafe Fin<bool> Visibility(RhinoDoc doc, bool isSelectedTab)
+        => Native.Available && !doc.IsHeadless
+            ? Native.Value<bool>(Id, visible => HostNative.rhino_panel_visible(doc.RuntimeSerialNumber, Id, isSelectedTab, visible))
+            : RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && Panels.IsPanelVisible(Id, isSelectedTab);
+
     public IO<Option<UnitPoint>> Side(RhinoDoc doc)
         => IO.lift(() => Conversions.Rows(Panels.GetPanels(Id, doc))
                 .Choose(static panel => panel is Eto.Forms.Control { Loaded: true, Visible: true } control ? Some(control) : None).Head)
@@ -70,9 +77,17 @@ public sealed record HostPanel(Guid Id) {
 
     public HostEvent<bool> Shown(RhinoDoc doc)
         => (Changed.In(doc).Signal() + DocumentEvents.Activated.In(doc).Signal())
-            .PerTurn().Choose(_ => Some(Panels.IsPanelVisible(Id, isSelectedTab: true)));
+            .PerTurn().Choose(_ => Visibility(doc, isSelectedTab: true).ToOption());
 
     // --- [CHANGES]
+
+    public unsafe IO<Unit> Open(RhinoDoc doc, bool makeSelectedPanel = true)
+        => IO.lift(() => !doc.IsHeadless && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
+            .Bind(active => Native.Available && !doc.IsHeadless
+                ? IO.lift(() => HostNative.rhino_panel_open(doc.RuntimeSerialNumber, Id, makeSelectedPanel).ToFin(Id, unit))
+                : active
+                    ? IO.lift(() => Panels.OpenPanel(Id, makeSelectedPanel))
+                    : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, (Id, doc.RuntimeSerialNumber)))).OnMainThread;
 
     public IO<Unit> Place(DockPlacement at)
         => (at switch {
