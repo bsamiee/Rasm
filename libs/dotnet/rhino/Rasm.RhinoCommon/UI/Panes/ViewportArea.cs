@@ -64,7 +64,7 @@ internal sealed partial class ViewportArea : IDisposable {
     internal static IO<ViewportArea> Open(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
         Atom<HashMap<uint, ToneField.Grid>> tones, Func<HostSignal, IO<bool>> sent)
         => Scopes.Transfer(() => new ViewportArea(doc, host, viewports, targets, tones, sent),
-            area => (area.Covered >> area.Watches).Scoped(Some(area._watched)).Map(_ => area));
+            area => (area.Watches >> area.Covered).Scoped(Some(area._watched)).Map(_ => area));
 
     public void Dispose() {
         _watched.Dispose();
@@ -191,11 +191,12 @@ internal sealed partial class ViewportArea : IDisposable {
     private IO<Unit> Watches
         => from viewed in (Viewed(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler).Signal()
                    + Viewed(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler).Signal()
+                   + Viewed(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Signal()
+                   + DocumentEvents.ViewsReady.In(_doc).Signal()
+                   + DocumentEvents.Activated.In(_doc).Signal()
                    + Viewports.Framed(_doc).Signal())
                .PerTurn().Within(_ => Covered)
-           from updated in (Viewed(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Signal()
-                   + HostEvent.Of(_tones).Signal())
-               .PerTurn().Within(_ => Restaged)
+           from updated in HostEvent.Of(_tones).Signal().PerTurn().Within(_ => Restaged)
            from shaded in (RhinoAppearance.Changed + HostEvent.Of<DisplayModeChangedEventArgs>(
                    static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of)).Signal())
