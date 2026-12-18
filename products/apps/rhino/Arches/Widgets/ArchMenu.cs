@@ -5,6 +5,7 @@ using Arches.Profiles;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Interfaces;
@@ -88,22 +89,21 @@ internal static class ArchMenu {
             double text = state.Width(wrapped, 13d, weight);
             return (View: view, Title: wrapped, Text: text, Width: double.Clamp(2d * pad + 58d + text, 112d, widest));
         }).Strict();
-        StripRow forms = Handles.Row(titled, 44d, 7d, static form => form.Width,
-            (form, plate, at) => {
-                ArchType type = form.View.Shape.Type;
-                double half = form.Width / 2d;
-                Seq<Seq<System.Numerics.Complex>> outlines = form.View.Section.Map(section => toSeq(Range(0, section.Ring.Count)).Map(section.Face))
-                    .IfNone(() => [form.View.Shape.Profile.Line.Sampled()]);
-                Seq<Primitive> profile = outlines.Map(line => (Primitive)new Primitive.Path(line.Map(point =>
-                    (ScalarPoint)new Point3d(at.X - half + pad + 26d + point.Real * scale, at.Y - 16d + point.Imaginary * scale, 0d)).Strict())).Strict();
-                return Choice(plate, at, form.Title, 13d, half - pad - form.Text / 2d, type.Help,
-                    state.Press(type.Title, held => held.Touched ? held.Shaped(held.Arch.Shape.Taking(type)) : held),
-                    type == current.Type ? Widget.Empty : Preview(arch, form.View), type == current.Type ? Some(s_accent) : None, profile);
-            });
-        StripRow families = Handles.Row(toSeq(ArchFamily.Items), 22d, 3d,
-            family => 14d + state.Width(family.Title, 11.5d, current.Family == family ? Font.FontWeight.Semibold : Font.FontWeight.Normal),
-            (family, plate, at) => Choice(plate, at, family.Title, 11.5d, 0d, family.Forms, state.Press(ArchGuides.Family, _ => family), Widget.Empty,
-                current.Family == family ? Some(s_accent) : None));
+        StripRow forms = new(44d, 7d, titled.Map(form => {
+            ArchType type = form.View.Shape.Type;
+            bool selected = type == current.Type;
+            Seq<Seq<System.Numerics.Complex>> outlines = form.View.Section.Map(section => toSeq(Range(0, section.Ring.Count)).Map(section.Face))
+                .IfNone(() => [form.View.Shape.Profile.Line.Sampled()]);
+            return Choice(form.Width, form.Title, 13d, type.Help, state.Press(type.Title, held => held.Touched ? held.Shaped(held.Arch.Shape.Taking(type)) : held),
+                selected ? Widget.Empty : Preview(arch, form.View), selected) with {
+                LabelOffset = size => new Vector2d(size.X / 2d - pad - form.Text / 2d, 0d),
+                Art = (at, size) => outlines.Map(line => (Primitive)new Primitive.Path(line.Map(point =>
+                    (ScalarPoint)new Point3d(at.X - size.X / 2d + pad + 26d + point.Real * scale, at.Y - 16d + point.Imaginary * scale, 0d)).Strict())).Strict(),
+            };
+        }).Strict());
+        StripRow families = new(22d, 3d, toSeq(ArchFamily.Items).Map(family => Choice(
+            14d + state.Width(family.Title, 11.5d, current.Family == family ? Font.FontWeight.Semibold : Font.FontWeight.Normal),
+            family.Title, 11.5d, family.Forms, state.Press(ArchGuides.Family, _ => family), Widget.Empty, current.Family == family)).Strict());
         Seq<StripRow> options = current.Type.Crowns.Count > 1 || current.Type.Lobes.IsSome ? [Options(state)] : [];
         Option<string> reason = WallOpening.Unavailable(state.Document, arch);
         Readout caption = Readout.Of($"{current.Type.Title}   ·   {Readout.Length(current.Span)} span   ·   {Readout.Length(current.Rise)} rise")
@@ -114,7 +114,7 @@ internal static class ArchMenu {
             Shadow = new WidgetShadow(new Vector2d(0d, -10d), 28d, 0.13d), HaloWidth = 0d,
         };
         StateEdit close = state.Press("Close", static held => held with { Relatives = None });
-        return state.Theme.Map(theme => Handles.Strip(viewport, theme, top, caption, new Vector2d(694d, 21d), new Vector2d(8d, 4d), 40d, surface, close,
+        return state.Theme.Map(theme => Handles.Strip(viewport, theme, top, (caption, WidgetStyle.Empty), new Vector2d(694d, 21d), new Vector2d(8d, 4d), 40d, surface, close,
             [forms, .. options, families, Actions(state, reason, close)]).ThrowIfFail()).IfNone(Widget.Empty);
     }
 
@@ -122,29 +122,32 @@ internal static class ArchMenu {
         ArchState current = state.Value;
         ArchFamily family = current.Family;
         StateEdit Kept(string name, Func<ArchState, Fin<ArchState>> change) => state.Press(name, held => held.Touched ? change(held).Map(next => next with { Relatives = Some(family) }) : held);
-        Seq<(string Name, string Help, Option<StateEdit> Edit, Widget Preview, bool Pressable)> crowns = current.Type.Crowns.Filter(crown => crown != current.Crown)
+        StripTile Edit(string name, string help, Option<StateEdit> action, Widget preview)
+            => Choice(16d + state.Width(name, 12d, Font.FontWeight.Normal), name, 12d, help, action, preview);
+
+        Seq<StripTile> crowns = current.Type.Crowns.Filter(crown => crown != current.Crown)
             .Map(crown => {
                 string name = $"{Item.Named(unit, crown).Name} crown";
-                return (name, name, Some(Kept(name, held => ArchGuides.Crown.Written(held, crown))),
-                    ArchGuides.Crown.Written(current, crown).Map(next => Preview(current.Arch, next.Arch)).IfFail(Widget.Empty), true);
+                return Edit(name, name, Some(Kept(name, held => ArchGuides.Crown.Written(held, crown))),
+                    ArchGuides.Crown.Written(current, crown).Map(next => Preview(current.Arch, next.Arch)).IfFail(Widget.Empty));
             });
-        Seq<(string Name, string Help, Option<StateEdit> Edit, Widget Preview, bool Pressable)> lobes = current.Type.Lobes.ToSeq().Bind(_ => {
-            (string Name, string Help, Option<StateEdit> Edit, Widget Preview, bool Pressable) Stepped(int step, string sign) {
-                (int to, Option<Error> refusal) = ArchGuides.Lobes.Domain(current).Nearest(current.Lobes + step);
-                string named = string.Create(CultureInfo.CurrentCulture, $"{to} lobes");
-                return refusal.Match(
-                    Some: error => (sign, error.Message, Option<StateEdit>.None, Widget.Empty, true),
-                    None: () => (sign, named, Some(Kept(named, held => ArchGuides.Lobes.Written(held, held.Lobes + step))),
-                        ArchGuides.Lobes.Written(current, to).Map(next => Preview(current.Arch, next.Arch)).IfFail(Widget.Empty), true));
-            }
 
+        StripTile Stepped(int step, string sign) {
+            (int to, Option<Error> refusal) = ArchGuides.Lobes.Domain(current).Nearest(current.Lobes + step);
+            string named = string.Create(CultureInfo.CurrentCulture, $"{to} lobes");
+            return refusal.Match(
+                Some: error => Edit(sign, error.Message, None, Widget.Empty),
+                None: () => Edit(sign, named, Some(Kept(named, held => ArchGuides.Lobes.Written(held, held.Lobes + step))),
+                    ArchGuides.Lobes.Written(current, to).Map(next => Preview(current.Arch, next.Arch)).IfFail(Widget.Empty)));
+        }
+
+        Seq<StripTile> lobes = current.Type.Lobes.ToSeq().Bind(_ => {
             string count = string.Create(CultureInfo.CurrentCulture, $"{current.Lobes} lobes");
-            return Seq(Stepped(-1, "−"), (count, count, Option<StateEdit>.None, Widget.Empty, false), Stepped(1, "+"));
+            return Seq(Stepped(-1, "−"), new StripTile(state.Width(count, 12d, Font.FontWeight.Normal), count) {
+                Style = Lettered(s_ink, 12d, Font.FontWeight.Normal) with { States = [] },
+            }, Stepped(1, "+"));
         });
-        return Handles.Row(crowns + lobes, 22d, 3d, item => (item.Pressable ? 16d : 0d) + state.Width(item.Name, 12d, Font.FontWeight.Normal),
-            (item, plate, at) => item.Pressable
-                ? Choice(plate, at, item.Name, 12d, 0d, item.Help, item.Edit, item.Preview)
-                : Counted(plate, at, item.Name));
+        return new StripRow(22d, 3d, (crowns + lobes).Strict());
     }
 
     private static WidgetStyle Lettered(ColorBinding ink, double size, Font.FontWeight weight)
@@ -156,22 +159,14 @@ internal static class ArchMenu {
                 (WidgetStyleState.Focused, new WidgetStyle { Fill = WidgetStyleSheet.Tint(s_ink, 0.14d) })),
         };
 
-    private static Handle Counted(WidgetPart plate, Vector2d at, string text)
-        => Handles.Tile(plate, new PartInput.Passive(), text, Lettered(s_ink, 12d, Font.FontWeight.Normal) with {
-            States = HashMap((WidgetStyleState.Hover, new WidgetStyle { Fill = WidgetStyleSheet.Tint(s_ink, 0d) })),
-        },
-            [new Primitive.Label(text, new Point3d(at.X, at.Y, 0d)) { Priority = 10 }], Widget.Empty);
-
-    private static Handle Choice(WidgetPart plate, Vector2d at, string name, double size, double shift, string help, Option<StateEdit> edit, Widget preview,
-        Option<ColorBinding> selected = default, Seq<Primitive> profile = default) {
-        WidgetStyle style = Lettered(selected.IfNone(s_ink), size, selected.IsSome ? Font.FontWeight.Semibold : Font.FontWeight.Normal);
-        Primitive.Label label = new(name, new Point3d(at.X + shift, at.Y, 0d)) { Priority = 10 };
-        Seq<Primitive> underline = selected.IsSome && plate.Primitives is [Primitive.Path { Through: [var left, var right, ..] }]
-            ? [new Primitive.Path(new ScalarPoint(left.X + 10d, left.Y, 0d), new ScalarPoint(right.X - 10d, right.Y, 0d))]
-            : [];
-        return Handles.Tile(plate, edit.Match<PartInput>(Some: static run => new PartInput.Press(run), None: static () => new PartInput.Passive()), help,
-            edit.IsSome ? style : style with { Opacity = Some<Scalar>(0.48d) }, profile.Add(label) + underline, preview);
-    }
+    private static StripTile Choice(double width, string name, double size, string help, Option<StateEdit> edit, Widget preview, bool selected = false)
+        => new(width, name) {
+            Input = edit.Match<PartInput>(Some: static run => new PartInput.Press(run), None: static () => new PartInput.Passive()),
+            Help = help, Preview = preview, UnderlineInset = Conversions.Present(selected, 10d),
+            Style = Lettered(selected ? s_accent : s_ink, size, selected ? Font.FontWeight.Semibold : Font.FontWeight.Normal) with {
+                Opacity = Conversions.Present<Scalar>(edit.IsNone, 0.48d),
+            },
+        };
 
     // --- [ACTIONS]
 
@@ -206,14 +201,14 @@ internal static class ArchMenu {
             ("Cut opening", "Cut the wall behind this arch", opening, WallOpening.Definition),
             ("Split stones", "Make each stone a solid, numbered from the left foot", Requires("A line has no stones"), ArchEditing.Stones),
         ];
-        return Handles.Row(actions, 23d, 5d, action => 22d + state.Width(action.Name, 12d, Font.FontWeight.Normal), (action, plate, at) => {
+        return new StripRow(23d, 5d, actions.Map(action => {
             (Option<StateEdit> edit, Widget preview, Option<string> reason) = action.Reason.Match(
                 Some: static message => (Option<StateEdit>.None, Widget.Empty, Some(message)),
                 None: () => action.Action.Match(
                     Left: command => (Some(Run(command)), command == ArchEditing.Stones ? Numbered(current.Arch) : GuideDrawing.Plan(current.Arch), Option<string>.None),
                     Right: change => Change(action.Name, change)));
-            return Choice(plate, at, action.Name, 12d, 0d, reason.IfNone(action.Help), edit, preview);
-        });
+            return Choice(22d + state.Width(action.Name, 12d, Font.FontWeight.Normal), action.Name, 12d, reason.IfNone(action.Help), edit, preview);
+        }).Strict());
     }
 
     private static Widget Preview(Arch before, Arch next)

@@ -99,7 +99,17 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
     private static readonly WidgetStyle s_explained = new() { InactiveOpacity = 1d, InactiveWidth = 1d };
 }
 
-public sealed record StripRow(double Height, double Gap, Seq<(double Width, Func<WidgetPart, Vector2d, Handle> Place)> Items);
+public sealed record StripRow(double Height, double Gap, Seq<StripTile> Tiles);
+
+public sealed record StripTile(double Width, Readout Label) {
+    public PartInput Input { get; init; } = new PartInput.Passive();
+    public Option<string> Help { get; init; }
+    public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
+    public Widget Preview { get; init; } = Widget.Empty;
+    public Func<Vector2d, Vector2d> LabelOffset { get; init; } = static _ => Vector2d.Zero;
+    public Func<Vector2d, Vector2d, Seq<Primitive>> Art { get; init; } = static (_, _) => [];
+    public Option<double> UnderlineInset { get; init; }
+}
 
 public closed record HandlePaint {
     public (ColorBinding Captured, ColorBinding Refused) Feedback { get; init; } = (WidgetStyleSheet.Captured, WidgetStyleSheet.Refused);
@@ -441,20 +451,17 @@ public static class Handles {
 
     // --- [STRIPS]
 
-    public static StripRow Row<T>(Seq<T> items, double height, double gap, Func<T, double> width, Func<T, WidgetPart, Vector2d, Handle> place)
-        => new(height, gap, items.Map(item => (width(item), fun((WidgetPart plate, Vector2d center) => place(item, plate, center)))).Strict());
-
-    public static Fin<Widget> Strip(RhinoViewport viewport, SolvedTheme theme, Point3d at, Readout resting, Vector2d extent, Vector2d padding, double clearance,
+    public static Fin<Widget> Strip(RhinoViewport viewport, SolvedTheme theme, Point3d at, (Readout Text, WidgetStyle Style) caption, Vector2d extent, Vector2d padding, double clearance,
         WidgetStyle style, StateEdit dismiss, params Seq<StripRow> rows)
         => Optional(viewport.ParentView).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
-            .Bind(view => Laid(viewport, view.DisplayPipeline.DpiScale, theme, at, resting, extent, padding, clearance, style, dismiss, rows));
+            .Bind(view => Laid(viewport, view.DisplayPipeline.DpiScale, theme, at, caption, extent, padding, clearance, style, dismiss, rows));
 
-    private static Fin<Widget> Laid(RhinoViewport viewport, double dpi, SolvedTheme theme, Point3d at, Readout resting, Vector2d extent, Vector2d padding,
+    private static Fin<Widget> Laid(RhinoViewport viewport, double dpi, SolvedTheme theme, Point3d at, (Readout Text, WidgetStyle Style) resting, Vector2d extent, Vector2d padding,
         double clearance, WidgetStyle style, StateEdit dismiss, Seq<StripRow> rows) {
         (double room, double tall) = (viewport.Size.Width / dpi, viewport.Size.Height / dpi);
         double width = double.Min(extent.X, room - 2d * padding.X);
         double inside = width - 2d * padding.X;
-        Seq<int> starts = rows.Scan(0, static (start, row) => start + row.Items.Count).Strict();
+        Seq<int> starts = rows.Scan(0, static (start, row) => start + row.Tiles.Count).Strict();
         Key strip = new Key.Named(nameof(Strip));
         Key caption = new Key.Named(nameof(Caption));
         Fin<View> content = from lines in rows.Zip(starts).Traverse(pair => Line(pair.First, pair.Second, inside)).As()
@@ -480,8 +487,8 @@ public static class Handles {
                     double top = double.Clamp(above, padding.Y, double.Max(padding.Y, tall - height - padding.Y));
                     Vector2d center = new(left - x + width / 2d, y - top);
                     Func<SKRect, Vector2d> placed = frame => new(center.X - inside / 2d + frame.MidX - whole.Left, center.Y - padding.Y - (frame.MidY - whole.Top));
-                    Seq<Handle> tiles = rows.Bind(static row => row.Items).Zip(frames.Tail).Map(cell => cell.First.Place(Plate(at, placed(cell.Second),
-                        new Vector2d(cell.Second.Width, cell.Second.Height)), placed(cell.Second))).Strict();
+                    Seq<Handle> tiles = rows.Bind(static row => row.Tiles).Zip(frames.Tail).Map(cell =>
+                        Tile(at, placed(cell.Second), new Vector2d(cell.Second.Width, cell.Second.Height), cell.First)).Strict();
                     WidgetPart background = Plate(at, new Vector2d(center.X, center.Y - height / 2d), new Vector2d(width, height));
                     return new Widget(background with { Style = background.Style.Combine(style) }) {
                         Menus = [(viewport.Id, new System.Drawing.RectangleF((float)(left * dpi), (float)(top * dpi), (float)(width * dpi), (float)(height * dpi)), dismiss)],
@@ -490,11 +497,11 @@ public static class Handles {
     }
 
     private static Fin<Seq<View>> Line(StripRow row, int start, double inside)
-        => row.Items.IsEmpty
+        => row.Tiles.IsEmpty
             ? Seq<View>()
             : from height in Metric.Points.Validated((float)row.Height)
               from gap in Metric.Points.Validated((float)row.Gap)
-              from widths in row.Items.Traverse(item => Metric.Points.Validated((float)double.Min(inside, item.Width))).As()
+              from widths in row.Tiles.Traverse(item => Metric.Points.Validated((float)double.Min(inside, item.Width))).As()
               select Seq<View>(
                   new View.Flex(PhysicalAxis.Horizontal, widths.Map(View (width, column) => Cell(new Key.Ordinal((uint)(start + column)), width, height))) {
                       Wraps = true, Align = UnitPoint.Center, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content), Style = Spaced(gap),
@@ -508,14 +515,20 @@ public static class Handles {
             Rules = new([(s_spaced, ViewStyle.Unpainted with { Lengths = [(StyleLength.Gap, gap), (StyleLength.Inset, new Metric.Points(0f))] })]),
         };
 
-    public static Handle Tile(WidgetPart plate, PartInput input, string help, WidgetStyle style, Seq<Primitive> content, Widget preview) {
-        WidgetPart tile = plate with { Input = input, Role = WidgetRole.Tile, Tooltip = help, Style = plate.Style.Combine(style) with { Width = plate.Style.Width } };
+    private static Handle Tile(Point3d at, Vector2d center, Vector2d size, StripTile member) {
+        WidgetPart plate = Plate(at, center, size);
+        WidgetStyle style = member.Style;
+        WidgetPart tile = plate with { Input = member.Input, Role = WidgetRole.Tile, Tooltip = member.Help, Style = plate.Style.Combine(style) with { Width = plate.Style.Width } };
         Scalar active = tile.In(WidgetStyleState.Hover).Max(tile.In(WidgetStyleState.Focused));
+        Vector2d label = center + member.LabelOffset(size);
+        double bottom = center.Y - size.Y / 2d;
+        Seq<Primitive> underline = member.UnderlineInset.Filter(inset => size.X > 2d * inset).Map<Primitive>(inset =>
+            new Primitive.Path(new Point3d(center.X - size.X / 2d + inset, bottom, 0d), new Point3d(center.X + size.X / 2d - inset, bottom, 0d))).ToSeq();
         return new Handle(tile) {
-            Beside = new WidgetPart(content) {
+            Beside = new WidgetPart(member.Art(center, size).Add(new Primitive.Label(member.Label, new Point3d(label.X, label.Y, 0d)) { Priority = 10 }) + underline) {
                 Frame = tile.Frame, Role = WidgetRole.Measure, Group = Some(tile),
                 Style = style with { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), States = [], Reveal = WidgetReveal.Always },
-            }.Cons(preview.Parts.Map(part => part with { Shown = Some(part.Shown.IfNone(1d) * active) })),
+            }.Cons(member.Preview.Parts.Map(part => part with { Shown = Some(part.Shown.IfNone(1d) * active) })),
         };
     }
 
@@ -525,17 +538,17 @@ public static class Handles {
             Role = WidgetRole.Readout, Frame = new PartFrame.Facing(at), Style = new WidgetStyle { Width = Some<Scalar>(0d), Reveal = WidgetReveal.Always },
         };
 
-    private static WidgetPart Caption(Seq<Handle> tiles, Readout resting, ScalarPoint at, Vector2d middle) {
+    private static WidgetPart Caption(Seq<Handle> tiles, (Readout Text, WidgetStyle Style) resting, ScalarPoint at, Vector2d middle) {
         Scalar over = tiles.Fold((Scalar)0d, static (any, tile) => any.Max(tile.Grip.In(WidgetStyleState.Hover)));
         Seq<(Readout Name, Scalar When)> named = tiles.Choose(tile => tile.Grip.Tooltip.Map(name =>
             (((Readout)name).Weighted(Font.FontWeight.Semibold), tile.Grip.In(WidgetStyleState.Hover).Max((1d - over) * tile.Grip.In(WidgetStyleState.Focused))))).Strict();
         return new WidgetPart(new Primitive.Label(
-            named.Fold(resting.Shown(named.Fold((Scalar)1d, static (rest, row) => rest - row.When)), static (said, row) => said + row.Name.Shown(row.When)),
+            named.Fold(resting.Text.Shown(named.Fold((Scalar)1d, static (rest, row) => rest - row.When)), static (said, row) => said + row.Name.Shown(row.When)),
             new Point3d(middle.X, middle.Y, 0d))) {
             Role = WidgetRole.Measure, Frame = new PartFrame.Facing(at), Style = new WidgetStyle {
                 FontSize = Some<Scalar>(12d), Ink = Some<WidgetPaint>(WidgetStyleSheet.PanelInk),
                 Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
-            },
+            }.Combine(resting.Style),
         };
     }
 
