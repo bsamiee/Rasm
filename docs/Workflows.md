@@ -24,7 +24,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 
 Use [Release planning](../.github/release.ts) for tag routing and archive selection.
 
-Quit Rhino before running `nx install <plug-in>`, then reopen it. Rhino can save an open toolbar over a newly installed `.rui` while quitting.
+Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhino. Rhino saves open toolbars on quit and can overwrite the replacement `.rui`.
 
 ## [03]-[RUNNERS]
 
