@@ -11,7 +11,8 @@ Each concept has one owner type, a closed sum of its states over refined fields,
 - Siblings differing by a type become one generic (`Id<T>` never reads `T`), by payload one sum of cases, and by data one smart enum table
 - `DomainType<D, R>` gives each refinement a static `From` decoder and a `To` projection, so generic code decodes through `D.From` and no caller casts
 - `closed` bases refuse cases from other assemblies, so a `switch` naming every case needs no discard and a new case reports CS8509 where unhandled
-- PolySharp 1.17.1 supplies `closed` and `union` compiler types on `net10.0`. A `_` or `var` arm hides later cases from exhaustiveness checks
+- PolySharp supplies `IsClosedTypeAttribute`, `UnionAttribute`, and `IUnion` on `net10.0`
+- `_` and `var` arms hide later cases from exhaustiveness checks
 - `default` of a `union` (array cells, unset fields) holds no case and throws `SwitchExpressionException`, so its `switch` takes a `null` arm
 - Products multiply states where sums add them (`bool` beside `T?` holds 4), so each state holds only what it proves (`Placed` holds its `Draft`)
 - `Option<bool>` standing for leave, enable, or disable is a choice an enum or union names, and one `None` never stands for 2 reasons
@@ -117,7 +118,7 @@ Iteration is a named traversal taking its seed, step, and stop condition as argu
 - `FoldM` over a step returning `Fin` stops at the first failure, so its state holds no error field
 - Sequential `IO` over a `Seq` takes the local `MapM`, `IterM`, or `FoldM`, as `TraverseM` builds a nested chain of binds
 - `Foldable.foldM` and `Monad.recur` over `IO` keep their step state, so a rerun or `Retry` resumes it, and `IO.lift(() => ...).Flatten()` rebuilds it
-- When overload resolution repeatedly binds a nested query or lambda (CS9236), move the per-item body to a method
+- Per-item bodies under `MapM`, `Traverse`, or `Bind` are their own method, as a nested query or lambda, typed or not, rebinds per overload (CS9236)
 - `ScanBy`, `AggregateBy`, `CountBy`, and `Index()` replace accumulators, `Zip(Tail, f)` and `Segment` read pairs and runs, `TraverseDepthFirst` trees
 - Running totals are one `Scan` zipped onto its source at construction (`items.Zip(items.Scan(zero, step).Tail, pair)`), each read a `Find`
 - Callers holding a derived value pass it to the function taking it, so each traversal runs once per result

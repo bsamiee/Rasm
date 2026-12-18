@@ -43,6 +43,9 @@ Files with no place in the project set:
 - Type is `bin`, `obj`, `publish`, or `package`, `package/<configuration>/` omits the project name
 - Restore writes `project.assets.json`, `*.nuget.g.props`, and `*.nuget.g.targets` under `obj/<project>/`
 - `UseArtifactsOutput` alone sets `ArtifactsPath` to `artifacts` beside `Directory.Build.props`
+- Pivot is the lowercase configuration, then `_<tfm>` when multi-targeting and `_<rid>` with a runtime identifier
+- `ArtifactsPivots` in a project replaces the composed pivot
+- `UseArtifactsOutput` set after `Directory.Build.props` fails the build, as restore already chose the `obj/` folder
 - `ArtifactsPath` takes `NormalizePath`, SDK composes `<ArtifactsPath>\bin\<project>\` itself and a `NormalizeDirectory` value doubles the separator
 - `dotnet msbuild <project> -getProperty:OutputPath` shows the composed path
 
@@ -70,7 +73,8 @@ Files with no place in the project set:
 </Project>
 ```
 
-- `GlobalPackageReference` restores in every project with `PrivateAssets=all` and no compile asset, its `Version` sits on the element
+- `GlobalPackageReference` restores in every CPM project with `PrivateAssets=all` and no compile asset, its `Version` sits on the element
+- Other `GlobalPackageReference` metadata (`ExcludeAssets`) copies to the reference, `RestoreEnableGlobalPackageReference=false` opts a project out
 - Each package takes its own element with its own comment, packages released in lockstep included
 - `Version` reads a `Directory.Build.props` property holding a range (`$(HostSdkLine)`), as the catalog imports after it
 
@@ -171,7 +175,7 @@ Restore resolves requested ranges through NuGet's lowest applicable version and 
 - `RestoreSources` replaces the configured sources for one restore, `RestoreAdditionalProjectSources` adds to them
 - `RestoreIgnoreFailedSources` turns an unreachable source into a warning
 - `RestoreUseStaticGraphEvaluation` in `Directory.Build.props` applies to a project restore
-- Solution restores read `RestoreUseStaticGraphEvaluation` from a global property alone, as the solution project imports no `Directory.Build.props`
+- Solution restores read `RestoreUseStaticGraphEvaluation` from `Directory.Solution.props` or a global property, never `Directory.Build.props`
 - `NuGetAudit=false` in `Directory.Build.props` skips the vulnerability fetch and the `NU1900`-`NU1904` codes
 - `RestoreEnablePackagePruning` is on for every framework of a project targeting `net10.0` or later
 - Pruning removes framework-supplied packages from the graph
@@ -294,11 +298,12 @@ Properties that decide outputs sit unconditioned in root `Directory.Build.props`
     <SuppressImplicitGitSourceLink>true</SuppressImplicitGitSourceLink>
     <EmbedAllSources>true</EmbedAllSources>
     <DebugType>embedded</DebugType>
-    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <DeterministicSourcePaths>true</DeterministicSourcePaths>
 </PropertyGroup>
 ```
 
-- `ContinuousIntegrationBuild` enables `DeterministicSourcePaths`, every PDB names `/_/` in place of the checkout path, and `SourceRoot` items map it
+- `DeterministicSourcePaths` maps the checkout to `/_/` in every PDB through `SourceRoot`, the one compiler setting `ContinuousIntegrationBuild` adds
+- `UseRoslynCompilerCache` enables the compiler output cache and sets `Deterministic` and `DeterministicSourcePaths`, with Source Link off
 - `SuppressImplicitGitSourceLink` stops the Git and Source Link imports in place of `EnableSourceLink` and `EnableSourceControlManagerQueries`
 - `EmbedAllSources` with an embedded PDB lets a debugger read sources with no Source Link URL, the form for outputs a task cache restores
 - `CI`-conditioned groups make pipeline outputs differ from local ones, a shared task cache then serves neither
@@ -320,20 +325,21 @@ dotnet test --solution Product.slnx --no-build --report-trx
 |  [01]   | `--no-restore`, `--no-build`    | `test --no-build` implies `--no-restore`, restore once and build once per pipeline           |
 |  [02]   | `-clp:Summary;ErrorsOnly`       | Console logger parameters, `-v:m` sets the verbosity                                         |
 |  [03]   | `-m`, `-maxCpuCount`            | One node per processor, `dotnet build` passes it                                             |
-|  [04]   | `-nodeReuse:false`              | MSBuild worker nodes exit after the build. The MSBuild server has its own lifetime           |
-|  [05]   | `-p:UseSharedCompilation=false` | The build runs the compiler directly and bypasses the Roslyn compiler server                |
+|  [04]   | `-nodeReuse:false`              | Worker nodes exit after the build, a `-mt` build's server stops, other builds start none     |
+|  [05]   | `-p:UseSharedCompilation=false` | `csc` runs as a child process, the Roslyn server otherwise idles 10 minutes past a build     |
 |  [06]   | `-check`                        | BuildCheck reports as build diagnostics, set with `-mt:false` as checks share unlocked state |
-|  [07]   | `-mt`                           | Projects build on threads of one process, tasks without the opt-in run in a TaskHost         |
+|  [07]   | `-mt`                           | Projects build on threads of the MSBuild server, tasks without the opt-in run in a TaskHost  |
 |  [08]   | `-bl:<file>.binlog`             | Binary log, a task runner keeps a failed run's log under `<ArtifactsPath>/logs/`             |
 
-| [INDEX] | [VARIABLE]                             | [EFFECT]                                                                 |
-| :-----: | :------------------------------------- | :----------------------------------------------------------------------- |
-|  [01]   | `DOTNET_NOLOGO=1`                      | No first-run banner                                                      |
-|  [02]   | `DOTNET_CLI_TELEMETRY_OPTOUT=1`        | No telemetry                                                             |
-|  [03]   | `DOTNET_GENERATE_ASPNET_CERTIFICATE=0` | No development certificate on first run                                  |
-|  [04]   | `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0`    | No `PATH` edit on first run                                              |
-|  [05]   | `DOTNET_CLI_HOME=<dir>`                | Moves first-run sentinels, workloads, local tools, and packages folder   |
-|  [06]   | `MSBUILDDISABLENODEREUSE=1`            | `-nodeReuse:false` for every MSBuild process, one a tool starts included |
+| [INDEX] | [VARIABLE]                             | [EFFECT]                                                                  |
+| :-----: | :------------------------------------- | :------------------------------------------------------------------------ |
+|  [01]   | `DOTNET_NOLOGO=1`                      | No first-run banner                                                       |
+|  [02]   | `DOTNET_CLI_TELEMETRY_OPTOUT=1`        | No telemetry                                                              |
+|  [03]   | `DOTNET_GENERATE_ASPNET_CERTIFICATE=0` | No development certificate on first run                                   |
+|  [04]   | `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=0`    | No `PATH` edit on first run                                               |
+|  [05]   | `DOTNET_CLI_HOME=<dir>`                | Moves first-run sentinels, workloads, local tools, and packages folder    |
+|  [06]   | `MSBUILDDISABLENODEREUSE=1`            | `-nodeReuse:false` for every MSBuild process, one a tool starts included  |
+|  [07]   | `MSBUILDUSESERVER=1`                   | Every build runs in the MSBuild server, `0` keeps `-mt` builds in-process |
 
 ## [07]-[ANTIPATTERNS]
 

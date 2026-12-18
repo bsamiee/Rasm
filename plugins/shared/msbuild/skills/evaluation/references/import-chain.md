@@ -32,7 +32,8 @@ Single-targeting `Microsoft.NET.Sdk` projects import the listed files in order, 
 |  [24]   | `$(CustomAfterDirectoryBuildTargets)`        | Repository or caller import, non-empty value                                              |
 |  [25]   | `targets/Microsoft.NET.Sdk.targets`          | SDK build targets                                                                         |
 |  [26]   | `Microsoft.NET.Sdk.DefaultItems.targets`     | `EnableDefaultItems` and glob removal targets                                             |
-|  [27]   | `NuGet.Build.Tasks.Pack.targets`             | `IsPackable` default, `Pack` target                                                       |
+|  [27]   | `$(AfterMicrosoftNETSdkTargets)`             | Repository or workload import after every SDK target assignment, non-empty value          |
+|  [28]   | `NuGet.Build.Tasks.Pack.targets`             | `IsPackable` default, `Pack` target                                                       |
 
 ## [02]-[VISIBILITY]
 

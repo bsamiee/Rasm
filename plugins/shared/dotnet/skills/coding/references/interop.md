@@ -27,7 +27,7 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 |  [17]   | `--namespace`, `--method-class-name`, `--library-path` | Names the namespace, the class of entries, the library               |
 |  [18]   | `--with-access-specifier *=Internal`                   | Declares every generated member `internal`                           |
 
-- Keep generated declarations as the ABI owner. Use `LibraryImport` for a standalone entry whose declaration the adapter owns
+- Entries become `[DllImport("<library>", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]` over blittable types
 - `size_t` becomes `nuint`, and a function pointer field becomes `delegate* unmanaged[Cdecl]<...>`
 - Binding assemblies declare `DisableRuntimeMarshalling` nowhere else, as a second one fails CS0579
 - Generated structs remapped to a managed type pass unconverted only where both state one layout in every release a product loads in
@@ -36,13 +36,14 @@ Covers the C# half of a C interface, from generated bindings to statuses, handle
 - Clang warnings print with exit code 0 unless `-Werror` makes them errors
 - `disable-runtime-marshalling` excludes variadic functions with exit code 0, and `--log exclusions` alone prints `by config option` for each
 - Remap rows no declaration matches print nothing, and a build compares each row's name with its headers
+- Spellings the generator deprecates (`-c generate-*`, `latest-codegen`, `--libraryPath`, `--methodClassName`) warn at each run
 - `libClangSharp` and `libclang` come from one LLVM release and sit in one generator directory
 - Native code writes the fields of each generated struct, and CS0649 is off for the generated file alone
 - Generated files hold every entry, aggregate, enumeration, and constant the headers state, in place of a hand declaration
 
 ## [02]-[STATUSES]
 
-C# decodes each status in one boundary switch. Only success consumes the result value.
+C# maps each status onto a result in one exhaustive switch, and success alone yields the value:
 
 ```csharp
 namespace Native;
@@ -61,16 +62,15 @@ internal static class Statuses {
                 NativeStatus.Success => value,
                 NativeStatus.InvalidArgument or NativeStatus.OutOfRange => new Rejected.Invalid<S>(subject),
                 NativeStatus.NotFound => new Rejected.Missing<S>(subject),
-                _ => new Rejected.Invalid<(S Subject, NativeStatus Status)>((subject, status)),
             };
     }
 }
 ```
 
-`NativeStatus` represents a generated enumeration and `Rejected` owns the adapter's typed failures.
-
-- Retain the numeric value on an unknown status. Read and refine out data only after a successful status
-- Use a closed managed result for downstream exhaustiveness. A C enum can contain integers outside its named members
+Blocks of this file restate the generated declarations they read. A caller reads the entry's out parameter after the call and passes it as `value`:
+- Switches naming every enumerator with no discard arm report CS8509 once the interface adds one, and a discard arm would hide it
+- CS8524 reports the same switch for integers outside every enumerator, which a discard arm alone answers, and stays off
+- Entries return enumerators alone, as an integer no arm names throws `SwitchExpressionException`
 - Each call of an entry passes its status to `ToFin`, as ClangSharp reports a header's `warn_unused_result` and writes none
 - `SetLastError = true` throws `MarshalDirectiveException` under `DisableRuntimeMarshalling` (CA1420), elsewhere stores `errno` or Win32 error alone
 - Failures a library keeps per thread reach C# through an entry of their own, called next on the same thread

@@ -89,10 +89,15 @@ internal static class Environments {
 
 ## [05]-[SCOPES]
 
-Keep acquisition, use, and release in one scope. Keep asynchronous disposal in an awaited host boundary.
+`Bracket(Use:, Fin:)` attaches `Fin` through `Finally` on the effect `Use` returns, fitting a step a cancelled run can skip (a timing report). `use(<acquire>, <release>)` under `Bracket()` releases on every exit with `CancellationToken.None`, blocking on each release, so its release finishes synchronously.
 
 ```csharp
 internal static class Scopes {
+    public static IO<A> Timed<A>(TimeProvider time, Func<Duration, IO<Unit>> report, IO<A> work)
+        => IO.lift(time.GetTimestamp).Bracket(
+            Use: _ => work,
+            Fin: start => report(time.GetElapsedTime(start).ToDuration()));
+
     public static IO<A> Transacted<A>(Func<DbConnection> open, Func<DbTransaction, IO<A>> work)
         => use(open, static connection => connection.Dispose()).Bind(connection => Committed(connection, work)).Bracket();
 
@@ -105,8 +110,9 @@ internal static class Scopes {
 ```
 
 - Commit follows successful work, a failure skips it, and disposal rolls the open transaction back
-- Handle cancellation before commit separately from an ambiguous commit result. Retry an ambiguous write by its persisted operation identity
-- Use `dotnet:languageext` for resource registration and release semantics
+- `use(open)` alone registers `DisposeAsync` for a connection or transaction, which scope end blocks on, so each names its synchronous `Dispose`
+- Nesting order decides what each scope surrounds, timing outside a connection scope measures acquisition and work
+- `Finally` runs on success or failure under the same token. Cancellation can skip cleanup, and `IO.fail` ignores `Finally`
 
 ## [06]-[EXECUTION]
 
@@ -129,4 +135,4 @@ internal static class Quotes {
 - Tuple `Apply` overlaps operands of different types, and `Fork` with `Await` gives each one explicit control
 - `Traverse` under `Option` and `Fin` turns a sequence of outcomes into one outcome, and the identity function swaps nested structures
 - `Eff<RT, A>` exits through `RunAsync(rt)` as `Task<Fin<A>>` on an asynchronous host
-- Await an arbitrary `ValueTask` once. Call `AsTask()` once before sharing or passing it to a combinator needing a repeatable awaitable
+- `ValueTask` values take one await, and `AsTask()` runs once before a second reader or a combinator awaiting more than once

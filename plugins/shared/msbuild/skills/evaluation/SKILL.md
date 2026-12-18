@@ -49,6 +49,7 @@ Import rules:
 - `Sdk.props` appends `UseArtifactsOutputPath.props` to `$(CustomAfterDirectoryBuildProps)`
 - `$(ImportDirectoryBuildProps)` disables the props file and `$(DirectoryBuildPropsPath)` names it, from a global property or environment variable
 - `Directory.Build.props` can set `$(CustomBeforeDirectoryBuildTargets)` and `$(CustomAfterDirectoryBuildTargets)`
+- `Microsoft.NET.Sdk.targets` imports `$(AfterMicrosoftNETSdkTargets)` last, the hook for a file overriding a property SDK targets assign
 
 Files outside the chain:
 - `global.json` `sdk` selects the SDK by `version`, `rollForward`, `allowPrerelease`, and `paths`, with `errorMessage` for resolution failure

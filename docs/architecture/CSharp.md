@@ -16,9 +16,7 @@ Assemblies are the packages .NET references, versions, packs, and hides behind `
 - Products reference libraries and the projects of their own product
 - Assemblies split where a part needs a dependency other consumers must not load (host SDK, UI toolkit, native library, exporter, target framework)
 - Split parts adding a dependency reference the part every consumer loads, which keeps the concept's name
-- Keep provider contracts with the types that state their invariants. Split an `.Abstractions` package when independent implementers need it alone
-- Public contracts describe who owns resources, which operations can perform I/O, and how cancellation and failures reach callers
-- Preserve distinctions across serialization and provider projections, including absent values, guarded writes, and values whose schema another system owns
+- Contracts outside packages implement split into an `.Abstractions` assembly free of implementation dependencies
 - Assemblies that can fail own one reason type, and the generic error over reason types sits in the library owning its capability (diagnostics)
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                                    |
@@ -94,7 +92,7 @@ Public surface is the SDK an outside project reads:
 - `public` marks what consumers name: owner types, their cases, the reason type, and entry operations
 - Interfaces stand for a seam each platform or host implements in full, and a lone implementation is a concrete type
 - Root targets grant `InternalsVisibleTo` to `<Assembly>.Tests`, `<Assembly>.Pure.Tests`, and `<Assembly>.Benchmarks` alone
-- Taraz keeps members accessible to a friend assembly
+- `TRZ3015` folds an `internal` member with one reader into it as `TRZ3001` folds a `private` one, and a member a granted assembly reaches stays
 - Field prefixes (`_camelCase`, `s_camelCase`) are naming, and privacy comes from the modifier
 
 | [INDEX] | [SMELL]                                                                   | [REBUILD]                                                   |
@@ -147,17 +145,17 @@ Names take these forms, with identifier casing from `docs/Naming.md` and test pr
 
 ## [09]-[ENFORCEMENT]
 
-| [INDEX] | [CHECK]        | [REFUSES]                                                 | [SOURCE]                                              |
-| :-----: | :------------- | :-------------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | `IDE0130`      | Namespace departing from its folder                       | `.config/dotnet/.globalconfig` severity               |
-|  [02]   | `IDE0161`      | Block-scoped namespaces                                   | `.editorconfig` `csharp_style_namespace_declarations` |
-|  [03]   | `CA1050`       | Types outside a namespace                                 | `.config/dotnet/.globalconfig` severity               |
-|  [04]   | `CA1034`       | Public nested types other than union cases                | `.config/dotnet/.globalconfig`, suppressor `TRZS1034` |
-|  [05]   | `MA0053`       | Unsealed classes, public ones included                    | `.config/dotnet/.globalconfig` options                |
-|  [06]   | `TRZ3001`      | Private members with one reader                           | `products/developer/roslyn/`                          |
-|  [07]   | `TRZ3015`      | Ungranted internal members with one reader                | `products/developer/roslyn/`                          |
-|  [08]   | `TRZ3014`      | Aliases, except between clashing types of 2 assemblies    | `products/developer/roslyn/`                          |
-|  [09]   | `RS1022`       | Workspaces types reached from analyzer types              | `.config/dotnet/.globalconfig` relaxed validation     |
-|  [10]   | `RS1041`       | Compiler extensions targeting other than `netstandard2.0` | `Microsoft.CodeAnalysis.Analyzers`                    |
-|  [11]   | `RS1043`       | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                    |
-|  [12]   | `boundaries`   | Libraries referencing products, project cycles            | `nx.json` `conformance.rules`                         |
+| [INDEX] | [CHECK]      | [REFUSES]                                                 | [SOURCE]                                              |
+| :-----: | :----------- | :-------------------------------------------------------- | :---------------------------------------------------- |
+|  [01]   | `IDE0130`    | Namespace departing from its folder                       | `.config/dotnet/.globalconfig` severity               |
+|  [02]   | `IDE0161`    | Block-scoped namespaces                                   | `.editorconfig` `csharp_style_namespace_declarations` |
+|  [03]   | `CA1050`     | Types outside a namespace                                 | `.config/dotnet/.globalconfig` severity               |
+|  [04]   | `CA1034`     | Public nested types other than union cases                | `.config/dotnet/.globalconfig`, suppressor `TRZS1034` |
+|  [05]   | `MA0053`     | Unsealed classes, public ones included                    | `.config/dotnet/.globalconfig` options                |
+|  [06]   | `TRZ3001`    | Private members with one reader                           | `products/developer/roslyn/`                          |
+|  [07]   | `TRZ3015`    | Ungranted internal members with one reader                | `products/developer/roslyn/`                          |
+|  [08]   | `TRZ3014`    | Aliases, except between clashing types of 2 assemblies    | `products/developer/roslyn/`                          |
+|  [09]   | `RS1022`     | Workspaces types reached from analyzer types              | `.config/dotnet/.globalconfig` relaxed validation     |
+|  [10]   | `RS1041`     | Compiler extensions targeting other than `netstandard2.0` | `Microsoft.CodeAnalysis.Analyzers`                    |
+|  [11]   | `RS1043`     | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                    |
+|  [12]   | `boundaries` | Libraries referencing products, project cycles            | `nx.json` `conformance.rules`                         |

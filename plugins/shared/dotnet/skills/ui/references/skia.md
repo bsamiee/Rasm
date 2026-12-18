@@ -4,7 +4,7 @@ Covers SkiaSharp beneath a drawn scene, from handle ownership to documents.
 
 ## [01]-[OWNERSHIP]
 
-SkiaSharp types distinguish owned handles, borrowed handles, and values.
+Every `SK*` object wraps a native handle, and its ownership family decides who disposes:
 
 | [INDEX] | [FAMILY]                                                                      | [OWNERSHIP]          | [REUSE]                          |
 | :-----: | :---------------------------------------------------------------------------- | :------------------- | :------------------------------- |
@@ -81,13 +81,12 @@ One draw assembles one program (geometry coverage, clip coverage, shader tree, c
 - `SaveLayer(limit, paint)` allocates an offscreen, `limit` hints the size, and a `ClipRect` bounds it
 - Layer paints apply alpha, color filter, image filter, and blend on `Restore`, and path effects and mask filters belong on the draws inside
 - `SKCanvasSaveLayerRec.Flags`: `InitializeWithPrevious` copies prior pixels, `F16ColorType` makes the layer F16
-- Pass a paint layer's bounds hint through `SaveLayer(SKRect, SKPaint)`. A record binding that returns a pointer to a local bounds value can outlive it
-- Use a saved clip and an unset `SKCanvasSaveLayerRec.Bounds` when a backdrop or layer flags need the record form
+- `SKCanvasSaveLayerRec.Bounds` stays `null`, as a set value marshals a dangling pointer, and the canvas clip bounds the layer
 - `ClipRoundRect` and `ClipPath` take `antialias`, and `ClipRegion` is aliased
-- `LocalClipBounds` inverse-transforms device bounds with an antialias margin. Both bounds are rectangles enclosing the clip
+- `LocalClipBounds` is outset by one pixel under an antialiased clip, and `DeviceClipBounds` is exact
 - Image filter `input` at `null` reads the layer, or the image under `ApplyImageFilter`
 - `cropRect` on a filter equals a `CreateCrop(rect, SKShaderTileMode.Decal, input)` node
-- Select crop and tile mode from the input domain. An output clip restricts compositing but a blur still samples outside it
+- Chains without crop rects read the whole layer per node, and `CreateCrop` with another tile mode extends edges by repeat or clamp
 - `CreateDropShadow` keeps the source, and `CreateDropShadowOnly` omits it for composition under content
 - `CreateBlur` defaults to decal edges
 - `SKMaskFilter.ConvertRadiusToSigma` maps a radius under one pixel to sigma 0
@@ -129,19 +128,18 @@ internal static class Layers {
 
 ## [04]-[RUNTIME_EFFECTS]
 
-Compile an effect at material realization and reuse it across draws. Keep mutable builder storage local to a bind sequence or one owner thread.
-
+Runtime effects compile once into a static builder, each use binds its own uniforms and children, and each SkSL effect kind has its own entry signature and color handling:
 - `BuildShader` compiles `half4 main(float2 p)` returning premultiplied color
 - `BuildColorFilter` expects `half4 main(half4 c)`, and `BuildBlender` expects `half4 main(half4 src, half4 dst)`
 - `Build*` throws `SKRuntimeEffectBuilderException` with the compiler text, and `CreateShader` answers `null` with `out errors`
 - Builders hold zero-initialized uniforms and dispose their `Effect`
-- Match uniform types and arities before writing. A same-size value of the wrong type can write valid bytes with the wrong meaning
+- `Uniforms[name]` copies bytes with no type conversion, and a mismatched size skips the write
 - `Build(localMatrix)` reads the builder's storage, and `Effect.ToShader(uniforms, children, localMatrix)` binds per-use storage
 - Coordinates passed to `main` are shader-local after the local matrix, and image children sample in pixel coordinates through `child.eval(coord)`
 - Destination space is the working space, child inputs convert into it, and plain uniforms stay as written
 - `layout(color)` uniforms are read as unpremultiplied extended sRGB and convert into the working space
 - `toLinearSrgb` and `fromLinearSrgb` move between the working space and linear sRGB, and on an untagged destination both return their input
-- Use `float` for coordinate math and retain `half` for colors when the target precision permits it
+- `float` and `int` are high precision, `half` and `short` medium, and SkSL `for` bounds are constants the compiler unrolls
 - Image shaders return premultiplied color, and `SKImage.ToRawShader` skips conversion and premultiplication for data images
 
 ```csharp
@@ -155,13 +153,12 @@ internal sealed record Desaturation(SKShader Image, float Strength, SKPoint3 Lum
             return half4(mix(c.rgb, half3(dot(c.rgb, {{nameof(Luma)}})), {{nameof(Strength)}}), c.a);
         }
         """;
-    private static readonly SKRuntimeEffect Effect = SKRuntimeEffect.CreateShader(Source, out string? errors)
-        ?? throw new InvalidOperationException(errors);
+    private static readonly SKRuntimeShaderBuilder Builder = SKRuntimeEffect.BuildShader(Source);
 
     public IO<SKShader> Placed(SKMatrix placement) =>
-        (from uniforms in use(() => new SKRuntimeEffectUniforms(Effect) { [nameof(Strength)] = Strength, [nameof(Luma)] = Luma })
-         from children in use(() => new SKRuntimeEffectChildren(Effect) { [nameof(Image)] = Image })
-         select Effect.ToShader(uniforms, children, placement)).Bracket();
+        (from uniforms in use(() => new SKRuntimeEffectUniforms(Builder.Effect) { [nameof(Strength)] = Strength, [nameof(Luma)] = Luma })
+         from children in use(() => new SKRuntimeEffectChildren(Builder.Effect) { [nameof(Image)] = Image })
+         select Builder.Effect.ToShader(uniforms, children, placement)).Bracket();
 }
 ```
 
@@ -177,7 +174,7 @@ Scenes decide per subtree between picture replay, rasterization, and immediate d
 - `SKImage.FromPicture(picture, dimensions, matrix, paint)` is a lazy image rasterized on first use and cached
 - `SKPicture.ToShader(tmx, tmy, filterMode, localMatrix, tile)` tiles a picture as a pattern
 - `Serialize()` and `Deserialize(data)` round-trip within one Skia build
-- Record static runs between animated or edited children so replay retains stacking order without traversing static geometry
+- Live subtrees (animating, edited, timed) draw immediately, and their ancestors replay stable pictures around them under the damage clip
 - `SKNoDrawCanvas` and `SKSurface.CreateNull(width, height)` measure and warm up without pixels
 - `SKRegion` is a run-length rectangle set, and `IsComplex` and `Bounds` tell when to collapse it
 
@@ -202,9 +199,9 @@ Raster and GPU backends differ in snapshot cost, thread affinity, and read-back:
 - `SKSurface.Create(GRContext, GRBackendRenderTarget, origin, colorType, colorspace, props)` wraps a host framebuffer
 - `SKSurface.Create(context, budgeted, info, sampleCount, props)` allocates a GPU offscreen, and its `origin` overload takes `shouldCreateWithMips`
 - `GRContext.GetMaxSurfaceSampleCount(colorType)` bounds `sampleCount`, and a count above it answers `null`
-- Use `Snapshot()` to retain an image. Skia can share its pixels until a later draw, while wrapped storage can require an immediate copy
+- `Snapshot()` shares pixels copy-on-write, and `Snapshot(bounds)` copies a window
 - `SKSurface.Draw(canvas, point, sampling, paint)` blits a retained panel surface onto another canvas without a snapshot
-- Consume `PeekPixels()` before another surface operation. Copy `RequestReadPixels` data inside its callback if it must outlive the callback
+- `PeekPixels()` exposes raster memory until the next canvas call, and `RequestReadPixels(info, srcRect, callback)` reads back asynchronously
 - `SKImage.FromPixels(pixmap, releaseProc)` wraps memory the delegate keeps alive, and `FromPixelCopy` copies
 - `SKImage.FromEncodedData` defers decoding to the first draw on the drawing thread, and `ToRasterImage(ensurePixelData: true)` decodes ahead
 - `SKPixmap.Encode(stream, SKPngEncoderOptions)` and its JPEG and WebP forms take codec settings
@@ -215,13 +212,14 @@ Raster and GPU backends differ in snapshot cost, thread affinity, and read-back:
 - `GRContext` instances pair one-to-one with a GL context or device, calls assume it current on the calling thread, and texture images die with it
 - `PurgeUnusedResources(milliseconds)` evicts after idle, and `ResetContext(state)` runs after the host changed GL state behind Skia
 - `AbandonContext(releaseResources)` handles device loss, and `SKImage.IsValid(context)` goes false after it
-- Check `IsBackendAvailable` before creating a Graphite context. Context creation can still fail for the supplied device and queue
-- Keep each concurrent recording on its own recorder and serialize context operations. Dispose recorders before their context
-- Batch related draws, call `Snap()`, require `InsertRecording` success, then require `Submit()` success before queueing presentation
-- Supply a release callback when wrapping an external texture. Release its backing when Skia and the presentation consumer finish
-- Use `SKGraphiteImageCache` as the recorder's image provider. Reuse by source identity and mip state within the recorder's lifetime
-- `Submit()` queues work. Use `CheckAsyncWorkCompletion` for callbacks and a GPU completion signal for work on another queue
-- Read Graphite surfaces through `SKGraphiteContext.RequestReadPixels`. Submit the read and keep its source live through completion
+- `SKGraphiteContext` is the recording-based GPU backend, and `IsBackendAvailable(SKGraphiteBackend)` tells whether the native build holds it
+- Graphite surfaces draw on one `SKGraphiteRecorder` per thread, `Snap()` closes a recording, and the context inserts and submits it
+- `InsertRecording` and `Submit()` each return success, and presentation queues only after both succeed
+- `Submit()` queues work, `CheckAsyncWorkCompletion` runs finished callbacks, and work on another queue waits on a GPU completion signal
+- Wrapped external textures take a release callback, which frees the backing once Skia and the presentation consumer finish
+- `SKGraphiteImageCache` is the recorder's image provider, reusing images by source identity and mip state for the recorder's lifetime
+- `SKGraphiteContext.RequestReadPixels` reads a Graphite surface, and the source stays live until the read completes
+- Recorders dispose before their context, and context operations from more than one thread serialize
 
 ```csharp
 internal sealed class Gpu(nint device, nint queue) : IDisposable {
@@ -243,7 +241,7 @@ internal sealed class Gpu(nint device, nint queue) : IDisposable {
 ## [07]-[TEXT_PRIMITIVES]
 
 Skia rasterizes glyphs and draws blobs, and a shaping engine supplies glyph ids and positions:
-- Retain `SKTextBlob` for stable runs so draw preparation can reuse the blob identity. Atlas entries identify rasterized glyphs
+- `SKTextBlob` is the immutable run container, and its `UniqueId` keys the GPU glyph atlas, which a blob rebuilt per frame defeats
 - `SKTextBlobBuilder` takes one `SKFont` per run (one typeface, size, and paint style)
 - `AddPositionedRun(glyphs, font, positions)` copies spans in, and `AllocatePositionedRun` exposes `Glyphs` and `Positions` spans to fill
 - Optional `bounds` on an allocated run lets a draw skip when the blob misses the surface, and `SKTextBlob.Bounds` is conservative

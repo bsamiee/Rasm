@@ -49,7 +49,8 @@ tests/
 Harness validators refuse uncategorized benchmarks and jobs with duplicate arguments. `DeterministicLcg` seeds inputs, and `DigestValidator.RequireEqual` compares result digests:
 - Jobs force tier 1, run one launch of at most 20 iterations at 250 ms, and warm up on Metal alone
 - Category `Interface` marks Rhino cases needing a visible window and an awake display
-- On macOS, Rhino cases and workloads returning `Task` or `ValueTask` count the whole process. Use `CpuCounterDiagnoser.ProcessCounters` for synchronous workloads that dispatch to other threads
+- On macOS, Rhino cases and workloads returning `Task` or `ValueTask` count the whole process
+- Synchronous workloads dispatching to other threads use `CpuCounterDiagnoser.ProcessCounters`
 - Cases counted on one thread refuse a run with under 98% of cycles on performance cores
 - Metal cases state command buffers through `MetalGpuDiagnoser.ExpectCommandBuffers`, and a missing or failed buffer fails the case
 
@@ -68,18 +69,18 @@ Harness validators refuse uncategorized benchmarks and jobs with duplicate argum
 
 Runs on macOS hold the machine awake through `caffeinate`, and each report replaces `.artifacts/dotnet/bench/<project>/suite.json`:
 
-| [INDEX] | [METRIC]                                                | [SOURCE]                                           |
-| :-----: | :------------------------------------------------------ | :------------------------------------------------- |
-|  [01]   | `alloc_bytes`, `gen0_collections` to `gen2_collections` | Memory diagnoser                                   |
-|  [02]   | `alloc_count`                                           | EventPipe allocation samples, an estimate          |
-|  [03]   | `work_items`, `lock_contentions`                        | Threading diagnoser                                |
-|  [04]   | `exceptions`                                            | Exception diagnoser, with no growth tolerated      |
-|  [05]   | `instructions`, `cycles`, `energy_nj`                   | macOS CPU counters, plus package energy on Linux when readable |
-|  [06]   | `live_bytes`                                            | `NativeMemoryCollector`, managed live growth       |
-|  [07]   | `footprint_growth_bytes`                                | Footprint change less managed commitment change    |
-|  [08]   | `footprint_bytes`                                       | Memory peak above stage entry                      |
-|  [09]   | `resident_peak_bytes`                                   | Resident set peak during the stage, Linux alone    |
-|  [10]   | `gpu_ns`, `schedule_ns`                                 | `MetalGpuDiagnoser`, GPU run and driver scheduling |
+| [INDEX] | [METRIC]                                                | [SOURCE]                                                     |
+| :-----: | :------------------------------------------------------ | :----------------------------------------------------------- |
+|  [01]   | `alloc_bytes`, `gen0_collections` to `gen2_collections` | Memory diagnoser                                             |
+|  [02]   | `alloc_count`                                           | EventPipe allocation samples, an estimate                    |
+|  [03]   | `work_items`, `lock_contentions`                        | Threading diagnoser                                          |
+|  [04]   | `exceptions`                                            | Exception diagnoser, with no growth tolerated                |
+|  [05]   | `instructions`, `cycles`, `energy_nj`                   | CPU counters on macOS, package energy on Linux when readable |
+|  [06]   | `live_bytes`                                            | `NativeMemoryCollector`, managed live growth                 |
+|  [07]   | `footprint_growth_bytes`                                | Footprint change less managed commitment change              |
+|  [08]   | `footprint_bytes`                                       | Memory peak above stage entry                                |
+|  [09]   | `resident_peak_bytes`                                   | Resident set peak during the stage, Linux alone              |
+|  [10]   | `gpu_ns`, `schedule_ns`                                 | `MetalGpuDiagnoser`, GPU run and driver scheduling           |
 
 `NativeMemoryCollector` runs in the final launch and samples memory after a full collection at both ends of the stage, resetting the high-water mark after the first sample. macOS reads physical footprint, Linux reads resident set size through a writable `/proc/self/clear_refs`, and other platforms report `live_bytes` alone.
 

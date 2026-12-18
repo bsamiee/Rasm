@@ -282,7 +282,7 @@ internal closed record Order {
 |  [12]   | `object?` subject or eager error argument                                | Generic error case under a lazy `guard`                     |
 |  [13]   | Ternary or `if` on a comparison, or an `Epsilon` clamp hiding one        | Relational pattern arm, `guard`, or decision table          |
 |  [14]   | Nested one-arm `x switch { var y => … }`, early `return` in a `Bind`     | Query `let` and `guard`                                     |
-|  [15]   | DTO, options, or patch with identical schema and update semantics        | Owner's converters and `with`                                |
+|  [15]   | DTO, options, or patch record restating an owner                         | Owner's converters, `with`, or a generated mapping          |
 |  [16]   | Interface and class per strategy                                         | Smart enum item delegate                                    |
 |  [17]   | Lambda mutating captured state                                           | `Fold` or `Scan` state, `Atom.Swap`                         |
 |  [18]   | `option.Case is T held` reading an `Option` through `object?`            | `Filter`, `Map`, `IfNone`, or `Match` on the `Option`       |
