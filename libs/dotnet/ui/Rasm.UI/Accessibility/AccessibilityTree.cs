@@ -84,14 +84,15 @@ public closed record AccessibilityNotice {
     internal static Seq<AccessibilityNotice> Between(Key pane, AccessibilityTree was, AccessibilityTree now, QuantityFormat format) {
         HashMap<Key, AccessibilityNode> prior = toHashMap(was.Flattened.Map(static node => (node.Key, node)));
         Seq<(Option<AccessibilityNode> From, AccessibilityNode To)> shown = now.Flattened.Map(node => (From: prior.Find(node.Key), To: node)).Strict();
+        bool rearranged = prior.Count != shown.Count || was.Roots.Map(static node => node.Key) != now.Roots.Map(static node => node.Key)
+            || shown.Exists(static pair => pair.From.ForAll(before => before.Frame != pair.To.Frame || before.Role != pair.To.Role
+                || before.Children.Map(static node => node.Key) != pair.To.Children.Map(static node => node.Key)));
         return (from pair in shown
                 from before in pair.From.ToSeq()
                 from change in toSeq(ElementChange.Items)
                 where change.Differs(before, pair.To)
                 select (AccessibilityNotice)new Changed(pair.To.Key, change))
-            + (prior.Count != shown.Count || was.Roots.Map(static node => node.Key) != now.Roots.Map(static node => node.Key)
-                || shown.Exists(static pair => pair.From.ForAll(before => before.Frame != pair.To.Frame || before.Role != pair.To.Role
-                    || before.Children.Map(static node => node.Key) != pair.To.Children.Map(static node => node.Key)))) switch {
+            + rearranged switch {
                 true => Seq<AccessibilityNotice>(new LayoutChanged(pane)),
                 false => [],
             }
@@ -107,15 +108,15 @@ public closed record AccessibilityNotice {
 file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open) {
     private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered).Strict();
 
-    private HashMap<Key, Seq<Seq<Key>>> Labels => field ??= toHashMap(Tree.Layout.Preorder
+    private readonly Lazy<HashMap<Key, Seq<Seq<Key>>>> _labels = new(() => toHashMap(Tree.Layout.Preorder
         .Choose(static layout => layout.View.Spoken.LabelledBy).Distinct()
-        .Map(key => (key, Tree.Layout.Preorder.Map(static layout => layout.Path).Filter(key.Ends).Strict())));
+        .Map(key => (key, Tree.Layout.Preorder.Map(static layout => layout.Path).Filter(key.Ends).Strict()))));
 
-    private HashSet<Seq<Key>> Captions => field ??= toHashSet(Tree.Layout.Preorder.Choose(layout =>
-        layout.View.Spoken.LabelledBy.Bind(label => Caption(layout.Path, label))));
+    private Lazy<HashSet<Seq<Key>>> Captions => field ??= new(() => toHashSet(Tree.Layout.Preorder.Choose(layout =>
+        layout.View.Spoken.LabelledBy.Bind(label => Caption(layout.Path, label)))));
 
     private Option<Seq<Key>> Caption(Seq<Key> source, Key label)
-        => Labels.Find(label).Bind(paths => paths.Find(path => path.Last != Some(label))
+        => _labels.Value.Find(label).Bind(paths => paths.Find(path => path.Last != Some(label))
             || toSeq(paths.MaxItemsBy(path => source.AsSpan().CommonPrefixLength(path.AsSpan()))).Head);
 
     internal Trampoline<Seq<AccessibilityNode>> Projected(Seq<LayoutNode> layouts, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner, bool absorbed, Accessible inherited)
@@ -149,7 +150,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                 Orientation = scroller.Axis,
             }).IfNone(Accessible.Derived), []),
             View.Text { Content: var content } when plain && !Masked(layout)
-                => (path, layout.Path.Inits.Exists(Captions.Contains)
+                => (path, layout.Path.Inits.Exists(Captions.Value.Contains)
                     ? Accessible.Derived with { Role = AccessRole.Text, Value = Some<AccessValue>(new AccessValue.Text(content)) }
                     : Accessible.Derived with { Role = AccessRole.Text, Label = content }, []),
             View.Glyph or View.Image when plain => (path, layout.View.Spoken.Label
