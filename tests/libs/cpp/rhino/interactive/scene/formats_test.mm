@@ -15,6 +15,7 @@
 #include <ranges>
 #include <ratio>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -169,12 +170,17 @@ TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduati
             == std::wstring{expected.Array()});
 }
 
-TEST_CASE_METHOD(test::Headless_document, "Fractional-inch labels retain the denominator of a binary step", "[rhino][format]") {
+TEST_CASE_METHOD(test::Headless_document, "Fractional labels retain the denominator of a binary step in displayed units", "[rhino][format]") {
     REQUIRE(ready());
-    const auto [step, value, fraction] = GENERATE(table<double, double, const wchar_t*>({{1.0 / 8.0, 11.0 / 8.0, L"1 3/8"}, {0.2, 0.6, L"19/32"}}));
+    const auto [mode, model, step, value, rounded, fraction] = GENERATE(table<ON::OBSOLETE_DistanceDisplayMode, ON::LengthUnitSystem, double, double, double, const wchar_t*>(
+        {{ON::OBSOLETE_DistanceDisplayMode::Fractional, ON::LengthUnitSystem::Inches, 1.0 / 8.0, 11.0 / 8.0, 11.0 / 8.0, L"1 3/8"},
+            {ON::OBSOLETE_DistanceDisplayMode::Fractional, ON::LengthUnitSystem::Centimeters, 0.2, 0.6, 19.0 / 32.0, L"19/32"},
+            {ON::OBSOLETE_DistanceDisplayMode::FeetInches, ON::LengthUnitSystem::Feet, 1.0 / 8.0, 5.24, 5.25, L"5 1/4"},
+            {ON::OBSOLETE_DistanceDisplayMode::FeetInches, ON::LengthUnitSystem::Millimeters, 1.0 / 8.0, 5.24, 5.25, L"5 1/4"}}));
+    const double scale = mode == ON::OBSOLETE_DistanceDisplayMode::FeetInches ? ON::UnitScale(ON::LengthUnitSystem::Inches, model) : 1.0;
     ON_3dmUnitsAndTolerances units{document->Properties().ModelUnitsAndTolerances()};
-    units.m_unit_system = ON_UnitSystem{ON::LengthUnitSystem::Inches};
-    units.SetDistanceDisplayMode(ON::OBSOLETE_DistanceDisplayMode::Fractional);
+    units.m_unit_system = model;
+    units.SetDistanceDisplayMode(mode);
     document->Properties().SetModelUnitsAndTolerances(units);
     Rows rows{};
     rows.formats = {
@@ -190,9 +196,12 @@ TEST_CASE_METHOD(test::Headless_document, "Fractional-inch labels retain the den
             .reserved = {}}
     };
     rows.strings = {{key_of({}), ON_wString{}}};
-    const std::wstring label{tick_writer_of(rows, {.step = step, .marks = {}, .format = 0U, .reserved = 0U}, *document)({.value = value, .index = 0.0}).Array()};
+    const ON_wString label = tick_writer_of(rows, {.step = step * scale, .marks = {}, .format = 0U, .reserved = 0U}, *document)({.value = value * scale, .index = 0.0});
     CAPTURE(step, value, label);
-    REQUIRE(label.starts_with(std::wstring{fraction} + L" "));
+    CHECK(std::wstring_view{label}.contains(fraction));
+    const auto parsed = parse(rows, rows.formats.front(), label, *document);
+    REQUIRE(parsed.has_value());
+    CHECK_THAT(*parsed, Catch::Matchers::WithinAbs(rounded * scale, ON_ZERO_TOLERANCE));
 }
 
 TEST_CASE("Only regularly spaced item labels wrap at the ends of the scale", "[rhino][format]") {
