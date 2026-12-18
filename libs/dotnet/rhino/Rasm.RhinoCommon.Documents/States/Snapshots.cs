@@ -5,7 +5,6 @@ using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
@@ -94,14 +93,9 @@ public sealed unsafe class Snapshots : NamedTable {
 
     protected internal override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
         => IO.lift(() => (SnapshotName.Validated(entry.Name), SnapshotName.Validated(name)).Apply(static (current, renamed) => (Current: current, Renamed: renamed)).As())
-            .Bind(names => Ran(
-                doc,
-                () => Native.Sent(names.Renamed, renamed => Applied(doc, names.Current, rhino_snapshot_change_kind.rename, new rhino_snapshot_change_data { renamed = renamed })),
-                held => (Present(held, names.Current), Fault.Unless(held.ForAll(stored => names.Renamed != stored), RhinoReason.Taken, names.Renamed))
-                    .Apply((_, _) => Calls.Quoted($"_-Snapshots _Rename {names.Current} {names.Renamed} _Enter"))
-                    .As()
-                    .Flatten()))
-            .Map(static _ => NamedWrite.Undoable);
+            .Bind(names => Present(doc, names.Current) >> Calls.Accepted(() => doc.Snapshots.Rename(names.Current, names.Renamed)))
+            .Map(static _ => NamedWrite.Undoable)
+            .OnMainThread;
 
     protected internal override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name) => IO.lift(() => Filed(file, entry.Name).Map(snapshot => snapshot.Name = name)).Map(unit);
 
@@ -133,29 +127,17 @@ public sealed unsafe class Snapshots : NamedTable {
     // --- [CHANGES]
 
     internal static IO<Unit> Saved(RhinoDoc doc, SnapshotName name, Option<Seq<Guid>> clients)
-        => Ran(
-            doc,
-            () => Selected(clients, selected => Applied(doc, name, rhino_snapshot_change_kind.save, new rhino_snapshot_change_data { clients = selected })),
-            held => Fault.Unless(clients.IsNone, RhinoReason.Unsupported, (name, Clients: clients)).Bind(_ => held.Exists(stored => name == stored)
-                ? Calls.Quoted($"_-Snapshots _Save _Parameters=_All {name} _Yes _Enter")
-                : Calls.Quoted($"_-Snapshots _Save _Parameters=_All {name} _Enter")));
+        => Calls.Accepted(() => clients.Match(
+            Some: selected => doc.Snapshots.Save(name, selected),
+            None: () => doc.Snapshots.Save(name))).OnMainThread;
 
     internal static IO<Unit> Restored(RhinoDoc doc, SnapshotName name, Option<Seq<Guid>> clients, bool animate = false, bool warnUnsaved = false)
-        => Ran(
-            doc,
-            () => Selected(clients, selected => Applied(doc, name, rhino_snapshot_change_kind.restore, new rhino_snapshot_change_data {
-                clients = selected with { animates = animate, warns_unsaved = warnUnsaved },
-            })),
-            held => from supported in Fault.Unless(clients.IsNone && !warnUnsaved, RhinoReason.Unsupported, (name, Clients: clients, WarnUnsaved: warnUnsaved))
-                    from present in Present(held, name)
-                    from script in Calls.Quoted($"_-Snapshots _Restore {name} _Enter _Enter")
-                    select script);
+        => (Present(doc, name) >> Calls.Accepted(() => clients.Match(
+            Some: selected => doc.Snapshots.Restore(name, selected, skipAnimation: !animate, skipUnsavedModelWarning: !warnUnsaved),
+            None: () => doc.Snapshots.Restore(name, skipAnimation: !animate, skipUnsavedModelWarning: !warnUnsaved)))).OnMainThread;
 
     private static IO<Unit> Deleted(RhinoDoc doc, SnapshotName name)
-        => Ran(
-            doc,
-            () => Applied(doc, name, rhino_snapshot_change_kind.delete, default),
-            held => Present(held, name).Bind(_ => Calls.Quoted($"_-Snapshots _Delete {name} _Enter")));
+        => (Present(doc, name) >> Calls.Accepted(() => doc.Snapshots.Delete(name))).OnMainThread;
 
     public static IO<Unit> Edit(TableSource source, SnapshotName name, SnapshotEdit edit)
         => (source, edit) switch {
@@ -166,34 +148,31 @@ public sealed unsafe class Snapshots : NamedTable {
                     : texts.Values))
                 .Uninterrupted,
             (RhinoDoc doc, SnapshotEdit.Texts texts) => ValidateTexts(texts.Values)
-                .Bind(_ => iff(IO.lift(static () => Native.Available), IO.lift(() => Texted(doc, name, texts)), Scripted(doc, name, texts)).As())
+                .Bind(_ => iff(IO.lift(static () => Native.Available), IO.lift(() => Texted(doc, name, texts)), Written(doc, name, texts)).As())
                 .OnMainThread,
             (File3dm file, SnapshotEdit.ClientEnabled client) =>
                 IO.lift(() => Filed(file, name)).Bind(snapshot => Calls.Accepted(() => snapshot.EnableClient(client.Id, client.Enabled))),
             (File3dm file, SnapshotEdit.Order order) => IO.lift(() => Filed(file, name).Map(snapshot => snapshot.Order = order.Position)).Map(unit),
             (File3dm, SnapshotEdit.ClientPartialRestore or SnapshotEdit.ClientData) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Edit: edit, Source: typeof(File3dm)))),
             (RhinoDoc doc, SnapshotEdit.ClientEnabled client) => ClientState(
-                doc, name, client.Id, nameof(SnapshotEdit.ClientEnabled), static held => Some(held.Enabled),
-                static (id, next) => new rhino_snapshot_client_state { client = id, states_enabled = true, enabled = next }, client.Enabled),
+                doc, nameof(SnapshotEdit.ClientEnabled), Present(doc, name) >> IO.lift(() =>
+                    Fault.Unless(doc.Snapshots.GetClientIds(name).Contains(client.Id), RhinoReason.Missing, client.Id)
+                        .Map(_ => doc.Snapshots.IsClientEnabled(name, client.Id))),
+                next => Calls.Accepted(() => doc.Snapshots.EnableClient(name, client.Id, next)), client.Enabled),
             (RhinoDoc doc, SnapshotEdit.ClientPartialRestore client) => ClientState(
-                doc, name, client.Id, nameof(SnapshotEdit.ClientPartialRestore), static held => held.PartialRestore,
-                static (id, next) => new rhino_snapshot_client_state { client = id, states_partial = true, partial = next }, client.PartialRestore),
+                doc, nameof(SnapshotEdit.ClientPartialRestore), IO.lift(() => Clients(doc, name).Bind(clients =>
+                    Conversions.Required(clients.Find(row => row.Id == client.Id).Bind(static row => row.PartialRestore), subject: client.Id))),
+                next => IO.lift(() => Applied(doc, name, rhino_snapshot_change_kind.client_partial_restore, new rhino_snapshot_change_data {
+                    client_partial_restore = new rhino_snapshot_client_partial_restore { client = client.Id, partial = next },
+                })), client.PartialRestore),
             (RhinoDoc doc, SnapshotEdit.ClientData { Id: var id, Data: var data }) => IO.lift(() => Native.Pinned(data, bytes => Applied(
                 doc, name, rhino_snapshot_change_kind.client_data,
                 new rhino_snapshot_change_data { client_data = new rhino_snapshot_client_data { client = id, data = bytes, length = (nuint)data.Length } }))).OnMainThread,
             (RhinoDoc, SnapshotEdit.Order) => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Edit: edit, Source: typeof(RhinoDoc)))),
         };
 
-    private static IO<Unit> ClientState(
-        RhinoDoc doc, SnapshotName name, Guid id, string label, Func<SnapshotClient, Option<bool>> read, Func<Guid, bool, rhino_snapshot_client_state> state, bool value)
-        => (from clients in IO.lift(() => Clients(doc, name))
-            from current in IO.lift(() => Conversions.Required(clients.Find(row => row.Id == id), subject: id))
-            from prior in IO.lift(() => Conversions.Required(read(current), subject: (label, id)))
-            from changed in unless(prior == value, UndoRecords.Write(
-                    doc, label, IO.pure(prior),
-                    next => IO.lift(() => Applied(doc, name, rhino_snapshot_change_kind.client_state, new rhino_snapshot_change_data { client_state = state(id, next) })),
-                    value)).As()
-            select changed).Uninterrupted.OnMainThread;
+    private static IO<Unit> ClientState(RhinoDoc doc, string label, IO<bool> read, Func<bool, IO<Unit>> write, bool value)
+        => read.Bind(prior => unless(prior == value, UndoRecords.Write(doc, label, IO.pure(prior), write, value)).As()).Uninterrupted.OnMainThread;
 
     // --- [TEXT]
 
@@ -205,30 +184,14 @@ public sealed unsafe class Snapshots : NamedTable {
     private static HashMap<EqStringOrdinalIgnoreCase, string, string> Retained(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> values)
         => toHashMap<EqStringOrdinalIgnoreCase, string, string>(values.ToSeq().Choose(static row => row.Value.Map(value => (row.Key, value))));
 
-    private static IO<Unit> Scripted(RhinoDoc doc, SnapshotName name, SnapshotEdit.Texts edit)
-        => from open in IO.lift(() => Calls.Scripted(doc))
-           from present in IO.lift(() => Present(Conversions.Rows(open.Snapshots.Names), name))
-           from changes in edit.Replaces
-               ? Stored(open, name).Map(held => UserText.Replacing(held, Retained(edit.Values)).ToSeq()
-                   .Filter(row => held.Find(row.Key) != row.Value).Strict())
-               : IO.pure(edit.Values.ToSeq())
-           from scripts in IO.lift(changes.Traverse(row => row.Value.Match(
-               Some: value => Calls.Quoted($"_-Snapshots _UserText {name} _Set {row.Key} {value} _Enter _Enter"),
-               None: () => Calls.Quoted($"_-Snapshots _UserText {name} _Set {row.Key} _Enter _Enter _Enter"))).As())
-           from written in when(!scripts.IsEmpty, Calls.Script(open, string.Join(' ', scripts))).As()
-           select written;
-
-    private static IO<HashMap<EqStringOrdinalIgnoreCase, string, string>> Stored(RhinoDoc doc, SnapshotName name)
-        => (from folder in Scopes.Acquired(IO.lift(static () => Directory.CreateTempSubdirectory()),
-                static folder => IO.lift(() => folder.Delete(recursive: true)))
-            from file in IO.lift(() => FilePath.From(Path.Join(folder.FullName, Path.GetRandomFileName())))
-            let path = file.With(ModelFormat.Extension)
-            let format = ModelFormat.Default with { RenderMeshes = false, PreviewImage = false, Bitmaps = false, History = false, PlugInData = true, Backups = None }
-            from written in Exchange.Write(doc, new WriteTarget.Copy(path), format)
-            from texts in Archives.Use(new ArchiveSource.Located(path) {
-                Filter = Some((File3dm.TableTypeFilter.Settings | File3dm.TableTypeFilter.UserTable, File3dm.ObjectTypeFilter.None)),
-            }, archive => IO.lift(() => Filed(archive.Model, name).Map(static snapshot => UserText.Of(snapshot.GetUserStrings()))))
-            select texts).Bracket();
+    private static IO<Unit> Written(RhinoDoc doc, SnapshotName name, SnapshotEdit.Texts edit)
+        => (from present in Present(doc, name)
+            from held in IO.lift(() => UserText.Of(doc.Snapshots.GetUserStrings(name)))
+            let edits = edit.Replaces ? UserText.Replacing(held, Retained(edit.Values)) : edit.Values
+            from written in edits.ToSeq().Filter(row => held.Find(row.Key) != row.Value).Traverse(row => Calls.Accepted(() => row.Value.Match(
+                Some: value => doc.Snapshots.SetUserString(name, row.Key, value),
+                None: () => doc.Snapshots.DeleteUserString(name, row.Key)))).As()
+            select unit).Uninterrupted;
 
     private static Fin<Unit> Texted(RhinoDoc doc, SnapshotName name, SnapshotEdit.Texts edit) {
         Seq<(string Key, Option<string> Value)> texts = edit.Values.ToSeq();
@@ -272,10 +235,7 @@ public sealed unsafe class Snapshots : NamedTable {
     private static Fin<SnapshotFacts> Facts(RhinoDoc doc, string raw, int order)
         => from name in SnapshotName.Validated(raw)
            from clients in Clients(doc, name)
-           from texts in Requested<rhino_text_pair, HashMap<EqStringOrdinalIgnoreCase, string, string>>(doc, name,
-               new() { kind = rhino_snapshot_read_kind.texts }, static pairs => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
-                   LanguageExt.Seq.createRange(pairs).Map(static pair => (Native.Text(pair.key), Native.Text(pair.value)))))
-           select new SnapshotFacts(name, order, clients, texts, (width, height) => Thumbnail(doc, name, width, height));
+           select new SnapshotFacts(name, order, clients, UserText.Of(doc.Snapshots.GetUserStrings(name)), (width, height) => Thumbnail(doc, name, width, height));
 
     public static IO<ViewportInfo> Camera(RhinoDoc doc, SnapshotName name)
         => Scopes.Transfer(static () => new ViewportInfo(), camera => IO.lift(() => Native.Sent(name, title => Native.Value<byte>(
@@ -317,30 +277,15 @@ public sealed unsafe class Snapshots : NamedTable {
 
     // --- [ARMS]
 
-    private static IO<Unit> Ran(RhinoDoc doc, Func<Fin<Unit>> native, Func<Seq<string>, Fin<string>> script)
-        => iff(
-                IO.lift(static () => Native.Available),
-                IO.lift(native),
-                IO.lift(() => script(Conversions.Rows(doc.Snapshots.Names))).Bind(text => Calls.Script(doc, text)))
-            .As()
-            .OnMainThread;
-
     private static Fin<Unit> Applied(RhinoDoc doc, SnapshotName name, rhino_snapshot_change_kind kind, rhino_snapshot_change_data data)
         => Native.Sent(name, title => Native.Value<byte>(name, _ => {
             rhino_snapshot_change change = new() { name = title, kind = kind, data = data };
             return DocumentNative.rhino_snapshot_change_apply(doc.RuntimeSerialNumber, &change);
         })).Map(static _ => unit);
 
-    private static Fin<Unit> Selected(Option<Seq<Guid>> clients, Func<rhino_snapshot_restore, Fin<Unit>> apply) {
-        Guid[] ids = [.. clients.IfNone([])];
-        return Native.Pinned<Guid, Fin<Unit>>(ids, held => apply(new rhino_snapshot_restore {
-            clients = held, count = (nuint)ids.Length, selected_clients = clients.IsSome,
-        }));
-    }
-
     private static Fin<File3dmNamedSnapshot> Filed(File3dm file, string name) => Optional(file.AllNamedSnapshots.FindName(name)).ToFin(Table.Missing(name));
 
-    private static Fin<Unit> Present(Seq<string> names, SnapshotName name) => Fault.Unless(names.Exists(stored => name == stored), RhinoReason.Missing, name);
+    private static IO<Unit> Present(RhinoDoc doc, SnapshotName name) => IO.lift(() => Fault.Unless(doc.Snapshots.Contains(name), RhinoReason.Missing, name));
 }
 
 file sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, SnapshotName name) : StoreInterpreter(now) {

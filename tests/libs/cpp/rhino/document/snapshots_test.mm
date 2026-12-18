@@ -16,8 +16,13 @@ TEST_CASE_METHOD(test::Headless_document, "Snapshot names distinguish invalid in
     const auto [count, expected] = GENERATE(table<std::size_t, rhino_status>({{0UZ, rhino_status_invalid}, {1UZ, rhino_status_missing}, {3UZ, rhino_status_invalid}}));
     CAPTURE(count);
     const rhino_text name{.units = units.data(), .count = count};
-    const rhino_snapshot_request request{.name = name, .client = {}, .width = 0, .height = 0, .kind = rhino_snapshot_read_kind_texts, .reserved = 0U};
-    const rhino_snapshot_change change{.name = name, .kind = rhino_snapshot_change_kind_delete, .reserved = 0U, .data = {}};
+    const rhino_snapshot_request request{.name = name, .client = {}, .width = 0, .height = 0, .kind = rhino_snapshot_read_kind_clients, .reserved = 0U};
+    const rhino_snapshot_change change{
+        .name = name,
+        .kind = rhino_snapshot_change_kind_client_partial_restore,
+        .reserved = 0U,
+        .data = {.client_partial_restore = {.client = {}, .partial = false, .reserved = {}}},
+    };
     unsigned deliveries{};
     const rhino_rows rows{.context = &deliveries, .receive = [](void* context, const void*, std::size_t) static { ++*static_cast<unsigned*>(context); }};
     ON_Viewport camera;

@@ -16,32 +16,18 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum rhino_snapshot_change_kind : uint32_t {
-    rhino_snapshot_change_kind_save,
-    rhino_snapshot_change_kind_restore,
-    rhino_snapshot_change_kind_rename,
-    rhino_snapshot_change_kind_delete,
     rhino_snapshot_change_kind_texts,
     rhino_snapshot_change_kind_client_data,
-    rhino_snapshot_change_kind_client_state
+    rhino_snapshot_change_kind_client_partial_restore
 } rhino_snapshot_change_kind;
 
 typedef enum rhino_snapshot_read_kind : uint32_t {
     rhino_snapshot_read_kind_clients,
     rhino_snapshot_read_kind_client_data,
-    rhino_snapshot_read_kind_texts,
     rhino_snapshot_read_kind_thumbnail
 } rhino_snapshot_read_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-typedef struct rhino_snapshot_restore {
-    const rhino_uuid* _Nullable clients;
-    size_t count;
-    bool selected_clients;
-    bool animates;
-    bool warns_unsaved;
-    uint8_t reserved[5];
-} rhino_snapshot_restore;
 
 typedef struct rhino_snapshot_texts {
     const rhino_text_pair* _Nullable pairs;
@@ -56,21 +42,16 @@ typedef struct rhino_snapshot_client_data {
     size_t length;
 } rhino_snapshot_client_data;
 
-typedef struct rhino_snapshot_client_state {
+typedef struct rhino_snapshot_client_partial_restore {
     rhino_uuid client;
-    bool states_enabled;
-    bool enabled;
-    bool states_partial;
     bool partial;
-    uint8_t reserved[4];
-} rhino_snapshot_client_state;
+    uint8_t reserved[7];
+} rhino_snapshot_client_partial_restore;
 
 typedef union rhino_snapshot_change_data {
-    rhino_snapshot_restore clients;
-    rhino_text renamed;
     rhino_snapshot_texts texts;
     rhino_snapshot_client_data client_data;
-    rhino_snapshot_client_state client_state;
+    rhino_snapshot_client_partial_restore client_partial_restore;
 } rhino_snapshot_change_data;
 
 typedef struct rhino_snapshot_change {

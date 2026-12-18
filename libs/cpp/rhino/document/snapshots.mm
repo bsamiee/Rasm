@@ -23,7 +23,6 @@
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
@@ -66,12 +65,6 @@ auto clients_in(const CRhinoDocProperties& properties, const ON_wString& name) -
 
 // --- [CHANGES]
 
-auto clients_of(const rhino_snapshot_restore& stated) -> std::expected<std::optional<ON_SimpleArray<ON_UUID>>, values::Rhino_error> {
-    return values::decode_optional(stated.selected_clients ? std::optional<const rhino_snapshot_restore&>{stated} : std::nullopt, [](const rhino_snapshot_restore& held) static {
-        return values::elements_of(held.clients, held.count).and_then([](std::span<const rhino_uuid> ids) static { return values::simple_array_of(ids, std::bit_cast<ON_UUID, rhino_uuid>); });
-    });
-}
-
 auto texts_of(const rhino_snapshot_texts& edits) -> std::expected<std::vector<Snapshot_text>, values::Rhino_error> {
     return values::elements_of(edits.pairs, edits.count).and_then([](std::span<const rhino_text_pair> pairs) static {
         return values::traverse(pairs, [](const rhino_text_pair& pair) static {
@@ -102,31 +95,6 @@ auto change_snapshot(const std::expected<std::reference_wrapper<CRhinoDocPropert
     const auto on_snapshot = [&](std::invocable<CRhinoDocProperties&> auto act) { return properties.and_then(saved_as(name)).and_then(act); };
     return values::visit_enumerator(change.kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_save>) {
-                return clients_of(change.data.clients).and_then([&](const auto& clients) {
-                    return properties.and_then([&](CRhinoDocProperties& held) { return accepted(clients ? held.SaveSnapshot(name, *clients) : held.SaveSnapshot(name)); });
-                });
-            },
-            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_restore>) {
-                const auto& stated = change.data.clients;
-                return clients_of(stated).and_then([&](const auto& clients) {
-                    return on_snapshot([&](CRhinoDocProperties& held) {
-                        return accepted(clients ? held.RestoreSnapshot(name, *clients, !stated.animates, !stated.warns_unsaved) : held.RestoreSnapshot(name, !stated.animates, !stated.warns_unsaved));
-                    });
-                });
-            },
-            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_rename>) {
-                return nonempty_text(change.data.renamed).and_then([&](const ON_wString& renamed) {
-                    return on_snapshot([&](CRhinoDocProperties& held) {
-                        return accepted(!held.SnapshotLookUp(renamed) && (held.RenameSnapshot(name, renamed) || [&] {
-                            ON_ClassArray<ON_wString> names;
-                            held.SnapshotNames(names);
-                            return std::ranges::any_of(names, [&renamed](const ON_wString& stored) { return stored.EqualOrdinal(renamed, false); }) && !held.SnapshotLookUp(name);
-                        }()));
-                    });
-                });
-            },
-            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_delete>) { return on_snapshot([&](CRhinoDocProperties& held) { return accepted(held.DeleteSnapshot(name)); }); },
             [&](magic_enum::enum_constant<rhino_snapshot_change_kind_texts>) {
                 const auto& stated = change.data.texts;
                 return texts_of(stated).and_then([&](const auto& edits) { return on_snapshot([&](CRhinoDocProperties& held) { return write_texts(held, name, edits, stated.replaces); }); });
@@ -140,13 +108,10 @@ auto change_snapshot(const std::expected<std::reference_wrapper<CRhinoDocPropert
                     });
                 });
             },
-            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_client_state>) {
-                const auto& stated = change.data.client_state;
-                const auto client = std::bit_cast<ON_UUID>(stated.client);
+            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_client_partial_restore>) {
+                const auto& stated = change.data.client_partial_restore;
                 return on_snapshot([&](CRhinoDocProperties& held) {
-                    return accepted(!stated.states_enabled || held.SnapshotsEnableClient(name, client, stated.enabled)).and_then([&] {
-                        return accepted(!stated.states_partial || held.SnapshotsEnableClientForPartialRestore(name, client, stated.partial));
-                    });
+                    return accepted(held.SnapshotsEnableClientForPartialRestore(name, std::bit_cast<ON_UUID>(stated.client), stated.partial));
                 });
             }
         });
@@ -210,15 +175,6 @@ extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snaps
                         [&](magic_enum::enum_constant<rhino_snapshot_read_kind_client_data>) {
                             return snapshot.and_then([&](const CRhinoDocProperties& properties) { return client_bytes(properties, name, std::bit_cast<ON_UUID>(asked.client)); })
                                 .transform([&receiver](const auto& bytes) { values::deliver(receiver, bytes); });
-                        },
-                        [&](magic_enum::enum_constant<rhino_snapshot_read_kind_texts>) {
-                            return snapshot.transform([&](const CRhinoDocProperties& properties) {
-                                ON_ClassArray<ON_UserString> strings;
-                                properties.SnapshotsGetUserStrings(name, strings);
-                                values::deliver(receiver, strings | std::views::transform([&texts](const ON_UserString& held) {
-                                    return rhino_text_pair{.key = texts.view(held.m_key), .value = texts.view(held.m_string_value)};
-                                }) | std::ranges::to<std::vector>());
-                            });
                         },
                         [&](magic_enum::enum_constant<rhino_snapshot_read_kind_thumbnail>) {
                             CRhinoDib image;
