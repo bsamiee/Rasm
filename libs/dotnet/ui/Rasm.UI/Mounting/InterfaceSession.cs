@@ -139,6 +139,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     public IO<SessionState> Shown => IO.lift(() => Volatile.Read(ref _held).State);
 
+    public IO<(SessionView View, SolvedTheme Theme, Option<Key> Hovered)> Observed
+        => IO.lift(() => Volatile.Read(ref _held)).Map(static held => (held.View, held.Mount.Theme, held.State.Hovered));
+
     public Source<SessionState> Changed => _changes.Source;
 
     public IO<Mount> Mounted => IO.lift(() => Volatile.Read(ref _held).Mount);

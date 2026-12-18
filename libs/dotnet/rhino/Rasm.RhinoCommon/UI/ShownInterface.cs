@@ -74,13 +74,12 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from session in use(declared.Interface.Open(host, store, dock.Layout, declared.Clock))
            from seated in opened.SwapIO(_ => Some(host))
            let refresh =
-               from mount in session.Mounted
-               from next in session.Shown
-               let current = new SessionView(mount.Stage, next.Layout.Panel, next.Layout.Tool, next.Hidden) { Spot = next.Spot }
-               let positions = host.Positions(mount.Stage)
+               from next in session.Observed
+               let current = next.View
+               let positions = host.Positions(current.Stage)
                from positioned in controls.SwapMaybeIO(prior => Conversions.Present(prior != positions, positions))
                let placed = view.Value.Exists(previous => previous.Panel != current.Panel)
-               from themed in theme.SwapMaybeIO(prior => Conversions.Present(!prior.Exists(solved => ReferenceEquals(solved, mount.Theme)), Some(mount.Theme)))
+               from themed in theme.SwapMaybeIO(prior => Conversions.Present(!prior.Exists(solved => ReferenceEquals(solved, next.Theme)), Some(next.Theme)))
                from viewed in view.SwapMaybeIO(prior => Conversions.Present(prior != Some(current), Some(current)))
                from highlighted in hover.SwapMaybeIO(prior => Conversions.Present(prior != next.Hovered, next.Hovered))
                from applied in when(placed, dock.Apply(current.Panel)).As()
