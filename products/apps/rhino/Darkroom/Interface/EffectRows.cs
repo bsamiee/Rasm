@@ -35,8 +35,8 @@ namespace Darkroom.Interface;
 
 [SmartEnum]
 internal sealed partial class Slider {
-    public static readonly Slider Proof = new(25f, 25f, 25f, false);
-    public static readonly Slider Plain = new(15f, 7f, 15f, true);
+    public static readonly Slider Proof = new(25f, 25f, 25f, filled: false);
+    public static readonly Slider Plain = new(15f, 7f, 15f, filled: true);
 
     public float Height { get; }
     public float Depth { get; }
@@ -293,16 +293,14 @@ internal static class EffectRows {
     private static readonly StyleRole s_open = new();
     private static readonly StyleRole s_dot = new();
 
-    private static readonly Rasm.UI.Look s_openStyle = new(s_open) {
-        Rules = new([(s_open, ViewStyle.Unpainted with {
-            Shape = new Shape.Rounded(),
-            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.10f)))),
-            Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Radius, new Metric.Points(4f))],
-        })]),
-    };
+    private static readonly StyleSheet s_openStyle = new([(s_open, ViewStyle.Unpainted with {
+        Shape = new Shape.Rounded(),
+        Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.10f)))),
+        Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Radius, new Metric.Points(4f))],
+    })]);
 
-    private static View Dot(bool on)
-        => new View.Layers {
+    private static View.Layers Dot(bool on)
+        => new() {
             BoxSizing = new BoxSizing(DarkroomInterface.Fixed(7f), DarkroomInterface.Fixed(7f)),
             Style = new(s_dot) {
                 Rules = new([(s_dot, ViewStyle.Unpainted with {
@@ -466,7 +464,7 @@ internal static class EffectRows {
     internal static Key ProofKey(Effect effect) => new Key.Named(nameof(RenderPicture.Proof)).Under(DarkroomInterface.KeyOf(effect.Id));
 
     internal static Option<Effect> Pointed(DarkroomState room, Option<Key> hover)
-        => hover.Bind(key => Visible(room.Stack).Find(effect => FilmHit(effect, key, room.View.Open.Contains(effect.Id))));
+        => hover.Bind(key => Visible(room.Stack).Find(effect => FilmHit(effect, key, room.View.Open.Exists(id => id == effect.Id))));
 
     private static bool FilmHit(Effect effect, Key key, bool open)
         => key == EffectNameKey(effect) || key == FilmKey(effect) || (!open && key == DarkroomInterface.KeyOf(effect.Id));
@@ -580,7 +578,7 @@ internal static class EffectRows {
                         }, FrameAspect(frame.Extent), effect.On, open, near)).IfNone(caption);
                         return detail.Filter(_ => open).Map<View>(draw => new View.Flex(PhysicalAxis.Vertical, face, draw(effect).Stretched(PhysicalAxis.Horizontal)) {
                             Gap = Gap.Inner,
-                            Style = s_openStyle,
+                            Style = new(s_open) { Rules = s_openStyle },
                         }.Stretched(PhysicalAxis.Horizontal)).IfNone(() => face.Stretched(PhysicalAxis.Horizontal));
                     }),
                     Actions = [
@@ -709,7 +707,7 @@ internal static class EffectRows {
     private static Field<Effect, (double First, double Second)> Endpoints(Property<Effect, (double First, double Second)> pair)
         => new(pair) {
             Arrangement = new Arrangement.List(),
-            Control = new FieldForm<(double First, double Second)>.Drawn(bound => Track(bound, Slider.Plain) with { Ends = true }),
+            Control = new FieldForm<(double First, double Second)>.Drawn(static bound => Track(bound, Slider.Plain) with { Ends = true }),
         };
 
     private sealed record Readout(Property<Effect> Property, bool Enabled) : IShapeReader<Field<Effect>> {
@@ -761,7 +759,7 @@ internal static class EffectRows {
                 ? [new Group<Effect>(bloomSettings.Choose(key => rows.Find(row => row.Key == Some(key)))
                     .Bind(row => row.Key == Some(s_threshold.Key) ? Seq<Row<Effect>>(AllLight(), row) : Seq(row)))]
                 : derived;
-            Seq<Row<Effect>> rest = bloom ? rows.Filter(row => !row.Key.Exists(bloomSettings.Contains)) : [];
+            Seq<Row<Effect>> rest = bloom ? rows.Filter(row => !row.Key.Exists(key => bloomSettings.Exists(setting => setting == key))) : [];
             Seq<Group<Effect>> advanced = rest.IsEmpty ? [] : [new Group<Effect>(rest) { Name = DarkroomWords.Write(LocalText.Culture, "Picture.Advanced"), Folded = true }];
             return effect.Kind.Mixes ? [
                 .. groups,

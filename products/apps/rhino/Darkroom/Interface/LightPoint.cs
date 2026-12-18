@@ -170,7 +170,7 @@ internal static class LightPoint {
         Bound<T> bound = room.Of(property with { Domain = _ => new Domain<T>.Measured(linear) });
         Scalar At(double number) => (length + (number - bound.Initial()) * pace) * pixels;
         Rhino.Geometry.Plane axis = new(plane.Origin, along);
-        Handle hand = Handles.Of(new Drag(new Motion.Translate(bound, axis, Axes.Z) {
+        Handle hand = Handles.Of(new Drag(new Rasm.RhinoCommon.Widgets.Motion.Translate(bound, axis, Axes.Z) {
             Spans = [(At(linear.Low.At), At(linear.High.At))],
         }) {
             Guide = new Guide { Constraint = Some<GuideConstraint>(new GuideConstraint.OnLine(new Line(plane.Origin, along))) },

@@ -4,6 +4,7 @@ using Rasm.UI.Controls;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using SkiaSharp;
 
