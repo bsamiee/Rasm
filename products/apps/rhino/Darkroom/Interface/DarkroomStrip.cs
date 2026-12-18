@@ -5,6 +5,7 @@ using Darkroom.Queue;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
@@ -27,6 +28,7 @@ using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rhino;
+using Rhino.DocObjects;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -599,22 +601,23 @@ internal static class DarkroomStrip {
         ];
     }
 
-    public static Widget Banded(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip strip) {
-        DarkroomState state = room.Value;
-        Seq<TestBand> bands = strip.Bands(state);
+    public static Option<Widget> Banded(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip strip) {
+        Seq<TestBand> bands = strip.Bands(room.Value).Strict();
         Option<int> hover = Hovered(strip, bands, room.Hovered).Map(static band => band.Index);
-        float widened = bands.Count < 5 ? 0.45f : 0.34f;
-        Seq<float> widths = bands.Map(band => (strip.Filling, hover) switch {
-            ( { IsSome: true } filling, _) => filling.Exists(run => run.Index == band.Index) ? 1f : 0f,
-            (_, { IsSome: true } hot) when bands.Count > 1 => hot == Some(band.Index) ? widened : (1f - widened) / (bands.Count - 1f),
-            _ => 1f / bands.Count,
-        }).Strict();
-        Seq<float> ends = widths.Scan(0f, static (edge, width) => edge + width).Strict();
-        return Monoid.combine(bands.Zip(ends.Zip(ends.Tail), static (band, edge) => (Band: band, Left: edge.First, Right: edge.Second))
-            .Map(span => Band(room, frame, strip, span.Band, span.Left, span.Right, bands.Count, hover)));
+        return room.Theme.Filter(_ => !bands.IsEmpty).Map(theme => {
+            float widened = bands.Count < 5 ? 0.45f : 0.34f;
+            Seq<float> edges = bands.Map(band => (strip.Filling, hover) switch {
+                ( { IsSome: true } filling, _) => filling.Exists(run => run.Index == band.Index) ? 1f : 0f,
+                (_, { IsSome: true } hot) when bands.Count > 1 => hot == Some(band.Index) ? widened : (1f - widened) / (bands.Count - 1f),
+                _ => 1f / bands.Count,
+            }).Scan(0f, static (edge, width) => edge + width).Strict();
+            return Monoid.combine(bands.Zip(edges.Zip(edges.Tail), static (band, edge) => (Band: band, Left: edge.First, Right: edge.Second))
+                .Map((span, index) => Band(room, frame, strip, span.Band, span.Left, index + 1 == bands.Count ? 1f : span.Right, hover, theme)));
+        });
     }
 
-    private static Widget Band(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip strip, TestBand band, float left, float right, int count, Option<int> hover) {
+    private static Widget Band(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip strip, TestBand band,
+        float left, float right, Option<int> hover, SolvedTheme theme) {
         DarkroomState state = room.Value;
         Rectangle3d sheet = frame.Camera.Sheet;
         UnitRect crop = new(new UnitPoint(Fraction.Clamped(left), Fraction.MinValue), new UnitPoint(Fraction.Clamped(right), Fraction.MaxValue));
@@ -622,31 +625,53 @@ internal static class DarkroomStrip {
         Key key = BandKey(band);
         Widget picture = band.Chain.Match(
             Some: stack => (Widget)new WidgetPart(new CameraPicture(frame.Camera, (typeof(DarkroomStrip), band.Index), (frame, state.Picture.Revision, stack),
-                RenderPicture.Shown(PictureCache.Of(room.Document), state, frame, new PictureKind.Graded(stack))) {
+                size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => {
+                    PixelExtent proof = extent.Fitted(frame.Extent);
+                    return RenderPicture.Shown(PictureCache.Of(room.Document), state, frame, new PictureKind.Graded(stack))(new(proof.Width, proof.Height));
+                })) {
                 Clip = Some(crop),
-                Transition = Some((DarkroomPlugIn.Clock, s_bandMotion)),
+                Transition = Conversions.Present(theme.Motion == MotionLevel.Full, (DarkroomPlugIn.Clock, s_bandMotion)),
             }) {
                 Input = strip.Filling.IsSome ? new PartInput.Passive() : new PartInput.Press(click) { Key = key },
-                Tooltip = band.Label,
+                Tooltip = Conversions.Present(strip.Filling.IsNone, band.Label),
             },
             None: () => strip.Filling.IsSome || right <= left ? Widget.Empty : DarkroomModel.Surface(
                 new Rectangle3d(sheet.Plane, new Rhino.Geometry.Interval(sheet.X.ParameterAt(left), sheet.X.ParameterAt(right)), sheet.Y), click, key));
         Point3d middle = sheet.PointAt((left + right) / 2d, 0d);
+        Point3d top = sheet.PointAt(right, 1d);
         double width = sheet.Width * (right - left);
         WidgetPart edge = WidgetPart.Anchored(middle);
         Scalar point = new Scalar.PointAt(edge);
-        ScalarPoint Rail(double x, double y) => ScalarPoint.On(sheet.Plane with { Origin = middle }, x + y * point, 80d * point - y * point);
+        double size = theme.Typed(TypeRole.Note).Size;
+        double gap = theme.Points(Gap.Cell);
+        double baseline = theme.Control + 2d * theme.Points(Gap.Float);
+        ScalarPoint Rail(double x, double y) => ScalarPoint.On(sheet.Plane with { Origin = middle }, x, (baseline + y) * point);
+        bool hot = hover == Some(band.Index);
+        WidgetStyle lettering = new() {
+            FontSize = Some<Scalar>(size), Weight = band.Current ? Font.FontWeight.Semibold : Font.FontWeight.Normal,
+            Ink = band.Current ? Some<WidgetPaint>(WidgetStyleSheet.Captured) : None,
+        };
+        double labelWidth = room.Width(band.Label, size, lettering);
+        double available = room.Session.Bind(static session => session.Stage.Regions.Head).Map(region => (double)region.Frame.Width * (right - left)).IfNone(0d);
+        bool upright = labelWidth + 2d * gap > available;
         WidgetPart dimension = new(
             new Primitive.Path(Rail(-width / 2d, 0d), Rail(width / 2d, 0d)),
-            new Primitive.Path(Rail(-width / 2d, -4.5d), Rail(-width / 2d, 4.5d)),
-            new Primitive.Path(Rail(width / 2d, -4.5d), Rail(width / 2d, 4.5d))) { Role = WidgetRole.Line };
-        WidgetPart label = new(new Primitive.Label(band.Label, Rail(0d, -13d)) {
-            Along = Some(count > 9 ? sheet.Plane.YAxis : sheet.Plane.XAxis),
-        }) {
-            Role = band.Current || hover == Some(band.Index) ? WidgetRole.Caught : WidgetRole.TickLabel,
-            Shown = Some(width / point > 34d),
+            new Primitive.Path(Rail(width / 2d, -gap), Rail(width / 2d, gap))) {
+            Role = WidgetRole.Trace, Style = new WidgetStyle { OccludedOpacity = 1d },
         };
-        return picture + edge + dimension + label;
+        WidgetPart label = new(new Primitive.Label(band.Label, Rail(0d, gap + (upright ? labelWidth : size) / 2d)) {
+            Along = Some(upright ? sheet.Plane.YAxis : sheet.Plane.XAxis),
+        }) {
+            Role = hot || band.Current ? WidgetRole.Label : WidgetRole.TickLabel,
+            Style = lettering,
+            Shown = Some((width > (upright ? size + 2d * gap : labelWidth + 2d * gap) * point)
+                * (sheet.Height > (baseline + 2d * gap + (upright ? labelWidth : size)) * point)),
+        };
+        Widget seam = right < 1f ? new WidgetPart(new Primitive.Path(top, Rail(width / 2d, 0d))) {
+            Role = WidgetRole.Trace,
+            Style = new WidgetStyle { OccludedOpacity = 1d, Opacity = Some<Scalar>(hot ? 0.82d : 0.36d) },
+        } : Widget.Empty;
+        return right <= left || strip.Filling.IsSome ? picture : picture + edge + dimension + seam + label;
     }
 
     private static Key BandKey(TestBand band) => new Key.Ordinal((uint)band.Index).Under(s_bands);

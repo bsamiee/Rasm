@@ -88,7 +88,7 @@ internal static class DarkroomModel {
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
                     state.OwnerName(id), s_white, None))),
             }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty) + Brackets(room, frame));
-        return view.Held<PictureTool.Strip>().Filter(_ => editing && pointed.IsNone).Map(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed);
+        return view.Held<PictureTool.Strip>().Filter(_ => editing && pointed.IsNone).Bind(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed);
     }
 
     private static Widget Prints(DarkroomState state, PictureCache cache)
