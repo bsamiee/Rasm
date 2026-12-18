@@ -45,6 +45,8 @@ public static class DisplayModes {
 
     public static Guid Id(Guid owner, DisplayModeDefinition mode) => Uuid.NewNameBased(owner, mode.Name);
 
+    public static IO<Guid> Concept => ModeStore.Concept;
+
     public static IO<Seq<(Guid Id, string Name)>> Available
         => Scopes.Acquired(Calls.Many<DisplayModeDescription>(DisplayModeDescription.GetDisplayModes))
             .Map(static modes => modes.Filter(static mode => mode.InMenu).Map(static mode => (mode.Id, Name: mode.LocalName)).Strict())
