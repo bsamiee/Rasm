@@ -52,6 +52,7 @@ internal sealed record KeyPlanCamera(Option<Guid> Entry, Vector2 Position, Seq<V
     internal Option<double> HorizontalAngle => Camera.Pose.Lens is CameraLens.Parallel ? None
         : Some(double.Atan2(Camera.Window.Right, Camera.Window.Near) - double.Atan2(Camera.Window.Left, Camera.Window.Near));
 
+    internal Vector2 Direction { get; init; }
     internal Option<UnitsNet.Length> Focal { get; init; }
 }
 
@@ -144,13 +145,31 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
         Vector2 At(Point3d point)
             => new((float)(Vector3d.Multiply(point - corner, sheet.Plane.XAxis) / sheet.Width * Points.Width),
                 (float)((1d - Vector3d.Multiply(point - corner, sheet.Plane.YAxis) / sheet.Height) * Points.Height));
-        return new(lines, views.Map(row => new KeyPlanCamera(row.Entry, At(row.Camera.Pose.Frame.Origin), row.Footprint.Map(At).Strict(), row.Camera) {
-            Focal = row.Camera.Pose.Lens is CameraLens.Parallel ? None : row.Camera.Projection().ToOption().Bind(static projection => {
-                using (projection)
-                    return Conversions.Present(projection.Camera35mmLensLength).Filter(static amount => amount > 0d)
-                        .Map(static millimeters => UnitsNet.Length.FromMillimeters(millimeters));
-            }),
-        }).Strict(), units);
+        return new(lines, views.Map(row => Projected(row.Entry, row.Camera, row.Footprint.Map(At).Strict())).Strict(), units);
+
+        KeyPlanCamera Projected(Option<Guid> entry, CameraView camera, Seq<Vector2> footprint) {
+            Point3d origin = camera.Pose.Frame.Origin;
+            Vector2 position = At(origin);
+            Vector2 forward = At(origin - camera.Pose.Frame.ZAxis * camera.TargetDepth) - position;
+            float travel = forward.Length();
+            float reach = Points.Height / 4f;
+            Seq<Vector2> coverage = camera.Pose.Lens switch {
+                CameraLens.Parallel when travel > reach => camera.Footprint(Rhino.Geometry.Plane.WorldXY,
+                    new Rhino.Geometry.Interval(0d, camera.TargetDepth * (reach / travel)))
+                    .Map(points => points.Map(point => At(new Point3d(point.X, point.Y, origin.Z))).Strict()).IfFail(footprint),
+                CameraLens.Perspective or CameraLens.TwoPoint when footprint.Map(at => Vector2.Distance(position, at)).Max(0f) is var extent && extent > reach
+                    => footprint.Map(at => position + (at - position) * (reach / extent)).Strict(),
+                _ => footprint,
+            };
+            return new(entry, position, coverage, camera) {
+                Direction = camera.Pose.Lens is CameraLens.Parallel ? forward : At(camera.Sheet.Center) - position,
+                Focal = camera.Pose.Lens is CameraLens.Parallel ? None : camera.Projection().ToOption().Bind(static projection => {
+                    using (projection)
+                        return Conversions.Present(projection.Camera35mmLensLength).Filter(static amount => amount > 0d)
+                            .Map(static millimeters => UnitsNet.Length.FromMillimeters(millimeters));
+                }),
+            };
+        }
     }
 }
 
@@ -544,12 +563,13 @@ internal static class ViewRows {
         int count = chosen.Count;
         Option<string> estimate = Conversions.Present(count is 0, DarkroomWords.Write(LocalText.Culture, "Views.AllOff"))
             || end.Map(at => Span(at - start));
-        Option<QueuedRender> At(Key key) => entries.Find(entry => DarkroomInterface.KeyOf(entry.Id) == key);
+        Option<QueuedRender> At(Key key) => entries.Find(entry => DarkroomInterface.KeyOf(entry.Id) is var station && (station == key || CameraCoverage(station) == key));
         Option<QueuedRender> indicated = form.State.Hovered.Bind(At) || room.Chosen || entries.Head;
         Option<Guid> linked = indicated.Map(static entry => entry.Id);
         View time = Timeline(room, form.State, spans, linked, estimate, start, end);
         bool wide = layout.Axis == PhysicalAxis.Horizontal;
-        View camera = new Plan(room) { Linked = linked, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) } };
+        View camera = new Plan(room) { Linked = linked, Hover = form.State.Hovered,
+            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) } };
         IO<Unit> chooseStyle = ViewportComparison.Read(room.Document).Bind(comparison =>
             Chosen(room, "Views.ViewportStyle", comparison.Current, comparison.Current.Cons(comparison.Styles),
                 static choice => new Item<ViewportStyleChoice>(choice.Name), choice => comparison.Apply(room, choice)));
@@ -1027,20 +1047,25 @@ internal static class ViewRows {
 
     // --- [KEY_PLAN]
 
+    private static Key CameraCoverage(Key station) => new Key.Path([station, new Key.Named(nameof(CameraCoverage))]);
+
     internal sealed record Plan(DarkroomState Room) : View.Component {
         internal Option<Guid> Linked { get; init; } = Room.View.Entry;
+        internal Option<Key> Hover { get; init; }
         internal static Sizing Width { get; } = new Sizing.Fixed(new Metric.Controls(2.5f));
 
         private static readonly PlotPlane s_plane = new PlotPlane.Cartesian(
             new Axis.Linear(AxisRange.Validated(0f, KeyPlanSnapshot.Points.Width).ThrowIfFail()),
             new Axis.Linear(AxisRange.Validated(KeyPlanSnapshot.Points.Height, 0f).ThrowIfFail()));
         private static readonly StyleRole s_coverage = new();
+        private static readonly StyleRole s_station = new();
+        private static readonly Key s_liveStation = new Key.Named(nameof(KeyPlanCamera));
 
         public override View Drawn(Context context)
             => new LivePicture(new ItemPicture.Live((KeyPlanSnapshot.KeyOf(Room), context.Theme.Dark),
                 size => KeyPlanSnapshot.Read(Room).Bind(snapshot => IO.lift(() => Painted(size, snapshot, context.Theme))))) {
                 Presentation = Some<Func<Content<ImageSource>, View>>(content => content.Drawn(image =>
-                    KeyPlanSnapshot.Held(Room).Map(snapshot => Drawn(image, snapshot)).IfNone(() => new Image(image).Grown()))),
+                    KeyPlanSnapshot.Held(Room).Map(snapshot => Drawn(image, snapshot, context.Theme.Timing.Tone)).IfNone(() => new Image(image).Grown()))),
                 BoxSizing = BoxSizing == BoxSizing.Content
                     ? new BoxSizing(Width, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) }
                     : BoxSizing,
@@ -1049,39 +1074,59 @@ internal static class ViewRows {
         private bool Chosen(KeyPlanCamera camera)
             => camera.Entry.IsNone || (Room.View.Entry || Room.Queue.Entries.Head.Map(static entry => entry.Id)) == camera.Entry;
 
-        private View Drawn(ImageSource image, KeyPlanSnapshot snapshot) {
+        private View Drawn(ImageSource image, KeyPlanSnapshot snapshot, TimingCurve timing) {
             HashMap<Guid, QueuedRender> entries = toHashMap(Room.Queue.Entries.Map(static entry => (entry.Id, entry)));
             bool interactive = Behavior.Part.IsNone;
-            Seq<KeyPlanCamera> cameras = snapshot.Cameras.Filter(static camera => !camera.Footprint.IsEmpty).Strict();
             bool SameStation(KeyPlanCamera first, KeyPlanCamera second)
                 => snapshot.Units.Tolerances.Matches(first.Camera.Pose.Frame, second.Camera.Pose.Frame);
-            Seq<KeyPlanCamera> stations = toSeq(cameras.OrderBy(camera => Linked == camera.Entry).ThenBy(Chosen).Reverse())
-                .Fold(Seq<KeyPlanCamera>(), (kept, camera) => kept.Exists(prior => SameStation(prior, camera)) ? kept : camera.Cons(kept));
-            return new Layers(new Image(image).Grown(), new Plotted(s_plane,
-                stations.Map(camera => Covered(camera, cameras.Filter(other => SameStation(other, camera)).Choose(other => other.Entry.Bind(entries.Find)),
-                    snapshot.Units, interactive, indicated: Chosen(camera) || Linked == camera.Entry))) {
+            Seq<(KeyPlanCamera Camera, Seq<QueuedRender> Entries)> stations = (
+                from first in snapshot.Cameras.Fold(Seq<KeyPlanCamera>(), (kept, camera) => kept.Exists(prior => SameStation(prior, camera)) ? kept : kept.Add(camera))
+                let group = snapshot.Cameras.Filter(other => SameStation(first, other)).Strict()
+                select ((group.Find(camera => Linked == camera.Entry) || group.Find(Chosen)).IfNone(first),
+                    group.Choose(other => other.Entry.Bind(entries.Find)).Strict())).Strict();
+            Seq<Pinned> coverage = stations.Filter(static station => station.Camera.Footprint.Count >= 3)
+                .Map(station => Covered(station.Camera, interactive, timing));
+            Seq<Pinned> marks = stations.Map(station => Station(station.Camera, station.Entries, snapshot.Units, interactive, timing));
+            return new Layers(new Image(image).Grown(), new Plotted(s_plane, coverage + marks) {
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
             }).Grown();
         }
 
-        private Pinned Covered(KeyPlanCamera camera, Seq<QueuedRender> station, DocumentUnits units, bool interactive, bool indicated) {
-            ColorValue ink = (camera.Entry.Exists(Room.Run.Refusals.ContainsKey), indicated) switch {
-                (true, _) => new ColorValue.Hue(PaletteHue.Failed),
-                (false, true) => new ColorValue.Hue(PaletteHue.Accent),
-                (false, false) => new ColorValue.Ink(Ink.Soft),
+        private static Key KeyOf(KeyPlanCamera camera) => camera.Entry.Map(DarkroomInterface.KeyOf).IfNone(s_liveStation);
+
+        private bool Hovered(KeyPlanCamera camera) => Hover.Exists(key => KeyOf(camera) is var station && (key == station || key == CameraCoverage(station)));
+
+        private Pinned Covered(KeyPlanCamera camera, bool interactive, TimingCurve timing) {
+            GradientShape fade = camera.Direction.LengthSquared() switch {
+                > 0f => new GradientShape.Linear(float.RadiansToDegrees(float.Atan2(camera.Direction.Y, camera.Direction.X))),
+                _ => new GradientShape.Radial(UnitPoint.Center),
             };
-            ViewStyle emphasis = new() {
-                Fills = Seq<Material>(new Material.Solid(ink with { Alpha = Fraction.Create(0.16f) })),
-                Strokes = Seq(new Stroke(ink)),
-            };
-            Mark mark = new(new Figure.Path(camera.Footprint) { Closed = true }) {
-                Style = new(s_coverage) {
+            return new(s_plane.Center, new Mark(new Figure.Path(camera.Footprint) { Closed = true }) {
+                Key = Conversions.Present(interactive, CameraCoverage(KeyOf(camera))),
+                Style = new Look(s_coverage) {
+                    Opacity = Fraction.Create(Hovered(camera) ? 1f : Chosen(camera) ? 0.30f : 0.14f),
                     Rules = new([(s_coverage, ViewStyle.Unpainted with {
-                        Fills = indicated ? emphasis.Fills : Seq<Material>(new Material.Solid(ink with { Alpha = Fraction.Create(0.05f) })),
-                        Strokes = indicated ? emphasis.Strokes : Seq(new Stroke(ink with { Alpha = Fraction.Create(0.38f) })),
-                        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f)), (StyleLength.Reach, new Metric.Stems(3f))],
-                        States = [(StyleState.Hovered, emphasis), (StyleState.Focused, emphasis)],
-                        Transition = DarkroomInterface.Move,
+                        Fills = Seq<Material>(new Material.Gradient(new ColorRamp.Smooth([
+                            new Stop(DarkroomInterface.Inked(Fraction.Create(0.25f)), Fraction.MinValue),
+                            new Stop(DarkroomInterface.Inked(Fraction.Create(0.10f)), Fraction.Create(0.5f)),
+                            new Stop(DarkroomInterface.Inked(Fraction.MinValue), Fraction.MaxValue),
+                        ]), fade)),
+                        Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(0.10f)))),
+                        Lengths = [(StyleLength.Stroke, new Metric.Stems(0.5f))],
+                        Transition = timing,
+                    })]),
+                },
+            });
+        }
+
+        private Pinned Station(KeyPlanCamera camera, Seq<QueuedRender> station, DocumentUnits units, bool interactive, TimingCurve timing) {
+            Mark mark = new(new Figure.Points([camera.Position])) {
+                Style = new(s_station) {
+                    Opacity = Fraction.Create(Hovered(camera) ? 0.90f : Chosen(camera) ? 0.72f : 0.46f),
+                    Rules = new([(s_station, ViewStyle.Unpainted with {
+                        Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))),
+                        Lengths = [(StyleLength.Stroke, new Metric.Points(3.5f)), (StyleLength.Reach, new Metric.Points(6f))],
+                        Transition = timing,
                     })]),
                 },
             };
@@ -1102,7 +1147,7 @@ internal static class ViewRows {
                     DarkroomWords.Write(format.Culture, "Views.CameraTarget", ("distance", distance)),
                 ];
                 return mark with {
-                    Key = entry.Map(static queued => DarkroomInterface.KeyOf(queued.Id)),
+                    Key = KeyOf(camera),
                     Behavior = Behavior.None with {
                         Part = entry.Map<Part>(queued => new Part.Press(_ => Stand(Room, queued))),
                         Menu = station.Count > 1 ? station.Map<Command<Unit>>(queued =>
@@ -1133,7 +1178,7 @@ internal static class ViewRows {
                     SKImageInfo mask = new(KeyPlanSnapshot.Pixels.Width, KeyPlanSnapshot.Pixels.Height, SKColorType.Alpha8, SKAlphaType.Premul);
                     using SKImage? lines = SKImage.FromPixelCopy(mask, coverage);
                     return Optional(lines).ToFin(Fault.Of(UIReason.Refused, mask)).Map(image => {
-                        using SKPaint paint = new() { IsAntialias = true, ColorF = new SKColorF((float)line.R, (float)line.G, (float)line.B, 1f) };
+                        using SKPaint paint = new() { IsAntialias = true, ColorF = new SKColorF((float)line.R, (float)line.G, (float)line.B, 0.55f) };
                         canvas.Canvas.DrawImage(image, SKRect.Create(size.Width, size.Height), new SKSamplingOptions(SKFilterMode.Linear), paint);
                         return unit;
                     });
