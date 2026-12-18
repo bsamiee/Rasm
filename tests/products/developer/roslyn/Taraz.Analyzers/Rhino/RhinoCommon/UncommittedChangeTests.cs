@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.RhinoCommon;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-public sealed class UncommittedChangeTests : CSharpAnalyzerVerifier<UncommittedChangeRule> {
+public sealed class UncommittedChangeTests : CodeFixVerifier<UncommittedChangeRule, RhinoCodeFix, CSharpCodeFixTest<UncommittedChangeRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task AThrowBetweenTheEditAndItsCommitLosesTheEdit()
         => VerifyAnalyzerAsync("""

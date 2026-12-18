@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.RhinoCommon;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-public sealed class ScriptedMemberTests : CSharpAnalyzerVerifier<ScriptedMemberRule> {
+public sealed class ScriptedMemberTests : CodeFixVerifier<ScriptedMemberRule, RhinoCodeFix, CSharpCodeFixTest<ScriptedMemberRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyACompleteCommandInTheScriptArgumentHasAnSdkReplacement()
         => VerifyAnalyzerAsync("""

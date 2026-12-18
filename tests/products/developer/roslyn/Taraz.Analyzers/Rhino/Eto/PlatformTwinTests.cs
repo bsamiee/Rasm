@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.Eto;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Eto;
 
-public sealed class PlatformTwinTests : CSharpAnalyzerVerifier<PlatformTwinRule> {
+public sealed class PlatformTwinTests : CodeFixVerifier<PlatformTwinRule, RhinoCodeFix, CSharpCodeFixTest<PlatformTwinRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ResolutionChangesMutateTheBorrowedFontButMeasurementDoesNot()
         => VerifyAnalyzerAsync("""

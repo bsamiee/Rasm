@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.Eto;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Eto;
 
-public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRule> {
+public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, RhinoCodeFix, CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyTheChannelOpenedByTheCallerMayBeClosed()
         => VerifyCodeFixAsync("""
@@ -109,7 +107,8 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
 
     [Fact]
     public Task DeletingAMixedReleaseWouldLeakTheOwnedFont()
-        => VerifyUnfixedAsync("""
+        => new CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix> {
+            TestCode = """
         using Eto.Drawing;
         using Grasshopper2.Eto.Drawing;
 
@@ -124,11 +123,16 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"));
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+            ExpectedDiagnostics = {
+            Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"),
+        },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task AReleaseCannotEraseTheAcquisitionOrAnEnclosingStatement()
-        => VerifyUnfixedAsync("""
+        => new CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix> {
+            TestCode = """
         using System;
         using Eto.Drawing;
 
@@ -145,11 +149,14 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
                 using (Pen pen = {|TRZ2201:Pens.Black|}) return pen.Thickness;
             }
         }
-        """);
+        """,
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task OnlyAnOwningEffectReleasesItsCachedResult()
-        => VerifyUnfixedAsync("""
+        => new CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix> {
+            TestCode = """
         using Eto.Drawing;
         using LanguageExt;
         using static LanguageExt.Prelude;
@@ -161,5 +168,7 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
             internal static IO<float> Measured() => IO.lift(() => SystemFonts.Label()).Map(static font => font.Size);
             internal static IO<Font> Kept() => use(() => SystemFonts.Label(), static _ => unitIO);
         }
-        """);
+        """,
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

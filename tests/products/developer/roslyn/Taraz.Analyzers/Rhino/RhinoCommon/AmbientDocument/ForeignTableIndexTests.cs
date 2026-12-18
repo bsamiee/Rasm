@@ -1,0 +1,83 @@
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.RhinoCommon;
+using Xunit;
+
+namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon.AmbientDocument;
+
+public sealed class ForeignTableIndexTests : CodeFixVerifier<ForeignTableIndexRule, RhinoCodeFix, CSharpCodeFixTest<ForeignTableIndexRule, RhinoCodeFix>, DefaultVerifier> {
+    [Fact]
+    public Task ATableAliasDoesNotTransferAnIndexBetweenDocuments() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using Rhino;
+        using Rhino.DocObjects;
+        using Rhino.DocObjects.Tables;
+        using Rhino.Geometry;
+
+        internal static class Indexes {
+            internal static Guid Placed() {
+                using RhinoDoc source = RhinoDoc.CreateHeadless(null);
+                using RhinoDoc target = RhinoDoc.CreateHeadless(null);
+                int index = source.InstanceDefinitions.Find("Frame").Index;
+                ObjectTable objects = target.Objects;
+                return {|#0:objects.AddInstanceObject(index, Transform.Identity)|};
+            }
+
+            internal static bool Current(RhinoDoc source, RhinoDoc target)
+                => source.RuntimeSerialNumber == target.RuntimeSerialNumber || {|#1:target.Layers.SetCurrentLayerIndex(source.Layers.CurrentLayerIndex, true)|};
+
+            internal static void Moved(RhinoDoc source, RhinoDoc target, Guid id) {
+                ObjectAttributes attributes = target.Objects.FindId(id).Attributes;
+                {|#2:attributes.LayerIndex|} = source.Layers.FindByFullPath("Walls", -1);
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("ObjectTable.AddInstanceObject", "InstanceDefinition.Index"),
+        Diagnostic().WithLocation(1).WithArguments("LayerTable.SetCurrentLayerIndex", "LayerTable.CurrentLayerIndex"),
+        Diagnostic().WithLocation(2).WithArguments("ObjectAttributes.LayerIndex", "LayerTable.FindByFullPath"));
+
+    [Fact]
+    public Task EqualityOfDocumentSerialsOrLookupInTheTargetMakesAnIndexLocal() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using Rhino;
+        using Rhino.DocObjects;
+        using Rhino.Geometry;
+
+        internal static class Indexes {
+            internal static Guid Aliased(RhinoDoc document) {
+                RhinoDoc alias = document;
+                return alias.Objects.AddInstanceObject(document.InstanceDefinitions.Find("Frame").Index, Transform.Identity);
+            }
+
+            internal static Guid Resolved(RhinoDoc source, RhinoDoc target) {
+                InstanceDefinition definition = source.InstanceDefinitions.Find("Frame");
+                return target.Objects.AddInstanceObject(target.InstanceDefinitions.Find(definition.Id, true).Index, Transform.Identity);
+            }
+
+            internal static bool Proven(RhinoDoc source, RhinoDoc target)
+                => target.RuntimeSerialNumber == source.RuntimeSerialNumber && target.Layers.SetCurrentLayerIndex(source.Layers.CurrentLayerIndex, true);
+
+            internal static Guid Unknown(RhinoDoc source, RhinoDoc target, InstanceDefinition supplied)
+                => target.Objects.AddInstanceObject((source.InstanceDefinitions.Find("Frame") ?? supplied).Index, Transform.Identity);
+        }
+        """);
+
+    [Fact]
+    public Task AnIdentityGuardOnTwoDocumentsCannotProtectAnIndexFromAThird()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using Rhino;
+        using Rhino.DocObjects;
+
+        internal static class Styles {
+            internal static void Copy(RhinoDoc source, RhinoDoc target, RhinoDoc third, Guid id) {
+                if (!ReferenceEquals(source, target)) return;
+                ObjectAttributes row = target.Objects.FindId(id).Attributes;
+                row.MaterialIndex = source.Materials.CurrentMaterialIndex;
+                {|TRZ2023:row.LinetypeIndex|} = third.Linetypes.CurrentLinetypeIndex;
+                {|TRZ2023:target.DimStyles.SetCurrent(third.DimStyles.CurrentIndex, true)|};
+            }
+        }
+        """);
+}

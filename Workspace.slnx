@@ -57,8 +57,6 @@
         <Project Path="products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
     </Folder>
     <Folder Name="/products/developer/roslyn/">
-        <Project Path="products/developer/roslyn/Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" />
-        <Project Path="products/developer/roslyn/Taraz.Analyzers.Rhino.CodeFixes/Taraz.Analyzers.Rhino.CodeFixes.csproj" />
         <Project Path="products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" />
         <Project Path="products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj" />
     </Folder>

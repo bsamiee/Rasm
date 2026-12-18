@@ -184,6 +184,10 @@ MA0053.exceptions_should_be_sealed = true
 MA0053.public_class_should_be_sealed = true
 MA0185.treat_opaque_runtime_types_as_culture_sensitive = true
 
+# --- [ROSLYN_ANALYZERS] -----------------------------------------------------------------
+
+roslyn_correctness.assembly_reference_validation = relaxed # Each analyzer assembly compiles its code fix provider, so Workspaces references report as RS1022 on analyzer types alone
+
 # --- [ROSLYNATOR_ANALYZERS] -------------------------------------------------------------
 
 # --- [SEVERITY]

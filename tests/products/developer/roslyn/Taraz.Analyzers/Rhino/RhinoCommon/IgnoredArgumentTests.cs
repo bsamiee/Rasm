@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.RhinoCommon;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-public sealed class IgnoredArgumentTests : CSharpAnalyzerVerifier<IgnoredArgumentRule> {
+public sealed class IgnoredArgumentTests : CodeFixVerifier<IgnoredArgumentRule, RhinoCodeFix, CSharpCodeFixTest<IgnoredArgumentRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task TheOverloadWithExplicitObserversAlwaysSelectsSerialReduction()
         => VerifyAnalyzerAsync("""

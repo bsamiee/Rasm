@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.RhinoCommon;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRule> {
+public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, RhinoCodeFix, CSharpCodeFixTest<OpenHostStateRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnePopCannotRestoreTwoNestedTransforms()
         => VerifyAnalyzerAsync("""
@@ -195,7 +193,7 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
 
     [Fact]
     public Task AReleaseAttachedAfterAcquisitionCanBeSkippedBeforeItStarts()
-        => VerifyAsync(new() {
+        => new CSharpCodeFixTest<OpenHostStateRule, RhinoCodeFix> {
             GlobalConfig = """
                 is_global = true
                 taraz.release_members = O:Cleanups.Ensuring
@@ -224,9 +222,11 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
                         => use(IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(content.EndChange)).Bind(_ => work).Bracket();
                 }
                 """,
-        },
-        Diagnostic().WithLocation(0).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
-        Diagnostic().WithLocation(1).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"));
+            ExpectedDiagnostics = {
+                Diagnostic().WithLocation(0).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
+                Diagnostic().WithLocation(1).WithArguments("RenderContent.BeginChange", "RenderContent.EndChange"),
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task APostDrawCallbackMustPopTheSameStackItsPreDrawCallbackPushed()

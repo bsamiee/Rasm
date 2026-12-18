@@ -9,6 +9,10 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Analyzer Dependency">
+        <ProjectReference Include="../Taraz.Analyzers/Taraz.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="none" /> <!-- The package depends on Taraz.Analyzers, which brings banned members and the analyzers reading Rhino rows -->
+    </ItemGroup>
+
     <ItemGroup Label="Documented Nulls">
         <EmbeddedResource Include="NullResults.txt" LogicalName="NullResults.txt" />
     </ItemGroup>

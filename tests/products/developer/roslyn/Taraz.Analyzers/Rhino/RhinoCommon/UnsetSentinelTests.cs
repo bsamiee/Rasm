@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.RhinoCommon;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-public sealed class UnsetSentinelTests : CSharpAnalyzerVerifier<UnsetSentinelRule> {
+public sealed class UnsetSentinelTests : CodeFixVerifier<UnsetSentinelRule, RhinoCodeFix, CSharpCodeFixTest<UnsetSentinelRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task FiniteNumbersCanStillRepresentMissingParameters()
         => VerifyAnalyzerAsync("""

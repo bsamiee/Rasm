@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.RhinoCommon;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
-public sealed class VariantCastTests : CSharpAnalyzerVerifier<VariantCastRule> {
+public sealed class VariantCastTests : CodeFixVerifier<VariantCastRule, RhinoCodeFix, CSharpCodeFixTest<VariantCastRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ALocalStillHoldsABoxedVariantUntilTheValueIsConverted()
         => VerifyAnalyzerAsync("""

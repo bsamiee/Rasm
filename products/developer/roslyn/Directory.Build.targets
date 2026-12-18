@@ -3,15 +3,11 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Test Access">
-        <TestAssemblyName Condition="!$(FixesRules)">Taraz.Analyzers.Tests</TestAssemblyName> <!-- One suite covers both analyzers, and fix projects grant it nothing, as their copies of analyzer internals collide there -->
-    </PropertyGroup>
-
     <PropertyGroup Label="Rule Pages">
-        <PackageProjectUrl>$(RepositoryUrl)/blob/$(RuleProjectName)@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(RuleProject)/rules/').Replace('\', '/'))</PackageProjectUrl>
+        <PackageProjectUrl>$(RepositoryUrl)/blob/$(MSBuildProjectName)@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(MSBuildProjectDirectory)/rules/').Replace('\', '/'))</PackageProjectUrl>
     </PropertyGroup>
 
-    <PropertyGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
+    <PropertyGroup Label="Package Files">
         <DevelopmentDependency>true</DevelopmentDependency>
         <IncludeBuildOutput>false</IncludeBuildOutput>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackAnalyzers</TargetsForTfmSpecificContentInPackage>
@@ -20,35 +16,33 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rule Pages">
-        <Compile Include="$(MSBuildThisFileDirectory)RulePages.cs" />
         <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)" />
     </ItemGroup>
 
-    <ItemGroup Label="Analyzer Authoring" Condition="'$(IsPackable)' == 'true'">
-        <Compile Include="$(MSBuildThisFileDirectory)Analysis/*.cs" />
-        <Using Include="Taraz.Analyzers.Semantics" Static="true" />
+    <ItemGroup Label="Analyzer Authoring">
+        <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" /> <!-- Each package's code fix provider compiles into its analyzer assembly -->
+        <Compile Include="$(MSBuildThisFileDirectory)Diagnostics/*.cs;$(MSBuildThisFileDirectory)FlowAnalysis/*.cs;$(MSBuildThisFileDirectory)Semantics/*.cs;$(MSBuildThisFileDirectory)Editing/*.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Templates/TemplateAnalyzer.cs;$(MSBuildThisFileDirectory)Templates/TemplateRows.cs" />
+        <Using Include="Taraz.Analyzers.OperationFacts;Taraz.Analyzers.SymbolFacts" Static="true" />
     </ItemGroup>
 
-    <ItemGroup Label="Templates" Condition="'$(IsPackable)' == 'true'">
-        <EmbeddedResource Include="Templates/**/*.cs;$(MSBuildThisFileDirectory)Analysis/Templates/*.cs" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
-    </ItemGroup>
-
-    <ItemGroup Label="Packed Fixes" Condition="'$(IsPackable)' == 'true'">
-        <ProjectReference Include="$(RuleProject).CodeFixes/$(RuleProjectName).CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" PrivateAssets="all" />
-    </ItemGroup>
-
-    <ItemGroup Label="Code Fixes" Condition="$(FixesRules)">
-        <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
-        <Compile Include="$(RuleProject)/Descriptors.cs;$(MSBuildThisFileDirectory)RuleCodeFix.cs;$(MSBuildThisFileDirectory)Analysis/Changes.cs" />
-        <AdditionalFiles Include="$(RuleProject)/AnalyzerReleases.Shipped.md;$(RuleProject)/AnalyzerReleases.Unshipped.md" />
-        <UpToDateCheckInput Include="$(RuleProject)/$(RuleProjectName).csproj" />
+    <ItemGroup Label="Templates">
+        <EmbeddedResource Include="Templates/**/*.cs;$(MSBuildThisFileDirectory)Templates/Template.cs" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="PackAnalyzers" DependsOnTargets="ResolveProjectReferences">
+    <Target Name="PackAnalyzerDependencyGroup" BeforeTargets="PackAnalyzers">
+        <WriteLinesToFile File="$(IntermediateOutputPath)_._" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
-            <TfmSpecificPackageFile Include="$(TargetPath);@(CodeFix)" PackagePath="analyzers/dotnet/cs" />
+            <TfmSpecificPackageFile Include="$(IntermediateOutputPath)_._" PackagePath="lib/$(TargetFramework)/" />
+            <FileWrites Include="$(IntermediateOutputPath)_._" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="PackAnalyzers">
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="analyzers/dotnet/cs" />
         </ItemGroup>
     </Target>
 </Project>

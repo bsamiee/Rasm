@@ -4,15 +4,8 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rules">
-        <FixesRules>$(MSBuildProjectName.EndsWith('.CodeFixes'))</FixesRules>
-        <RuleProjectName>$(MSBuildProjectName.Replace('.CodeFixes', ''))</RuleProjectName>
-        <RuleProject>$(MSBuildThisFileDirectory)$(RuleProjectName)</RuleProject>
-    </PropertyGroup>
-
     <PropertyGroup Label="Package Files">
-        <IsPackable Condition="!$(FixesRules)">true</IsPackable>
-        <Version Condition="$(FixesRules)">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RuleProject)/$(RuleProjectName).csproj')), '&lt;Version&gt;([^&lt;]+)').Groups[1].Value)</Version> <!-- An analyzer package packs its fixes, so they take its version -->
+        <IsPackable>true</IsPackable>
     </PropertyGroup>
 
     <PropertyGroup Label="Templates">

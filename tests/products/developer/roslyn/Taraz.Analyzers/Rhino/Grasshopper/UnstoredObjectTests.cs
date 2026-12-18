@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.Grasshopper;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
-public sealed class UnstoredObjectTests : CSharpAnalyzerVerifier<UnstoredObjectRule> {
+public sealed class UnstoredObjectTests : CodeFixVerifier<UnstoredObjectRule, RhinoCodeFix, CSharpCodeFixTest<UnstoredObjectRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task RegistrationRequiresAConstructedTypeAndRoundTripsStillRequireTheReaderAndWriter()
         => VerifyAnalyzerAsync("""

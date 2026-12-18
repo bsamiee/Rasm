@@ -217,7 +217,7 @@ Pin `oxlint-plugin-taraz` and `stylelint-taraz` in the `pnpm-workspace.yaml` cat
 
 Pin NuGet versions in `Directory.Packages.props`. Keep the analyzer suite and Roslyn components outside the package references.
 - `Taraz.Analyzers` uses a `GlobalPackageReference` for general rules, code fixes and banned APIs. Remove their references and the targets import
-- `Taraz.Analyzers.Rhino` replaces its project references and targets import with a private `PackageReference` under the same host and SDK conditions
+- `Taraz.Analyzers.Rhino` replaces its project reference and targets import with a private `PackageReference` under the same host and SDK conditions, and brings `Taraz.Analyzers` as its dependency
 - `Rasm.Rhino.Rui` replaces the writer reference and targets import in `products/apps/rhino/Directory.Build.targets` with a private `PackageReference`
 
 Set `libraries = [{ git = "https://github.com/bsamiee/Rasm", tag = "taraz@<version>", pattern = "products/developer/dylint/taraz" }]` in `Cargo.toml` under `[workspace.metadata.dylint]`.

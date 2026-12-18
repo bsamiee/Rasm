@@ -1,7 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
-    <PropertyGroup Label="Package Metadata">
-        <Description>Code fixes applying the edits Taraz.Analyzers.Rhino stores in each diagnostic, one document or many at once</Description>
-    </PropertyGroup>
-</Project>

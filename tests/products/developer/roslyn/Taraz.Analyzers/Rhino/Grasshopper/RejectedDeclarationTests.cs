@@ -1,12 +1,10 @@
-extern alias rhino;
-
-using rhino::Taraz.Analyzers.Rhino;
-using Taraz.Analyzers.Tests.Verifiers;
+using Microsoft.CodeAnalysis.Testing;
+using Taraz.Analyzers.Rhino.Grasshopper;
 using Xunit;
 
 namespace Taraz.Analyzers.Tests.Rhino.Grasshopper;
 
-public sealed class RejectedDeclarationTests : CSharpAnalyzerVerifier<RejectedDeclarationRule> {
+public sealed class RejectedDeclarationTests : CodeFixVerifier<RejectedDeclarationRule, RhinoCodeFix, CSharpCodeFixTest<RejectedDeclarationRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task TheDelegateClosesTheDeclaringTypeButCannotMakeAGenericMethodRegistrable()
         => VerifyAnalyzerAsync("""

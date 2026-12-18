@@ -20,13 +20,13 @@ Files of the .NET workspace and the change each owns:
 |  [10]   | `.config/dotnet/ClangSharp.targets`                         | C header bindings generated at build                                       |
 |  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`                | Native library resolver of projects binding a `LibraryPath` header         |
 |  [12]   | `.config/dotnet/RoslynComponent.props`                      | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
-|  [13]   | `.config/dotnet/Analyzers.targets`                          | Taraz and banned-symbol analyzers, file-based apps included                |
+|  [13]   | `.config/dotnet/Analyzers.targets`                          | Taraz packages with fixes and lists, banned symbols, file-based apps       |
 |  [14]   | `PolySharp` in projects declaring `closed` or `union`       | Compiler types those declarations need on `net10.0`                        |
 |  [15]   | `.config/licenses/sixlabors.lic`                            | ImageSharp license root props name for each project referencing ImageSharp |
 |  [16]   | `libs/dotnet/Directory.Build.props`                         | Libraries packable, `PackageTags` from category folder                     |
 |  [17]   | `libs/dotnet/rhino/Directory.Build.props`                   | `RhinoHost` on Rhino SDK libraries                                         |
 |  [18]   | `products/apps/rhino/Directory.Build.{props,targets}`       | Plug-ins: `.rhp`, publishable, shell and toolbar imports, Yak folder       |
-|  [19]   | `products/developer/roslyn/Directory.Build.{props,targets}` | Roslyn props import, packability, one suite, rule-page links, project URL  |
+|  [19]   | `products/developer/roslyn/Directory.Build.{props,targets}` | Roslyn props, packability, linked engine, rule pages, dependency group     |
 |  [20]   | `tests/Directory.Build.{props,targets}`                     | Kind from name, runner packages and arguments, Verify, plug-in bodies      |
 |  [21]   | `tests/benchmarks/dotnet/Directory.Build.props`             | BenchmarkDotNet references, portable PDBs, generated-project settings      |
 |  [22]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}`  | Rhino host harness                                                         |
@@ -330,7 +330,7 @@ Other hosts and benchmarks:
 
 Release projects state `Version` in their project file and are packable or publishable:
 - Libraries under `libs/dotnet/` are packable. App plug-ins under `products/apps/rhino/` are publishable
-- `Taraz.Analyzers` packs its code fixes, and `Rasm.RhinoCommon` packs `Rasm.RhinoCommon.Shells`
+- `Taraz.Analyzers` holds its code fixes inside its analyzer assembly, and `Rasm.RhinoCommon` packs `Rasm.RhinoCommon.Shells`
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
 - Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and refuse a runtime identifier foreign to the host
@@ -345,7 +345,7 @@ Rhino plug-ins:
 
 Taraz.Analyzers:
 - `Analyzers.targets` loads source-built `Taraz.Analyzers`, and `Taraz.Analyzers.Rhino` in projects using RhinoCommon, Grasshopper 2, or Eto
-- Design-time builds load the fix providers of each analyzer
+- `Taraz.Analyzers.Rhino` brings `Taraz.Analyzers` as its package dependency
 - After release, reference `Taraz.Analyzers` with `GlobalPackageReference`. Follow the README delivery steps
 - Condition `IsRoslynComponent` keeps the analyzer off Roslyn components, and its suite, referencing it as a library, loads no copy into its compiler
 - Retain GitHub releases and tags of consumed analyzer versions, as help links resolve rule pages at each package version tag
