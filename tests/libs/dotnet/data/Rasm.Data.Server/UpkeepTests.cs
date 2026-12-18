@@ -123,6 +123,11 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
                AND has_table_privilege('{role}', 'store.work', 'UPDATE')
                AND NOT has_schema_privilege('{role}', 'store', 'CREATE')
                AND NOT has_table_privilege('{role}', 'store.work', 'TRUNCATE')
+               AND EXISTS (SELECT 1 FROM pg_db_role_setting AS settings
+                             JOIN pg_roles AS principal ON principal.oid = settings.setrole
+                             JOIN pg_database AS db ON db.oid = settings.setdatabase
+                           WHERE principal.rolname = '{role}' AND principal.rolconfig IS NULL
+                             AND db.datname = current_database())
             """);
         Assert.True(Assert.IsType<bool>(await access.ExecuteScalarAsync(token)));
     }

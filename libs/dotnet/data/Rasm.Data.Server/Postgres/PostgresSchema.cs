@@ -632,7 +632,7 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
         ], toHashMap(declared));
     }
 
-    internal ILookup<CheckPhase, string> Checks(Instant at, ISchemaObject[] declared) {
+    internal ILookup<CheckPhase, string> Checks(Instant at, string database, ISchemaObject[] declared) {
         string feed = PostgresSources.Channel(address);
         Seq<SqlCheck> checks = [
             .. Tables.Bind(table => table.Periods(at).Ahead),
@@ -645,7 +645,7 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
             }),
             SqlCheck.Unless(CheckPhase.Reference, new PostgresqlObjectName(address.DatabaseSchema, feed, SchemaUtils.IdentifierUsage.General),
                 $"EXISTS (SELECT 1 FROM pg_publication WHERE pubname = {SqlCheck.Literal(feed)})", [$"CREATE PUBLICATION {PostgresSources.Quote(feed)}"]),
-            .. address.ApplicationRole.Map(role => Granted(address, role, toSeq(declared))).ToSeq(),
+            .. address.ApplicationRole.Map(role => Granted(address, database, role, toSeq(declared))).ToSeq(),
         ];
         return checks.ToLookup(static check => check.Phase, static check => check.Query);
     }
@@ -691,7 +691,7 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
                 ("transaction_timeout", limits.Transaction))
             .Map(static row => (row.Item1, PostgresInterpreter.Milliseconds(row.Item2)));
 
-    private static SqlCheck Granted(PostgresAddress address, string role, Seq<ISchemaObject> created) {
+    private static SqlCheck Granted(PostgresAddress address, string database, string role, Seq<ISchemaObject> created) {
         (string literal, string to) = (SqlCheck.Literal(role), $"TO {PostgresSources.Quote(role)}");
         Seq<string> schemas = created.Map(static held => held.Identifier.Schema).Distinct();
         Seq<string> tables = created.Filter(static held => held is Table).Map(static held => held.Identifier.ToString());
@@ -701,14 +701,16 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
             CheckPhase.Reference,
             new PostgresqlObjectName(address.DatabaseSchema, role, SchemaUtils.IdentifierUsage.General),
             $"EXISTS (SELECT 1 FROM pg_roles AS principal WHERE rolname = {literal}"
-            + $" AND rolconfig @> {SqlCheck.Listed(settings.Map(static row => $"{row.Name}={row.Value}"))}"
+            + " AND EXISTS (SELECT 1 FROM pg_db_role_setting AS settings JOIN pg_database AS db ON db.oid = settings.setdatabase"
+            + " WHERE settings.setrole = principal.oid AND db.datname = current_database()"
+            + $" AND settings.setconfig @> {SqlCheck.Listed(settings.Map(static row => $"{row.Name}={row.Value}"))})"
             + " AND (SELECT bool_and(COALESCE(has_schema_privilege(principal.oid, to_regnamespace(name), 'USAGE'), false))"
             + $" FROM unnest({SqlCheck.Listed(schemas.Map(PostgresSources.Quote))}) AS name)"
             + " AND (SELECT bool_and(COALESCE(has_table_privilege(principal.oid, to_regclass(name), kind), false))"
             + $" FROM unnest({SqlCheck.Listed(tables)}) AS name, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS kind)"
             + " AND (SELECT COALESCE(bool_and(COALESCE(has_sequence_privilege(principal.oid, to_regclass(name), 'USAGE'), false)), true)"
             + $" FROM unnest({SqlCheck.Listed(sequences)}) AS name))",
-            settings.Map(row => $"ALTER ROLE {PostgresSources.Quote(role)} SET {row.Name} = '{row.Value}'")
+            settings.Map(row => $"ALTER ROLE {PostgresSources.Quote(role)} IN DATABASE {PostgresSources.Quote(database)} SET {row.Name} = '{row.Value}'")
                 + Seq($"GRANT USAGE ON SCHEMA {string.Join(", ", schemas.Map(PostgresSources.Quote))} {to}",
                     $"GRANT SELECT, INSERT, UPDATE, DELETE ON {string.Join(", ", tables)} {to}")
                 + sequences.Map(seq => $"GRANT USAGE ON SEQUENCE {seq} {to}"),

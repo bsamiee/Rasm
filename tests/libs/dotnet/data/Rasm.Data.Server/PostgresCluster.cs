@@ -1,6 +1,5 @@
-using System.IO.Compression;
-using System.Runtime.InteropServices;
 using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Networks;
 using NodaTime;
@@ -39,37 +38,20 @@ public sealed class PostgresCluster : IAsyncLifetime {
 
     public async ValueTask InitializeAsync() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        string architecture = RuntimeInformation.OSArchitecture switch {
-            Architecture.Arm64 => "arm64",
-            Architecture.X64 => "amd64",
-            var other => throw new PlatformNotSupportedException(other.ToString()),
-        };
-        using HttpClient http = new();
-        const string Version = "v1.6.1";
-        await using MemoryStream zip = new(await http.GetByteArrayAsync(
-            new Uri($"https://github.com/timescale/pg_textsearch/releases/download/{Version}/pg-textsearch-{Version}-pg19-{architecture}.zip"), token));
-        await using ZipArchive archive = await ZipArchive.CreateAsync(zip, ZipArchiveMode.Read, leaveOpen: false, entryNameEncoding: null, token);
-        await using Stream package = await archive.Entries.Single().OpenAsync(token);
-        await using MemoryStream deb = new();
-        await package.CopyToAsync(deb, token);
         await _network.CreateAsync(token);
-        PostgreSqlBuilder node = new PostgreSqlBuilder("pgvector/pgvector:1.0.0-pg19-trixie")
+        PostgreSqlBuilder node = new PostgreSqlBuilder("ghcr.io/bsamiee/zirbana-postgres:19@sha256:ef92f6a2cb50e2e064a2485846db9f3fbb5a73161fe86a287f1841d8aaf94d45")
             .WithNetwork(_network)
-            .WithResourceMapping(deb.ToArray(), FilePath.Of("/tmp/search.deb"))
-            .WithCommand("-c", "fsync=on", "-c", "full_page_writes=on", "-c", "synchronous_commit=on",
+            .WithCommand(new OverwriteEnumerable<string>([
                 "-c", "wal_level=logical", "-c", "max_prepared_transactions=8", "-c", "max_parallel_maintenance_workers=0",
-                "-c", "shared_preload_libraries=pg_textsearch");
+                "-c", "shared_preload_libraries=pg_textsearch",
+            ]));
         _nodes = [
             node.WithNetworkAliases("primary")
                 .WithResourceMapping("echo 'host replication all all scram-sha-256' >> \"$PGDATA/pg_hba.conf\"\n"u8.ToArray(),
                     FilePath.Of("/docker-entrypoint-initdb.d/replication.sh"))
-                .WithEntrypoint("bash", "-ec", """
-                    dpkg-deb -x /tmp/search.deb /
-                    exec docker-entrypoint.sh postgres "$@"
-                    """, "--").Build(),
+                .Build(),
             node.WithEnvironment("PGPASSWORD", PostgreSqlBuilder.DefaultPassword)
                 .WithEntrypoint("bash", "-ec", """
-                    dpkg-deb -x /tmp/search.deb /
                     install -d -m 0700 -o postgres -g postgres "$PGDATA"
                     gosu postgres pg_basebackup -h primary -U "$POSTGRES_USER" -D "$PGDATA" -R -X stream -c fast
                     exec docker-entrypoint.sh postgres -c hot_standby_feedback=on "$@"

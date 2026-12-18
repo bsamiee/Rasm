@@ -99,7 +99,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
         NpgsqlConnectionStringBuilder defaults = access switch {
             SqlAccess.Direct => new() { KeepAlive = 30, MaxAutoPrepare = 64 },
             SqlAccess.Write => new() { NoResetOnClose = true },
-            SqlAccess.Read => new() { MaxAutoPrepare = 64, NoResetOnClose = true },
+            SqlAccess.Read => new() { MaxAutoPrepare = 64 },
         };
         defaults.ApplicationName = $"{DatabaseSchema} {access}";
         NpgsqlDataSourceBuilder builder = new($"{defaults.ConnectionString};{connection}");

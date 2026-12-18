@@ -148,7 +148,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
         => PostgresSchema.Read(Sources).Bind(schema => Locked((db, at) => {
             NpgsqlConnection connection = (NpgsqlConnection)db.OpenDbConnection();
             (ISchemaObject[] Objects, HashMap<Table, TablePlan> Plans) declared = schema.Declared();
-            ILookup<CheckPhase, string> checks = schema.Checks(at, declared.Objects);
+            ILookup<CheckPhase, string> checks = schema.Checks(at, connection.Database, declared.Objects);
 
             IO<SchemaMigration> Determine(ISchemaObject[] objects) => IO.liftAsync(env => SchemaMigration.DetermineAsync(connection, s_migrator, env.Token, objects));
 

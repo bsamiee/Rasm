@@ -195,7 +195,7 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
             ([SqlAccess.Write], [
                 "SELECT current_user::text, 'no limit ends an idle or endless transaction of this role, which then holds its locks and stops vacuum',"
                 + $" {string.Join(" || '; ' || ", PostgresSchema.Limits(sources.Address.Limits)
-                    .Map(static row => $"format('ALTER ROLE %I SET {row.Name} = %L', current_user, '{row.Value}')"))}"
+                    .Map(static row => $"format('ALTER ROLE %I IN DATABASE %I SET {row.Name} = %L', current_user, current_database(), '{row.Value}')"))}"
                 + " WHERE '0' IN (current_setting('idle_in_transaction_session_timeout'), current_setting('transaction_timeout'))",
             ]),
             .. sources.Replicated
