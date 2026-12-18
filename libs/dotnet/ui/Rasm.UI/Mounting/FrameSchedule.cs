@@ -77,8 +77,8 @@ internal sealed record Timers {
             Expiries = toHashMap(map.Panes.Bind(pane => pane.Tree.Expiring.Choose(layout => layout.View.Behavior.Expires.Map(expiry =>
                 (layout.Path, Expiries.Find(layout.Path).IfNone(() => new Countdown(expiry.Lifetime, Some(now))).Observed(pointers, pane.Tree, layout.Path, now)))))),
             Hovers = mount.Laid.Openings.Pending(map, pointers.Pointer).Map((path, delay) => Hovers.Find(path).IfNone(() => now + delay)),
-            Rest = Armed(Rest, from path in pointers.Hover.Head
-                               where pointers.Capture.IsNone && pointers.Help.ForAll(help => help.Node != path) && Pointers.Helped(map, path).IsSome
+            Rest = Armed(Rest, from path in mount.HelpTarget
+                               where pointers.HelpDismissed != Some(path) && pointers.Help.ForAll(help => help.Node != path)
                                select (path, mount.Waits.Rest)),
             Repeats = Armed(Repeats, from part in pressed
                                      from owner in map.EnabledPartAt(part.Owner)

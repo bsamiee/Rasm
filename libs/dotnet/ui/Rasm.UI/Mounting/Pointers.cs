@@ -27,6 +27,7 @@ internal sealed record Pointers {
     internal HashMap<Seq<Key>, (float From, float Distance, NodaTime.Duration Start, TimingCurve Curve)> Coasts { get; init; }
     internal Option<(Seq<Key> Owner, float Velocity, NodaTime.Duration At)> Flung { get; init; }
     internal Option<(Seq<Key> Node, View Content)> Help { get; init; }
+    internal Option<Seq<Key>> HelpDismissed { get; init; }
     internal Option<(Seq<Key> Node, Error Reason)> Refusal { get; init; }
     internal CursorShape Cursor { get; init; } = CursorShape.Default;
 
@@ -120,7 +121,7 @@ internal sealed record Pointers {
                 || map.Node(prefix).Exists(static layout => layout.View.Hovers || layout.View.Behavior.Help.IsSome))))).IfNone([]);
         return (was.Trees == laid.Trees && prior.Pointer == Pointer && prior.Capture == Capture) switch {
             true => this,
-            false => this with { Hover = hover, Help = Help.Filter(help => hover.Head == Some(help.Node)) },
+            false => this with { Hover = hover },
         };
     }
 

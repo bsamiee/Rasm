@@ -88,7 +88,8 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     private Seq<PaneContent> Wanted(Pointers pointers)
         => (Contents.Filter(content => content.Place is not Place.Pointer pointer
                 || (!Stage.Moving && pointers.Capture.IsNone && (pointer.Anchor.IsSome || pointers.Pointer.IsSome)))
-            + pointers.Help.Map(help => new PaneContent(Key.Slot.Help, new Place.Beside(Some(Key.Slot.Help)), Tier.Tag, help.Content)).ToSeq()
+            + pointers.Help.Map(help => new PaneContent(Key.Slot.Help, new Place.Beside(Some(Key.Slot.Help)), Tier.Tag,
+                new View.Layers(help.Content) { Style = new(StyleRole.Tooltip) })).ToSeq()
             + pointers.Rejected(Map).Map(refusal => new PaneContent(Key.Slot.Refusal, new Place.Beside(Some(Key.Slot.Refusal)), Tier.Tag,
                 new View.Layers(new View.Text(refusal.Reason.Message) { Role = TypeRole.Note }) {
                     Style = new Look(StyleRole.Tag) { States = [StyleState.Refused] },

@@ -29,7 +29,7 @@ internal closed record Latch {
         };
 
     internal bool Owned(HitMap map)
-        => this switch {
+        => Owner.Head.Exists(pane => !map.Inert(pane)) && this switch {
             Part part => map.EnabledPartAt(part.Owner).IsSome,
             Scroll scroll => map.ScrollerAt(scroll.Owner).IsSome,
         };

@@ -27,7 +27,7 @@ public sealed partial record Mount {
             InputEvent.Pointer pointer when pointer.Phase == EditPhase.Begin => PointerCapture.Began(Pointed(pane, Some(pointer.At), pointer.Modifiers), pane, pointer, now),
             InputEvent.Pointer pointer when pointer.Phase == EditPhase.Cancel => Cancel(),
             InputEvent.Pointer pointer => Pointers.Capture.Match(
-                Some: capture => capture.Moved(this, pane, pointer, now),
+                Some: capture => capture.Moved(Pointed(pane, Some(pointer.At), pointer.Modifiers), pane, pointer, now),
                 None: () => Pointed(pane, Some(pointer.At), pointer.Modifiers)),
             InputEvent.Hover hover => Pointed(pane, hover.At, hover.Modifiers),
             InputEvent.Scroll scroll => Latch.Received(this, pane, scroll.Phase == EditPhase.Step && scroll.Coasting ? EditPhase.Preview : scroll.Phase, scroll.At,
@@ -130,6 +130,8 @@ public sealed partial record Mount {
         HitMap map = Laid.Map;
         Gesture.Perform gesture = new(perform.Act) { Modifiers = perform.Modifiers };
         return perform.Target switch {
+            Target.Focused or Target.At or Target.Element or Target.Surface when perform.Act == Act.Cancel && Pointers.Help.IsSome =>
+                Pointers.Help.Map(help => (this with { Pointers = Pointers with { Help = None, HelpDismissed = help.Node } }).Handled),
             Target.Focused when perform.Act == Act.Cancel && Keys.Entering.IsSome =>
                 Bubbled(map, gesture).Map(next => (next with { Keys = next.Keys with { Focus = None, Entering = None } })
                     .Closed(Laid.Openings.Layers(map).Filter(view => view.Opening.Trigger is Trigger.Typed && Keys.Focused.Exists(view.Holds)))),

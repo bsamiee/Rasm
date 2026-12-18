@@ -61,6 +61,11 @@ public sealed partial record Mount {
 
     public Option<Key> Captured => Pointers.Capture.Map(static capture => (Key)new Key.Path(capture.Owner));
 
+    internal Option<Seq<Key>> HelpTarget
+        => Pointers.Capture.IsSome ? None : (Keys.Focus.Filter(focus => focus.Traversed && Stage.Activity == Activity.Active)
+            .Map(static focus => focus.Node).ToSeq() + Pointers.Hover.Head.ToSeq())
+            .Find(path => path.Head.Exists(pane => !Laid.Map.Inert(pane)) && Pointers.Helped(Laid.Map, path).IsSome);
+
     private HashSet<LiveState> Live(StageLayout laid) => Active(laid).Union(Within(laid));
 
     // --- [TRANSITIONS]
@@ -114,8 +119,15 @@ public sealed partial record Mount {
         (Keyboard keys, Seq<IO<Unit>> effects) = layered.Keys.Committed;
         Pointers pointers = layered.Pointers.Hovering(layered.Laid, Laid, Pointers).Nearing(layered.Laid, Laid, Pointers);
         Mount tracked = (layered with { Keys = keys, Pointers = pointers }).WithEffects(effects);
-        Mount overlaid = Laid.Trees == tracked.Laid.Trees && Pointers.Nearest == pointers.Nearest && Pointers.Capture.IsNone && pointers.Capture.IsNone
-            ? tracked : tracked.Arranging(tracked.Laid.Overlaid(pointers.Overlays(tracked.Laid.Map)));
+        Option<Seq<Key>> anchor = tracked.HelpTarget;
+        Pointers tipped = pointers with {
+            Help = pointers.Help.Filter(help => anchor == Some(help.Node)),
+            HelpDismissed = pointers.HelpDismissed.Filter(path => anchor == Some(path)),
+        };
+        Mount settled = tracked with { Pointers = tipped };
+        Mount ready = tipped.Help != pointers.Help ? settled.Arranged(now).IfFail(settled) : settled;
+        Mount overlaid = Laid.Trees == ready.Laid.Trees && Pointers.Nearest == pointers.Nearest && Pointers.Capture.IsNone && pointers.Capture.IsNone
+            ? ready : ready.Arranging(ready.Laid.Overlaid(pointers.Overlays(ready.Laid.Map)));
         return overlaid.WithEffects(pointers.Watching(overlaid.Laid, Laid, Pointers)).Tweening(this, now).Emitted(this, now);
     }
 

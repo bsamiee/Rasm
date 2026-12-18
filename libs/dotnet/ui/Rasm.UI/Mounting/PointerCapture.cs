@@ -29,7 +29,7 @@ internal closed record PointerCapture {
         };
 
     internal bool Owned(HitMap map)
-        => this switch {
+        => Owner.Head.Exists(pane => !map.Inert(pane)) && this switch {
             Part part => map.EnabledPartAt(part.Owner).IsSome,
             Handle handle => map.ScrollerAt(handle.Owner).IsSome,
             Pane grip => grip.Owner.Head.Exists(pane => map.Frame(pane).IsSome),
