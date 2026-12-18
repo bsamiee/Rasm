@@ -189,13 +189,13 @@ const pack = executor(
                     { concurrency: 16, discard: true },
                 );
                 yield* platform === undefined
-                    ? Effect.flatMap(fs.readDirectory(store), (entries) =>
+                    ? Effect.flatMap(fs.glob('*.whl', { root: store }), (entries) =>
                           Effect.forEach(
                               Array.difference(
                                   entries,
                                   chosen.map(({ sha256 }) => `${sha256}.whl`),
                               ),
-                              (entry) => fs.remove(path.join(store, entry), { recursive: true }),
+                              (entry) => fs.remove(path.join(store, entry), { force: true }),
                               { discard: true },
                           ),
                       )
