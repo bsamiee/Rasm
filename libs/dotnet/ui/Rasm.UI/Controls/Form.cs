@@ -443,7 +443,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
                 }).Grown())) {
                 Style = new(StyleRole.Field) {
                     Rules = new([(StyleRole.Field, ViewStyle.Unpainted with {
-                        Clips = true,
+                        Clip = Clipping.Content,
                         Lengths = [(StyleLength.Gap, new Metric.Points(0f)), (StyleLength.Inset, new Metric.Points(0f))],
                     })]),
                 },

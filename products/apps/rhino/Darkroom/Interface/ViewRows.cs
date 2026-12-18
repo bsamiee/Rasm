@@ -391,7 +391,7 @@ internal static class ViewRows {
                 Rules = new([
                 (s_band, clear with { Lengths = [(StyleLength.Gap, new Metric.Points(8f))] }),
                 (StyleRole.ListRow, clear with {
-                    Within = [(StyleRole.Well, ViewStyle.Unpainted with { Clips = true, Lengths = [(StyleLength.Radius, new Metric.Points(2f))] })],
+                    Within = [(StyleRole.Well, ViewStyle.Unpainted with { Clip = Clipping.Content, Lengths = [(StyleLength.Radius, new Metric.Points(2f))] })],
                     States = [
                         (StyleState.Chosen, clear with { Within = [(StyleRole.Well, linked)] }),
                         (StyleState.Highlighted, clear with { Within = [(StyleRole.Well, linked)] }),

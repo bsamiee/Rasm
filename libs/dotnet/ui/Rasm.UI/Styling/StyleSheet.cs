@@ -58,6 +58,10 @@ public sealed record Phase(StyleState Tone, HashSet<StyleState> Marks) {
     public bool Has(StyleState state) => Tone == state || Marks.Contains(state);
 }
 
+public enum Clipping { None, Content }
+
+public enum StackingOrder { Forward, Reverse }
+
 public sealed record ViewStyle : Monoid<ViewStyle> {
     public static ViewStyle Empty { get; } = new();
 
@@ -68,8 +72,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 
     private ViewStyle(Unit _) { }
 
-    public required Option<bool> Clips { get; init; }
-    public required Option<bool> Reverse { get; init; }
+    public required Option<Clipping> Clip { get; init; }
+    public required Option<StackingOrder> Order { get; init; }
     public required Option<Seq<Material>> Fills { get; init; }
     public required Option<Seq<Stroke>> Strokes { get; init; }
     public required Option<ColorValue> Text { get; init; }
@@ -93,8 +97,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 
     public ViewStyle Combine(ViewStyle rhs)
         => new(unit) {
-            Clips = rhs.Clips | Clips,
-            Reverse = rhs.Reverse | Reverse,
+            Clip = rhs.Clip | Clip,
+            Order = rhs.Order | Order,
             Fills = rhs.Fills | Fills,
             Strokes = rhs.Strokes | Strokes,
             Text = rhs.Text | Text,
@@ -240,11 +244,11 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Switcher, ViewStyle.Unpainted),
         (StyleRole.Tab, new ViewStyle { Fills = Seq<Material>(), Text = s_soft, Lengths = [(StyleLength.Extent, s_tall),
             (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Cell)], States = s_tones + s_picked }),
-        (StyleRole.Card, s_floating with { Clips = true, States = (s_floating.States + Emphasized(s_ringed)
+        (StyleRole.Card, s_floating with { Clip = Clipping.Content, States = (s_floating.States + Emphasized(s_ringed)
             + s_reached).AddOrUpdate(StyleState.Refused, s_refused), Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Body, new ViewStyle { States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Seq<Stroke>() })] }),
         (StyleRole.Dialog, s_floating with { Lengths = [(StyleLength.Measure, new Metric.Controls(18f))] }),
-        (StyleRole.Sheets, ViewStyle.Unpainted with { Reverse = true }),
+        (StyleRole.Sheets, ViewStyle.Unpainted with { Order = StackingOrder.Reverse }),
         (StyleRole.Sheet, s_surface with { Lengths = [(StyleLength.Inset, new Metric.Gaps(Gap.Cell, 2f)),
             (StyleLength.Gap, new Metric.Gaps(Gap.Row, 2f)), (StyleLength.Measure, new Metric.Controls(14f))] }),
         (StyleRole.Hud, s_surface with {
@@ -269,7 +273,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
                 (StyleState.Busy, s_busy)),
         }),
         (StyleRole.Field, new ViewStyle {
-            Clips = true,
+            Clip = Clipping.Content,
             Fills = Solid(s_fill),
             Text = s_strong,
             Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell), (StyleLength.Gap, Gap.Row), (StyleLength.Slop, s_none)],
@@ -479,7 +483,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         }),
         (StyleRole.Grip, Glyph(Regular.GripVertical, s_soft)),
         (StyleRole.Well, new ViewStyle {
-            Clips = true,
+            Clip = Clipping.Content,
             Fills = Solid(s_dark),
             Strokes = Seq(new Stroke(s_dark with { Alpha = Fraction.Half })),
             Text = s_wellText,

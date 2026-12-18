@@ -114,7 +114,8 @@ internal closed record LayoutNode {
 
     internal bool HasBackground => View.Style.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
 
-    internal bool Clips(View child) => View.Clips(child) || (View.Style.Role.IsSome && Style.Cascaded.Clips.IfNone(false));
+    internal bool ClipsContent => View.Style.Role.IsSome && Style.Cascaded.Clip.Exists(static clip => clip == Clipping.Content);
+    internal bool Clips(View child) => View.Clips(child) || ClipsContent;
 
     internal bool IsHandle => Path.Last == Some(Key.Slot.Handle);
 

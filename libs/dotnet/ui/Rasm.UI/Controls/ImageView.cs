@@ -120,7 +120,7 @@ public sealed record Loupe(UnitRect Lens, Filter.Magnify Magnify) {
         => (from across in AxisRange.Validated(Lens.Low.X, Lens.High.X).ToOption()
             from down in AxisRange.Validated(Lens.High.Y, Lens.Low.Y).ToOption()
             select new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(down)), new Pinned(Vector2.Zero, image) { Span = Vector2.One }) {
-                Style = new(StyleRole.Ring) { Rules = new([(StyleRole.Ring, ViewStyle.Empty with { Clips = true, Filters = Seq<Filter>(Magnify) })]) },
+                Style = new(StyleRole.Ring) { Rules = new([(StyleRole.Ring, ViewStyle.Empty with { Clip = Clipping.Content, Filters = Seq<Filter>(Magnify) })]) },
             }.Grown()).IfNone(() => new View.Layers());
 }
 

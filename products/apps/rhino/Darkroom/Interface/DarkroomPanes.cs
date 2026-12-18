@@ -227,7 +227,7 @@ internal static class DarkroomPanes {
         }.Grown()) {
             Style = new Look(StyleRole.Ring) {
                 Rules = new([(StyleRole.Ring, ViewStyle.Empty with {
-                Clips = true,
+                Clip = Clipping.Content,
                 Shape = new Shape.Capsule(),
                 Strokes = Seq(new Stroke(s_ink)),
                 Lengths = [(StyleLength.Stroke, new Metric.Points(1.5f))],

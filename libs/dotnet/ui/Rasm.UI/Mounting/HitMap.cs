@@ -90,7 +90,7 @@ internal sealed record HitMap {
         LayoutNode layout, NodePlace place, SKPoint at)
         => (from local in place.Local(at)
             where layout.View.Traced.IsSome || NodePlace.Absolute(layout.Touch, place.Origin).Contains(local)
-            let children = layout.View.Style.Role.IsSome && layout.Style.Cascaded.Clips.IfNone(false) && !Holds(tree, layout, place, local, 0f)
+            let children = layout.ClipsContent && !Holds(tree, layout, place, local, 0f)
                 ? Seq<LayoutNode>() : layout.PaintOrder.Rev()
             select children.AsEnumerable().SelectMany(child => Touched(tree, child, place.Within(layout, child, tree.Offsets), at))
                 .Append((Layout: layout, Place: place, Local: local))).IfNone([]);
