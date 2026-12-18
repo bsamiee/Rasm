@@ -55,7 +55,7 @@ On Linux under the default local allocation policy, newly allocated anonymous pa
 
 ## [03]-[MEASUREMENT]
 
-Use `cpp:testing` for benchmark setup.
+Use `code:benchmark` for benchmark setup.
 
 - Separate mapping or allocation time, page-fault and initialization cost, and steady-state traversal throughput
 - Compare peak resident bytes and allocation counts alongside latency
