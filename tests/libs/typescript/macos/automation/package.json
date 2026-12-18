@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-macos-automation",
     "private": true,
-    "description": "@rasm/macos-automation suites for installed-application lookup, interface descriptions, SQLite interface maps, and Swift wire protocol",
+    "description": "@rasm/macos-automation suites for actions, errors, application lookup, interface descriptions, SQLite interface maps, and a client of the Swift server's messages",
     "type": "module",
     "imports": {
         "#/*.json": "./*.json"

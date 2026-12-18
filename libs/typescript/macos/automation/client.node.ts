@@ -162,7 +162,13 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpc
                                     onEmpty: () => head,
                                     onNonEmpty: (following) => {
                                         const messages = following.map(Struct.get('message'));
-                                        return AutomationError.make({ reason: head.reason, values: [...head.values, ...messages], message: [head.message, ...messages].join('\n'), ...Struct.pick(head, ['recoverySuggestion', 'cause']) });
+                                        return AutomationError.make({
+                                            reason: head.reason,
+                                            values: [...head.values, ...messages],
+                                            message: [head.message, ...messages].join('\n'),
+                                            ...(head.recoverySuggestion !== undefined && { recoverySuggestion: head.recoverySuggestion }),
+                                            ...(head.cause !== undefined && { cause: head.cause }),
+                                        });
                                     },
                                 }),
                         }),

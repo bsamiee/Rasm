@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-macos-darwin",
     "private": true,
-    "description": "@rasm/darwin suites for host state, CoreFoundation uint64 values, unified log writes, Vision text and document recognition, and the @rasm/pdf OCR recognizer",
+    "description": "@rasm/darwin suites for FFI, Core Foundation, keychain, launchd, notifications, processes, host state, Vision, kernel statistics, and unified logging",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",

@@ -7,11 +7,11 @@ import { Effect } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CALL = { module: 'fixture', method: 'read', pathOrDescriptor: 17 };
+const CALL = { module: 'darwin', method: 'read', pathOrDescriptor: 17 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('Darwin ffi', () => {
+describe(Ffi, () => {
     it('decodes unaligned native scalars and a bounded UTF-8 C string from a sliced view', () => {
         const bytes = Buffer.from('ffff80fed4fe60ea78563412efcdab8988a9cbedffffffff1032547698badcfe0000c0bf000000000000124068c3a900ff7f', 'hex');
         const decoded = Ffi.decodeStruct({
@@ -30,13 +30,15 @@ describe('Darwin ffi', () => {
         assert.deepStrictEqual(decoded, { signedByte: -128, unsignedByte: 254, signedShort: -300, unsignedShort: 60_000, signedInt: 305_419_896, unsignedInt: 2_309_737_967, signedLong: -305_419_896n, unsignedLong: 18_364_758_544_493_064_720n, single: -1.5, double: 4.5, text: 'hé' });
     });
 
-    it('does not consume the next field when a C string has no terminator', () => {
-        const fields = { text: { offset: 1, type: 'cstring', size: 3 }, marker: { offset: 4, type: 'u8' } } as const;
-        assert.deepStrictEqual(Ffi.decodeStruct(fields)(Buffer.from('!abcX')), { text: 'abc', marker: 88 });
+    it('ends a C string at its field size or its first NUL', () => {
+        const fields = { text: { offset: 1, type: 'cstring', size: 3 }, empty: { offset: 4, type: 'cstring', size: 2 }, marker: { offset: 6, type: 'u8' } } as const;
+        assert.deepStrictEqual(Ffi.decodeStruct(fields)(Buffer.from('!abc\0QX')), { text: 'abc', empty: '', marker: 88 });
     });
 
-    it.effect('rejects a value outside its enumeration with context', () =>
-        Effect.gen(function* () {
+    it.effect(
+        'names an enumeration member and refuses a value outside the enumeration',
+        Effect.fnUntraced(function* () {
+            assert.strictEqual(yield* Ffi.decodeEnum({ Idle: 1, Running: 7 }, 7, CALL), 'Running');
             const failure = yield* Effect.flip(Ffi.decodeEnum({ Idle: 1, Running: 7 }, 0, CALL));
             assert.include(failure.reason, { _tag: 'InvalidData', ...CALL });
             assert.match(failure.reason.message, /0 matches none of Idle or Running/v);
@@ -44,47 +46,59 @@ describe('Darwin ffi', () => {
     );
 
     it.each([
-        { group: sdk.enumerations.kern_return_t, code: 8, name: 'KERN_NO_ACCESS', tag: 'PermissionDenied' },
-        { group: sdk.enumerations.kern_return_t, code: 3, name: 'KERN_NO_SPACE', tag: 'Unknown' },
-        { group: sdk.enumerations.notify_status, code: 12_345, name: '12345', tag: 'Unknown' },
-    ] as const)('maps $name to $tag while retaining the caller and status', ({ group, code, name, tag }) => {
-        const error = Ffi.failStatus<string>(group, code, { ...CALL, description: 'native failure' });
-        assert.include(error.reason, { _tag: tag, ...CALL, description: `native failure (${name})` });
+        { group: sdk.enumerations.kern_return_t, code: 8, description: 'native failure', expected: 'native failure (KERN_NO_ACCESS)', tag: 'PermissionDenied' },
+        { group: sdk.enumerations.kern_return_t, code: 8, description: undefined, expected: 'KERN_NO_ACCESS', tag: 'PermissionDenied' },
+        { group: sdk.enumerations.kern_return_t, code: 3, description: 'native failure', expected: 'native failure (KERN_NO_SPACE)', tag: 'Unknown' },
+        { group: sdk.enumerations.notify_status, code: 12_345, description: 'native failure', expected: 'native failure (12345)', tag: 'Unknown' },
+    ] as const)('reports status $code as $tag, described as $expected', ({ group, code, description, expected, tag }) => {
+        const error = Ffi.failStatus<string>(group, code, { ...CALL, description });
+        assert.include(error.reason, { _tag: tag, ...CALL, description: expected });
     });
 
-    it.live('clears stale errno and distinguishes a reported errno from a successful zero', () =>
-        Effect.gen(function* () {
+    it.effect(
+        'ignores an errno an earlier call left',
+        Effect.fnUntraced(function* () {
             const { ffi, functions, checkErrno } = yield* Ffi.make;
             ffi.setInt32(functions.__error(), 0, constants.errno.ENOENT);
             assert.strictEqual(yield* checkErrno(CALL, () => 0), 0);
-            const failure = yield* Effect.flip(
-                checkErrno(CALL, () => {
-                    ffi.setInt32(functions.__error(), 0, constants.errno.EACCES);
-                    return 0;
-                }),
-            );
-            assert.include(failure.reason, { _tag: 'PermissionDenied', ...CALL });
-            const negative = yield* Effect.flip(
-                checkErrno(CALL, () => {
-                    ffi.setInt32(functions.__error(), 0, constants.errno.ENOENT);
-                    return -1;
-                }),
-            );
-            assert.include(negative.reason, { _tag: 'NotFound', ...CALL });
-            assert.strictEqual(
-                yield* checkErrno(
-                    CALL,
-                    () => -1,
-                    () => false,
-                ),
-                -1,
-            );
         }),
     );
 
-    it.live('rejects failed Mach calls even without a POSIX errno', () =>
-        Effect.gen(function* () {
+    it.effect.each([
+        { result: 0, errno: constants.errno.EACCES, tag: 'PermissionDenied' },
+        { result: -1, errno: constants.errno.ENOENT, tag: 'NotFound' },
+    ] as const)(
+        'fails a call returning $result with errno $errno as $tag',
+        Effect.fnUntraced(function* ({ result, errno, tag }) {
+            const { ffi, functions, checkErrno } = yield* Ffi.make;
+            const failure = yield* Effect.flip(
+                checkErrno(CALL, () => {
+                    ffi.setInt32(functions.__error(), 0, errno);
+                    return result;
+                }),
+            );
+            assert.include(failure.reason, { _tag: tag, ...CALL });
+        }),
+    );
+
+    it.effect(
+        'returns a negative result its caller does not count as a failure',
+        Effect.fnUntraced(function* () {
+            const { checkErrno } = yield* Ffi.make;
+            const result = yield* checkErrno(
+                CALL,
+                () => -1,
+                () => false,
+            );
+            assert.strictEqual(result, -1);
+        }),
+    );
+
+    it.effect(
+        'fails a Mach call on any status but KERN_SUCCESS',
+        Effect.fnUntraced(function* () {
             const { checkMach } = yield* Ffi.make;
+            assert.strictEqual(yield* checkMach(CALL, () => 0), 0);
             const error = yield* Effect.flip(checkMach(CALL, () => 2));
             assert.include(error.reason, { _tag: 'PermissionDenied', ...CALL });
             assert.include(error.reason.message, 'KERN_PROTECTION_FAILURE');

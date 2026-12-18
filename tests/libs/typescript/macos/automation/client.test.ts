@@ -1,34 +1,47 @@
-import { assert, describe, expect, it } from '@effect/vitest';
+import { assert, describe, it } from '@effect/vitest';
+import { assertDefined, assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
+import { Event } from '@rasm/macos-automation/application/event';
+import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { Array, type Cause, Context, Deferred, Effect, Fiber, Layer, Logger, Option, Path, pipe, Queue, Ref, References, Schema, Sink, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, type Cause, Context, DateTime, Deferred, Effect, Fiber, Layer, Logger, Option, Path, Queue, Ref, References, Schema, Sink, Stream, Struct, SubscriptionRef } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
-import { RpcSerialization } from 'effect/rpc';
+import { RpcSchema, RpcSerialization } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
+import messages from '#/server-messages.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const APP_URL = 'file:///samples/Canvas.app/';
+const INSTANCE_42 = Schema.decodeSync(Instance.fields.instance)('42@100');
+const INSTANCE_81 = Schema.decodeSync(Instance.fields.instance)('81@300');
+const APP_URL = 'file:///Applications/Canvas.app/';
 const APP = { name: 'Canvas', identifier: 'example.canvas', url: APP_URL, activationPolicy: 'regular' } as const;
 const RUNNING = { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] } as const;
-const PROCESS = { instance: '42@100', identifier: APP.identifier, url: APP_URL, state: RUNNING, listeningPorts: [] } as const;
+const PROCESS = { instance: INSTANCE_42, identifier: APP.identifier, url: APP_URL, state: RUNNING, listeningPorts: [] } as const;
 const LISTED = { _tag: 'installations', installations: [APP], unreadable: [] } as const;
 const INSTANCES = { _tag: 'instances', read: [PROCESS] } as const;
 const READY = [LISTED, INSTANCES] as const;
 const MALFORMED = { _tag: 'instances', read: 'not an instance snapshot' } as const;
 const LAUNCHED = { _tag: 'launched', instance: PROCESS.instance, identifier: APP.identifier, created: true } as const;
-const FAILURE = { _tag: 'AutomationError', reason: 'notOpen', values: ['document'], message: 'document not open', recoverySuggestion: 'choose a sample' } as const;
+const FAILURE = { _tag: 'AutomationError', reason: 'notOpen', values: ['document'], message: 'document not open', recoverySuggestion: 'choose a sample', cause: { name: 'TestDomain', message: 'sandbox denied' } } as const;
 const SECOND_FAILURE = { _tag: 'AutomationError', reason: 'noChangeSeen', values: [], message: 'palette unchanged' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Request extends Schema.Opaque<Request>()(Schema.TaggedStruct('Request', { id: Schema.Union([Schema.String, Schema.Finite]), tag: Schema.String, payload: Schema.Unknown })) {}
-const decodeRequest = Schema.decodeUnknownResult(Request);
+const Request = Schema.TaggedStruct('Request', { id: Schema.Union([Schema.String, Schema.Finite]), tag: Schema.String, payload: Schema.Unknown });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const makePeer = Effect.gen(function* () {
-    const [requests, output, exit] = yield* Effect.all([Queue.unbounded<Request>(), Queue.unbounded<string, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
+const decodeRequest = Schema.decodeUnknownResult(Request);
+const decodeUnknownArray = Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown));
+
+const rewritten = <S extends Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: S, message: unknown) => {
+    const codec = Schema.toCodecJson(schema);
+    return Schema.encodeSync(codec)(Schema.decodeUnknownSync(codec, { onExcessProperty: 'error' })(message));
+};
+
+const makeServerProcess = Effect.gen(function* () {
+    const [requests, output, exit] = yield* Effect.all([Queue.unbounded<typeof Request.Type>(), Queue.unbounded<string, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
     const parser = RpcSerialization.ndJsonRpc().makeUnsafe();
     const send = (message: Schema.Json) => Schema.encodeEffect(Schema.fromJsonString(Schema.Json))(message).pipe(Effect.flatMap((encoded) => Queue.offer(output, `${encoded}\n`)));
     const stdout = Stream.fromQueue(output).pipe(Stream.encodeText);
@@ -61,15 +74,15 @@ const makePeer = Effect.gen(function* () {
     return { handle, take: Queue.take(requests), push: (id: string | number, ...values: readonly Schema.Json[]) => send({ jsonrpc: '2.0', id, chunk: true, result: values }), finish: (id: string | number) => send({ jsonrpc: '2.0', id, result: null }), close };
 });
 
-const harness = Effect.gen(function* () {
-    const [peers, logs] = yield* Effect.all([Queue.unbounded<Effect.Success<typeof makePeer>>(), Queue.unbounded<Logger.Options<unknown>>()]);
+const openClient = Effect.gen(function* () {
+    const [peers, logs] = yield* Effect.all([Queue.unbounded<Effect.Success<typeof makeServerProcess>>(), Queue.unbounded<Logger.Options<unknown>>()]);
     const spawner = ChildProcessSpawner.make(() =>
-        makePeer.pipe(
+        makeServerProcess.pipe(
             Effect.tap((peer) => Queue.offer(peers, peer)),
             Effect.map(Struct.get('handle')),
         ),
     );
-    const { layer } = yield* AutomationClient.fromBundle('synthetic-canvas', Option.none()).pipe(Effect.provide(Path.layer));
+    const { layer, ended } = yield* AutomationClient.fromBundle('/Applications/Automation.app/Contents/MacOS/automation-server', Option.none()).pipe(Effect.provide(Path.layer));
     const built = Layer.build(layer.pipe(Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)))).pipe(
         Effect.map(Context.get(AutomationClient)),
         Effect.provideService(References.MinimumLogLevel, 'Warn'),
@@ -79,42 +92,74 @@ const harness = Effect.gen(function* () {
     const peer = yield* Queue.take(peers);
     const subscription = yield* peer.take;
     assert.strictEqual(subscription.tag, 'subscribe');
-    return { started, peer, subscription: subscription.id, reconnect: Queue.take(peers), log: Queue.take(logs) };
+    return { started, ended, peer, subscription: subscription.id, reconnect: Queue.take(peers), log: Queue.take(logs) };
 });
 
-const ready = Effect.gen(function* () {
-    const held = yield* harness;
+const connectedClient = Effect.gen(function* () {
+    const held = yield* openClient;
     yield* held.peer.push(held.subscription, ...READY);
     const client = yield* Fiber.join(held.started);
     return { ...held, client };
 });
 
+const launched = Effect.fnUntraced(function* (...events: readonly Schema.Json[]) {
+    const { client, peer } = yield* connectedClient;
+    const notified = yield* Ref.make<readonly string[]>([]);
+    const launch = yield* client.launch({ url: new URL(APP_URL) }, ({ instance }) => Ref.update(notified, Array.append(instance))).pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
+    const request = yield* peer.take;
+    yield* Effect.forEach(events, (event) => peer.push(request.id, event), { discard: true });
+    yield* peer.finish(request.id);
+    const result = yield* Fiber.join(launch);
+    return { request, result, notified: yield* Ref.get(notified) };
+});
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+describe('AutomationClient.Rpcs', () => {
+    const responses = messages.responses.map(({ method, result }) => {
+        const { successSchema } = Option.getOrThrow(Option.fromUndefinedOr(AutomationClient.Rpcs.requests.get(method)));
+        return { method, result, schema: RpcSchema.isStreamSchema(successSchema) ? successSchema.success : successSchema };
+    });
+
+    it.each(messages.requests)('writes a $method request as the server reads it', ({ method, params }) => {
+        const rpc = AutomationClient.Rpcs.requests.get(method);
+        assertDefined(rpc);
+        assert.deepStrictEqual<unknown>(rewritten(rpc.payloadSchema, params), params);
+    });
+
+    it.each(responses)('reads every field of a $method response', ({ schema, result }) => {
+        assert.deepStrictEqual<unknown>(rewritten(schema, result), result);
+    });
+
+    it.each(messages.pushes)('reads every field of a pushed $_tag event', (event) => {
+        assert.deepStrictEqual<unknown>(rewritten(Event, event), event);
+    });
+
+    it.each(messages.failures)('reads every field of the failure "$message"', (failure) => {
+        assert.deepStrictEqual<unknown>(rewritten(AutomationError.Thrown, failure), failure);
+    });
+});
 
 describe('AutomationClient subscription', () => {
     it.effect.each([
-        { first: LISTED, newer: { ...LISTED, installations: [{ ...APP, name: 'Canvas 2' }] }, second: INSTANCES, names: ['Canvas 2'], pids: ['42@100'] },
-        { first: INSTANCES, newer: { ...INSTANCES, read: [{ ...PROCESS, instance: '81@300' }] }, second: LISTED, names: ['Canvas'], pids: ['81@300'] },
+        { first: LISTED, newer: { ...LISTED, installations: [{ ...APP, name: 'Canvas 2' }] }, second: INSTANCES, names: ['Canvas 2'], instances: ['42@100'] },
+        { first: INSTANCES, newer: { ...INSTANCES, read: [{ ...PROCESS, instance: '81@300' }] }, second: LISTED, names: ['Canvas'], instances: ['81@300'] },
     ])(
-        'does not become ready with $first._tag alone, retaining the latest snapshot when the other stream arrives',
-        Effect.fnUntraced(function* ({ first, newer, second, names, pids }) {
-            const { peer, subscription, started, log } = yield* harness;
-            yield* peer.push(subscription, first, newer, MALFORMED);
-            const diagnosed = yield* log;
-            assert.strictEqual(diagnosed.logLevel, 'Error');
-            assert.include(yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown))(diagnosed.message), 'server push decode failed');
-            assert.isUndefined(started.pollUnsafe());
+        'starts on the newest of each snapshot when $first._tag arrive first',
+        Effect.fnUntraced(function* ({ first, newer, second, names, instances }) {
+            const { peer, subscription, started } = yield* openClient;
+            yield* peer.push(subscription, first, newer);
             yield* peer.push(subscription, second);
             const client = yield* Fiber.join(started);
             assert.deepStrictEqual((yield* SubscriptionRef.get(client.installed)).installations.map(Struct.get('name')), names);
-            assert.deepStrictEqual((yield* SubscriptionRef.get(client.running)).map(Struct.get('instance')), pids);
+            assert.deepStrictEqual((yield* SubscriptionRef.get(client.running)).map(Struct.get('instance')), instances);
         }),
     );
 
     it.effect(
-        'fails readiness if the child never answers and exits before either snapshot arrives',
+        'fails to start when the server exits before answering',
         Effect.fnUntraced(function* () {
-            const { peer, started } = yield* harness;
+            const { peer, started } = yield* openClient;
             yield* peer.close;
             const error = yield* started.pipe(Fiber.join, Effect.flip);
             assert.deepStrictEqual({ tag: error._tag, reason: error.reason._tag }, { tag: 'RpcClientError', reason: 'SocketOpenError' });
@@ -122,14 +167,14 @@ describe('AutomationClient subscription', () => {
     );
 
     it.effect(
-        'does not treat a failed instance read as the first successful running snapshot',
+        'waits past a failed read for the first snapshot of instances',
         Effect.fnUntraced(function* () {
-            const { peer, subscription, started, log } = yield* harness;
+            const { peer, subscription, started, log } = yield* openClient;
             yield* peer.push(subscription, LISTED, { _tag: 'instances', read: { $error: FAILURE } });
             const diagnosed = yield* log;
             assert.strictEqual(diagnosed.logLevel, 'Warn');
-            assert.include(yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown))(diagnosed.message), 'instances read failed');
-            assert.isUndefined(started.pollUnsafe());
+            assert.include(yield* decodeUnknownArray(diagnosed.message), 'instances read failed');
+            assertUndefined(started.pollUnsafe());
             yield* peer.push(subscription, INSTANCES);
             const client = yield* Fiber.join(started);
             assert.deepStrictEqual((yield* SubscriptionRef.get(client.running)).map(Struct.get('instance')), ['42@100']);
@@ -137,29 +182,39 @@ describe('AutomationClient subscription', () => {
     );
 
     it.effect(
-        'ignores an invalid push and a failed read while continuing to deliver the next valid event and state',
+        'publishes a changed instance',
         Effect.fnUntraced(function* () {
-            const { peer, subscription, client, log } = yield* ready;
-            const changed = { instance: PROCESS.instance, sequence: 17, at: '2026-01-02T03:04:05.000Z', change: { _tag: 'announced', text: 'Circle added' } } as const;
+            const { peer, subscription, client } = yield* connectedClient;
             const waiting = yield* client.changes.pipe(Stream.take(1), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
-            yield* peer.push(subscription, MALFORMED, { _tag: 'instances', read: { $error: FAILURE } }, { _tag: 'session', read: { locked: true } }, { _tag: 'changed', read: changed });
-
-            expect((yield* Fiber.join(waiting)).map(({ instance, sequence, change }) => ({ instance, sequence, change }))).toStrictEqual([{ instance: '42@100', sequence: 17, change: { _tag: 'announced', text: 'Circle added' } }]);
-
-            assert.deepStrictEqual(yield* client.session, Option.some({ onConsole: true, locked: true, asleep: false, secureInput: false }));
-            assert.deepStrictEqual((yield* SubscriptionRef.get(client.running)).map(Struct.get('instance')), ['42@100']);
-            assert.deepStrictEqual([(yield* log).logLevel, (yield* log).logLevel], ['Error', 'Warn']);
+            yield* peer.push(subscription, { _tag: 'changed', read: { instance: PROCESS.instance, sequence: 17, at: '2026-01-02T03:04:05.000Z', change: { _tag: 'announced', text: 'Circle added' } } });
+            assert.deepStrictEqual(yield* Fiber.join(waiting), [{ instance: INSTANCE_42, sequence: 17, at: DateTime.makeUnsafe('2026-01-02T03:04:05.000Z'), change: { _tag: 'announced', text: 'Circle added' } }]);
         }),
     );
 
     it.effect(
-        'subscribes again after an answered subprocess ends and publishes new snapshots through the existing references',
+        'keeps its last readings past pushes it cannot read',
         Effect.fnUntraced(function* () {
-            const { client, peer, reconnect, log } = yield* ready;
+            const { peer, subscription, client, log } = yield* connectedClient;
+            yield* peer.push(subscription, { _tag: 'session', read: { locked: true } }, MALFORMED, { _tag: 'session', read: { $error: FAILURE } });
+            const undecoded = yield* log;
+            const failed = yield* log;
+            assert.strictEqual(undecoded.logLevel, 'Error');
+            assert.include(yield* decodeUnknownArray(undecoded.message), 'server push decode failed');
+            assert.strictEqual(failed.logLevel, 'Warn');
+            assert.include(yield* decodeUnknownArray(failed.message), 'session read failed');
+            assert.deepStrictEqual((yield* SubscriptionRef.get(client.running)).map(Struct.get('instance')), ['42@100']);
+            assert.deepStrictEqual(yield* client.session, Option.some({ onConsole: true, locked: true, asleep: false, secureInput: false }));
+        }),
+    );
+
+    it.effect(
+        'subscribes again after the server ends, publishing through the same references',
+        Effect.fnUntraced(function* () {
+            const { client, peer, reconnect, log } = yield* connectedClient;
             const connections = yield* client.connected.pipe(Stream.take(2), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
             yield* peer.close;
             const diagnosed = yield* log;
-            assert.include(yield* Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown))(diagnosed.message), 'server connection ended, resubscribing');
+            assert.include(yield* decodeUnknownArray(diagnosed.message), 'server connection ended, resubscribing');
             yield* TestClock.adjust('5 seconds');
             const next = yield* reconnect;
             const request = yield* next.take;
@@ -175,71 +230,80 @@ describe('AutomationClient subscription', () => {
             assert.deepStrictEqual(yield* Fiber.join(connections), [1, 2]);
         }),
     );
+
+    it.effect(
+        'ends once a restarted server exits before answering',
+        Effect.fnUntraced(function* () {
+            const { peer, reconnect, ended } = yield* connectedClient;
+            const watching = yield* ended.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+            yield* peer.close;
+            yield* TestClock.adjust('5 seconds');
+            const next = yield* reconnect;
+            yield* next.take;
+            yield* next.close;
+            const failure = yield* Fiber.join(watching);
+            assertInstanceOf(failure, AutomationError);
+            assert.deepStrictEqual({ reason: failure.reason, message: failure.message }, { reason: { _tag: 'Ended' }, message: 'automation-server ended' });
+        }),
+    );
 });
 
-describe('AutomationClient launch stream', () => {
+describe('AutomationClient.launch', () => {
     it.effect(
-        'calls back for each launched event and folds the final state, reply, and all failures into the last launched result',
+        'asks for a plain launch of a lone URL',
         Effect.fnUntraced(function* () {
-            const { client, peer } = yield* ready;
-            const notified = yield* Ref.make<readonly string[]>([]);
-            const launch = yield* client.launch({ url: new URL(APP_URL) }, ({ instance }) => Ref.update(notified, Array.append(instance))).pipe(Effect.forkChild({ startImmediately: true }));
-            const request = yield* peer.take;
-            assert.strictEqual(request.tag, 'launch');
-            assert.deepStrictEqual(request.payload, { url: APP_URL, documents: [], arguments: [], environment: {}, new: false, opening: {} });
-            yield* peer.push(request.id, LAUNCHED, { _tag: 'state', state: RUNNING }, { _tag: 'opened', reply: 'first' }, { _tag: 'failed', failure: FAILURE });
-            yield* peer.push(request.id, { ...LAUNCHED, instance: '81@300', created: false }, { _tag: 'state', state: { ...RUNNING, active: true } }, { _tag: 'opened', reply: { shapes: 3 } }, { _tag: 'failed', failure: SECOND_FAILURE });
-            yield* peer.finish(request.id);
-            const result = yield* Fiber.join(launch);
-
-            expect(Struct.omit(result, ['failed'])).toStrictEqual({ _tag: 'launched', instance: '81@300', identifier: 'example.canvas', created: false, state: Option.some({ ...RUNNING, active: true }), opened: Option.some({ shapes: 3 }) });
-
-            assert.deepStrictEqual(result.failed.map(Struct.get('message')), ['document not open', 'palette unchanged']);
-            assert.deepStrictEqual(yield* Ref.get(notified), ['42@100', '81@300']);
+            const { request } = yield* launched(LAUNCHED);
+            assert.deepStrictEqual({ tag: request.tag, payload: request.payload }, { tag: 'launch', payload: { url: APP_URL, documents: [], arguments: [], environment: {}, new: false, opening: {} } });
         }),
     );
 
     it.effect(
-        'returns absent state and reply when a stream contains only the launched event',
+        'returns the last launched instance, its state, and its reply beside every failure',
         Effect.fnUntraced(function* () {
-            const { client, peer } = yield* ready;
-            const launch = yield* client.launch({ url: new URL(APP_URL) }, () => Effect.void).pipe(Effect.forkChild({ startImmediately: true }));
-            const request = yield* peer.take;
-            yield* peer.push(request.id, LAUNCHED);
-            yield* peer.finish(request.id);
-            const result = yield* Fiber.join(launch);
-
-            expect(result).toStrictEqual({ ...LAUNCHED, opened: Option.none(), state: Option.none(), failed: [] });
-        }),
-    );
-
-    it.effect(
-        'cancels a stream that finishes without launching or reporting a failure',
-        Effect.fnUntraced(function* () {
-            const { client, peer } = yield* ready;
-            const launch = yield* client.launch({ url: new URL(APP_URL) }, () => Effect.die('unexpected launch callback')).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
-            const request = yield* peer.take;
-            yield* peer.finish(request.id);
-            const result = yield* Fiber.join(launch);
-            const failure = yield* pipe(result, Option.liftPredicate(Schema.is(AutomationError)), Effect.fromOption);
-            assert.deepStrictEqual({ reason: failure.reason, message: failure.message, values: failure.values }, { reason: { _tag: 'Cancelled' }, message: `launch ${APP_URL} cancelled`, values: [] });
-        }),
-    );
-
-    it.effect(
-        'fails with the first failure, naming the rest, when no launched event precedes stream completion',
-        Effect.fnUntraced(function* () {
-            const { client, peer } = yield* ready;
-            const launch = yield* client.launch({ url: new URL(APP_URL) }, () => Effect.die('unexpected launch callback')).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
-            const request = yield* peer.take;
-            yield* peer.push(request.id, { _tag: 'failed', failure: FAILURE }, { _tag: 'failed', failure: SECOND_FAILURE });
-            yield* peer.finish(request.id);
-            const result = yield* Fiber.join(launch);
-            const failure = yield* pipe(result, Option.liftPredicate(Schema.is(AutomationError)), Effect.fromOption);
-            assert.deepStrictEqual(
-                { reason: failure.reason, message: failure.message, values: failure.values, recoverySuggestion: failure.recoverySuggestion },
-                { reason: { _tag: 'NotOpen' }, message: 'document not open\npalette unchanged', values: ['document', 'palette unchanged'], recoverySuggestion: 'choose a sample' },
+            const { result, notified } = yield* launched(
+                LAUNCHED,
+                { _tag: 'state', state: RUNNING },
+                { _tag: 'opened', reply: 'first' },
+                { _tag: 'failed', failure: FAILURE },
+                { ...LAUNCHED, instance: INSTANCE_81, created: false },
+                { _tag: 'state', state: { ...RUNNING, active: true } },
+                { _tag: 'opened', reply: { shapes: 3 } },
+                { _tag: 'failed', failure: SECOND_FAILURE },
             );
+            const { failed, ...last } = yield* Effect.fromResult(result);
+            assert.deepStrictEqual(last, { _tag: 'launched', instance: INSTANCE_81, identifier: 'example.canvas', created: false, state: Option.some({ ...RUNNING, active: true }), opened: Option.some({ shapes: 3 }) });
+            assert.deepStrictEqual(failed.map(Struct.get('message')), ['document not open', 'palette unchanged']);
+            assert.deepStrictEqual(notified, ['42@100', '81@300']);
+        }),
+    );
+
+    it.effect(
+        'returns neither state nor reply when the server sends none',
+        Effect.fnUntraced(function* () {
+            const { result } = yield* launched(LAUNCHED);
+            assert.deepStrictEqual(yield* Effect.fromResult(result), { ...LAUNCHED, opened: Option.none(), state: Option.none(), failed: [] });
+        }),
+    );
+
+    it.effect.each([
+        { name: 'is cancelled when the server launches nothing', events: [], expected: { _tag: 'AutomationError', reason: 'cancelled', values: [], message: `launch ${APP_URL} cancelled` } },
+        { name: 'fails with its only failure', events: [{ _tag: 'failed', failure: FAILURE }], expected: FAILURE },
+        {
+            name: 'fails with its first failure, listing the messages of the rest',
+            events: [
+                { _tag: 'failed', failure: FAILURE },
+                { _tag: 'failed', failure: SECOND_FAILURE },
+            ],
+            expected: { ...FAILURE, values: ['document', 'palette unchanged'], message: 'document not open\npalette unchanged' },
+        },
+    ] as const)(
+        '$name',
+        Effect.fnUntraced(function* ({ events, expected }) {
+            const { result, notified } = yield* launched(...events);
+            const failure = yield* result.pipe(Effect.fromResult, Effect.flip);
+            assertInstanceOf(failure, AutomationError);
+            assert.deepStrictEqual<unknown>(yield* Schema.encodeEffect(Schema.toCodecJson(AutomationError.Stated))(failure), expected);
+            assert.deepStrictEqual(notified, []);
         }),
     );
 });

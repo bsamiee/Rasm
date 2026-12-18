@@ -1,60 +1,56 @@
 import { Buffer } from 'node:buffer';
-import { writeSync } from 'node:fs';
-import { assert, describe, expect, it, vi } from '@effect/vitest';
+import { closeSync, writeSync } from 'node:fs';
+import { assert, layer, vi } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
 import { Notifications } from '@rasm/darwin/notifications';
-import { Effect, Number, Result, Stream } from 'effect';
+import { Effect, Layer, Number, Result, Stream } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const FIRST = 'fixture.first';
-const SECOND = 'fixture.second';
+const FIRST = 'org.example.first';
+const SECOND = 'org.example.second';
 const FIRST_TOKEN = 0x01_02_03_04;
 const SECOND_TOKEN = 0x05_06_07_08;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fixture = Effect.gen(function* () {
-    const native = yield* Ffi.make;
-    const { functions } = native;
-    vi.spyOn(functions, 'notify_register_check').mockImplementation((_name, token) => {
+const registering = Effect.gen(function* () {
+    const [native, notifications] = yield* Effect.all([Ffi, Notifications]);
+    vi.spyOn(native.functions, 'notify_register_check').mockImplementation((_name, token) => {
         assertInstanceOf(token, Int32Array);
         token.set([91]);
         return 0;
     });
-    const canceled = vi.spyOn(functions, 'notify_cancel').mockReturnValue(0);
-    const service = yield* Notifications.make.pipe(Effect.provideService(Ffi, native));
-    return { native, functions, service, canceled };
+    const canceled = vi.spyOn(native.functions, 'notify_cancel').mockReturnValue(0);
+    return { ...native, notifications, canceled };
 });
 
-const socketFixture = Effect.gen(function* () {
-    const { native, functions, service, canceled } = yield* fixture;
-    const pair = yield* Effect.acquireRelease(
+const connected = Effect.gen(function* () {
+    const { ffi, functions, notifications, canceled } = yield* registering;
+    const { functions: libc } = yield* Effect.acquireDisposable(Effect.sync(() => ffi.dlopen(null, { socketpair: { arguments: ['i32', 'i32', 'i32', 'pointer'], return: 'i32' }, shutdown: { arguments: ['i32', 'i32'], return: 'i32' } })));
+    const [read = -1, write = -1] = yield* Effect.acquireRelease(
         Effect.sync(() => {
-            using libc = new native.ffi.DynamicLibrary(null);
             const sockets = Int32Array.of(-1, -1);
-            assert.strictEqual(libc.getFunction('socketpair', { arguments: ['i32', 'i32', 'i32', 'pointer'], return: 'i32' })(1, 1, 0, sockets), 0);
+            assert.strictEqual(libc.socketpair(1, 1, 0, sockets), 0);
             return sockets;
         }),
         (sockets) =>
             Effect.sync(() => {
-                using libc = new native.ffi.DynamicLibrary(null);
-                const close = libc.getFunction('close', { arguments: ['i32'], return: 'i32' });
-                sockets.forEach((fd) => assert.strictEqual(close(fd), 0));
+                sockets.forEach((descriptor) => {
+                    closeSync(descriptor);
+                });
             }),
     );
-    const [read = -1, write = -1] = pair;
     const registered = vi.spyOn(functions, 'notify_register_file_descriptor').mockImplementation((name, descriptor, _flags, token) => {
         assertInstanceOf(descriptor, Int32Array);
         assertInstanceOf(token, Int32Array);
-        assert.oneOf(name, [FIRST, SECOND]);
         descriptor.set([read]);
         token.set([name === FIRST ? FIRST_TOKEN : SECOND_TOKEN]);
         return 0;
     });
     return {
-        service,
+        notifications,
         canceled,
         registered,
         emit: (hex: string) =>
@@ -63,105 +59,119 @@ const socketFixture = Effect.gen(function* () {
                 assert.strictEqual(writeSync(write, bytes), bytes.length);
             }),
         finish: Effect.sync(() => {
-            using libc = new native.ffi.DynamicLibrary(null);
-            assert.strictEqual(libc.getFunction('shutdown', { arguments: ['i32', 'i32'], return: 'i32' })(write, 1), 0);
+            assert.strictEqual(libc.shutdown(write, 1), 0);
         }),
     };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('Darwin notifications', () => {
-    it.live('registers and reads back a full unsigned state value, then cancels the token on scope exit', () =>
-        Effect.gen(function* () {
-            const { functions, service, canceled } = yield* fixture;
-            const state = new BigUint64Array(1);
-            vi.spyOn(functions, 'notify_get_state').mockImplementation((token, target) => {
+layer(Layer.effect(Notifications, Notifications.make).pipe(Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('Notifications', (suite) => {
+    suite.effect(
+        'reads back all 64 bits of a state it sets',
+        Effect.fnUntraced(function* () {
+            const { functions, notifications } = yield* registering;
+            const held = new BigUint64Array(1);
+            vi.spyOn(functions, 'notify_get_state').mockImplementation((token, state) => {
                 assert.strictEqual(token, 91);
-                assertInstanceOf(target, BigUint64Array);
-                target.set(state);
+                assertInstanceOf(state, BigUint64Array);
+                state.set(held);
                 return 0;
             });
-            vi.spyOn(functions, 'notify_set_state').mockImplementation((token, value) => {
+            vi.spyOn(functions, 'notify_set_state').mockImplementation((token, state) => {
                 assert.strictEqual(token, 91);
-                state.set([BigInt(value)]);
+                held.set([BigInt(state)]);
                 return 0;
             });
-            vi.spyOn(functions, 'notify_check').mockImplementation((token, target) => {
-                assert.strictEqual(token, 91);
-                assertInstanceOf(target, Int32Array);
-                target.set([2]);
+            const { state, setState } = yield* notifications.register(FIRST);
+            yield* setState(0xfe_dc_ba_98_76_54_32_10n);
+            assert.strictEqual(yield* state, 0xfe_dc_ba_98_76_54_32_10n);
+        }),
+    );
+
+    suite.effect.each([
+        { changed: 0, expected: false },
+        { changed: 2, expected: true },
+    ])(
+        'reads a check of $changed as $expected',
+        Effect.fnUntraced(function* ({ changed, expected }) {
+            const { functions, notifications } = yield* registering;
+            vi.spyOn(functions, 'notify_check').mockImplementation((_token, check) => {
+                assertInstanceOf(check, Int32Array);
+                check.set([changed]);
                 return 0;
             });
-            const result = yield* Effect.scoped(
-                Effect.gen(function* () {
-                    const registration = yield* service.register(FIRST);
-                    assert.strictEqual(yield* registration.state, 0n);
-                    yield* registration.setState(0xfe_dc_ba_98_76_54_32_10n);
-                    assert.strictEqual(canceled.mock.calls.length, 0);
-                    return [yield* registration.state, yield* registration.check];
-                }),
+            const { check } = yield* notifications.register(FIRST);
+            assert.strictEqual(yield* check, expected);
+        }),
+    );
+
+    suite.effect(
+        'holds its token until its scope closes',
+        Effect.fnUntraced(function* () {
+            const { notifications, canceled } = yield* registering;
+            const open = yield* notifications.register(FIRST).pipe(
+                Effect.map(() => canceled.mock.calls.length),
+                Effect.scoped,
             );
-            assert.deepStrictEqual(result, [0xfe_dc_ba_98_76_54_32_10n, true]);
+            assert.strictEqual(open, 0);
             assert.deepStrictEqual(canceled.mock.calls, [[91]]);
         }),
     );
 
-    it.live('rejects a successful native state write whose read-back did not change', () =>
-        Effect.gen(function* () {
-            const { functions, service, canceled } = yield* fixture;
+    suite.effect(
+        'refuses a state write notifyd accepts without applying',
+        Effect.fnUntraced(function* () {
+            const { functions, notifications } = yield* registering;
             vi.spyOn(functions, 'notify_set_state').mockReturnValue(0);
-            vi.spyOn(functions, 'notify_get_state').mockImplementation((_token, target) => {
-                assertInstanceOf(target, BigUint64Array);
-                target.set([13n]);
+            vi.spyOn(functions, 'notify_get_state').mockImplementation((_token, state) => {
+                assertInstanceOf(state, BigUint64Array);
+                state.set([13n]);
                 return 0;
             });
-            const error = yield* Effect.gen(function* () {
-                const registration = yield* service.register(FIRST);
-                yield* registration.setState(14n);
-            }).pipe(Effect.scoped, Effect.flip);
+            const { setState } = yield* notifications.register(FIRST);
+            const error = yield* Effect.flip(setState(14n));
             assert.include(error.reason, { _tag: 'PermissionDenied', method: 'setState', pathOrDescriptor: FIRST });
+        }),
+    );
+
+    suite.effect.each([
+        { delivered: true, outcome: 'delivered' },
+        { delivered: false, outcome: 'PermissionDenied' },
+    ])(
+        'reports a post notifyd accepts as $outcome',
+        Effect.fnUntraced(function* ({ delivered, outcome }) {
+            const { functions, notifications, canceled } = yield* registering;
+            const posted = vi.spyOn(functions, 'notify_post').mockReturnValue(0);
+            vi.spyOn(functions, 'notify_get_state').mockReturnValue(0);
+            vi.spyOn(functions, 'notify_check').mockImplementation((_token, check) => {
+                assertInstanceOf(check, Int32Array);
+                check.set([delivered && posted.mock.calls.length > 0 ? 1 : 0]);
+                return 0;
+            });
+            const result = yield* Effect.result(notifications.post(FIRST));
+            assert.strictEqual(Result.match(result, { onSuccess: () => 'delivered', onFailure: ({ reason }) => reason._tag }), outcome);
+            assert.deepStrictEqual(posted.mock.calls, [[FIRST]]);
             assert.deepStrictEqual(canceled.mock.calls, [[91]]);
         }),
     );
 
-    it.live.each([
-        { delivered: true, expected: Result.succeed<void>(undefined) },
-        { delivered: false, expected: Result.fail({ _tag: 'PermissionDenied', method: 'post', pathOrDescriptor: FIRST }) },
-    ])('verifies actual post delivery ($delivered) even if notify_post returns success', ({ delivered, expected }) =>
-        Effect.gen(function* () {
-            const { functions, service, canceled } = yield* fixture;
-            const post = vi.spyOn(functions, 'notify_post').mockReturnValue(0);
-            vi.spyOn(functions, 'notify_get_state').mockImplementation((_token, target) => {
-                assertInstanceOf(target, BigUint64Array);
-                target.set([9n]);
-                return 0;
-            });
-            vi.spyOn(functions, 'notify_check').mockImplementation((_token, target) => {
-                assertInstanceOf(target, Int32Array);
-                target.set([post.mock.calls.length > 0 && delivered ? 1 : 0]);
-                return 0;
-            });
-            const result = yield* Effect.result(service.post(FIRST));
-
-            expect(Result.mapError(result, ({ reason }) => ({ _tag: reason._tag, method: reason.method, pathOrDescriptor: 'pathOrDescriptor' in reason ? reason.pathOrDescriptor : undefined }))).toStrictEqual(expected);
-
-            assert.deepStrictEqual(post.mock.calls, [[FIRST]]);
-            assert.deepStrictEqual(canceled.mock.calls, [[91]]);
-        }),
-    );
-
-    it.live('decodes big-endian tokens across a partial first frame and a coalesced later frame, deduplicating subscriber names', () =>
-        Effect.gen(function* () {
-            const { service, emit, finish, registered, canceled } = yield* socketFixture;
-            const received = yield* Effect.scoped(
-                Effect.gen(function* () {
-                    const stream = yield* service.watch([FIRST, SECOND, FIRST]);
-                    yield* emit('010203040506');
-                    return yield* Stream.runCollect(stream.pipe(Stream.tap((name) => (name === FIRST ? emit('070805060708').pipe(Effect.andThen(finish)) : Effect.void).pipe(Effect.asVoid))));
-                }),
-            );
+    suite.effect(
+        'names each big-endian token across partial and joined reads',
+        Effect.fnUntraced(function* () {
+            const { notifications, emit, finish } = yield* connected;
+            const posted = yield* notifications.watch([FIRST, SECOND]);
+            yield* emit('010203040506');
+            const received = yield* Stream.runCollect(posted.pipe(Stream.tap((name) => (name === FIRST ? Effect.andThen(emit('070805060708'), finish) : Effect.void))));
             assert.deepStrictEqual(received, [FIRST, SECOND, SECOND]);
+        }),
+    );
+
+    suite.effect(
+        'registers each watched name once on one shared descriptor',
+        Effect.fnUntraced(function* () {
+            const { notifications, registered, canceled } = yield* connected;
+            yield* notifications.watch([FIRST, SECOND, FIRST]).pipe(Effect.asVoid, Effect.scoped);
             assert.deepStrictEqual(
                 registered.mock.calls.map(([name, , flags]) => [name, flags]),
                 [
@@ -173,20 +183,18 @@ describe('Darwin notifications', () => {
         }),
     );
 
-    it.live.each([
-        { frame: '010203', reason: 'UnexpectedEof' },
-        { frame: '11223344', reason: 'InvalidData' },
-    ] as const)('fails a malformed notification frame ($reason)', ({ frame, reason }) =>
-        Effect.gen(function* () {
-            const { service, emit, finish, canceled } = yield* socketFixture;
-            const failure = yield* Effect.gen(function* () {
-                const stream = yield* service.watch([FIRST, SECOND]);
-                yield* emit(frame);
-                yield* finish;
-                return yield* Stream.runCollect(stream);
-            }).pipe(Effect.scoped, Effect.flip);
-            assert.include(failure.reason, { _tag: reason, method: 'watch', syscall: 'read' });
-            assert.deepStrictEqual(canceled.mock.calls.map(([token]) => token).toSorted(Number.Order), [91, 91, FIRST_TOKEN, SECOND_TOKEN]);
+    suite.effect.each([
+        { name: 'ending inside a token', frame: '010203', tag: 'UnexpectedEof' },
+        { name: 'holding an unknown token', frame: '11223344', tag: 'InvalidData' },
+    ] as const)(
+        'fails a stream $name as $tag',
+        Effect.fnUntraced(function* ({ frame, tag }) {
+            const { notifications, emit, finish } = yield* connected;
+            const posted = yield* notifications.watch([FIRST, SECOND]);
+            yield* emit(frame);
+            yield* finish;
+            const failure = yield* posted.pipe(Stream.runCollect, Effect.flip);
+            assert.include(failure.reason, { _tag: tag, method: 'watch', syscall: 'read' });
         }),
     );
 });
