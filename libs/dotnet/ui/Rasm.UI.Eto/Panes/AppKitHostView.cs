@@ -121,8 +121,9 @@ internal sealed class AppKitHostView : NSView {
         NSView? Tested() {
             CGPoint local = Content.ConvertPointFromView(aPoint, Superview);
             return Content.Bounds.Contains(local)
-                ? Content.Subviews.OfType<AppKitPaneView>().Reverse().Select(pane => pane.HitTest(local) switch {
-                    NSView found when !ReferenceEquals(found, pane) || pane.Takes(pane.ConvertPointFromView(local, Content), needed) => found,
+                ? Content.Subviews.Reverse().Select(root => root switch {
+                    AppKitPaneView pane => pane.Hit(Content, local, needed),
+                    NSGlassEffectView { ContentView: AppKitPaneView pane } => pane.Hit(Content, local, needed),
                     _ => null,
                 }).FirstOrDefault(static found => found is not null)
                 : null;

@@ -149,6 +149,14 @@ internal sealed class AppKitPaneView : NSView {
         => _opacity > 0f && _clip.Contains((float)at.X + _frame.Left, (float)at.Y + _frame.Top)
             && _touches.Exists(shape => shape.Takes.HasFlag(needed) && shape.Holds(new SKPoint((float)at.X, (float)at.Y)));
 
+    internal NSView? Hit(NSView source, CGPoint point, Touches needed)
+        => Superview is { } parent && !IsHiddenOrHasHiddenAncestor
+            ? HitTest(parent.ConvertPointFromView(point, source)) switch {
+                NSView found when !ReferenceEquals(found, this) || Takes(ConvertPointFromView(point, source), needed) => found,
+                _ => null,
+            }
+            : null;
+
     internal Unit Spoke(AccessibilityTree tree, Seq<AccessibilityNotice> notices) {
         Seq<AccessibilityNode> nodes = tree.Flattened.Strict();
         HashMap<Key, AppKitAccessibility> kept = toHashMap(nodes.Map(node =>
@@ -282,6 +290,9 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     // --- [POINTER]
+
+    public override bool AcceptsFirstMouse(NSEvent? theEvent)
+        => theEvent is { Type: NSEventType.LeftMouseDown } press && Takes(ConvertPointFromView(press.LocationInWindow, aView: null), Touches.Press);
 
     public override void UpdateTrackingAreas() {
         base.UpdateTrackingAreas();
