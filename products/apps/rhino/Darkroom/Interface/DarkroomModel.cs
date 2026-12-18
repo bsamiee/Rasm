@@ -340,18 +340,9 @@ internal static class DarkroomModel {
             WidgetState<Vignette.Outline> oval = Focus(id,
                 static held => held is Effect<Vignette> { State: Vignette.Outline current } ? Some(current) : None,
                 static Fin<Effect> (held, next) => held is Effect<Vignette> vignette ? vignette with { State = next } : Fault.Of(DarkroomReason.Missing, held.Id));
-            Rhino.Geometry.Plane plane = sheet.Plane with { Origin = At(sheet, outline.Center) };
-            WidgetPart cross = new(new Primitive.Path(new ScalarPoint(-8d, 0d, 0d), new ScalarPoint(8d, 0d, 0d)),
-                new Primitive.Path(new ScalarPoint(0d, -8d, 0d), new ScalarPoint(0d, 8d, 0d))) {
-                Frame = new PartFrame.Sized(plane),
-                Style = new WidgetStyle { Stroke = Some(s_white) },
-            };
-            Handle edge = Handles.Radius(oval.Of(static value => value.Width), plane, 4d, 240d);
-            return (Widget)sheet.Point(oval.Of(static value => value.Center)) + cross + edge.Gripped(static grip => grip with {
-                Primitives = grip.Primitives + toSeq(grip.Primitives.OfType<Primitive.Sector>()).Bind(static ring =>
-                    Seq<Primitive>(new Primitive.Grip(new ScalarPoint(ring.Outer, 0d, 0d)), new Primitive.Grip(new ScalarPoint(0d, ring.Outer, 0d)),
-                        new Primitive.Grip(new ScalarPoint(-ring.Outer, 0d, 0d)), new Primitive.Grip(new ScalarPoint(0d, -ring.Outer, 0d)))),
-            });
+            return outline.Boundary(Frame.Extent).ToOption()
+                    .Map(boundary => sheet.Contour(Frame.Extent, boundary, new WidgetStyle { Stroke = Some(s_white) })).IfNone(Widget.Empty)
+                + sheet.Sized(oval.Of(static value => value.Center), (oval.Of(static value => value.Width), oval.Of(static value => value.Height)));
         }
 
         private Widget DepthFogHandle(Guid id)

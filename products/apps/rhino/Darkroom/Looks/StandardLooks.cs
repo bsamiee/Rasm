@@ -15,7 +15,7 @@ internal static class StandardLooks {
                 Strength = 0.55f, Threshold = float.Log2(1.6f), Size = ShortSideLength.Create(0.45f),
                 Tint = new Unicolour(ColourSpace.RgbLinear, 1d, 0.78d, 0.63d),
             }, 0.6f),
-            Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Highlights = 0.6f }, 0.25f),
+            Stock<Vignette>(new Vignette.Outline(Width: 1f, Height: 1f) { Elliptical = true, Highlights = 0.6f }, 0.25f),
             Stock(new ContrastGrade(Amount: 1.06f, Saturation: 1.04f)),
             Stock(ImageFormation.Default), Stock(FilmGrain.Default, 0.7f)),
         Stack("Noon", Light(0.9f), Warmth(5600d), Stock(new ContrastGrade(Amount: 0.94f, Saturation: 0.9f)), Stock(ImageFormation.Default)),

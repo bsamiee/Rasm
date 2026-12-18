@@ -9,7 +9,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.UI;
@@ -805,6 +804,10 @@ internal static class EffectRows {
                     Rows = group.Rows.Choose(Option<Row<Effect>> (row) => row switch {
                         Group<Effect> inner => Some<Row<Effect>>(Fields(inner)),
                         Field<Effect, float> { Member.Key: Key.Path { Segments.IsEmpty: true } } when Room.IsSome && effect is Effect<Bloom> => None,
+                        Field<Effect, float> {
+                            Member.Key: Key.Named { Name: nameof(Vignette.Outline.Roundness) }
+                                or Key.Path { Segments: [.., Key.Named { Name: nameof(Vignette.Outline.Roundness) }] },
+                        } when effect is Effect<Vignette> { State: Vignette.Outline { Elliptical: true } } => None,
                         Field<Effect, Option<string>> font when effect is Effect<GlyphCells> && font.Member.Key == new Key.Named(nameof(GlyphCells.Font))
                             => Some<Row<Effect>>(font with {
                                 Member = font.Member with { Domain = static _ => new Domain<Option<string>>.Offered([None, .. GlyphFonts.Installed.Map(Some)]) },
