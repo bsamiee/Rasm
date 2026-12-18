@@ -171,7 +171,7 @@ const applyRoute =
                 return state === slot.state && merged === slot.notices ? slot : { ...slot, state, dropped: slot.dropped + gone, notices: Array.drop(merged, gone) };
             },
         });
-const flushHeld = (slot: HandleState): HandleState => (slot.inProgress > 1 ? slot : slot.held.reduce<HandleState>((next, step) => step(next), { ...slot, held: [] }));
+const flushHeld = (slot: HandleState): HandleState => slot.held.reduce<HandleState>((next, step) => step(next), { ...slot, held: [] });
 const removeRunning =
     (call: number) =>
     (slot: HandleState): HandleState => ({ ...slot, running: Array.filter(slot.running, (each) => each.call !== call) });
@@ -359,7 +359,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         });
         const call = yield* Effect.acquireRelease(
             TxSubscriptionRef.modify(row, (slot): [number, HandleState] => [slot.calls + 1, { ...slot, calls: slot.calls + 1, inProgress: slot.inProgress + 1 }]),
-            () => TxSubscriptionRef.update(row, (slot) => ({ ...flushHeld(slot), inProgress: slot.inProgress - 1 })),
+            () => TxSubscriptionRef.update(row, (slot) => ({ ...(slot.inProgress > 1 ? slot : flushHeld(slot)), inProgress: slot.inProgress - 1 })),
         );
         const issued = call === 1 || Option.exists(resumed, Struct.get('issued')) ? Option.some(id) : Option.none();
         const [blocks, asked, pace, early, callEnd] = yield* Effect.all([
