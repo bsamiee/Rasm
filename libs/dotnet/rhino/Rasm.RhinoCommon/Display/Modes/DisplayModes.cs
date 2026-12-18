@@ -56,7 +56,7 @@ public static class DisplayModes {
                           from added in pipelines.MapM(pipeline => registered.Value.Find(pipeline.Id).Match(
                               Some: held => IO.lift(Fault.Unless(held == pipeline, RhinoReason.Taken, pipeline.Id)),
                               None: () => pipeline.Register().Scoped(Some(scope))
-                                  >> registered.SwapIO(current => current.Add(pipeline.Id, pipeline)).Map(unit)))
+                                  >> registered.SwapIO(current => current.TryAdd(pipeline.Id, pipeline)).Map(unit)))
                           from reconciled in Reconcile(owner, spec, modes)
                           select unit
             from loaded in refresh

@@ -33,10 +33,11 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
             from slab in use(static () => Brep.CreateFromBox(new BoundingBox(new Point3d(-8, -6, 0), new Point3d(8, 6, 1))))
             from view in RhinoHost.View(doc, nameof(DepthReadingTests), DefinedViewportProjection.Top, new Size(460, 320))
             let port = view.ActiveViewport
+            from shaded in use(Calls.Of(static () => DisplayModeDescription.GetDisplayMode(DisplayModeDescription.ShadedId)))
             from drawn in IO.lift(() => {
                 Assert.NotEqual(Guid.Empty, doc.Objects.AddBrep(block));
                 Assert.NotEqual(Guid.Empty, doc.Objects.AddBrep(slab));
-                port.DisplayMode = DisplayModeDescription.GetDisplayMode(DisplayModeDescription.ShadedId);
+                port.DisplayMode = shaded;
                 port.ConstructionGridVisible = false;
                 port.ConstructionAxesVisible = false;
                 port.WorldAxesVisible = false;

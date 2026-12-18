@@ -35,7 +35,7 @@ public sealed record CameraFrame(TextureLease Texture) : IDisposable {
 public closed record PictureProjection {
     public sealed record Matched : PictureProjection;
     public sealed record Standing : PictureProjection;
-    public sealed record Worn(Option<Func<IO<TextureLease>>> Depth, float FallbackOpacity, int GridWidth, int GridHeight, float JumpThreshold) : PictureProjection;
+    public sealed record Worn(IO<Option<TextureLease>> Depth, float FallbackOpacity, int GridWidth, int GridHeight, float JumpThreshold) : PictureProjection;
 }
 
 public sealed record CameraPicture(CameraView Camera, object Identity, object Content, Func<Size, IO<CameraFrame>> Render) : Primitive {
@@ -155,17 +155,16 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                    from device in frame.Device
                    from queue in frame.Queue
                    let handle = (nint)device.Handle
-                   let target = new PresentTarget(frame.ColorFormats.First, frame.ColorFormats.Second, frame.DepthFormat, frame.StencilFormat, frame.SampleCount, Blend: true)
                    select from presenter in _presenters.Value.Find(handle).Match(
                               Some: IO.pure,
                               None: () => Scopes.Owned(Scopes.Acquired(Calls.Of(() => Runtime.GetINativeObject<IMTLDevice>(handle, owns: false)))
                                   .Bind(retained => use(() => new ViewportPresenter(retained)))).Scoped(Some(scope)).Bind(held => _presenters.SwapIO(cache => cache.TryAdd(handle, held.Value))
                                       .Bind(cache => ReferenceEquals(cache[handle], held.Value) ? IO.pure(held.Value) : held.Release.Map(_ => cache[handle]))))
-                          from grids in active.MapM(picture => Placed(
-                              args, view, picture, (encoder, queue, presenter, target), frame.RequiresCompleteDraw || FrameStage.Completes(args.Display)))
+                          let pass = new Pass(frame, encoder, queue, presenter)
+                          from grids in active.MapM(picture => Placed(args, view, picture, pass, frame.RequiresCompleteDraw || FrameStage.Completes(args.Display)))
                           select view is null || FrameStage.Completes(args.Display)
                               ? unit
-                              : Publish(view.RuntimeSerialNumber, stage, grids.Choose(static grid => grid).Last)).IfNone(unitIO);
+                              : Publish(view.RuntimeSerialNumber, stage, grids.Choose(static grid => grid).Last)).IfFail(unitIO);
 
         private readonly Atom<HashMap<(uint View, FrameStage Stage), ToneField.Grid>> _grids = Atom(HashMap<(uint, FrameStage), ToneField.Grid>());
 
@@ -178,8 +177,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 Some: value => held.AddOrUpdate(serial, value), None: () => held.Remove(serial))));
         }
 
-        private IO<Option<ToneField.Grid>> Placed(DrawEventArgs args, RhinoView? view, CameraPicture picture,
-            (IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter, PresentTarget Target) pass, bool complete)
+        private IO<Option<ToneField.Grid>> Placed(DrawEventArgs args, RhinoView? view, CameraPicture picture, Pass pass, bool complete)
             => from live in IO.lift(() => Optional(view).Filter(_ => !FrameStage.Completes(args.Display))
                    .Map(shown => (View: shown, Key: (View: shown.RuntimeSerialNumber, Id: picture.Identity))))
                from drawn in live.Match(Some: held => Eased(held.Key, picture, held.View), None: () => IO.pure(picture))
@@ -200,8 +198,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                }
                select tone;
 
-        private static IO<Option<ToneField.Grid>> Sampled(DrawEventArgs args, CameraPicture drawn, (Size Pixels, RectangleF Area, SKRect Bounds) placed,
-            (IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter, PresentTarget Target) pass,
+        private static IO<Option<ToneField.Grid>> Sampled(DrawEventArgs args, CameraPicture drawn, (Size Pixels, RectangleF Area, SKRect Bounds) placed, Pass pass,
             Func<IMTLCommandQueue, IO<(CameraFrame Frame, Option<TextureLease> Depth)>> read)
             => from sample in read(pass.Queue)
                from painted in IO.lift(drawn.Presented(args.Viewport, placed.Pixels, placed.Area, pass, sample.Frame.Texture.Texture, sample.Depth.Map(static held => held.Texture)))
@@ -234,6 +231,11 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     }
 
     [SupportedOSPlatform("macos")]
+    private sealed record Pass(MetalFrame Frame, IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter) {
+        internal PresentTarget Target => new(Frame.ColorFormats.First, Frame.ColorFormats.Second, Frame.DepthFormat, Frame.StencilFormat, Frame.SampleCount, Blend: true);
+    }
+
+    [SupportedOSPlatform("macos")]
     private IO<(object Content, Size Size, Func<IMTLCommandQueue, IO<(CameraFrame Frame, Option<TextureLease> Depth)>> Read)> Loaded(Size size)
         => from queues in atomIO(HashMap<nint, IMTLCommandQueue>())
            from resources in Scopes.Acquired(Resources.NewIO(parent: null), held => MainLoop.Post(
@@ -241,19 +243,20 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                    .Bind(PassEncoder.Completed).Bracket())).Map(unit).Ensuring(held.DisposeIO())))
            from frame in Scopes.Acquired(Render(size)).Scoped(resources)
            from depth in Projection is PictureProjection.Worn worn
-               ? Scopes.Acquired(worn.Depth.Traverse(static load => load()).As().Catch(static _ => IO.pure(Option<TextureLease>.None)).As()).Scoped(resources)
+               ? Scopes.Acquired(worn.Depth.Catch(static _ => IO.pure(Option<TextureLease>.None)).As()).Scoped(resources)
                : IO.pure(Option<TextureLease>.None)
+           let sample = (Frame: frame, Depth: depth)
            select (Content, size, fun((IMTLCommandQueue queue) => unless(queues.Value.ContainsKey(queue.Handle),
                Scopes.Acquired(Calls.Of(() => Runtime.GetINativeObject<IMTLCommandQueue>(queue.Handle, owns: false))).Scoped(resources)
-                   .Bind(held => queues.SwapIO(rows => rows.TryAdd(held.Handle, held))).Map(unit)).As().Map(_ => (frame, depth))));
+                   .Bind(held => queues.SwapIO(rows => rows.TryAdd(held.Handle, held))).Map(unit)).As().Map(_ => sample)));
 
     [SupportedOSPlatform("macos")]
     private Fin<Unit> Presented(RhinoViewport viewport, Size pixels, RectangleF area,
-        (IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter, PresentTarget Target) pass, IMTLTexture source, Option<IMTLTexture> depth) {
+        Pass pass, IMTLTexture source, Option<IMTLTexture> depth) {
         return Projection switch {
             PictureProjection.Matched => Matched(),
-            PictureProjection.Standing => Projected(None),
-            PictureProjection.Worn worn => Projected(Some(worn)),
+            PictureProjection.Standing => Projected(None, depth),
+            PictureProjection.Worn worn => Projected(Some(worn), depth),
         };
 
         Fin<Unit> Matched() {
@@ -265,7 +268,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             }
         }
 
-        Fin<Unit> Projected(Option<PictureProjection.Worn> worn) {
+        Fin<Unit> Projected(Option<PictureProjection.Worn> worn, Option<IMTLTexture> depth) {
             double scale = LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters);
             Transform clip = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Clip) * Transform.Scale(Point3d.Origin, 1d / scale);
             Transform metal = Transform.Identity;
@@ -275,8 +278,10 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             float distance = (float)(-Camera.Pose.Frame.DistanceTo(Camera.Pose.Target) * scale);
             (int width, int height, float jump, float fallback) = worn
                 .Map(static held => (held.GridWidth, held.GridHeight, held.JumpThreshold, held.FallbackOpacity)).IfNone((1, 1, 0f, 1f));
-            return Camera.Imaging.Bind(camera => pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, depth,
-                new ProjectedFrame(matrix, camera, distance, width, height, jump), Opacity * (depth.IsNone ? fallback : 1f)));
+            Fin<ProjectedFrame> projection = Camera.Imaging.Map(camera => new ProjectedFrame(matrix, camera, distance, width, height, jump));
+            return projection is Fin<ProjectedFrame>.Succ(var projected)
+                ? pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, depth, projected, Opacity * (depth.IsNone ? fallback : 1f))
+                : projection.Map(static _ => unit);
         }
     }
 }

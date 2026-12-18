@@ -32,7 +32,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
     }
 
     private readonly Guid _group = Guid.NewGuid();
-    private readonly Atom<HashMap<Key, Held>> _held = Atom(HashMap<Key, Held>());
+    private readonly Ref<HashMap<Key, Held>> _held = Ref(HashMap<Key, Held>());
 
     // --- [CHANGES]
 
@@ -48,7 +48,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
             PaneChange.Opened { Pane: var pane } =>
                 from item in IO.lift(() => new Tag(this, pane))
                 from added in IO.lift(() => Fault.Unless(doc.ViewUserInterface.Add(item, _group), RhinoReason.Declined, pane))
-                from kept in _held.SwapIO(held => held.AddOrUpdate(pane, new Held(item)))
+                from kept in _held.Exchange(held => held.AddOrUpdate(pane, new Held(item)))
                 select unit,
             PaneChange.Moved moved => Kept(moved.Pane, held => {
                 Option<(Point3d World, SKPoint Screen)> placed = moved.Region.Bind(target);
@@ -64,8 +64,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
             PaneChange.Painted { Pane: var pane, Painting: var painting } => Kept(pane, held => held with { Painting = painting, Scale = 0f }),
             PaneChange.Touchable { Pane: var pane, Shapes: var shapes } => Kept(pane, held => held with { Touches = shapes }),
             PaneChange.Closed { Pane: var pane } =>
-                from held in _held.ValueIO
-                from gone in _held.SwapIO(map => map.Remove(pane))
+                from held in _held.Exchange(map => map.Remove(pane))
                 from removed in held.Find(pane).Traverse(item => IO.lift(() => doc.ViewUserInterface.Remove(item.Item))
                     .Ensuring(IO.lift(() => item.Bitmap.Iter(static bitmap => bitmap.Dispose())))).As()
                 select unit,
@@ -73,7 +72,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                 or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing => unitIO,
         };
 
-    private IO<Unit> Kept(Key pane, Func<Held, Held> change) => _held.SwapIO(held => held.TrySetItem(pane, change)).Map(static _ => unit);
+    private IO<Unit> Kept(Key pane, Func<Held, Held> change) => _held.Exchange(held => held.TrySetItem(pane, change)).Map(static _ => unit);
 
     // --- [DRAWING]
 
@@ -164,8 +163,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
 
     public void Dispose()
         => ignore((
-            from held in _held.ValueIO
-            from cleared in _held.SwapIO(static _ => [])
+            from held in _held.Exchange(static _ => [])
             from removed in IO.lift(() => doc.ViewUserInterface.RemoveByGroupId(_group))
                 .Ensuring(IO.lift(() => toSeq(held.Values).Iter(static item => item.Bitmap.Iter(static bitmap => bitmap.Dispose()))))
             select unit).RunSafe());

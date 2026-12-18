@@ -44,8 +44,8 @@ public sealed partial class Scheme {
 
     public string FolderName => NamePart.Create(Prefix + _value).To();
 
-    public FolderPath Folder(SettingsLocation location)
-        => FolderPath.Create(Path.Join(
+    public Fin<FolderPath> Folder(SettingsLocation location)
+        => FolderPath.From(Path.Join(
             location switch {
                 SettingsLocation.User { PlugIn: var plugIn } => plugIn.SettingsDirectory,
                 SettingsLocation.AllUsers { PlugIn: var plugIn } => plugIn.SettingsDirectoryAllUsers,
@@ -98,7 +98,7 @@ public sealed record SchemeDefinition {
                 document.Traverse(doc => layout.Restore(doc) >> placed >> Scopes.Clear(pending)).As().Map(unit))
             from watched in Scopes.Replace(pending,
                 from post in MainLoop.Mailbox<Unit, Unit>(_ => restore)
-                from attached in (DocumentEvents.Created.Signal + DocumentEvents.Opened.Signal + DocumentEvents.Activated.Signal)
+                from attached in (DocumentEvents.Created.Signal() + DocumentEvents.Opened.Signal() + DocumentEvents.Activated.Signal())
                     .Within(_ => post(unit, unit))
                 from queued in post(unit, unit)
                 select unit)

@@ -177,7 +177,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal IO<Unit> Watched
         => source.Host switch {
             WidgetHost.DocumentObject => Opened.Within(_ => Detached),
-            WidgetHost.Unselectable => (Opened + DocumentEvents.UnitsChanged.In(document).Signal).Within(_ => Detached),
+            WidgetHost.Unselectable => (Opened + DocumentEvents.UnitsChanged.In(document).Signal()).Within(_ => Detached),
             WidgetHost.Overlay { View: ViewScope.Active } =>
                 HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Within(_ => Attached),
             WidgetHost.Overlay { Viewports.IsSome: true } =>

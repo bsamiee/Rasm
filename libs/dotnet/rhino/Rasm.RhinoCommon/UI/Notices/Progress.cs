@@ -27,7 +27,7 @@ public sealed class WorkProgress<T>(long total) : IProgress<int>, IProgress<(int
 
     public IO<(Content<T> Content, Option<string> Stage)> Now => _work.ValueIO;
 
-    public HostEvent<Unit> Changed => HostEvent.Of(_work).Signal;
+    public HostEvent<Unit> Changed => HostEvent.Of(_work).Signal();
 
     void IProgress<int>.Report(int value) => Report(value);
 
@@ -70,7 +70,7 @@ public static class Progresses {
            let taskbar = progress.Now.Bind(static reading => IO.lift(() => Painted(Running(reading.Content))))
            from shown in Show(scope, open, meters, progress.Now.Bind(redraw))
            from painted in s_taskbars.Held(taskbar)
-           from followed in progress.Changed.PerTurn.Within(_ => progress.Now.Bind(reading => redraw(reading) >>
+           from followed in progress.Changed.PerTurn().Within(_ => progress.Now.Bind(reading => redraw(reading) >>
                when(s_taskbars.Leads(taskbar), IO.lift(() => Painted(Running(reading.Content)))).As()))
            select unit;
 
@@ -81,12 +81,12 @@ public static class Progresses {
         };
 
     private static IO<Unit> AcrossDocuments(Func<uint, IO<Unit>> open, Atom<HashSet<uint>> meters, IO<Unit> redraw)
-        => from closing in DocumentEvents.Closing.Marks.Within(serial =>
+        => from closing in DocumentEvents.Closing.Marks().Within(serial =>
                IO.lift(() => {
                    Conversions.Present(meters.Value.Contains(serial), serial).Iter(Hide);
                    meters.Swap(held => held.Remove(serial));
                }))
-           from arrived in (DocumentEvents.Created.Marks + DocumentEvents.Opened.Marks).PerTurn.Within(serials =>
+           from arrived in (DocumentEvents.Created.Marks() + DocumentEvents.Opened.Marks()).PerTurn().Within(serials =>
                serials.Distinct().MapM(open).Map(unit) >> redraw)
            from initial in IO.lift(static () => toSeq(RhinoDoc.OpenDocuments(includeHeadless: false)).Map(static doc => doc.RuntimeSerialNumber).Strict())
            from shown in initial.MapM(open)

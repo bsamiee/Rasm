@@ -47,7 +47,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         RenderMoment first = new(Some(SequenceNumber.MinValue), None);
         RenderMoment second = new(Some(SequenceNumber.From(1).ThrowIfFail()), None);
         FileOutput output = new(new OutputFolder.Absolute(folder), Stem.Validated("frame").ThrowIfFail());
-        FrameSave.Image image = new(FileExtension.Create(Path.GetExtension(destination)));
+        FrameSave.Image image = new(FileExtension.From(Path.GetExtension(destination)).ThrowIfFail());
         RenderTake take = new(new RenderJob(), output, frame => IO.pure(Seq(image.Staged(frame.Session.Frame)))) {
             Moments = [first, second],
         };

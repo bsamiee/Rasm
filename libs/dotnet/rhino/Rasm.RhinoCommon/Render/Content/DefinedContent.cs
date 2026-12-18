@@ -38,7 +38,7 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, stri
     public Func<RowScope, StateSource<TState>> Selected
         => static scope => new(
             Held(scope).Map(static held => held.Map(static defined => defined.State)),
-            Edited(scope).Signal.Feed,
+            Edited(scope).Signal().Feed,
             commit => scope.DocumentIO.Bind(doc => Commits.Commit(doc, commit.Name,
                 from held in Held(scope)
                 from changed in held.MapM(defined => IO.lift(commit.Change(defined.State)).Bind(next => defined.Change(_ => next)))

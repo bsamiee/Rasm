@@ -25,8 +25,7 @@ public sealed class InstalledPlugInsTests {
                 return path;
             }), static path => IO.lift(() => File.Delete(path)))
             from rows in Scheme.Installed
-            let current = RhinoApp.SchemeName
-            select (rows, string.IsNullOrWhiteSpace(current) ? Scheme.Default : Scheme.Create(current))).Bracket().OnMainThread);
+            select (rows, Scheme.TryCreate(RhinoApp.SchemeName, out Scheme? current) ? current : Scheme.Default)).Bracket().OnMainThread);
 
         Assert.Single(installed, scheme => scheme == stored);
         Assert.Single(installed, scheme => scheme == active);
@@ -75,7 +74,7 @@ public sealed class InstalledPlugInsTests {
     public async Task LoadedPlugInRejectsAChangeOfLoadProtectionButAcceptsTheExistingSetting() {
         (Guid id, bool silent) = await RhinoHost.RunAsync(InstalledPlugIns.Find(new()).Map(static rows => {
             PlugInInfo loaded = rows.First(static row => row.IsLoaded);
-            loaded.IsLoadProtected(out bool silent);
+            Assert.True(loaded.IsLoadProtected(out bool silent));
             return (loaded.Id, silent);
         }).OnMainThread);
 
@@ -84,8 +83,7 @@ public sealed class InstalledPlugInsTests {
 
         Assert.Equal((true, silent), await RhinoHost.RunAsync(IO.lift(() => {
             PlugInInfo actual = Assert.IsType<PlugInInfo>(PlugIn.GetPlugInInfo(id));
-            actual.IsLoadProtected(out bool retained);
-            return (actual.IsLoaded, retained);
+            return (actual.IsLoadProtected(out bool retained) && actual.IsLoaded, retained);
         }).OnMainThread));
     }
 }

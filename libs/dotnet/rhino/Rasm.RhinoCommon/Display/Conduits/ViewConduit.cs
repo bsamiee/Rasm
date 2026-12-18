@@ -62,7 +62,7 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
             }
             from watched in Looks.Traverse(looks =>
                 HostEvent.Of(looks).Within(_ => restyled)
-                >> Selection.PerTurn.Signal.Within(_ => when(looks.Value.Exists(static look =>
+                >> Selection.PerTurn().Signal().Within(_ => when(looks.Value.Exists(static look =>
                     look.Scope.Selection is not SelectionFilter.Any && !look.Effects.IsEmpty), restyled).As())).As()
             select unit).Map(unit).OnMainThread;
 
@@ -80,8 +80,8 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
 
     private HostEvent<Unit> Selection
         => Binding switch {
-            ConduitBinding.Everywhere => DocumentEvents.SelectionChanged.Signal,
-            ConduitBinding.Bound target => DocumentEvents.SelectionChanged.In(target.Document).Signal,
+            ConduitBinding.Everywhere => DocumentEvents.SelectionChanged.Signal(),
+            ConduitBinding.Bound target => DocumentEvents.SelectionChanged.In(target.Document).Signal(),
         };
 
     private static IO<Seq<(Guid Id, RhinoViewport Viewport)>> Resolved(ConduitBinding.Bound bound)
@@ -93,8 +93,8 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
                 + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
             .Documented(static args => Conversions.Serial(args.View.Document))
             .In(document)
-            .Signal
-            + Viewports.Changed(document).Signal;
+            .Signal()
+            + Viewports.Changed(document).Signal();
 
     // --- [MANAGED]
 

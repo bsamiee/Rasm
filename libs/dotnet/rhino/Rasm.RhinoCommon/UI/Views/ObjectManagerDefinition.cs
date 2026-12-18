@@ -220,7 +220,7 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
     internal HostedCommand Restated(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, int position) => ignore(_held.Swap(_ => (next, position))).Return(this);
 
     private static IO<Option<RhinoDoc>> Document
-        => new DocumentSource.Modeless().Use(static doc => IO.pure(Some(doc))) | @catch(static error => error.IsExpected, static _ => IO.pure(Option<RhinoDoc>.None));
+        => new DocumentSource.Modeless().Use(static doc => IO.pure(Some(doc))) | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<RhinoDoc>.None));
 
     private Option<Presentation> Presentation
         => Entry switch {

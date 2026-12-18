@@ -22,7 +22,7 @@ public sealed record StackDefinition(EffectCatalog Catalog) {
     [SupportedOSPlatform("macos")]
     internal EffectDefinition<EffectChain> Effect
         => new(Catalog.Initial) {
-            Gpu = Some<Func<EffectChain, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>>((stack, frame) =>
+            Gpu = Fin.Succ<Func<EffectChain, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>>((stack, frame) =>
                 Run(frame.Document, stack).Bind(run => (run with { Time = frame.Time, Rendering = frame.Rendering }).Encoded(frame))),
             Saved = Saved,
             Needs = static stack => stack.Channels,

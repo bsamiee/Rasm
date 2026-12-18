@@ -184,23 +184,26 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Run(
         EffectChain stack, PixelExtent size, Seq<PixelPass.Measured> measurements = default,
-        MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default) => Targeted(Pictured(stack, crop.IsSome ? Extent : size), size, measurements, format, crop);
+        MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default) => Targeted(Pictured(stack, crop.IsSome ? Extent : size), size, measurements, Leased(size, format), crop);
 
     public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured, T Value)> Run<T>(
         Func<EffectGraph, Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, T Value)>> choose, EffectChain stack, PixelExtent size,
-        MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default, EffectNeeds? needs = null, Option<Rectangle> window = default)
-        => Serialized(from extent in IO.lift(window.Match(
-                          Some: area => Fault.Unless(RenderRegion.Fits(area, new Size(Extent.Width, Extent.Height)), RhinoReason.OutOfRange, (area, Extent))
-                              .Bind(_ => PixelExtent.Validated(area.Width, area.Height)),
-                          None: () => crop.IsSome ? Extent : size))
-                      from graph in (_run with { Stack = stack }).Graph(Extent, extent, Held, ForegroundMask.Read(_light.Value), needs, window)
-                      from chosen in IO.lift(choose(graph))
-                      from encoded in Targeted(chosen.Output, extent, size, chosen.Readings, format, crop)
-                      select (encoded.Picture, encoded.Measured, chosen.Value));
+        MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default, EffectNeeds? needs = null, Option<Rectangle> window = default) {
+        IO<TextureLease> leased = Leased(size, format);
+        return Serialized(from extent in IO.lift(window.Match(
+                              Some: area => Fault.Unless(RenderRegion.Fits(area, new Size(Extent.Width, Extent.Height)), RhinoReason.OutOfRange, (area, Extent))
+                                  .Bind(_ => PixelExtent.Validated(area.Width, area.Height)),
+                              None: () => crop.IsSome ? Extent : size))
+                          from graph in (_run with { Stack = stack }).Graph(Extent, extent, Held, ForegroundMask.Read(_light.Value), needs, window)
+                          from chosen in IO.lift(choose(graph))
+                          from encoded in Targeted(chosen.Output, extent, size, chosen.Readings, leased, crop)
+                          select (encoded.Picture, encoded.Measured, chosen.Value));
+    }
 
     public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Run(
         EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under, Seq<PixelPass.Measured> measurements = default,
-        MTLPixelFormat format = MTLPixelFormat.RGBA32Float, Option<Rectangle> crop = default) => Targeted(Compared(stack, crop.IsSome ? Extent : size, key, under), size, measurements, format, crop);
+        MTLPixelFormat format = MTLPixelFormat.RGBA32Float, Option<Rectangle> crop = default)
+        => Targeted(Compared(stack, crop.IsSome ? Extent : size, key, under), size, measurements, Leased(size, format), crop);
 
     private IO<PixelPass> Compared(EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under)
         => from root in Pictured(stack, size)
@@ -224,7 +227,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                None: () => BlendingMode.Normal.Composite(root, root, 1f, [mask], AlphaComposition.DestIn));
 
     public IO<TextureLease> Shown(RenderChannel channel, PixelExtent size, MTLPixelFormat format = MTLPixelFormat.RGBA16Float)
-        => Targeted(Pictured(channel, size), size, [], format, None).Map(static run => run.Picture);
+        => Targeted(Pictured(channel, size), size, [], Leased(size, format), None).Map(static run => run.Picture);
 
     internal IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(StackRun run, Option<PixelExtent> size)
         => from light in _light.ValueIO
@@ -407,19 +410,21 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     // --- [ENCODING]
 
     private IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Targeted(
-        IO<PixelPass> graph, PixelExtent size, Seq<PixelPass.Measured> measurements, MTLPixelFormat format, Option<Rectangle> crop)
-        => Serialized(graph.Bind(root => Targeted(root, crop.IsSome ? Extent : size, size, measurements, format, crop)));
+        IO<PixelPass> graph, PixelExtent size, Seq<PixelPass.Measured> measurements, IO<TextureLease> leased, Option<Rectangle> crop)
+        => Serialized(graph.Bind(root => Targeted(root, crop.IsSome ? Extent : size, size, measurements, leased, crop)));
 
     private IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Targeted(
-        PixelPass root, PixelExtent source, PixelExtent size, Seq<PixelPass.Measured> measurements, MTLPixelFormat format, Option<Rectangle> crop)
+        PixelPass root, PixelExtent source, PixelExtent size, Seq<PixelPass.Measured> measurements, IO<TextureLease> leased, Option<Rectangle> crop)
         => crop.Match(
                 Some: area => IO.lift(Fault.Unless(RenderRegion.Fits(area, new Size(source.Width, source.Height)), RhinoReason.OutOfRange, (area, source))
                     .Bind(_ => PixelExtent.Validated(area.Width, area.Height))
                     .Map(extent => StackRun.Scaled(new PixelPass.Filtered(root, new ImageFilter.Crop(area)), extent, size, Sampling.Lanczos))),
                 None: () => IO.pure(StackRun.Scaled(root, source, size, Sampling.Lanczos)))
-            .Bind(pass => Scopes.Transfer(
-                IO.lift(() => _encoder.Textures.Leased(new TextureShape(size, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget))),
-                target => Encoded(pass, target, measurements).Map(measured => (Picture: target, Measured: measured))));
+            .Bind(pass => Scopes.Transfer(leased, target => Encoded(pass, target, measurements).Map(measured => (Picture: target, Measured: measured))));
+
+    private IO<TextureLease> Leased(PixelExtent size, MTLPixelFormat format)
+        => IO.pure(new TextureShape(size, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget))
+            .Bind(shape => IO.lift(_encoder.Textures.Leased(shape)));
 
     private IO<HashMap<PixelPass.Measured, MeasuredValue>> Encoded(PixelPass pass, TextureLease target, Seq<PixelPass.Measured> measurements)
         => (from rgba in use(IO.lift(() => _rgba.Retain().ToFin(Errors.Cancelled)))

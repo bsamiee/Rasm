@@ -78,7 +78,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
     public sealed override bool CanExecute(PostEffectPipeline pipeline)
         => base.CanExecute(pipeline) && _definition.Runs(_held.Value)
-        && ((OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSome) || _definition.Cpu.IsSome
+        && ((OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSucc) || _definition.Cpu.IsSome
             || Refused(pipeline.GPUAllowed, pipeline.RenderingId));
 
     private static bool Refused(bool gpuAllowed, Guid rendering)
@@ -100,7 +100,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                 from custom in Guides(pipeline, customs, (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
                 let fills = toHashMap(writes.Map(channel => (channel.Id, new Memory2D<byte>(
                     new byte[checked(rect.Height * rect.Width * channel.PixelSize)], rect.Height, checked(rect.Width * channel.PixelSize)))))
-                from ran in OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSome
+                from ran in OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSucc
                     ? Gpu(read, write, custom, fills)
                     : Cpu(read, write, custom, fills)
                 from filled in writes.MapM(channel => Filled(channel, fills[channel.Id]))
@@ -109,7 +109,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
         [SupportedOSPlatform("macos")]
         IO<Unit> Gpu(PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
-            => from gpu in IO.lift(_definition.Gpu.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TSelf))))
+            => from gpu in IO.lift(_definition.Gpu)
                from source in use(IO.lift(() => Pipelines.Texture(read)))
                from target in use(IO.lift(() => Pipelines.Texture(write)))
                from writable in IO.lift(() => Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))

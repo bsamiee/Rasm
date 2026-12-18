@@ -52,5 +52,5 @@ public static class HeldKeys {
     public static HostEvent<Unit> Escaped { get; } =
         HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.EscapeKeyPressed += handler, static handler => RhinoApp.EscapeKeyPressed -= handler,
                 static deliver => (_, args) => deliver(args))
-            .Signal;
+            .Signal();
 }

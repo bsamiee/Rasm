@@ -102,8 +102,7 @@ public sealed class HostingTests {
             Children = [new Defaults(preference.State)],
         };
         return RhinoHost.RunAsync(RhinoHost.Headless(doc => RhinoHost.Native(
-            from loaded in use(ViewCatalog.Load(new ViewCatalog([definition])),
-                static _ => ViewCatalog.Load(new ViewCatalog([])))
+            from loaded in ViewCatalog.Load(new ViewCatalog([definition])) >> Scopes.Released(ViewCatalog.Load(new ViewCatalog([])))
             from applied in IO.lift(() => {
                 List<OptionsDialogPage> pages = [];
                 PlugInBody.DocumentPropertiesDialogPages(doc, pages);

@@ -61,7 +61,7 @@ public sealed record AppearanceOptions(
             from admitted in IO.lift(() => Fault.Unless(choice.Current.ForAll(theme => listed.Exists(registered => registered == theme)), RhinoReason.Missing, choice.Current))
             from saved in RhinoTheme.Current.Write(choice.Current.Map(static theme => theme.Name))
             select unit,
-        Some((RhinoTheme.Current.Signal + RhinoTheme.Changed).PerTurn.Signal));
+        Some((RhinoTheme.Current.Signal + RhinoTheme.Changed).PerTurn().Signal()));
 
     public static StateSource<AppearanceOptions> Source { get; } = StateSource.Join(
         s_theme.State,
@@ -78,7 +78,7 @@ public sealed record AppearanceOptions(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoAppearance {
-    public static HostEvent<Unit> Changed { get; } = (RhinoTheme.Changed + RhinoTheme.Current.Signal).PerTurn.Signal;
+    public static HostEvent<Unit> Changed { get; } = (RhinoTheme.Changed + RhinoTheme.Current.Signal).PerTurn().Signal();
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => IO.lift(() => {

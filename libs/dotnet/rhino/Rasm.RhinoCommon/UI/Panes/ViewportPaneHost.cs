@@ -80,7 +80,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
             (modifiers == (NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.CommandKeyMask) && key is 'k' or 'K')
             || (context.FirstResponder.ForAll(static responder => responder is not NSText)
                 && Native.Value<rhino_input_state_flags>(document, state => HostNative.rhino_input_state_read(document.RuntimeSerialNumber, state))
-                    .ToOption().Exists(state => Accepts(state, modifiers, key))));
+                    is Fin<rhino_input_state_flags>.Succ(var flags) && Accepts(flags, modifiers, key)));
     }
 
     [SupportedOSPlatform("macos")]

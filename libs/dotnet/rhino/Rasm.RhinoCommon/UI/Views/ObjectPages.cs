@@ -101,7 +101,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
     private IO<Unit> Changes(Mounted mounted)
         => (DocumentEvents.AttributesChanged.Choose(static args => Some((Document: args.DocumentSerialNumber, args.RhinoObject.Id)))
             + DocumentEvents.ObjectReplacing.Choose(static args => Some((Document: args.DocumentSerialNumber, Id: args.ObjectId))))
-            .PerTurn
+            .PerTurn()
             .Within(changed =>
                 from document in IO.lift(() => _context.DocRuntimeSerialNumber)
                 let ids = toHashSet(changed.Filter(row => row.Document == document).Map(static row => row.Id))

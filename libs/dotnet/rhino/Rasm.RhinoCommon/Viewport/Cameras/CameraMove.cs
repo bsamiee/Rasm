@@ -39,7 +39,7 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.D
             let moved = toHashSet(rows.Map(static row => row.Viewport.Id))
             from ticking in HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.DrawForeground += h, static h => DisplayPipeline.DrawForeground -= h)
                 .Choose(args => Conversions.Present(moved.Contains(args.Viewport.Id), unit))
-                .PerTurn
+                .PerTurn()
                 .Within(_ => IO.lift(() => ignore(tick(Clock.GetElapsedTime(start).ToDuration()))))
             from redrawn in IO.lift(() => Viewport.Viewports.Views(rows).Iter(static view => view.Redraw()))
             select unit).OnMainThread;

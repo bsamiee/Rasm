@@ -33,7 +33,7 @@ public sealed class FrameNoticeTests(Fixtures fixtures) {
             from initial in IO.lift(() => view.ScreenRectangle).OnMainThread
             let changes = Viewports.Framed(doc)
                 .Choose(changed => Conversions.Present(changed.RuntimeSerialNumber == view.RuntimeSerialNumber, changed.ScreenRectangle))
-            from frames in RhinoHost.Observed(changes.PerTurn, IO.lift(() => { view.Maximized = true; }))
+            from frames in RhinoHost.Observed(changes.PerTurn(), IO.lift(() => { view.Maximized = true; }))
             from finished in IO.lift(() => {
                 Assert.NotEqual(initial, view.ScreenRectangle);
                 Assert.Equal(view.ScreenRectangle, Assert.Single(frames));

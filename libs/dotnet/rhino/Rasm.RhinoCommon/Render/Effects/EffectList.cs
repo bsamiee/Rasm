@@ -90,7 +90,7 @@ public static class EffectList {
                .IfNone(() => definition.Default))
            select state;
 
-    public static HostEvent<Unit> Changed(RhinoDoc doc) => DocumentEvents.PropertiesChanged.In(doc).Signal;
+    public static HostEvent<Unit> Changed(RhinoDoc doc) => DocumentEvents.PropertiesChanged.In(doc).Signal();
 
     // --- [EDITS]
 
@@ -149,7 +149,7 @@ public static class EffectList {
     private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)> s_running =
         AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)>();
 
-    internal static IO<Unit> Following => DocumentEvents.PropertiesChanged.Within(static args => Synced(args.Document), Delivery.Started).Scoped();
+    internal static IO<Unit> Following => DocumentEvents.PropertiesChanged.Choose(static args => Optional(args.Document)).Within(Synced, Delivery.Started).Scoped();
 
     internal static Unit Held(PostEffect effect, Func<string, EffectStanding> standing) => s_running.AddOrUpdate(effect.SerialNumber, (effect, standing));
 

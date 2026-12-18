@@ -50,7 +50,7 @@ public static class AppSettings {
     public static HostEvent<Unit> Changed { get; } =
         HostEvent.Of<EventHandler, EventArgs>(
             static handler => RhinoApp.AppSettingsChanged += handler, static handler => RhinoApp.AppSettingsChanged -= handler, static react => (_, args) => react(args))
-            .Signal;
+            .Signal();
 
     // --- [COMMANDS]
 

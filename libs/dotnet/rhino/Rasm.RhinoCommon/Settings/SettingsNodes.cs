@@ -149,7 +149,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     private static readonly Atom<uint> s_skinWrites = Atom(0u);
 
-    public HostEvent<Unit> Saved => Root is SettingsRoot.SkinNode ? HostEvent.Of(s_skinWrites).Signal : Saves.Signal;
+    public HostEvent<Unit> Saved => Root is SettingsRoot.SkinNode ? HostEvent.Of(s_skinWrites).Signal() : Saves.Signal();
 
     public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino => Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
 

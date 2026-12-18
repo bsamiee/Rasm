@@ -1,5 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Engines;
 using Rhino;
 using Rhino.Display;
@@ -29,7 +30,8 @@ public sealed class SceneFeedTests(Fixtures fixtures) {
                 settings.SetRenderEnvironmentId(Usage, environment.Id);
                 doc.RenderSettings = settings;
             })
-            from view in use(() => new ViewInfo(doc.Views.ActiveView.ActiveViewport))
+            from active in Calls.Of(() => doc.Views.ActiveView)
+            from view in use(() => new ViewInfo(active.ActiveViewport))
             from feed in SceneFeed.Of(new FeedSource.Document(doc, view), FeedPolicy.Viewport, Some(wake))
             from created in feed.World
             from initial in feed.Take

@@ -97,7 +97,7 @@ internal sealed class StyleEnvironment(
         double away = 2d * side + reach;
         byte[] pixels = new byte[side * side * 4];
         using CGColorSpace? space = CGColorSpace.CreateSrgb();
-        using CGBitmapContext context = new(pixels, side, side, 8, side * 4, space, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little);
+        using CGBitmapContext context = new(pixels, side, side, 8, (nint)side * 4, space, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little);
         using NSColor shadow = color.Match(
             Some: argb => NSColor.FromSrgb(((argb >> 16) & 255u) / 255f, ((argb >> 8) & 255u) / 255f, (argb & 255u) / 255f, (NFloat)(alpha * (argb >> 24) / 255d)),
             None: () => NSColor.Shadow.ColorWithAlphaComponent((NFloat)alpha));

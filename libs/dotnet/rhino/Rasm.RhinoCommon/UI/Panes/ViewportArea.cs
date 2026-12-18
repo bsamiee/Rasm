@@ -184,22 +184,22 @@ internal sealed partial class ViewportArea : IDisposable {
 
     private IO<Unit> Windowed(Seq<Eto.Forms.Window> owners)
         => Scopes.Replace(_windows, Monoid.combine(toSeq(owners.DistinctBy(static owner => owner.NativeHandle)).Map(static owner =>
-                HostEvent.Of<EventArgs>(handler => owner.LocationChanged += handler, handler => owner.LocationChanged -= handler).Signal
-                + HostEvent.Of<EventArgs>(handler => owner.SizeChanged += handler, handler => owner.SizeChanged -= handler).Signal))
-            .PerTurn.Within(_ => Covered)).Scoped(Some(_watched)).Map(unit);
+                HostEvent.Of<EventArgs>(handler => owner.LocationChanged += handler, handler => owner.LocationChanged -= handler).Signal()
+                + HostEvent.Of<EventArgs>(handler => owner.SizeChanged += handler, handler => owner.SizeChanged -= handler).Signal()))
+            .PerTurn().Within(_ => Covered)).Scoped(Some(_watched)).Map(unit);
 
     private IO<Unit> Watches
-        => from viewed in (Viewed(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler).Signal
-                   + Viewed(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler).Signal
-                   + Viewports.Framed(_doc).Signal)
-               .PerTurn.Within(_ => Covered)
-           from updated in (Viewed(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Signal
-                   + HostEvent.Of(_tones).Signal)
-               .PerTurn.Within(_ => Restaged)
+        => from viewed in (Viewed(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler).Signal()
+                   + Viewed(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler).Signal()
+                   + Viewports.Framed(_doc).Signal())
+               .PerTurn().Within(_ => Covered)
+           from updated in (Viewed(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Signal()
+                   + HostEvent.Of(_tones).Signal())
+               .PerTurn().Within(_ => Restaged)
            from shaded in (RhinoAppearance.Changed + HostEvent.Of<DisplayModeChangedEventArgs>(
                    static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
-               .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of)).Signal)
-               .PerTurn.Within(_ => _held.ValueIO.Map(static held => held.Views.Map(static seat => Shades(seat.View)))
+               .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of)).Signal())
+               .PerTurn().Within(_ => _held.ValueIO.Map(static held => held.Views.Map(static seat => Shades(seat.View)))
                    .Bind(shades => _held.SwapIO(prior => prior with { Beneath = shades })).Bind(_ => Restaged))
            from drawn in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
                .Choose(args => Optional(args.Viewport.ParentView).Bind(Of))

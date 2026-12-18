@@ -67,7 +67,7 @@ public closed record PresetTier {
     public static Fin<Stored> Folder(SettingsLocation location, string owner)
         => from part in NamePart.From(owner)
            from valid in Fault.Unless(string.Equals(part.To(), owner, StringComparison.Ordinal), RhinoReason.Unqualified, owner)
-           from root in Try.lift(() => Scheme.Current.Folder(location)).Run().MapFail(error => Fault.Of(RhinoReason.Unavailable, location, inner: error))
+           from root in Scheme.Current.Folder(location).MapFail(error => Fault.Of(RhinoReason.Unavailable, location, inner: error))
            from folder in FolderPath.From(Path.Join(root.To(), nameof(Stock.Presets)))
            select new Stored(new FolderAddress(folder), owner);
 }

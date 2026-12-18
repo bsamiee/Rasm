@@ -157,7 +157,7 @@ public sealed class NamedViews : NamedTable {
         => Viewports.Held(doc, set,
             static viewport => use(() => new RhinoViewport(viewport)).Map(copy => (
                 Copy: copy,
-                Size: Optional(viewport.ParentView).Filter(view => view.MainViewport.Id == viewport.Id).Map(static view => view.Size))),
+                Size: Optional(viewport.ParentView).Filter(view => view.MainViewport.Id == viewport.Id).Map(static view => view.MainViewport.Size))),
             static (viewport, state) => Restored(viewport, state.Copy, state.Size),
             apply);
 
@@ -166,7 +166,7 @@ public sealed class NamedViews : NamedTable {
             from pushed in Pushed(viewport, view)
             from moded in Moded(viewport, view.DisplayModeId)
             from sized in size.Traverse(held => Calls.Of(() => viewport.ParentView)
-                .Bind(parent => unless(parent.Size == held, IO.lift(() => { parent.Size = held; })).As())).As()
+                .Bind(parent => unless(parent.MainViewport.Size == held, IO.lift(() => Viewports.Resize(parent, held))).As())).As()
             select unit).Bracket();
 
     private static IO<RhinoViewport> Loaded(ViewInfo view)

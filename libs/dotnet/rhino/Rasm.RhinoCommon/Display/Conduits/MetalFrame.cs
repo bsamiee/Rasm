@@ -28,7 +28,7 @@ public readonly ref struct PixelView {
     public ReadOnlySpan<byte> Bytes { get; }
 
     public ReadOnlySpan<byte> Row(int index)
-        => (uint)index < (uint)Size.Height
+        => index >= 0 && index < Size.Height
             ? Bytes.Slice((BottomUp ? Size.Height - 1 - index : index) * Stride, Size.Width * Format.Layout.GetBytesPerPixel())
             : throw new ArgumentOutOfRangeException(nameof(index));
 
@@ -43,32 +43,32 @@ public readonly ref struct PixelView {
 [SupportedOSPlatform("macos")]
 public sealed class MetalFrame {
 
-    private MetalFrame() { }
+    private readonly rhino_frame _facts;
+
+    private MetalFrame(rhino_frame facts, Fin<IMTLDevice> device, Fin<IMTLCommandQueue> queue, Fin<IMTLRenderCommandEncoder> encoder, Option<ViewCaptureSettings> print)
+        => (_facts, Device, Queue, Encoder, Print) = (facts, device, queue, encoder, print);
 
     // --- [FACTS]
 
-    private rhino_frame_flags Flags { get; init; }
-    private double Scale { get; init; }
-
-    public Option<IMTLDevice> Device { get; private init; }
-    public Option<IMTLCommandQueue> Queue { get; private init; }
-    public Option<IMTLRenderCommandEncoder> Encoder { get; private init; }
-    public Option<ViewCaptureSettings> Print { get; private init; }
-    public Option<double> ThicknessScale => Flags.HasFlag(rhino_frame_flags.thick_display_active) ? Scale : None;
-    public bool Imprecise => Flags.HasFlag(rhino_frame_flags.display_precision_error_greater);
-    public bool RequiresCompleteDraw => Flags.HasFlag(rhino_frame_flags.requires_complete_draw);
-    public bool OverlayRedraw => Flags.HasFlag(rhino_frame_flags.overlay_redraw);
-    public bool Auxiliary => Flags.HasFlag(rhino_frame_flags.auxiliary_pass);
-    public uint Serial { get; private init; }
-    public uint StereoEye { get; private init; }
-    public uint FramesPerSecond { get; private init; }
+    public Fin<IMTLDevice> Device { get; }
+    public Fin<IMTLCommandQueue> Queue { get; }
+    public Fin<IMTLRenderCommandEncoder> Encoder { get; }
+    public Option<ViewCaptureSettings> Print { get; }
+    public Option<double> ThicknessScale => _facts.flags.HasFlag(rhino_frame_flags.thick_display_active) ? _facts.thickness_scale : None;
+    public bool Imprecise => _facts.flags.HasFlag(rhino_frame_flags.display_precision_error_greater);
+    public bool RequiresCompleteDraw => _facts.flags.HasFlag(rhino_frame_flags.requires_complete_draw);
+    public bool OverlayRedraw => _facts.flags.HasFlag(rhino_frame_flags.overlay_redraw);
+    public bool Auxiliary => _facts.flags.HasFlag(rhino_frame_flags.auxiliary_pass);
+    public uint Serial => _facts.serial;
+    public uint StereoEye => _facts.stereo_eye;
+    public uint FramesPerSecond => _facts.frames_per_second;
 
     // --- [PASSES]
 
-    public (MTLPixelFormat First, MTLPixelFormat Second) ColorFormats { get; private init; }
-    public MTLPixelFormat DepthFormat { get; private init; }
-    public MTLPixelFormat StencilFormat { get; private init; }
-    public nuint SampleCount { get; private init; }
+    public (MTLPixelFormat First, MTLPixelFormat Second) ColorFormats => ((MTLPixelFormat)_facts.color_pixel_formats[0], (MTLPixelFormat)_facts.color_pixel_formats[1]);
+    public MTLPixelFormat DepthFormat => (MTLPixelFormat)_facts.depth_pixel_format;
+    public MTLPixelFormat StencilFormat => (MTLPixelFormat)_facts.stencil_pixel_format;
+    public nuint SampleCount => _facts.raster_sample_count;
 
     public void Describe(MTLRenderPipelineDescriptor descriptor) {
         descriptor.ColorAttachments[0].PixelFormat = ColorFormats.First;
@@ -87,21 +87,12 @@ public sealed class MetalFrame {
            from queue in Scopes.Acquired(Calls.Maybe(() => Runtime.GetINativeObject<IMTLCommandQueue>((nint)facts.command_queue, owns: false)))
            from encoder in Scopes.Acquired(Calls.Maybe(() => Runtime.GetINativeObject<IMTLRenderCommandEncoder>((nint)facts.render_encoder, owns: false)))
            from print in Scopes.Acquired(Calls.Maybe(() => Interop.ViewCaptureFromPointer((nint)facts.print_info)))
-           select new MetalFrame {
-               Device = device,
-               Queue = queue,
-               Encoder = encoder,
-               Flags = facts.flags,
-               Scale = facts.thickness_scale,
-               Print = print,
-               Serial = facts.serial,
-               StereoEye = facts.stereo_eye,
-               FramesPerSecond = facts.frames_per_second,
-               ColorFormats = ((MTLPixelFormat)facts.color_pixel_formats[0], (MTLPixelFormat)facts.color_pixel_formats[1]),
-               DepthFormat = (MTLPixelFormat)facts.depth_pixel_format,
-               StencilFormat = (MTLPixelFormat)facts.stencil_pixel_format,
-               SampleCount = facts.raster_sample_count,
-           };
+           select new MetalFrame(
+               facts,
+               device.ToFin(Fault.Of(RhinoReason.Missing, typeof(IMTLDevice))),
+               queue.ToFin(Fault.Of(RhinoReason.Missing, typeof(IMTLCommandQueue))),
+               encoder.ToFin(Fault.Of(RhinoReason.Missing, typeof(IMTLRenderCommandEncoder))),
+               print);
 }
 
 public closed record FrameImage {

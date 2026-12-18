@@ -284,7 +284,7 @@ public sealed record RhinoTheme(string Name) {
             let selectTheme = Current.Read.Bind(name => Select(themes, slot, name)).Scoped(Some(scope))
             from loaded in selectTheme
             from node in IO.lift(static () => SettingsNode.Current)
-            from followed in (Current.Signal + node.SavedByAnotherRhino.Signal).Within(_ => selectTheme)
+            from followed in (Current.Signal + node.SavedByAnotherRhino.Signal()).Within(_ => selectTheme)
             select unit).Map(unit).Scoped();
 
     private static IO<Unit> Select(Seq<RhinoTheme> themes, Ref<Option<Owned<string>>> slot, Option<string> name)
@@ -298,7 +298,7 @@ public sealed record RhinoTheme(string Name) {
            from dark in Appearance.DarkMode.Read
            from colored in Scopes.Replace(latest, ColorsFor(dark))
            from held in Scopes.Acquired(Preference.Swap(swaps), static restore => restore)
-           from followed in Changed.PerTurn.Within(_ =>
+           from followed in Changed.PerTurn().Within(_ =>
                from mode in Appearance.DarkMode.Read
                from current in Current.Read
                from switched in when(current.Exists(named => string.Equals(named, Name, StringComparison.Ordinal)) && latest.Value.ForAll(owned => owned.Value != mode),
@@ -396,7 +396,7 @@ public sealed record RhinoTheme(string Name) {
 
     public static HostEvent<Unit> Changed { get; } =
         HostEvent.Of<EventHandler, EventArgs>(static handler => ThemeSettings.ThemeChanged += handler, static handler => ThemeSettings.ThemeChanged -= handler,
-                static react => (_, args) => react(args)).Signal
+                static react => (_, args) => react(args)).Signal()
             + AppSettings.Changed;
 
     // --- [DERIVATION]

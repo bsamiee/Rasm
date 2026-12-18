@@ -90,10 +90,9 @@ public sealed class Preference<T> where T : notnull {
                  let holder = new object()
                  from added in _layers.SwapIO(layers => (layers.IsEmpty ? Seq<(object, T)>((_layers, prior)) : layers).Add((holder, value)))
                  select holder).OnMainThread,
-                holder => (from layers in _layers.ValueIO
-                           let remaining = layers.Filter(layer => !ReferenceEquals(layer.Holder, holder)).Strict()
+                holder => (from remaining in _layers.SwapIO(layers => layers.Filter(layer => !ReferenceEquals(layer.Holder, holder)).Strict())
                            from restored in remaining.Last.Traverse(top => Write(top.Value)).As()
-                           from kept in _layers.SwapIO(_ => remaining.Count is 1 ? [] : remaining)
+                           from kept in _layers.SwapIO(static layers => layers.Count is 1 ? [] : layers)
                            select unit).OnMainThread)
             .Map(unit);
 }
@@ -130,7 +129,7 @@ public static class Preference {
             Some: signal => new Preference<T>(read, write, signal),
             None: () => {
                 Atom<uint> writes = Atom(0u);
-                return new Preference<T>(read, value => write(value) >> writes.SwapIO(static count => unchecked(count + 1)).Map(unit), HostEvent.Of(writes).Signal);
+                return new Preference<T>(read, value => write(value) >> writes.SwapIO(static count => unchecked(count + 1)).Map(unit), HostEvent.Of(writes).Signal());
             });
 
     public static Preference<T> Shared<T>(RhinoDoc doc, object key, Preference<T> target) where T : notnull => doc.RuntimeData.GetValue((typeof(Preference<T>), key), _ => target);
@@ -185,7 +184,7 @@ public static class Preference {
                     None: () => Fault.Unless(!dictionary.ContainsKey(name) || dictionary.Remove(name), RhinoReason.Unwritable, name))),
                 changed),
             PreferenceSource.Document { Doc: var doc, Section: var section } => Text(new(
-                Read(doc, Some(section)), text => Write(doc, text, Some(section)), DocumentEvents.UserTextChanged.In(doc).Signal)),
+                Read(doc, Some(section)), text => Write(doc, text, Some(section)), DocumentEvents.UserTextChanged.In(doc).Signal())),
             PreferenceSource.Viewport { Doc: var doc, Target: var target } => Text(Viewports.Member(
                 doc, target, port => Read(port), (port, text) => Write(port, text) >> IO.lift(() => ignore(doc.Modified = true)))),
             PreferenceSource.Object { Doc: var doc, Id: var id } => Text(ObjectText(doc, id)),

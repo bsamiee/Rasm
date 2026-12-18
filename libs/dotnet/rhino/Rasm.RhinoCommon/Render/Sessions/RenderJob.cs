@@ -42,7 +42,7 @@ public closed record Renderer {
         IO.lift(static () => Utilities.DefaultRenderPlugInId),
         static id => Calls.Accepted(() => Utilities.SetDefaultRenderPlugIn(id)),
         Some(HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.RendererChanged += handler, static handler => RhinoApp.RendererChanged -= handler,
-            static deliver => (_, args) => deliver(args)).Signal));
+            static deliver => (_, args) => deliver(args)).Signal()));
 
     public IO<Guid> Id
         => this switch {

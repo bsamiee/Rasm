@@ -193,19 +193,19 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                }
            from wired in refresh.SwapIO(_ => hosted.Refreshed)
            from tones in CameraPicture.Shown(pictures, document)
-           from watched in (HostEvent.Of(store.Changed).Signal
-                   + HostEvent.Of(transient).Signal
-                   + HostEvent.Of(motion).Signal
-                   + DocumentEvents.PropertiesChanged.In(document).Signal
-                   + DocumentEvents.UnitsChanged.In(document).Signal
+           from watched in (HostEvent.Of(store.Changed).Signal()
+                   + HostEvent.Of(transient).Signal()
+                   + HostEvent.Of(motion).Signal()
+                   + DocumentEvents.PropertiesChanged.In(document).Signal()
+                   + DocumentEvents.UnitsChanged.In(document).Signal()
                    + RhinoAppearance.Changed
-                   + HostEvent.Of(source.Hovered).Signal
-                   + HostEvent.Of(source.Inspecting).Signal
-                   + HostEvent.Of(source.Theme).Signal
-                   + HostEvent.Of(hosting).Signal
-                   + HostEvent.Of(source.Controls).Signal
-                   + HostEvent.Of(source.Session).Signal)
-               .PerTurn
+                   + HostEvent.Of(source.Hovered).Signal()
+                   + HostEvent.Of(source.Inspecting).Signal()
+                   + HostEvent.Of(source.Theme).Signal()
+                   + HostEvent.Of(hosting).Signal()
+                   + HostEvent.Of(source.Controls).Signal()
+                   + HostEvent.Of(source.Session).Signal())
+               .PerTurn()
                .Within(_ => hosted.Refreshed)
            from drafted in source.Drafted.Traverse(draft => Drafts(draft, store)).As()
            from closed in source.Host is WidgetHost.Overlay
@@ -311,7 +311,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                     ? moved : Transform.Identity))
                 : None)
             .Distinct(static frame => frame.View.Id, static frame => frame.Motion)
-            .PerTurn.Within(frames => motion.SwapIO(_ => frames.Last.Filter(static frame => !frame.Motion.IsIdentity)).Map(unit));
+            .PerTurn().Within(frames => motion.SwapIO(_ => frames.Last.Filter(static frame => !frame.Motion.IsIdentity)).Map(unit));
 
     private static IO<Unit> Witness(Store<TState> store, Atom<Widget> visible, RhinoDoc document, TimingCurve leave, Func<TState, TState, Widget> draw)
         => from first in store.Now

@@ -69,8 +69,8 @@ public sealed record HostPanel(Guid Id) {
             .Documented(static args => Some(args.DocumentSerialNumber));
 
     public HostEvent<bool> Shown(RhinoDoc doc)
-        => (Changed.In(doc).Signal + DocumentEvents.Activated.In(doc).Signal)
-            .PerTurn.Choose(_ => Some(Panels.IsPanelVisible(Id, isSelectedTab: true)));
+        => (Changed.In(doc).Signal() + DocumentEvents.Activated.In(doc).Signal())
+            .PerTurn().Choose(_ => Some(Panels.IsPanelVisible(Id, isSelectedTab: true)));
 
     // --- [CHANGES]
 

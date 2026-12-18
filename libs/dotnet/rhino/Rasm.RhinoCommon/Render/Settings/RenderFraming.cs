@@ -168,6 +168,6 @@ public closed record RenderRegion {
 
 public static class RenderFraming {
     public static ReadModel<Size> Extent { get; } = new(
-        DocumentEvents.PropertiesChanged.Marks + DocumentEvents.UndoRedone.Marks,
+        DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.UndoRedone.Marks(),
         static doc => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true)));
 }

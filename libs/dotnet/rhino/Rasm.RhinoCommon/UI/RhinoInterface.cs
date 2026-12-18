@@ -90,7 +90,7 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
         => Preference.Of(
             stored.Read.Map(layout => layout with { Panel = presence.Value }),
             next => stored.Write(next) >> Apply(next.Panel),
-            Some(stored.Signal + HostEvent.Of(presence).Signal)).State;
+            Some(stored.Signal + HostEvent.Of(presence).Signal())).State;
 
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read

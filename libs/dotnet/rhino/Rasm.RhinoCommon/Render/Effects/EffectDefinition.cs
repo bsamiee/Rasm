@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using System.Text.Json.Serialization.Metadata;
 using CommunityToolkit.HighPerformance;
 using Metal;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Settings;
@@ -23,7 +24,11 @@ public interface IDefinesEffect<TState> where TState : notnull {
 
 public sealed record EffectDefinition<TState>(TState Default) where TState : notnull {
     [SupportedOSPlatform("macos")]
-    public Option<Func<TState, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>> Gpu { get; init; }
+    [field: MaybeNull]
+    public Fin<Func<TState, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>> Gpu {
+        get => field ?? Fault.Of(RhinoReason.Unsupported, typeof(TState));
+        init;
+    }
     public Option<Func<TState, EffectFrame<Memory2D<float>>, IO<Unit>>> Cpu { get; init; }
     public Option<Preference<TState>> Saved { get; init; }
     public Func<TState, Seq<RenderChannel>> Needs { get; init; } = static _ => [];

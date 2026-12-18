@@ -25,7 +25,7 @@ public closed record CameraSource {
 
     public static HostEvent<CameraView> Live(RhinoDoc doc, ViewportTarget target)
         => new HostEvent<CameraView>(nameof(Live), deliver =>
-            Viewports.Changed(doc).PerTurn.Within(_ =>
+            Viewports.Changed(doc).PerTurn().Within(_ =>
                 new Port(target).Read(doc).Bind(view => IO.lift(() => deliver(view)))
                     | @catch(static error => error.Only(RhinoReason.Missing), static _ => unitIO)))
             .Distinct(static _ => unit, static view => view);

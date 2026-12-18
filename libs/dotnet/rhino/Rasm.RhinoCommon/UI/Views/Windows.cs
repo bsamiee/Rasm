@@ -38,7 +38,7 @@ internal sealed class HostedWindow(HostView.Window view, RhinoDoc document) : Et
                this.LocalizeAndRestore(view.Identity);
            })
            from icon in view.Presentation.Drawn.Traverse(art => Icons.Themed(art, IconSlot.Small, Some<Eto.Forms.Control>(this), frames => Icon = frames)).As()
-           from edges in HostedView.Loaded(this, use(_frame.Hosted.Showing(visible: true), _ => _frame.Hosted.Showing(visible: false)))
+           from edges in HostedView.Loaded(this, _frame.Hosted.Showing(visible: true) >> Scopes.Released(_frame.Hosted.Showing(visible: false)))
            from shown in IO.lift(() => this.Show(doc))
            select unit;
 

@@ -45,7 +45,7 @@ internal static class Following {
     private static IO<Unit> Merged(Seq<Owned<ShownWidget>> rows, Atom<HashMap<uint, ToneField.Grid>> tones) {
         Seq<Atom<HashMap<uint, ToneField.Grid>>> children = rows.Map(static owned => owned.Value.Tones).Strict();
         IO<Unit> merge = tones.SwapIO(_ => children.Fold(HashMap<uint, ToneField.Grid>(), static (all, child) => all + child.Value)).Map(static _ => unit);
-        return Monoid.combine(children.Map(static child => HostEvent.Of(child).Signal)).Within(_ => merge) >> merge;
+        return Monoid.combine(children.Map(static child => HostEvent.Of(child).Signal())).Within(_ => merge) >> merge;
     }
 
     private static IO<Unit> Followed<TState>(
@@ -55,7 +55,7 @@ internal static class Following {
            let synced = Synced(doc, definition, following, widgets).Scoped(Some(scope))
            from cleared in Scopes.Released(IO.lift(() => toSeq(widgets.Value.Keys).Filter(key => key.Document == doc.RuntimeSerialNumber))
                .Bind(keys => keys.Traverse(key => Scopes.Clear(widgets, key)).As().Map(static _ => unit)))
-           from watched in (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Within(_ => synced)
+           from watched in (DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()).PerTurn().Within(_ => synced)
            from first in synced
            select unit;
 
