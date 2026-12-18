@@ -60,10 +60,18 @@ internal static class DarkroomInterface {
         }))) with { Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }) };
 
     public static Interface<DarkroomState> Definition { get; } = new(
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Render"), EffectRows.Render) { Key = new Key.Named(nameof(EffectRows.Render)) },
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Look"), EffectRows.Groups) { Key = Picture },
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Views.CountTitle"), ViewRows.Groups) { Key = Views, Actions = [ViewRows.Settings] },
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Title"), FileRows.Groups) { Key = Files, Actions = [FileRows.Export, FileRows.Marked] }) {
+        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Render"), EffectRows.Render) {
+            Key = new Key.Named(nameof(EffectRows.Render)), Icon = DarkroomPanes.IconFor(nameof(EffectRows.Render)),
+        },
+        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Look"), EffectRows.Groups) {
+            Key = Picture, Icon = DarkroomPanes.IconFor(nameof(Picture)),
+        },
+        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Views.CountTitle"), ViewRows.Groups) {
+            Key = Views, Icon = DarkroomPanes.IconFor(nameof(Views)), Actions = [ViewRows.Settings],
+        },
+        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Title"), FileRows.Groups) {
+            Key = Files, Icon = DarkroomPanes.IconFor(nameof(Files)), Actions = [FileRows.Export, FileRows.Marked],
+        }) {
         Start = Some(Picture),
         Panel = Some(Panel),
         Panes = [
@@ -139,9 +147,6 @@ internal static class DarkroomInterface {
                 new View.Flex(PhysicalAxis.Vertical,
                     new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.Empty")) {
                         Role = TypeRole.Title,
-                        Style = new(StyleRole.Title) { Rules = new([(StyleRole.Title, new ViewStyle {
-                            Face = new() { Size = 20f, Weight = SKFontStyleWeight.Medium },
-                        })]) },
                         Spoken = Accessible.Derived with { Role = AccessRole.Heading },
                     },
                     new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.EmptyHint")) { Style = new(StyleRole.Caption) }) { Gap = Gap.Inner }).Grown(),
@@ -191,11 +196,9 @@ internal static class DarkroomInterface {
                 (StyleRole.Panel, new ViewStyle {
                     Lengths = [(StyleLength.Inset, new Metric.Points(16f)), (StyleLength.Icon, new Metric.Points(16f))],
                     Within = [
-                        (StyleRole.TabList, clear with { Lengths = [(StyleLength.Gap, new Metric.Points(16f))] }),
+                        (StyleRole.TabList, clear with { Lengths = [(StyleLength.Gap, Gap.Inner)] }),
                         (StyleRole.Tab, clear with {
-                            Text = Inked(Fraction.Create(0.75f)),
-                            Face = new() { Weight = SKFontStyleWeight.Medium },
-                            Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
+                            Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Icon, new Metric.Icons(0.65f))],
                             States = [(StyleState.Chosen, chosen), (StyleState.Hovered, focus)],
                         }),
                         (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
@@ -205,12 +208,12 @@ internal static class DarkroomInterface {
                         }),
                         (s_render, clear with {
                             Text = ink,
-                            Face = new() { Size = 13.5f, Weight = SKFontStyleWeight.SemiBold },
+                            Face = new() { Weight = SKFontStyleWeight.Medium },
                             Shape = new Shape.Rounded(),
                             Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
                             Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Stroke, new Metric.Points(1f))],
                             States = [
-                                (StyleState.Hovered, renderEdge),
+                                (StyleState.Hovered, renderEdge), (StyleState.MoreContrast, renderEdge),
                                 (StyleState.Pressed, renderEdge with { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.145f)))) }),
                             ],
                         }),
@@ -227,24 +230,16 @@ internal static class DarkroomInterface {
         }
     }
 
-    private static Theme Over(Theme host) {
-        Theme neutral = Theme.Neutral(host);
-        return neutral with {
-            Palette = neutral.Palette with {
-                Ground = new Unicolour(host.Palette.Dark ? "#272726" : "#F1F0ED"),
-                Ink = new Unicolour(host.Palette.Dark ? "#EFEEEC" : "#242322"),
-                Accent = new Unicolour(host.Palette.Dark ? "#EFEEEC" : "#242322"),
-            },
-            Rules = neutral.Rules.Combine(Rules),
+    private static Theme Over(Theme host)
+        => host with {
+            Palette = host.Palette with { Accent = host.Palette.Ink },
+            Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(Rules),
             Metrics = host.Metrics with { Control = 30f, Stated = [(Gap.Row, 0f), (Gap.Inner, 3f), (Gap.Group, 10f), (Gap.Float, 8f), (Gap.Inset, 6f)] },
             TypeScale = host.TypeScale with {
-                Size = 12.5f,
-                Ratio = double.Pow(4d, 1d / 17d),
                 Stated = host.TypeScale.Stated
-                    .AddOrUpdate(TypeRole.Body, TypeRole.Body.Default with { Tabular = true })
-                    .AddOrUpdate(TypeRole.Title, new TypeStyle(8, 590, Ink.Strong) { Tracking = -0.036f })
-                    .AddOrUpdate(TypeRole.Label, TypeRole.Label.Default with { Ink = Ink.Strong })
-                    .AddOrUpdate(TypeRole.Figure, new TypeStyle(17, 200, Ink.Strong) { Tabular = true }),
+                    .AddOrUpdate(TypeRole.Title, new TypeStyle(4, (int)SKFontStyleWeight.Normal, Ink.Strong))
+                    .AddOrUpdate(TypeRole.Heading, TypeRole.Heading.Default with { Weight = (int)SKFontStyleWeight.Medium })
+                    .AddOrUpdate(TypeRole.Figure, TypeRole.Figure.Default with { Step = 11, Weight = (int)SKFontStyleWeight.ExtraLight }),
             },
             Rounding = host.Rounding with { Share = 0.1f, Most = new Metric.Points(3f) },
             Timing = host.Timing with {
@@ -261,7 +256,6 @@ internal static class DarkroomInterface {
                 }
                 : style),
         };
-    }
 }
 
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]

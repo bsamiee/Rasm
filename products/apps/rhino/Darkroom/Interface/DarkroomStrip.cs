@@ -62,11 +62,11 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
 
     public CollectionView<T> Framed<T>(CollectionView<T> collection, bool ends) where T : notnull {
         Seq<T> items = collection.Items.Value.IfNone([]);
-        float spacing = items.Count > 30 ? 1f : 3f;
-        bool selected = collection.Chosen.Bind(static choice => choice.Value).Bind(static selection => selection.Lead).Exists(Contains);
+        const float spacing = 3f;
+        bool selected = collection.Chosen.Bind(static choice => choice.Value).Bind(static selection => selection.Lead)
+            .Exists(key => items.Exists(item => collection.Identity(item) == key));
         float room = ends
-            ? float.Min(Available - 2f * End, (selected ? Chosen : Rest + (collection.Hover.Exists(Contains) ? Hovered : 0f))
-                + int.Max(0, items.Count - 1) * (Rest + spacing))
+            ? float.Min(Available - 2f * End, items.IsEmpty ? 0f : (selected ? Chosen : Rest + Hovered) + (items.Count - 1) * (Rest + spacing))
             : Available;
         return collection with {
             Arrangement = new Arrangement.Frames {
@@ -77,12 +77,11 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
                 Magnified = new Metric.Points(63f),
                 Neighbours = [new Metric.Points(35f), new Metric.Points(20f)],
                 Spacing = new Metric.Points(spacing),
+                DenseGap = new Metric.Points(1f),
                 CaptionMin = new Metric.Points(44f),
             },
             BoxSizing = new BoxSizing(DarkroomInterface.Fixed(float.Max(1f, room)), Sizing.Content),
         };
-
-        bool Contains(Key key) => items.Exists(item => collection.Identity(item) == key);
     }
 }
 
