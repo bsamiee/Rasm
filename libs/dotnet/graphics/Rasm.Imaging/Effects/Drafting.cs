@@ -38,6 +38,13 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
     public Unicolour Paper { get; init; } = Css.White;
     public Unicolour Ink { get; init; } = Css.Black;
 
+    [Description("Sharpness of triplanar blending, with zero using only the strongest projection")]
+    public float ProjectionSharpness { get; init; } = 4f;
+    [Description("Gamma of light before converting it to mark density")]
+    public float ToneGamma { get; init; } = 2.2f;
+    [Description("Minimum projected aspect when choosing the mark scale")]
+    public Option<Fraction> MinimumProjectionAspect { get; init; }
+
     public EffectNeeds Needs => new() { Guides = [GuideRole.Depth, GuideRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)

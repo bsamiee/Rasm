@@ -37,6 +37,12 @@ typedef struct metal_projection_parameters {
     float alpha;
 } metal_projection_parameters;
 
+typedef struct metal_print_projection {
+    float sharpness;
+    float gamma;
+    float minimum_aspect;
+} metal_print_projection;
+
 typedef struct metal_camera_parameters {
     metal_packed_float4x4 view_to_world;
     metal_projection_parameters lens;
@@ -44,6 +50,7 @@ typedef struct metal_camera_parameters {
 
 static_assert(sizeof(metal_projection_code) == 4U && alignof(metal_projection_code) == 4U);
 static_assert(sizeof(metal_projection_parameters) == 88U && alignof(metal_projection_parameters) == 4U);
+static_assert(sizeof(metal_print_projection) == 12U && alignof(metal_print_projection) == 4U);
 static_assert(sizeof(metal_camera_parameters) == 152U && alignof(metal_camera_parameters) == 4U);
 
 #ifdef __METAL_VERSION__

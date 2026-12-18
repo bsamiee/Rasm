@@ -1,6 +1,7 @@
 public import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -42,16 +43,20 @@ public struct ViewportSurfaceStyle: Sendable {
     }
 
     public func printSurface(
-        _ surface: ViewportSurfaces, shade: any MTLTexture, style: Print, spacing: Float, angle: Float, paper: SIMD4<Float>, ink: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph
+        _ surface: ViewportSurfaces, shade: any MTLTexture, style: Print, spacing: Float, angle: Float, paper: SIMD4<Float>, ink: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph,
+        projectionSharpness: Float = 0, toneGamma: Float = 1, minimumProjectionAspect: Float? = nil
     ) throws(RenderingError) {
         let pitch = max(1, spacing)
-        let (stage, controls, stroke): (any MTLComputePipelineState, SIMD4<Float>, SIMD2<Float>) =
+        let (stage, controls, stroke, defaultAspect): (any MTLComputePipelineState, SIMD4<Float>, SIMD2<Float>, Float) =
             switch style {
             case .hatch(let wobble, let threshold, let share, let softness):
-                (hatch, SIMD4(pitch, angle, min(max(0, wobble), 0.45), min(max(0, threshold), 1)), SIMD2(min(max(0, share), 0.5), max(0, softness)))
-            case .dots(let contrast, let maximumRadius): (dots, SIMD4(pitch, angle, max(0, contrast), min(max(0, maximumRadius), 0.707107)), .zero)
+                (hatch, SIMD4(pitch, angle, min(max(0, wobble), 0.45), min(max(0, threshold), 1)), SIMD2(min(max(0, share), 0.5), max(0, softness)), 0.2)
+            case .dots(let contrast, let maximumRadius): (dots, SIMD4(pitch, angle, max(0, contrast), min(max(0, maximumRadius), 0.707107)), .zero, 0.1)
             }
-        let settings = SurfacePrintRecord(style: controls, paper: paper, ink: ink, cross: stroke)
+        let aspect = minimumProjectionAspect ?? defaultAspect
+        try RenderingError.require(projectionSharpness.isFinite && projectionSharpness >= 0 && toneGamma.isFinite && toneGamma > 0 && (1 / toneGamma).isFinite && (0...1).contains(aspect), .parameters)
+        let projection = PrintProjectionRecord(sharpness: projectionSharpness, gamma: toneGamma, minimumAspect: aspect)
+        let settings = SurfacePrintRecord(style: controls, paper: paper, ink: ink, cross: stroke, projection: projection, reserved: (0, 0, 0))
         try graph.encode(viewportComputePass(stage, to: target, from: surface.textures + [shade], uniforms: .value(settings), device: graph.commandQueue.device))
     }
 

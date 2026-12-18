@@ -10,6 +10,7 @@
 #include <stdint.h>
 #endif
 
+#include "../shading/projections.h"
 #include "coverage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -122,6 +123,8 @@ typedef struct shader_surface_print {
     simd_float4 paper;
     simd_float4 ink;
     simd_float2 cross;
+    metal_print_projection projection;
+    uint32_t reserved[3];
 } shader_surface_print;
 
 typedef struct shader_reference_grid {
@@ -195,7 +198,7 @@ static_assert(sizeof(shader_contact_shadow) == 208U && alignof(shader_contact_sh
 static_assert(sizeof(shader_occluded_ghost) == 192U && alignof(shader_occluded_ghost) == 16U);
 static_assert(sizeof(shader_view_history) == 80U && alignof(shader_view_history) == 16U);
 static_assert(sizeof(shader_ground_reflection) == 256U && alignof(shader_ground_reflection) == 16U);
-static_assert(sizeof(shader_surface_print) == 64U && alignof(shader_surface_print) == 16U);
+static_assert(sizeof(shader_surface_print) == 80U && alignof(shader_surface_print) == 16U);
 static_assert(sizeof(shader_reference_grid) == 304U && alignof(shader_reference_grid) == 16U);
 static_assert(sizeof(shader_isoline_band) == 64U && alignof(shader_isoline_band) == 16U);
 static_assert(sizeof(shader_angle_map) == 48U && alignof(shader_angle_map) == 16U);

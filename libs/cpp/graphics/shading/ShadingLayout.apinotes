@@ -19,6 +19,10 @@ Tags:
 - {Name: metal_wrap_mode_code, SwiftName: TextureWrapMode, EnumKind: CFClosedEnum}
 - {Name: metal_sampling_code, SwiftName: TextureSampling, EnumKind: CFClosedEnum}
 - {Name: metal_projection_code, SwiftName: ProjectionKind, EnumKind: CFClosedEnum}
+- Name: metal_print_projection
+  SwiftName: PrintProjectionRecord
+  Fields:
+  - {Name: minimum_aspect, SwiftName: minimumAspect}
 - Name: metal_projection_parameters
   SwiftName: ProjectionParameters
   Fields:

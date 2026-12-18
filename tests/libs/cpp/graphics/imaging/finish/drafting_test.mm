@@ -33,7 +33,14 @@ TEST_CASE("A plane prints the same strokes from its derived normal as from its s
     const auto shade = flat({0.2F, 0.2F, 0.2F, 1});
     const auto printed = [&](std::array<float, 4> normal, std::uint32_t has_normals) {
         const Surface_print settings{
-            .style = {10, 0.3F, 1, 0.45F}, .paper = {1, 1, 1, 1}, .ink = {0, 0, 0, 1}, .cross = {0.5F, 0}, .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F}, .dots = 1, .has_normals = has_normals
+            .style = {10, 0.3F, 1, 0.45F},
+            .paper = {1, 1, 1, 1},
+            .ink = {0, 0, 0, 1},
+            .cross = {0.5F, 0},
+            .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
+            .dots = 1,
+            .has_normals = has_normals,
+            .projection = {.sharpness = 4, .gamma = 2.2F, .minimum_aspect = 0.15F}
         };
         return test::metal::rgba32f_pass(image.gpu,
             {.entry = "surface_print",

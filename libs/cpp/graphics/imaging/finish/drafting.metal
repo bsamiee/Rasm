@@ -24,8 +24,6 @@ inline auto surface_normal(const metal::texture2d<float, metal::access::read> no
     return valid ? unit : derived;
 }
 
-inline auto perceptual_tone(const float linear) -> float { return metal::pow(metal::saturate(linear), 1.0F / 2.2F); }
-
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -39,21 +37,16 @@ inline auto perceptual_tone(const float linear) -> float { return metal::pow(met
     const float4 world = positions.read(p);
     const auto covered = [&]() -> float4 {
         const float light = metal::dot(unpremultiply(shade.read(p)).rgb, float3(settings.luminance));
-        const float tone = perceptual_tone(light);
+        const float tone = metal::saturate(viewport::print_tone(light, settings.projection.gamma));
         const float3 dx = viewport::surface_delta(positions, p, world.xyz, int2(1, 0));
         const float3 dy = viewport::surface_delta(positions, p, world.xyz, int2(0, 1));
         const float3 normal = surface_normal(normals, settings.has_normals, p, dx, dy);
-        const float3 power = metal::pow(metal::abs(normal), 4.0F);
-        const float3 weights = power / metal::max(power.x + power.y + power.z, FLT_MIN);
         const metal::float2x2 turn = rotation(settings.style.y);
-        const auto sample_axis = [&](const uint axis, const float weight) -> float {
-            const auto evaluated = [&] {
-                const float4 paper = viewport::projected_paper(world.xyz, dx, dy, turn, axis);
-                return settings.dots != 0U ? viewport::dotted(paper, settings.style, tone, 0.15F) : viewport::hatched<viewport::Hatch_filter::area>(paper, settings.style, settings.cross, tone, 0.25F);
-            };
-            return weight > 1e-3F ? weight * evaluated() : 0.0F;
-        };
-        const float stroke = sample_axis(0U, weights.x) + sample_axis(1U, weights.y) + sample_axis(2U, weights.z);
+        const float stroke = viewport::projected_marks(normal, settings.projection.sharpness, [&](const uint axis) {
+            const float4 paper = viewport::projected_paper(world.xyz, dx, dy, turn, axis);
+            return settings.dots != 0U ? viewport::dotted(paper, settings.style, tone, settings.projection.minimum_aspect)
+                                       : viewport::hatched<viewport::Hatch_filter::area>(paper, settings.style, settings.cross, tone, settings.projection.minimum_aspect);
+        });
         return blend_normal_premul(premultiply(float4(settings.paper), metal::saturate(world.w)), premultiply(float4(settings.ink), metal::saturate(stroke * world.w)));
     };
     output.write(world.w > 0.0F && metal::all(metal::isfinite(world.xyz)) ? covered() : float4(0.0F), p);

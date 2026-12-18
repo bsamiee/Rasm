@@ -19,7 +19,7 @@ constant bool print_dots [[function_constant(1)]];
     const constant shader_surface_print& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const auto mark = print_dots ? viewport::Surface_mark::dots : viewport::Surface_mark::hatch;
-    output.write(viewport::surface_print(positions, normals, p, straight_luma(shade.read(p)), mark, settings.style, settings.cross, settings.paper, settings.ink), p);
+    output.write(viewport::surface_print(positions, normals, p, straight_luma(shade.read(p)), mark, settings.style, settings.cross, settings.paper, settings.ink, settings.projection), p);
 }
 
 [[kernel]] void viewport_reference_grid(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

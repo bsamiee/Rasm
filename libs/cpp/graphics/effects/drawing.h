@@ -47,6 +47,22 @@ static inline auto projected_paper(const float3 world, const float3 dx, const fl
     return float4(project(world), metal::abs(project(dx)) + metal::abs(project(dy)));
 }
 
+template <typename Mark>
+static inline auto projected_marks(const float3 normal, const float sharpness, const Mark& mark) -> float {
+    const float3 facing = metal::select(float3(0.0F), metal::abs(normal), metal::isfinite(normal));
+    const float peak = metal::max(facing.x, metal::max(facing.y, facing.z));
+    const auto blended = [&] {
+        const float3 ratio = facing / peak;
+        const float3 power = metal::select(float3(0.0F), metal::powr(metal::max(ratio, FLT_MIN), float3(sharpness)), ratio > 0.0F);
+        const float3 weight = power / metal::dot(power, float3(1.0F));
+        const auto at = [&](const uint axis, const float share) { return share > 1e-3F ? mark(axis) * share : 0.0F; };
+        return at(0U, weight.x) + at(1U, weight.y) + at(2U, weight.z);
+    };
+    return sharpness > 0.0F && peak > FLT_MIN ? blended() : mark(facing.x == peak ? 0U : facing.y == peak ? 1U : 2U);
+}
+
+static inline auto print_tone(const float light, const float gamma) -> float { return gamma == 1.0F ? light : light > 0.0F ? metal::powr(metal::min(light, 1.0F), 1.0F / gamma) : 0.0F; }
+
 template <Hatch_filter Filter>
 static inline auto hatched(const float4 paper, const float4 style, const float2 cross, const float tone, const float aspect_floor) -> float {
     const float shade = 1.0F - tone;
@@ -86,15 +102,19 @@ static inline auto surface_print(const metal::texture2d<float, metal::access::re
     const float4 style,
     const float2 cross,
     const float4 paper_color,
-    const float4 ink_color) -> float4 {
+    const float4 ink_color,
+    const metal_print_projection projection) -> float4 {
     const float4 world = positions.read(p);
     const auto covered = [&] {
-        const float3 major = metal::abs(normals.read(p).xyz);
-        const uint axis = major.x >= metal::max(major.y, major.z) ? 0U : major.y >= major.z ? 1U : 2U;
         const float3 dx = surface_delta(positions, p, world.xyz, int2(1, 0));
         const float3 dy = surface_delta(positions, p, world.xyz, int2(0, 1));
-        const float4 paper = projected_paper(world.xyz, dx, dy, rotation(style.y), axis);
-        const float stroke = mark == Surface_mark::hatch ? hatched<Hatch_filter::stroke>(paper, style, cross, metal::saturate(light), 0.2F) : dotted(paper, style, light, 0.1F);
+        const auto turn = rotation(style.y);
+        const float tone = print_tone(light, projection.gamma);
+        const float stroke = projected_marks(normals.read(p).xyz, projection.sharpness, [&](const uint axis) {
+            const float4 paper = projected_paper(world.xyz, dx, dy, turn, axis);
+            return mark == Surface_mark::hatch ? hatched<Hatch_filter::stroke>(paper, style, cross, metal::saturate(tone), projection.minimum_aspect)
+                                               : dotted(paper, style, tone, projection.minimum_aspect);
+        });
         return blend_normal_premul(with_coverage(paper_color, world.w), with_coverage(ink_color, stroke * world.w));
     };
     return world.w > 0.0F && metal::all(metal::isfinite(world.xyz)) ? covered() : float4(0.0F);

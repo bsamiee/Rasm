@@ -24,8 +24,10 @@ internal static partial class ShaderCalls {
             Drafting.SurfaceMarks surface =>
                 from style in Styles(surface.Print)
                 let heading = (float)surface.Print.Angle.Radians
-                from valid in Fault.Unless(surface.Spacing is >= 1f and <= float.MaxValue && float.IsFinite(heading),
-                    ImagingReason.Range, (surface.Spacing, surface.Print.Angle))
+                from valid in Fault.Unless(surface.Spacing is >= 1f and <= float.MaxValue && float.IsFinite(heading)
+                    && surface.Print is { ProjectionSharpness: >= 0f and < float.PositiveInfinity, ToneGamma: > 0f and < float.PositiveInfinity }
+                    && float.IsFinite(1f / surface.Print.ToneGamma),
+                    ImagingReason.Range, (surface.Spacing, surface.Print.Angle, surface.Print.ProjectionSharpness, surface.Print.ToneGamma))
                 select (Work)Kernel(
                     new PixelKernel<Surface_print>(new Surface_print {
                         style = new Vector4(surface.Spacing, heading, style.First, style.Second),
@@ -35,6 +37,11 @@ internal static partial class ShaderCalls {
                         luminance = surface.Working.Luminance,
                         dots = style.Dots,
                         has_normals = surface.NormalMap.IsSome.Flag,
+                        projection = new metal_print_projection {
+                            sharpness = surface.Print.ProjectionSharpness,
+                            gamma = surface.Print.ToneGamma,
+                            minimum_aspect = surface.Print.MinimumProjectionAspect.Map(static aspect => (float)aspect).IfNone(style.MinimumAspect),
+                        },
                     }) { Taps = 12L }, [surface.Positions, surface.NormalMap.IfNone(surface.Positions), surface.Light]),
             Drafting.Bands bands =>
                 from valid in Fault.Unless(bands.Contours is {
@@ -55,15 +62,15 @@ internal static partial class ShaderCalls {
                     }) { Tables = [ramp], Taps = 7L }, [bands.Scalar, bands.LabelMask.IfNone(s_clear)]),
         };
 
-    private static Fin<(float First, float Second, Vector2 Cross, uint Dots)> Styles(SurfacePrint style)
+    private static Fin<(float First, float Second, Vector2 Cross, uint Dots, float MinimumAspect)> Styles(SurfacePrint style)
         => style switch {
             SurfacePrint.Hatch {
                 Wobble: >= 0f and <= 0.45f, Width: >= 0f and <= 0.5f,
                 CrossThreshold: >= 0f and <= 1f, CrossSoftness: >= 0f and <= 1f,
             } hatch =>
-                (hatch.Wobble, hatch.CrossThreshold, new Vector2(hatch.Width, hatch.CrossSoftness), 0u),
+                (hatch.Wobble, hatch.CrossThreshold, new Vector2(hatch.Width, hatch.CrossSoftness), 0u, 0.25f),
             SurfacePrint.Dots { Contrast: >= 0f and <= float.MaxValue, Radius: >= 0f and <= 0.707107f } dots =>
-                (dots.Contrast, dots.Radius, Vector2.Zero, 1u),
+                (dots.Contrast, dots.Radius, Vector2.Zero, 1u, 0.15f),
             SurfacePrint.Hatch or SurfacePrint.Dots => Fault.Of(ImagingReason.Range, style),
         };
 
