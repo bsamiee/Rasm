@@ -400,7 +400,7 @@ internal static class ArchParts {
             from standing in Standing.Of(target.Arch)
             select state.Held
                 ? Monoid.combine(target.Arch.Stood.Map(bay => GuideDrawing.ThrustOf(standing, bay)))
-                : GuideDrawing.ThrustPush(standing, target.Arch, shown ? 1d : 0d)));
+                : GuideDrawing.ThrustPush(standing, target.Arch, shown ? 1d : 0d, state)));
     }
 
     private static readonly WidgetStyleSheet s_figures = new(HashMap(
