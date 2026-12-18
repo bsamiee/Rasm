@@ -256,13 +256,35 @@ public struct Pass: Sendable {
         }
     }
 
+    public struct Rasterization: Sendable {
+        public var viewport: MTLViewport?
+        public var scissor: MTLScissorRect?
+        public var cullMode: MTLCullMode?
+        public var frontFacing: MTLWinding?
+        public var triangleFill: MTLTriangleFillMode?
+
+        public init(viewport: MTLViewport? = nil, scissor: MTLScissorRect? = nil, cullMode: MTLCullMode? = nil, frontFacing: MTLWinding? = nil, triangleFill: MTLTriangleFillMode? = nil) {
+            self.viewport = viewport
+            self.scissor = scissor
+            self.cullMode = cullMode
+            self.frontFacing = frontFacing
+            self.triangleFill = triangleFill
+        }
+    }
+
     final class Render: Sendable {
         let descriptor: Mutex<MTL4RenderPassDescriptor>
         let label: String
+        let rasterization: Rasterization
 
-        init(descriptor: sending MTL4RenderPassDescriptor, label: String) {
+        init(descriptor: sending MTL4RenderPassDescriptor, label: String, rasterization: Rasterization) {
             self.descriptor = Mutex(descriptor)
             self.label = label
+            self.rasterization = rasterization
+        }
+
+        func attachments(on device: any MTLDevice) throws(RenderingError) -> RenderAttachments {
+            try descriptor.withLock { descriptor throws(RenderingError) in try RenderAttachments(descriptor, device: device, rasterization: rasterization) }
         }
     }
 
@@ -295,18 +317,19 @@ public struct Pass: Sendable {
     public init(
         vertex: String, fragment: String, into target: any MTLTexture, vertexCount: Int, resolvingTo resolveTarget: (any MTLTexture)? = nil, primitive: MTLPrimitiveType = .triangle,
         instances: Int = 1, blend: PipelineBlendMode = .disabled, load: MTLLoadAction = .clear, clear: MTLClearColor = MTLClearColorMake(0, 0, 0, 0), library: Library? = nil,
-        constants: FunctionConstants = [:], vertexBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:]
+        constants: FunctionConstants = [:], vertexBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], sharedBindings: [Binding: Argument] = [:],
+        rasterization: Rasterization = .init()
     ) {
         let command = RenderCommand.draw(
             .functions(vertex: vertex, fragment: fragment, library: library, constants: constants, blendModes: [blend]), .primitives(primitive, vertexCount: vertexCount, instances: instances),
             vertexBindings: vertexBindings, fragmentBindings: fragmentBindings, sharedBindings: sharedBindings)
-        self = .render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolveTarget), label: "\(vertex)+\(fragment)", [command])
+        self = .render(descriptor: .color(target, load: load, clear: clear, resolvingTo: resolveTarget), label: "\(vertex)+\(fragment)", rasterization: rasterization, [command])
     }
 
     private init(_ operation: Operation) { self.operation = operation }
 
-    public static func render(descriptor: sending MTL4RenderPassDescriptor, label: String, _ commands: [RenderCommand]) -> Self {
-        Self(.render(Render(descriptor: descriptor, label: label), commands))
+    public static func render(descriptor: sending MTL4RenderPassDescriptor, label: String, rasterization: Rasterization = .init(), _ commands: [RenderCommand]) -> Self {
+        Self(.render(Render(descriptor: descriptor, label: label, rasterization: rasterization), commands))
     }
 
     public static func mesh(

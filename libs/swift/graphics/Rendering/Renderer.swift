@@ -153,6 +153,7 @@ private enum PreparedPass: Sendable {
             let tables = try commands.map { command throws(RenderingError) in try command.arguments.map { argument throws(RenderingError) in try argument.bindings.makeTable(in: &graph) } }
             try render.descriptor.withLock { descriptor throws(RenderingError) in
                 try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages) { scope throws(RenderingError) in
+                    scope.configure(render.rasterization)
                     _ = try zip(commands, tables).map { command, tables throws(RenderingError) in try command.encode(tables: tables, into: &scope) }
                 }
             }
@@ -438,7 +439,7 @@ public final class Renderer: Sendable {
                 }
             return try finalizeCompute(pipeline, name: name, arguments: arguments, grid: grid, device: device)
         case .render(let render, let commands):
-            let attachments = try render.descriptor.withLock { descriptor throws(RenderingError) in try RenderAttachments(descriptor, device: device) }
+            let attachments = try render.attachments(on: device)
             let prepared = try commands.map { command throws(RenderingError) in
                 try prepareRenderSync(command, attachments: attachments, device: device, library: library, bundle: bundle, preparedOnly: preparedOnly)
             }
@@ -488,7 +489,7 @@ public final class Renderer: Sendable {
                 }
             return try Self.finalizeCompute(pipeline, name: name, arguments: arguments, grid: grid, device: device)
         case .render(let render, let commands):
-            let attachments = try render.descriptor.withLock { descriptor throws(RenderingError) in try RenderAttachments(descriptor, device: device) }
+            let attachments = try render.attachments(on: device)
             let prepared: [PreparedRenderCommand] =
                 switch commands.count {
                 case 0: []

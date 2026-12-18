@@ -227,7 +227,7 @@ struct RenderAttachments: Sendable {
     let sampleCount: Int
     let usages: [PassResourceUsage]
 
-    init(_ descriptor: MTL4RenderPassDescriptor, device: any MTLDevice, stages: MTLStages = .fragment) throws(RenderingError) {
+    init(_ descriptor: MTL4RenderPassDescriptor, device: any MTLDevice, stages: MTLStages = .fragment, rasterization: Pass.Rasterization = .init()) throws(RenderingError) {
         let attachmentStages: MTLStages = [.fragment, .tile]
         try RenderingError.require(!stages.isEmpty && attachmentStages.isSuperset(of: stages), .encoderStages(attachmentStages))
         let colors: [MTLRenderPassAttachmentDescriptor?] = (0..<maximumColorAttachmentCount).map { descriptor.colorAttachments[$0] }
@@ -272,11 +272,31 @@ struct RenderAttachments: Sendable {
                 }
             }
         }
+        try Self.validate(rasterization, descriptor: descriptor, attachments: attachments)
         let visibility = descriptor.visibilityResultBuffer.map { buffer in
             let access: ResourceAccess = descriptor.visibilityResultType == .accumulate ? .readWrite(stages: .fragment) : .write(stages: .fragment)
             return PassResourceUsage(resource: buffer, access: access)
         }
         usages = outputs.flatMap(\.self) + [visibility].compactMap(\.self)
+    }
+
+    private static func validate(_ state: Pass.Rasterization, descriptor: MTL4RenderPassDescriptor, attachments: [MTLRenderPassAttachmentDescriptor]) throws(RenderingError) {
+        switch state.viewport {
+        case let viewport?:
+            try RenderingError.require(
+                [viewport.originX, viewport.originY, viewport.width, viewport.height].allSatisfy(\.isFinite) && viewport.width > 0 && viewport.height > 0 && (0...1).contains(viewport.znear)
+                    && (0...1).contains(viewport.zfar), .region)
+        case nil: ()
+        }
+        switch state.scissor {
+        case let clip?:
+            let limits = attachments.compactMap { plane in plane.texture.map { SIMD2(max(1, $0.width >> plane.level), max(1, $0.height >> plane.level)) } }
+            let width = descriptor.renderTargetWidth > 0 ? descriptor.renderTargetWidth : limits.lazy.map(\.x).min() ?? 0
+            let height = descriptor.renderTargetHeight > 0 ? descriptor.renderTargetHeight : limits.lazy.map(\.y).min() ?? 0
+            try RenderingError.require(
+                (0..<width).contains(clip.x) && (0..<height).contains(clip.y) && (1...(width - clip.x)).contains(clip.width) && (1...(height - clip.y)).contains(clip.height), .region)
+        case nil: ()
+        }
     }
 }
 
@@ -675,6 +695,14 @@ public struct RenderPassScope: ~Copyable, ~Sendable, RecordingScope {
             boundStencilReference = next
             encoder.setStencilReferenceValue(front: front, back: back)
         }
+    }
+
+    public mutating func configure(_ state: Pass.Rasterization) {
+        _ = state.viewport.map { setViewport($0) }
+        _ = state.scissor.map { setScissorRect($0) }
+        _ = state.cullMode.map { setCullMode($0) }
+        _ = state.frontFacing.map { setFrontFacing($0) }
+        _ = state.triangleFill.map { setTriangleFillMode($0) }
     }
 
     public func setViewport(_ viewport: MTLViewport) { encoder.setViewport(viewport) }

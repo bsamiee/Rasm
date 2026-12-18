@@ -238,7 +238,8 @@ public enum ChartVisualization: Sendable {
     // --- [HIERARCHIES]
 
     public static func treemap(
-        _ roots: [TreemapNode], into target: any MTLTexture, height: Float, attenuation: Float, light: SIMD3<Float>, ambient: Float = 0.3, inset: Float = 0, load: MTLLoadAction = .load
+        _ roots: [TreemapNode], into target: any MTLTexture, height: Float, attenuation: Float, light: SIMD3<Float>, ambient: Float = 0.3, inset: Float = 0, load: MTLLoadAction = .load,
+        rasterization: Pass.Rasterization = .init()
     ) throws(RenderingError) -> Pass {
         try target.validateWrite(usage: .renderTarget)
         try RenderingError.require(height.isFinite && height >= 0 && simd_length_squared(light).isFinite && simd_length_squared(light) > 0, .parameters)
@@ -247,6 +248,6 @@ public enum ChartVisualization: Sendable {
         return Pass(
             vertex: "treemap_vertex", fragment: "treemap_cushion", into: target, vertexCount: 4, primitive: .triangleStrip, instances: vertices.count / 3, blend: .premultipliedAlpha, load: load,
             library: .bundle(EffectLibrary.bundle), vertexBindings: Pass.bindings(buffers: [.buffer(try target.device.buffer(copying: vertices.span, label: "TreemapNodes")), .value(extent)]),
-            fragmentBindings: [.buffer(0): .value(SIMD4(simd_precise_normalize(light), RasterVisualization.unit(ambient)))])
+            fragmentBindings: [.buffer(0): .value(SIMD4(simd_precise_normalize(light), RasterVisualization.unit(ambient)))], rasterization: rasterization)
     }
 }
