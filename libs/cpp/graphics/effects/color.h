@@ -60,8 +60,11 @@ typedef struct shader_tone_map {
 } shader_tone_map;
 
 typedef struct shader_clarity {
+    simd_float4 tone;
     float radius;
     float amount;
+    float spatial_sigma;
+    float range_sigma;
 } shader_clarity;
 
 typedef struct shader_color_blend {
@@ -119,7 +122,7 @@ static_assert(sizeof(shader_primary_grade) == 64U && alignof(shader_primary_grad
 static_assert(sizeof(shader_color_mixer) == 40U && alignof(shader_color_mixer) == 8U);
 static_assert(sizeof(shader_tone_shape) == 16U && alignof(shader_tone_shape) == 4U);
 static_assert(sizeof(shader_tone_map) == 20U && alignof(shader_tone_map) == 4U);
-static_assert(sizeof(shader_clarity) == 8U && alignof(shader_clarity) == 4U);
+static_assert(sizeof(shader_clarity) == 32U && alignof(shader_clarity) == 16U);
 static_assert(sizeof(shader_color_blend) == 8U && alignof(shader_color_blend) == 4U);
 static_assert(sizeof(shader_gradient_grade) == 8U && alignof(shader_gradient_grade) == 4U);
 static_assert(sizeof(shader_rgb_curves) == 32U && alignof(shader_rgb_curves) == 16U);

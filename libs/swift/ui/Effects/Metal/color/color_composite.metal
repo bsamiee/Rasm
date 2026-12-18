@@ -190,8 +190,8 @@ struct Clarity {
             const float3 rgb = base.rgb / base.a;
             const float center_luma = metal::max(rec709_luma(rgb), 1e-4F);
             const float center_log = metal::fast::log2(center_luma);
-            constexpr float spatial_scale = -0.5F / (0.55F * 0.55F);
-            constexpr float range_scale = -0.5F / (0.75F * 0.75F);
+            const float spatial_scale = -0.5F / (record.spatial_sigma * record.spatial_sigma);
+            const float range_scale = -0.5F / (record.range_sigma * record.range_sigma);
             const auto pair = [&](const float2 offset, const float spatial) __attribute__((always_inline)) {
                 const auto one = [&](const float2 delta) __attribute__((always_inline)) {
                     const float4 tap = at.site.linear(at.clamped(at.site.position + delta));
@@ -212,12 +212,16 @@ struct Clarity {
             const float2 outer = ring(1.0F, float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(M_SQRT1_2_F), float2(M_SQRT1_2_F, -M_SQRT1_2_F));
             const float2 total = float2(center_log, 1.0F) + inner + outer;
             const float detail = center_log - total.x / total.y;
-            const float midtone = metal::smoothstep(-6.0F, -2.5F, center_log) * (1.0F - metal::smoothstep(0.5F, 3.0F, center_log));
+            const auto eased = [&](const float2 band) {
+                return band.x < band.y && metal::all(metal::isfinite(band)) ? metal::smoothstep(band.x, band.y, center_log)
+                                                                            : metal::step(metal::isfinite(band.x) ? band.x : band.y, center_log);
+            };
+            const float midtone = eased(record.tone.xy) * (1.0F - eased(record.tone.zw));
             const float shaped = detail / (1.0F + metal::abs(detail));
             const float gain = metal::fast::exp2(record.amount * midtone * shaped);
             return at.site.shown(float4(base.rgb * gain, base.a));
         };
-        return center.a > 1e-4H && record.amount != 0.0F ? clarified() : center;
+        return center.a > 1e-4H && record.amount != 0.0F && record.radius > 0.0F ? clarified() : center;
     }
 };
 

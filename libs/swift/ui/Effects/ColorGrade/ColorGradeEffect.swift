@@ -72,7 +72,8 @@ public enum ColorGradeEffect: DrawnEffect {
     /// Each point contains the input, output, and slope. Endpoints extend by their slopes.
     case rgbCurves(red: [SIMD3<Float>] = [], green: [SIMD3<Float>] = [], blue: [SIMD3<Float>] = [], master: [SIMD3<Float>] = [], preserveHue: Float = 0)
     case toneMap(curve: ToneCurve = .aces, exposureEV: CGFloat = 0, mixAmount: CGFloat = 1, input: DynamicRange = .display, bias: Float = 0)
-    case clarity(radius: CGFloat = 8, clarity: CGFloat = 0.4)
+    case clarity(
+        radius: CGFloat = 8, clarity: CGFloat = 0.4, spatialSigma: Float = 0.55, rangeSigmaStops: Float = 0.75, shadows: ClosedRange<Float>? = -6 ... -2.5, highlights: ClosedRange<Float>? = 0.5...3)
     case blend(color: Color? = nil, opacity: CGFloat = 0.5, mode: ShaderBlendMode = .normal, seed: UInt32 = 1)
     case gradientMapping(ColorGradient, mixAmount: CGFloat = 1)
     case chromaKey(keyColor: Color? = nil, tolerance: CGFloat = 0.22, softness: CGFloat = 0.12, chroma: ClosedRange<Float> = 0.005...0.2, spill: CGFloat = 0.5)
@@ -181,8 +182,11 @@ public enum ColorGradeEffect: DrawnEffect {
                 return source > 0 && peak > 0 && white > 0 ? draw(.bt2390, Data(elements: [parameters]), 1) : .unchanged
             }
         case .toneMap: return .unchanged
-        case .clarity(let radius, let clarity):
-            let record = ClarityRecord(radius: Float(max(2, min(radius, 24) * budget.sampleScale)), amount: held(clarity, -1...2))
+        case .clarity(let radius, let clarity, let spatialSigma, let rangeSigma, let shadows, let highlights):
+            let record = ClarityRecord(
+                tone: SIMD4(shadows?.lowerBound ?? -.infinity, shadows?.upperBound ?? -.infinity, highlights?.lowerBound ?? .infinity, highlights?.upperBound ?? .infinity),
+                radius: radius.isFinite ? Float(max(0, radius * budget.sampleScale)) : 0, amount: held(clarity, -1...2), spatial_sigma: spatialSigma > .ulpOfOne ? spatialSigma : .ulpOfOne,
+                range_sigma: rangeSigma > .ulpOfOne ? rangeSigma : .ulpOfOne)
             return EffectDraw(ColorFunction.clarity, record, reach: CGSize(width: CGFloat(record.radius), height: CGFloat(record.radius)))
         case .blend(let color, let opacity, let mode, let seed):
             return EffectDraw(ColorFunction.blend, ColorBlendRecord(seed: seed, mode: mode), colors: [context.resolveColor(color, fallback: \.accent, opacity: min(max(opacity, 0), 1))])
