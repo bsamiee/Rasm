@@ -208,6 +208,14 @@ describe(ApplicationCatalog, () => {
         }),
     );
 
+    it.effect.each(['/Applications/Canvas.app', 'file:///Applications/Canvas.app'])(
+        'finds a listed bundle from %s, written without its closing slash',
+        Effect.fnUntraced(function* (given) {
+            const { service } = yield* catalogService(listing([editor]));
+            assert.strictEqual((yield* service.find(given)).url.href, editor.url.href);
+        }),
+    );
+
     it.effect(
         'finds the application of a running instance',
         Effect.fnUntraced(function* () {

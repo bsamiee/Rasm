@@ -2,9 +2,10 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Option, Queue, Schema, Stream, Struct } from 'effect';
+import { Context, Deferred, Duration, Effect, Fiber, FiberDiagnostics, FileSystem, Layer, Option, Queue, Schema, Stream, Struct } from 'effect';
 import { McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
-import { Fixtures } from '#/conformance-server';
+import { TestClock } from 'effect/testing';
+import { SampleServer } from '#/sample-server';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -12,12 +13,14 @@ const Call = Schema.Struct({ call: Schema.Int, tool: Schema.String });
 const Early = Schema.fromJsonString(Schema.Struct({ early: Schema.Struct({ ...Call.fields, ended: Schema.Json }), pending: Schema.Array(Call).pipe(Schema.optionalKey) }));
 const Finished = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.Struct({ finished: Schema.Struct({ ...Call.fields, isError: Schema.optionalKey(Schema.Boolean), text: Schema.Array(Schema.String).pipe(Schema.optionalKey), interrupted: Schema.optionalKey(Schema.Boolean) }) })) }));
 const Count = Context.Reference<number>('test/mcp/count', { defaultValue: () => 0 });
+const Label = Context.Reference<string>('test/mcp/label', { defaultValue: () => 'none' });
 const Jobs = Toolkit.make(
     Tool.make('work', { success: Schema.String }),
     Tool.make('set_count', { parameters: Schema.Struct({ count: Schema.Int }), success: Schema.Int, dependencies: [Server.Handle] }),
     Tool.make('get_count', { success: Schema.Int, dependencies: [Server.Handle] }),
     Tool.make('ask_input', { success: Schema.String, failure: Schema.ErrorInstance(), dependencies: [McpSchema.McpRequestContext] }),
 );
+const Labels = Toolkit.make(Tool.make('set_label', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [Server.Handle] }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,13 +52,13 @@ describe('persistent handles', () => {
         'restores a handle value and the sealed request state after reopening the same persisted server',
         Effect.fnUntraced(function* () {
             const state = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
-            const reopened = Effect.flatMap(jobs(), (job) => Fixtures.connectedOver(McpProtocol.v2026_07_28)(job.registrations, { state }));
+            const reopened = Effect.flatMap(jobs(), (job) => SampleServer.connect(job.registrations, { protocol: McpProtocol.v2026_07_28, state }));
             const created = yield* Effect.scoped(
                 Effect.gen(function* () {
                     const { client } = yield* reopened;
                     const count = yield* client.callTool({ name: 'set_count', arguments: { count: 17 } });
-                    const [line, value] = Fixtures.lines(count);
-                    const handle = yield* Effect.fromOption(Fixtures.issued(line));
+                    const [line, value] = SampleServer.lines(count);
+                    const handle = yield* Effect.fromOption(SampleServer.issued(line));
                     const asked = yield* Effect.flip(client.callTool({ name: 'ask_input', arguments: { handle } }));
                     const sealed = yield* Option.liftPredicate(asked, Schema.is(McpSchema.InputRequired)).pipe(Option.flatMapNullishOr(Struct.get('requestState')), Effect.fromOption);
                     assert.deepStrictEqual([count.isError, value], [false, '17']);
@@ -65,7 +68,7 @@ describe('persistent handles', () => {
             const { client } = yield* reopened;
             const restored = yield* client.callTool({ name: 'get_count', arguments: { handle: created.handle } });
             const resumed = yield* client.callTool({ name: 'ask_input', arguments: {}, requestState: created.sealed });
-            assert.deepStrictEqual([restored.isError, Fixtures.lines(restored), resumed.isError, Fixtures.lines(resumed)], [false, ['17'], false, ['draft approved']]);
+            assert.deepStrictEqual([restored.isError, SampleServer.lines(restored), resumed.isError, SampleServer.lines(resumed)], [false, ['17'], false, ['draft approved']]);
         }, Effect.provide(layer)),
     );
 
@@ -76,19 +79,60 @@ describe('persistent handles', () => {
             const handle = yield* Effect.scoped(
                 Effect.gen(function* () {
                     const job = yield* jobs();
-                    const { client } = yield* Fixtures.connected(job.registrations, { state });
-                    const started = yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(yield* client.callTool({ name: 'set_count', arguments: { count: 41 } }))[0]));
+                    const { client } = yield* SampleServer.connect(job.registrations, { state });
+                    const started = yield* Effect.fromOption(SampleServer.issued(SampleServer.lines(yield* client.callTool({ name: 'set_count', arguments: { count: 41 } }))[0]));
                     const detached = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle: started } }));
                     yield* job.started.pipe(Deferred.await, Effect.raceFirst(Fiber.join(detached)));
                     yield* Queue.offer(job.ended, 'shutdown pending');
-                    assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(Fixtures.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', ended: 'shutdown pending' } });
+                    assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(SampleServer.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', ended: 'shutdown pending' } });
                     return started;
                 }),
             );
-            const { client } = yield* Fixtures.connected((yield* jobs()).registrations, { state });
-            const [line, count] = Fixtures.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } }));
+            const { client } = yield* SampleServer.connect((yield* jobs()).registrations, { state });
+            const [line, count] = SampleServer.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } }));
             assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Finished)(line), count], [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, '41']);
-            assert.deepStrictEqual(Fixtures.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } })), ['41']);
+            assert.deepStrictEqual(SampleServer.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } })), ['41']);
+        }, Effect.provide(layer)),
+    );
+
+    it.effect(
+        'removes an idle-expired handle from persistent storage so reopening starts from the default state',
+        Effect.fnUntraced(function* () {
+            const diagnostics = yield* FiberDiagnostics.make();
+            const state = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const handle = yield* Effect.scoped(
+                Effect.gen(function* () {
+                    const job = yield* jobs();
+                    const { client } = yield* SampleServer.connect(job.registrations, { state, retention: Duration.seconds(10) });
+                    const [line] = SampleServer.lines(yield* client.callTool({ name: 'set_count', arguments: { count: 29 } }));
+                    const issued = yield* Effect.fromOption(SampleServer.issued(line));
+                    yield* TestClock.adjust('10 seconds');
+                    yield* FiberDiagnostics.settle(diagnostics);
+                    return issued;
+                }),
+            ).pipe(Effect.withSupervisor(diagnostics));
+
+            const { client } = yield* SampleServer.connect((yield* jobs()).registrations, { state });
+            const after = SampleServer.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } }));
+            assert.strictEqual(after.at(-1), '0');
+        }, Effect.provide(layer)),
+    );
+
+    it.live(
+        'starts a handle from its default when the stored value no longer fits the schema under the same key',
+        Effect.fnUntraced(function* () {
+            const state = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const writer = Layer.effectDiscard(ToolCall.register(Labels)).pipe(Layer.provide(Labels.toLayer({ set_label: ({ value }) => Server.Handle.use(({ set }) => set(Label, value)).pipe(Effect.as(value)) })), Layer.merge(Layer.effectDiscard(Server.use(({ persist }) => persist('count', Label, Schema.String)))));
+            const handle = yield* Effect.scoped(
+                Effect.gen(function* () {
+                    const { client } = yield* SampleServer.connect(writer, { state });
+                    const [line] = SampleServer.lines(yield* client.callTool({ name: 'set_label', arguments: { value: 'not-an-integer' } }));
+                    return yield* Effect.fromOption(SampleServer.issued(line));
+                }),
+            );
+            const { client } = yield* SampleServer.connect((yield* jobs()).registrations, { state });
+            const reopened = yield* client.callTool({ name: 'get_count', arguments: { handle } });
+            assert.deepStrictEqual([reopened.isError, SampleServer.lines(reopened)], [false, ['0']]);
         }, Effect.provide(layer)),
     );
 });

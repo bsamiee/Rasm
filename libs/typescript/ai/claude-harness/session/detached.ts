@@ -1,6 +1,6 @@
 import { run } from '@rasm/process/child/run';
 import { ProcessTree } from '@rasm/process/tree';
-import { Array, Config, Context, Data, DateTime, Effect, FileSystem, Option, Path, Schema, String } from 'effect';
+import { Array, Config, Context, Data, DateTime, Effect, FileSystem, Option, Path, Schema, SchemaTransformation, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 import { HarnessError } from '#/errors';
@@ -18,9 +18,10 @@ const ENTRY = 'detached';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Ending = Data.taggedEnum<Ending>();
-const Pid = Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0));
+const Decimal = Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString));
+const Pid = Decimal.check(Schema.isGreaterThan(0));
 const decodeLaunched = Schema.decodeUnknownEffect(Schema.Tuple([Pid, Pid]));
-const decodeCode = Schema.decodeUnknownOption(Schema.FiniteFromString.check(Schema.isInt()));
+const decodeCode = Schema.decodeUnknownOption(Decimal);
 
 class Child extends Schema.Class<Child, { readonly brand: unique symbol }>('Child')({
     key: Schema.String,

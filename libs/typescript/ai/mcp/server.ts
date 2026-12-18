@@ -139,11 +139,11 @@ const operationMetrics = OperationMetrics.make({
         onFailure: (cause) => ({ [ATTR_ERROR_TYPE]: cause.pipe(Cause.findErrorOption, Option.filter(isCodedError), Option.match({ onNone: () => OperationMetrics.errorType(cause), onSome: ({ code }) => `${code}` })) }),
     }),
 });
-const targets = { tool: (name: string) => ({ 'gen_ai.tool.name': name }), resource: (uri: string) => ({ 'mcp.resource.uri': uri }), prompt: (name: string) => ({ 'gen_ai.prompt.name': name }) };
+const targets = { tools: (name: string) => ({ 'gen_ai.tool.name': name }), resources: (uri: string) => ({ 'mcp.resource.uri': uri }), prompts: (name: string) => ({ 'gen_ai.prompt.name': name }) };
 const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>>> = {
-    'tools/call': (target) => ({ ...targets.tool(target), 'gen_ai.operation.name': GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
-    'resources/read': targets.resource,
-    'prompts/get': targets.prompt,
+    'tools/call': (target) => ({ ...targets.tools(target), 'gen_ai.operation.name': GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
+    'resources/read': targets.resources,
+    'prompts/get': targets.prompts,
     'completion/complete': () => ({}),
 };
 const handleMiddleware = McpServer.middleware<{ provides: Handle }>()((effect) => Effect.provideService(effect, Handle, handleState));
@@ -241,7 +241,7 @@ const openServerState = Effect.fnUntraced(function* ({
         Effect.context<Aead.Aead | SecureRandom.SecureRandom>(),
         UndefinedOr.match(draining, { onUndefined: () => Deferred.make<void>(), onDefined: Effect.succeed }),
         Ref.make(Record.empty<string, (held: Context.Context<never>) => Effect.Effect<Schema.Json>>()),
-        Ref.make<Record.ReadonlyRecord<'tools' | 'resources' | 'prompts', Record.ReadonlyRecord<string, boolean>>>({ tools: {}, resources: {}, prompts: {} }),
+        Ref.make<Record.ReadonlyRecord<keyof typeof targets, Record.ReadonlyRecord<string, boolean>>>({ tools: {}, resources: {}, prompts: {} }),
     ]);
     const handles = yield* RcMap.make({
         lookup: Effect.fnUntraced(function* (id: string) {
@@ -292,21 +292,23 @@ const openServerState = Effect.fnUntraced(function* ({
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
     return { implementation, limit, within, server, scope, live, handles, nextSequence, random, crypto, key, draining: signal, persisted, visibilitySnapshot, handleArgument, handleProperties };
 });
-const visibilityServices = (state: ServerState, subject: Readonly<Record<string, string>>, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) =>
+const visibilityServices = (state: ServerState, { kind, key }: { readonly kind: keyof typeof targets; readonly key: string }, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) =>
     annotations.pipe(
         Context.getOrUndefined(Visibility),
         UndefinedOr.match({
             onUndefined: () => Effect.succeed(services),
-            onDefined: (visible) =>
-                Layer.buildWithScope(
-                    McpServer.visibility(() =>
-                        visible.pipe(
-                            Effect.tapCause((cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), subject)),
-                            orInternalError,
-                        ),
-                    ).layer,
-                    state.scope,
-                ).pipe(Effect.map((middleware) => Context.merge(services, middleware))),
+            onDefined: (visible) => {
+                const checked = visible.pipe(
+                    Effect.tapCause((cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), targets[kind](key))),
+                    orInternalError,
+                );
+                return checked.pipe(
+                    Effect.flatMap((shown) => Ref.update(state.visibilitySnapshot, (held) => ({ ...held, [kind]: { ...held[kind], [key]: shown } }))),
+                    Effect.ignore,
+                    Effect.andThen(Layer.buildWithScope(McpServer.visibility(() => checked).layer, state.scope)),
+                    Effect.map((middleware) => Context.merge(services, middleware)),
+                );
+            },
         }),
     );
 const exposeTool = (state: ServerState) => (tool: McpSchema.Tool) =>
@@ -323,7 +325,7 @@ const exposeTool = (state: ServerState) => (tool: McpSchema.Tool) =>
     });
 const admitTool = (state: ServerState) => (tool: McpSchema.Tool) => {
     const reserved = [...Array.intersection(Record.keys(state.handleProperties), Record.keys(tool.inputSchema.properties ?? {})), ...Array.intersection(Record.keys(LEADING_PROPERTIES), isToolJson(tool.outputSchema) ? Record.keys(tool.outputSchema.properties ?? {}) : [])];
-    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs(targets.tool(tool.name)), Effect.as(false)) : Effect.succeed(true);
+    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs(targets.tools(tool.name)), Effect.as(false)) : Effect.succeed(true);
 };
 const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementError>(
     state: ServerState,
@@ -546,7 +548,7 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
     const served = McpServer.McpServer.of({
         ...state.server,
         addTool: (options) =>
-            visibilityServices(state, targets.tool(options.tool.name), options).pipe(
+            visibilityServices(state, { kind: 'tools', key: options.tool.name }, options).pipe(
                 Effect.flatMap((services) =>
                     state.server.addTool({
                         ...options,
@@ -564,9 +566,9 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
                 list: Effect.flatMap(options.list, (tools) => Effect.map(Effect.filter(tools, admitTool(state)), Array.map(exposeTool(state)))),
                 call: (name, payload) => runToolCall(state, { tool: name, payload, relayed: true, invoke: (args) => Effect.catchTags(options.call(name, args), { InvalidParams: errorResult, InternalError: errorResult }) }),
             }),
-        addResource: (options) => Effect.flatMap(visibilityServices(state, targets.resource(options.resource.uri), options), (services) => state.server.addResource({ ...options, services })),
-        addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, targets.resource(options.template.uriTemplate), options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
-        addPrompt: (options) => Effect.flatMap(visibilityServices(state, targets.prompt(options.prompt.name), options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
+        addResource: (options) => Effect.flatMap(visibilityServices(state, { kind: 'resources', key: options.resource.uri }, options), (services) => state.server.addResource({ ...options, services })),
+        addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, { kind: 'resources', key: options.template.uriTemplate }, options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
+        addPrompt: (options) => Effect.flatMap(visibilityServices(state, { kind: 'prompts', key: options.prompt.name }, options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
     });
     return service;
 });

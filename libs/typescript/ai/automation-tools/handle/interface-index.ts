@@ -432,6 +432,7 @@ const reconcile = (
     });
     const dropped = nodes.filter(({ containers }) => gone(Array.lastNonEmpty(containers)));
     const complete = new Set(versions.filter(({ short }) => !short).map(({ version }) => version.locator));
+    const placed = new Set(said.flatMap(({ element }) => Element.matchOrElse(element, { option: Array.empty }, ({ locator }) => [locator])));
     const present = new Set(said.map(({ element }) => element.ref));
     const current = whole && stated.sequence >= before.tree.sequence ? stated : before.tree;
     return new InterfaceIndex({
@@ -444,7 +445,7 @@ const reconcile = (
         ),
         unvisited: pipe(
             before.unvisited,
-            HashMap.filter(({ node, gone: lost }) => Option.isNone(lost) || !complete.has(Array.lastNonEmpty(node.containers).locator)),
+            HashMap.filter(({ node, gone: lost }) => Option.isNone(lost) || !complete.has(Array.lastNonEmpty(node.containers).locator) || Element.matchOrElse(node.element, { option: Function.constFalse }, ({ locator }) => placed.has(locator))),
             HashMap.map((lost) => (cause._tag === 'closed' && Option.isSome(lost.gone) && Array.lastNonEmpty(lost.node.containers).ref === cause.ref ? { ...lost, gone: Option.some(facts) } : lost)),
             HashMap.setMany(versions.flatMap(({ short, lacking }) => lacking.map((node) => [node.element.ref, { node, gone: short ? Option.none<readonly string[]>() : Option.some<readonly string[]>([]) }] as const))),
             HashMap.setMany(dropped.map((node) => [node.element.ref, { node, gone: Option.some(facts) }] as const)),

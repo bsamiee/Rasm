@@ -1,28 +1,142 @@
+import { layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { assert, describe, it } from '@effect/vitest';
-import { Array, Effect, FiberDiagnostics, MutableRef, Number, Option, Queue, Ref, Schema, Struct, SubscriptionRef } from 'effect';
-import { McpProtocol, type McpTest } from 'effect/ai';
-import { Fixtures } from '#/conformance-server';
+import { assertInstanceOf } from '@effect/vitest/utils';
+import { Upstream } from '@rasm/mcp/client/upstream';
+import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
+import { Peer } from '@rasm/rpc/transport/peer';
+import { Array, Context, Duration, Effect, Layer, Match, MutableRef, Number, Option, Queue, Record, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { McpProtocol, McpSchema, McpServer, type McpTest, Tool, Toolkit } from 'effect/ai';
+import { FetchHttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { type Rpc, type RpcGroup, RpcTest } from 'effect/rpc';
+import { TestClock } from 'effect/testing';
+import { SampleServer } from '#/sample-server';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CHANGED = ['notifications/tools/list_changed', 'notifications/resources/list_changed', 'notifications/prompts/list_changed'] as const;
+const PATH = '/mcp';
+const UPSTREAM = new URL(PATH, 'http://upstream.test');
+const PEER_LABEL = 'mcp in Upstream';
+const HOST = { token: 'first', available: true, outage: false };
+const UNSEEN = { rejected: 0, stale: 0, invalid: 0, refused: 0 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Echoed = Schema.Struct({ echoed: Schema.String });
+const isStaleCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('tools/call'), params: Schema.Struct({ name: Schema.Literal('ephemeral') }) }));
+const isTemplateListCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('resources/templates/list'), params: Schema.optionalKey(Schema.Struct({ cursor: Schema.optionalKey(Schema.String) })) }));
+const Ping = Toolkit.make(Tool.make('ping_peer', { success: Schema.String }));
+const Tools = Toolkit.make(
+    Tool.make('echo', { description: 'Echoes its value', parameters: Schema.Struct({ value: Schema.String }), success: Echoed }),
+    Tool.make('secret', { description: 'Refused by the filter', success: Schema.String }),
+    Tool.make('test_simple_text', { description: 'Shares a name with a tool of the server', success: Schema.String }),
+);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const echoed = ({ structuredContent }: { readonly structuredContent?: unknown }) => Schema.decodeUnknownOption(Echoed)(structuredContent);
-
 const heard = (client: McpTest.Client) => Effect.map(Queue.clear(client.notifications), (notifications) => Array.dedupe(Array.map(notifications, Struct.get('method'))).toSorted());
 const listed = (client: McpTest.Client) =>
     Effect.all([
-        Effect.map(Fixtures.names(client), Array.contains('echo')),
+        Effect.map(SampleServer.names(client), Array.contains('echo')),
         Effect.map(client.listResources(), ({ resources }) => resources.some(({ uri }) => uri === 'upstream://note')),
         Effect.map(client.listResourceTemplates(), ({ resourceTemplates }) => resourceTemplates.some(({ name }) => name === 'item')),
         Effect.map(client.listPrompts(), ({ prompts }) => prompts.some(({ name }) => name === 'greet')),
     ]);
+
+const registrations = Layer.mergeAll(
+    McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({ echo: ({ value }) => Effect.succeed({ echoed: value }), secret: () => Effect.succeed('secret'), test_simple_text: () => Effect.succeed('upstream') }))),
+    Layer.effectDiscard(McpServer.registerResource({ uri: 'upstream://extra-note', name: 'extra-note', mimeType: 'text/plain', content: Effect.succeed('unused note') })),
+    Layer.effectDiscard(McpServer.registerResource({ uri: 'upstream://note', name: 'note', mimeType: 'text/plain', content: Effect.succeed('upstream note') })),
+    Layer.effectDiscard(McpServer.registerResource`upstream://items/${McpSchema.param('id', Schema.String)}`({ name: 'item', mimeType: 'text/plain', completion: { id: () => Effect.succeed(['apple', 'apricot', 'banana']) }, content: (_, id) => Effect.succeed(`item ${id}`) })),
+    Layer.effectDiscard(
+        McpServer.McpServer.use((server) =>
+            server.addResourceTemplate({
+                template: McpSchema.ResourceTemplate.make({ uriTemplate: 'upstream://files/{+path}', name: 'file', mimeType: 'text/plain' }),
+                annotations: Context.empty(),
+                routerPath: 'upstream:://files/*',
+                completions: { path: () => Effect.succeed(McpSchema.CompleteResult.make({ completion: { values: ['docs/guide.md'] } })) },
+                handle: (uri) => Effect.succeed(McpSchema.ReadResourceResult.make({ contents: [McpSchema.TextResourceContents.make({ uri, mimeType: 'text/plain', text: `file ${uri}` })] })),
+            }),
+        ),
+    ),
+    Layer.effectDiscard(McpServer.registerPrompt({ name: 'farewell', parameters: { who: Schema.String }, content: ({ who }) => Effect.succeed(`goodbye ${who}`) })),
+    Layer.effectDiscard(McpServer.registerPrompt({ name: 'greet', parameters: { who: Schema.String }, completion: { who: () => Effect.succeed(['world', 'wide']) }, content: ({ who }) => Effect.succeed(`hello ${who}`) })),
+);
+
+const proxied = Effect.fnUntraced(function* (
+    protocol: McpProtocol.ProtocolAdapter,
+    {
+        presence = Stream.succeed(true),
+        filters = { tools: { deny: ['secret'] } },
+        prefix = '',
+        onCall,
+        refresh = Duration.infinity,
+        rejectStatus = 401,
+        paginateTemplates = false,
+    }: Pick<Parameters<typeof Upstream.fromHttp<string, Error, never>>[0], 'presence' | 'filters' | 'prefix' | 'onCall'> & { readonly refresh?: Duration.Input; readonly rejectStatus?: 401 | 403; readonly paginateTemplates?: boolean } = {},
+) {
+    const host = MutableRef.make(HOST);
+    const seen = MutableRef.make(UNSEEN);
+    const count = (kind: keyof typeof UNSEEN) => {
+        MutableRef.update(seen, (held) => ({ ...held, [kind]: held[kind] + 1 }));
+    };
+    const guarded = HttpRouter.middleware((next) => Effect.flatMap(HttpServerRequest.HttpServerRequest, ({ headers }) => (headers['authorization'] === `Bearer ${MutableRef.get(host).token}` ? next : Effect.sync(() => count('rejected')).pipe(Effect.as(HttpServerResponse.empty({ status: rejectStatus }))))), {
+        global: true,
+    });
+    const available = Effect.sync(() => MutableRef.get(host).available);
+    const ephemeral = McpServer.toolSource({
+        owns: (name) => name === 'ephemeral',
+        list: Effect.map(available, (show) => (show ? [McpSchema.Tool.make({ name: 'ephemeral', inputSchema: { type: 'object', properties: {} } })] : [])),
+        call: () => Effect.flatMap(available, (show) => (show ? Effect.succeed(McpSchema.CallToolResult.make({ content: [McpSchema.TextContent.make({ text: 'available' })] })) : McpSchema.InvalidParams.make({ message: 'entry no longer available' }))),
+    });
+    const built = Effect.acquireRelease(
+        Effect.sync(() => HttpRouter.toWebHandler(Layer.merge(McpServer.layerHttp({ name: 'upstream', version: '1.0.0', path: PATH, protocols: [protocol], registrations: Layer.merge(registrations, ephemeral) }).pipe(Layer.provideMerge(McpServer.McpServer.layer)), guarded), { disableLogger: true })),
+        ({ dispose }) => Effect.promise(dispose),
+    ).pipe(Effect.map(Struct.get('handler')));
+    const handler = MutableRef.make(yield* built);
+    const answer = Match.type<{ readonly request: Request; readonly body: unknown; readonly available: boolean; readonly outage: boolean; readonly paginateTemplates: boolean }>().pipe(
+        Match.when({ outage: true }, () => {
+            count('refused');
+            return new Response(null, { status: 500 });
+        }),
+        Match.when({ paginateTemplates: true, body: isTemplateListCall }, ({ body: { id, params } }) =>
+            Response.json({ jsonrpc: '2.0', id, result: params?.cursor === 'p2' ? { resourceTemplates: [{ uriTemplate: 'upstream://page-two/{id}', name: 'page-two' }] } : { resourceTemplates: [{ uriTemplate: 'upstream://page-one/{id}', name: 'page-one' }], nextCursor: 'p2' } }),
+        ),
+        Match.when({ available: false, body: isStaleCall }, ({ body: { id } }) => {
+            count('invalid');
+            return Response.json({ jsonrpc: '2.0', id, error: { code: -32_602, message: 'entry no longer available' } });
+        }),
+        Match.orElse(({ request }) => MutableRef.get(handler)(request)),
+    );
+    const proxy = Layer.effectDiscard(
+        Upstream.serve(
+            [Upstream.fromHttp({ peer: 'Upstream', key: PEER_LABEL, label: PEER_LABEL, endpoint: Effect.sync(() => ({ url: UPSTREAM, headers: { authorization: `Bearer ${MutableRef.get(host).token}` } })), refresh, filters, presence, prefix, ...Record.getSomes({ onCall: Option.fromUndefinedOr(onCall) }) })],
+            { route: (peers) => Effect.succeed(Array.headNonEmpty(peers)) },
+        ),
+    ).pipe(
+        Layer.provide([
+            FetchHttpClient.layer,
+            Layer.succeed(FetchHttpClient.Fetch, async (input, init) => {
+                const request = new Request(input, init);
+                const body: unknown = request.method === 'POST' ? await request.clone().json() : undefined;
+                const response = await answer({ ...MutableRef.get(host), paginateTemplates, request, body });
+                MutableRef.update(seen, (held) => ({ ...held, stale: held.stale + (response.status === 404 ? 1 : 0) }));
+                return response;
+            }),
+            layerSecureRandom,
+        ]),
+    );
+    const { client } = yield* SampleServer.connect(proxy);
+    yield* SampleServer.relisted(client, Effect.all([client.listResources(), client.listPrompts()]), ([{ resources }, { prompts }]) => resources.some(({ uri }) => uri === 'upstream://note') && prompts.some(({ name }) => name === `${prefix}greet`));
+    return { client, change: (next: Partial<typeof HOST>) => Effect.sync(() => MutableRef.update(host, (held) => ({ ...held, ...next }))), seen: Effect.sync(() => MutableRef.get(seen)), restart: Effect.map(built, (next) => MutableRef.set(handler, next)) };
+});
+
+const ping = (identity: string) =>
+    RpcTest.makeClient(PeerTools.Rpcs).pipe(
+        Effect.provide(PeerTools.toLayer(Ping).pipe(Layer.provide(Ping.toLayer({ ping_peer: () => Effect.succeed(identity) })))),
+        Effect.map((client) => ({ key: `peer:${identity}`, identity, serves: <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) => Peer.serves(group)({ requests: new Set(PeerTools.Rpcs.requests.keys()) }), client })),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -30,7 +144,7 @@ describe.each([McpProtocol.v2025_11_25, McpProtocol.v2026_07_28])('upstream spea
     it.live(
         'forwards template and prompt completions and the prompt argument',
         Effect.fnUntraced(function* () {
-            const { client } = yield* Fixtures.proxied(protocol);
+            const { client } = yield* proxied(protocol);
             const completed = yield* Effect.all([
                 client.complete({ ref: { type: 'ref/resource', uri: 'upstream://items/{id}' }, argument: { name: 'id', value: 'ap' } }),
                 client.complete({ ref: { type: 'ref/resource', uri: 'upstream://files/{+path}' }, argument: { name: 'path', value: 'gu' } }),
@@ -50,7 +164,7 @@ describe('upstream session', () => {
     it.live(
         'forwards static and templated resource reads under their requested URI',
         Effect.fnUntraced(function* () {
-            const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25);
+            const { client } = yield* proxied(McpProtocol.v2025_11_25);
             const read = yield* Effect.forEach(['upstream://note', 'upstream://items/apple', 'upstream://files/docs/guide.md'], (uri) => client.readResource({ uri }));
             assert.deepStrictEqual(
                 Array.map(Array.flatMap(read, Struct.get('contents')), (content) => [content.uri, 'text' in content ? content.text : undefined]),
@@ -64,15 +178,26 @@ describe('upstream session', () => {
     );
 
     it.live(
+        'lists the templates of every page the upstream answers',
+        Effect.fnUntraced(function* () {
+            const { client } = yield* proxied(McpProtocol.v2025_11_25, { paginateTemplates: true });
+            const { resourceTemplates } = yield* client.listResourceTemplates();
+            assert.deepStrictEqual(
+                resourceTemplates
+                    .filter(({ uriTemplate }) => uriTemplate.startsWith('upstream://'))
+                    .map(Struct.get('name'))
+                    .toSorted(),
+                ['page-one', 'page-two'],
+            );
+        }),
+    );
+
+    it.live(
         'prefixes tool and prompt names, filters non-tool entries, and invokes the selected upstream hook before each call',
         Effect.fnUntraced(function* () {
             const calls = yield* Ref.make(0);
-            const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25, {
-                prefix: 'remote_',
-                filters: { tools: { deny: ['secret'] }, resources: { deny: ['upstream://extra-note'] }, templates: { deny: ['upstream://files/{+path}'] }, prompts: { deny: ['farewell'] } },
-                onCall: Ref.update(calls, Number.increment),
-            });
-            const [tools, resources, templates, prompts] = yield* Effect.all([Fixtures.names(client), client.listResources(), client.listResourceTemplates(), client.listPrompts()]);
+            const { client } = yield* proxied(McpProtocol.v2025_11_25, { prefix: 'remote_', filters: { tools: { deny: ['secret'] }, resources: { deny: ['upstream://extra-note'] }, templates: { deny: ['upstream://files/{+path}'] }, prompts: { deny: ['farewell'] } }, onCall: Ref.update(calls, Number.increment) });
+            const [tools, resources, templates, prompts] = yield* Effect.all([SampleServer.names(client), client.listResources(), client.listResourceTemplates(), client.listPrompts()]);
             assert.deepStrictEqual(
                 [
                     tools.filter((name) => name.startsWith('remote_')).toSorted(),
@@ -92,81 +217,123 @@ describe('upstream session', () => {
     );
 
     it.live.each([
-        { label: 'allowed pattern', filter: { allow: [/^ec/v] } },
-        { label: 'denied pattern over allowed name', filter: { allow: ['echo', 'secret'], deny: [/^s/v] } },
+        { label: 'allowed pattern', filter: { allow: [/^ec/v] }, expected: ['echo'] },
+        { label: 'denied pattern over allowed name', filter: { allow: ['echo', 'secret'], deny: [/^s/v] }, expected: ['echo'] },
+        { label: 'empty allow list', filter: { allow: [] }, expected: [] },
     ] as const)(
         'lists only the upstream tools its filter admits under $label, and refuses a call to another',
-        Effect.fnUntraced(function* ({ filter }) {
-            const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25, { filters: { tools: filter } });
-            const shown = yield* Fixtures.names(client);
+        Effect.fnUntraced(function* ({ filter, expected }) {
+            const { client } = yield* proxied(McpProtocol.v2025_11_25, { filters: { tools: filter } });
+            const shown = yield* SampleServer.names(client);
             const refused = yield* Effect.flip(client.callTool({ name: 'secret', arguments: {} }));
-            assert.deepStrictEqual([Array.filter(shown, (name) => name === 'echo' || name === 'secret'), refused.code], [['echo'], -32_602]);
+            assertInstanceOf(refused, McpSchema.McpErrorBase);
+            assert.deepStrictEqual([Array.filter(shown, (name) => name === 'echo' || name === 'secret'), refused.code], [expected, -32_602]);
         }),
     );
 
     it.live(
         'answers a tool sharing a name with a tool of the server from the server, never the upstream',
         Effect.fnUntraced(function* () {
-            const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25);
-            assert.deepStrictEqual(Array.last(Fixtures.lines(yield* client.callTool({ name: 'test_simple_text', arguments: {} }))), Option.some(Fixtures.TEXT));
+            const { client } = yield* proxied(McpProtocol.v2025_11_25);
+            assert.deepStrictEqual(Array.last(SampleServer.lines(yield* client.callTool({ name: 'test_simple_text', arguments: {} }))), Option.some(SampleServer.TEXT));
         }),
     );
 
-    it.effect(
-        'hides the tool, resource, template, and prompt an upstream offers while it is absent, with each kind of list_changed, and lists them again when it returns',
-        Effect.fnUntraced(function* () {
-            const diagnostics = yield* FiberDiagnostics.make();
-            yield* Effect.gen(function* () {
+    it.effect('hides the tool, resource, template, and prompt an upstream offers while it is absent, with each kind of list_changed, and lists them again when it returns', () =>
+        SampleServer.supervised(
+            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
                 const present = yield* SubscriptionRef.make(true);
-                const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25, { presence: SubscriptionRef.changes(present) });
+                const { client } = yield* proxied(McpProtocol.v2025_11_25, { presence: SubscriptionRef.changes(present) });
                 assert.deepStrictEqual(yield* listed(client), [true, true, true, true]);
-                yield* FiberDiagnostics.settle(diagnostics);
+                yield* settle;
                 yield* heard(client);
                 yield* SubscriptionRef.set(present, false);
-                yield* FiberDiagnostics.settle(diagnostics);
+                yield* settle;
                 assert.deepStrictEqual([yield* heard(client), yield* listed(client)], [CHANGED.toSorted(), [false, false, false, false]]);
                 yield* SubscriptionRef.set(present, true);
-                yield* FiberDiagnostics.settle(diagnostics);
+                yield* settle;
                 assert.deepStrictEqual([yield* heard(client), yield* listed(client)], [CHANGED.toSorted(), [true, true, true, true]]);
-            }).pipe(Effect.scoped, Effect.withSupervisor(diagnostics));
-            assert.deepStrictEqual(yield* FiberDiagnostics.snapshot(diagnostics), []);
-        }),
+            }),
+        ),
     );
 
-    it.live(
-        'reconnects with the current header and answers the call when the upstream refuses the old token with 401',
-        Effect.fnUntraced(function* () {
-            const { client, token, rejected } = yield* Fixtures.proxied(McpProtocol.v2025_11_25);
-            MutableRef.set(token, 'second');
+    it.live.each([401, 403] as const)(
+        'reconnects with the current header and answers the call when the upstream refuses the old token with %d',
+        Effect.fnUntraced(function* (rejectStatus) {
+            const { client, change, seen } = yield* proxied(McpProtocol.v2025_11_25, { rejectStatus });
+            yield* change({ token: 'second' });
             const called = yield* client.callTool({ name: 'echo', arguments: { value: 'again' } });
-            assert.deepStrictEqual([echoed(called), MutableRef.get(rejected) > 0], [Option.some({ echoed: 'again' }), true]);
+            assert.deepStrictEqual([echoed(called), (yield* seen).rejected > 0], [Option.some({ echoed: 'again' }), true]);
         }),
     );
 
     it.live(
         'opens a new session and answers the call when the upstream restarted and no longer holds its session',
         Effect.fnUntraced(function* () {
-            const { client, restart, stale } = yield* Fixtures.proxied(McpProtocol.v2025_11_25);
+            const { client, restart, seen } = yield* proxied(McpProtocol.v2025_11_25);
             yield* restart;
-            assert.deepStrictEqual([echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'after' } })), MutableRef.get(stale)], [Option.some({ echoed: 'after' }), true]);
+            assert.deepStrictEqual([echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'after' } })), (yield* seen).stale > 0], [Option.some({ echoed: 'after' }), true]);
         }),
+    );
+
+    it.effect('preserves the prior upstream listing when a scheduled refresh fails', () =>
+        SampleServer.supervised(
+            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
+                const { client, change, seen } = yield* proxied(McpProtocol.v2025_11_25, { refresh: Duration.seconds(1) });
+                yield* settle;
+                yield* change({ outage: true });
+                yield* TestClock.adjust(Duration.seconds(2));
+                yield* settle;
+                assert.isAbove((yield* seen).refused, 0);
+                assert.include(yield* SampleServer.names(client), 'echo');
+                yield* change({ outage: false });
+                assert.deepStrictEqual(echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'kept' } })), Option.some({ echoed: 'kept' }));
+            }),
+        ),
     );
 
     it.live(
         'refreshes a stale upstream tool listing after an invalid-parameters response',
         Effect.fnUntraced(function* () {
-            const { client, available, invalidCalls } = yield* Fixtures.proxied(McpProtocol.v2026_07_28);
+            const { client, change, seen } = yield* proxied(McpProtocol.v2026_07_28);
             const initial = yield* client.callTool({ name: 'ephemeral', arguments: {} });
-            const [line, value] = Fixtures.lines(initial);
-            const handle = yield* Effect.fromOption(Fixtures.issued(line));
+            const [line, value] = SampleServer.lines(initial);
+            const handle = yield* Effect.fromOption(SampleServer.issued(line));
             assert.deepStrictEqual([initial.isError === true, value], [false, 'available']);
-            MutableRef.set(available, false);
+            yield* change({ available: false });
             const refused = yield* client.callTool({ name: 'ephemeral', arguments: { handle } });
-            assert.deepStrictEqual([refused.isError, Fixtures.lines(refused), MutableRef.get(invalidCalls)], [true, ['entry no longer available'], 1]);
-            const updated = yield* Fixtures.relisted(client, Fixtures.names(client), (names) => !names.includes('ephemeral'));
+            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), (yield* seen).invalid], [true, ['entry no longer available'], 1]);
+            const updated = yield* SampleServer.relisted(client, SampleServer.names(client), (names) => !names.includes('ephemeral'));
             assert.include(updated, 'echo');
             const absent = yield* Effect.flip(client.callTool({ name: 'ephemeral', arguments: { handle } }));
+            assertInstanceOf(absent, McpSchema.McpErrorBase);
             assert.strictEqual(absent.code, -32_602);
         }),
+    );
+
+    it.effect('serves a healthy peer beside one whose tool listing fails', () =>
+        SampleServer.supervised(
+            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
+                const broken = { key: 'peer:Broken', identity: 'Broken', serves: () => true, client: { 'tools/list': () => Effect.fail({ message: 'peer crashed' }), 'tools/call': () => Effect.fail({ message: 'peer crashed' }) } };
+                const peers = Upstream.fromPeers(Stream.succeed([broken, yield* ping('Alpha')]), { label: Struct.get('key') });
+                const { client } = yield* SampleServer.connect(Layer.effectDiscard(Upstream.serve([peers], { route: (offered) => Effect.succeed(Array.headNonEmpty(offered)) })));
+                yield* settle;
+                assert.deepStrictEqual(Array.last(SampleServer.lines(yield* client.callTool({ name: 'ping_peer', arguments: {} }))), Option.some('Alpha'));
+            }),
+        ),
+    );
+
+    it.effect('refuses a route to a peer that does not offer the tool, naming the peers that do', () =>
+        SampleServer.supervised(
+            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
+                const peers = Upstream.fromPeers(Stream.succeed(yield* Effect.all([ping('Alpha'), ping('Beta')])), { label: Struct.get('key') });
+                const { client } = yield* SampleServer.connect(Layer.effectDiscard(Upstream.serve([peers], { route: () => Effect.succeed('Ghost') })));
+                yield* settle;
+                const refused = yield* client.callTool({ name: 'ping_peer', arguments: {} });
+                assert.isTrue(refused.isError);
+                assert.include(SampleServer.lines(refused).join('\n'), 'peer:Alpha');
+                assert.include(SampleServer.lines(refused).join('\n'), 'peer:Beta');
+            }),
+        ),
     );
 });

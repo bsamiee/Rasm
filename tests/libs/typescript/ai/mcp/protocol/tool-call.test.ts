@@ -3,7 +3,7 @@ import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Array, Effect, Layer, Number, Option, Record, Ref, Schema, Struct } from 'effect';
 import { McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
 import { TestClock } from 'effect/testing';
-import { Fixtures } from '#/conformance-server';
+import { SampleServer } from '#/sample-server';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const CALLS = [
         failure: undefined,
         blocks: [
             { type: 'text', text: 'Multiple content types test:' },
-            { type: 'image', mimeType: 'image/png', data: Uint8Array.fromBase64(Fixtures.PNG) },
+            { type: 'image', mimeType: 'image/png', data: Uint8Array.fromBase64(SampleServer.PNG) },
             { type: 'resource', resource: { uri: 'test://mixed-content-resource', mimeType: 'application/json', text: '{"test":"data","value":123}' } },
         ],
     },
@@ -30,6 +30,7 @@ const Called = Schema.Struct({ result: McpSchema.CallToolResult });
 const Opening = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), failure: Schema.optionalKey(Schema.String) }));
 const Weather = Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), temperature: Schema.Finite, conditions: Schema.String });
 const Choice = Toolkit.make(Tool.make('choice', { parameters: Schema.Struct({ item: Schema.Union([Schema.Struct({ name: Schema.String }), Schema.Struct({ label: Schema.String, count: Schema.Int })]) }), success: Schema.String }));
+const Pair = Toolkit.make(Tool.make('described', { description: 'Own words', success: Schema.String }), Tool.make('plain', { description: 'Own words', success: Schema.String }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,7 +38,7 @@ describe('results', () => {
     it.live(
         'lists output schema declaring handle only for the structured tool',
         Effect.fnUntraced(function* () {
-            const { answer } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
+            const { answer } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const { result } = yield* Effect.flatMap(answer('tools/list'), Schema.decodeUnknownEffect(Listed));
             assert.deepStrictEqual(
                 Array.flatMap(result.tools, ({ name, outputSchema }) => (outputSchema === undefined ? [] : [[name, Record.has(outputSchema.properties, 'handle')]])),
@@ -49,10 +50,10 @@ describe('results', () => {
     it.live.each(CALLS)(
         'answers $name with an issued handle and its failure text in one leading block, the declared outcome and complete payload',
         Effect.fnUntraced(function* ({ name, isError, failure, blocks }) {
-            const { tool, probe } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
+            const { tool, probe } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const { result } = yield* Effect.flatMap(tool(name), Schema.decodeUnknownEffect(Called));
             const [leading, ...content] = result.content;
-            const opening = yield* Schema.decodeUnknownEffect(Opening)(Fixtures.lines({ content: [leading] })[0]);
+            const opening = yield* Schema.decodeUnknownEffect(Opening)(SampleServer.lines({ content: [leading] })[0]);
             assert.deepStrictEqual([result.isError, result.structuredContent, opening.failure, content, yield* Ref.get(probe.calls)], [isError, undefined, failure, blocks, [name]]);
         }),
     );
@@ -60,10 +61,10 @@ describe('results', () => {
     it.live(
         'mirrors the structured result including its issued handle in a single leading text block',
         Effect.fnUntraced(function* () {
-            const { called, probe } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
+            const { called, probe } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const result = yield* called('test_structured');
             const structured = yield* Schema.decodeUnknownEffect(Weather)(result.structuredContent);
-            const mirror = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Weather))(Fixtures.lines(result)[0]);
+            const mirror = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Weather))(SampleServer.lines(result)[0]);
             assert.deepStrictEqual(mirror, structured);
             assert.deepStrictEqual([result.isError, result.content.length, Struct.omit(structured, ['handle']), yield* Ref.get(probe.calls)], [false, 1, { temperature: 22.5, conditions: 'Partly cloudy' }, ['test_structured']]);
         }),
@@ -74,40 +75,40 @@ describe('tool calls through the server', () => {
     it.live(
         'answers a handle it never issued with an error result and never runs the tool',
         Effect.fnUntraced(function* () {
-            const { probe, called } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
+            const { probe, called } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const refused = yield* called('test_value', { value: 'kept', handle: 'no-such-handle' });
-            assert.deepStrictEqual([refused.isError, Fixtures.lines(refused), yield* Ref.get(probe.calls)], [true, ['handle no-such-handle: not issued here, omit handle for a new one'], []]);
+            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(probe.calls)], [true, ['handle no-such-handle: not issued here, omit handle for a new one'], []]);
         }),
     );
 
     it.effect(
         'reuses an issued handle before its idle deadline, refreshes its lifetime, and reissues it empty under the same id after expiry',
         Effect.fnUntraced(function* () {
-            const { client, probe } = yield* Fixtures.connected(Layer.empty);
+            const { client, probe } = yield* SampleServer.connect();
             const started = yield* client.callTool({ name: 'test_value', arguments: { value: 'first' } });
-            const handle = yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(started)[0]));
+            const handle = yield* Effect.fromOption(SampleServer.issued(SampleServer.lines(started)[0]));
             assert.isFalse(started.isError);
             yield* TestClock.adjust('59 seconds');
             const resumed = yield* client.callTool({ name: 'test_value', arguments: { value: 'second', handle } });
-            assert.deepStrictEqual([resumed.isError, Fixtures.lines(resumed)], [false, ['second']]);
+            assert.deepStrictEqual([resumed.isError, SampleServer.lines(resumed)], [false, ['second']]);
             yield* TestClock.adjust('59 seconds');
             const renewed = yield* client.callTool({ name: 'test_value', arguments: { value: 'third', handle } });
-            assert.deepStrictEqual([renewed.isError, Fixtures.lines(renewed)], [false, ['third']]);
-            yield* TestClock.adjust('61 seconds');
+            assert.deepStrictEqual([renewed.isError, SampleServer.lines(renewed)], [false, ['third']]);
+            yield* TestClock.adjust('1 minute');
             const expired = yield* client.callTool({ name: 'test_value', arguments: { value: 'expired', handle } });
-            const [reissued, value] = Fixtures.lines(expired);
-            assert.deepStrictEqual([expired.isError, Fixtures.issued(reissued), value, yield* Ref.get(probe.calls)], [false, Option.some(handle), 'expired', ['test_value', 'test_value', 'test_value', 'test_value']]);
+            const [reissued, value] = SampleServer.lines(expired);
+            assert.deepStrictEqual([expired.isError, SampleServer.issued(reissued), value, yield* Ref.get(probe.calls)], [false, Option.some(handle), 'expired', ['test_value', 'test_value', 'test_value', 'test_value']]);
         }),
     );
 
     it.live(
         'answers a key its strict tool does not take with an error result naming the key, and never runs the tool',
         Effect.fnUntraced(function* () {
-            const { probe, called } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
+            const { probe, called } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const started = yield* called('test_simple_text');
-            const handle = yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(started)[0]));
+            const handle = yield* Effect.fromOption(SampleServer.issued(SampleServer.lines(started)[0]));
             const refused = yield* called('test_value', { handle, value: 'kept', valu: 'kept' });
-            assert.deepStrictEqual([refused.isError, Fixtures.lines(refused), yield* Ref.get(probe.calls)], [true, ['Expected no excess property', '  at ["valu"]'], ['test_simple_text']]);
+            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(probe.calls)], [true, ['Expected no excess property', '  at ["valu"]'], ['test_simple_text']]);
         }),
     );
 
@@ -115,20 +116,46 @@ describe('tool calls through the server', () => {
         'names the invalid value in the union member whose fields match, without invoking the tool',
         Effect.fnUntraced(function* () {
             const calls = yield* Ref.make(0);
-            const { client } = yield* Fixtures.connected(Layer.effectDiscard(ToolCall.register(Choice)).pipe(Layer.provide(Choice.toLayer({ choice: () => Ref.update(calls, Number.increment).pipe(Effect.as('chosen')) }))));
+            const { client } = yield* SampleServer.connect(Layer.effectDiscard(ToolCall.register(Choice)).pipe(Layer.provide(Choice.toLayer({ choice: () => Ref.update(calls, Number.increment).pipe(Effect.as('chosen')) }))));
             const accepted = yield* client.callTool({ name: 'choice', arguments: { item: { label: 'chosen', count: 7 } } });
-            const [leading, body] = Fixtures.lines(accepted);
-            const handle = yield* Effect.fromOption(Fixtures.issued(leading));
+            const [leading, body] = SampleServer.lines(accepted);
+            const handle = yield* Effect.fromOption(SampleServer.issued(leading));
             assert.deepStrictEqual([accepted.isError, body, yield* Ref.get(calls)], [false, 'chosen', 1]);
             const refused = yield* client.callTool({ name: 'choice', arguments: { handle, item: { label: 'chosen', count: 'many' } } });
-            assert.deepStrictEqual([refused.isError, Fixtures.lines(refused), yield* Ref.get(calls)], [true, ['Expected number', '  at ["item"]["count"]'], 1]);
+            assert.deepStrictEqual([refused.isError, SampleServer.lines(refused), yield* Ref.get(calls)], [true, ['Expected number', '  at ["item"]["count"]'], 1]);
+        }),
+    );
+
+    it.live(
+        'adds the description and the always-load mark of registration to the tool each names, leaving its sibling as declared',
+        Effect.fnUntraced(function* () {
+            const { client } = yield* SampleServer.connect(Layer.effectDiscard(ToolCall.register(Pair, { descriptions: { described: 'Extra detail' }, alwaysLoad: ['described'] })).pipe(Layer.provide(Pair.toLayer({ described: () => Effect.succeed('ok'), plain: () => Effect.succeed('ok') }))));
+            const { tools } = yield* client.listTools();
+            assert.deepStrictEqual(
+                Array.map(
+                    Array.filter(tools, ({ name }) => Object.hasOwn(Pair.tools, name)),
+                    ({ name, description, _meta }) => [name, description, _meta?.['anthropic/alwaysLoad']],
+                ),
+                [
+                    ['described', 'Own words\nExtra detail', true],
+                    ['plain', 'Own words', undefined],
+                ],
+            );
+        }),
+    );
+
+    it.effect(
+        'refuses client input outside a tool call',
+        Effect.fnUntraced(function* () {
+            const refused = yield* Effect.flip(ToolCall.use(({ input }) => input(McpSchema.InputRequired.make({ requestState: 'none' }))));
+            assert.deepStrictEqual([refused._tag, refused.message], ['InternalError', 'client input: unsupported outside a tool call']);
         }),
     );
 
     it.live(
         'lists no hidden tool, refuses a call to it as an unknown tool, and never runs it',
         Effect.fnUntraced(function* () {
-            const { probe, tool, answer } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
+            const { probe, tool, answer } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const { result } = yield* Effect.flatMap(answer('tools/list'), Schema.decodeUnknownEffect(Listed));
             const { error } = yield* Effect.flatMap(tool('test_hidden'), Schema.decodeUnknownEffect(Refused));
             assert.deepStrictEqual([Array.map(result.tools, Struct.get('name')).includes('test_hidden'), error.code, yield* Ref.get(probe.calls)], [false, -32_602, []]);
@@ -140,22 +167,25 @@ describe('client input of a stateless client', () => {
     it.live(
         'seals the state of an input request so the client cannot read it, opens it on the retry of the same tool, and names on the retry the handle the first call started',
         Effect.fnUntraced(function* () {
-            const { tool, called } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
+            const { tool, called } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
-            const answered = yield* Effect.flatMap(tool('test_input', {}, { requestState: asked.result.requestState }), Schema.decodeUnknownEffect(Fixtures.Called));
-            const [line, body] = Fixtures.lines(answered.result);
-            const resumed = yield* called('test_value', { value: 'kept', handle: yield* Effect.fromOption(Fixtures.issued(line)) });
-            assert.deepStrictEqual([asked.result.requestState.split('.').some((part) => new TextDecoder().decode(Uint8Array.fromBase64(part, { alphabet: 'base64url' })).includes(Fixtures.STATE)), answered.result.isError, body, resumed.isError, Fixtures.lines(resumed)], [false, false, Fixtures.STATE, false, ['kept']]);
+            const answered = yield* Effect.flatMap(tool('test_input', {}, { requestState: asked.result.requestState }), Schema.decodeUnknownEffect(Called));
+            const [line, body] = SampleServer.lines(answered.result);
+            const resumed = yield* called('test_value', { value: 'kept', handle: yield* Effect.fromOption(SampleServer.issued(line)) });
+            assert.deepStrictEqual(
+                [asked.result.requestState.split('.').some((part) => new TextDecoder().decode(Uint8Array.fromBase64(part, { alphabet: 'base64url' })).includes(SampleServer.STATE)), answered.result.isError, body, resumed.isError, SampleServer.lines(resumed)],
+                [false, false, SampleServer.STATE, false, ['kept']],
+            );
         }),
     );
 
     it.live(
         'answers a request state sealed for another tool with an error result naming the refusal, without running the tool',
         Effect.fnUntraced(function* () {
-            const { probe, tool } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
+            const { probe, tool } = yield* SampleServer.open(McpProtocol.v2026_07_28);
             const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
-            const refused = yield* Effect.flatMap(tool('test_value', { value: 'replayed' }, { requestState: asked.result.requestState }), Schema.decodeUnknownEffect(Fixtures.Called));
-            assert.deepStrictEqual([refused.result.isError, Fixtures.lines(refused.result), yield* Ref.get(probe.calls)], [true, ['requestState: not issued for this tool here, call again without it'], ['test_input']]);
+            const refused = yield* Effect.flatMap(tool('test_value', { value: 'replayed' }, { requestState: asked.result.requestState }), Schema.decodeUnknownEffect(Called));
+            assert.deepStrictEqual([refused.result.isError, SampleServer.lines(refused.result), yield* Ref.get(probe.calls)], [true, ['requestState: not issued for this tool here, call again without it'], ['test_input']]);
         }),
     );
 });

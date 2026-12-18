@@ -113,6 +113,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
         const located = Option.firstSomeOf([Array.findFirst(instances, (each) => each.instance === given).pipe(Option.map(Struct.get('url'))), HashMap.get(seen, given)]).pipe(Option.match({ onNone: () => given, onSome: ({ href }) => href }));
         return yield* decodeLocation(located).pipe(
             Option.filter(({ protocol }) => protocol === 'file:'),
+            Option.map((url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/`, url))),
             Option.match({
                 onNone: Effect.fnUntraced(function* () {
                     const unlisted = Query.default.index(Array.dedupeWith(Array.differenceWith<Pick<Instance, 'url' | 'identifier' | 'name'>>(sameBundle)(instances, entries), sameBundle), (each) => [each.identifier, ...Array.fromNullishOr(each.name), stemOf(each)]).rank(given);

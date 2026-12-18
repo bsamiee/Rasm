@@ -1,23 +1,37 @@
 import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { assert, describe, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { ServerConfig } from '@rasm/mcp/client/server-config.node';
 import { Effect, FileSystem, Option } from 'effect';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const written = FileSystem.FileSystem.use((fs) =>
+    fs.makeTempFileScoped({ prefix: 'mcp config ', suffix: '.json' }).pipe(
+        Effect.tap((file) => fs.writeFileString(file, '{"mcpServers":{"notes":{"url":"http://localhost:8123/mcp","headers":{"x-sample":"local"}},"draft":{"command":"echo","args":["draft"]}}}')),
+        Effect.map((file) => pathToFileURL(file)),
+    ),
+);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe(ServerConfig, () => {
-    it.live(
-        'reads a named HTTP server from disk and refuses a stdio-only entry as a URL',
+it.layer(layer, { excludeTestServices: true })('server configuration', (methods) => {
+    methods.effect(
+        'reads an HTTP server and a stdio server from a path its URL percent-encodes',
         Effect.fnUntraced(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const file = yield* fs.makeTempFileScoped({ suffix: '.json' });
-            yield* fs.writeFileString(file, '{"mcpServers":{"notes":{"url":"http://localhost:8123/mcp","headers":{"x-fixture":"local"}},"draft":{"command":"echo","args":["draft"]}}}');
-            const config = yield* ServerConfig.read(pathToFileURL(file));
-            const url = yield* ServerConfig.serverUrl(pathToFileURL(file), 'notes');
-            const absent = yield* Effect.flip(ServerConfig.serverUrl(pathToFileURL(file), 'draft'));
-            assert.deepStrictEqual([url.href, config.mcpServers['notes']?.headers, config.mcpServers['draft']?.url], ['http://localhost:8123/mcp', { 'x-fixture': 'local' }, Option.none()]);
-            assert.deepInclude(absent, { _tag: 'SearchError', reason: { _tag: 'Missing' }, query: Option.some('draft'), candidates: ['notes'] });
-        }, Effect.provide(layer)),
+            const file = yield* written;
+            assert.include(file.href, '%20');
+            const { mcpServers } = yield* ServerConfig.read(file);
+            const url = yield* ServerConfig.serverUrl(file, 'notes');
+            assert.deepStrictEqual([url.href, mcpServers['notes']?.headers, mcpServers['draft']?.url, mcpServers['draft']?.args], ['http://localhost:8123/mcp', { 'x-sample': 'local' }, Option.none(), ['draft']]);
+        }),
+    );
+
+    methods.effect.each(['draft', 'unknown'])(
+        'refuses %s, an entry without a URL, naming the servers that hold one',
+        Effect.fnUntraced(function* (name) {
+            const refused = yield* Effect.flip(ServerConfig.serverUrl(yield* written, name));
+            assert.deepInclude(refused, { _tag: 'SearchError', reason: { _tag: 'Missing' }, query: Option.some(name), candidates: ['notes'] });
+        }),
     );
 });

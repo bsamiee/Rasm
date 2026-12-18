@@ -1,14 +1,11 @@
-import { createServer } from 'node:http';
 import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { layerServer } from '@effect/platform-node/NodeHttpServer';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import conformance from '@modelcontextprotocol/conformance/package.json' with { type: 'json' };
-import { Cause, Context, Duration, Effect, FileSystem, Layer, Path, Schema, Stream } from 'effect';
-import { HttpRouter, HttpServer } from 'effect/http';
+import { Cause, Duration, Effect, FileSystem, Path, Schema, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { Fixtures } from '#/conformance-server';
+import { SampleServer } from '#/sample-server';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -37,25 +34,15 @@ const CONFORMANCE = fileURLToPath(new URL(conformance.bin.conformance, import.me
 
 const Checks = Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const endpoint = Effect.gen(function* () {
-    const listening = Context.get(yield* Layer.build(layerServer(createServer, { host: '127.0.0.1', port: 0 })), HttpServer.HttpServer);
-    const url = HttpServer.formatAddress(listening.address);
-    const handler = yield* HttpRouter.toHttpEffect((yield* Fixtures.hosted(new URL(url).host)).layer);
-    yield* handler.pipe(HttpServer.serve(), Layer.build, Effect.provideService(HttpServer.HttpServer, listening));
-    return url;
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true, concurrent: true })('official conformance scenarios against the served endpoint', (methods) => {
     methods.effect.each(SCENARIOS)(
         '%s: every check of the scenario runs and passes',
         Effect.fnUntraced(function* (scenario) {
-            const [fs, path, spawner, url] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, endpoint]);
+            const [fs, path, spawner, { origin }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner, SampleServer.listen]);
             const results = yield* fs.makeTempDirectoryScoped({ prefix: 'mcp-conformance-' });
-            const run = yield* spawner.spawn(ChildProcess.make(execPath, [CONFORMANCE, 'server', '--url', url, '--scenario', scenario, '--output-dir', results], { cwd: results }));
+            const run = yield* spawner.spawn(ChildProcess.make(execPath, [CONFORMANCE, 'server', '--url', origin, '--scenario', scenario, '--output-dir', results], { cwd: results }));
             const [output, code] = yield* Effect.all([run.all.pipe(Stream.decodeText, Stream.mkString), run.exitCode], { concurrency: 'unbounded' }).pipe(
                 Effect.timeoutOrElse({ duration: RUN, orElse: () => Effect.fail(new Cause.UnknownError(scenario, `conformance ${scenario} exited with no code after ${Duration.format(RUN)}`)) }),
             );

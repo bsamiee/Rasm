@@ -1,23 +1,25 @@
 import { assert, it } from '@effect/vitest';
+import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
+import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import type { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { Effect, Function, Match, Option, Ref, Result, Schema } from 'effect';
-import { Fixtures } from '#/synthetic-application';
+import { Server } from '@rasm/mcp/server';
+import { Array, Effect, Function, HashMap, Match, Option, Predicate, Ref, Result } from 'effect';
+import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const { container, control, fixture, index, live, row, tree } = Fixtures;
+const { container, control, entry, instance, open, remembered, target } = SyntheticApplication;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const index = (elements: readonly Element[], map = InterfaceMap.empty) => new InterfaceIndex({ instance: instance.instance, tree: { sequence: 0, elements }, map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty(), filled: HashMap.empty() });
 const locator = (element: Parameters<typeof InterfaceIndex.open>[1]['element']) => ('locator' in element ? element.locator : undefined);
 const resolved = (held: InterfaceIndex, at: number | string) => Effect.fromResult(InterfaceIndex.resolve(held, at));
-const stats = (first = '2026-01-01T00:00:00Z') => ({ seen: 1, missed: 0, first, last: first, revision: first, persistent: true, unexplained: [] });
-const entry = (title: string, controls: Readonly<Record<string, unknown>>, openers: readonly { readonly container: string; readonly control: string }[] = []) =>
-    Schema.decodeUnknownSync(InterfaceMap.Entry)({ container: { title, kind: 'window', modal: false, scopes: [], stats: stats(), openers: openers.map((opener) => ({ ...opener, stats: stats() })) }, controls });
-const remembered = (text: string, first?: string) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(first) });
 const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ application: InterfaceMap.empty.application, containers });
+const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: remembered('Past') }) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -27,8 +29,17 @@ it.effect('resolves a path by ordered ancestry and rejects the same leaf without
         const chosen = yield* resolved(held, 'File > Export');
         assert.deepStrictEqual([chosen.live, locator(chosen.element), chosen.path], [true, 'save', Option.some('Sketchbook > File > Export')]);
         const error = yield* Effect.flip(resolved(held, 'Export'));
+        assertTrue(Predicate.isTagged(error, 'SearchError'));
         assert.strictEqual(error.reason._tag, 'Ambiguous');
-        assert.deepStrictEqual('candidates' in error ? new Set(error.candidates) : undefined, new Set(['3 Sketchbook > File > Export', '5 Sketchbook > Edit > Export']));
+        assert.deepStrictEqual(new Set(error.candidates), new Set(['3 Sketchbook > File > Export', '5 Sketchbook > Edit > Export']));
+    }),
+);
+
+it.effect('falls back to the owning container when resolving by a control section name', () =>
+    Effect.gen(function* () {
+        const held = index([container(1, 'main', { title: 'Canvas', children: [control(2, 'stroke', { text: 'Width', section: 'Stroke Options' })] })]);
+        const chosen = yield* resolved(held, 'Canvas > Stroke Options');
+        assert.deepStrictEqual([chosen.live, locator(chosen.element)], [true, 'main']);
     }),
 );
 
@@ -38,7 +49,7 @@ it.effect('uses exact reference numbers and ranks the live search result before 
         const chosen = yield* resolved(held, 72);
         assert.strictEqual(locator(chosen.element), 'checkbox');
         assert.deepStrictEqual(
-            InterfaceIndex.find(held, { query: 'Paint', kind: Option.some('action'), among: Option.none() }).map(({ live: shown, element }) => [shown, locator(element)]),
+            InterfaceIndex.find(held, { query: 'Paint', kind: Option.some('action'), among: Option.none() }).map(({ live, element }) => [live, locator(element)]),
             [
                 [true, 'live'],
                 [false, 'past'],
@@ -49,7 +60,7 @@ it.effect('uses exact reference numbers and ranks the live search result before 
 
 it.effect('keeps the second remembered control with an otherwise identical label path addressable by suffix', () =>
     Effect.gen(function* () {
-        const held = index([], mapOf({ closed: entry('Gallery', { first: remembered('Paint'), second: remembered('Paint', '2026-01-02T00:00:00Z') }) }));
+        const held = index([], mapOf({ closed: entry('Gallery', { first: remembered('Paint'), second: remembered('Paint', { first: '2026-01-02T00:00:00Z' }) }) }));
         const first = yield* resolved(held, 'Gallery > Paint');
         const second = yield* resolved(held, 'Gallery > Paint #2');
         assert.deepStrictEqual([locator(first.element), locator(second.element), second.token], ['first', 'second', Option.some('Gallery > Paint #2')]);
@@ -59,13 +70,13 @@ it.effect('keeps the second remembered control with an otherwise identical label
 it.effect('returns the ordered live opener chain for a remembered item behind two dialogs', () =>
     Effect.gen(function* () {
         const main = entry('Canvas', { preferences: remembered('Preferences') });
-        const middle = entry('Preferences', { advanced: remembered('Advanced') }, [{ container: 'main', control: 'preferences' }]);
-        const last = entry('Advanced', { palette: remembered('Palette') }, [{ container: 'middle', control: 'advanced' }]);
+        const middle = entry('Preferences', { advanced: remembered('Advanced') }, { openers: [{ container: 'main', control: 'preferences' }] });
+        const last = entry('Advanced', { palette: remembered('Palette') }, { openers: [{ container: 'middle', control: 'advanced' }] });
         const held = index([container(1, 'main', { title: 'Canvas', children: [control(11, 'preferences', { text: 'Preferences' })] })], mapOf({ main, middle, last }));
         const wanted = yield* resolved(held, 'Palette');
         const chain = yield* Effect.fromResult(InterfaceIndex.open(held, wanted));
         assert.deepStrictEqual(
-            chain.map(({ element, live: shown }) => [locator(element), shown]),
+            chain.map(({ element, live }) => [locator(element), live]),
             [
                 ['preferences', true],
                 ['advanced', false],
@@ -76,9 +87,10 @@ it.effect('returns the ordered live opener chain for a remembered item behind tw
 
 it.effect('rejects a circular remembered opener chain with no live starting point', () =>
     Effect.gen(function* () {
-        const held = index([], mapOf({ a: entry('A', { openB: remembered('Open B') }, [{ container: 'b', control: 'openA' }]), b: entry('B', { openA: remembered('Open A') }, [{ container: 'a', control: 'openB' }]) }));
+        const held = index([], mapOf({ a: entry('A', { openB: remembered('Open B') }, { openers: [{ container: 'b', control: 'openA' }] }), b: entry('B', { openA: remembered('Open A') }, { openers: [{ container: 'a', control: 'openB' }] }) }));
         const wanted = yield* resolved(held, 'Open A');
         const refused = yield* InterfaceIndex.open(held, wanted).pipe(Effect.fromResult, Effect.flip);
+        assertInstanceOf(refused, AutomationError);
         assert.strictEqual(refused.reason._tag, 'NotOpen');
     }),
 );
@@ -87,22 +99,22 @@ it.effect('refuses a remembered opener when its locator identifies multiple live
     Effect.gen(function* () {
         const held = index(
             [container(1, 'main', { title: 'Canvas', children: [control(11, 'open', { text: 'Tools' }), control(12, 'open', { text: 'More tools' })] })],
-            mapOf({ main: entry('Canvas', { open: remembered('Tools') }), next: entry('Tools', { pencil: remembered('Pencil') }, [{ container: 'main', control: 'open' }]) }),
+            mapOf({ main: entry('Canvas', { open: remembered('Tools') }), next: entry('Tools', { pencil: remembered('Pencil') }, { openers: [{ container: 'main', control: 'open' }] }) }),
         );
         const wanted = yield* resolved(held, 'Pencil');
         const error = yield* InterfaceIndex.open(held, wanted).pipe(Effect.fromResult, Effect.flip);
+        assertTrue(Predicate.isTagged(error, 'SearchError'));
         assert.strictEqual(error.reason._tag, 'Ambiguous');
-        assert.deepStrictEqual('candidates' in error ? new Set(error.candidates) : undefined, new Set(['Canvas > Tools', 'Canvas > More tools']));
+        assert.deepStrictEqual(new Set(error.candidates), new Set(['Canvas > Tools', 'Canvas > More tools']));
     }),
 );
 
 it.effect('keeps a newer container when an older application-wide read arrives later', () =>
     Effect.gen(function* () {
-        const reads = yield* Ref.make(tree(10, [container(1, 'main', { title: 'Canvas', children: [control(21, 'new', { text: 'New' })] })]));
-        const { run } = yield* fixture({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed(tree(0, [])) : Ref.get(reads)) });
-        const target = { row, live };
+        const reads = yield* Ref.make({ sequence: 10, elements: [container(1, 'main', { title: 'Canvas', children: [control(21, 'new', { text: 'New' })] })] });
+        const { run } = yield* open({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed({ sequence: 0, elements: [] }) : Ref.get(reads)) });
         yield* run(InterfaceIndex.read(target));
-        yield* Ref.set(reads, tree(4, [container(1, 'main', { title: 'Canvas', children: [control(22, 'old', { text: 'Old' })] }), container(3, 'sidebar', { title: 'Layers', children: [] })]));
+        yield* Ref.set(reads, { sequence: 4, elements: [container(1, 'main', { title: 'Canvas', children: [control(22, 'old', { text: 'Old' })] }), container(3, 'sidebar', { title: 'Layers', children: [] })] });
         const { value } = yield* run(InterfaceIndex.read(target));
         assert.strictEqual(value.tree.sequence, 10);
         assert.deepStrictEqual(new Set(InterfaceIndex.list(value).map(({ element }) => element.ref)), new Set([1, 21, 3]));
@@ -114,29 +126,42 @@ it.effect.each([
     { truncated: false, expected: [1, 3] },
 ])('retains an unseen reference only when a later container read is truncated ($truncated)', ({ truncated, expected }) =>
     Effect.gen(function* () {
-        const reads = yield* Ref.make(tree(1, [container(1, 'main', { title: 'Canvas', children: [control(2, 'lost', { text: 'Layer 1' }), control(3, 'visible', { text: 'Layer 2' })] })]));
-        const { run } = yield* fixture({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed(tree(0, [])) : Ref.get(reads)) });
-        const target = { row, live };
+        const reads = yield* Ref.make({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'lost', { text: 'Layer 1' }), control(3, 'visible', { text: 'Layer 2' })] })] });
+        const { run } = yield* open({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed({ sequence: 0, elements: [] }) : Ref.get(reads)) });
         yield* run(InterfaceIndex.read(target));
-        yield* Ref.set(reads, tree(2, [container(1, 'main', { title: 'Canvas', children: [control(3, 'visible', { text: 'Layer 2' })], truncated })]));
+        yield* Ref.set(reads, { sequence: 2, elements: [container(1, 'main', { title: 'Canvas', children: [control(3, 'visible', { text: 'Layer 2' })], truncated })] });
         const { value } = yield* run(InterfaceIndex.read(target));
         assert.deepStrictEqual(new Set(InterfaceIndex.list(value).map(({ element }) => element.ref)), new Set(expected));
     }),
 );
 
-it.effect('a delayed close cannot erase a later read, but a newer close loses that container and its children', () =>
+it.effect('keeps a container a close older than its read names, and refuses its controls after a newer close', () =>
     Effect.gen(function* () {
-        const { run } = yield* fixture({ read: (scope) => Effect.succeed(tree(8, scope._tag === 'menus' ? [] : [container(1, 'main', { title: 'Canvas', children: [control(2, 'draw', { text: 'Draw' })] })])) });
-        const { value } = yield* run(InterfaceIndex.read({ row, live }));
+        const { run } = yield* open({ read: () => Effect.succeed({ sequence: 8, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'draw', { text: 'Draw' })] })] }) });
+        const { value } = yield* run(InterfaceIndex.read(target));
         const stale = InterfaceIndex.close(value, { sequence: 5, ref: 1, facts: ['old'] });
         assert.deepStrictEqual(
             InterfaceIndex.list(stale).map(({ element }) => element.ref),
             [1, 2],
         );
         const closed = InterfaceIndex.close(stale, { sequence: 9, ref: 1, facts: ['closed', '2026-01-01'] });
-        const error = yield* Effect.flip(resolved(closed, 2));
-        assert.strictEqual(error.reason._tag, 'NotOpen');
-        assert.deepStrictEqual('values' in error ? error.values : undefined, ['window Canvas 1', 'closed', '2026-01-01']);
+        assert.deepStrictEqual(InterfaceIndex.list(closed), []);
+        const refused = yield* Effect.flip(resolved(closed, 2));
+        assertInstanceOf(refused, AutomationError);
+        assert.deepStrictEqual([refused.reason._tag, refused.values], ['NotOpen', ['window Canvas 1', 'closed', '2026-01-01']]);
+    }),
+);
+
+it.effect('follows a reference of a closed container to the same control once the container opens again', () =>
+    Effect.gen(function* () {
+        const reads = yield* Ref.make({ sequence: 8, elements: [container(1, 'main', { title: 'Canvas', children: [control(2, 'draw', { text: 'Draw' })] })] });
+        const { run } = yield* open({ read: (scope) => (scope._tag === 'menus' ? Effect.succeed({ sequence: 8, elements: [] }) : Ref.get(reads)) });
+        const { value } = yield* run(InterfaceIndex.read(target));
+        yield* run(Server.Handle.use((handle) => handle.set(InterfaceIndex.Last, Option.some(InterfaceIndex.close(value, { sequence: 9, ref: 1, facts: ['closed'] })))));
+        yield* Ref.set(reads, { sequence: 10, elements: [container(11, 'main', { title: 'Canvas', children: [control(12, 'draw', { text: 'Draw' })] })] });
+        const reopened = yield* run(InterfaceIndex.read(target));
+        const { live, element } = yield* resolved(reopened.value, 2);
+        assert.deepStrictEqual([live, 'ref' in element ? element.ref : undefined], [true, 12]);
     }),
 );
 
@@ -144,53 +169,82 @@ it.effect('grafts a newly opened menu into the initiating window rather than dup
     Effect.gen(function* () {
         const main = container(1, 'main', { title: 'Canvas', children: [control(11, 'file', { text: 'File', opens: 20 })] });
         const menu = container(20, 'file-menu', { title: 'File menu', children: [control(21, 'export', { text: 'Export' })], kind: 'menu' });
-        const { run } = yield* fixture({
+        const { run } = yield* open({
             read: (scope) =>
                 Match.value(scope._tag).pipe(
-                    Match.when('application', () => tree(1, [main])),
-                    Match.when('menu', () => tree(2, [menu])),
-                    Match.orElse(() => tree(1, [])),
+                    Match.when('application', () => ({ sequence: 1, elements: [main] })),
+                    Match.when('menu', () => ({ sequence: 2, elements: [menu] })),
+                    Match.orElse(() => ({ sequence: 1, elements: [] })),
                     Effect.succeed,
                 ),
         });
-        yield* run(InterfaceIndex.read({ row, live }));
-        yield* run(InterfaceIndex.read({ row, live }, { _tag: 'menu', ref: 11 }));
-        const { value } = yield* run(InterfaceIndex.lastOf(live.instance));
+        yield* run(InterfaceIndex.read(target));
+        yield* run(InterfaceIndex.read(target, { _tag: 'menu', ref: 11 }));
+        const { value } = yield* run(InterfaceIndex.lastOf(instance.instance));
         const held = yield* Effect.fromOption(value);
         assert.deepStrictEqual(
             held.tree.elements.map(({ ref }) => ref),
             [1],
         );
         const found = yield* resolved(held, 'Canvas > File menu > Export');
-        assert.deepStrictEqual(locator(found.element), 'export');
+        assert.strictEqual(locator(found.element), 'export');
     }),
 );
 
-it.effect('fills incomplete collections with at most 200 rows and reports the actual fetched count', () =>
+it.effect('fills incomplete collections with at most 200 rows and skips already-filled collections at the same sequence', () =>
     Effect.gen(function* () {
         const collection = control(10, 'layers', { text: 'Layers', kind: 'collection', total: 245, children: [control(11, 'one', { text: 'One', kind: 'row' })] });
         const page = container(1, 'main', { title: 'Canvas', children: [control(10, 'layers', { text: 'Layers', kind: 'collection', total: 245, children: [control(11, 'one', { text: 'One', kind: 'row' }), control(12, 'two', { text: 'Two', kind: 'row' })] })] });
         const requested = yield* Ref.make<readonly (typeof Element.ReadScope.Type)[]>([]);
-        const { run } = yield* fixture({
+        const { run } = yield* open({
             read: (scope) =>
                 Ref.update(requested, (held) => [...held, scope]).pipe(
                     Effect.as(
                         Match.value(scope._tag).pipe(
-                            Match.when('application', () => tree(1, [container(1, 'main', { title: 'Canvas', children: [collection] })])),
-                            Match.when('rows', () => tree(2, [page])),
-                            Match.orElse(() => tree(1, [])),
+                            Match.when('application', () => ({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [collection] })] })),
+                            Match.when('rows', () => ({ sequence: 2, elements: [page] })),
+                            Match.orElse(() => ({ sequence: 1, elements: [] })),
                         ),
                     ),
                 ),
         });
-        const target = { row, live };
         yield* run(InterfaceIndex.read(target));
-        const { value } = yield* Function.pipe(target, InterfaceIndex.fill, run);
-        assert.deepStrictEqual(value, [{ ref: 10, total: 245, read: Result.succeed(2) }]);
+        const first = yield* Function.pipe(target, InterfaceIndex.fill, run);
+        assert.deepStrictEqual(first.value, [{ ref: 10, total: 245, read: Result.succeed(2) }]);
+        const second = yield* Function.pipe(target, InterfaceIndex.fill, run);
+        assert.deepStrictEqual(second.value, []);
         assert.deepStrictEqual(
             (yield* Ref.get(requested)).filter(({ _tag }) => _tag === 'rows'),
             [{ _tag: 'rows', ref: 10, from: 0, count: 200 }],
         );
+    }),
+);
+
+it.effect('aims at a number no read printed as it stands, and refuses a label none carries', () =>
+    Effect.gen(function* () {
+        const { run } = yield* open({ read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [container(1, 'main', { title: 'Canvas', children: [] })] : [] }) });
+        assert.deepStrictEqual((yield* run(InterfaceIndex.aim(target, 999))).value, { _tag: 'Unread', ref: 999 });
+        const { value } = yield* run(Effect.flip(InterfaceIndex.aim(target, 'Missing Control')));
+        assertTrue(Predicate.isTagged(value, 'SearchError'));
+    }),
+);
+
+it.effect('asks the server for the reference of a remembered control alone, a shown one carrying its own', () =>
+    Effect.gen(function* () {
+        const asked = yield* Ref.make<readonly (readonly string[])[]>([]);
+        const { run } = yield* open({ client: { intern: ({ locators }) => Ref.update(asked, Array.append(locators)).pipe(Effect.as([88])) } });
+        const [shown, past] = yield* Effect.all([resolved(gallery, 12), resolved(gallery, 'Gallery > Past')]);
+        assert.deepStrictEqual([(yield* run(InterfaceIndex.intern(instance.instance, shown))).value, yield* Ref.get(asked)], [12, []]);
+        assert.deepStrictEqual([(yield* run(InterfaceIndex.intern(instance.instance, past))).value, yield* Ref.get(asked)], [88, [['past']]]);
+    }),
+);
+
+it.effect('refuses a remembered control the server gives no reference', () =>
+    Effect.gen(function* () {
+        const { run } = yield* open({ client: { intern: () => Effect.succeed([]) } });
+        const { value } = yield* run(Effect.flip(InterfaceIndex.intern(instance.instance, yield* resolved(gallery, 'Gallery > Past'))));
+        assertInstanceOf(value, AutomationToolsError);
+        assert.deepStrictEqual([value.reason, value.subject], [{ _tag: 'NotInterned' }, 'past']);
     }),
 );
 
@@ -201,20 +255,19 @@ it.effect('expands unread menu bar items and submenus along a label path without
         const formatMenu = container(30, 'format-menu', { title: 'Format', kind: 'menu', children: [control(31, 'font', { text: 'Font', opens: 40 })] });
         const fontMenu = container(40, 'font-menu', { title: 'Font', kind: 'menu', children: [control(41, 'bold', { text: 'Bold' })] });
         const menus = new Map([
-            [10, tree(2, [fileMenu])],
-            [11, tree(3, [formatMenu])],
-            [31, tree(4, [fontMenu])],
+            [10, { sequence: 2, elements: [fileMenu] }],
+            [11, { sequence: 3, elements: [formatMenu] }],
+            [31, { sequence: 4, elements: [fontMenu] }],
         ]);
-        const { run } = yield* fixture({
+        const { run } = yield* open({
             read: (scope) =>
                 Match.value(scope).pipe(
-                    Match.tag('menus', () => tree(1, [bar])),
-                    Match.tag('menu', ({ ref }) => menus.get(ref) ?? tree(1, [])),
-                    Match.orElse(() => tree(1, [])),
+                    Match.tag('menus', () => ({ sequence: 1, elements: [bar] })),
+                    Match.tag('menu', ({ ref }) => menus.get(ref) ?? { sequence: 1, elements: [] }),
+                    Match.orElse(() => ({ sequence: 1, elements: [] })),
                     Effect.succeed,
                 ),
         });
-        const target = { row, live };
         yield* run(InterfaceIndex.read(target));
         const created = yield* run(InterfaceIndex.reach(target, 'File > New'));
         assert.deepStrictEqual([created.value.live, locator(created.value.element), created.value.path], [true, 'new', Option.some('File > New')]);
@@ -222,7 +275,7 @@ it.effect('expands unread menu bar items and submenus along a label path without
         assert.deepStrictEqual([opener.value.live, opener.value.element._tag, locator(opener.value.element)], [true, 'control', 'file']);
         const bold = yield* run(InterfaceIndex.reach(target, 'Format > Font > Bold'));
         assert.deepStrictEqual([bold.value.live, locator(bold.value.element), bold.value.path], [true, 'bold', Option.some('Format > Font > Bold')]);
-        const recalled = index([], mapOf({ bar: entry('', { file: remembered('File') }), menu: entry('File', { new: remembered('New') }, [{ container: 'bar', control: 'file' }]) }));
+        const recalled = index([], mapOf({ bar: entry('', { file: remembered('File') }), menu: entry('File', { new: remembered('New') }, { openers: [{ container: 'bar', control: 'file' }] }) }));
         const rememberedNew = yield* resolved(recalled, 'File > New');
         assert.deepStrictEqual([locator(rememberedNew.element), rememberedNew.path], ['new', Option.some('File > New')]);
     }),
