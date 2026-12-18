@@ -122,8 +122,9 @@ internal sealed record DarkroomState(
     public bool Walking => Picture.Tolerance.Exists(Picture.Walking);
     public bool StoppedBanner => Picture.Stopped.Exists(stopped => View.DismissedStop != Some(stopped.Id));
     public bool HasWordsPill(SessionView session)
-        => !Walled && (Walking || (!Run.Running && (StoppedBanner || Picture.Active.IsSome || (session.Tool == DarkroomInterface.Picture && View.Tool.Exists(static tool =>
-            tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)))));
+        => !Walled && !Run.Running && !Run.Paused
+            && (Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == DarkroomInterface.Picture && View.Tool.Exists(static tool =>
+                tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
 
     public bool MorningWall
         => View.Wall is WallState.Morning || (View.Wall is WallState.Closed

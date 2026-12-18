@@ -9,6 +9,7 @@ using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Styling;
+using SkiaSharp;
 
 namespace Rasm.UI.Controls;
 
@@ -139,7 +140,14 @@ public sealed record EdgeHandle(Bound<PanelState> Panel, Side Side) : View.Compo
     public override View Drawn(Context context) {
         bool collapsed = Panel.Value.Exists(static state => state == PanelState.Collapsed);
         PanelState next = collapsed ? PanelState.Docked : PanelState.Collapsed;
-        return Panel.Value.Exists(static state => state == PanelState.Closed) ? new Layers() : new Layers {
+        Sizing breadth = new Sizing.Fixed(new Metric.Controls(0.4f));
+        Sizing length = new Sizing.Fixed(new Metric.Controls(1.4f));
+        float turn = Side.Map(near: 180f, far: 0f, top: -90f, bottom: 90f) + (collapsed ? 180f : 0f);
+        return Panel.Value.Exists(static state => state == PanelState.Closed) ? new Layers() : new Layers(new Layers {
+            Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(turn) },
+        }) {
+            BoxSizing = Side.Axis == PhysicalAxis.Horizontal ? new BoxSizing(breadth, length) : new BoxSizing(length, breadth),
+            Align = UnitPoint.Center,
             Style = new(StyleRole.EdgeHandle) { States = collapsed ? [StyleState.Chosen] : [] },
             Behavior = Behavior.None with { Part = Panel.Settable ? new Part.Press(_ => Panel.Write(EditPhase.Commit, next)) : None },
             Spoken = Accessible.Derived with {
@@ -147,7 +155,7 @@ public sealed record EdgeHandle(Bound<PanelState> Panel, Side Side) : View.Compo
                 Label = Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, collapsed ? "Show panel" : "Hide panel"),
                 Expanded = !collapsed,
             },
-        }.Stretched(Side.Axis.Cross);
+        };
     }
 }
 

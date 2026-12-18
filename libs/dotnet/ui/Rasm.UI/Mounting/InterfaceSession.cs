@@ -66,6 +66,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Toasts { get; init; }
         internal Seq<(Task Asked, PaneContent Pane, IO<Unit> Dismissed)> Questions { get; init; }
         internal Option<(string Query, Seq<Row<TState>> Rows)> Search { get; init; }
+        internal Option<UnitPoint> DockEdge { get; init; }
         internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden) { Spot = State.Spot };
         internal HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
         internal Option<(Shortcut.Pressed Next, Binding Binding, NodaTime.Duration Due)> Pending { get; init; }
@@ -423,10 +424,14 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         };
         Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => open with { Name = pane.Name }));
         Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Key.Slot.Switches, new Place.Beside(), Tier.Strip, new Strip<TState>(switches, snapshot))];
+        UnitPoint edge = (held.Mount.Stage.Panel.Map(static panel => panel.Edge) || held.DockEdge)
+            .IfNone(() => snapshot.Format.Culture.TextInfo.IsRightToLeft ? UnitPoint.Leading : UnitPoint.Trailing);
+        Side side = edge == UnitPoint.Top ? Side.Top : edge == UnitPoint.Bottom ? Side.Bottom
+            : edge == UnitPoint.Leading ? Side.Near : Side.Far;
         Seq<PaneContent> Edge(PanelState panel)
             => _declared.Collapses
-                ? [new PaneContent(Key.Slot.Edge, new Place.Beside(), Tier.Strip,
-                    new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(panel), static (next, value) => next with { Panel = value }), Side.Near))]
+                ? [new PaneContent(Key.Slot.Edge, new Place.Floating(edge) { Region = Region.Active }, Tier.Strip,
+                    new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(panel), static (next, value) => next with { Panel = value }), side))]
                 : [];
         Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge) => _declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Key.Slot.Tools, place, Tier.Panel, panel), layout).Cons(edge + actions);
         return layout.Panel.Switch(
@@ -510,6 +515,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         });
         return (held with {
             Mount = mount,
+            DockEdge = mount.Stage.Panel.Map(static panel => panel.Edge) || held.DockEdge,
             State = hover == held.State.Hovered ? held.State : held.State with { Hovered = hover },
             Snapshot = hover == held.Snapshot.Hovered ? held.Snapshot : held.Snapshot with { Hovered = hover },
         }, stepped.Dispatch);

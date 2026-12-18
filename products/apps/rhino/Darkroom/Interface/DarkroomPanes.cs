@@ -97,11 +97,13 @@ internal static class DarkroomPanes {
     public static Pane<DarkroomState> Title { get; } = new(nameof(Title), new Place.Floating(UnitPoint.Start) { Region = Region.Active },
         new Group<DarkroomState> {
             Content = static (state, _, _, _) => [
-            Row.Show<DarkroomState>(nameof(Title), room => new View.Text(ViewportTitle(room, state.Format.Culture)) { Role = TypeRole.Prose }),
-        ],
+                new Display<DarkroomState>((room, _) => ViewportNote(room, state.Format.Culture)
+                    .Map<View>(static note => new View.Text(note) { Role = TypeRole.Prose })),
+            ],
         }) {
         Tier = Tier.Tag,
-        Shown = static (_, session) => session.Panel != PanelState.Closed && !session.Hidden,
+        Shown = static (room, session) => session.Panel != PanelState.Closed && !session.Hidden
+            && (room.View.Plain || room.StoppedBanner || (room.Run.Running && room.Now.Frames > 1)),
     };
 
     public static Pane<DarkroomState> Words { get; } = new(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
@@ -175,23 +177,18 @@ internal static class DarkroomPanes {
 
     internal static string CameraName(DarkroomState room) => room.Chosen.Map(static entry => entry.Label).IfNone(() => room.Document.Views.ActiveView?.ActiveViewport.Name ?? room.Now.Label);
 
-    private static string ViewportTitle(DarkroomState room, CultureInfo culture) {
-        QueuedRender current = room.Now;
-        string view = CameraName(room);
-        Option<string> detail = room.View switch {
-            { CornerHeld: true } => Some(DarkroomWords.Write(culture, "Picture.HeldModel")),
+    private static Option<string> ViewportNote(DarkroomState room, CultureInfo culture)
+        => room.View switch {
             { Plain: true } => Some(DarkroomWords.Write(culture, "Picture.AsRhinoMadeIt")),
             _ when room.StoppedBanner => room.Picture.Stopped.Map(stopped => DarkroomWords.Write(culture,
                 "Picture.StoppedElapsed", ("span", DarkroomWords.FormatSpan(stopped.State.Elapsed, culture)))),
-            _ when room.Run.Running && current.Frames > 1 => room.Run.TakeOf(current.Id)
+            _ when room.Run.Running && room.Now is { Frames: > 1 } current => room.Run.TakeOf(current.Id)
                 .Map(take => DarkroomWords.Write(culture, "Run.RowFrame", ("current", int.Min(take.Frames.Count + 1, current.Frames)), ("total", current.Frames))),
             _ => None,
         };
-        return detail.Map(printed => DarkroomWords.Write(culture, "Picture.Title", ("view", view), ("detail", printed))).IfNone(view);
-    }
 
     private static View.Layers CornerPrint(DarkroomState room, GradedFrame frame, CultureInfo culture) {
-        string caption = room.Chosen.Map(static entry => entry.Label).IfNone(() => ViewportTitle(room, culture));
+        string caption = CameraName(room);
         string help = DarkroomWords.Write(culture, "Corner.Hint");
         Seq<View> words = [
             new View.Text(caption) { Style = new(StyleRole.OverlayCaption), MaxLines = 1 },
@@ -238,7 +235,7 @@ internal static class DarkroomPanes {
     // --- [RAIL]
 
     private static View Rail(DarkroomState room, CultureInfo culture, SessionView session, SolvedTheme theme) {
-        Option<IO<Unit>> toggle = room.Picture.Frame.Map(_ => ToggleBare(room.Document));
+        Option<IO<Unit>> toggle = session.Hidden || room.Picture.Frame.IsSome ? Some(ToggleBare(room.Document)) : None;
         View bare = Button("Bare", DarkroomWords.Write(culture, "Rail.Bare"), toggle, []);
         View Tool<TTool>(string icon, string label, TTool tool) where TTool : PictureTool
             => Button(icon, DarkroomWords.Write(culture, label),

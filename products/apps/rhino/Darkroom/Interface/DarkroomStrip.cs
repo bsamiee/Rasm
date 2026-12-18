@@ -313,10 +313,12 @@ internal static class DarkroomStrip {
             .Map(take => take.Frames.Count >= entry.Frames).IfNone(() => room.Run.Kept.Exists(id => id == entry.Id)))
             .Bind(static entry => entry.Series).Filter(static series => series.Count > 1);
         Key frames = views.Member.Key;
-        return Frames(frames, entries, static entry => DarkroomInterface.KeyOf(entry.Id), active.Map(DarkroomInterface.KeyOf), snapshot.Hovered,
+        CollectionView<QueuedRender> film = Frames(frames, entries, static entry => DarkroomInterface.KeyOf(entry.Id), active.Map(DarkroomInterface.KeyOf), snapshot.Hovered,
             Face,
             entry => ViewRows.Stand(room, entry), static _ => unitIO,
-            views.Renamed.Map<Func<QueuedRender, Edit<string>, IO<Unit>>>(rename => (entry, edit) => rename(room, entry, edit))) with {
+            views.Renamed.Map<Func<QueuedRender, Edit<string>, IO<Unit>>>(rename => (entry, edit) => rename(room, entry, edit)));
+        return film with {
+            Chosen = views.Weight.IsSome ? film.Chosen.Map(static selected => selected with { Settable = false }) : film.Chosen,
             Weight = views.Weight.Map<Func<QueuedRender, float>>(_ => entry => spans[entry.Id]),
             Track = Some<Func<Seq<(QueuedRender Item, float Start, float End)>, View>>(layout =>
                 views.Weight.IsSome ? NightTrack(room, layout, snapshot.Format.Culture)
