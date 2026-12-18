@@ -24,8 +24,8 @@ inline auto view_facing(const metal_camera_parameters camera, const float2 pixel
 inline auto tangent_axis(const float3 axis) -> float3 { return safe_normalize(metal::cross(metal::abs(axis.z) < 0.875F ? float3(0.0F, 0.0F, 1.0F) : float3(0.0F, 1.0F, 0.0F), axis)); }
 
 inline auto derived_normal(const metal::texture2d<float, metal::access::read> positions, const uint2 p, const float3 center, const float3 facing) -> float3 {
-    const float3 dx = viewport::surface_delta(positions, p, center, int2(1, 0));
-    const float3 dy = viewport::surface_delta(positions, p, center, int2(0, 1));
+    const float3 dx = shading::surface_delta(positions, p, center, int2(1, 0));
+    const float3 dy = shading::surface_delta(positions, p, center, int2(0, 1));
     const float3 normal = safe_normalize(metal::cross(dy, dx));
     return metal::length_squared(normal) > 0.0F ? (metal::dot(normal, facing) < 0.0F ? -normal : normal) : facing;
 }

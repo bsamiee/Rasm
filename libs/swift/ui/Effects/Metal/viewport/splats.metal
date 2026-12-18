@@ -97,7 +97,7 @@ static inline auto spherical_color(const device float4* coefficients, const floa
             const float4 axes(major * reach, minor * reach);
             const bool onscreen = metal::all(metal::abs(clip.xy) <= clip.w + metal::abs(axes.xy) + metal::abs(axes.zw));
             const auto record = [&, strength = center.w * coverage]() {
-                const float3 direction = viewport::view_ray(view, uint2(extent.xy), viewport::ndc_to_pixel(clip.xy / clip.w, extent.xy)).direction;
+                const float3 direction = viewport::view_ray(view, uint2(extent.xy), shading::ndc_to_pixel(clip.xy / clip.w, extent.xy)).direction;
                 projections[index] = {clip, axes, float4(spherical_color(harmonics + index * (degree + 1U) * (degree + 1U), direction, degree), strength)};
                 return as_type<uint>(depth);
             };
@@ -129,7 +129,7 @@ static inline auto spherical_color(const device float4* coefficients, const floa
         const float4 world = opaque.read(uint2(in.position.xy));
         const float rim = metal::fast::exp(-0.5F * limit2);
         const float alpha = in.color.a * (metal::fast::exp(-0.5F * r2) - rim) / (1.0F - rim);
-        return viewport::with_coverage(float4(in.color.rgb, 1.0F), in.position.z <= viewport::scene_depth(settings.camera.projection, world) ? alpha : 0.0F);
+        return shading::with_coverage(float4(in.color.rgb, 1.0F), in.position.z <= shading::scene_depth(settings.camera.projection, world) ? alpha : 0.0F);
     };
     return r2 < limit2 ? shaded() : float4(0.0F);
 }

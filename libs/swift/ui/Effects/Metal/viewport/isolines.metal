@@ -1,7 +1,8 @@
 #include <SwiftUI/SwiftUI_Metal.h>
 
-#include "graphics/effects/drawing.h"
+#include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/lines.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,7 +15,7 @@
     const float level = (luminance - levels.y) / levels.x;
     const float2 delta = metal::abs(central_difference(scalar, position, pixel));
     const float footprint = (delta.x + delta.y) * 0.5F / levels.x;
-    const float coverage = viewport::isoline(float2(level, footprint), widths, levels.z);
+    const float coverage = shading::isoline(float2(level, footprint), widths, levels.z);
     const float band = metal::saturate(metal::mix(luminance, levels.y + (metal::floor(level) + 0.5F) * levels.x, levels.w));
     const half4 fill = metal::mix(low, high, half(band));
     const half4 line = ink * half(coverage);

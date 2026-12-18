@@ -1,7 +1,8 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/drawing.h"
+#include "graphics/effects/viewport_operations.h"
 #include "graphics/imaging/finish/drafting.h"
+#include "graphics/shading/lines.h"
 #include "graphics/shading/sampling.h"
 
 #pragma METAL fp math_mode(relaxed)
@@ -15,8 +16,8 @@
     const constant Surface_print& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const auto light = [&] { return metal::dot(unpremultiply(shade.read(p)).rgb, float3(settings.luminance)); };
-    const auto mark = settings.dots != 0U ? viewport::Surface_mark::dots : viewport::Surface_mark::hatch;
-    output.write(viewport::surface_print<viewport::Hatch_filter::area>(
+    const auto mark = settings.dots != 0U ? metal_surface_mark_code_dots : metal_surface_mark_code_hatch;
+    output.write(shading::surface_print<metal_hatch_filter_code_area>(
                      positions, normals, p, light, settings.has_normals != 0U, mark, settings.style, settings.cross, settings.paper, settings.ink, settings.projection),
         p);
 }
@@ -34,5 +35,5 @@
         return float2(texel[settings.channel], texel.a);
     };
     const auto gap = [&] { return clamped(labels, int2(p)).r; };
-    output.write(viewport::isoline_band(at, ramp, settings.style, settings.range, settings.origin, settings.index_width, settings.ink, gap), p);
+    output.write(shading::isoline_band(at, ramp, settings.style, settings.range, settings.origin, settings.index_width, settings.ink, gap), p);
 }

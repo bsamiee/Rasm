@@ -66,7 +66,7 @@ static inline auto insert(const Glass_layer incoming, const Glass_layers layers,
     const Glass_layers previous [[imageblock_data]],
     const constant shader_glass_layers& settings [[buffer(0)]],
     const metal::texture2d<float, metal::access::read> scene [[texture(0)]]) {
-    const float nearest = viewport::scene_depth(settings.camera.projection, scene.read(uint2(in.position.xy)));
+    const float nearest = shading::scene_depth(settings.camera.projection, scene.read(uint2(in.position.xy)));
     const float4 color = metal::clamp(in.color * settings.tint, float4(0.0F), float4(FLT_MAX, FLT_MAX, FLT_MAX, 1.0F));
     const bool visible = color.a > 0.0F && in.position.z <= nearest + settings.bias.x;
     const auto accumulate = [&]() -> Glass_store {

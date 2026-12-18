@@ -42,7 +42,7 @@ struct Relight_frame {
                 const float separation = (projected - sampled) * depth.range.direction;
                 return depth.covers(sampled) && separation > shadow_bias && separation < depth.range.discontinuity;
             };
-            return camera.covers(projected_depth) && viewport::inside(pixel_at, size) && metal::length_squared(pixel_at - pixel) > 1.0F && behind(depth(pixel_at), projected_depth);
+            return camera.covers(projected_depth) && shading::inside_extent(pixel_at, size) && metal::length_squared(pixel_at - pixel) > 1.0F && behind(depth(pixel_at), projected_depth);
         };
         return trail > 0.0F && (blocked(1U) || blocked(2U) || blocked(3U) || blocked(4U) || blocked(5U) || blocked(6U) || blocked(7U) || blocked(8U));
     }
@@ -67,7 +67,7 @@ template <typename Depth, typename Camera, typename Normal, typename Albedo, typ
 static inline auto relight(
     const float4 original, const Depth_field<Depth> depth, const Camera camera, const shader_relight record, const uint2 id, const Normal normal_at, const Albedo albedo_at, const Light light_at)
     -> float4 {
-    const float2 at = viewport::sample_position(id);
+    const float2 at = shading::sample_position(id);
     const float center = depth(at);
     const auto illuminated = [&] {
         const auto neighbor = [&](const float2 step) {
@@ -94,7 +94,7 @@ static inline auto relight(
             const float3 normal = metal::dot(axis, facing_view) < 0.0F ? -axis : axis;
             const float3 base = albedo_at();
             const Surface_lobes surface =
-                surface_lobes({normal, viewport::across(normal), metal::saturate(base), facing_view, record.roughness, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, float4(0.0F, 1.0F, 1.0F, 0.0F)});
+                surface_lobes({normal, shading::across(normal), metal::saturate(base), facing_view, record.roughness, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, float4(0.0F, 1.0F, 1.0F, 0.0F)});
             const Relight_frame<Depth, Camera> frame{point, at, depth, record.shadow_bias, metal::saturate(metal::dot(normal, facing_view)), camera};
             const auto gathered = [&](const auto& self, const uint index, const float4 sum) -> float4 {
                 return index < record.lights ? self(self, index + 1U, sum + float4(frame.lit(surface, light_at(index)), 0.0F)) : sum;
@@ -106,33 +106,6 @@ static inline auto relight(
         return metal::all(nearest < record.depth.discontinuity) ? shaded() : original;
     };
     return original.a > 0.0F && depth.covers(center) ? illuminated() : original;
-}
-
-template <typename Depth, typename Motion, typename Project>
-static inline auto camera_velocity(const Depth_field<Depth> depth, const Motion record, const uint2 id, const Project projected) -> float4 {
-    return shading::flow_camera_velocity(depth, record, id, projected);
-}
-
-static inline auto tile_position(const uint2 id, const uint at, const uint side) -> uint2 { return shading::flow_tile_position(id, at, side); }
-
-template <typename Motion>
-static inline auto camera_maximum(const metal::texture2d<float, metal::access::read> velocity, const Motion record, const uint2 id, const uint lane, const uint lanes) -> float4 {
-    return shading::flow_camera_maximum(velocity, record, id, lane, lanes);
-}
-
-template <typename Depth>
-static inline auto camera_peak(const Depth_field<Depth> depth, const uint2 id, const uint side, const float4 chosen) -> float4 {
-    return shading::flow_camera_peak(depth, id, side, chosen);
-}
-
-template <typename Depth, typename Motion>
-static inline auto camera_blur(const metal::texture2d<float> source,
-    const metal::texture2d<float, metal::access::read> velocity,
-    const metal::texture2d<float, metal::access::read> maximum,
-    const Depth_field<Depth> depth,
-    const Motion record,
-    const uint2 id) -> float4 {
-    return shading::flow_camera_blur(source, velocity, maximum, depth, record, id);
 }
 
 }

@@ -1,6 +1,6 @@
-#include "graphics/effects/drawing.h"
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/blend.h"
+#include "graphics/shading/lines.h"
 #include "graphics/shading/noise.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -74,8 +74,8 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const float2 clipped = float2(metal::max(near.x, eye.x), metal::min(near.y, eye.y));
     const float4 first = metal::mix(a, b, clipped.x);
     const float4 second = metal::mix(a, b, clipped.y);
-    const float2 start_pixel = viewport::ndc_to_pixel(first.xy / metal::max(first.w, 1e-6F), options.xy);
-    const float2 end_pixel = viewport::ndc_to_pixel(second.xy / metal::max(second.w, 1e-6F), options.xy);
+    const float2 start_pixel = shading::ndc_to_pixel(first.xy / metal::max(first.w, 1e-6F), options.xy);
+    const float2 end_pixel = shading::ndc_to_pixel(second.xy / metal::max(second.w, 1e-6F), options.xy);
     const float segment_pixels = metal::fast::length(end_pixel - start_pixel);
     const float2 tangent = segment_pixels > 0.0F ? (end_pixel - start_pixel) / segment_pixels : float2(1.0F, 0.0F);
     const float2 normal = float2(-tangent.y, tangent.x);
@@ -119,7 +119,7 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const float arc = in.arc.x + (in.segment.w > 0.0F ? progress : perspective) * in.arc.y;
     const float arc_aa = metal::max(metal::fwidth(arc), 1e-6F);
     const float4 visibility = settings.visibility;
-    const float depth_delta = line_occlusion ? ndc_depth - viewport::scene_depth(settings.camera.projection, scene.read(uint2(pixel))) - visibility.x : -INFINITY;
+    const float depth_delta = line_occlusion ? ndc_depth - shading::scene_depth(settings.camera.projection, scene.read(uint2(pixel))) - visibility.x : -INFINITY;
     const bool hidden = depth_delta > 0.0F;
     const shader_draft_stroke pen = hidden ? settings.hidden : settings.visible;
     const float4 stroke = pen.color;
@@ -143,9 +143,9 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const float edge = pen.cap == shader_draft_cap_round ? metal::fast::length(segment_offset(pixel, start, end)) - radius : rectangular();
     const float coverage = metal::saturate(0.5F - edge) * metal::saturate(width);
     const float dash = dash_coverage(arc, pen.phase, arc_aa, pen.first, pen.second);
-    const float grain = pencil_line ? metal::mix(1.0F, viewport::random_pixel(uint2(pixel), branch(seed, 1U)).x, pencil.w) : 1.0F;
+    const float grain = pencil_line ? metal::mix(1.0F, shading::random_pixel(uint2(pixel), branch(seed, 1U)).x, pencil.w) : 1.0F;
     const float fade = hidden ? 1.0F - visibility.y * metal::smoothstep(0.0F, visibility.z, depth_delta) : 1.0F;
-    return viewport::with_coverage(stroke, coverage * dash * grain * fade);
+    return shading::with_coverage(stroke, coverage * dash * grain * fade);
 }
 
 [[vertex]] float4 viewport_fullscreen_vertex(const uint vertex_number [[vertex_id]]) {
@@ -163,7 +163,7 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const shader_view_camera view = settings.camera;
     const shader_view_plane cut = settings.plane;
     const float4 viewport_size = settings.bounds;
-    const viewport::Ray ray = viewport::view_ray(view, uint2(viewport_size.xy), in.position.xy);
+    const shading::Ray_segment ray = viewport::view_ray(view, uint2(viewport_size.xy), in.position.xy);
     const float cap = viewport::plane_hit(cut, ray);
     const float depth = metal::dot(in.world - ray.origin, ray.direction);
     const bool filled = metal::isfinite(cap) && cap > 0.0F && depth > cap + viewport_size.z;
@@ -179,7 +179,7 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const uint2 size = texture_extent(winding);
     const uint2 p = uint2(pixel.xy);
     const float4 position = scene.read(p);
-    const viewport::Ray ray = viewport::view_ray(view, size, pixel.xy);
+    const shading::Ray_segment ray = viewport::view_ray(view, size, pixel.xy);
     const float depth = viewport::plane_hit(cut, ray);
     const float3 point = ray.origin + ray.direction * depth;
     const bool filled =
@@ -188,10 +188,10 @@ static inline auto dash_coverage(const float arc, const float phase, const float
         const float4 style = settings.pattern;
         const float2 uv = rotation(style.y) * viewport::plane_uv(cut, point);
         const float slope = metal::length(float2(metal::dfdx(uv.y), metal::dfdy(uv.y)));
-        const float hatch = style.x > 0.0F ? viewport::line_coverage(viewport::periodic_distance(uv.y / style.x) * style.x, slope, style.z) : 0.0F;
+        const float hatch = style.x > 0.0F ? shading::line_coverage(shading::periodic_distance(uv.y / style.x) * style.x, slope, style.z) : 0.0F;
         const auto inside_cut = [&](const int2 offset) { return metal::step(0.5F, metal::abs(clamped(winding, int2(p) + offset * int(style.w)).r)); };
         const float border = style.w > 0.0F ? 1.0F - metal::min(metal::min(inside_cut(int2(1, 0)), inside_cut(int2(-1, 0))), metal::min(inside_cut(int2(0, 1)), inside_cut(int2(0, -1)))) : 0.0F;
-        return blend_normal_premul(premultiply(settings.color), viewport::with_coverage(settings.ink, metal::max(hatch, border)));
+        return blend_normal_premul(premultiply(settings.color), shading::with_coverage(settings.ink, metal::max(hatch, border)));
     };
     const float4 color = mark();
     return filled ? color : float4(0.0F);
@@ -209,11 +209,11 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const float4 style = settings.style;
     const float4 selection = settings.selection;
     const float3 incoming = -viewport::view_ray(view, texture_extent(scene), in.position.xy).direction;
-    const float cosine = metal::saturate(metal::abs(metal::dot(viewport::unit(in.normal), incoming)));
+    const float cosine = metal::saturate(metal::abs(metal::dot(shading::unit(in.normal), incoming)));
     const float rim = metal::mix(style.z, 1.0F, metal::fast::powr(1.0F - cosine, style.y));
     const bool focus = in.object == as_type<uint>(selection.x);
     const float density = rim * metal::max(0.0F, in.color.a) * style.x * (focus ? 1.0F : style.w);
-    const bool visible = !(in.position.z - viewport::scene_depth(view.projection, scene.read(uint2(in.position.xy))) > selection.y);
+    const bool visible = !(in.position.z - shading::scene_depth(view.projection, scene.read(uint2(in.position.xy))) > selection.y);
     return {visible ? float4(in.color.rgb * density, density) : float4(0.0F)};
 }
 

@@ -6,15 +6,9 @@
 extern "C" {
 #endif
 
-typedef enum metal_surface_mark_code : uint32_t {
-    metal_surface_mark_code_hatch,
-    metal_surface_mark_code_dots
-} metal_surface_mark_code;
+typedef enum metal_surface_mark_code : uint32_t { metal_surface_mark_code_hatch, metal_surface_mark_code_dots } metal_surface_mark_code;
 
-typedef enum metal_hatch_filter_code : uint32_t {
-    metal_hatch_filter_code_stroke,
-    metal_hatch_filter_code_area
-} metal_hatch_filter_code;
+typedef enum metal_hatch_filter_code : uint32_t { metal_hatch_filter_code_stroke, metal_hatch_filter_code_area } metal_hatch_filter_code;
 
 static_assert(sizeof(metal_surface_mark_code) == 4U && alignof(metal_surface_mark_code) == 4U);
 static_assert(sizeof(metal_hatch_filter_code) == 4U && alignof(metal_hatch_filter_code) == 4U);
@@ -170,21 +164,6 @@ static inline auto isoline_band(const Scalar scalar, const Ramp ramp, const floa
         return metal::saturate(sample.y) * blend_normal_premul(premultiply(color), with_coverage(ink, coverage));
     };
     return valid(sample) ? covered() : float4(0.0F);
-}
-
-template <typename Engraving>
-static inline auto line_engraving(const float4 color, const float2 point, const float2 relief, const float pixel, const float4 ink, const float4 paper, const Engraving record) -> float4 {
-    const float2 bend = relief * record.bend;
-    const float shade = 1.0F - metal::saturate(straight_luma(color));
-    const auto family = [&](const float angle, const float density) {
-        const float phase = metal::dot(bearing(angle), point + bend) / record.spacing;
-        const float distance = metal::abs(metal::fract(phase + 0.5F) - 0.5F) * record.spacing;
-        const float coverage = field_stroke(distance, density * record.spacing, pixel);
-        return metal::mix(coverage, density, metal::smoothstep(0.25F, 1.0F, pixel / record.spacing));
-    };
-    const float first = family(record.angles.x, metal::smoothstep(0.0F, 0.92F, shade) * 0.85F);
-    const float second = family(record.angles.y, metal::smoothstep(0.4F, 1.0F, shade) * 0.75F);
-    return metal::mix(paper, ink, 1.0F - (1.0F - first) * (1.0F - second)) * color.a;
 }
 
 }
