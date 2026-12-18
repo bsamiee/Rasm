@@ -11,6 +11,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -64,6 +65,7 @@ internal sealed record DarkroomView {
     public WallState Wall { get; init; } = new WallState.Closed(None);
     public Option<LookDraft> Naming { get; init; }
     public bool CornerHeld { get; init; }
+    public bool PlacingCamera { get; init; }
     public bool Plain { get; init; }
     public bool Loupe { get; init; }
     public Option<UnitRect> Region { get; init; }
@@ -161,7 +163,7 @@ internal sealed record DarkroomState(
 
     public Option<StripContent> Strip(SessionView session)
         => session switch {
-            _ when session.Panel == PanelState.Closed || session.Hidden || MorningWall || session.Tool == DarkroomInterface.Files
+            _ when session.Panel == PanelState.Closed || session.Hidden || View.PlacingCamera || MorningWall || session.Tool == DarkroomInterface.Files
                 || StripLayout.Of(session).IsNone || HasWordsPill(session) => None,
             _ when View.Wall is WallState.Every && (session.Tool == DarkroomInterface.Picture || session.Tool == DarkroomInterface.Views)
                 => Some<StripContent>(new StripContent.Looks()),
@@ -248,6 +250,11 @@ internal sealed record DarkroomState(
     // --- [SOURCES]
 
     internal static IO<Unit> Write(RhinoDoc doc, Func<DarkroomView, DarkroomView> change) => ViewOf(doc).Write(new Commit<DarkroomView>("", view => change(view)));
+
+    internal static IO<T> PickingCamera<T>(RhinoDoc doc, IO<T> pick)
+        => (Scopes.Acquired(ViewOf(doc).Write(new Commit<DarkroomView>("", view =>
+                Fault.Unless(!view.PlacingCamera, RhinoReason.Taken, doc).Map(_ => view with { PlacingCamera = true }))),
+            _ => Write(doc, static view => view with { PlacingCamera = false })) >> pick).Bracket();
 
     private static StateSource<DarkroomView> ViewOf(RhinoDoc doc)
         => s_views.GetValue(doc, static target => Moded(target, StateSource.Held(new DarkroomView()), Ref(Option<(Guid Viewport, Guid Mode)>.None)));

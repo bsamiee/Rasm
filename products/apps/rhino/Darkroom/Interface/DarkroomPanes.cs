@@ -211,7 +211,7 @@ internal static class DarkroomPanes {
         Height = Sizing.Fill,
         Style = s_backdrop,
         Tier = Tier.Card,
-        Shown = static (room, session) => session.Panel != PanelState.Closed && room.Walled,
+        Shown = static (room, session) => session.Panel != PanelState.Closed && !room.View.PlacingCamera && room.Walled,
     };
 
     public static Pane<DarkroomState> Loupe { get; } = new(nameof(Loupe), new Place.Pointer { Offset = new Metric.Points(18f) },

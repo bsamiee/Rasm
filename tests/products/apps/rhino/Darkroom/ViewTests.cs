@@ -109,13 +109,15 @@ public sealed class ViewTests(Fixtures fixtures) {
                 Assert.True(viewport.GetFrustum(out double low, out double high, out _, out _, out double near, out _));
                 return (low, high, near);
             })
-            from plan in KeyPlanSnapshot.Read(Studio.Room(doc) with { Queue = queue })
-            select (bounds, plan, KeyPlanSnapshot.Held(doc))).OnMainThread);
+            let room = Studio.Room(doc) with { Queue = queue }
+            from plan in KeyPlanSnapshot.Read(room)
+            select (bounds, plan, KeyPlanSnapshot.Held(room))).OnMainThread);
 
         KeyPlanCamera chosen = Assert.Single(map.Cameras, camera => camera.Entry == west.Id);
         KeyPlanCamera live = Assert.Single(map.Cameras, camera => camera.Entry == east.Id);
         Assert.True(chosen.Position.X < live.Position.X);
         Assert.Equal(Some(map), held);
-        Assert.Equal(double.Atan2(frustum.high - frustum.low, 2 * frustum.near), live.HalfFov, 1e-5);
+        Assert.True(live.HorizontalAngle.IsSome);
+        Assert.Equal(double.Atan2(frustum.high, frustum.near) - double.Atan2(frustum.low, frustum.near), live.HorizontalAngle.IfNone(0d), 1e-5);
     }
 }
