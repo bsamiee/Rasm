@@ -54,8 +54,8 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string, prompt: stri
         'fork',
         Effect.gen(function* () {
             const config = yield* settings.current;
-            const write = (verdict: CaptureVerdict) =>
-                Effect.gen(function* () {
+            const write = Effect.fnUntraced(
+                function* (verdict: CaptureVerdict) {
                     const since = yield* memories.head(folder);
                     const agentType = yield* engine.agent.register({
                         name: Memories.agents.fork,
@@ -86,9 +86,12 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string, prompt: stri
                     const indexed = yield* memories.reindex(folder, { source: 'fork', since: Option.getOrUndefined(since) });
                     const changes = Memories.describe(indexed);
                     const notes = [...Option.toArray(changes), ...[...(reason === 'answer' ? [] : [`writer stopped on ${reason}`]), ...(indexed.failed ? Option.toArray(Memories.report(indexed)).map((report) => `index failed: ${report}`) : [])].map(Array.of)];
-                    yield* activity.report(Option.some(Option.match(changes, { onNone: () => Activity.Outcome.Skipped(), onSome: (held) => Activity.Outcome.Captured({ changes: held }) })));
+                    yield* activity.report(changes.pipe(Option.match({ onNone: () => Activity.Outcome.Skipped(), onSome: (held) => Activity.Outcome.Captured({ changes: held }) }), Option.some));
                     yield* Option.match(Activity.join(notes, ' — '), { onNone: () => Effect.void, onSome: (line) => activity.notice(['memory capture: ', ...line]) });
-                }).pipe(Effect.scoped, (effect) => activity.track('updating memory', effect));
+                },
+                Effect.scoped,
+                (effect) => activity.track('updating memory', effect),
+            );
             const judged = yield* model.forkJson({ prompt: JUDGE_PROMPT, ...(config.fork_effort !== 'session' && { effort: config.fork_effort }), schema: JudgeVerdict });
             const verdict = yield* Model.ForkParsed.$match(judged, {
                 Answered: ({ value }): Effect.Effect<Option.Option<typeof JudgeVerdict.Type>, HarnessError> => Effect.succeedSome(value),
@@ -123,10 +126,12 @@ const memoryFork = {
         const [engine, memories, settings] = yield* Effect.all([Engine, Memories, Settings]);
         const [config, touched, busy, turns, interactive, { isBackgroundEnabled }] = yield* Effect.all([settings.current, memories.wasTouchedThisTurn, memories.isInFlight('fork'), engine.turnCount, engine.isInteractive, engine.agent.limits]);
         const isEligible = config.fork_enabled && isBackgroundEnabled && !touched && !busy && turns > 0 && (interactive || config.fork_sync_headless);
-        yield* Option.map(
-            Option.filter(ownerPrompt, () => isEligible),
-            (prompt) => (interactive ? engine.detach('memory capture', runCaptureFlow(folder, prompt)) : runCaptureFlow(folder, prompt)),
-        ).pipe(Effect.transposeOption);
+        yield* isEligible
+            ? ownerPrompt.pipe(
+                  Option.map((prompt) => (interactive ? engine.detach('memory capture', runCaptureFlow(folder, prompt)) : runCaptureFlow(folder, prompt))),
+                  Effect.transposeOption,
+              )
+            : Effect.void;
     }),
 };
 

@@ -1,24 +1,19 @@
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Ui } from '@rasm/claude-harness/session/ui';
 import type { ThemeKey } from 'claude-code';
-import { Array, Cause, Clock, Context, Data, Effect, HashMap, Number, Option, Predicate, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Data, Effect, HashMap, Number, Option, Predicate, Stream, Struct, SubscriptionRef } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Label = (typeof LABELS)[number];
 type Line = readonly (string | { readonly text: string; readonly color: ThemeKey })[];
 type Mark = { readonly line: Line; readonly color: ThemeKey };
-type Outcome = Data.TaggedEnum<{
-    Captured: { readonly changes: Line };
-    Promoted: { readonly file: string };
-    Recalled: { readonly count: number };
-    Skipped: object;
-}>;
+type Outcome = Data.TaggedEnum<{ Captured: { readonly changes: Line }; Promoted: { readonly file: string }; Recalled: { readonly count: number }; Skipped: object }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LABELS = ['updating memory', 'dreaming'] as const;
-const RUNNING: ThemeKey = 'remember';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,14 +28,13 @@ const markOf = Outcome.$match({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const plain = (line: Line): string => line.map((run) => (Predicate.isString(run) ? run : run.text)).join('');
-const join = (lines: readonly Line[], separator: string): Option.Option<Line> => Array.match(lines, { onEmpty: Option.none<Line>, onNonEmpty: (held) => Option.some(Array.intersperse(held, [separator]).flat()) });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/state/activity', {
-    make: Effect.all([Engine, Ui, SubscriptionRef.make({ running: HashMap.empty<Label, number>(), last: Option.none<Outcome>(), notices: HashMap.empty<string, Line>() })]).pipe(
+    make: Effect.all([Engine, Ui, SecureRandom.SecureRandom, SubscriptionRef.make({ running: HashMap.empty<Label, number>(), last: Option.none<Outcome>(), notices: HashMap.empty<string, Line>() })]).pipe(
         Effect.map(
-            ([engine, ui, state]) =>
+            ([engine, ui, random, state]) =>
                 ({
                     track: <A, E, R>(label: Label, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
                         Effect.uninterruptibleMask((restore) =>
@@ -64,13 +58,8 @@ class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/state
                         ),
                     report: (last: Option.Option<Outcome>) => SubscriptionRef.update(state, (held) => ({ ...held, last })),
                     notice: (line: Line) =>
-                        Clock.currentTimeMillis.pipe(
-                            Effect.flatMap((now) =>
-                                SubscriptionRef.modify(state, (held) => {
-                                    const id = `${now}-${HashMap.size(held.notices)}`;
-                                    return [id, { ...held, notices: HashMap.set(held.notices, id, line) }] as const;
-                                }),
-                            ),
+                        random.uuidV7().pipe(
+                            Effect.tap((id) => SubscriptionRef.update(state, (held) => ({ ...held, notices: HashMap.set(held.notices, id, line) }))),
                             Effect.flatMap(ui.placed.place),
                             Effect.map(Struct.get('isPlaced')),
                             Effect.tapError((error) => Effect.logWarning('notice not placed', Cause.fail(error))),
@@ -78,7 +67,7 @@ class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/state
                             Effect.flatMap((isPlaced) => (isPlaced ? Effect.void : engine.deliver(Engine.Delivery.Transcript({ text: plain(line) })))),
                         ),
                     stream: SubscriptionRef.changes(state).pipe(
-                        Stream.map(({ running, last, notices }) => ({ marks: [...LABELS.filter((label) => HashMap.has(running, label)).map((text): Mark => ({ line: [text], color: RUNNING })), ...Option.toArray(Option.map(last, markOf))], notices })),
+                        Stream.map(({ running, last, notices }) => ({ marks: [...LABELS.filter((label) => HashMap.has(running, label)).map((text): Mark => ({ line: [text], color: 'remember' })), ...last.pipe(Option.map(markOf), Option.toArray)], notices })),
                         Stream.changes,
                     ),
                 }) as const,
@@ -87,7 +76,7 @@ class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/state
 }) {
     static readonly Outcome = Outcome;
     static readonly plain = plain;
-    static readonly join = join;
+    static readonly join = (lines: readonly Line[], separator: string): Option.Option<Line> => Array.match(lines, { onEmpty: Option.none<Line>, onNonEmpty: (held) => Option.some(Array.intersperse(held, [separator]).flat()) });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

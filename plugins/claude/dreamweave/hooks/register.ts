@@ -14,8 +14,7 @@ import { Settings } from '#/hooks/state/settings';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runs = (line: Parameters<typeof Activity.plain>[0], tone: Omit<Extract<Element, { readonly _tag: 'Text' }>, '_tag' | 'children'>): readonly Element[] =>
-    line.map((run): Element => (Predicate.isString(run) ? { _tag: 'Text', ...tone, children: run } : { _tag: 'Text', color: run.color, children: run.text }));
+const runs = (line: Parameters<typeof Activity.plain>[0], tone: Omit<Extract<Element, { readonly _tag: 'Text' }>, '_tag' | 'children'>): readonly Element[] => line.map((run): Element => (Predicate.isString(run) ? { _tag: 'Text', ...tone, children: run } : { _tag: 'Text', color: run.color, children: run.text }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -29,16 +28,8 @@ function register(on: On, options?: PluginOptions) {
             commands: dreamPass.commands,
             render: {
                 state: Activity.pipe(Effect.map(Struct.get('stream')), Stream.unwrap),
-                SessionMode: (_e, { marks }, next) =>
-                    Array.match(marks, {
-                        onEmpty: () => next(),
-                        onNonEmpty: (held) => Effect.map(next(), (modes): Element => ({ _tag: 'Box', gap: 1, children: [modes, ...held.map(({ line, color }): Element => ({ _tag: 'Text', children: runs(line, { color }) }))] })),
-                    }),
-                Placed: (e, { notices }, next) =>
-                    Option.match(HashMap.get(notices, e.props.id), {
-                        onNone: () => next(),
-                        onSome: (line) => Effect.succeed<Element>({ _tag: 'Text', italic: true, children: runs([`${e.props.plugin}: `, ...line], { dimColor: true }) }),
-                    }),
+                SessionMode: (_e, { marks }, next) => Array.match(marks, { onEmpty: () => next(), onNonEmpty: (held) => Effect.map(next(), (modes): Element => ({ _tag: 'Box', gap: 1, children: [modes, ...held.map(({ line, color }): Element => ({ _tag: 'Text', children: runs(line, { color }) }))] })) }),
+                Placed: (e, { notices }, next) => notices.pipe(HashMap.get(e.props.id), Option.match({ onNone: () => next(), onSome: (line) => Effect.succeed<Element>({ _tag: 'Text', italic: true, children: runs([`${e.props.plugin}: `, ...line], { dimColor: true }) }) })),
             },
             hooks: {
                 ...indexGuard.hooks,
@@ -54,7 +45,10 @@ function register(on: On, options?: PluginOptions) {
                             ),
                         ),
                     ),
-                'agent.report': (e, next) => Effect.flatMap(Memories, (memories) => (Option.isSome(memories.roleOf(e.subagentType)) ? Effect.as(memories.unregisterAgent(e.agentId), { consumed: e.subagentType }) : next(e))),
+                'agent.report': Effect.fnUntraced(function* (e, next) {
+                    const memories = yield* Memories;
+                    return yield* Option.match(memories.roleOf(e.subagentType), { onNone: () => next(e), onSome: () => Effect.as(memories.unregisterAgent(e.agentId), { consumed: e.subagentType }) });
+                }),
                 'turn.complete': Effect.fnUntraced(function* (e, next) {
                     const answer = yield* next(e);
                     const answered = Effect.gen(function* () {

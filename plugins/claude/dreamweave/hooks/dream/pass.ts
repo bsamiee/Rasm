@@ -177,7 +177,9 @@ const dreamPass = {
                             Match.when('where', () => Effect.succeed(dir)),
                             Match.when('undo', () =>
                                 Memories.use((m) => m.undoDream(dir)).pipe(
-                                    Effect.map((outcome) => Option.match(Memories.reverted(outcome), { onNone: () => Option.getOrElse(Memories.report(outcome), () => ''), onSome: (commit) => [`dream undo: reverted ${commit}`, ...Option.toArray(Option.map(Memories.describe(outcome), Activity.plain))].join(' — ') })),
+                                    Effect.map((outcome) =>
+                                        Option.match(Memories.reverted(outcome), { onNone: () => Option.getOrElse(Memories.report(outcome), () => ''), onSome: (commit) => [`dream undo: reverted ${commit}`, ...Memories.describe(outcome).pipe(Option.map(Activity.plain), Option.toArray)].join(' — ') }),
+                                    ),
                                 ),
                             ),
                             Match.when('now', () => Effect.map(consolidate(dir), ({ line }) => Activity.plain(line))),

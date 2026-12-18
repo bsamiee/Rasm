@@ -7,7 +7,7 @@ import { Memories } from '#/hooks/state/memories';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ITEM = /^(?<lead>[\t ]*[*+\-][\t ]+)(?<body>.*)$/v;
+const ITEM = /^[\t ]*[*+\-][\t ]+/v;
 const CONTINUATION = /^[\t ]+\S/v;
 const HEADING = /^#{1,6}[\t ]/v;
 const UNWORDED = /[\s\p{P}\p{S}]+/gv;
@@ -26,39 +26,56 @@ class Rule extends Schema.Opaque<Rule>()(
 
 const worded = (text: string) => text.replaceAll(UNWORDED, ' ').trim().toLowerCase();
 
-const place = (text: string, { anchor, line }: Pick<Rule, 'anchor' | 'line'>) =>
-    Result.gen(function* () {
-        const lines = text.split('\n');
-        const rule = yield* Result.liftPredicate(
-            line.trim(),
-            (held) => held !== '' && !held.includes('\n'),
-            () => 'the rule must be one line',
-        );
-        const [at, ...more] = lines.flatMap((held, row) => (held.trim() === anchor.trim() ? [row] : []));
-        const start = yield* at !== undefined && Array.isReadonlyArrayEmpty(more) ? Result.succeed(at) : Result.fail(`the anchor matches ${at === undefined ? 0 : more.length + 1} lines, name exactly one line of the file`);
-        const named = lines[start] ?? '';
-        const section = Array.takeWhile(lines.slice(start + 1), (held) => !HEADING.test(held));
-        const reach = HEADING.test(named) ? section : Array.takeWhile(section, (held) => ITEM.test(held) || held.trim() === '');
-        const first = ITEM.test(named) ? start : start + 1 + (yield* Result.fromOption(Array.findFirstIndex(reach, (held) => ITEM.test(held)), () => 'no list follows the anchor: name a heading whose section holds a list, the sentence a list follows, or one item of the list'));
-        const row = first + Array.takeWhile(lines.slice(first), (held) => ITEM.test(held) || CONTINUATION.test(held)).length;
-        const lead = ITEM.exec(lines[first] ?? '')?.groups?.['lead'] ?? '';
-        return Option.match(Array.findFirstIndex(lines, (held) => worded(ITEM.exec(held)?.groups?.['body'] ?? held) === worded(rule)), {
-            onSome: (present) => ({ text, row: present, isNew: false }),
-            onNone: () => ({ text: [...lines.slice(0, row), `${lead}${rule}`, ...lines.slice(row)].join('\n'), row, isNew: true }),
-        });
-    });
-
-const apply = Effect.fnUntraced(function* (rule: Pick<Rule, 'target' | 'anchor' | 'line'>) {
+const apply = Effect.fnUntraced(function* ({ target, anchor, line }: Pick<Rule, 'target' | 'anchor' | 'line'>) {
     const [engine, memories, activity, fs, path] = yield* Effect.all([Engine, Memories, Activity, FileSystem.FileSystem, Path.Path]);
-    const refuse = (detail: string) => Effect.fail(HarnessError.of({ _tag: 'Refused', event: 'tool.run', detail }, rule.target));
-    const read = yield* Effect.forEach(yield* memories.loadedFiles(rule.target), (file) => Effect.map(Effect.all([engine.files.stat(file), fs.readFileString(file)]), ([{ version }, text]) => ({ file, version, placed: place(text, rule) })), { concurrency: 'unbounded' });
-    const [found, ...rest] = Array.filterMap(read, ({ placed, ...held }) => Result.map(placed, (placement) => ({ ...held, ...placement })));
-    const refusals = read.flatMap(({ placed }) => (Result.isFailure(placed) ? [placed.failure] : []));
-    const placed = yield* found !== undefined && Array.isReadonlyArrayEmpty(rest) ? Effect.succeed(found) : refuse(found === undefined ? Array.match(refusals, { onEmpty: () => `this session loads no ${rule.target} file`, onNonEmpty: (held) => Array.dedupe(held).join('; ') }) : 'the anchor fits several loaded instruction files, name a line only one of them holds');
-    yield* placed.isNew ? engine.files.writeIf(placed.file, placed.text, placed.version) : Effect.void;
+    const refusal = (detail: string) => HarnessError.of({ _tag: 'Refused', event: 'tool.run', detail }, target);
+    const [[found, ...rest], refusals] = Array.separate(
+        yield* Effect.forEach(
+            yield* memories.loadedFiles(target),
+            (file) =>
+                Effect.map(Effect.all([engine.files.stat(file), fs.readFileString(file)]), ([{ version }, text]) =>
+                    Result.gen(function* () {
+                        const lines = text.split('\n');
+                        const rule = yield* Result.liftPredicate(
+                            line.trim(),
+                            (held) => worded(held) !== '' && !held.includes('\n'),
+                            () => 'the rule must be one line of words',
+                        );
+                        const [hit, ...more] = lines.flatMap((held, row) => (held.trim() === anchor.trim() ? [row] : []));
+                        const start = yield* hit !== undefined && Array.isReadonlyArrayEmpty(more) ? Result.succeed(hit) : Result.fail(`the anchor matches ${hit === undefined ? 0 : more.length + 1} lines, name exactly one line of the file`);
+                        const named = lines[start] ?? '';
+                        const section = Array.takeWhile(lines.slice(start + 1), (held) => !HEADING.test(held));
+                        const reach = HEADING.test(named) ? section : Array.takeWhile(section, (held) => ITEM.test(held) || held.trim() === '');
+                        const first =
+                            start +
+                            (yield* Result.fromOption(
+                                Array.findFirstIndex([named, ...reach], (held) => ITEM.test(held)),
+                                () => 'no list follows the anchor: name a heading whose section holds a list, the sentence a list follows, or one item of the list',
+                            ));
+                        const end = first + Array.takeWhile(lines.slice(first), (held) => ITEM.test(held) || CONTINUATION.test(held)).length;
+                        return yield* Option.match(
+                            Array.findFirstIndex(lines, (held) => worded(held) === worded(rule)),
+                            {
+                                onSome: (row) => Result.succeed({ file, row, write: Option.none() }),
+                                onNone: () =>
+                                    Result.map(
+                                        Result.fromNullishOr(version, () => `${path.basename(file)} carries no version to write against`),
+                                        (held) => ({ file, row: end, write: Option.some({ text: [...lines.slice(0, end), `${ITEM.exec(lines[first] ?? '')?.[0] ?? ''}${rule}`, ...lines.slice(end)].join('\n'), version: held }) }),
+                                    ),
+                            },
+                        );
+                    }),
+                ),
+            { concurrency: 'unbounded' },
+        ),
+    );
+    const placed = yield* found !== undefined && Array.isReadonlyArrayEmpty(rest)
+        ? Effect.succeed(found)
+        : Effect.fail(refusal(found === undefined ? Array.match(refusals, { onEmpty: () => `this session loads no ${target} file`, onNonEmpty: (held) => Array.dedupe(held).join('; ') }) : 'the anchor fits several loaded instruction files, name a line only one of them holds'));
+    yield* Option.map(placed.write, ({ text, version }) => Effect.flatMap(engine.files.writeIf(placed.file, text, version), ({ isSet }) => (isSet ? Effect.void : Effect.fail(refusal(`${path.basename(placed.file)} changed while the rule was placed, promote it again`))))).pipe(Effect.transposeOption);
     const at = `${path.join(path.basename(path.dirname(placed.file)), path.basename(placed.file))}:${placed.row + 1}`;
     yield* activity.report(Option.some(Activity.Outcome.Promoted({ file: at })));
-    return { at, file: placed.file, isNew: placed.isNew };
+    return { at, isNew: Option.isSome(placed.write) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -73,11 +90,11 @@ const promotion = {
             run: Effect.fnUntraced(
                 function* ({ stem, ...rule }: { readonly stem?: string | undefined } & Pick<Rule, 'target' | 'anchor' | 'line'>, e: Frozen<Args<'tool.run'>>) {
                     const memories = yield* Memories;
-                    const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
+                    const source = Option.getOrElse(yield* memories.agentRole(e.agentId), () => 'manual' as const);
                     const { at, isNew } = yield* apply(rule);
                     const removed = yield* Option.all({ held: Option.fromUndefinedOr(stem), folder: yield* memories.resolveRoot }).pipe(
                         Option.map(({ held, folder }) =>
-                            memories.removeTopic(folder, held, Option.getOrElse(role, () => 'manual' as const)).pipe(
+                            memories.removeTopic(folder, held, source).pipe(
                                 Effect.map((outcome) => [`removed ${held}.md`, ...Option.toArray(Memories.report(outcome))].join('\n')),
                                 Effect.catchReason('HarnessError', 'Refused', ({ detail }) => Effect.succeed(`${held}.md stays: ${detail ?? 'removal refused'}`)),
                             ),

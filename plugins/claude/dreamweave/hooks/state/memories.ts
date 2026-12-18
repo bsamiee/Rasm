@@ -31,7 +31,14 @@ const EMPTY_SURFACED = { turn: 0, loaded: HashMap.empty<string, Fingerprint>(), 
 const COUNTS = { insertions: { sign: '+', color: 'diffAdded' }, deletions: { sign: '-', color: 'diffRemoved' } } as const;
 const CHANGE_FORMS = {
     added: { verb: 'new', detail: ({ bytes }: { readonly bytes: number }): Line => [ByteSize.format(ByteSize.bytes(bytes))] },
-    modified: { verb: 'edited', detail: (counts: Record.ReadonlyRecord<keyof typeof COUNTS, number>): Line => Array.intersperse(Struct.keys(COUNTS).map((key) => ({ text: `${COUNTS[key].sign}${counts[key]}`, color: COUNTS[key].color })), ' ') },
+    modified: {
+        verb: 'edited',
+        detail: (counts: Record.ReadonlyRecord<keyof typeof COUNTS, number>): Line =>
+            Array.intersperse(
+                Struct.keys(COUNTS).map((key) => ({ text: `${COUNTS[key].sign}${counts[key]}`, color: COUNTS[key].color })),
+                ' ',
+            ),
+    },
     deleted: { verb: 'removed', detail: ({ bytes }: { readonly bytes: number }): Line => [ByteSize.format(ByteSize.bytes(bytes))] },
 } as const;
 
@@ -53,7 +60,7 @@ const fails = IndexRow.matchOrElse({ Finding: ({ severity }) => severity === 'er
 const stands = IndexRow.matchOrElse({ Finding: Function.constTrue, Refusal: Function.constTrue, Change: ({ held }) => held }, Function.constFalse);
 const joined = (parts: readonly string[], separator: string) => Array.match(parts, { onEmpty: Option.none<string>, onNonEmpty: (held) => Option.some(held.join(separator)) });
 
-class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), script: Schema.String, head: Schema.optionalKey(Schema.String), rows: Schema.optionalKey(Schema.Array(IndexRow)) })) {}
+class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), script: Schema.String, head: Schema.optionalKey(Schema.String), rows: IndexRow.pipe(Schema.Array, Schema.optionalKey) })) {}
 
 class RecallStats extends Schema.Opaque<RecallStats>()(Schema.Struct({ total: Schema.Finite, counts: Schema.Record(Schema.String, Schema.Finite) })) {}
 
@@ -70,7 +77,6 @@ const changesOf = ({ rows }: IndexOutcome) =>
         const line: Line = [`${CHANGE_FORMS[change.status].verb} ${change.stem} (`, ...Array.intersperse([CHANGE_FORMS[change.status].detail(change), ...blocked.map(Array.of)], [', ']).flat(), ')'];
         return { held: change.held, line, text: Activity.plain(line) };
     });
-const describe = (outcome: IndexOutcome): Option.Option<Line> => Activity.join(changesOf(outcome).map(Struct.get('line')), ', ');
 
 const make = Effect.gen(function* () {
     const [engine, store, activity, fs, path, spawner] = yield* Effect.all([Engine, Store, Activity, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
@@ -107,7 +113,7 @@ const make = Effect.gen(function* () {
         return root;
     });
     const resolveRoot = engine.autoMemory.pipe(
-        Effect.flatMap(({ isEnabled, directory }) => (isEnabled ? Effect.flatMap(Ref.get(rootRef), Option.match({ onSome: Effect.succeedSome, onNone: () => locateRoot(directory) })) : Effect.succeedNone)),
+        Effect.flatMap(({ isEnabled, directory }) => (isEnabled ? rootRef.pipe(Ref.get, Effect.flatMap(Option.match({ onSome: Effect.succeedSome, onNone: () => locateRoot(directory) }))) : Effect.succeedNone)),
         Effect.tapError((error) => Effect.logWarning('memory directory unresolved', Cause.fail(error))),
         Effect.orElseSucceed(Option.none<string>),
     );
@@ -197,7 +203,7 @@ const make = Effect.gen(function* () {
     }, Semaphore.withPermit(lock));
     const announce = (outcome: IndexOutcome) =>
         Ref.modify(announcedRef, (seen) => {
-            const fresh = changesOf(outcome).filter(({ held, text }) => !(held && HashSet.has(seen, text)));
+            const fresh = changesOf(outcome).filter(({ held, text }) => !held || !HashSet.has(seen, text));
             return [Activity.join(fresh.map(Struct.get('line')), ', '), HashSet.union(seen, HashSet.fromIterable(fresh.flatMap(({ held, text }) => (held ? [text] : []))))] as const;
         }).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (line) => activity.notice(['memory: ', ...line]) })));
     const reindex = (folder: string, { source, since }: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) =>
@@ -228,10 +234,7 @@ const make = Effect.gen(function* () {
             const [entries, script, stamp] = yield* Effect.all([listSnapshot(folder), scriptStamp, store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none<IndexStamp>))], { concurrency: 'unbounded' });
             return yield* stamp.pipe(
                 Option.filter((held) => held.script === script && SAME_SNAPSHOT(entries, held.entries)),
-                Option.match({
-                    onSome: ({ head, rows = [] }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: rows.some(fails), rows }), Effect.tap(announce)),
-                    onNone: () => reindex(folder, { source: 'manual' }),
-                }),
+                Option.match({ onSome: ({ head, rows = [] }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: rows.some(fails), rows }), Effect.tap(announce)), onNone: () => reindex(folder, { source: 'manual' }) }),
             );
         }),
         head: (folder: string) =>
@@ -341,24 +344,31 @@ const make = Effect.gen(function* () {
                 activeAgents,
                 HashMap.filter((held) => held !== role),
             ),
-        agentRole: Effect.fnUntraced(function* (agentId: string) {
-            const direct = HashMap.get(yield* Ref.get(activeAgents), agentId);
-            return yield* Option.match(direct, {
-                onSome: Effect.succeedSome,
-                onNone: () =>
-                    inFlight.pipe(
-                        Ref.get,
-                        Effect.flatMap((running) =>
-                            HashSet.size(running) === 0
-                                ? Effect.succeedNone
-                                : engine.agents.pipe(
-                                      Effect.map((listed) => Option.flatMap(Record.get(listed, agentId), ({ type }) => roleOf(type))),
-                                      Effect.tap((found) => Option.map(found, (role) => Ref.update(activeAgents, HashMap.set(agentId, role))).pipe(Effect.transposeOption)),
-                                  ),
-                        ),
-                    ),
-            });
-        }),
+        agentRole: (agentId: string | undefined) =>
+            Option.fromUndefinedOr(agentId).pipe(
+                Option.map(
+                    Effect.fnUntraced(function* (held: string) {
+                        const direct = HashMap.get(yield* Ref.get(activeAgents), held);
+                        return yield* Option.match(direct, {
+                            onSome: Effect.succeedSome,
+                            onNone: () =>
+                                inFlight.pipe(
+                                    Ref.get,
+                                    Effect.flatMap((running) =>
+                                        HashSet.size(running) === 0
+                                            ? Effect.succeedNone
+                                            : engine.agents.pipe(
+                                                  Effect.map((listed) => Option.flatMap(Record.get(listed, held), ({ type }) => roleOf(type))),
+                                                  Effect.tap((found) => Option.map(found, (role) => Ref.update(activeAgents, HashMap.set(held, role))).pipe(Effect.transposeOption)),
+                                              ),
+                                    ),
+                                ),
+                        });
+                    }),
+                ),
+                Effect.transposeOption,
+                Effect.map(Option.flatten),
+            ),
         withSingleFlight: <A, E, R>(role: AgentRole, effect: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E, R> =>
             Effect.uninterruptibleMask((restore) =>
                 Ref.modify(inFlight, (held) => (HashSet.has(held, role) ? ([false, held] as const) : ([true, HashSet.add(held, role)] as const))).pipe(Effect.flatMap((acquired) => (acquired ? restore(effect).pipe(Effect.asSome, Effect.ensuring(Ref.update(inFlight, HashSet.remove(role)))) : Effect.succeedNone))),
@@ -382,7 +392,7 @@ class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/state
     static readonly agents = AGENTS;
     static readonly isTopicFile = isTopicFile;
     static readonly report = ({ rows }: IndexOutcome): Option.Option<string> => joined(rows.flatMap(lineOf), '\n');
-    static readonly describe = describe;
+    static readonly describe = (outcome: IndexOutcome): Option.Option<Line> => Activity.join(changesOf(outcome).map(Struct.get('line')), ', ');
     static readonly reverted = ({ rows }: IndexOutcome): Option.Option<string> => Array.findFirst(rows, IndexRow.guards.Reverted).pipe(Option.map(Struct.get('commit')));
 }
 

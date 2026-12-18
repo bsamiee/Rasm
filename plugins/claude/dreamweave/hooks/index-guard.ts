@@ -56,9 +56,9 @@ const indexGuard = {
             run: Effect.fnUntraced(
                 function* ({ stem }: { readonly stem: string }, e: Frozen<Args<'tool.run'>>) {
                     const memories = yield* Memories;
-                    const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
+                    const source = Option.getOrElse(yield* memories.agentRole(e.agentId), () => 'manual' as const);
                     const folder = yield* Effect.flatMap(memories.resolveRoot, (root) => Effect.fromOption(root, () => HarnessError.of({ _tag: 'Refused', event: 'tool.run', detail: 'memory directory is not resolved' }, stem)));
-                    const outcome = yield* memories.removeTopic(folder, stem, Option.getOrElse(role, () => 'manual' as const));
+                    const outcome = yield* memories.removeTopic(folder, stem, source);
                     return { result: [`removed ${stem}.md`, ...Option.toArray(Memories.report(outcome))].join('\n') } satisfies ToolCallResult;
                 },
                 Effect.catchReason('HarnessError', 'Refused', ({ detail }) => Effect.succeed<ToolCallResult>({ deny: `memory_remove: ${detail ?? 'refused'}` })),
@@ -162,8 +162,7 @@ const indexGuard = {
             onError: (): EventResult<'tool.check'> => ({ decision: 'deny', reason: 'dreamweave: memory write guard failed' }),
             run: Effect.fnUntraced(function* (e: Frozen<Args<'tool.check'>>, next: NextOf<'tool.check'>) {
                 const [memories, path] = yield* Effect.all([Memories, Path.Path]);
-                const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
-                return yield* Option.match(role, {
+                return yield* Option.match(yield* memories.agentRole(e.agentId), {
                     onNone: () => next(e),
                     onSome: Effect.fnUntraced(function* () {
                         const filePath = decodeFilePathInput(e.input).pipe(Option.map(Struct.get('file_path')));
@@ -189,8 +188,7 @@ const indexGuard = {
                             const report = yield* (succeeded ? folder : Option.none<string>()).pipe(
                                 Option.map(
                                     Effect.fnUntraced(function* (held) {
-                                        const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
-                                        const reindex = memories.reindex(held, { source: Option.getOrElse(role, () => 'manual' as const) });
+                                        const reindex = memories.reindex(held, { source: Option.getOrElse(yield* memories.agentRole(e.agentId), () => 'manual' as const) });
                                         return Memories.report(yield* e.agentId === undefined ? memories.markTouched.pipe(Effect.andThen(reindex)) : reindex);
                                     }),
                                 ),
@@ -208,8 +206,7 @@ const indexGuard = {
             run: Effect.fnUntraced(function* (e: Frozen<Args<'tool.offer'>>, next: NextOf<'tool.offer'>) {
                 const [engine, memories] = yield* Effect.all([Engine, Memories]);
                 const own = e.provider.plugin === engine.plugin.name;
-                const active = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
-                return !own || Option.isSome(active) ? yield* next(e) : { isOffered: false };
+                return !own || Option.isSome(yield* memories.agentRole(e.agentId)) ? yield* next(e) : { isOffered: false };
             }),
         },
     },
