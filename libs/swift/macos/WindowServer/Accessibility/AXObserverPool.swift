@@ -23,6 +23,11 @@ package final class AXObserverSession: Sendable {
         let name: NSAccessibility.Notification
     }
 
+    package enum NotificationChange: Sendable {
+        case add
+        case remove
+    }
+
     private struct Registration: Sendable {
         let generation: UUID
         let context: CallbackRegistry<@Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void>.Registration
@@ -108,10 +113,15 @@ package final class AXObserverSession: Sendable {
 
         func add(_ target: Target, for id: UUID) -> AXError { queue.sync { install(target, for: id) } }
 
-        func add(_ targets: [Target], for id: UUID) async -> [NSAccessibility.Notification: AXError] {
+        func apply(_ change: NotificationChange, to targets: [Target], for id: UUID) async -> [NSAccessibility.Notification: AXError] {
             await withCheckedContinuation { continuation in
                 queue.async { [self] in
-                    let answers = Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, install(target, for: id)) })
+                    let operation: (Target, UUID) -> AXError =
+                        switch change {
+                        case .add: install(_:for:)
+                        case .remove: uninstall(_:for:)
+                        }
+                    let answers = Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, operation(target, id)) })
                     continuation.resume(returning: answers)
                 }
             }
@@ -166,15 +176,6 @@ package final class AXObserverSession: Sendable {
         }
 
         func remove(_ target: Target, for id: UUID) -> AXError { queue.sync { uninstall(target, for: id) } }
-
-        func remove(_ targets: [Target], for id: UUID) async -> [NSAccessibility.Notification: AXError] {
-            await withCheckedContinuation { continuation in
-                queue.async { [self] in
-                    let answers = Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, uninstall(target, for: id)) })
-                    continuation.resume(returning: answers)
-                }
-            }
-        }
 
         private func uninstall(_ target: Target, for id: UUID) -> AXError {
             let removed = delivery.state.withLock { current in
@@ -263,25 +264,16 @@ package final class AXObserverSession: Sendable {
         shared.withLock { $0?.registrations }?.add(Target(element: element, name: notification), for: id) ?? .invalidUIElementObserver
     }
 
-    package func addNotifications(_ notifications: [NSAccessibility.Notification], for element: AXUIElement) async -> [NSAccessibility.Notification: AXError] {
-        let unique = Array(OrderedSet(notifications))
-        return switch (unique.isEmpty, shared.withLock { $0?.registrations }) {
-        case (true, _): [:]
-        case (false, nil): Dictionary(uniqueKeysWithValues: unique.map { notification in (notification, .invalidUIElementObserver) })
-        case (false, let registrations?): await registrations.add(unique.map { notification in Target(element: element, name: notification) }, for: id)
-        }
-    }
-
     @discardableResult package func removeNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
         shared.withLock { $0?.registrations }?.remove(Target(element: element, name: notification), for: id) ?? .invalidUIElementObserver
     }
 
-    package func removeNotifications(_ notifications: [NSAccessibility.Notification], for element: AXUIElement) async -> [NSAccessibility.Notification: AXError] {
-        let unique = Array(OrderedSet(notifications))
-        return switch (unique.isEmpty, shared.withLock { $0?.registrations }) {
+    package func changeNotifications(_ change: NotificationChange, _ notifications: [NSAccessibility.Notification], for element: AXUIElement) async -> [NSAccessibility.Notification: AXError] {
+        let targets = OrderedSet(notifications).map { name in Target(element: element, name: name) }
+        return switch (targets.isEmpty, shared.withLock { $0?.registrations }) {
         case (true, _): [:]
-        case (false, nil): Dictionary(uniqueKeysWithValues: unique.map { notification in (notification, .invalidUIElementObserver) })
-        case (false, let registrations?): await registrations.remove(unique.map { notification in Target(element: element, name: notification) }, for: id)
+        case (false, nil): Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, .invalidUIElementObserver) })
+        case (false, let registrations?): await registrations.apply(change, to: targets, for: id)
         }
     }
 

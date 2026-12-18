@@ -8,25 +8,18 @@
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant bool labeled_isolines [[function_constant(0)]];
+constant bool print_dots [[function_constant(1)]];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void viewport_surface_hatch(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void viewport_surface_print(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
     const metal::texture2d<float, metal::access::read> shade [[texture(3)]],
     const constant shader_surface_print& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
-    output.write(viewport::surface_print(positions, normals, p, straight_luma(shade.read(p)), viewport::Surface_mark::hatch, settings.style, settings.cross, settings.paper, settings.ink), p);
-}
-
-[[kernel]] void viewport_surface_dots(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<float, metal::access::read> shade [[texture(3)]],
-    const constant shader_surface_print& settings [[buffer(0)]],
-    const uint2 p [[thread_position_in_grid]]) {
-    output.write(viewport::surface_print(positions, normals, p, straight_luma(shade.read(p)), viewport::Surface_mark::dots, settings.style, settings.cross, settings.paper, settings.ink), p);
+    const auto mark = print_dots ? viewport::Surface_mark::dots : viewport::Surface_mark::hatch;
+    output.write(viewport::surface_print(positions, normals, p, straight_luma(shade.read(p)), mark, settings.style, settings.cross, settings.paper, settings.ink), p);
 }
 
 [[kernel]] void viewport_reference_grid(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

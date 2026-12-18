@@ -25,9 +25,7 @@ struct Standing: Sendable {
         let risen = after.stack.indexed().filter { _, window in window.ownerPID == target }
         return after.stack.indexed().filter { rank, window in
             window.ownerPID != target
-                && stood[window.id].map { before in
-                    risen.contains { above, riser in above < rank && riser.bounds.intersects(window.bounds) && (stood[riser.id] ?? reach) > before }
-                } == true
+                && stood[window.id].map { before in risen.contains { above, riser in above < rank && riser.bounds.intersects(window.bounds) && (stood[riser.id] ?? reach) > before } } == true
         }.map { _, window in window.id }
     }
 
@@ -119,7 +117,7 @@ extension Standing {
         let (signals, signal) = AsyncStream<Bool>.makeStream()
         signal.yield(watched.isEmpty)
         let reads = signals.map { @Sendable last in (read: Result { () throws(AutomationError) -> Self in try Self() }, last: last) }
-        return try await withTaskGroup(of: Void.self) { group in
+        return try await withDiscardingTaskGroup { group in
             group.addTask {
                 switch reorders {
                 case .success(let events)?:

@@ -235,8 +235,8 @@ extension ApplicationSession {
         case let observer?:
             let added = sessionNotifications.filter(adding.contains)
             let removed = sessionNotifications.filter { name in removing.contains(name) && (steps == 0 || name == .mainThreadIdle) }
-            let additions = await observer.addNotifications(added, for: target)
-            let removals = await observer.removeNotifications(removed, for: target)
+            let additions = await observer.changeNotifications(.add, added, for: target)
+            let removals = await observer.changeNotifications(.remove, removed, for: target)
             additions.forEach { notification, answer in
                 switch answer {
                 case .success, .notificationAlreadyRegistered:

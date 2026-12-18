@@ -29,9 +29,10 @@ public struct ViewportSurfaceStyle: Sendable {
     private let zebra: any MTLComputePipelineState
 
     public static func prepare(using library: PipelineLibrary) async throws(RenderingError) -> Self {
-        try await Self(
-            hatch: library.computePipeline(functionName: "viewport_surface_hatch", reflection: PipelineLibrary.bindingReflection),
-            dots: library.computePipeline(functionName: "viewport_surface_dots", reflection: PipelineLibrary.bindingReflection),
+        let print = "viewport_surface_print"
+        return try await Self(
+            hatch: library.computePipeline(functionName: print, constantValues: [1: .bool(false)], reflection: PipelineLibrary.bindingReflection),
+            dots: library.computePipeline(functionName: print, constantValues: [1: .bool(true)], reflection: PipelineLibrary.bindingReflection),
             grid: library.computePipeline(functionName: "viewport_reference_grid", reflection: PipelineLibrary.bindingReflection),
             isolines: library.computePipeline(functionName: "viewport_isoline_band", constantValues: [0: .bool(false)], reflection: PipelineLibrary.bindingReflection),
             labeledIsolines: library.computePipeline(functionName: "viewport_isoline_band", constantValues: [0: .bool(true)], reflection: PipelineLibrary.bindingReflection),
@@ -45,14 +46,14 @@ public struct ViewportSurfaceStyle: Sendable {
         _ surface: ViewportSurfaces, shade: any MTLTexture, style: Print, spacing: Float, angle: Float, paper: SIMD4<Float>, ink: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
         let pitch = max(1, spacing)
-        let (stage, label, controls, stroke): (any MTLComputePipelineState, String, SIMD4<Float>, SIMD2<Float>) =
+        let (stage, controls, stroke): (any MTLComputePipelineState, SIMD4<Float>, SIMD2<Float>) =
             switch style {
             case .hatch(let wobble, let threshold, let share, let softness):
-                (hatch, "viewport_surface_hatch", SIMD4(pitch, angle, min(max(0, wobble), 0.45), min(max(0, threshold), 1)), SIMD2(min(max(0, share), 0.5), max(0, softness)))
-            case .dots(let contrast, let maximumRadius): (dots, "viewport_surface_dots", SIMD4(pitch, angle, max(0, contrast), min(max(0, maximumRadius), 0.707107)), .zero)
+                (hatch, SIMD4(pitch, angle, min(max(0, wobble), 0.45), min(max(0, threshold), 1)), SIMD2(min(max(0, share), 0.5), max(0, softness)))
+            case .dots(let contrast, let maximumRadius): (dots, SIMD4(pitch, angle, max(0, contrast), min(max(0, maximumRadius), 0.707107)), .zero)
             }
         let settings = SurfacePrintRecord(style: controls, paper: paper, ink: ink, cross: stroke)
-        try graph.encode(viewportComputePass(stage, to: target, from: surface.textures + [shade], uniforms: .value(settings), device: graph.commandQueue.device), label: label)
+        try graph.encode(viewportComputePass(stage, to: target, from: surface.textures + [shade], uniforms: .value(settings), device: graph.commandQueue.device))
     }
 
     public func referenceGrid(
