@@ -478,7 +478,6 @@ internal static class EffectRows {
             Selected = Some<Field<DarkroomState>>(new Field<DarkroomState, Seq<Key>>(opened)),
             Face = (room, effect) => {
                 bool open = room.View.Open.Exists(id => id == effect.Id);
-                Option<string> range = effect.Kind.Main.Bind(main => PicturePart.Range(effect, main.Key, snapshot.Format));
                 string power = DarkroomWords.Write(culture, effect.On ? "Picture.ToggleOff" : "Picture.ToggleOn", ("effect", effect.Kind.Name));
                 string disclosure = DarkroomWords.Write(culture, open ? "Picture.Shut" : "Picture.Open");
                 IO<Unit> ToggleSettings(Effect held)
@@ -491,7 +490,7 @@ internal static class EffectRows {
                 Option<Operation<Effect>> vary = effect.Kind.Main.Filter(main => PicturePart.Offers(effect, main.Key)).Map(main => Variation(room, effect.Id, main.Key));
                 Seq<View> actions = (test.ToSeq() + vary.ToSeq()).Map<View>(command => new View.Layers(Form.Button(
                     new Operation<DarkroomState>(_ => command.Effect(effect)) { Icon = command.Icon, Help = command.Name }, snapshot)) {
-                    Style = new(open || range.IsSome ? None : Some(StyleRole.Actions)),
+                    Style = new(open ? None : Some(StyleRole.Actions)),
                 });
                 Key title = EffectNameKey(effect);
                 Fraction ink = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f);
@@ -521,13 +520,15 @@ internal static class EffectRows {
                             Style = new(None) { Opacity = ink },
                         }),
                     }),
-                    Value = strength.Filter(_ => range.IsNone).Map(main => main.Open(new Parameter(main, effect, label, actions)) with {
-                        Steps = Samples(room, effect, main.Key),
+                    Value = strength.Map(main => {
+                        Property<Effect, (double First, double Second)> pair = PicturePart.Endpoints(main);
+                        return pair.Read(effect).IsSome
+                            ? Endpoints(pair, Slider.Strength, label, actions)
+                            : main.Open(new Parameter(main, effect, label, actions)) with { Steps = Samples(room, effect, main.Key) };
                     }),
                     Presentation = Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts => {
                         View bar = parts.Value.IfNone(() => new View.Flex(PhysicalAxis.Horizontal, [
                             .. label, new View.Layers().Stretched(PhysicalAxis.Horizontal), .. actions,
-                            .. range.Map<View>(static text => new View.Text(text) { Role = TypeRole.Value }).ToSeq(),
                         ]) { Align = UnitPoint.Leading, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } });
                         View chevron = new View.Layers {
                             Style = new(StyleRole.Chevron) { States = open ? [StyleState.Chosen] : [] },
@@ -681,6 +682,12 @@ internal static class EffectRows {
             Emphasis = Emphasis.Destructive,
         };
 
+    private static Field<Effect, (double First, double Second)> Endpoints(Property<Effect, (double First, double Second)> pair,
+        Slider kind, Seq<View> label = default, Seq<View> actions = default)
+        => new(pair) {
+            Control = new FieldForm<(double First, double Second)>.Drawn(bound => Track(bound, kind, label, actions: actions) with { Ends = true }),
+        };
+
     private sealed record Parameter(Property<Effect> Property, Effect Effect, Seq<View> Label = default,
         Seq<View> Actions = default, Option<Field<Effect>> Field = default) : IShapeReader<Field<Effect>> {
         public Field<Effect> Read<T>() where T : notnull
@@ -717,8 +724,7 @@ internal static class EffectRows {
             Seq<Group<Effect>> derived = Group.Derived<T>().Map(group => Fields(group.Under<Effect>(
                     static held => held is Effect<T> own ? Some(own.State) : None,
                     static (held, state) => held is Effect<T> own ? own with { State = state } : Fault.Of(DarkroomReason.Missing, held.Id)))).Strict();
-            Option<Key> primary = Room.Bind(room => effect.Kind.Main.Filter(member =>
-                PicturePart.Range(effect, member.Key, RhinoQuantities.Of(room.Document)).IsNone).Map(static member => member.Key));
+            Option<Key> primary = Room.Bind(_ => effect.Kind.Main.Map(static member => member.Key));
             bool Main(Row<Effect> row) => primary.IsSome && row.Key == primary;
             bool bloom = Room.IsSome && effect is Effect<Bloom>;
             Seq<Group<Effect>> other = derived.Map(group => group with { Rows = group.Rows.Filter(row => !Main(row)).Strict() })
@@ -795,8 +801,11 @@ internal static class EffectRows {
                     Key setting = field.Property.Key;
                     bool hue = (effect is Effect<SelectiveColor> or Effect<HueIsolation> && setting == s_range) || (effect is Effect<HueCurveGrade> && setting == s_curves);
                     bool vary = PicturePart.Offers(effect, setting);
-                    bool Active(Effect held) => PicturePart.Range(held, setting, RhinoQuantities.Of(room.Document)).IsSome;
+                    Property<Effect, (double First, double Second)> pair = PicturePart.Endpoints(field.Property);
+                    bool Active(Effect held) => pair.Read(held).IsSome;
+                    bool paired = vary && Active(effect);
                     Field<Effect> control = field switch {
+                        _ when paired => Endpoints(pair, Slider.Setting) with { Name = field.Name, Folded = field.Folded, Actions = field.Actions },
                         Field<Effect, Option<float>> threshold when effect is Effect<Bloom> && setting == s_threshold.Key => threshold with {
                             Control = new FieldForm<Option<float>>.Drawn(bound => new View.Flex(PhysicalAxis.Horizontal, [
                                 new Toggle(bound.Focused(static stops => Some(stops.IsSome), static (_, on) => Some(0f).Filter(_ => on))) {
@@ -813,12 +822,10 @@ internal static class EffectRows {
                             Name = DarkroomWords.Write(LocalText.Culture, "Picture.Spread"),
                             Control = new FieldForm<ShortSideLength>.Drawn(Spread),
                         },
-                        _ when vary && Active(effect) && setting is Key.Path { Segments: var path } && path.Last == Some(s_value)
-                            => field.Property.Open(new Paired<T>(field, path.Take(path.Count - 1))),
                         _ => field.Property.Open(new Parameter(field.Property, effect, Field: field)),
                     };
                     return control with {
-                        Steps = Samples(room, effect, setting),
+                        Steps = paired ? None : Samples(room, effect, setting),
                         Action = hue
                             ? Some<(Command<Effect>, Func<Effect, bool>)>((Tool(room, DarkroomWords.Write(LocalText.Culture,
                                 "Picture.PickHue"), new PictureTool.HuePick(effect.Id, setting)),
@@ -830,7 +837,6 @@ internal static class EffectRows {
 
         private static readonly Key s_range = Property.Of(static (SelectiveColor state) => state.Range).Key;
         private static readonly Key s_curves = Property.Of(static (HueCurveGrade state) => state.Curves).Key;
-        private static readonly Key s_value = Property.Of(static (Varying<float> state) => state.Value).Key;
 
         private static Bar<float> Spread(Bound<ShortSideLength> bound)
             => Track(bound.Focused(static size => Some<float>(size),
@@ -852,17 +858,6 @@ internal static class EffectRows {
                     Field<CoverageLayer> or Display<CoverageLayer> or Command<CoverageLayer> => row,
                 }),
             };
-    }
-
-    private sealed record Paired<T>(Field<Effect> Field, Seq<Key> Parent) : IShapeReader<Field<Effect>> where T : class, IEffect<T> {
-        public Field<Effect> Read<TValue>() where TValue : notnull {
-            Property<T, Varying<TValue>> owner = Property.Of<T, Varying<TValue>>(Parent);
-            return new Field<Effect, Varying<TValue>>(owner.Under<Effect>(
-                static held => held is Effect<T> own ? Some(own.State) : None,
-                static (held, state) => held is Effect<T> own ? own with { State = state } : Fault.Of(DarkroomReason.Missing, held.Id))) {
-                Name = Field.Name, Folded = Field.Folded, Actions = Field.Actions,
-            };
-        }
     }
 
     public static Fin<Effect> AppliedHue(Effect effect, Vector3 linearLight)

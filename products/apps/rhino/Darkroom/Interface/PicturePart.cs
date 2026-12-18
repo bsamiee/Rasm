@@ -216,20 +216,11 @@ internal static class PicturePart {
                 VaryBy.Place,
         }).IfNone(() => ScatterSettings(effect, slots.Value.Key).Exists(field => field.Read(effect).Exists(static value => value is not 0f)) ? VaryBy.Unlike : VaryBy.Place);
 
-    internal static Option<string> Range(Effect effect, Key setting, QuantityFormat format) => BoundSettings(effect, setting).Bind(slots => Range(effect, slots, format));
-
-    private static Option<string> Range(Effect effect, Variation slots, QuantityFormat format) {
-        Seq<CoverageLayer> layers = Layers(effect, slots);
-        return (KeysAt(effect, slots.Value.Key).Map(static keys => (keys.Points[0].Value, keys.Points[keys.Points.Count - 1].Value))
-            || (from layer in layers.Head
-                from end in Number(slots.Value, effect)
-                let start = end * Lower(effect, slots, layers)
-                select Reversed(layer, slots) ? (end, start) : (start, end)))
-            .Map(ends => {
-                Scale scale = ScaleOf(slots.Value, effect);
-                return DarkroomWords.Write(LocalText.Culture, "Vary.Range", ("low", format.Write(scale.Notation, ends.Item1)), ("high", format.Write(scale.Notation, ends.Item2)));
-            });
-    }
+    private static Option<string> Range(Effect effect, Variation slots, QuantityFormat format)
+        => EndValues(effect, slots).Map(ends => {
+            Scale scale = ScaleOf(slots.Value, effect);
+            return DarkroomWords.Write(format.Culture, "Vary.Range", ("low", format.Write(scale.Notation, ends.First)), ("high", format.Write(scale.Notation, ends.Second)));
+        });
 
     internal static Fin<Effect> Switched(Effect effect, Key setting, VaryBy mode, Option<UnitsNet.Length> spotDepth, Option<NodaTime.Duration> duration = default)
         => from slots in BoundSettings(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
@@ -293,8 +284,6 @@ internal static class PicturePart {
             .Map(static layer => float.Min((float)layer.Response.At(Fraction.MinValue), (float)layer.Response.At(Fraction.MaxValue))).IfNone(0.1f));
 
     private static bool Reversed(CoverageLayer layer, Variation slots) => layer.Inverted != (slots.Follows.IsNone && layer.Response.At(Fraction.MinValue) > layer.Response.At(Fraction.MaxValue));
-
-    private static bool Reversed(Effect effect, Key setting) => BoundSettings(effect, setting).Exists(slots => Layers(effect, slots).Head.Exists(layer => Reversed(layer, slots)));
 
     private static Fin<Effect> Covered(Effect effect, Variation slots, Option<CoverageLayer> prior, CoverageSource source)
         => slots.Follows.IsSome
@@ -517,51 +506,62 @@ internal static class PicturePart {
 
     private static Property<DarkroomState, double> Endpoint(Guid id, Key setting, int index)
         => EffectValue(id, setting.Under(new Key.Ordinal((uint)index)), index is 0 ? "A" : "B", Scale.Free,
-            effect => EndValues(effect, setting).Map(pair => (index is 0) != Reversed(effect, setting) ? pair.Start : pair.End),
-            (effect, value) => WrittenEnd(effect, setting, index, value)) with {
+            effect => BoundSettings(effect, setting).Bind(slots => EndValues(effect, slots)).Map(pair => index is 0 ? pair.First : pair.Second),
+            (effect, value) => from slots in BoundSettings(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
+                               from prior in EndValues(effect, slots).ToFin(Fault.Of(UIReason.Unfit, setting))
+                               from next in WrittenEnds(effect, slots, index is 0 ? (value, prior.Second) : (prior.First, value))
+                               select next) with {
             Domain = room => new Domain<double>.Measured(room.Stack.Find(id).Bind(effect => BoundSettings(effect, setting)
                 .Map(slots => ScaleOf(slots.Value, effect))).IfNone(Scale.Free)),
         };
 
-    private static Option<(double Start, double End)> EndValues(Effect effect, Key setting)
-        => Keys(effect, setting).Match<Option<(double Start, double End)>>(
-            Some: static keys => Some((keys.Points[0].Value, keys.Points[keys.Points.Count - 1].Value)),
-            None: () => BoundSettings(effect, setting).Bind(slots => Number(slots.Value, effect).Map(high => (high * Lower(effect, slots, Layers(effect, slots)), high))));
+    internal static Property<Effect, (double First, double Second)> Endpoints(Property<Effect> member)
+        => new(member.Key, member.Name, effect => BoundSettings(effect, member.Key).Bind(slots => EndValues(effect, slots))) {
+            Domain = effect => new Domain<(double First, double Second)>.Measured(ScaleOf(member, effect)),
+            Write = Some<Func<Effect, (double First, double Second), Fin<Effect>>>((effect, ends) =>
+                BoundSettings(effect, member.Key).ToFin(Fault.Of(DarkroomReason.Missing, member.Key)).Bind(slots => WrittenEnds(effect, slots, ends))),
+        };
+
+    private static Option<(double First, double Second)> EndValues(Effect effect, Variation slots) {
+        Seq<CoverageLayer> layers = Layers(effect, slots);
+        return KeysAt(effect, slots.Value.Key).Map(static keys => (First: keys.Points[0].Value, Second: keys.Points[keys.Points.Count - 1].Value))
+            || (from layer in layers.Head
+                from end in Number(slots.Value, effect)
+                let start = end * Lower(effect, slots, layers)
+                select Reversed(layer, slots) ? (end, start) : (start, end));
+    }
 
     private static string EndText(DarkroomState room, Effect effect, Key setting, bool first)
         => (from slots in BoundSettings(effect, setting)
-            from ends in EndValues(effect, setting)
-            let inverted = Reversed(effect, setting)
-            select Said(slots.Value, effect, first != inverted ? ends.Start : ends.End, RhinoQuantities.Of(room.Document))).IfNone(setting.Identifier);
+            from ends in EndValues(effect, slots)
+            select Said(slots.Value, effect, first ? ends.First : ends.Second, RhinoQuantities.Of(room.Document))).IfNone(setting.Identifier);
 
-    private static Fin<Effect> WrittenEnd(Effect effect, Key setting, int index, double value)
-        => Keys(effect, setting).Match(
-            Some: keys => {
-                int end = index is 0 ? 0 : keys.Points.Count - 1;
-                Seq<MotionKey> points = keys.Points.Map((point, at) => at == end ? point with { Value = value } : point).Strict();
-                return effect with {
-                    Motions = effect.Motions.Map(motion => motion.Setting == setting ? motion with { Curve = keys with { Points = points } } : motion).Strict(),
-                };
+    private static Fin<Effect> WrittenEnds(Effect effect, Variation slots, (double First, double Second) ends)
+        => KeysAt(effect, slots.Value.Key).Match(
+            Some: keys => effect with {
+                Motions = effect.Motions.Map(motion => motion.Setting == slots.Value.Key
+                    ? motion with { Curve = keys with { Points = keys.Points.Map((point, index) => index switch {
+                        0 => point with { Value = ends.First },
+                        var at when at == keys.Points.Count - 1 => point with { Value = ends.Second },
+                        _ => point,
+                    }).Strict() } }
+                    : motion).Strict(),
             },
-            None: () => from slots in BoundSettings(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
-                        from pair in EndValues(effect, setting).ToFin(Fault.Of(UIReason.Unfit, setting))
-                        let inverted = Reversed(effect, setting)
-                        let start = (index is 0) != inverted ? value : pair.Start
-                        let end = (index is 0) != inverted ? pair.End : value
-                        from changed in Amplitudes(effect, slots, start, end)
-                        select changed);
+            None: () => Amplitudes(effect, slots, ends.First, ends.Second));
 
     private static Fin<Effect> Amplitudes(Effect effect, Variation slots, double start, double end) {
         bool reversed = double.Abs(start) > double.Abs(end);
         double high = reversed ? start : end;
         float share = high is 0d ? 0f : (float)((reversed ? end : start) / high);
         return from changed in slots.Value.Changed(effect, _ => high).ToFin(Fault.Of(UIReason.Unfit, slots.Value.Key)).Bind(identity)
-               let layers = new Coverage(Layers(changed, slots).Map(layer => layer with { Inverted = layer.Inverted != reversed }))
+               let layers = Layers(changed, slots)
+               let invert = layers.Head.Exists(layer => Reversed(layer, slots) != reversed)
                from varied in slots.Least.Match(
-                   Some: least => least.Written(changed, share).Bind(next => Put(next, slots, layers)),
+                   Some: least => least.Written(changed, share).Bind(next => Put(next, slots,
+                       new Coverage(layers.Map(layer => layer with { Inverted = layer.Inverted != invert })))),
                    None: () => Fault.Unless(share >= 0f, UIReason.Range, share)
-                       .Bind(_ => Curve(share)).Bind(response => Put(changed, slots, new Coverage(layers.Layers.Map(layer =>
-                           layer with { Response = response, Inverted = Reversed(layer, slots) })))))
+                       .Bind(_ => Curve(share)).Bind(response => Put(changed, slots, new Coverage(layers.Map(layer =>
+                           layer with { Response = response, Inverted = reversed })))))
                select varied;
     }
 
