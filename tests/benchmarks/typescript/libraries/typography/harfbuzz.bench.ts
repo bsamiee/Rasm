@@ -11,9 +11,9 @@ import { passage } from '#/passage';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SCRIPTS = {
-    latin: { font: '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2', text: 'latin', order: Order.Number },
-    naskh: { font: '@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2', text: 'persian', order: Order.flip(Order.Number) },
-    nastaliq: { font: '@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2', text: 'persian', order: Order.flip(Order.Number) },
+    latin: { font: import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'), text: 'latin', order: Order.Number },
+    naskh: { font: import.meta.resolve('@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2'), text: 'persian', order: Order.flip(Order.Number) },
+    nastaliq: { font: import.meta.resolve('@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2'), text: 'persian', order: Order.flip(Order.Number) },
 } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,7 +24,7 @@ describe('harfbuzzjs', () => {
     });
 
     it('Latin, Naskh, and Nastaliq shaping', async ({ bench }) => {
-        const fonts = await Effect.runPromise(Effect.all(Record.map(SCRIPTS, ({ font }) => Face.open(Face.Source.make({ data: readFileSync(new URL(import.meta.resolve(font))) })))).pipe(Effect.provide(Layer.provideMerge(Face.layer(3), Digest.layerWebCrypto))));
+        const fonts = await Effect.runPromise(Effect.all(Record.map(SCRIPTS, ({ font }) => Face.open(Face.Source.make({ data: readFileSync(new URL(font)) })))).pipe(Effect.provide(Layer.provideMerge(Face.layer(3), Digest.layerWebCrypto))));
         const buffer = new Buffer();
         await Workload.measure(
             bench,

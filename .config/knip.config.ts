@@ -1,10 +1,12 @@
 import { globSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
-import { readCachedProjectGraph } from '@nx/devkit';
+import { escapeGlob, readCachedProjectGraph } from '@nx/devkit';
+import { globWithWorkspaceContext } from '@nx/devkit/internal';
 import { Mod } from '@rasm/claude-harness/plugin/mod';
 import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
 import { NxWorkspace } from '@rasm/nx/workspace';
+import { Manifest } from '@rasm/web-extension/manifest';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
 import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
@@ -17,7 +19,6 @@ import ts from 'typescript';
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
 const DECLARATIONS = /\bd\.[cm]?ts\b/v;
 const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
-const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.nx', '.venv', 'assets', 'dist', 'target', '.build', '.tmp', 'DerivedData', 'TestResults']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -47,25 +48,28 @@ export default defineConfig(() =>
     Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const top = dirname(import.meta.dirname);
-        const suffixes = { manifests: Mod.manifest, packages: 'package.json', hostings: 'hosting.config.ts', tsconfigs: 'tsconfig.json', vitestConfigs: 'vitest.config.ts', corpora: 'fixtures/README.md', manifestTypes: 'package.d.json.ts' } as const;
-        const [nxConfig, { pnpmfile }] = yield* Effect.all(
+        const suffixes = { manifests: Mod.manifest, extensionManifests: Manifest.file, packages: 'package.json', hostings: 'hosting.config.ts', tsconfigs: 'tsconfig.json', vitestConfigs: 'vitest.config.ts', corpora: 'fixtures/README.md', manifestTypes: 'package.d.json.ts' } as const;
+        const [nxConfig, { pnpmfile }, tracked] = yield* Effect.all(
             [
                 fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)),
                 fs.readFileString(join(top, 'pnpm-workspace.yaml')).pipe(
                     Effect.flatMap((text) => Effect.fromResult(Yaml.parse(text))),
                     Effect.flatMap(decodePnpmWorkspace),
                 ),
+                Effect.promise(() =>
+                    globWithWorkspaceContext(
+                        top,
+                        Record.values(suffixes).map((file) => `**/${file}`),
+                    ),
+                ),
             ],
             { concurrency: 'unbounded' },
         );
-        const tracked = globSync(
-            Record.values(suffixes).map((file) => `**/${file}`),
-            { cwd: top, exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) },
-        );
-        const { manifests, packages, hostings, tsconfigs, vitestConfigs, corpora, manifestTypes } = Record.map(suffixes, (suffix) => tracked.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
+        const { manifests, extensionManifests, packages, hostings, tsconfigs, vitestConfigs, corpora, manifestTypes } = Record.map(suffixes, (suffix) => tracked.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
         const typescript = Array.findFirst(nxConfig.plugins, (entry) => (Predicate.isObject(entry) && entry.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(entry.options) : Option.none()));
         const roots = new Set(packages.map(dirname));
         const tsconfigRoots = new Set(tsconfigs.map(dirname));
+        const workspaceOf = (root: string): string => (root === '.' || roots.has(root) ? root : workspaceOf(dirname(root)));
         const benchmarkInputs = corpora
             .map(dirname)
             .filter((at) => roots.has(dirname(at)))
@@ -88,16 +92,20 @@ export default defineConfig(() =>
                 }),
             { concurrency: 'unbounded' },
         );
-        const extensions = yield* Effect.filterMapEffect(roots, (root) => chromeExtension.entries(join(top, root)).pipe(Effect.map((sources) => Result.fromOption(sources, Function.constVoid).pipe(Result.map((found) => [root, { entry: found.map((source) => relative(join(top, root), source)) }] as const)))), {
-            concurrency: 'unbounded',
-        });
+        const extensions = yield* Effect.filterMapEffect(
+            extensionManifests,
+            (file) => {
+                const owner = workspaceOf(dirname(file));
+                return chromeExtension.entries(join(top, dirname(file))).pipe(Effect.map((sources) => Result.fromOption(sources, Function.constVoid).pipe(Result.map((found) => [owner, { entry: found.map((source) => relative(join(top, owner), source)) }] as const))));
+            },
+            { concurrency: 'unbounded' },
+        );
         // TypeScript resolves a JSON import to its `.d.json.ts`, and knip to the JSON file
         const typedManifests = manifestTypes.map((file): readonly [string, { readonly entry: string[] }] => [dirname(file), { entry: [suffixes.manifestTypes] }]);
         const webApps = hostings
             .map(dirname)
             .filter((root) => roots.has(root))
             .map((root): readonly [string, { readonly entry: string[] }] => [root, { entry: ['server/main.ts'] }]);
-        const workspaceOf = (root: string): string => (root === '.' || roots.has(root) ? root : workspaceOf(dirname(root)));
         const graph = yield* Effect.try({ try: () => readCachedProjectGraph(), catch: (cause) => new Cause.UnknownError(cause, 'knip reads the project graph Nx caches when it runs this target') });
         const consumed = Array.groupBy(
             Record.values(graph.nodes)
@@ -123,7 +131,7 @@ export default defineConfig(() =>
             ({ data: { root, targets = {} } }) =>
                 Effect.all({
                     named: packagesOf(Record.values(targets).flatMap(({ outputs = [] }) => outputs.filter((output) => DECLARATIONS.test(output)).flatMap((output) => globSync(output.replace('{workspaceRoot}/', '').replaceAll('{projectRoot}', root), { cwd: top })))),
-                    imported: packagesOf(globSync(`${root}/**/*.{ts,tsx,mts,cts}`, { cwd: top, exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) })),
+                    imported: Effect.promise(() => globWithWorkspaceContext(top, [`${escapeGlob(root)}/**/*.{ts,tsx,mts,cts}`])).pipe(Effect.flatMap(packagesOf)),
                     declared: fs.readFileString(join(top, root, 'package.json')).pipe(
                         Effect.flatMap(decodePackageManifest),
                         Effect.map((manifest) => new Set(NxWorkspace.Dependencies.names(manifest, ['dependencies', 'devDependencies'])).difference(new Set(NxWorkspace.Dependencies.names(manifest, ['peerDependencies'])))),
@@ -143,7 +151,7 @@ export default defineConfig(() =>
             include: ['files', 'subpaths', 'dependencies', 'unlisted', 'binaries', 'unresolved', 'exports', 'types', 'enumMembers', 'namespaceMembers', 'duplicates', 'catalogReferences', 'cycles'],
             treatConfigHintsAsErrors: true,
             treatTagHintsAsErrors: true,
-            ignoreBinaries: ['ast-grep', 'clang-tidy', 'uv', 'xcode-select'],
+            ignoreBinaries: ['clang-tidy', 'uv', 'xcode-select'],
             ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
             cycles: { dynamicImports: true },
             rules: { cycles: 'error' },

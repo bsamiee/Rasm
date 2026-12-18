@@ -23,12 +23,12 @@ import { passage } from '#/passage';
 
 const FONTS = Record.map(
     {
-        inter: '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2',
-        serif: '@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2',
-        naskh: '@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2',
-        nastaliq: '@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2',
+        inter: import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'),
+        serif: import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2'),
+        naskh: import.meta.resolve('@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2'),
+        nastaliq: import.meta.resolve('@fontsource-variable/noto-nastaliq-urdu/files/noto-nastaliq-urdu-arabic-wght-normal.woff2'),
     },
-    (file) => readFileSync(new URL(import.meta.resolve(file))),
+    (file) => readFileSync(new URL(file)),
 );
 const FACES = Layer.provideMerge(Face.layer(Record.size(FONTS)), Digest.layerWebCrypto);
 const MEASURE = 280;
@@ -141,7 +141,18 @@ describe('@rasm/typography', () => {
             [20, 200].map((length) => {
                 const text = passage('heading', length);
                 const shaped = ShapedText.of(serif, ShapedText.Run.make({ text }), style);
-                return [length, { text, bidi: BidiInfo.of(text, Option.some('LTR')), runs: Array.fromIterable(text.matchAll(WORD)).flatMap(({ index, groups: { rest = '' } = {} }) => [{ span: Span.make({ start: index, end: index + 1 }), style }, ...(rest.length > 0 ? [{ span: Span.make({ start: index + 1, end: index + 1 + rest.length }), style: smallCapitals }] : [])].map((run) => ({ ...run, face: serif, synthesis: Face.Synthesis.make({}) }))), placed: shaped.placed(Point.zero), advance: Math.sumPrecise(shaped.glyphs.map(Struct.get('xAdvance'))) }] as const;
+                return [
+                    length,
+                    {
+                        text,
+                        bidi: BidiInfo.of(text, Option.some('LTR')),
+                        runs: Array.fromIterable(text.matchAll(WORD)).flatMap(({ index, groups: { rest = '' } = {} }) =>
+                            [{ span: Span.make({ start: index, end: index + 1 }), style }, ...(rest.length > 0 ? [{ span: Span.make({ start: index + 1, end: index + 1 + rest.length }), style: smallCapitals }] : [])].map((run) => ({ ...run, face: serif, synthesis: Face.Synthesis.make({}) })),
+                        ),
+                        placed: shaped.placed(Point.zero),
+                        advance: Math.sumPrecise(shaped.glyphs.map(Struct.get('xAdvance'))),
+                    },
+                ] as const;
             }),
             (workload) => [
                 workload('opticalKerning.kerns chars', {

@@ -7,7 +7,6 @@
         "@effect/vitest": "catalog:",
         "@fontsource-variable/google-sans-flex": "catalog:",
         "@fontsource-variable/inter": "catalog:",
-        "@fontsource-variable/source-serif-4": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/format": "workspace:*",
         "@rasm/search": "workspace:*",

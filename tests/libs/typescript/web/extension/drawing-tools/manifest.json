@@ -1,0 +1,11 @@
+{
+    "manifest_version": 3,
+    "name": "Drawing tools",
+    "version": "1.0.0",
+    "default_locale": "en",
+    "message_serialization": "structured_clone",
+    "background": { "service_worker": "worker.js", "type": "module" },
+    "options_page": "page.html",
+    "permissions": ["scripting", "storage", "tabs"],
+    "host_permissions": ["https://drawings.test/*"]
+}

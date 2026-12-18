@@ -1,37 +1,38 @@
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { chromium } from '@playwright/test';
 import { chromeExtension } from '@rasm/web-extension/vite.node';
-import { Effect, Exit, FileSystem, Schema, Scope } from 'effect';
+import { Array, Effect, Exit, FileSystem, Scope } from 'effect';
 import { build, mergeConfig } from 'vite';
 import { test } from 'vitest';
+import manifest from './drawing-tools/manifest.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const WEBSITE = 'https://drawings.test';
-const MANIFEST = { manifest_version: 3, name: 'Drawing tools', version: '1.0.0', default_locale: 'en', message_serialization: 'structured_clone', background: { service_worker: 'worker.js', type: 'module' }, options_page: 'page.html', permissions: ['scripting', 'storage', 'tabs'], host_permissions: [`${WEBSITE}/*`] };
+const SOURCE = fileURLToPath(new URL('./drawing-tools/', import.meta.url));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const buildExtension = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const copy = yield* fs.makeTempDirectoryScoped({ directory: join(import.meta.dirname, 'node_modules'), prefix: '.drawing-tools-' });
-    const root = join(copy, 'drawing-tools');
-    yield* Effect.forEach(['package.json', 'drawing-tools'], (path) => fs.copy(join(import.meta.dirname, path), join(copy, path)), { discard: true });
-    yield* fs.writeFileString(join(root, 'manifest.json'), yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(MANIFEST));
+    const root = join(copy, basename(SOURCE));
+    yield* Effect.all([fs.copy(join(dirname(SOURCE), 'package.json'), join(copy, 'package.json')), fs.copy(SOURCE, root)], { concurrency: 'unbounded', discard: true });
     const outDir = join(root, 'unpacked');
     yield* Effect.promise(() => build(mergeConfig(chromeExtension(), { configFile: false, root, logLevel: 'silent', build: { outDir } })));
     return outDir;
 });
 const launchChrome = Effect.gen(function* () {
     const path = yield* buildExtension;
-    const context = yield* Effect.acquireDisposable(Effect.promise(() => chromium.launchPersistentContext('', { channel: 'chromium', headless: true, locale: 'en-US', baseURL: WEBSITE, args: ['--enable-unsafe-extension-debugging'], ignoreDefaultArgs: ['--disable-extensions'] })));
-    yield* Effect.promise(() => context.route(`${WEBSITE}/**`, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Drawings</title>' })));
+    const origin = new URL(yield* Effect.fromOption(Array.head(manifest.host_permissions))).origin;
+    const context = yield* Effect.acquireDisposable(Effect.promise(() => chromium.launchPersistentContext('', { channel: 'chromium', headless: true, locale: 'en-US', baseURL: origin, args: ['--enable-unsafe-extension-debugging'], ignoreDefaultArgs: ['--disable-extensions'] })));
+    yield* Effect.promise(() => context.route(`${origin}/**`, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Drawings</title>' })));
     yield* Effect.promise(() => context.route('**/*.svg', (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' })));
     const browser = yield* Effect.fromNullishOr(context.browser());
     const session = yield* Effect.promise(() => browser.newBrowserCDPSession());
     const { id } = yield* Effect.promise(() => session.send('Extensions.loadUnpacked', { path }));
-    return { context, url: `chrome-extension://${id}/${MANIFEST.options_page}` };
+    return { context, url: `chrome-extension://${id}/${manifest.options_page}` };
 }).pipe(Effect.provide(layer));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
