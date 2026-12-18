@@ -32,8 +32,8 @@ public static class ShapeArchive {
         StateShape shape = StateShape.Of<T>();
         Option<ITypeAssistant> own = Optional(TypeAssistantServer.FindByType(typeof(T))).Filter(static assistant => assistant is not Types.DeclaredAssistant<T>);
         return new(
-            (writer, name, value) => Try.lift<Unit>(() => Written(writer, name, shape, value, own)).Run(),
-            (reader, name) => Try.lift<object>(() => Restored(reader, name, shape, own)).Run()
+            (writer, name, value) => Try.lift(() => Written(writer, name, shape, value, own)).Run(),
+            (reader, name) => Try.lift(() => Restored(reader, name, shape, own)).Run()
                 .Bind(static made => Conversions.Cast<T>(made, typeof(T))));
     }
 
@@ -54,12 +54,15 @@ public static class ShapeArchive {
                     Some: form => form.Key(value).Bind(key => Written(writer, name, StateShape.Of(form.KeyType), key, Optional(TypeAssistantServer.FindByType(form.KeyType)))),
                     None: Fin<Unit> () => shape.Stored.IsEmpty ? Fault.Of(RhinoReason.Unsupported, shape.Type) : Members(writer.CreateWriter(name), shape.Stored, value))),
             StateShape.Record => Members(writer.CreateWriter(name), shape.Stored, value),
-            StateShape.Choice => shape.Named(value).ToFin(Fault.Of(RhinoReason.Mismatched, value)).Map(text => fun(() => writer.String(name, text))()),
+            StateShape.Choice { Items: var items } => items.Find(item => Equals(item.Item, value)).ToFin(Fault.Of(RhinoReason.Mismatched, value))
+                .Map(item => fun(() => writer.String(name, item.Identifier))()),
             StateShape.Cases cases =>
                 from row in cases.Unmarshal(value).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
                 from variant in cases.Variants.At(row.Index).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
                 let node = writer.CreateWriter(name)
-                from named in Fin.Succ(fun(() => node.String(s_case, variant.Name))())
+                let tagged = cases.Source is PolyType.Abstractions.IUnionTypeShape union
+                    ? fun(() => node.String(s_case, union.UnionCases[row.Index].Name))()
+                    : fun(() => node.Type(s_case, variant.Shape.Type))()
                 from written in Written(node, s_item, variant.Shape, row.Payload, Assistant(variant.Shape))
                 select written,
             StateShape.Sequence { Element: var element } when value is IEnumerable items =>
@@ -77,11 +80,17 @@ public static class ShapeArchive {
         => members.Traverse(member => member.Held(owner).Traverse(held => Written(node, member.Key.Identifier, member.Shape, held, Assistant(member.Shape))).As())
             .As().Map(static _ => unit);
 
-    private static Fin<Unit> Listed<T>(IWriter node, Seq<T> items, StateShape element, Func<T, object> value, Func<IWriter, int, T, Fin<Unit>>? key = null) {
+    private static Fin<Unit> Listed<T>(IWriter node, Seq<T> items, StateShape element, Func<T, object?> value, Func<IWriter, int, T, Fin<Unit>>? key = null) {
         node.Integer32(s_count, items.Count);
         Option<ITypeAssistant> assistant = Assistant(element);
         return items.Map((item, index) => (key?.Invoke(node, index, item) ?? unit)
-                .Bind(_ => Written(node, s_item.WithIndex(index), element, value(item), assistant)))
+                .Bind(_ => (element, value(item)) switch {
+                    (StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe, { } held)
+                        => Written(node, s_item.WithIndex(index), element, held, assistant),
+                    (StateShape.Maybe { Inner: var inner }, null) => OptionalValue(node.CreateWriter(s_item.WithIndex(index)), inner, None),
+                    (StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping, null)
+                        => Fault.Of(RhinoReason.Missing, (s_item.WithIndex(index), element.Type)),
+                }))
             .Traverse(static result => result).As().Map(static _ => unit);
     }
 
@@ -104,15 +113,20 @@ public static class ShapeArchive {
             StateShape.Record => Node(reader, name).Bind(node => shape.Read(new Building(node))),
             StateShape.Choice { Items: var items } =>
                 from text in Field(reader, name, DataType.String, reader.String)
-                from item in items.Find(held => string.Equals(held.Name, text, StringComparison.Ordinal)).ToFin(Fault.Of(RhinoReason.Unreadable, text))
+                from item in items.Find(held => string.Equals(held.Identifier, text, StringComparison.Ordinal)).ToFin(Fault.Of(RhinoReason.Unreadable, text))
                 select item.Item,
             StateShape.Cases cases =>
                 from node in Node(reader, name)
-                from text in Field(node, s_case, DataType.String, node.String)
-                from variant in cases.Variants.Map(static (held, index) => (held.Name, held.Shape, Index: index))
-                    .Find(held => string.Equals(held.Name, text, StringComparison.Ordinal)).ToFin(Fault.Of(RhinoReason.Unreadable, text))
-                from payload in Restored(node, s_item, variant.Shape, Assistant(variant.Shape))
-                from made in cases.Marshal(variant.Index, payload).ToFin(Fault.Of(RhinoReason.Unreadable, text))
+                from matched in cases.Source is PolyType.Abstractions.IUnionTypeShape union
+                    ? Field(node, s_case, DataType.String, node.String).Bind(identifier => toSeq(union.UnionCases)
+                        .Find(held => string.Equals(held.Name, identifier, StringComparison.Ordinal))
+                        .Bind(held => cases.Variants.At(held.Index).Map(variant => (held.Index, Variant: variant)))
+                        .ToFin(Fault.Of(RhinoReason.Unreadable, identifier)))
+                    : Field(node, s_case, DataType.String, node.Type).Bind(type => cases.Variants.Map(static (variant, index) => (Index: index, Variant: variant))
+                        .Find(held => held.Variant.Shape.Type == type)
+                        .ToFin(Fault.Of(RhinoReason.Unreadable, type ?? (object)s_case)))
+                from payload in Restored(node, s_item, matched.Variant.Shape, Assistant(matched.Variant.Shape))
+                from made in cases.Marshal(matched.Index, payload).ToFin(Fault.Of(RhinoReason.Unreadable, matched.Index))
                 select made,
             StateShape.Sequence { Element: var element } =>
                 from node in Node(reader, name)
@@ -139,8 +153,7 @@ public static class ShapeArchive {
                 select value,
         };
 
-    private static Fin<IReader> Node(IReader reader, Name name)
-        => Optional(reader.FindReader(name)).ToFin(Fault.Of(reader.HasItem(name) ? RhinoReason.Unreadable : RhinoReason.Missing, name));
+    private static Fin<IReader> Node(IReader reader, Name name) => Optional(reader.FindReader(name)).ToFin(Fault.Of(reader.HasItem(name) ? RhinoReason.Unreadable : RhinoReason.Missing, name));
 
     private static Fin<T> Field<T>(IReader reader, Name name, DataType type, Func<Name, T> read)
         => reader.HasItem(name, type) ? read(name) : Fault.Of(reader.HasItemOrNode(name) ? RhinoReason.Unreadable : RhinoReason.Missing, (name, type));

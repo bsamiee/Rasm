@@ -20,7 +20,9 @@ namespace Rasm.Grasshopper.Documents;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly union BakeTarget(RhinoDoc, File3dm) {
+    private const string LocationKey = BakeKey.BakeObjectHash + nameof(Point.Location);
     private static readonly Seq<string> s_keys = [
+        LocationKey,
         BakeKey.BakeObjectGuid, BakeKey.BakeObjectHash, BakeKey.BakeProcessName, BakeKey.BakeProcessGuid, BakeKey.BakeTwigIndex, BakeKey.BakeItemIndex, BakeKey.BakePartIndex,
     ];
 
@@ -33,7 +35,12 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                     bake.Pattern.AssignToAttributes(attributes, document);
                     return attributes;
                 })),
-            File3dm file => Scopes.Acquired(IO.lift(() => bake.Fallback.Map(static value => value.Duplicate()).IfNone(static () => new ObjectAttributes())))
+            File3dm file => Scopes.Acquired(IO.lift(() => bake.Fallback.Map(static value => value.Duplicate()).IfNone(() => new ObjectAttributes {
+                LayerIndex = (Optional(file.AllLayers.FindId(file.Settings.CurrentLayerId)).Filter(static layer => !layer.IsDeleted)
+                            || toSeq(file.AllLayers).Find(static layer => !layer.IsDeleted))
+                        .Map(static layer => layer.Index)
+                        .IfNone(0),
+            })))
                 .Bind(attributes => IO.lift(() => {
                     bake.Pattern.AssignToAttributes(attributes, file);
                     return attributes;
@@ -49,9 +56,10 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
             RhinoDoc document when document.Layers.FindIndex(index) is { IsDeleted: false } => unit,
             File3dm file when file.AllLayers.FindIndex(index) is { IsDeleted: false } => unit,
             RhinoDoc document => Added(index, document.Layers.Count, document.Layers.Add),
-            File3dm file => Added(index, file.AllLayers.Count, () => file.AllLayers.Count is 0
+            File3dm file => Added(index, toSeq(file.AllLayers).Fold(-1, static (highest, layer) => int.Max(highest, layer.Index)) + 1, () => file.AllLayers.Count is 0
                 ? file.AllLayers.AddDefaultLayer(nameof(Layer.Default), System.Drawing.Color.Black)
-                : file.AllLayers.AddLayer($"{nameof(Layer)} {file.AllLayers.Count}", file.AllLayers.FindIndex(0)?.Color ?? System.Drawing.Color.Black)),
+                : file.AllLayers.AddLayer($"{nameof(Layer)} {file.AllLayers.Count}",
+                    toSeq(file.AllLayers).Find(static layer => !layer.IsDeleted).Map(static layer => layer.Color).IfNone(System.Drawing.Color.Black))),
         };
     }
 
@@ -64,29 +72,41 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     // --- [OBJECTS]
 
+    private static BakeDataState StateOf(BakeDataState state, ObjectAttributes attributes, GeometryBase shape)
+        => state is BakeDataState.Valid && attributes.UserDictionary.TryGetPoint3d(LocationKey, out Point3d original)
+            && (shape is not Point point || point.Location != original) ? BakeDataState.Expired : state;
+
+    public static (BakeKey Key, Guid Id, BakeDataState State) Harvest(RhinoObject obj) {
+        BakeDataState state = BakeKey.HarvestFromObject(obj, out BakeKey key);
+        return (key, obj.Id, StateOf(state, obj.Attributes, obj.Geometry));
+    }
+
+    public static (BakeKey Key, Guid Id, BakeDataState State) Harvest(File3dmObject obj) {
+        BakeDataState state = BakeKey.HarvestFromObject(obj, out BakeKey key);
+        return (key, obj.Id, StateOf(state, obj.Attributes, obj.Geometry));
+    }
+
     internal Seq<(BakeKey Key, Guid Id, BakeDataState State)> Baked(HashSet<Guid> sources)
         => sources.IsEmpty ? [] : (this switch {
             RhinoDoc document => Conversions.Rows(document.Objects.GetObjectList(new ObjectEnumeratorSettings {
-                    HiddenObjects = true,
-                    LockedObjects = true,
-                    ReferenceObjects = false,
-                }))
+                HiddenObjects = true,
+                LockedObjects = true,
+                ReferenceObjects = false,
+            }))
                 .Filter(obj => sources.Contains(obj.Attributes.UserDictionary.GetGuid(BakeKey.BakeProcessGuid, Guid.Empty)))
-                .Map(static obj => {
-                    BakeDataState state = BakeKey.HarvestFromObject(obj, out BakeKey key);
-                    return (Key: key, obj.Id, State: state);
-                }),
+                .Map(static obj => Harvest(obj)),
             File3dm file => Conversions.Rows(file.Objects)
                 .Filter(obj => !obj.IsDeleted && obj.Geometry.ObjectType is not (ObjectType.InstanceDefinition or ObjectType.Grip or ObjectType.Phantom)
                     && sources.Contains(obj.Attributes.UserDictionary.GetGuid(BakeKey.BakeProcessGuid, Guid.Empty)))
-                .Map(static obj => {
-                    BakeDataState state = BakeKey.HarvestFromObject(obj, out BakeKey key);
-                    return (Key: key, obj.Id, State: state);
-                }),
+                .Map(static obj => Harvest(obj)),
         }).Filter(static row => row.State is BakeDataState.Valid or BakeDataState.Expired).Strict();
 
     internal IO<Guid> Write(BakeKey key, GeometryBase shape, ObjectAttributes styled, Option<Guid> prior, EnvIO staging)
-        => this switch {
+        => IO.lift(() => {
+            ArchivableDictionary data = styled.UserDictionary;
+            return Fault.Unless(shape is Point point ? data.Set(LocationKey, point.Location) : !data.ContainsKey(LocationKey) || data.Remove(LocationKey),
+                RhinoReason.Declined, key);
+        }) >> (this switch {
             RhinoDoc document =>
                 from written in prior.Match(
                     Some: held => ObjectEdits.Replace(document, held, shape, ObjectModes.Ignored)
@@ -102,7 +122,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 from found in IO.lift(() => Conversions.Required(file.Objects.FindId(written), subject: key))
                 from keyed in IO.lift(fun(() => key.AssignToObject(found)))
                 select written,
-        };
+        });
 
     internal IO<Unit> Deleted(Seq<Guid> ids)
         => this switch {
@@ -233,7 +253,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     private IO<ObjectAttributes> Prepared(BakeTarget target, ObjectAttributes baseline, IPear pear, ITypeAssistant assistant)
         => from metadata in IO.lift(() => Optional(pear.TryMeta()))
-           let index = metadata.Bind(meta => Meta.UseLayer && meta.Get<int>(StandardNames.Rhino.Layer, out int layer) ? Conversions.Present(layer) : None)
+           let index = metadata.Bind(meta => Meta.UseLayer && meta.Get(StandardNames.Rhino.Layer, out int layer) ? Conversions.Present(layer) : None)
            from created in index.Traverse(layer => IO.lift(() => target.LayerAt(layer))).As()
            from attributes in Scopes.Acquired(IO.lift(() => target switch {
                RhinoDoc document => Meta.ModifyAttributes(baseline, document, metadata.ValueUnsafe()),

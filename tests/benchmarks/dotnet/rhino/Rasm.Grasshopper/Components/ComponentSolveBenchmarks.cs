@@ -55,8 +55,6 @@ public class ComponentSolveBenchmarks {
     private IParameter? _loadInput;
     private Tree<double>? _primaryLoads;
     private Tree<double>? _alternateLoads;
-    private ImmutableArray<BayForces> _primaryExpected;
-    private ImmutableArray<BayForces> _alternateExpected;
     private ulong _primaryDigest;
     private ulong _alternateDigest;
     private bool _useAlternate;
@@ -81,10 +79,8 @@ public class ComponentSolveBenchmarks {
         Tree<double> depths = TreeOf(primaryBays, ItemsPerBranch, static bay => bay.Depth);
         _primaryLoads = TreeOf(primaryBays, ItemsPerBranch, static bay => bay.Load);
         _alternateLoads = TreeOf(primaryBays, ItemsPerBranch, static bay => bay.Load * AlternateLoadFactor);
-        _primaryExpected = [.. primaryBays.Select(BayForces.Of)];
-        _alternateExpected = [.. primaryBays.Select(static bay => BayForces.Of(bay with { Load = bay.Load * AlternateLoadFactor }))];
-        _primaryDigest = ExpectedDigest(_primaryExpected);
-        _alternateDigest = ExpectedDigest(_alternateExpected);
+        _primaryDigest = ExpectedDigest([.. primaryBays.Select(BayForces.Of)]);
+        _alternateDigest = ExpectedDigest([.. primaryBays.Select(static bay => BayForces.Of(bay with { Load = bay.Load * AlternateLoadFactor }))]);
         DigestValidator.Require(nameof(Solve), _primaryDigest != _alternateDigest);
 
         ((_document, _component, _loadInput), _scope) = RhinoBenchHost.OpenSession(
@@ -104,8 +100,8 @@ public class ComponentSolveBenchmarks {
             }).OnMainThread));
         try {
             _useAlternate = false;
-            ValidateRun(Solve(), _primaryExpected, _primaryDigest);
-            ValidateRun(Solve(), _alternateExpected, _alternateDigest);
+            ValidateRun(Solve());
+            ValidateRun(Solve());
         } catch {
             _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
             throw;
@@ -131,43 +127,26 @@ public class ComponentSolveBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         try {
-            (ImmutableArray<BayForces> expected, ulong digest) = _useAlternate
-                ? (_primaryExpected, _primaryDigest)
-                : (_alternateExpected, _alternateDigest);
-            ValidateCurrent(expected, digest);
-            (ImmutableArray<BayForces> nextExpected, ulong nextDigest) = _useAlternate
-                ? (_alternateExpected, _alternateDigest)
-                : (_primaryExpected, _primaryDigest);
-            ValidateRun(Solve(), nextExpected, nextDigest);
+            ValidateCurrent();
+            ValidateRun(Solve());
         } finally {
             _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
         }
     }
 
-    private void ValidateRun(SolutionReport report, ImmutableArray<BayForces> expected, ulong digest) {
+    private void ValidateRun(SolutionReport report) {
         _ = report.Valid.ThrowIfFail();
-        ValidateCurrent(expected, digest);
+        ValidateCurrent();
     }
 
-    private void ValidateCurrent(ImmutableArray<BayForces> expected, ulong digest) {
+    private void ValidateCurrent() {
         ModularComponent component = DigestValidator.Required(_component);
-        (Tree<double> moments, Tree<double> shears, Tree<double> deflections) = RhinoBenchHost.OnMainThread(() => (
-            Output(component, 0),
-            Output(component, 1),
-            Output(component, 2)));
-        int total = Branches * ItemsPerBranch;
-        DigestValidator.Require(nameof(Solve),
-            moments.PathCount == Branches && shears.PathCount == Branches && deflections.PathCount == Branches
-            && moments.ItemCount == total && shears.ItemCount == total && deflections.ItemCount == total);
-        double[] momentValues = [.. moments.AllItems];
-        double[] shearValues = [.. shears.AllItems];
-        double[] deflectionValues = [.. deflections.AllItems];
-        DigestValidator.Require(nameof(Solve), Enumerable.Range(0, total).All(index =>
-            Close(momentValues[index], expected[index].Moment)
-            && Close(shearValues[index], expected[index].Shear)
-            && Close(deflectionValues[index], expected[index].Deflection)));
-        ulong actual = DigestValidator.HashSpan<double>([.. momentValues, .. shearValues, .. deflectionValues]);
-        DigestValidator.RequireEqual(nameof(Solve), digest, actual);
+        CancellationToken token = DigestValidator.Required(_scope).Token;
+        Tree<double>[] outputs = RhinoBenchHost.OnMainThread(() => Enumerable.Range(0, component.Parameters.OutputCount)
+            .Select(index => GrasshopperHost.Output<double>(component.Parameters.Output(index), token).ThrowIfFail()).ToArray());
+        DigestValidator.Require(nameof(Solve), outputs.All(tree => tree.PathCount == Branches && tree.AllTwigs.All(twig => twig.LeafCount == ItemsPerBranch)));
+        DigestValidator.RequireEqual(nameof(Solve), _useAlternate ? _primaryDigest : _alternateDigest,
+            DigestValidator.HashSpan([.. outputs.SelectMany(static tree => tree.AllItems)]));
     }
 
     private static Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, int itemsPerBranch, Func<StructuralBay, double> select)
@@ -175,16 +154,10 @@ public class ComponentSolveBenchmarks {
             .Select(branch => Enumerable.Range(0, itemsPerBranch).Select(item => select(bays[branch * itemsPerBranch + item])).ToArray())
             .ToArray());
 
-    private static Tree<double> Output(ModularComponent component, int index)
-        => component.Parameters.Output(index).State.Data.Tree()?.TryConvert<double>(CancellationToken.None)
-            ?? throw new InvalidDataException("The solved component produced no numeric output tree.");
-
     private static ulong ExpectedDigest(ImmutableArray<BayForces> values)
-        => DigestValidator.RequireNonZeroDigest(nameof(Solve), DigestValidator.HashSpan<double>([
+        => DigestValidator.RequireNonZeroDigest(nameof(Solve), DigestValidator.HashSpan([
             .. values.Select(static row => row.Moment),
             .. values.Select(static row => row.Shear),
             .. values.Select(static row => row.Deflection),
         ]));
-
-    private static bool Close(double actual, double expected) => double.IsFinite(actual) && double.Abs(actual - expected) <= 1e-12d * double.Max(1d, double.Abs(expected));
 }

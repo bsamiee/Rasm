@@ -52,10 +52,10 @@ public sealed class GestureTests {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public Task EscapeRestoresThePressedFrameAndALateMouseUpCannotCommitTheCancelledDrag() {
-        Atom<Seq<RectangleF>> positions = Atom(Seq<RectangleF>());
-        return RhinoHost.RunAsync((
+    public Task EscapeRestoresThePressedFrameAndALateMouseUpCannotCommitTheCancelledDrag()
+        => RhinoHost.RunAsync((
             from control in use(static () => new FlexControl())
+            let positions = Atom(Seq<RectangleF>())
             let start = new RectangleF(15, 25, 100, 60)
             let prior = control.ResponsivesBackwards.ToArray()
             from dragging in (
@@ -81,7 +81,6 @@ public sealed class GestureTests {
                 select unit).Bracket()
             from detached in IO.lift(() => Assert.Equal(prior, control.ResponsivesBackwards))
             select unit).Bracket().OnMainThread);
-    }
 
     [Fact]
     public Task TwoDragsOnOneControlUndoSeparatelyAndRedoTheirFinalValuesUnderTheAuthorsVerb()

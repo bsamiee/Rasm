@@ -28,7 +28,9 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     // --- [VALUES]
 
-    public override T Copy(T instance) => definition.Copy.Map(copy => copy(instance)).IfNone(() => DerivedDefaults<T>.Copied(instance));
+    public override T Copy(T instance)
+        => definition.Copy.Map(copy => copy(instance))
+            .IfNone(() => definition.Geometry.Map(role => role.Copied(instance)).IfNone(() => DerivedDefaults<T>.Copied(instance)));
 
     public override int Sort(T a, T b) => definition.Sort.Filter(_ => a is not null && b is not null).Map(sort => sort(a, b)).IfNone(() => base.Sort(a, b));
 

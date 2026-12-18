@@ -6,6 +6,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.SpecialObjects;
 using Grasshopper2.Undo;
+using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
@@ -26,7 +27,7 @@ public sealed class HistoryTests {
             let rename = ObjectChange.Setting(static (Relay owner) => owner.UserName, "edited")
             from refused in DocumentEdit.Apply(graph.Document, ("Rename", "Inputs"), new DocumentEdit.Change(both, rename)).Try().Run().As()
             from observed in IO.lift(() => {
-                Assert.Equal(graph.Component.Nomen.Name, Expect.FailedReason(refused, RhinoReason.Mismatched).Subject);
+                Assert.Equal((graph.Component.InstanceId, typeof(Relay)), Expect.FailedReason(refused, RhinoReason.Mismatched).Subject);
                 Assert.Equal("inlet", relay.UserName);
                 Assert.Empty(graph.Document.Undo.CentralUndoSequence);
             })
@@ -73,7 +74,12 @@ public sealed class HistoryTests {
             from later in DocumentEdit.Apply(document, ("Rename", "Right"),
                 new DocumentEdit.Change(new ObjectQuery.Ids(right.InstanceId), new ObjectChange.Named("height")))
             let last = document.Undo.FirstUndo
-            from removed in earlier.Withdraw
+            from refused in earlier.Withdraw
+            from retained in IO.lift(() => {
+                Assert.False(refused);
+                Assert.Same(rename, last.Parent);
+            })
+            from removed in DocumentHistory.Withdraw(document.Undo, rename)
             from observed in IO.lift(() => {
                 Assert.False(document.Undo.Root.IsDescendantNode(rename));
                 Assert.Same(last, document.Undo.FirstUndo);
@@ -108,10 +114,12 @@ public sealed class HistoryTests {
                 Assert.Equal("first", left.UserName);
                 Assert.Empty(right.Inputs.Forwards);
                 Assert.Same(pair, history.FirstUndo);
-                Assert.Equal(4, actions.Count);
-                Assert.Equal(2, actions.Count(row => row.Node == pair));
-                Assert.Single(actions, row => row.Node == rename);
-                Assert.Single(actions, row => row.Node == connection);
+                Assert.Equal([pair, pair, rename, connection], actions.Map(static row => row.Node));
+                Assert.Equal(left.InstanceId, Assert.IsType<CreateObjectAction>(actions[0].Action).InstanceId);
+                Assert.Equal(right.InstanceId, Assert.IsType<CreateObjectAction>(actions[1].Action).InstanceId);
+                Assert.Equal(left.InstanceId, Assert.IsType<RenameAction>(actions[2].Action).Id);
+                WireData wire = Assert.IsType<ConnectAction>(actions[3].Action).Wire;
+                Assert.Equal((left.InstanceId, right.InstanceId), (wire.Source, wire.Target));
             })
             from restored in DocumentHistory.Restore(history, connection)
             from final in IO.lift(() => {
@@ -172,16 +180,12 @@ public sealed class HistoryTests {
         (Fin<Applied> failure, double difference, int history) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([17d]), Garden.TreeFromList([3d]))
             from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
-            let before = graph.Document.Undo.CentralUndoSequence.Count()
-            from cancelled in IO.liftAsync(async () => {
-                using EnvIO environment = EnvIO.New(token: source.Token);
-                return await DocumentEdit.Apply(graph.Document, ("Change", "Balance"),
-                    new DocumentEdit.Assign(graph.Component.Parameters.Input(0), Garden.TreeFromList([50d])),
-                    new DocumentEdit.Assign(graph.Component.Parameters.Input(1), Garden.TreeFromList([19d])),
-                    new DocumentEdit.Effect(_ => RhinoHost.CancelBeforeResume(source))).RunAsync(environment);
-            }).Try().Run().As()
+            from cancelled in IO.liftVAsync(() => DocumentEdit.Apply(graph.Document, ("Change", "Balance"),
+                new DocumentEdit.Assign(graph.Component.Parameters.Input(0), Garden.TreeFromList([50d])),
+                new DocumentEdit.Assign(graph.Component.Parameters.Input(1), Garden.TreeFromList([19d])),
+                new DocumentEdit.Effect(_ => RhinoHost.CancelBeforeResume(source))).RunAsync(source.Token)).Try().Run().As()
             from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
-            select (cancelled, Assert.Single(Definition.Output<double>(graph.Component).AllItems), graph.Document.Undo.CentralUndoSequence.Count() - before)).Bracket());
+            select (cancelled, Assert.Single(Definition.Output<double>(graph.Component).AllItems), graph.Document.Undo.CentralUndoSequence.Count())).Bracket());
         Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));
         Assert.Equal((14d, 0), (difference, history));
     }

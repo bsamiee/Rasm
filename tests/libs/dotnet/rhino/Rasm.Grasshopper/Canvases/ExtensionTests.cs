@@ -38,14 +38,15 @@ public sealed class ExtensionTests {
             let lit = canvas.SkinLit
             let dim = canvas.SkinDim
             let focus = canvas.FocusObject
-            let pair = SkinProperties.All.Where(static id => SkinProperties.Mode(id) is PropertyId.Lit && SkinProperties.KindOf(id) is PropertyType.Colour).Take(2).ToArray()
+            let face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex
+            let side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab
             let theme = new GrasshopperTheme("Cycle") {
-                Skin = (id, _) => id == pair[0] ? Some(Binding.Inherit(pair[1])) : id == pair[1] ? Some(Binding.Inherit(pair[0])) : None,
+                Skin = (id, _) => id == face ? Some(Binding.Inherit(side)) : id == side ? Some(Binding.Inherit(face)) : None,
             }
             from refused in CanvasExtension.Attach(canvas, new CanvasExtension.Denied(CanvasAllowance.SelectObject), new CanvasExtension.Styled(theme))
                 .Bracket().Try().Run().As()
             from observed in IO.lift(() => {
-                _ = Expect.FailedReason(refused, RhinoReason.Invalid);
+                Assert.Equal("Lit.Shade.Slab.Normal", Expect.FailedReason(refused, RhinoReason.Invalid).Subject);
                 Assert.Same(lit, canvas.SkinLit);
                 Assert.Same(dim, canvas.SkinDim);
                 Assert.Same(focus, canvas.FocusObject);

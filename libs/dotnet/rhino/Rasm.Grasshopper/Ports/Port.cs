@@ -41,6 +41,7 @@ public abstract record Port {
 
     internal Seq<(Type Owner, string Member)> Path { get; init; }
     internal Seq<(Name Chooser, int Index)> Cases { get; init; }
+    internal bool Shared { get; init; }
 
     internal Seq<Guid> Pins
         => Placement switch {
@@ -82,7 +83,7 @@ public sealed record Port<T> : Port where T : notnull {
         }).Map(value => Checked(at, value ?? Default.Map(static object (item) => Garden.Pear(item)).ValueUnsafe())).Bind(value => (Placement, value) switch {
             (Placement.Viewport, Pear<T> pear) => at.Widgets.Find(Key.ToString()).ToFin(Fault.Of(RhinoReason.Missing, Key))
                 .Bind(instances => Conversions.Cast<WidgetInstances<T>>(instances, Key))
-                .Bind(instances => instances.Read(at.Access, pear.Item))
+                .Bind(instances => instances.Read(at.Access, pear))
                 .Map(object? (held) => pear.WithItem(held)),
             (Placement.Wired or Placement.Optional or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport, _) => Fin.Succ(value),
         });
@@ -121,13 +122,13 @@ public sealed record Port<T> : Port where T : notnull {
 
     private DropDown<T> Chosen(Action<T> write, T current, Seq<Preset<T>> presets) {
         DropDown<T> choice = new(Nomen, write);
-        presets.Iter(preset => choice.AddOption(preset.Value, new Nomen(preset.Name, Nomen.Info)));
+        presets.Iter(preset => choice.AddOption(preset.Value, new Nomen(Conversions.Present(preset.Info).IfNone(preset.Name), Nomen.Info)));
         choice.SetValue(current);
         return choice;
     }
 
     private Option<BarItem> Typed(Action<T> write, T current) {
-        TypeAssistantServer.FindOrMake<T>(out ITypeAssistant<T> editor);
+        TypeAssistantServer.FindOrMake(out ITypeAssistant<T> editor);
         return Optional(editor).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
             TextField field = new(icon: null, Nomen, assistant.Format(current));
             Pear<T> prior = Garden.Pear(current);

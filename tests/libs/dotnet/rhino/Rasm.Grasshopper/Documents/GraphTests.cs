@@ -65,21 +65,23 @@ public sealed class GraphTests {
     public Task OneComponentEdgeRecoversBothPhysicalWiresAndExcludesTheOtherRecipient()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>()
-            let next = Assert.IsType<Grasshopper2.Components.Component>(Activator.CreateInstance(graph.Component.GetType()), exactMatch: false)
+            let next = Definition.Create<Subtraction, Grasshopper2.Components.Component>()
+            let first = next.Parameters.Input(0)
+            let second = next.Parameters.Input(1)
             let output = graph.Component.Parameters.Output(0)
             let branch = new Relay()
             from wired in IO.lift(() => {
                 Assert.True(graph.Document.Objects.Add(next));
                 Assert.True(graph.Document.Objects.Add(branch));
-                Assert.True(Connections.Connect(output, next.Parameters.Input(1), ActionList.Empty));
+                Assert.True(Connections.Connect(output, second, ActionList.Empty));
                 Assert.True(Connections.Connect(output, branch, ActionList.Empty));
-                Assert.True(Connections.Connect(output, next.Parameters.Input(0), ActionList.Empty));
+                Assert.True(Connections.Connect(output, first, ActionList.Empty));
             })
             let edge = new SEquatableEdge<Guid>(graph.Component.InstanceId, next.InstanceId)
             let wires = WireGraph.WiresOf(graph.Document, edge)
             from observed in IO.lift(() => {
-                Assert.All(wires, wire => Assert.Equal(output.InstanceId, wire.Source));
-                Assert.Equal(next.Parameters.Inputs.Select(static input => input.InstanceId).Order(), wires.Select(static wire => wire.Target).Order());
+                Assert.Equal(new[] { (output.InstanceId, first.InstanceId), (output.InstanceId, second.InstanceId) }.Order(),
+                    wires.Select(static wire => (wire.Source, wire.Target)).Order());
             })
             select unit).Bracket().OnMainThread);
 }

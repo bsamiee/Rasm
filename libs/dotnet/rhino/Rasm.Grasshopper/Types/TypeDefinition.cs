@@ -4,6 +4,7 @@ using Eto.Forms;
 using Grasshopper2;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
+using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parsing;
 using Grasshopper2.Types;
@@ -21,6 +22,7 @@ using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
 using Rhino;
 using Rhino.DocObjects;
+using SuperLinq;
 
 namespace Rasm.Grasshopper.Types;
 
@@ -87,13 +89,14 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
         => from valid in IO.lift(Fault.Unless(Algebra.ForAll(static type => type.IsAssignableTo(typeof(ArithmeticRepository))), RhinoReason.Mismatched, Algebra))
            from host in IO.lift(() => TypeParameter<TMarker, T>.Definition.Host<TypeParameter<TMarker, T>>())
            from keyed in IO.lift(Fault.Unless(DerivedDefaults<T>.Keyed.IsNone || DerivedDefaults<T>.KeyAssistant.IsSome, RhinoReason.Missing, typeof(TMarker)))
+           from routes in IO.lift(DerivedConversions.Of<T>(Conversions))
            from named in IO.lift(() => Name.Match(
                Some: static name => fun(() => Naming.AddName(typeof(T), name.Singular, name.Plural, name.Article))(),
                None: static () => fun(() => Naming.AddName(typeof(T)))()))
            from assisted in IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredAssistant<T>(this)), RhinoReason.Declined, typeof(TMarker)))
            from curved in Curve.Traverse(curve => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredCurveAssistant<T>(curve)), RhinoReason.Declined, typeof(TMarker)))).As()
            from surfaced in Surface.Traverse(surface => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredSurfaceAssistant<T>(surface)), RhinoReason.Declined, typeof(TMarker)))).As()
-           from converted in (DerivedConversions.Of<T>().Filter(derived => !Conversions.Exists(declared => declared.Route == derived.Route)) + Conversions).MapM(static conversion => conversion.Registered)
+           from converted in routes.MapM(static conversion => conversion.Registered)
                .MapFail(inner => Fault.Of(RhinoReason.Declined, typeof(TMarker), inner: inner))
            from arithmetic in Algebra.Traverse(repository => IO.lift(() => Fault.Unless(Arithmetic.AddRepository(repository) > 0, RhinoReason.Declined, repository))).As()
            from entered in IO.lift(() => s_entries.AddOrUpdate(typeof(T), (this, static (nomen, access) => new ParameterHost<TypeParameter<TMarker, T>, T>(nomen, access))))
@@ -119,14 +122,15 @@ public static class TextForm {
                 ? held
                 : Refused(RhinoReason.Unreadable, text, 0, text.Length));
 
-    internal static Error Refused(RhinoReason reason, string text, int start, int after, Option<Error> inner = default)
-        => Fault.Of(reason, (Text: text, Start: start, After: after), inner: inner);
+    internal static Error Refused(RhinoReason reason, string text, int start, int after, Option<Error> inner = default) => Fault.Of(reason, (Text: text, Start: start, After: after), inner: inner);
 }
 
 public sealed record GeometryRole<T>(Func<T, Seq<GeometryBase>> Parts, Func<T, Transform, T> Transformed, Func<T, SpaceMorph, Fin<T>> Morphed) {
     public HashSet<Metric> Metrics { get; init; }
     public Option<Action<Pear<T>, DisplayBag>> Draw { get; init; }
     public Func<Pear<T>, ObjectAttributes, ObjectAttributes> Attributes { get; init; } = static (_, attributes) => attributes;
+
+    internal T Copied(T instance) => Transformed(instance, Transform.Identity);
 
     internal static BoundingBox Bounds(Option<GeometryRole<T>> geometry, T instance, Func<GeometryBase, BoundingBox> measure)
         => geometry.Map(role => role.Parts(instance)).IfNone([]).Map(measure).Fold(BoundingBox.Empty, BoundingBox.Union);
@@ -163,20 +167,30 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     internal static Option<T> Choice(string text) {
         string name = text.Trim();
-        return Presets.Find(preset => string.Equals(preset.Name, name, StringComparison.OrdinalIgnoreCase)).Map(static preset => preset.Value);
+        return Presets.Find(preset => string.Equals(preset.Name, name, StringComparison.Ordinal)).Map(static preset => preset.Value)
+            || Presets.Filter(preset => string.Equals(preset.Name, name, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(preset.Info, name, StringComparison.OrdinalIgnoreCase)) switch {
+                    [var only] => Some(only.Value),
+                    _ => None,
+                };
     }
 
     internal static Option<TextForm<T>> Text
         => Keyed.Map(static keyed => new TextForm<T>(
                 value => KeyAssistant.Bind(key => keyed.Key(value).ToOption().Map(key.Format)).IfNone(() => Worded(value)),
-                (_, text, _) => KeyAssistant.ToFin(Fault.Of(RhinoReason.Missing, keyed.KeyType)).Bind(key => key.Parse(null, text, existing: null) switch {
+                (_, text, existing) => KeyAssistant.ToFin(Fault.Of(RhinoReason.Missing, keyed.KeyType))
+                    .Bind(key => key.Parse(
+                        constructor: null,
+                        text,
+                        existing.Bind(value => keyed.Key(value).ToOption()).Map(static held => Garden.IPear(held)).ValueUnsafe()) switch {
                     { Success: true, Value: { } parsed } accepted => keyed.FromKey(parsed)
                         .Bind(static made => Conversions.Cast<T>(made, typeof(T)))
                         .MapFail(error => TextForm.Refused(RhinoReason.Invalid, text, accepted.Start, accepted.After, error)),
-                    var refused => TextForm.Refused(RhinoReason.Unreadable, text, refused.Start, refused.After, Error.New(refused.Error)),
-                })))
+                            var refused => TextForm.Refused(RhinoReason.Unreadable, text, refused.Start, refused.After, Error.New(refused.Error)),
+                        })))
             || s_shape switch {
-                StateShape.Choice => Some(new TextForm<T>(Named,
+                StateShape.Choice => Some(new TextForm<T>(
+                    static value => Presets.Find(preset => Equals(preset.Value, value)).Map(static preset => preset.Name).IfNone(() => Worded(value)),
                     static (_, text, _) => Choice(text).ToFin(TextForm.Refused(RhinoReason.Unreadable, text, 0, text.Length)))),
                 StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => None,
             };
@@ -184,12 +198,14 @@ internal static class DerivedDefaults<T> where T : notnull {
     internal static Option<Func<T, T, int>> Sort
         => typeof(T).IsAssignableTo(typeof(IComparable<T>)) || typeof(T).IsAssignableTo(typeof(IComparable))
             ? Some(new Func<T, T, int>(System.Collections.Generic.Comparer<T>.Default.Compare))
-            : Keyed.Map(static keyed => new Func<T, T, int>((left, right) => KeyAssistant.Bind(key => (from first in keyed.Key(left) from second in keyed.Key(right) select key.Sort(first, second)).ToOption()).IfNone(0)));
+            : Keyed.Map(static keyed => new Func<T, T, int>((left, right) => KeyAssistant
+                .Bind(key => (from first in keyed.Key(left) from second in keyed.Key(right) select key.Sort(first, second)).ToOption())
+                .IfNone(0)));
 
     // --- [VALUES]
 
     internal static Seq<Preset<T>> Presets { get; } = s_shape switch {
-        StateShape.Choice { Items: var items } => items.Choose(static item => item.Item is T value ? Some(new Preset<T>(item.Name, value)) : None).Strict(),
+        StateShape.Choice { Items: var items } => items.Choose(static item => item.Item is T value ? Some(new Preset<T>(item.Identifier, item.Name, value)) : None).Strict(),
         StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
     };
 
@@ -211,23 +227,40 @@ internal static class DerivedDefaults<T> where T : notnull {
             { IsEmpty: true } => Seq(limits.Value),
             var current => current,
         });
-        slider.SliderValueChanged += (_, _) => ignore(Session.Run(
-            from picked in IO.lift(() => toSeq(slider.Values.AllValues)
-                .Traverse(number => Domain.Numbered<T>(None, (double)number).IfNone(() => Fault.Of(RhinoReason.OutOfRange, number)))
-                .As())
-            from set in when(!picked.IsEmpty, IO.lift(() => Set(parameter, gesture.Value, picked))).As()
+        slider.SliderValueChanged += (_, change) => ignore(Session.Run(
+            from tree in IO.lift(() => parameter.PersistentData)
+            from edited in toSeq(change.Slider.Values.AllValues).Strict() switch {
+                [] => IO.lift(env => tree.ConvertPears<T>(static _ => null, token: env.Token)),
+                [var shared] when tree.ItemCount > 0 => tree.Each(item => IO.lift(Domain.Numbered(Some(item), (double)shared)
+                    .IfNone(() => Fault.Of(RhinoReason.OutOfRange, shared)))),
+                var picked => IO.lift(Reconciled(tree, change.Slider.Limits, picked)),
+            }
+            from set in IO.lift(() => {
+                parameter.AddUndoRecord(new VerbNoun("Set", parameter.Nomen.Name), new PersistentDataAction(parameter, gesture.Value));
+                parameter.PersistentData = edited;
+                parameter.Document?.Solution.DelayedExpire(parameter);
+            })
             select unit));
         slider.MouseUp += (_, _) => ignore(gesture.Swap(static _ => Guid.NewGuid()));
         return slider;
     }
 
-    private static Unit Set(Parameter<T> parameter, Guid gesture, Seq<T> picked) {
-        parameter.AddUndoRecord(new VerbNoun("Set", parameter.Nomen.Name), new PersistentDataAction(parameter, gesture));
-        parameter.PersistentData = Garden.TreeFromPears(
-            (parameter.PersistentData.PathCount > 0 ? parameter.PersistentData.Paths : Paths.Zero).First,
-            picked.Map(static value => Garden.Pear(value)));
-        parameter.Document?.Solution.DelayedExpire(parameter);
-        return unit;
+    private static Fin<Tree<T>> Reconciled(Tree<T> tree, UiNumber limits, Seq<decimal> picked) {
+        Seq<(Leaf<T> Leaf, decimal Number)> current = toSeq(tree.EnumerateLeaves())
+            .Choose(leaf => Optional(leaf.Pear).Bind(pear => Domain.Number(pear.Item))
+                .Map(number => (leaf, limits.ProcessValue(decimal.CreateSaturating(number)))));
+        Seq<(Leaf<T> Leaf, (int Index, decimal Number) Key)> prior = toSeq(current.IndexBy(static row => row.Number))
+            .Map(static row => (row.item.Leaf, (row.index, row.item.Number))).Strict();
+        Seq<(int Index, decimal Number)> next = toSeq(picked.IndexBy(static number => number)).Strict();
+        Seq<Leaf<T>> vacant = toSeq(prior.ExceptBy(next, static row => row.Key)).Map(static row => row.Leaf).Strict();
+        return from added in toSeq(next.Except(prior.Map(static row => row.Key)))
+                   .Map((row, index) => (row.Number, Current: vacant.At(index).Map(static leaf => leaf.Pear.Item)))
+                   .Traverse(row => Domain.Numbered(row.Current, (double)row.Number).IfNone(() => Fault.Of(RhinoReason.OutOfRange, row.Number))).As()
+               let edited = vacant.Map((leaf, index) => (leaf.Site, Value: added.At(index)))
+                   .Fold(tree, static (held, row) => row.Value.Match(
+                       Some: value => held.WithSite(row.Site, value),
+                       None: () => held.WithSite(row.Site, pear: null)))
+               select added.Count > vacant.Count ? edited.Add(edited.Paths.Last ?? Grasshopper2.Data.Path.Zero, added.Skip(vacant.Count)) : edited;
     }
 
     // --- [SHAPES]

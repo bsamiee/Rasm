@@ -43,13 +43,11 @@ public sealed class ParameterTests(Fixtures fixtures) {
             from view in RhinoHost.View(rhino, nameof(ParameterTests), DefinedViewportProjection.Top, new System.Drawing.Size(480, 320))
             from document in GrasshopperHost.Inert
             from observed in IO.lift(() => {
-                IParameter<double> parameter = Assert.IsType<IParameter<double>>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Doubled.Definition.Id)), exactMatch: false);
+                IParameter<double> parameter = Definition.Create<Doubled, IParameter<double>>();
                 Assert.True(document.Objects.Add(parameter));
-                Assert.True(MetaValue.TryCreate(value: true, out MetaValue flag, out _));
-                MetaData hidden = new(("Hidden", flag));
                 Paths paths = Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(7, 4), 1);
                 parameter.PersistentData = Garden.TreeFromArrays<double>(paths, [[9, 0], [], [0, 2]],
-                    [[MetaData.Empty, hidden], [], [MetaData.Empty, MetaData.Empty]], [[false, false], [], [true, false]]);
+                    [[MetaData.Empty, new(("Hidden", true))], [], [MetaData.Empty, MetaData.Empty]], [[false, false], [], [true, false]]);
                 IDragAware grip = Assert.IsType<IDragAware>(parameter, exactMatch: false);
                 DragRay ray = new(view.ActiveViewport, new Line(new Point3d(0, 0, 10), new Point3d(0, 0, -10)), DragPickingMode.Default);
                 Assert.True(grip.HitShape(ray, static meta => meta?.ContainsName("Hidden") is true, out DragHit? picked));
@@ -69,11 +67,11 @@ public sealed class ParameterTests(Fixtures fixtures) {
 
     [Fact]
     public Task MovingAParameterBetweenDefinitionsReleasesEachAttachmentExactlyOnce()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunAsync(RhinoHost.Bound(
             from left in GrasshopperHost.Inert
             from right in GrasshopperHost.Inert
             from observed in IO.lift(() => {
-                IParameter<double> parameter = Assert.IsType<IParameter<double>>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Doubled.Definition.Id)), exactMatch: false);
+                IParameter<double> parameter = Definition.Create<Doubled, IParameter<double>>();
                 Assert.True(left.Objects.Add(parameter));
                 Assert.True(Doubled.Lifetimes.TryGetValue(parameter, out Atom<Seq<bool>>? events));
                 Assert.Equal([true], events.Value);
@@ -84,13 +82,13 @@ public sealed class ParameterTests(Fixtures fixtures) {
                 right.Objects.Remove(parameter);
                 Assert.Equal([true, false, true, false], events.Value);
             })
-            select unit).Bracket().OnMainThread);
+            select unit));
 
     [Fact]
     public Task UndoingAParameterModifierRestoresBranchBoundariesWithoutCollectingTheValuesTwice()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([100d]), Garden.TreeFromList([3d]))
-            let parameter = Assert.IsType<IParameter<double>>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Doubled.Definition.Id)), exactMatch: false)
+            let parameter = Definition.Create<Doubled, IParameter<double>>()
             from placed in DocumentEdit.Apply(graph.Document, ("Connect", "Stock"),
                 new DocumentEdit.Place(new ObjectSource.Instance(parameter), new PointF(-200, 0)),
                 new DocumentEdit.Assign(parameter, Garden.TreeFromArrays<double>([[5, 7], [11]])),

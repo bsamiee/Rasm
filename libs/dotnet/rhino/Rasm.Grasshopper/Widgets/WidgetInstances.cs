@@ -58,13 +58,13 @@ internal sealed class WidgetInstances<TState>(
         public HashMap<Guid, (AbstractParameter Parameter, ITree Data)> Prior { get; init; }
     }
 
-    private readonly Ref<HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>> _shown = Ref(HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>());
+    private readonly Ref<HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>> _shown =
+        Ref(HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>());
     private readonly Ref<Option<Gesture>> _gesture = Ref(Option<Gesture>.None);
     private readonly Ref<Option<EnvIO>> _scope = Ref(Option<EnvIO>.None);
     private readonly Atom<uint> _version = Atom(0u);
 
-    private Seq<Ref<Instance<TState>>> Cells
-        => toSeq(_shown.Value.AsIterable().OrderBy(static slot => (slot.Key.Twig, slot.Key.Item)).Select(static slot => slot.Value.Value.Cell)).Strict();
+    private Seq<Ref<Instance<TState>>> Cells => toSeq(_shown.Value.AsIterable().OrderBy(static slot => (slot.Key.Twig, slot.Key.Item)).Select(static slot => slot.Value.Value.Cell)).Strict();
 
     private Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> Editable => links.Filter(static link => !Driven(link.Parameter)).Strict();
 
@@ -90,13 +90,12 @@ internal sealed class WidgetInstances<TState>(
 
     // --- [SOLUTION]
 
-    public Fin<TState> Read(IDataAccess access, TState state) {
+    public Fin<TState> Read(IDataAccess access, Pear<TState> state) {
         WidgetAddress at = access.CountOut > 0 && access.AccessOut(0) is Access.Item && access.CoverageOut(0) is var coverage
             ? new WidgetAddress(coverage.TwigIndex, coverage.ItemIndex)
             : new WidgetAddress(0, access.Index);
-        return links.FoldM(state, (current, link) => link.Link.Read(access, owner.Parameters.IndexOfInput(link.Parameter), at, current)).As().Map(read => {
-            access.CustomData.Add(new Instance<TState>(this, at, read,
-                access.CountIn > 0 && access.AccessIn(0) is Access.Item && access.GetIPear(0, out IPear pear) ? Optional(pear?.Meta) : None));
+        return links.FoldM(state.Item, (current, link) => link.Link.Read(access, owner.Parameters.IndexOfInput(link.Parameter), at, current)).As().Map(read => {
+            access.CustomData.Add(new Instance<TState>(this, at, read, Optional(state.Meta)));
             return read;
         });
     }
@@ -148,7 +147,9 @@ internal sealed class WidgetInstances<TState>(
             Guises guises = owner.Document?.Display.Guises ?? Defaults.UserDefault;
             Color standard = links.Choose(static link => Optional(link.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto()).IfNone(guises.Standard.Curves.Colour);
             WidgetStyleSheet normal = Tinted(standard);
-            WidgetStyleSheet selected = owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetStyleSheet.Empty;
+            WidgetStyleSheet selected = owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour
+                ? Tinted(guises.Selected.Curves.Colour)
+                : WidgetStyleSheet.Empty;
             bool visible = owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } shown } }
                 && (shown.DrawWires || shown.DrawMeshes)
                 && (shown.OnlySelected ? owner.Selected : owner.Display is ObjectDisplay.Visible);
@@ -221,17 +222,17 @@ internal sealed class WidgetInstances<TState>(
         }
 
         return from open in IO.lift(() => _gesture.Value)
-           from available in IO.lift(Fault.Unless(open.ForAll(gesture => ReferenceEquals(gesture.Cell, cell)), RhinoReason.Taken, owner.InstanceId))
-           let name = new VerbNoun("Edit", owner.Nomen.Name)
-           from changed in draft.Match(
-               Some: state => {
-                   Gesture gesture = open.IfNone(() => new Gesture(Guid.NewGuid(), cell, cell.Value.State));
-                   return from prior in Assigned(Seq((Cell: cell, Next: state)), Some((name, gesture.Id)))
-                          from kept in _gesture.Exchange(_ => Some(gesture with { Prior = gesture.Prior.TryAddRange(prior) }))
-                          select unit;
-               },
-               None: () => open.Map(gesture => Restored(name, gesture)).IfNone(unitIO))
-           select unit;
+               from available in IO.lift(Fault.Unless(open.ForAll(gesture => ReferenceEquals(gesture.Cell, cell)), RhinoReason.Taken, owner.InstanceId))
+               let name = new VerbNoun("Edit", owner.Nomen.Name)
+               from changed in draft.Match(
+                   Some: state => {
+                       Gesture gesture = open.IfNone(() => new Gesture(Guid.NewGuid(), cell, cell.Value.State));
+                       return from prior in Assigned(Seq((Cell: cell, Next: state)), Some((name, gesture.Id)))
+                              from kept in _gesture.Exchange(_ => Some(gesture with { Prior = gesture.Prior.TryAddRange(prior) }))
+                              select unit;
+                   },
+                   None: () => open.Map(gesture => Restored(name, gesture)).IfNone(unitIO))
+               select unit;
     }
 
     // --- [WRITES]

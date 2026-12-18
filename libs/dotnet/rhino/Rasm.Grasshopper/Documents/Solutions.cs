@@ -39,7 +39,7 @@ public sealed record SolutionReport(SolutionId Id, SolutionPhase Phase, NodaTime
 
 public static class Solutions {
     private static readonly Lock s_gate = new();
-    private static readonly Atom<(int Depth, bool Prior, Seq<SolutionServer> Servers)> s_pause = Atom((Depth: 0, Prior: false, Servers: Seq<SolutionServer>()));
+    private static readonly Ref<(int Depth, bool Prior, Seq<Document> Documents)> s_pause = Ref((Depth: 0, Prior: false, Documents: Seq<Document>()));
 
     public static IO<SolutionReport> Solve(Document document, SolutionMode mode = SolutionMode.Regular)
         => (from caller in cancelToken
@@ -96,24 +96,31 @@ public static class Solutions {
     }
 
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
-        => (from servers in IO.lift(() => documents.Map(static document => document.Solution).Distinct().Strict())
-            from pause in IO.lift(() => {
-                lock (s_gate) {
-                    _ = s_pause.Swap(held => held.Depth is 0
-                        ? (1, SolutionServer.EnableSolutions, servers)
-                        : (held.Depth + 1, held.Prior, (held.Servers + servers).Distinct().Strict()));
-                    SolutionServer.EnableSolutions = false;
-                }
-            })
-            from resume in Scopes.Released(IO.lift(static () => {
-                lock (s_gate) {
-                    (int Depth, bool Prior, Seq<SolutionServer> Servers) released = s_pause.Swap(static held => held with { Depth = held.Depth - 1 });
-                    bool resumed = released is (0, true, _);
-                    SolutionServer.EnableSolutions = resumed;
-                    return resumed ? released.Servers : [];
-                }
-            }).Bind(static stopped => Calls.Each(stopped.Map(static server => IO.lift(() => ignore(server.Start())))).Map(unit)))
-            from stopped in IO.lift(() => servers.Iter(static server => server.Stop()))
+        => (from tracked in IO.lift(() => documents.Distinct().Strict())
+            from paused in Scopes.Acquired(
+                IO.lift(() => {
+                    lock (s_gate) {
+                        _ = atomic(() => s_pause.Swap(held => held.Depth is 0
+                            ? (1, SolutionServer.EnableSolutions, tracked)
+                            : (held.Depth + 1, held.Prior, (held.Documents + tracked).Distinct().Strict())));
+                        SolutionServer.EnableSolutions = false;
+                        return unit;
+                    }
+                }),
+                static _ => IO.lift(static Seq<Document> () => {
+                    lock (s_gate) {
+                        (int Depth, bool Prior, Seq<Document> Documents) prior = atomic(static () => {
+                            (int Depth, bool Prior, Seq<Document> Documents) held = s_pause.Value;
+                            s_pause.Value = held.Depth <= 1 ? (0, false, Seq<Document>()) : (held.Depth - 1, held.Prior, held.Documents);
+                            return held;
+                        });
+                        return prior.Depth <= 1
+                            ? ignore(SolutionServer.EnableSolutions = prior.Prior).Return(prior.Prior ? prior.Documents : Seq<Document>())
+                            : [];
+                    }
+                }).Bind(static held => Calls.Each(held.Filter(static document => document.State is not (DocumentState.Closing or DocumentState.Closed))
+                    .Map(static document => IO.lift(() => ignore(document.Solution.Start())))).Map(unit)))
+            from stopped in IO.lift(() => tracked.Iter(static document => document.Solution.Stop()))
             from value in body
             select value).Bracket();
 

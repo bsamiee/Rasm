@@ -10,6 +10,7 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Ports;
 using Rasm.Grasshopper.Styling;
@@ -54,7 +55,7 @@ public static class InterfaceBody {
         => new(owner => Faced(clock, owner, Conversions.Cast<IDeclaredHost>(owner, owner.InstanceId).Map(host => Solving<TInput, TOutput>(host.Host)), groups));
 
     public static Body Of<TState>(TimeProvider clock, params Seq<Group<TState>> groups) where TState : notnull
-        => new(owner => Faced<TState>(clock, owner, owner switch {
+        => new(owner => Faced(clock, owner, owner switch {
             IStateHost host => host.State<TState>(),
             IParameter<TState> parameter => Persisted(parameter),
             _ => Fault.Of(RhinoReason.Mismatched, (owner.Nomen.Name, typeof(TState))),
@@ -98,8 +99,14 @@ public static class InterfaceBody {
         HashMap<Key, string> inlets = Bindings(members, host.Ports.Inputs);
         HashMap<Key, string> outlets = Bindings(output.Parameters + output.Stored, host.Ports.Outputs);
         IO<HashMap<Key, AbstractParameter>> targets = IO.lift(() => Bound(inlets, toSeq(owner.Parameters.Inputs.OfType<AbstractParameter>())));
-        IO<(Solved<TInput, TOutput> Shown, HashMap<Key, AbstractParameter> Inputs)> read =
-            from inputs in targets
+        IO<(Solved<TInput, TOutput> Shown, HashMap<Key, (AbstractParameter Parameter, ITree Tree, Option<(Site Site, IPear? Pear)> At)> Inputs)> read =
+            from parameters in targets
+            let inputs = parameters.Map(static parameter => {
+                ITree tree = (WidgetInstances.Driven(parameter) ? parameter.State?.Data?.Tree() : null) ?? parameter.PersistentDataWeak ?? Garden.ITreeEmpty();
+                Seq<(Site Site, IPear? Pear)> sites = toSeq(tree.Paths.Zip(tree.AllTwigs))
+                    .Bind(static twig => toSeq<IPear?>(twig.Second.Pears).Map((pear, index) => (Site: new Site(twig.First, index), Pear: pear)));
+                return (Parameter: parameter, Tree: tree, At: sites.Find(static row => row.Pear is not null) || sites.Head);
+            })
             let outputs = Bound(outlets, toSeq(owner.Parameters.Outputs.OfType<AbstractParameter>()))
             let progress = owner.State.Phase switch {
                 Grasshopper2.Doc.Phase.Completed => (Progress)new Progress.Done(),
@@ -108,14 +115,14 @@ public static class InterfaceBody {
                 Grasshopper2.Doc.Phase.Cancelled => new Progress.Failed(Errors.Cancelled),
                 Grasshopper2.Doc.Phase.Faulted => new Progress.Failed(Error.New(owner.State.FaultException)),
             }
-            let current = input.Built<TInput>(member => inputs.Find(member.Key).Bind(parameter =>
-                (WidgetInstances.Driven(parameter) ? Optional(parameter.State?.Data?.Tree()) : None) || Optional(parameter.PersistentDataWeak)).Bind(First))
-            let result = output.Built<TOutput>(member => outputs.Find(member.Key).Bind(static parameter => Optional(parameter.State?.Data?.Tree())).Bind(First))
+            let current = input.Built<TInput>(member => inputs.Find(member.Key).Bind(static row => row.At).Bind(static at => Optional(at.Pear)).Map(static pear => pear.Item))
+            let result = output.Built<TOutput>(member => outputs.Find(member.Key).Bind(static parameter => Optional(parameter.State?.Data?.Tree()))
+                .Bind(static tree => toSeq(tree.NonNullItems).Head))
             from held in kept.SwapIO(prior => (current.ToOption() || prior.Input, progress is Progress.Done ? result.ToOption() : result.ToOption() || prior.Output))
             let status = current.Match(
                 Succ: _ => progress is Progress.Done ? result.Match(Succ: _ => progress, Fail: static error => new Progress.Failed(error)) : progress,
                 Fail: static error => new Progress.Failed(error))
-            from shown in IO.lift(held.Input.Match<Fin<TInput>>(Some: static value => value, None: () => current))
+            from shown in IO.lift(held.Input.Match(Some: static value => value, None: () => current))
             select (Shown: new Solved<TInput, TOutput>(shown, held.Output) { Progress = status }, Inputs: inputs);
 
         return new(
@@ -125,19 +132,24 @@ public static class InterfaceBody {
                       from current in read
                       from next in IO.lift(commit.Change(current.Shown))
                       from edits in IO.lift(members.Choose(member => {
-                          Option<object> value = member.Held(next.Input);
-                          return value == member.Held(current.Shown.Input) ? None : Some((Member: member, Value: value));
+                          Option<object> value = ShapeArchive.Held(member, next.Input);
+                          return value == ShapeArchive.Held(member, current.Shown.Input) ? None : Some((member.Key, Value: value));
                       }).Traverse(change =>
-                          from parameter in current.Inputs.Find(change.Member.Key).ToFin(Fault.Of(RhinoReason.Missing, change.Member.Key))
-                          from writable in Fault.Unless(!WidgetInstances.Driven(parameter), RhinoReason.Declined, change.Member.Key)
-                          select (DocumentEdit)new DocumentEdit.Assign(parameter, Garden.ITreeFromList(change.Value.ToSeq()))).As())
+                          from bound in current.Inputs.Find(change.Key).ToFin(Fault.Of(RhinoReason.Missing, change.Key))
+                          from writable in Fault.Unless(!WidgetInstances.Driven(bound.Parameter), RhinoReason.Declined, change.Key)
+                          let edited = (bound.At.ToNullable(), change.Value.ValueUnsafe()) switch {
+                              ( { Site: var site, Pear: var pear }, { } item) => bound.Tree.WithSite(site, pear?.WithItem(item) ?? Garden.IPear(item)),
+                              ( { Site: var site }, null) => bound.Tree.WithSite(site, pear: null),
+                              (null, { } item) => Garden.MergeITrees(bound.Tree,
+                                  Garden.ITreeFromIPears(bound.Tree.Paths.First ?? Grasshopper2.Data.Path.Zero, [Garden.IPear(item)])),
+                              (null, null) => bound.Tree,
+                          }
+                          select (DocumentEdit)new DocumentEdit.Assign(bound.Parameter, edited)).As())
                       from applied in DocumentEdit.Apply(document, (commit.Name, owner.Nomen.Name), edits)
                       select unit) {
             Locked = targets.Map(inputs => toHashSet(s_results + members.Filter(member => inputs.Find(member.Key).Exists(WidgetInstances.Driven))
                 .Map(static member => member.Key.Under(s_input)))),
         };
-
-        static Option<object> First(ITree tree) => toSeq(tree.AllItems).Head;
 
         static HashMap<Key, string> Bindings(Seq<StateMember> fields, Seq<Port> ports)
             => toHashMap(fields
@@ -197,8 +209,7 @@ public static class InterfaceBody {
 
         public Responses Responder => this;
 
-        internal static (SizeF Minimum, SizeF Maximum) Measure()
-            => (new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), new SizeF(float.MaxValue, float.MaxValue));
+        internal static (SizeF Minimum, SizeF Maximum) Measure() => (new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), new SizeF(float.MaxValue, float.MaxValue));
 
         private static IO<Canvas> Canvas => IO.lift(static () => Conversions.Required(Editor.Instance?.Canvas, subject: nameof(Editor.Canvas)));
 
@@ -356,10 +367,8 @@ public static class InterfaceBody {
 
         public override Response TextInput(TextInputEventArgs e) => Keyboard(new InputEvent.Inserted(e.Text));
 
-        public override Response KeyDown(KeyEventArgs e)
-            => RasterPaneHost.Keyed(e).Map(held => Keyboard(new InputEvent.Pressed(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
+        public override Response KeyDown(KeyEventArgs e) => RasterPaneHost.Keyed(e).Map(held => Keyboard(new InputEvent.Pressed(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
 
-        public override Response KeyUp(KeyEventArgs e)
-            => RasterPaneHost.Keyed(e).Map(held => Keyboard(new InputEvent.Released(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
+        public override Response KeyUp(KeyEventArgs e) => RasterPaneHost.Keyed(e).Map(held => Keyboard(new InputEvent.Released(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
     }
 }

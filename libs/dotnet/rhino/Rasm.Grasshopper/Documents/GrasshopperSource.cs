@@ -110,8 +110,9 @@ public closed record GrasshopperSource {
                None: () => Fresh(opening, stored))
            select result;
 
-    private IO<Document> Fresh(Opening opening, Option<(string Path, Option<SessionEntry> Recovery)> stored)
-        => (from parent in IO.lift(() => Fault.Unless(opening.Parent.ForAll(ancestor =>
+    private IO<Document> Fresh(Opening opening, Option<(string Path, Option<SessionEntry> Recovery)> stored) {
+        IO<Document> open = (
+            from parent in IO.lift(() => Fault.Unless(opening.Parent.ForAll(ancestor =>
                 opening.Bag.Exists(bag => bag.All.Any(stack => stack.Head == ancestor))), RhinoReason.Missing, opening.Parent))
             let requirements = stored.Filter(_ => opening.RestorePlugins.IsSome)
                 .Map(static file => PluginRequirements.FromFile(file.Path)).Filter(static plugins => plugins.Count > 0)
@@ -124,6 +125,8 @@ public closed record GrasshopperSource {
                 opening.Restore(PluginRestore.Required(document)) >> IO.lift(() => ignore(document.Methods.RestorePlaceholders(Grasshopper2.Undo.ActionList.Empty)))).As()
             from placed in Placed(opening, document, recovery)
             select document).BracketFail();
+        return opening.Bag.IsSome ? open : Scopes.Acquired(open, static document => IO.lift(document.Close));
+    }
 
     private static IO<Unit> Migrate(Document document, string xml)
         => from host in IO.lift(() => Conversions.Required(Grasshopper1.Instance, subject: nameof(Migrated)))
@@ -143,20 +146,23 @@ public closed record GrasshopperSource {
                 })
                 | @catch(static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
                     error => IO.fail<Document>(Fault.Of(RhinoReason.Missing, file.Path, inner: error)))
-                | @catch(static error => error.HasException<UnauthorizedAccessException>() || error.HasException<SecurityException>()
-                        || error.HasException<IOException>() || error.HasException<InvalidDataException>(),
-                    error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, file.Path, inner: error)))),
+                | @catch(Unreadable, error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, file.Path, inner: error)))),
             Clipboard { Kind: var kind } => IO.lift(() => {
                 DocumentIO io = new(document: null, trackFiles: false, opening.ReportErrors, retainRoot: false, opening.ResolvePlugins);
                 return io.Paste(kind) ? Conversions.Required(io.Document, subject: kind) : Fault.Of(RhinoReason.Missing, kind);
             }),
-            Content { Stream: var stream } => stream is MemoryStream memory ? Decoded(memory) : (
+            Content { Stream: var stream } => (stream is MemoryStream memory ? Decoded(memory) : (
                 from buffer in use(static () => new MemoryStream())
                 from copied in IO.liftAsync(environment => stream.CopyToAsync(buffer, environment.Token).ToUnit())
                 from rewound in IO.lift(() => buffer.Seek(0, SeekOrigin.Begin))
                 from document in Decoded(buffer)
-                select document).Bracket(),
+                select document).Bracket())
+                | @catch(Unreadable, error => IO.fail<Document>(Fault.Of(RhinoReason.Unreadable, stream, inner: error))),
         };
+
+    private static bool Unreadable(Error error)
+        => error.HasException<UnauthorizedAccessException>() || error.HasException<SecurityException>()
+            || error.HasException<IOException>() || error.HasException<InvalidDataException>();
 
     private static IO<Document> Decoded(Stream stream)
         => IO.lift(() => {
@@ -226,8 +232,11 @@ public closed record GrasshopperTarget {
 
         IO<Unit> Returned(DocumentBag bag)
             => (from head in IO.lift(() => Fault.Unless(bag.All.Any(stack => stack.Head == document), RhinoReason.Missing, document.Identity))
-                from hidden in Scopes.Changed(() => document.Display.Enabled, enabled => document.Display.Enabled = enabled, value: false)
+                from hidden in Scopes.Changed(
+                    () => document.Display.Enabled,
+                    enabled => ignore((!enabled || document.State is not (DocumentState.Closing or DocumentState.Closed)) && (document.Display.Enabled = enabled)),
+                    value: false)
                 from popped in IO.lift(() => Fault.Unless(bag.Pop(document, this is Parent), RhinoReason.Declined, document.Identity))
-                select unit).BracketFail();
+                select unit).Bracket();
     }
 }

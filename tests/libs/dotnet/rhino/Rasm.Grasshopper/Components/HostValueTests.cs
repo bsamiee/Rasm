@@ -1,7 +1,6 @@
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Types.Shapes;
-using HyperJet;
 using Rasm.Geometry;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;

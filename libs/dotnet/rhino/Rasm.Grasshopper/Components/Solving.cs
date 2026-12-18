@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Grasshopper2.Components;
+using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parallel;
@@ -40,7 +41,7 @@ public sealed record Pinned<TPin, T>(Option<T> Value) : IPinned where TPin : Pin
 public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
     public Fin<Seq<int>> Within(int limit)
         => Fault.Unless(limit > 0 || (limit is 0 && Values.IsEmpty), RhinoReason.OutOfRange, limit)
-            .Bind(_ => Values.Map(value => (Value: value, Mapped: Modifier.Map(value, limit)))
+            .Bind(_ => Values.Map(value => (Value: value, Mapped: (Modifier is IndexModifier.Ping && limit is 1 ? IndexModifier.Clip : Modifier).Map(value, limit)))
             .Traverse(row => Conversions.Within(row.Mapped, limit).Map(_ => row.Mapped).MapFail(_ => Fault.Of(RhinoReason.OutOfRange, (row.Value, Modifier, limit))))
             .As());
 }
@@ -79,6 +80,8 @@ public sealed class Solving : IProgress<double> {
 
     internal Seq<int> Repeated(GrasshopperIO.Name key) => _host.Series.Find(key).IfNone([]);
 
+    internal Unit Written(int index, ITree tree) => fun(() => Access.SetTree(index, tree))().Return(Count is 1 ? ignore(_host.OutputPaths.Swap(paths => paths.AddOrUpdate(index, tree.Paths))) : unit);
+
     internal Option<T> Pinned<T>(Guid id) where T : notnull
         => Conversions.Present(Access.GetItem(id, out T value), value).Match(
             Some: static held => Some(held),
@@ -88,76 +91,40 @@ public sealed class Solving : IProgress<double> {
                     || Optional(pin as IDefaultPin<T>).Map(static defaults => defaults.Fallback);
             });
 
-    internal Fin<object?> Once<T>(string key, Func<Fin<T>> read) where T : notnull {
-        FleetingCustomData data = Access.CustomData;
-        Func<Fin<object?>> result;
-        lock (data) {
-            _ = data.Get(key, out object? prior);
-            result = prior switch {
-                Once<T> value => () => value,
-                Lazy<Fin<object?>> held => () => held.Value,
-                _ => Started(),
-            };
-        }
-
-        return result();
-
-        Func<Fin<object?>> Started() {
-            Lazy<Fin<object?>> computation = new(() => read().Map(object? (item) => {
-                Once<T> value = new(item);
-                data.Set(key, value);
-                return value;
-            }));
-            data.Set(key, computation);
-            return () => computation.Value;
-        }
-    }
-
     // --- [READS]
 
-    public bool Changed(LambdaExpression member) {
-        Seq<string> chain = PortSet.Chain(member.Body);
-        return Ports.Inputs
-            .Filter(port => port.Reaches(member.Parameters[0].Type, chain))
+    public bool Changed(LambdaExpression member)
+        => Ports.Inputs.Filter(PortSet.Matching(member))
             .Exists(port => port.Placement is Placement.Repeated
                 ? Repeated(port.Key).Exists(Access.HasInputChanged)
                 : Located(port, Side.Input).Exists(Access.HasInputChanged));
-    }
 
     internal Fin<Conditions> Conditions
         => from tolerances in Tolerance
            select new Conditions(tolerances) { Progress = Some(Progress) };
 
-    internal Fin<Tolerances> Tolerance {
-        get {
-            bool linear = Access.GetTolerance(out double absolute, out double relative);
-            double radians = Access.GetTolerance(out Angle angle)
-                ? angle.Radians
-                : Document.Map(static document => document.ModelAngleToleranceRadians).IfNone(angle.Radians);
-            if (linear && Conversions.Present(relative).IsSome)
-                return Tolerances.Validated(absolute, relative, radians);
-
-            double distance = linear ? absolute : Document.Map(static document => document.ModelAbsoluteTolerance).IfNone(absolute);
-            return (Conversions.Present(Access.GetItem(RelativeTolerancePin.Id, out double pinned), pinned)
+    internal Fin<Tolerances> Tolerance
+        => (Access.GetTolerance(out _, out double relative)
+                ? Some(relative)
+                : Conversions.Present(Access.GetItem(RelativeTolerancePin.Id, out double pinned) && pinned >= 0d, pinned)
                     || Document.Map(static document => document.ModelRelativeTolerance)
                     || Conversions.Present(relative))
-                .ToFin(Fault.Of(RhinoReason.Missing, nameof(relative))).Bind(held => Tolerances.Validated(distance, held, radians));
-        }
-    }
+            .ToFin(Fault.Of(RhinoReason.Missing, RelativeTolerancePin.Id))
+            .Bind(value => Tolerances.Validated(
+                Access.GetTolerance(out double absolute)
+                    ? absolute
+                    : Document.Map(static document => document.ModelAbsoluteTolerance).IfNone(absolute),
+                value,
+                Access.GetTolerance(out Angle angle)
+                    ? angle.Radians
+                    : Document.Map(static document => document.ModelAngleToleranceRadians).IfNone(angle.Radians)));
 
-    internal LengthUnit Length {
-        get {
-            _ = Access.GetUnitSystem(out Grasshopper2.Parameters.Standard.UnitSystem units);
-            return LengthUnit.FromKnownUnitSystem(units.System);
-        }
-    }
+    internal LengthUnit Length
+        => Access.GetUnitSystem(out Grasshopper2.Parameters.Standard.UnitSystem units)
+            ? LengthUnit.FromKnownUnitSystem(units.System)
+            : Document.Map(static document => document.ModelUnits).IfNone(() => LengthUnit.FromKnownUnitSystem(units.System));
 
-    internal Language Language {
-        get {
-            _ = Access.GetLanguage(out Language language);
-            return language;
-        }
-    }
+    internal Language Language => Access.GetLanguage(out Language language) ? language : Language.Invariant;
 
     internal IProgress<double> Progress => this;
 

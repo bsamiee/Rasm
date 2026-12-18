@@ -95,24 +95,31 @@ public sealed record Wire<T> : Wire where T : notnull {
     // --- [VALUES]
 
     internal override Fin<object?> Read(Solving at, int index, Port port)
-        => port.Access switch {
-            Access.Item when at.Access.GetIPear(index, out IPear pear) && pear is not null =>
-                Decoded(at, pear).Map(static object? (item) => item),
-            Access.Item when port.Requirement is Requirement.MayBeMissing => Fin.Succ<object?>(value: null),
-            Access.Item => Fault.Of(RhinoReason.Missing, at.Access.NameIn(index)),
-            Access.Twig when at.Access.GetITwig(index, out ITwig twig) && twig is not null =>
-                twig is Twig<T> native && Carrier.IsNone ? native : toSeq(twig.Pears)
-                    .Traverse(held => Decoded(at, held))
-                    .As().Map(static object? (pears) => Garden.TwigFromPears(pears)),
-            Access.Twig => Garden.TwigEmpty<T>(),
-            Access.Tree when at.Access.GetITree(index, out ITree tree) && tree is not null =>
-                tree is Tree<T> native && Carrier.IsNone ? native : Try.lift(() => (object?)tree.ConvertItems<T>(
+        => (at.Access.AccessIn(index), port.Access) switch {
+            (Access.Item or Access.Twig, Access.Tree) when port.Shared => Fault.Of(RhinoReason.Mismatched, (port.Key, port.Access)),
+            (Access.Item, var target) when at.Access.GetIPear(index, out IPear pear) && pear is not null =>
+                Decoded(at, pear).Map(object? (value) => target switch {
+                    Access.Item => value,
+                    Access.Twig => Garden.TwigFromOneValue(value),
+                    Access.Tree => Garden.TreeFromPears([value]),
+                }),
+            (Access.Item, Access.Item) when port.Requirement is Requirement.MayBeNull or Requirement.MayBeMissing => Fin.Succ<object?>(value: null),
+            (Access.Item, Access.Item) => Fault.Of(RhinoReason.Missing, at.Access.NameIn(index)),
+            (Access.Twig, Access.Twig or Access.Tree) when at.Access.GetITwig(index, out ITwig twig) && twig is not null =>
+                (twig is Twig<T> native && Carrier.IsNone
+                    ? native
+                    : toSeq<IPear?>(twig.Pears).Traverse(held => Optional(held).Traverse(pear => Decoded(at, pear)).As().Map(static pear => pear.ValueUnsafe())).As()
+                        .Map(static pears => Garden.TwigFromPears(pears)))
+                .Map(object? (value) => port.Access is Access.Twig ? value : Garden.TreeFromTwigs<T>([value])),
+            (Access.Item or Access.Twig, Access.Twig) => Garden.TwigEmpty<T>(),
+            (Access.Tree, Access.Tree) when at.Access.GetITree(index, out ITree tree) && tree is not null =>
+                tree is Tree<T> native && Carrier.IsNone ? native : Try.lift(() => (object?)tree.ConvertItems(
                     item => Decode(at, item).ThrowIfFail(), nullReplacement: null, at.Token)).Run(),
-            Access.Tree => Garden.TreeEmpty<T>(),
+            (Access.Item or Access.Twig or Access.Tree, Access.Tree) => Garden.TreeEmpty<T>(),
+            (var actual, var declared) => Fault.Of(RhinoReason.Mismatched, (at.Access.NameIn(index), actual, declared)),
         };
 
-    private Fin<Pear<T>?> Decoded(Solving at, IPear? pear)
-        => pear is null ? Fin.Succ<Pear<T>?>(value: null) : Decode(at, pear.Item).Map(Pear<T>? (item) => Garden.Pear(item, pear.Meta));
+    private Fin<Pear<T>> Decoded(Solving at, IPear pear) => Decode(at, pear.Item).Map(item => Garden.Pear(item, pear.Meta));
 
     internal override Fin<Unit> Write(Solving at, int index, Port port, object? value)
         => value switch {
@@ -120,9 +127,9 @@ public sealed record Wire<T> : Wire where T : notnull {
             Pear<T> pear => Encode(at, pear.Item).Map(item => fun(() => at.Access.SetItem(index, item, pear.Meta))()),
             T item when port.Access is Access.Item => Encode(at, item).Map(encoded => fun(() => at.Access.SetItem(index, encoded))()),
             Twig<T> twig when Carrier.IsNone => fun(() => at.Access.SetTwig(index, twig))(),
-            Tree<T> tree when Carrier.IsNone => fun(() => at.Access.SetTree(index, tree))(),
-            Tree<T> tree => Try.lift(fun(() => at.Access.SetTree(index,
-                tree.ConvertPears(pear => Garden.IPear(Encode(at, pear.Item).ThrowIfFail(), pear.Meta), token: at.Token)))).Run(),
+            Tree<T> tree when Carrier.IsNone => at.Written(index, tree),
+            Tree<T> tree => Try.lift(() => at.Written(index,
+                tree.ConvertPears(pear => Garden.IPear(Encode(at, pear.Item).ThrowIfFail(), pear.Meta), token: at.Token))).Run(),
             Twig<T> twig => Twigs(at, index, toSeq<Pear<T>?>(twig.Pears)),
             Seq<Option<T>> items => Twigs(at, index, items.Map(static item => item.Match(Some: static held => (Pear<T>?)Garden.Pear(held), None: static () => null))),
             Seq<T> items when Carrier.IsNone => fun(() => at.Access.SetTwig(index, Garden.TwigFromList(items)))(),

@@ -33,7 +33,7 @@ public closed record CanvasView {
         }));
 
     internal IO<RectangleF> Bounds(Canvas canvas)
-        => IO.lift(() => Conversions.Required(canvas.Document, subject: this).Bind<RectangleF>(document => this switch {
+        => IO.lift(() => Conversions.Required(canvas.Document, subject: this).Bind(document => this switch {
             Objects objects => objects.Query.Find(document) switch {
                 [] => Fault.Of(RhinoReason.Missing, objects.Query),
                 var rows => rows.Map(static item => item.Attributes.AggregateBounds).BoundingBox(),

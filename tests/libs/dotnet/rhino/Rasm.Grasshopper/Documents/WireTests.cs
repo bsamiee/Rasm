@@ -55,7 +55,7 @@ public sealed class WireTests {
             let middle = new Relay()
             let inserted = new Relay()
             from initial in IO.lift(() => {
-                Assert.All(Seq(a, b, middle, c, d), row => Assert.True(document.Objects.Add(row)));
+                Assert.All([a, b, middle, c, d], row => Assert.True(document.Objects.Add(row)));
                 Assert.True(Connections.Connect(b, middle, ActionList.Empty));
                 Assert.True(Connections.Connect(a, middle, ActionList.Empty));
                 Assert.True(Connections.Connect(middle, d, ActionList.Empty));
@@ -69,8 +69,8 @@ public sealed class WireTests {
                 Assert.Equal(right.InstanceId, Assert.Single(left.Outputs.Forwards));
                 Assert.Equal(left.InstanceId, Assert.Single(right.Inputs.Forwards));
                 Assert.Equal([d.InstanceId, c.InstanceId], right.Outputs.Forwards);
-                Assert.All(Seq(a, b), row => Assert.True(Definition.Wired(row, left)));
-                Assert.All(Seq(c, d), row => Assert.True(Definition.Wired(right, row)));
+                Assert.All([a, b], row => Assert.True(Definition.Wired(row, left)));
+                Assert.All([c, d], row => Assert.True(Definition.Wired(right, row)));
                 document.Undo.Undo();
                 Assert.Null(document.Objects.Find(inserted.InstanceId));
                 Assert.Equal([b.InstanceId, a.InstanceId], middle.Inputs.Forwards);
@@ -118,30 +118,35 @@ public sealed class WireTests {
     [MemberData(nameof(Cuts))]
     public Task IsolatingASelectionCutsOnlyTheRequestedBoundaryAndKeepsInternalWires(IsolatedWires cut, bool incoming, bool outgoing)
         => RhinoHost.RunAsync((
-            from document in GrasshopperHost.Inert
+            from graph in Definition.With<Subtraction>()
+            let b = graph.Component
+            let c = Definition.Create<Subtraction, Component>()
             let a = new Relay()
-            let b = new Relay()
-            let c = new Relay()
             let d = new Relay()
-            from initial in IO.lift(() => {
-                Assert.All(Seq(a, b, c, d), row => Assert.True(document.Objects.Add(row)));
-                Assert.True(Connections.Connect(a, b, ActionList.Empty));
-                Assert.True(Connections.Connect(b, c, ActionList.Empty));
-                Assert.True(Connections.Connect(c, d, ActionList.Empty));
-            })
-            from isolated in DocumentEdit.Apply(document, ("Isolate", "Pair"),
-                new DocumentEdit.Change(new ObjectQuery.Ids(c.InstanceId, b.InstanceId), new ObjectChange.Isolated(cut)))
-            from observed in IO.lift(() => {
-                Assert.Equal(incoming, Definition.Wired(a, b));
-                Assert.True(Definition.Wired(b, c));
-                Assert.Equal(outgoing, Definition.Wired(c, d));
-                document.Undo.Undo();
-                Assert.True(Definition.Wired(a, b));
-                Assert.True(Definition.Wired(c, d));
-                document.Undo.Redo();
-                Assert.True(Definition.Wired(b, c));
-                Assert.Equal(incoming, a.Outputs.Forwards.Any());
-                Assert.Equal(outgoing, d.Inputs.Forwards.Any());
-            })
+            let left = new Relay()
+            let right = new Relay()
+            let boundary = fun(() => (
+                Relays: (Definition.Wired(a, left), Definition.Wired(left, right), Definition.Wired(right, d)),
+                Components: (Definition.Wired(a, b.Parameters.Input(0)), Definition.Wired(b.Parameters.Output(0), c.Parameters.Input(1)),
+                    Definition.Wired(c.Parameters.Output(0), d))))
+            from initial in IO.lift(() => Assert.All([
+                .. Seq<IDocumentObject>(a, c, d, left, right).Map(row => graph.Document.Objects.Add(row)),
+                Connections.Connect(a, b.Parameters.Input(0), ActionList.Empty),
+                Connections.Connect(b.Parameters.Output(0), c.Parameters.Input(1), ActionList.Empty),
+                Connections.Connect(c.Parameters.Output(0), d, ActionList.Empty),
+                Connections.Connect(a, left, ActionList.Empty),
+                Connections.Connect(left, right, ActionList.Empty),
+                Connections.Connect(right, d, ActionList.Empty),
+            ], Assert.True))
+            from isolated in DocumentEdit.Apply(graph.Document, ("Isolate", "Pair"),
+                new DocumentEdit.Change(new ObjectQuery.Ids(c.InstanceId, b.InstanceId, left.InstanceId, right.InstanceId), new ObjectChange.Isolated(cut)))
+            from cutWires in IO.lift(boundary)
+            from undone in IO.lift(graph.Document.Undo.Undo)
+            from wholeWires in IO.lift(boundary)
+            from redone in IO.lift(graph.Document.Undo.Redo)
+            from recutWires in IO.lift(boundary)
+            let cutBoundary = (incoming, true, outgoing)
+            from observed in IO.lift(() => Assert.Equal(((cutBoundary, cutBoundary), ((true, true, true), (true, true, true)), (cutBoundary, cutBoundary)),
+                (cutWires, wholeWires, recutWires)))
             select unit).Bracket().OnMainThread);
 }

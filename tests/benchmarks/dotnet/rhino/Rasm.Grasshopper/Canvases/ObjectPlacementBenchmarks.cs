@@ -40,7 +40,7 @@ public class ObjectPlacementBenchmarks {
     private const int Rows = 10;
     private EnvIO? _scope;
     private IO<Seq<(IDocumentObject Object, PointF Pivot)>>? _arrange;
-    private HashMap<Guid, PointF> _initialPivots;
+    private HashMap<Guid, (PointF Pivot, RectangleF Bounds)> _initial;
     private Seq<(Guid Source, Guid Target)> _edges;
     private ulong _expected;
 
@@ -57,7 +57,7 @@ public class ObjectPlacementBenchmarks {
             PlacementRegime.Tidy => [new ObjectPlacement.Tidy()],
             PlacementRegime.Layered => [new ObjectPlacement.Layered()],
         };
-        ((_arrange, _initialPivots, _edges), _scope) = RhinoBenchHost.OpenSession(
+        ((_arrange, _initial, _edges), _scope) = RhinoBenchHost.OpenSession(
             from document in GrasshopperHost.Inert
             let head = new ModularHost<AffineStage>()
             let tail = new ModularHost<SumStage>()
@@ -82,9 +82,9 @@ public class ObjectPlacementBenchmarks {
             from wired in DocumentEdit.Apply(document, new VerbNoun("Wire", "Components"), links.Map(static DocumentEdit (link) =>
                 new DocumentEdit.Wire(new WireEdit.Connect(link.Source.Parameters.Output(0), link.Target.Parameters.Input(link.Input)))).Strict())
             let objects = toSeq(document.Objects.Forwards).Strict()
-            let initialPivots = toHashMap(objects.Map(static item => (item.InstanceId, item.Attributes.Pivot)))
+            let initial = toHashMap(objects.Map(static item => (item.InstanceId, (item.Attributes.Pivot, item.Attributes.AggregateBounds))))
             let edges = links.Map(static link => (link.Source.InstanceId, link.Target.InstanceId)).Strict()
-            select (IO.lift(() => ObjectPlacement.Arranged(document, objects, placements, SnappingSettings.Default)).OnMainThread, initialPivots, edges));
+            select (IO.lift(() => ObjectPlacement.Arranged(document, objects, placements, SnappingSettings.Default)).OnMainThread, initial, edges));
         try {
             _expected = Digest();
         } catch {
@@ -109,11 +109,15 @@ public class ObjectPlacementBenchmarks {
 
     private ulong Digest() {
         Seq<(IDocumentObject Object, PointF Pivot)> moves = Arranged();
-        HashMap<Guid, PointF> finalPivots = moves.Fold(_initialPivots, static (held, move) => held.AddOrUpdate(move.Object.InstanceId, move.Pivot));
+        HashMap<Guid, PointF> moved = toHashMap(moves.Map(static move => (move.Object.InstanceId, move.Pivot)));
+        HashMap<Guid, RectangleF> placed = _initial.Map((id, start) => start.Bounds + moved.Find(id).Map(pivot => pivot - start.Pivot).IfNone(PointF.Empty));
+        RectangleF[] boxes = [.. placed.Values];
         bool ordered = Layout is not PlacementRegime.Layered
-            || _edges.ForAll(edge => finalPivots.Find(edge.Source).Exists(source => finalPivots.Find(edge.Target).Exists(target => source.X < target.X)));
-        DigestValidator.Require(nameof(Arranged), !moves.IsEmpty && moves.Count <= Rows * Columns + 2 && ordered
-            && moves.ForAll(static move => float.IsFinite(move.Pivot.X) && float.IsFinite(move.Pivot.Y)));
+            || _edges.ForAll(edge => placed.Find(edge.Source).Exists(source => placed.Find(edge.Target).Exists(target => source.Right < target.Left)));
+        bool separated = boxes.Index().All(entry => boxes.Skip(entry.Index + 1).All(other =>
+            entry.Item.Right <= other.Left || other.Right <= entry.Item.Left || entry.Item.Bottom <= other.Top || other.Bottom <= entry.Item.Top));
+        DigestValidator.Require(nameof(Arranged), !moves.IsEmpty && moves.Count == moved.Count && ordered && separated
+            && moves.ForAll(move => _initial.ContainsKey(move.Object.InstanceId) && float.IsFinite(move.Pivot.X) && float.IsFinite(move.Pivot.Y)));
         return DigestValidator.RequireNonZeroDigest(nameof(Arranged), DigestValidator.HashSpan([.. moves.Map(static move => move.Pivot)]));
     }
 }

@@ -44,10 +44,10 @@ public sealed class QueryTests {
 
     public static TheoryData<SelectionMode, int, int[]> Transitions
         => new() {
-            { SelectionMode.Promote, 2, [1, 2] },
-            { SelectionMode.Include, 1, [0, 1, 2] },
+            { SelectionMode.Promote, 3, [1, 2, 5] },
+            { SelectionMode.Include, 2, [0, 1, 2, 5] },
             { SelectionMode.Exclude, 1, [0] },
-            { SelectionMode.Inverse, 2, [0, 2] },
+            { SelectionMode.Inverse, 3, [0, 2, 5] },
         };
 
     [Theory]
@@ -57,7 +57,7 @@ public sealed class QueryTests {
             from document in GrasshopperHost.Inert
             let rows = new[] {
                 new Relay { UserName = "bay-10" }, new Relay { UserName = "bay-1" }, new Relay { UserName = "end" },
-                new Relay { UserName = "bay-3" }, new Relay { UserName = "bay-4" },
+                new Relay { UserName = "bay-3" }, new Relay { UserName = "bay-4" }, new Relay { UserName = "bay-2" },
             }
             from placed in IO.lift(() => {
                 Assert.All(rows, row => Assert.True(document.Objects.Add(row)));

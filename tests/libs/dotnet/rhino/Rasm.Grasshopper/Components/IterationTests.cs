@@ -1,3 +1,4 @@
+using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
@@ -22,6 +23,14 @@ internal sealed class SharedTwig : IDefined<ObjectDefinition> {
         static (Once<Seq<int>> value) => value.Value);
 }
 
+internal sealed class VariableScale : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x8d28f3d6, 0x39e0, 0x4c68, 0xa8, 0x86, 0x36, 0xf3, 0x87, 0x5e, 0x8e, 0xd4),
+        static (Once<Tree<int>> scale) => scale.Value) {
+        Ports = static ports => ports.With<int>(Side.Input, ports.Inputs[0].Key, static port => port with { Variability = AccessVariability.ItemsAndTrees }),
+    };
+}
+
 internal sealed class Stations : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0xa366669e, 0xf63a, 0x431d, 0xb1, 0x86, 0x9a, 0xb8, 0x22, 0x4c, 0xb0, 0xe2),
@@ -31,18 +40,20 @@ internal sealed class Stations : IDefined<ObjectDefinition> {
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class IterationTests {
-    public static TheoryData<Hosted, Access> VaryingInputs
+    public static TheoryData<Hosted, object> VaryingInputs
         => new() {
-            { Hosting.Object<SharedItem>(), Access.Item },
-            { Hosting.Object<SharedTwig>(), Access.Twig },
+            { Hosting.Object<SharedItem>(), (new GrasshopperIO.Name("value"), Access.Item) },
+            { Hosting.Object<SharedTwig>(), (new GrasshopperIO.Name("value"), Access.Twig) },
+            { Hosting.Object<VariableScale>(), (Side.Input, new GrasshopperIO.Name("scale"), Access.Tree, Access.Tree, AccessVariability.ItemsAndTrees) },
         };
 
     [Theory]
     [MemberData(nameof(VaryingInputs), DisableDiscoveryEnumeration = true)]
-    public Task ASharedInputRefusesTheAccessThatWouldVaryBetweenIterations(Hosted declaration, Access access)
+    public Task ASharedInputRefusesTheAccessThatWouldVaryBetweenIterations(Hosted declaration, object subject)
         => RhinoHost.RunAsync(IO.lift(() => {
-            Fault<RhinoReason> refusal = Expect.FailedReason(Assert.IsType<Hosted.Object>(declaration).Host(), RhinoReason.Mismatched);
-            Assert.Equal(access, Assert.IsType<(GrasshopperIO.Name, Access)>(refusal.Subject).Item2);
+            Fault<RhinoReason> refusal = Assert.IsType<Hosted.Object>(declaration).Host().RequireFailure().Single<Fault<RhinoReason>>();
+            Assert.Equal(Some(RhinoReason.Mismatched), refusal.Reason);
+            Assert.Equal(subject, refusal.Subject);
         }));
 
     [Fact]

@@ -19,13 +19,12 @@ namespace Rasm.Grasshopper.Tests.Documents;
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class SourceTests(Fixtures fixtures) {
     [Fact]
-    public Task ACoreRequirementCannotEnterPackageRestorationEvenWhenItsPluginIsMissing()
+    public Task AMissingCoreRequirementFailsUnavailableInsteadOfEnteringPackageRestoration()
         => RhinoHost.RunAsync(
             from id in IO.lift(Guid.NewGuid)
             let core = new PluginRequirement(id, nameof(PluginServer), new Version(1, 0), core: true, [Guid.NewGuid()])
-            let requirements = new PluginRequirements([core])
-            from restored in PluginRestore.Restore(requirements, Installation.Fleeting)
-            from observed in IO.lift(() => Assert.Empty(restored))
+            from failed in PluginRestore.Restore(new PluginRequirements([core]), Installation.Fleeting).Try().Run().As()
+            from observed in IO.lift(() => Assert.Equal((id, nameof(PluginServer), new Version(1, 0)), Expect.FailedReason(failed, RhinoReason.Unavailable).Subject))
             select unit);
 
     [Fact]
@@ -101,13 +100,13 @@ public sealed class SourceTests(Fixtures fixtures) {
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public Task ReturningAChildInvokesOnlyTheRequestedHandlerAndCannotPopItsParentFirst(bool accept) {
-        Atom<Seq<bool>> decisions = Atom(Seq<bool>());
-        return RhinoHost.RunAsync((
+    public Task ReturningAChildInvokesOnlyTheRequestedHandlerAndCannotPopItsParentFirst(bool accept)
+        => RhinoHost.RunAsync((
             from parent in GrasshopperHost.Inert
             let bag = new DocumentBag(parent)
             from child in new GrasshopperSource.Empty().Open(new Opening { Bag = Some(bag), Parent = Some(parent) })
             from released in Scopes.Released(child.Close)
+            let decisions = Atom(Seq<bool>())
             from handlers in IO.lift(() => {
                 Assert.True(bag.RegisterAcceptHandler(child, _ => decisions.Swap(rows => rows.Add(true))));
                 Assert.True(bag.RegisterRejectHandler(child, _ => decisions.Swap(rows => rows.Add(false))));
@@ -125,7 +124,6 @@ public sealed class SourceTests(Fixtures fixtures) {
                 Assert.Equal(accept, Assert.Single(decisions.Value));
             })
             select unit).Bracket().OnMainThread);
-    }
 
     [Fact]
     public Task MergingTheSameDefinitionTwiceKeepsBothCopiesWiredLocallyAndUndoRemovesOnlyTheSecond()
@@ -148,16 +146,19 @@ public sealed class SourceTests(Fixtures fixtures) {
                 new DocumentEdit.Merge(new GrasshopperSource.Content(second), new PointF(300, 20)))
             from observed in IO.lift(() => {
                 Assert.Equal(4, document.Objects.Count);
-                Assert.All(Seq(left, right), copy => {
+                Seq<WireEnds> wires = Seq(left, right).Map(copy => {
                     Component component = Assert.Single(copy.Placed.OfType<Component>());
                     Relay relay = Assert.Single(copy.Placed.OfType<Relay>());
-                    Assert.True(Definition.Wired(component.Parameters.Output(0), relay));
+                    IParameter port = component.Parameters.Output(0);
+                    Assert.True(Definition.Wired(port, relay));
                     Assert.NotEqual(source.Component.InstanceId, component.InstanceId);
-                });
+                    return new WireEnds(port.InstanceId, relay.InstanceId);
+                }).Strict();
                 document.Undo.Undo();
                 Assert.Equal(left.Placed.Select(static item => item.InstanceId).Order(), document.Objects.Forwards.Select(static item => item.InstanceId).Order());
+                Assert.Equal(wires[0], Assert.Single(document.Objects.AllWires));
                 document.Undo.Redo();
-                Assert.Equal(2, document.Objects.AllWires.Count());
+                Assert.Equal(wires.Order(), document.Objects.AllWires.Order());
             })
             select unit).Bracket().OnMainThread);
 }

@@ -1,3 +1,4 @@
+using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
@@ -7,6 +8,8 @@ using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
+using Rhino;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
@@ -17,6 +20,12 @@ internal sealed class Dispatch : IDefined<ObjectDefinition> {
         static (Solving at, int start) => (Thread: Environment.CurrentManagedThreadId, Station: start + at.Index)) {
         Threading = ThreadingState.UiSingleThreaded,
     };
+}
+
+internal sealed class Precision : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0xf341ccc5, 0x740b, 0x43cf, 0xab, 0xdc, 0x1c, 0x8b, 0xee, 0x97, 0xf7, 0x41),
+        static (Tolerances tolerances) => (tolerances.Absolute, tolerances.Relative));
 }
 
 internal sealed class Truncated : IDefined<ObjectDefinition> {
@@ -38,7 +47,29 @@ internal sealed class Trim : IDefined<ObjectDefinition> {
 }
 
 [Collection(typeof(Grasshopper2PlugIn))]
-public sealed class SolvingTests {
+public sealed class SolvingTests(Fixtures fixtures) {
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ARelativePinWithoutAnAbsolutePinCanOverrideAndThenRestoreTheDocumentTolerance() {
+        RhinoDoc model = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync((
+            from configured in IO.lift(() => (model.ModelAbsoluteTolerance, model.ModelRelativeTolerance) = (0.0078125, 0.03125)).OnMainThread
+            from graph in Definition.With<Precision>()
+            let pin = new RelativeTolerancePin()
+            let tolerances = fun(() => (Assert.Single(Definition.Output<double>(graph.Component).AllItems), Assert.Single(Definition.Output<double>(graph.Component, 1).AllItems)))
+            from pinned in DocumentEdit.Apply(graph.Document, ("Set", "Tolerance"),
+                new DocumentEdit.Place(new ObjectSource.Instance(pin), PointF.Empty),
+                new DocumentEdit.Assign(pin, Garden.TreeFromList([0.125])),
+                new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(pin.InstanceId)))
+            from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from overridden in IO.lift(tolerances)
+            from reset in DocumentEdit.Apply(graph.Document, ("Reset", "Tolerance"), new DocumentEdit.Assign(pin, Garden.TreeFromList([-1d])))
+            from second in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from restored in IO.lift(tolerances)
+            from observed in IO.lift(() => Assert.Equal(((configured.ModelAbsoluteTolerance, 0.125), configured), (overridden, restored)))
+            select unit).Bracket());
+    }
+
     [Fact]
     public async Task EveryUiIterationRunsOnRhinosMainThreadAndKeepsItsOwnIndex() {
         int main = await RhinoHost.RunAsync(IO.lift(static () => Environment.CurrentManagedThreadId).OnMainThread);
@@ -85,17 +116,18 @@ public sealed class SolvingTests {
             })
             select unit).Bracket());
 
-    public static TheoryData<IndexModifier, int[]> Boundaries
+    public static TheoryData<IndexModifier, int, int[]> Boundaries
         => new() {
-            { IndexModifier.Clip, [0, 0, 0, 3, 3, 3] },
-            { IndexModifier.Wrap, [3, 3, 0, 3, 0, 1] },
-            { IndexModifier.Ping, [1, 1, 0, 3, 2, 3] },
+            { IndexModifier.Clip, 4, [0, 0, 0, 3, 3, 3] },
+            { IndexModifier.Wrap, 4, [3, 3, 0, 3, 0, 1] },
+            { IndexModifier.Ping, 4, [1, 1, 0, 3, 2, 3] },
+            { IndexModifier.Ping, 1, [0, 0, 0, 0, 0, 0] },
         };
 
     [Theory]
     [MemberData(nameof(Boundaries))]
-    public void IndicesOutsideBothEndsRespectTheChosenBoundaryAndKeepDuplicates(IndexModifier modifier, int[] expected)
-        => Assert.Equal(expected, new Indexing([-5, -1, 0, 3, 4, 9], modifier).Within(4).ThrowIfFail());
+    public void IndicesOutsideBothEndsRespectTheChosenBoundaryAndKeepDuplicates(IndexModifier modifier, int length, int[] expected)
+        => Assert.Equal(expected, new Indexing([-5, -1, 0, 3, 4, 9], modifier).Within(length).ThrowIfFail());
 
     [Fact]
     public void UnmodifiedIndicesReportBothInvalidPositionsInRequestOrder() {

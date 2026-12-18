@@ -181,6 +181,7 @@ internal sealed class ComponentHost {
     internal Component Owner { get; }
     internal PortSet Ports { get; }
     internal Atom<Seq<string>> Labels { get; } = Atom(Seq<string>());
+    internal Atom<HashMap<int, Paths>> OutputPaths { get; } = Atom(HashMap<int, Paths>());
     internal Option<RhinoDoc> Document { get; private set; }
     internal HashMap<(Side Side, Name Key), int> Indices { get; private set; }
     internal HashMap<Name, Seq<int>> Series { get; private set; }
@@ -292,7 +293,9 @@ internal sealed class ComponentHost {
             _ => LanguageExt.IO.pure(unit),
         };
 
-    private Unit Chosen(ModularComponent owner) {
+    internal Unit Assigned(ActionList actions) => Owner is ModularComponent owner ? Chosen(owner, actions) : unit;
+
+    private Unit Chosen(ModularComponent owner, ActionList? group = null) {
         Seq<(Name Chooser, int Index)> picked = Ports.Inputs
             .Bind(static port => port.Cases.Map(static row => row.Chooser))
             .Distinct()
@@ -304,7 +307,7 @@ internal sealed class ComponentHost {
             .Strict();
         HashMap<Name, int> choices = toHashMap(picked);
         HashMap<string, Port> options = toHashMap(Ports.Inputs.Filter(static port => !port.Cases.IsEmpty).Map(static port => (port.Key.ToString(), port)));
-        ActionList actions = new();
+        ActionList actions = group ?? new();
         _ = toSeq(owner.ModularInputs.OptionalParameters)
             .Choose(parameter => options.Find(Wire.Keyed(parameter))
                 .Bind(port => toSeq(port.Cases.GroupBy(static row => row.Chooser))
@@ -314,7 +317,7 @@ internal sealed class ComponentHost {
             .Filter(row => row.Shown != owner.ModularInputs.IsVisible(row.Index))
             .Iter(row => (row.Shown ? (Action<int, ActionList?>)owner.ModularInputs.Show : owner.ModularInputs.Hide)(row.Index, actions));
         return Optional(actions)
-            .Filter(static held => held.Count > 0)
+            .Filter(held => group is null && held.Count > 0)
             .Map(held => held.ToRecord(new VerbNoun("Choose", string.Join(", ", picked.Choose(row => Ports.Inputs
                 .Find(port => port.Key == row.Chooser)
                 .Bind(port => port.Wire is Wire<int> { Presets: var presets } ? presets.At(row.Index).Map(static preset => preset.Name) : None))))))
@@ -365,7 +368,7 @@ internal sealed class ComponentHost {
     }
 
     private Unit Solved(Solving at)
-        => Try.lift<object?[]>(() => Ports.Read(at)).Run().Match(
+        => Try.lift(() => Ports.Read(at)).Run().Match(
             Succ: arguments => Ports.Apply(at, arguments).IfFail(error => SolveNotice.Reported(at.Access, error)),
             Fail: error => SolveNotice.Reported(at.Access, error, absent: MessageLevel.Warning));
 
@@ -382,14 +385,17 @@ internal sealed class ComponentHost {
             .Map(static group => (new Name(group.Key), toSeq(group.Select(static row => row.Index)).Strict())));
         Document = Optional(RhinoDoc.ActiveDoc);
         _ = Labels.Swap(static _ => []);
+        _ = OutputPaths.Swap(static _ => []);
         return ignore(Session.Run(_definition.Phases.Starting(solution)));
     }
 
     internal string Finished(Solution solution, FleetingCustomData data) => Session.Run(_definition.Phases.Finished(solution, data)).Map(_ => string.Join(", ", Labels.Value)).IfFail("");
 
-    internal ITree Tree(ITree tree, int index)
-        => Ports.Outputs.Find(port => Indices.Find((Side.Output, port.Key)).Exists(at => at == index))
-            .Map(port => Session.Run(_definition.Phases.Tree(port, tree)).IfFail(tree)).IfNone(tree);
+    internal ITree Tree(ITree tree, int index) {
+        ITree output = OutputPaths.Value.Find(index).Map(tree.WithPaths).IfNone(tree);
+        return Ports.Outputs.Find(port => Indices.Find((Side.Output, port.Key)).Exists(at => at == index))
+            .Map(port => Session.Run(_definition.Phases.Tree(port, output)).IfFail(output)).IfNone(output);
+    }
 
     // --- [DISPLAY]
 

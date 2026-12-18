@@ -27,14 +27,12 @@ internal sealed partial class LayoutAxis {
 
     public static readonly LayoutAxis Horizontal = new(
         Orientation.Horizontal, Seq("left", "centre", "right"), "horizontally",
-        static point => point.X, static box => (box.Left, box.Width), static box => box.Left,
-        static (a, b) => a.Top <= b.Bottom && b.Top <= a.Bottom && (a.Right < b.Left || b.Right < a.Left),
+        static point => point.X, static box => (box.Left, box.Width),
         static settings => settings.HorizontalGapSize, static settings => settings.SpaceHorizontalGaps);
 
     public static readonly LayoutAxis Vertical = new(
         Orientation.Vertical, Seq("top", "middle", "bottom"), "vertically",
-        static point => point.Y, static box => (box.Top, box.Height), static box => box.MiddleY,
-        static (a, b) => a.Left <= b.Right && b.Left <= a.Right,
+        static point => point.Y, static box => (box.Top, box.Height),
         static settings => settings.VerticalGapSize, static settings => settings.SpaceVerticalGaps);
 
     // --- [TEXT]
@@ -66,12 +64,6 @@ internal sealed partial class LayoutAxis {
         (float low, float size) = Extent(box);
         return low + size * fraction;
     }
-
-    [UseDelegateFromConstructor]
-    public partial float Rank(RectangleF box);
-
-    [UseDelegateFromConstructor]
-    public partial bool Adjacent(RectangleF a, RectangleF b);
 
     // --- [GAPS]
 
@@ -155,7 +147,10 @@ public closed record ObjectPlacement {
             + toSeq(LayoutAxis.Items).Bind(static axis => Seq(
                 fun((SnappingSettings _) => (ObjectPlacement)new Space(axis.Key, None)),
                 fun((SnappingSettings settings) => (ObjectPlacement)new Space(axis.Key, Some(axis.Gap(settings))))))
-            + Seq(fun(static (SnappingSettings _) => (ObjectPlacement)new Level()), fun(static (SnappingSettings _) => (ObjectPlacement)new Tidy()), fun(static (SnappingSettings _) => (ObjectPlacement)new Layered())))
+            + Seq(
+                fun(static (SnappingSettings _) => (ObjectPlacement)new Level()),
+                fun(static (SnappingSettings _) => (ObjectPlacement)new Tidy()),
+                fun(static (SnappingSettings _) => (ObjectPlacement)new Layered())))
         .Map(static place => new CanvasCommand(
             place(SnappingSettings.Default).Nomen,
             new CanvasAction.Edit(_ => IO.lift(static () => SnappingSettings.Current).Map(settings => Seq<DocumentEdit>(new DocumentEdit.Arrange(new ObjectQuery.Selected(), place(settings)))))) {
@@ -206,7 +201,7 @@ public closed record ObjectPlacement {
 
             IO<Unit> Nudge((KeyEventArgs Args, SizeF Direction, Document Document) key)
                 => from allowed in enabled
-                   from moved in when<IO>(allowed, Moved(key)).As()
+                   from moved in when(allowed, Moved(key)).As()
                    select unit;
 
             IO<Unit> Moved((KeyEventArgs Args, SizeF Direction, Document Document) key)
@@ -215,7 +210,7 @@ public closed record ObjectPlacement {
                        Keys.Shift when SnappingSettings.Current is { } settings => key.Direction * new SizeF(settings.HorizontalGapSize, settings.VerticalGapSize),
                        _ => key.Direction,
                    }
-                   from moved in when<IO>(!rows.IsEmpty && offset != SizeF.Empty, IO.lift(() => Move(key.Document, rows, key.Args, offset))).As()
+                   from moved in when(!rows.IsEmpty && offset != SizeF.Empty, IO.lift(() => Move(key.Document, rows, key.Args, offset))).As()
                    select unit;
 
             IO<Unit> end = gesture.Exchange(static _ => None).Bind(static held => held.Traverse(static nudge => DocumentEdit.Apply(
@@ -250,19 +245,85 @@ public closed record ObjectPlacement {
     private sealed class Arrangement(Document document, Seq<IDocumentObject> rows, Seq<(PointF Pivot, RectangleF Bounds)> boxes, SnappingSettings settings) {
         private readonly Lazy<HashMap<Guid, int>> _places = new(() => toHashMap(rows.Map(static (row, at) => (row.InstanceId, at))));
         private readonly Seq<int> _indices = toSeq(Enumerable.Range(0, boxes.Count)).Strict();
-        private readonly Func<LayoutAxis, Seq<(int A, int B)>> _pairs = memoUnsafe((LayoutAxis axis) => {
-            int[] ordered = [.. Enumerable.Range(0, boxes.Count).OrderBy(at => axis.Rank(boxes[at].Bounds))];
-            return toSeq(ordered.Index()).Choose(row => ordered.Skip(row.Index + 1)
-                .Where(other => axis.Adjacent(boxes[row.Item].Bounds, boxes[other].Bounds))
-                .Select(other => Some((A: row.Item, B: other))).FirstOrDefault()).Strict();
-        });
+
+        private static bool SeparatesHorizontally(RectangleF a, RectangleF b) => a.Right <= b.Left || (a.MiddleX < b.MiddleX && a.Right - b.Left < float.Min(a.Bottom - b.Top, b.Bottom - a.Top));
+
+        private static (Seq<int> Order, Seq<(int A, int B)> Pairs) Horizon(
+            LayoutAxis axis, Seq<(PointF Pivot, RectangleF Bounds)> placed, Func<RectangleF, RectangleF, bool> separates) {
+            LayoutAxis across = axis.Across;
+            Seq<int> order = toSeq(Enumerable.Range(0, placed.Count)
+                .OrderBy(at => (axis.Edge(placed[at].Bounds, 0.5f), axis.Edge(placed[at].Bounds, 0f), at))).Strict();
+            (_, Seq<(int A, int B)> pairs) = order.Fold(
+                (Horizon: Map<float, (float End, Seq<int> Owners)>(), Pairs: Seq<(int A, int B)>()),
+                (state, current) => {
+                    RectangleF box = placed[current].Bounds;
+                    (float low, float high) = (across.Edge(box, 0f), across.Edge(box, 1f));
+                    Seq<(float Key, (float End, Seq<int> Owners) Value)> ranged = low < high
+                        ? toSeq(state.Horizon.FindRangePairs(low, high)).Filter(entry => entry.Key < high)
+                        : [];
+                    Seq<(float Start, float End, Seq<int> Owners)> hits =
+                        (state.Horizon.FindPredecessor(low).Filter(entry => entry.Value.End > low).ToSeq() + ranged)
+                        .Map(static entry => (Start: entry.Key, entry.Value.End, entry.Value.Owners)).Strict();
+                    Seq<int> blockers = hits.Bind(static hit => hit.Owners).Distinct()
+                        .Filter(owner => separates(placed[owner].Bounds, box)).Strict();
+                    Seq<(int A, int B)> nextPairs = state.Pairs + blockers.Map(owner => (A: owner, B: current));
+                    LanguageExt.HashSet<int> blocked = toHashSet(blockers);
+                    bool Retained(int owner) => !blocked.Contains(owner);
+                    Seq<(float Start, float End, Seq<int> Owners)> covered = low < high ? hits : [];
+                    Map<float, (float End, Seq<int> Owners)> pruned = state.Horizon.RemoveRange(covered.Map(static hit => hit.Start));
+                    Map<float, (float End, Seq<int> Owners)> withLeft = covered.Head.Filter(hit => hit.Start < low)
+                        .Fold(pruned, (map, hit) => map.Add(hit.Start, (low, hit.Owners)));
+                    Map<float, (float End, Seq<int> Owners)> withTails = covered.Last.Filter(hit => hit.End > high)
+                        .Fold(withLeft, (map, hit) => map.Add(high, (hit.End, hit.Owners)));
+                    (Map<float, (float End, Seq<int> Owners)> filled, float cursor) = covered.Fold(
+                        (Map: withTails, Cursor: low),
+                        (held, hit) => {
+                            Seq<int> kept = hit.Owners.Filter(Retained).Strict();
+                            float start = float.Max(hit.Start, low);
+                            float end = float.Min(hit.End, high);
+                            Map<float, (float End, Seq<int> Owners)> gap = !kept.IsEmpty && start > held.Cursor
+                                ? held.Map.Add(held.Cursor, (start, Seq(current)))
+                                : held.Map;
+                            return kept.IsEmpty ? held : (gap.Add(start, (end, kept.Add(current))), end);
+                        });
+                    Map<float, (float End, Seq<int> Owners)> nextHorizon = low >= high ? state.Horizon
+                        : cursor < high ? filled.Add(cursor, (high, Seq(current)))
+                        : filled;
+                    return (nextHorizon, nextPairs);
+                });
+            return (order, pairs.Strict());
+        }
 
         public Seq<PointF> Solve(Seq<ObjectPlacement> placements) {
             Lazy<Seq<Seq<int>>> layers = new(() => WireGraph.Of(document.Objects.Connectivity).Layers()
                 .Map(layer => layer.Choose(_places.Value.Find).Strict()).Filter(static layer => !layer.IsEmpty).Strict());
             Func<Grid, Seq<PointF>> snapped = memoUnsafe((Grid grid) => boxes.Map(box => grid.Snap(box.Pivot).Point).Strict());
-            Seq<float> x = Solved(LayoutAxis.Horizontal, placements, layers, snapped);
-            Seq<float> y = Solved(LayoutAxis.Vertical, placements, layers, snapped);
+            Lazy<(Seq<int> Order, Seq<(int A, int B)> Pairs)> initialVertical = new(() => Horizon(LayoutAxis.Vertical, boxes, static (_, _) => true));
+            Seq<float> x = Solved(LayoutAxis.Horizontal, placements, boxes, layers, snapped, initialVertical);
+            Seq<(PointF Pivot, RectangleF Bounds)> placedX = boxes.Map((box, at) => (
+                Pivot: new PointF(x[at], box.Pivot.Y),
+                Bounds: box.Bounds + new PointF(x[at] - box.Pivot.X, 0f))).Strict();
+            Lazy<(Seq<int> Order, Seq<(int A, int B)> Pairs)> vertical = new(() => Horizon(LayoutAxis.Vertical, placedX, static (_, _) => true));
+            Seq<float> rawY = Solved(LayoutAxis.Vertical, placements, placedX, layers, snapped, vertical);
+            bool tidy = placements.Exists(static placement => placement is Tidy);
+            ILookup<int, int> above = tidy
+                ? vertical.Value.Pairs.ToLookup(static pair => pair.B, static pair => pair.A)
+                : Enumerable.Empty<int>().ToLookup(static at => at);
+            HashMap<int, float> nudged = tidy
+                ? vertical.Value.Order.Fold(HashMap<int, float>(), (held, at) => {
+                    float floor = above[at].Aggregate(float.NegativeInfinity, (highest, prior) =>
+                        float.Max(highest, boxes[prior].Bounds.Top + (held.Find(prior).IfNone(rawY[prior]) - boxes[prior].Pivot.Y) + boxes[prior].Bounds.Height));
+                    float current = rawY[at];
+                    float top = boxes[at].Bounds.Top + (current - boxes[at].Pivot.Y);
+                    float shifted = current + (floor - top);
+                    float scale = float.Max(float.Max(float.Abs(floor), float.Abs(boxes[at].Bounds.Top)), float.Max(float.Abs(shifted), float.Abs(boxes[at].Pivot.Y)));
+                    float next = float.IsNegativeInfinity(floor) || top >= floor ? current
+                        : boxes[at].Bounds.Top + (shifted - boxes[at].Pivot.Y) >= floor ? shifted
+                        : shifted + 2f * (float.BitIncrement(scale) - scale);
+                    return next == current ? held : held.Add(at, next);
+                })
+                : HashMap<int, float>();
+            Seq<float> y = nudged.IsEmpty ? rawY : rawY.Map((value, at) => nudged.Find(at).IfNone(value)).Strict();
             return x.Zip(y, static (left, top) => new PointF(left, top));
         }
 
@@ -272,7 +333,13 @@ public closed record ObjectPlacement {
                from at in _places.Value.Find(Connectivity.GetConnectiveId(parameter))
                select (at, ends);
 
-        private Seq<float> Solved(LayoutAxis axis, Seq<ObjectPlacement> placements, Lazy<Seq<Seq<int>>> layers, Func<Grid, Seq<PointF>> snapped) {
+        private Seq<float> Solved(
+            LayoutAxis axis,
+            Seq<ObjectPlacement> placements,
+            Seq<(PointF Pivot, RectangleF Bounds)> placed,
+            Lazy<Seq<Seq<int>>> layers,
+            Func<Grid, Seq<PointF>> snapped,
+            Lazy<(Seq<int> Order, Seq<(int A, int B)> Pairs)> vertical) {
             Seq<Variable> pivots = boxes.Map(static _ => new Variable()).Strict();
             float Coordinate(int at) => axis.Coordinate(boxes[at].Pivot);
             float Edge(int at, float fraction) => axis.Edge(boxes[at].Bounds, fraction);
@@ -304,18 +371,23 @@ public closed record ObjectPlacement {
             }
 
             Seq<Constraint> Tidied() {
-                Seq<(int A, int B)> adjacent = _pairs(axis);
+                Seq<(int A, int B)> adjacent = axis == LayoutAxis.Horizontal
+                    ? Horizon(LayoutAxis.Horizontal, placed, SeparatesHorizontally).Pairs
+                    : vertical.Value.Pairs;
+                Seq<(int A, int B)> cross = axis == LayoutAxis.Horizontal
+                    ? vertical.Value.Pairs
+                    : Horizon(LayoutAxis.Horizontal, placed, SeparatesHorizontally).Pairs;
                 Seq<float> edges = s_edges.Filter(edge => edge.Align.Axis == axis.Key && settings.Rules.HasFlag(edge.Rule)).Map(static edge => edge.Align.Edge).Strict();
                 return adjacent.Map(pair => Constraint.LessEqual(Side(pair.A, 1f), Side(pair.B, 0f), Strength.Required))
                     + (axis.SpacesGaps(settings) ? adjacent.Map(pair => Constraint.Equal(Between(pair.A, pair.B), axis.Gap(settings), Strength.Strong)) : [])
-                    + _pairs(axis.Across).Choose(pair => edges
+                    + cross.Choose(pair => edges
                         .Map(fraction => (Fraction: fraction, Delta: float.Abs(Edge(pair.A, fraction) - Edge(pair.B, fraction))))
                         .Filter(near => near.Delta <= settings.EdgeRadius).OrderBy(static near => near.Delta)
                         .Select(near => Some(Constraint.Equal(Side(pair.A, near.Fraction), Side(pair.B, near.Fraction), Strength.Strong))).FirstOrDefault())
                     + (settings.AlignWires ? levels.Value.Filter(row => row.Distance <= settings.WireRadius).Map(static row => row.Level) : []);
             }
 
-            Seq<Constraint> constraints = placements.Bind<Constraint>(placement => placement switch {
+            Seq<Constraint> constraints = placements.Bind(placement => placement switch {
                 Align align when align.Axis == axis.Key => Aligned(align.Edge),
                 Space space when space.Axis == axis.Key => Spaced(toSeq(_indices.OrderBy(at => Edge(at, 0f))), space.Gap),
                 Align or Space => [],

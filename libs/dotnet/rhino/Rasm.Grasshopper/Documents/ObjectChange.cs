@@ -104,7 +104,7 @@ public closed record ObjectChange {
                 ObjectDisplay.Hidden => ignore(methods.HideObjects([.. objects], actions)),
             },
             Toggled => ignore(methods.ToggleDisplayObjects([.. objects], actions)),
-            Isolated { Connections: var links } => Isolate(methods, objects, links, actions),
+            Isolated { Connections: var links } => Isolate(objects, links, actions),
             Coloured { Value: var colour } => ignore(methods.SetColourOverrideObjects([.. objects], colour.ValueUnsafe(), actions)),
             Grouped { Name: var name, Colour: var colour }
                 => Conversions.Required(methods.GroupObjects([.. objects], name, colour.ToNullable(), actions), subject: name).Map(static _ => unit),
@@ -143,10 +143,24 @@ public closed record ObjectChange {
         };
     }
 
-    private static Unit Isolate(DocumentMethods methods, Seq<IDocumentObject> objects, IsolatedWires links, ActionList actions) {
-        System.Collections.Generic.HashSet<Guid> omit = [.. objects.Map(static member => member.InstanceId)];
-        return objects.Iter(member => methods.IsolateObject(
-            member, links.HasFlag(IsolatedWires.Pins), links.HasFlag(IsolatedWires.Inputs), links.HasFlag(IsolatedWires.Outputs), omit, actions));
+    private static Unit Isolate(Seq<IDocumentObject> objects, IsolatedWires links, ActionList actions) {
+        Seq<IDocumentObject> members = toSeq((objects + Reachability.From(objects, static current => current.Bind(static member => toSeq(member.ChildrenObjects))))
+            .DistinctBy(static member => member.InstanceId)).Strict();
+        System.Collections.Generic.HashSet<Guid> omit = [.. members.Map(static member => member.InstanceId)];
+        Seq<IPin> pins = links.HasFlag(IsolatedWires.Pins)
+            ? toSeq((members.Choose(static member => Optional(member as IPinCushion)).Bind(static cushion => toSeq(cushion.Pins.AboveAndBelow))
+                    .Filter(pin => !omit.Contains(pin.InstanceId))
+                + members.Choose(static member => Optional(member as IPin))
+                    .Filter(pin => pin.PinningTarget != Guid.Empty && !omit.Contains(pin.PinningTarget)))
+                .DistinctBy(static pin => pin.InstanceId)).Strict()
+            : [];
+        Seq<IParameter> parameters = links.HasFlag(IsolatedWires.Inputs) || links.HasFlag(IsolatedWires.Outputs)
+            ? members.Choose(static member => Optional(member as IParameter)).Strict()
+            : [];
+        _ = pins.Iter(pin => ignore(Pins.Unpin(pin, actions)));
+        _ = links.HasFlag(IsolatedWires.Inputs) ? parameters.Iter(target => ignore(Connections.DisconnectAllInputsExcept(target, omit, actions))) : unit;
+        _ = links.HasFlag(IsolatedWires.Outputs) ? parameters.Iter(source => ignore(Connections.DisconnectAllOutputsExcept(source, omit, actions))) : unit;
+        return unit;
     }
 }
 
@@ -168,8 +182,7 @@ internal sealed class GestureAction : ObjectAction {
         writer.Storable(nameof(Inner), Inner);
     }
 
-    public override bool Extends(Grasshopper2.Undo.Action action)
-        => action is GestureAction { Gesture: var gesture, Inner: var inner } && gesture == Gesture && Inner.Extends(inner);
+    public override bool Extends(Grasshopper2.Undo.Action action) => action is GestureAction { Gesture: var gesture, Inner: var inner } && gesture == Gesture && Inner.Extends(inner);
 
     protected override void PrepareUndoInternal(Document doc, IDocumentObject obj) => _ = Inner.PrepareUndo(doc) ? unit : throw UndoException.CannotUndo;
 

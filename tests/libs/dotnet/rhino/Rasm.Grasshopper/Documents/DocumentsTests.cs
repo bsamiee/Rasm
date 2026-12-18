@@ -10,6 +10,7 @@ using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
 
@@ -113,7 +114,7 @@ public sealed class DocumentsTests {
                 new DocumentEdit.Place(new ObjectSource.Instance(new Listen { UserName = second, ClusterInput = true }), new PointF(0, 100)),
                 new DocumentEdit.Place(new ObjectSource.Instance(new Shout { UserName = left, ClusterOutput = true }), new PointF(300, 0)),
                 new DocumentEdit.Place(new ObjectSource.Instance(new Shout { UserName = right, ClusterOutput = true }), new PointF(300, 100)))
-            from evaluated in Solutions.Evaluate(document, Map<string, ITree>((input, Garden.TreeFromList(Seq(1d)))))
+            from evaluated in Solutions.Evaluate(document, Map<string, ITree>((input, Garden.TreeFromList([1d]))))
             select evaluated.Report).Bracket());
         Assert.Equal(offending, Expect.FailedReason(result, reason).Subject);
     }
@@ -135,7 +136,7 @@ public sealed class DocumentsTests {
     public async Task UndoAndRedoRecomputeTheDownstreamStageAfterGrasshopperReopensTheArchive() {
         (double[] before, double[] after, double[] undo, double[] redo) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
-            let downstream = Assert.IsType<Component>(Activator.CreateInstance(graph.Component.GetType()), exactMatch: false)
+            let downstream = Definition.Create<Subtraction, Component>()
             from wired in DocumentEdit.Apply(graph.Document, ("Add", "Stage"),
                 new DocumentEdit.Place(new ObjectSource.Instance(downstream), new PointF(300, 0)),
                 new DocumentEdit.Assign(downstream.Parameters.Input(1), Garden.TreeFromList([1d, 8.25])),
@@ -164,58 +165,48 @@ public sealed class DocumentsTests {
     }
 
     [Fact]
-    public async Task CallerCancellationReachesTheRunningSolutionAndTheDocumentCanSolveAgain() {
-        Atom<Seq<SolutionReport>> finished = Atom(Seq<SolutionReport>());
-        (Fin<SolutionReport> canceled, bool hostCanceled, Seq<double> outputs) = await RhinoHost.RunAsync((
+    public Task CallerCancellationReachesTheRunningSolutionAndTheDocumentCanSolveAgain()
+        => RhinoHost.RunAsync((
             from placed in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
-            from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
+            let server = placed.Document.Solution
+            let finished = Atom(Seq<SolutionReport>())
             from watching in Solutions.Finished(placed.Document).Subscribe(report => ignore(finished.Swap(rows => rows.Add(report))))
-            from stopped in IO.liftVAsync(async outer => {
-                SolutionServer server = placed.Document.Solution;
-                Atom<Option<Solution>> interrupted = Atom(Option<Solution>.None);
-                void CancelRunning(object? sender, BeforeAfterEventArgs<Solution, SolutionPhase> args)
-                    => _ = Optional(args.New).Filter(static phase => phase is SolutionPhase.Running).Iter(_ => source.Cancel());
-
-                void Watch(object? sender, SolutionEventArgs args) {
-                    _ = interrupted.Swap(_ => Some(args.Solution));
-                    args.Solution.StateChanged += CancelRunning;
-                }
-
-                server.SolutionStarted += Watch;
-                try {
-                    using EnvIO environment = EnvIO.New(token: source.Token);
-                    Fin<SolutionReport> result = await IO.liftVAsync(() => Solutions.Solve(placed.Document, SolutionMode.Headless).RunAsync(environment))
-                        .Try().Run().As().RunAsync(outer);
-                    return (result, HostCanceled: interrupted.Value.Exists(static solution => solution.Phase is SolutionPhase.Cancelled));
-                } finally {
-                    server.SolutionStarted -= Watch;
-                    interrupted.Value.Iter(solution => solution.StateChanged -= CancelRunning);
-                }
-            })
+            from stopped in (
+                from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
+                let interrupted = Atom(Option<Solution>.None)
+                let cancel = new EventHandler<BeforeAfterEventArgs<Solution, SolutionPhase>>((_, args)
+                    => when(args.New is SolutionPhase.Running, IO.lift(source.Cancel)).As().Run())
+                from released in Scopes.Released(() => interrupted.Value.Iter(solution => solution.StateChanged -= cancel))
+                from started in HostEvent.Of<SolutionEventArgs>(handler => server.SolutionStarted += handler, handler => server.SolutionStarted -= handler)
+                    .Subscribe(args => interrupted.Swap(_ => Some(args.Solution)).Iter(solution => solution.StateChanged += cancel))
+                from result in IO.liftVAsync(() => Solutions.Solve(placed.Document, SolutionMode.Headless).RunAsync(source.Token)).Try().Run().As()
+                select (Result: result, Host: Assert.Single(interrupted.Value.ToSeq()))).Bracket()
             from recovered in Solutions.Solve(placed.Document, SolutionMode.Headless)
-            from observed in IO.lift(() => Assert.Collection(finished.Value,
-                static item => Assert.Equal(SolutionPhase.Cancelled, item.Phase),
-                item => Assert.Equal((recovered.Id, SolutionPhase.Completed), (item.Id, item.Phase))))
-            select (stopped.result, stopped.HostCanceled, toSeq(Definition.Output<double>(placed.Component).AllItems).Strict())).Bracket());
-        Assert.True(canceled.RequireFailure().Is(Errors.Cancelled));
-        Assert.True(hostCanceled);
-        Assert.Equal(Seq(3.0, 9.25), outputs);
-    }
+            from observed in IO.lift(() => {
+                Assert.True(stopped.Result.RequireFailure().Is(Errors.Cancelled));
+                Assert.Equal(SolutionPhase.Cancelled, stopped.Host.Phase);
+                Assert.Equal(placed.Component.State.CurrentId, recovered.Id);
+                Assert.Equal([(stopped.Host.Id, SolutionPhase.Cancelled), (placed.Component.State.CurrentId, SolutionPhase.Completed)],
+                    finished.Value.Map(static report => (report.Id, report.Phase)));
+                Assert.Equal([3d, 9.25], Definition.Output<double>(placed.Component).AllItems);
+            })
+            select unit).Bracket());
 
     [Fact]
-    public async Task AnObjectAlreadyInAnotherDocumentCannotBeStolenByASecondPlacement() {
-        (bool retained, bool absent, Fin<Applied> refused) = await RhinoHost.RunAsync((
+    public Task AnObjectAlreadyInAnotherDocumentCannotBeStolenByASecondPlacement()
+        => RhinoHost.RunAsync((
             from owner in GrasshopperHost.Inert
             from other in GrasshopperHost.Inert
             let relay = new Relay()
             from placed in DocumentEdit.Apply(owner, ("Place", nameof(Relay)), new DocumentEdit.Place(new ObjectSource.Instance(relay), PointF.Empty))
             from failed in DocumentEdit.Apply(other, ("Transfer", nameof(Relay)),
                 new DocumentEdit.Place(new ObjectSource.Instance(relay), PointF.Empty)).Try().Run().As()
-            select (ReferenceEquals(relay, owner.Objects.Find(relay.InstanceId)), other.Objects.Find(relay.InstanceId) is null, failed)).Bracket());
-        _ = Expect.FailedReason(refused, RhinoReason.Declined);
-        Assert.True(retained);
-        Assert.True(absent);
-    }
+            from observed in IO.lift(() => {
+                Assert.Equal(relay.InstanceId, Expect.FailedReason(failed, RhinoReason.Declined).Subject);
+                Assert.Same(relay, owner.Objects.Find(relay.InstanceId));
+                Assert.Null(other.Objects.Find(relay.InstanceId));
+            })
+            select unit).Bracket().OnMainThread);
 
     [Fact]
     public async Task SimultaneousEvaluationsDoNotShareInputsOrReplaceTheOriginalDefinition() {
@@ -240,7 +231,7 @@ public sealed class DocumentsTests {
 
         static async Task<double> EvaluateAsync(Document document, double value) {
             (Map<string, ITree> outputs, SolutionReport report) = await RhinoHost.RunAsync(
-                Solutions.Evaluate(document, Map<string, ITree>((nameof(Listen), Garden.TreeFromList(Seq(value))))));
+                Solutions.Evaluate(document, Map<string, ITree>((nameof(Listen), Garden.TreeFromList([value])))));
             _ = report.Valid.ThrowIfFail();
             return Assert.IsType<double>(Assert.Single(outputs[nameof(Shout)].AllItems));
         }

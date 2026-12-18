@@ -14,19 +14,17 @@ public sealed class ThemeTests {
     public Task TintChangesAnOrdinaryShadeWithoutRebindingStatusIconsTentativeColoursOrInheritedShades()
         => RhinoHost.RunAsync(IO.lift(static () => {
             SkinDefinition skin = SkinDefinition.Default;
-            PropertyId[] colours = [.. SkinProperties.All.Where(static id => SkinProperties.KindOf(id) is PropertyType.Colour)];
-            PropertyId[] shades = [.. colours.Where(static id => SkinProperties.Family(id) is PropertyId.Shade
-                && !SkinProperties.Variant(id).HasFlag(PropertyId.Tentative) && SkinProperties.Mode(id) is PropertyId.Lit).Take(2)];
-            PropertyId message = colours.First(static id => SkinProperties.Family(id) is PropertyId.Messaging);
-            PropertyId icon = colours.First(static id => SkinProperties.Family(id) is PropertyId.Icons);
-            PropertyId tentative = colours.First(static id => SkinProperties.Family(id) is PropertyId.Shade && SkinProperties.Variant(id).HasFlag(PropertyId.Tentative));
+            const PropertyId Face = PropertyId.Lit | PropertyId.Shade | PropertyId.Apex;
+            const PropertyId Side = PropertyId.Lit | PropertyId.Shade | PropertyId.Slab;
+            const PropertyId Message = PropertyId.Lit | PropertyId.Messaging | PropertyId.Error;
+            const PropertyId InputIcon = PropertyId.Lit | PropertyId.Icons | PropertyId.Input;
+            const PropertyId Tentative = Face | PropertyId.Tentative;
             Color baseColour = Color.FromArgb(190, 95, 60, 127);
-            Binding literal = Binding.Literal(SkinValue.From(baseColour));
-            Assert.All([shades[0], message, icon, tentative], id => skin.Bind(id, literal));
-            skin.Bind(shades[1], Binding.Inherit(shades[0]));
+            Assert.All([Face, Message, InputIcon, Tentative], id => skin.Set(id, baseColour));
+            skin.Inherit(Side, Face);
             TintedSkin tint = new(new Unicolour(ColourSpace.Rgb, 0.5, 0.5, 0.5), new Unicolour(ColourSpace.Rgb, 0, 0, 1));
-            Assert.All([shades[1], message, icon, tentative], id => Assert.True(tint.Bound(id, skin).IsNone));
-            Color changed = Assert.Single(tint.Bound(shades[0], skin).ToSeq()).Value.ToEto();
+            Assert.All([Side, Message, InputIcon, Tentative], id => Assert.True(tint.Bound(id, skin).IsNone));
+            Color changed = Assert.Single(tint.Bound(Face, skin).ToSeq()).Value.ToEto();
             Assert.Equal(baseColour.Ab, changed.Ab);
             Assert.True(changed.B >= changed.R);
             Assert.NotEqual(baseColour.Rb, changed.Rb);
@@ -35,10 +33,10 @@ public sealed class ThemeTests {
     [Fact]
     public Task AColourBoundToAnIncompatiblePropertyReportsTheOffendingSkinToken()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            PropertyId width = SkinProperties.All.First(static id => SkinProperties.KindOf(id) is not PropertyType.Colour);
+            const PropertyId Width = PropertyId.Lit | PropertyId.Shape | PropertyId.Thickness;
             GrasshopperTheme theme = new("Invalid") {
-                Skin = (id, _) => id == width ? Some(Binding.Literal(SkinValue.From(Colors.Blue))) : None,
+                Skin = static (id, _) => id == Width ? Some(Binding.Literal(SkinValue.From(Colors.Blue))) : None,
             };
-            Assert.Equal(SkinProperties.ToToken(width), Expect.FailedReason(theme.Definition, RhinoReason.Invalid).Subject);
+            Assert.Equal("Lit.Shape.Thickness", Expect.FailedReason(theme.Definition, RhinoReason.Invalid).Subject);
         }).OnMainThread);
 }

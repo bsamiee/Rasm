@@ -5,9 +5,9 @@ using Rasm.UI.Editing.Properties;
 
 namespace Rasm.Grasshopper.Ports;
 
-public sealed partial record PortSet {
-    // --- [OPTIONS]
+// --- [MODELS] --------------------------------------------------------------------------
 
+public sealed partial record PortSet {
     private static Inlet Optioned<T>(Slot slot) where T : notnull
         => !slot.Holds(typeof(T)) && StateShape.Of<T>().Source is IObjectTypeShape<T> { Constructor.IsPublic: true } shape
             && shape.Constructor.Accept(new OptionsConstructor<T>(slot.Within(typeof(T)), shape)) is Inlet inlet
@@ -21,7 +21,7 @@ public sealed partial record PortSet {
     private sealed class OptionsConstructor<T>(Slot slot, IObjectTypeShape<T> shape) : TypeShapeVisitor where T : notnull {
         public override object? VisitConstructor<TDeclaringType, TArgumentState>(IConstructorShape<TDeclaringType, TArgumentState> constructorShape, object? state = null)
             => constructorShape switch {
-                IConstructorShape<T, TArgumentState> { Parameters.Count: 0 } simple => Listed<T>(simple.GetDefaultConstructor(), static (ref value) => value),
+                IConstructorShape<T, TArgumentState> { Parameters.Count: 0 } simple => Listed(simple.GetDefaultConstructor(), static (ref value) => value),
                 IConstructorShape<T, TArgumentState> initialized when initialized.Parameters.All(static parameter => parameter.Kind is ParameterKind.MemberInitializer)
                     => Listed(initialized.GetArgumentStateConstructor(), initialized.GetParameterizedConstructor().Invoke, initialized.Parameters, static buffer => buffer.Return()),
                 _ => null,

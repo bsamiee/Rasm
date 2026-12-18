@@ -13,6 +13,7 @@ using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.Data.Files;
 using Rasm.Grasshopper.Canvases;
+using Rasm.Grasshopper.Components;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using static Rasm.Traversals.Effects;
@@ -78,22 +79,26 @@ public closed record DocumentEdit {
 
     // --- [TRANSACTIONS]
 
-    public static IO<Applied> Apply(Document document, VerbNoun name, params Seq<DocumentEdit> edits)
-        => (from environment in IO.env
-            from actions in IO.lift(static () => ActionList.Empty)
-            from edited in edits.MapM(edit => IO.lift(() => edit.Perform(document, actions)).Flatten().OnMainThread)
-                .Scoped(Some(environment))
-                .Catch(IO<Seq<Unit>> (Error error) => Calls.Each(toSeq(actions.Actions.Reverse()).Map(action => IO.lift(() => (
-                        Fault.Unless(action.PrepareUndo(document), RhinoReason.Unfinished, (nameof(action.PrepareUndo), action)),
-                        Fault.Unless(action.PerformUndo(document), RhinoReason.Unfinished, (nameof(action.PerformUndo), action)))
-                    .Apply(static (_, _) => unit).As()).OnMainThread))
-                    .MapFail(failed => Error.Many(error, failed))
-                    .Bind(_ => IO.fail<Seq<Unit>>(error)))
-                .As()
-            from applied in IO.lift(() => Optional(actions.ToRecord(name))
-                .Map(record => Publish(document, record, actions))
-                .IfNone(() => new Applied([], None))).OnMainThread
-            select applied).Uninterrupted;
+    public static IO<Applied> Apply(Document document, VerbNoun name, params Seq<DocumentEdit> edits) => IO.env.Bind(environment => Attempted(document, name, edits, environment).Uninterrupted);
+
+    private static IO<Applied> Attempted(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment)
+        => from actions in IO.lift(static () => ActionList.Empty)
+           from edited in edits.MapM(edit => IO.lift(() => edit.Perform(document, actions)).Flatten().OnMainThread)
+               .Scoped(Some(environment))
+               .Bind(done => environment.Token.IsCancellationRequested ? IO.fail<Seq<Unit>>(Errors.Cancelled) : IO.pure(done))
+               .Catch(IO<Seq<Unit>> (Error error) => Rollback(document, actions, error)).As()
+           from applied in IO.lift(() => Optional(actions.ToRecord(name))
+               .Map(record => Publish(document, record, actions))
+               .IfNone(() => new Applied([], None))).OnMainThread
+           select applied;
+
+    private static IO<Seq<Unit>> Rollback(Document document, ActionList actions, Error error)
+        => Calls.Each(toSeq(actions.Actions.Reverse()).Map(action => IO.lift(() => (
+                Fault.Unless(action.PrepareUndo(document), RhinoReason.Unfinished, (nameof(action.PrepareUndo), action)),
+                Fault.Unless(action.PerformUndo(document), RhinoReason.Unfinished, (nameof(action.PerformUndo), action)))
+            .Apply(static (_, _) => unit).As()).OnMainThread))
+            .MapFail(failed => Error.Many(error, failed))
+            .Bind(_ => IO.fail<Seq<Unit>>(error));
 
     private static Fin<Applied> Publish(Document document, Record record, ActionList actions) {
         History history = document.Undo;
@@ -124,9 +129,11 @@ public closed record DocumentEdit {
         s_responses.Filter(row => (record.Response & row.Record) is not Effects.None).Iter(row => row.Respond(document));
         return Fault.Unless(document.File.AutoSave(reason) is not AutoSaveResult.Failure, RhinoReason.Unwritable, (document.Identity, reason))
             .Map(_ => new Applied(Conversions.Rows(placed.Distinct().Map(document.Objects.Find)), node) {
-                Withdraw = ReferenceEquals(node.Record, record)
-                    ? IO.lift(() => history.FirstUndo == node).Bind(newest => when(newest, IO.lift(history.Undo) >> DocumentHistory.Withdraw(history, node)).As().Map(_ => newest)).OnMainThread
-                    : IO.pure(value: false),
+                Withdraw = IO.lift(() => ReferenceEquals(node.Record, record) && history.CentralUndoSequence.Contains(node))
+                    .Bind(held => held
+                        ? IO.lift(() => history.FirstUndo == node).Bind(newest =>
+                            (when(newest, IO.lift(history.Undo)).As() >> DocumentHistory.Withdraw(history, node)).Map(_ => newest))
+                        : IO.pure(value: false)).OnMainThread,
             });
     }
 
@@ -180,7 +187,7 @@ public closed record DocumentEdit {
             Assign assign => IO.lift(() => Member(document, assign.Parameter).Map(_ => {
                 actions.Add(new PersistentDataAction(assign.Parameter, assign.Gesture));
                 assign.Parameter.PersistentDataWeak = assign.Data;
-                return unit;
+                return assign.Parameter.ParentObject is IDeclaredHost host ? host.Host.Assigned(actions) : unit;
             })),
             Arrange arrange => IO.lift(() => ObjectPlacement.Arranged(document, arrange.Objects.Find(document), arrange.Placements, SnappingSettings.Current)
                 .Iter(move => {
@@ -198,7 +205,7 @@ public closed record DocumentEdit {
             | @catch(static error => error.HasException<LoggedException>(), error => IO.fail<T>(Fault.Of(RhinoReason.Declined, target.Nomen.Name, inner: error)));
 
     internal static Fin<Unit> PlaceObject(Document document, IDocumentObject member, PointF at, ActionList actions)
-        => Try.lift<Unit>(() => member switch {
+        => Try.lift(() => member switch {
             _ when member.Document is not null => Fault.Of(RhinoReason.Declined, member.InstanceId),
             JumpObject jump when jump.Family == Guid.Empty => Fault.Unless(document.Methods.DropObject(jump, at, actions), RhinoReason.Declined, jump.Nomen.Name),
             _ => Fault.Unless(document.Objects.Add(member, at), RhinoReason.Declined, member.Nomen.Name).Map(_ => {
@@ -370,7 +377,7 @@ public closed record SideEdit {
                 .Choose(list => Conversions.Present(list.IndexOf(show.Parameter)).Map(index => (List: list, Index: index)))
                 .Head.ToFin(Fault.Of(RhinoReason.OutOfRange, (component.InstanceId, show.Parameter.InstanceId)))
                 .Bind(found => {
-                    System.Action<int, ActionList> change = show.Shown ? found.List.Show : found.List.Hide;
+                    Action<int, ActionList> change = show.Shown ? found.List.Show : found.List.Hide;
                     change(found.Index, actions);
                     return Fault.Unless(found.List.IsVisible(found.Index) == show.Shown, RhinoReason.Declined, (component.InstanceId, show.Parameter.InstanceId, show.Shown));
                 }),
@@ -415,7 +422,7 @@ public static class DocumentHistory {
     public static IO<Unit> Restore(History history, Node node)
         => (from held in IO.lift(() => Fault.Unless(node == history.Root || history.Root.IsDescendantNode(node), RhinoReason.Missing, node))
             from restored in IO.lift(() => {
-                System.Action<Node> move = node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo ? history.Undo : history.Redo;
+                Action<Node> move = node.IsRoot || node.Record.State is Grasshopper2.Undo.State.Undo ? history.Undo : history.Redo;
                 move(node);
             })
             select unit).OnMainThread;

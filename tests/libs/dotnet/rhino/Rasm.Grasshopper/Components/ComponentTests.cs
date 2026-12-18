@@ -1,3 +1,4 @@
+using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
@@ -64,8 +65,8 @@ public sealed class ComponentTests {
     public async Task AnAttachedPinSuppliesTheAllowanceUntilTheAttachmentIsUndone() {
         (int pinned, int unpinned, int reattached) = await RhinoHost.RunAsync((
             from graph in Definition.With<CutLength>(Garden.TreeFromList([23]))
-            let pin = Assert.IsType<IParameter>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Allowance.Definition.Id)), exactMatch: false)
-            from added in DocumentEdit.Apply(graph.Document, ("Place", nameof(Allowance)), new DocumentEdit.Place(new ObjectSource.Instance(pin), Eto.Drawing.PointF.Empty))
+            let pin = Definition.Create<Allowance, IParameter>()
+            from added in DocumentEdit.Apply(graph.Document, ("Place", nameof(Allowance)), new DocumentEdit.Place(new ObjectSource.Instance(pin), PointF.Empty))
             from attached in DocumentEdit.Apply(graph.Document, ("Attach", nameof(Allowance)),
                 new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(pin.InstanceId)))
             from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
@@ -80,27 +81,26 @@ public sealed class ComponentTests {
     }
 
     [Fact]
-    public async Task ACompletedSolutionKeepsEachRefusalWithTheComponentThatProducedIt() {
-        (SolutionReport report, Guid header, Guid sill, string first, string second) = await RhinoHost.RunAsync((
+    public Task ACompletedSolutionKeepsEachRefusalWithTheComponentThatProducedIt()
+        => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([3d]), Garden.TreeFromList([41d]))
-            let other = Assert.IsType<Component>(Activator.CreateInstance(graph.Component.GetType()), exactMatch: false)
+            let other = Definition.Create<Subtraction, Component>()
             from placed in DocumentEdit.Apply(graph.Document, ("Measure", "Offcuts"),
-                new DocumentEdit.Place(new ObjectSource.Instance(other), new Eto.Drawing.PointF(0, 200)),
+                new DocumentEdit.Place(new ObjectSource.Instance(other), new PointF(0, 200)),
                 new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Named("Header")),
                 new DocumentEdit.Change(new ObjectQuery.Ids(other.InstanceId), new ObjectChange.Named("Sill")),
                 new DocumentEdit.Assign(other.Parameters.Input(0), Garden.TreeFromList([5d])),
                 new DocumentEdit.Assign(other.Parameters.Input(1), Garden.TreeFromList([73d])))
             from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
-            select (solved, graph.Component.InstanceId, other.InstanceId,
-                Assert.Single(graph.Component.State.Data.Messages.Errors).Text, Assert.Single(other.State.Data.Messages.Errors).Text)).Bracket());
-        Assert.Equal(new[] { header, sill }.Order(), report.Messages
-            .Where(static row => row.Message.Level is MessageLevel.Error).Select(static row => row.Object.InstanceId).Order());
-        Fault<RhinoReason> error = Expect.FailedReason(report.Valid, RhinoReason.Unfinished);
-        Assert.Equal((report.Id, SolutionPhase.Completed), error.Subject);
-        Seq<(string Owner, string Reason)> refusals = Assert.Single(error.Inner.ToSeq()).Failures<Fault<RhinoReason>>()
-            .Map(static leaf => Assert.IsType<(string, string)>(leaf.Subject));
-        Assert.NotEqual(first, second, StringComparer.Ordinal);
-        Assert.Equal([("Header", first), ("Sill", second)],
-            refusals.OrderBy(static refusal => refusal.Owner, StringComparer.Ordinal));
-    }
+            from observed in IO.lift(() => {
+                Fault<RhinoReason> error = Expect.FailedReason(solved.Valid, RhinoReason.Unfinished);
+                Assert.Equal((graph.Component.State.CurrentId, SolutionPhase.Completed), error.Subject);
+                Assert.Equal(new[] { graph.Component.InstanceId, other.InstanceId }.Order(), solved.Messages
+                    .Where(static row => row.Message.Level is MessageLevel.Error).Select(static row => row.Object.InstanceId).Order());
+                Assert.Equal([("Header", $"41 {RhinoReason.Invalid.Message}"), ("Sill", $"73 {RhinoReason.Invalid.Message}")],
+                    Assert.Single(error.Inner.ToSeq()).Failures<Fault<RhinoReason>>()
+                        .Map(static leaf => Assert.IsType<(string Owner, string Reason)>(leaf.Subject))
+                        .OrderBy(static refusal => refusal.Owner, StringComparer.Ordinal));
+            })
+            select unit).Bracket());
 }
