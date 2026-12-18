@@ -384,7 +384,8 @@ internal static class ViewRows {
         => from owner in IO.lift(static () => Conversions.Identified(typeof(DarkroomPlugIn).Assembly))
            from active in Viewports.With(room.Document, new ViewportTarget.Active(), static row =>
                use(Calls.Of(() => row.Viewport.DisplayMode))
-                   .Map(mode => (Viewport: row.Viewport.Id, Mode: mode.Id, Name: mode.LocalName)).Bracket()).OnMainThread
+                   .Map(mode => (Viewport: row.View is RhinoPageView { ActiveDetailId: var detail } && detail != Guid.Empty ? detail : row.Viewport.Id,
+                       Mode: mode.Id, Name: mode.LocalName)).Bracket()).OnMainThread
            from installed in DisplayModes.Available
            let styles = ViewportStyles.Architectural.Map(style => (Id: DisplayModes.Id(owner, style), style.Name, Style: Some(style))).Strict()
            let options = styles + installed.Filter(mode => !styles.Exists(style => style.Id == mode.Id))
