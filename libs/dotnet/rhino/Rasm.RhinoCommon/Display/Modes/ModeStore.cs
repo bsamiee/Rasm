@@ -16,6 +16,14 @@ internal static class ModeStore {
 
     // --- [READS]
 
+    internal static unsafe IO<Guid> Concept
+        => (Native.Available
+            ? IO.lift(static () => Native.Value<Guid>(nameof(Concept), HostNative.rhino_display_mode_concept_read))
+            : Scopes.Acquired(Calls.Many(static () => DisplayModeDescription.GetDisplayModes()))
+                .Bind(static modes => IO.lift(() => modes.Filter(static mode => string.Equals(mode.EnglishName, nameof(Concept), StringComparison.Ordinal))
+                    .Head.Map(static mode => mode.Id).ToFin(Fault.Of(RhinoReason.Missing, nameof(Concept))))).Bracket())
+            .OnMainThread;
+
     internal static IO<ModeTable> Keys(Guid id) => Native.Available ? NativeKeys(id) : DisplayModes.With(id, static mode => Scoped(file => Exported(mode, file))).OnMainThread;
 
     internal static IO<ModeTable> Basis(Guid id)
@@ -84,9 +92,7 @@ internal static class ModeStore {
             : IO.fail<Guid>(Fault.Of(RhinoReason.Unavailable, mode.Base));
 
     private static IO<ModeTable> Added(Guid id, Guid basis, Option<Seq<Step<DisplayModeDescription>>> temporary, ModePatch patch)
-        => (from copy in DisplayModes.With(basis, mode => Copy(basis, mode.EnglishName))
-            from placed in IO.lift(() => Native.Value<Unit>(id, _ => HostNative.rhino_display_mode_identity_set(copy, id, temporary.IsNone)))
-                .Catch(error => Delete(copy).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<Unit>(error))
+        => (from placed in IO.lift(() => Native.Value<Unit>(id, _ => HostNative.rhino_display_mode_copy(basis, id, temporary.IsNone)))
             from applied in NativeKeys(id).Bind(before => Written(id, before, temporary.IfNone([]), patch))
                 .Catch(error => Delete(id).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error))
             select applied).OnMainThread.Uninterrupted;

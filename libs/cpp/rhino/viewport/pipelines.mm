@@ -542,17 +542,27 @@ extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhi
     });
 }
 
-extern "C" rhino_status rhino_display_mode_identity_set(rhino_uuid mode, rhino_uuid id, bool persistent) noexcept {
+extern "C" rhino_status rhino_display_mode_copy(rhino_uuid source, rhino_uuid id, bool persistent) noexcept {
     return values::boundary([=] {
-        return mode_of(mode).and_then([uuid = std::bit_cast<ON_UUID>(id), persistent](DisplayAttrsMgrListDesc& live) {
-            return values::require(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(uuid) == nullptr, values::Rhino_error::declined)
-                .and_then([&live] { return values::present(live.m_pAttrs, values::Rhino_error::missing); })
-                .transform([&](CDisplayPipelineAttributes& attributes) {
+        const auto uuid = std::bit_cast<ON_UUID>(id);
+        return mode_of(source)
+            .and_then([&](const DisplayAttrsMgrListDesc& basis) {
+                return values::require(!ON_UuidIsNil(uuid), values::Rhino_error::invalid)
+                    .and_then([&] { return values::require(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(uuid) == nullptr, values::Rhino_error::declined); })
+                    .and_then([&] { return values::present(CRhinoDisplayAttrsMgr::CreateDuplicateAttrs(basis), values::Rhino_error::declined); });
+            })
+            .and_then([&](DisplayAttrsMgrListDesc& copy) {
+                return values::present(copy.m_pAttrs, values::Rhino_error::missing).transform([&](CDisplayPipelineAttributes& attributes) {
                     attributes.SetUuid(uuid);
-                    live.m_bProfilePersistent = persistent;
+                    copy.m_bProfilePersistent = persistent;
+                    copy.m_bAddToMenu = false;
                 });
-        });
+            });
     });
+}
+
+extern "C" rhino_status rhino_display_mode_concept_read(rhino_uuid* mode) noexcept {
+    return values::boundary(values::borrowed(mode), [] static -> std::expected<rhino_uuid, values::Rhino_error> { return std::bit_cast<rhino_uuid>(CRhinoDisplayAttrsMgr::ArchitectureModeId()); });
 }
 
 extern "C" rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_uuid* pipeline) noexcept {

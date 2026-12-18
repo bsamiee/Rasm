@@ -118,7 +118,9 @@ typedef struct rhino_mode_row {
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count);
 
-[[gnu::nothrow]] rhino_status rhino_display_mode_identity_set(rhino_uuid mode, rhino_uuid id, bool persistent);
+[[gnu::nothrow]] rhino_status rhino_display_mode_copy(rhino_uuid source, rhino_uuid id, bool persistent);
+
+[[gnu::nothrow]] rhino_status rhino_display_mode_concept_read(rhino_uuid* mode);
 
 [[gnu::nothrow]] rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_uuid* pipeline);
 
