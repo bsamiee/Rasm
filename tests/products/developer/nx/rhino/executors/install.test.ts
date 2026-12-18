@@ -57,6 +57,7 @@ describe('install executor', () => {
         await installing();
 
         const [archive, stage] = readFileSync(join(workspace.root, 'yak.log'), 'utf-8').split('\n');
+
         expect([archive, stage === workspace.root]).toStrictEqual([join(workspace.root, 'out/package/arch-tools-0.1.0-rh9_0-win.yak'), false]);
         expect([...workspace.files()].filter((file) => file.startsWith(PACKAGES)).toSorted()).toStrictEqual([`${PACKAGES}/arch-tools/0.1.0/manifest.yml`, `${PACKAGES}/arch-tools/manifest.txt`]);
     });

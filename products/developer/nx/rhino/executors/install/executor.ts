@@ -15,15 +15,6 @@ import { Yaml } from 'effect/encoding';
 const APPLICATION_SUPPORT = join('Library', 'Application Support');
 const MANIFEST = 'manifest.yml';
 const ACTIVE_VERSION = 'manifest.txt';
-const WINDOWS_INSTALL = `
-$ErrorActionPreference = 'Stop'
-$bin = Split-Path -LiteralPath (Get-Command yak.exe -CommandType Application).Source
-Add-Type -LiteralPath (Join-Path $bin 'Yak.Core.dll')
-$client = [Yak.YakClient]::new([System.Net.Http.Headers.ProductHeaderValue]::new('yak'))
-$client.PackageFolder = $env:NX_YAK_STAGE
-$client.Install($env:NX_YAK_ARCHIVE)
-if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder } else { [Yak.Folders]::DefaultPackageFolder }
-`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -51,10 +42,27 @@ const installYak = executor(Schema.Struct({ name: Schema.NonEmptyString.annotate
     );
     const stage = yield* fs.makeTempDirectoryScoped();
     const [staged, live] = yield* host === 'win32'
-        ? run(['pwsh', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_INSTALL], { cwd: dirname(absolute), env: { NX_YAK_STAGE: stage, NX_YAK_ARCHIVE: absolute, NX_YAK_ALL_USERS: __unparsed__.includes('--all-users') ? '1' : '0' } }).pipe(
+        ? run(
+              [
+                  'pwsh',
+                  '-NoProfile',
+                  '-NonInteractive',
+                  '-Command',
+                  `
+$ErrorActionPreference = 'Stop'
+$bin = Split-Path -LiteralPath (Get-Command yak.exe -CommandType Application).Source
+Add-Type -LiteralPath (Join-Path $bin 'Yak.Core.dll')
+$client = [Yak.YakClient]::new([System.Net.Http.Headers.ProductHeaderValue]::new('yak'))
+$client.PackageFolder = $env:NX_YAK_STAGE
+$client.Install($env:NX_YAK_ARCHIVE)
+if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder } else { [Yak.Folders]::DefaultPackageFolder }
+`,
+              ],
+              { cwd: dirname(absolute), env: { NX_YAK_STAGE: stage, NX_YAK_ARCHIVE: absolute, NX_YAK_ALL_USERS: __unparsed__.includes('--all-users') ? '1' : '0' } },
+          ).pipe(
               Effect.map(({ stdout }) => String.trim(stdout)),
               Effect.filterOrFail(isAbsolute, (path) => new Cause.IllegalArgumentError(`Yak returned no absolute package directory: ${path}`)),
-              Effect.map((live) => [join(stage, packageName), live] as const),
+              Effect.map((directory) => [join(stage, packageName), directory] as const),
           )
         : Effect.gen(function* () {
               const support = join(stage, APPLICATION_SUPPORT);
