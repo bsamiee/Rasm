@@ -34,7 +34,7 @@ package final class AXObserverSession: Sendable {
         var subscribers: Set<UUID>
         var answer: AXError
 
-        var installed: Bool { answer == .success || answer == .notificationAlreadyRegistered }
+        var installed: Bool { answer == .success }
     }
 
     private final class Delivery: Sendable {
@@ -114,20 +114,25 @@ package final class AXObserverSession: Sendable {
         func add(_ target: Target, for id: UUID) -> AXError { queue.sync { install(target, for: id) } }
 
         func apply(_ change: NotificationChange, to targets: [Target], for id: UUID) async -> [NSAccessibility.Notification: AXError] {
-            await withCheckedContinuation { continuation in
-                queue.async { [self] in
-                    let operation: (Target, UUID) -> AXError =
-                        switch change {
-                        case .add: install(_:for:)
-                        case .remove: uninstall(_:for:)
-                        }
-                    let answers = Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, operation(target, id)) })
-                    continuation.resume(returning: answers)
+            let slot = ContinuationSlot<[NSAccessibility.Notification: AXError], Never>()
+            return await withTaskCancellationHandler {
+                await slot.wait {
+                    queue.async { [self] in
+                        let operation: (Target, UUID) -> AXError =
+                            switch change {
+                            case .add: install(_:for:)
+                            case .remove: uninstall(_:for:)
+                            }
+                        let answers = Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, slot.isWaiting ? operation(target, id) : .cannotComplete) })
+                        slot.resolve(.success(answers))
+                    }
                 }
             }
         }
 
         private func install(_ target: Target, for id: UUID) -> AXError {
+            } onCancel: {
+                slot.resolve(.success(Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, .cannotComplete) })))
             let pending: Addition =
                 process.hasExited
                 ? .answer(.invalidUIElementObserver)
@@ -152,16 +157,20 @@ package final class AXObserverSession: Sendable {
             case .answer(let answer): return answer
             case .add(let held):
                 let register = { [observer] in unsafe AXObserverAddNotification(observer, target.element, target.name.rawValue as CFString, held.context.context) }
-                let answer: AXError =
-                    switch register() {
-                    case .notificationAlreadyRegistered where [.success, .notificationNotRegistered].contains(AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)):
-                        register()
-                    case let status: status
+                let initial = register()
+                let retired =
+                    initial == .notificationAlreadyRegistered ? AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString) : nil
+                let replaced =
+                    switch retired {
+                    case .success?, .notificationNotRegistered?: register()
+                    case let failure?: failure
+                    case nil: initial
                     }
                 let (result, orphan): (AXError, UUID?) = delivery.state.withLock { current in
                     switch answer {
-                    case .success, .notificationAlreadyRegistered, .cannotComplete: current.targets[target]?.answer = answer
+                    case .success, .cannotComplete: current.targets[target]?.answer = answer
                     default: current.targets[target] = nil
+                let answer = replaced == .notificationAlreadyRegistered ? .cannotComplete : replaced
                     }
                     let present = current.subscribers[id] != nil
                     let orphaned = !present && current.targets[target]?.subscribers.isEmpty == true ? current.targets[target]?.generation : nil
@@ -199,17 +208,17 @@ package final class AXObserverSession: Sendable {
             default: return .notificationNotRegistered
             }
             let answer: AXError = process.hasExited ? .invalidUIElementObserver : AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)
-            switch answer {
-            case .success, .notificationNotRegistered, .invalidUIElement, .invalidUIElementObserver:
-                delivery.state.withLock { current in
-                    switch current.targets[target] {
-                    case let held? where held.generation == generation && held.subscribers.isEmpty: current.targets[target] = nil
-                    default: ()
+            delivery.state.withLock { current in
+                switch current.targets[target] {
+                case let held? where held.generation == generation && held.subscribers.isEmpty:
+                    switch answer {
+                    case .success, .notificationNotRegistered, .invalidUIElement, .invalidUIElementObserver: current.targets[target] = nil
+                    default: current.targets[target]?.answer = .cannotComplete
                     }
                 }
-            default: ()
             }
             return answer
+                default: ()
         }
 
         func release(_ id: UUID) {
