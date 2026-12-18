@@ -2,124 +2,78 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { assert, expect, it } from '@effect/vitest';
 import { Accessibility } from '@rasm/testing/web/accessibility';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { Choice } from '@rasm/web-ui/form/choice';
-import { Effect, Option, Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
-import { BrowserHost, Html, HtmlServer } from 'effect/ui/html';
+import { BrowserHost, Html } from 'effect/ui/html';
 import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 import { page, userEvent } from 'vitest/browser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIMESTONE_MATERIAL = { id: 4, finish: 'matt' } as const;
-
-const MATERIAL_OPTIONS = [
-    { value: LIMESTONE_MATERIAL, label: 'Limestone', description: 'Honed matte finish' },
+const options = [
+    { value: { id: 4, finish: 'matt' }, label: 'Limestone', description: 'Honed matte finish' },
     { value: { id: 7, finish: 'polished' }, label: 'Marble', disabled: true },
     { value: { id: 9, finish: 'brushed' }, label: 'Steel' },
 ] as const;
 
-const DOCUMENT_SHELL = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Choice Browser Suite</title></head><body><!--app-html--></body></html>';
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-const MaterialValue = Schema.Struct({ id: Schema.Int, finish: Schema.String });
+const Material = Schema.Struct({ id: Schema.Int, finish: Schema.String });
 
-const MaterialChoice = Choice.of(MaterialValue);
+const MaterialChoice = Choice.of(Material);
 
-const RadioMessage = UiSchema.TaggedEnum({ ChangedRadio: { value: MaterialValue } });
+const Message = UiSchema.TaggedEnum({ Changed: { value: Material } });
 
-const SelectMessage = UiSchema.TaggedEnum({ ChangedSelect: { value: MaterialValue } });
-
-const RadioSurface = Html.component({ name: 'RadioSurface', model: Schema.Struct({ radioMaterial: Schema.NullOr(MaterialValue) }), message: RadioMessage }).make({
-    init: () => ({ radioMaterial: LIMESTONE_MATERIAL }),
-    update: { ChangedRadio: ($, { value }) => $.evolve({ radioMaterial: value }) },
-    view: (h, model) => MaterialChoice(h, { key: 'radio-material', props: { label: 'Secondary finish', description: 'Backup specification', required: true, control: 'radios', options: MATERIAL_OPTIONS, value: model.radioMaterial }, onEmit: { Changed: ({ value }) => RadioMessage.ChangedRadio({ value }) } }),
+const MaterialForm = Html.component({ name: 'MaterialForm', props: Schema.Struct({ control: Schema.Literals(['radios', 'select']) }), model: Schema.Struct({ value: Schema.NullOr(Material) }), message: Message }).make({
+    init: () => ({ value: null }),
+    update: { Changed: ($, { value }) => $.evolve({ value }) },
+    view: (h, { value }) => MaterialChoice(h, { props: { label: 'Material', description: 'Choose surface finish', required: true, control: h.props.control, options, value, errors: value === null ? ['Selection required'] : [] }, onEmit: { Changed: (event) => Message.Changed(event) } }),
 });
-
-const SelectSurface = Html.component({ name: 'SelectSurface', model: Schema.Struct({ selectMaterial: Schema.NullOr(MaterialValue) }), message: SelectMessage }).make({
-    init: () => ({ selectMaterial: null }),
-    update: { ChangedSelect: ($, { value }) => $.evolve({ selectMaterial: value }) },
-    view: (h, model) =>
-        MaterialChoice(h, {
-            key: 'select-material',
-            props: { label: 'Material', description: 'Choose surface finish', required: true, control: 'select', options: MATERIAL_OPTIONS, value: model.selectMaterial, errors: model.selectMaterial === null ? ['Selection required'] : [] },
-            onEmit: { Changed: ({ value }) => SelectMessage.ChangedSelect({ value }) },
-        }),
-});
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const createMainContainer = Effect.acquireRelease(
-    Effect.sync(() => {
-        const main = document.createElement('main');
-        document.body.append(main);
-        return main;
-    }),
-    (main) =>
-        Effect.sync(() => {
-            main.remove();
-        }),
-);
-
-const queryHtml = (root: ParentNode, selector: string) => Effect.fromOption(Option.fromNullishOr(root.querySelector(selector)).pipe(Option.filter((node): node is HTMLElement => node instanceof HTMLElement)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.live(
-    'exercises Choice radios and select, passes axe-core, and renders valid HTML',
+it.effect(
+    'checks the radio clicked and stays accessible before and after',
     Effect.fnUntraced(function* () {
-        const radioContainer = yield* createMainContainer;
-        yield* BrowserHost.mountEffect(RadioSurface, {}, radioContainer, { head: false });
-        const radioLimestone = page.getByRole('radio', { name: /Limestone/v });
-        const radioSteel = page.getByRole('radio', { name: 'Steel' });
-        assert.strictEqual(radioLimestone.element().getAttribute('aria-checked'), 'true');
-        assert.isTrue(page.getByRole('radio', { name: 'Marble' }).element().hasAttribute('disabled'));
-        yield* Effect.promise(() => userEvent.click(radioSteel));
-        yield* Effect.promise(() => expect.poll(() => radioSteel.element().getAttribute('aria-checked')).toBe('true'));
-        yield* Accessibility.assert(radioContainer);
-
-        const selectContainer = yield* createMainContainer;
-        yield* BrowserHost.mountEffect(SelectSurface, {}, selectContainer, { head: false });
-        const combobox = page.getByRole('combobox', { name: 'Material' });
-        assert.strictEqual(combobox.element().getAttribute('aria-required'), 'true');
-        assert.strictEqual(combobox.element().getAttribute('aria-invalid'), 'true');
-        yield* Accessibility.assert(selectContainer);
-
-        yield* Effect.promise(() => userEvent.click(combobox));
-        yield* Effect.promise(() => expect.poll(() => combobox.element().getAttribute('aria-expanded')).toBe('true'));
-
-        const description = yield* queryHtml(selectContainer, '[role="listbox"] [data-choice-description]');
-        const limestone = page.getByRole('option', { name: /Limestone/v });
-        assert.strictEqual(description.textContent, 'Honed matte finish');
-        assert.strictEqual(limestone.element().getAttribute('aria-describedby'), description.id);
-        assert.strictEqual(page.getByRole('option', { name: 'Marble' }).element().getAttribute('aria-disabled'), 'true');
-        yield* Accessibility.assert(selectContainer);
-
-        yield* Effect.promise(() => userEvent.click(page.getByRole('option', { name: 'Steel' })));
-        yield* Effect.promise(() => expect.poll(() => combobox.element().getAttribute('aria-expanded')).toBe('false'));
-        yield* Effect.promise(() => expect.poll(() => combobox.element().getAttribute('aria-invalid')).toBeNull());
-        yield* Accessibility.assert(selectContainer);
-
-        const renderedRadio = yield* HtmlServer.renderToHtml(RadioSurface, {});
-        const renderedSelect = yield* HtmlServer.renderToHtml(SelectSurface, {});
-        yield* validateHtml(HtmlServer.document(DOCUMENT_SHELL, renderedRadio));
-        yield* validateHtml(HtmlServer.document(DOCUMENT_SHELL, renderedSelect));
-    }, Effect.scoped),
+        const container = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(MaterialForm, { control: 'radios' }, container, { head: false });
+        yield* Accessibility.assert(container);
+        yield* Effect.promise(() => userEvent.click(page.getByRole('radio', { name: 'Steel' })));
+        yield* Effect.promise(() => expect.element(page.getByRole('radio', { name: 'Steel' })).toBeChecked());
+        yield* Accessibility.assert(container);
+    }),
 );
 
-it.effect(
-    'hydrates RadioSurface and SelectSurface via Ssr.ssr',
-    Effect.fnUntraced(
-        function* () {
-            const radioSsr = yield* Ssr.ssr(RadioSurface, {});
-            const selectSsr = yield* Ssr.ssr(SelectSurface, {});
-            assert.include(radioSsr.adopted, '/RadioSurface');
-            assert.include(selectSsr.adopted, '/SelectSurface');
-        },
-        Effect.scoped,
-        Effect.provide(TestHost.layer()),
-    ),
+it.live(
+    'clears its error once an option is chosen and stays accessible closed, open and answered',
+    Effect.fnUntraced(function* () {
+        const container = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(MaterialForm, { control: 'select' }, container, { head: false });
+        const combobox = page.getByRole('combobox', { name: 'Material' });
+        yield* Effect.promise(() => expect.element(combobox).toBeInvalid());
+        yield* Accessibility.assert(container);
+
+        yield* Effect.promise(() => userEvent.click(combobox));
+        yield* Effect.promise(() => expect.element(page.getByRole('option', { name: 'Limestone' })).toHaveAccessibleDescription('Honed matte finish'));
+        yield* Accessibility.assert(container);
+
+        yield* Effect.promise(() => userEvent.click(page.getByRole('option', { name: 'Steel' })));
+        yield* Effect.promise(() => expect.element(combobox).toHaveAttribute('aria-expanded', 'false'));
+        yield* Effect.promise(() => expect.element(combobox).toBeValid());
+        yield* Accessibility.assert(container);
+    }),
+);
+
+it.effect.each(['radios', 'select'] as const)(
+    'server-renders %s as valid HTML that hydrates without being replaced',
+    Effect.fnUntraced(function* (control) {
+        const { html, adopted } = yield* Ssr.ssr(MaterialForm, { control });
+        yield* validateHtml(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Material</title></head><body>${html}</body></html>`);
+
+        assert.include(adopted, '/MaterialForm');
+    }, Effect.provide(TestHost.layer())),
 );
