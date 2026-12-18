@@ -205,7 +205,7 @@ internal static partial class ShaderCalls {
             PositionalOperation.Snow snow => Parameters.Of(bind => ParameterMaps.Map(snow, snow.Density.Parameters(plane => bind(plane)))).Called(Named(snow)),
             PositionalOperation.CrossColor cross => Parameters.Of(bind => new Cross_color_parameters {
                 lowpass = bind(cross.Lowpass), subcarrier = (float)cross.Standard.Subcarrier,
-                phase = (float)double.Ieee754Remainder(cross.Standard.Cycles * (cross.Count * cross.Standard.Lines), 1d),
+                phase = (float)double.Ieee754Remainder(cross.Standard.Cycles * cross.Count * cross.Standard.Lines, 1d),
                 advance = (float)double.Ieee754Remainder(cross.Standard.Cycles, 1d),
                 lines = cross.Lines, alternates = cross.Standard.Alternates.Flag, odd = long.IsOddInteger(cross.Count * cross.Standard.Lines).Flag, amount = cross.Amount,
             }).Called(Named(cross)),

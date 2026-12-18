@@ -8,7 +8,10 @@ namespace Rasm.Imaging.Procedural;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly record struct HashSeed(int Seed, uint Period, uint Stream) {
-    public static HashSeed Of<TStream>(TStream stream, int seed, uint period = 0u) where TStream : struct, Enum => new(seed, period, Convert.ToUInt32(stream, CultureInfo.InvariantCulture));
+    public static HashSeed Of<TStream>(TStream stream, int seed, uint period = 0u) where TStream : struct, Enum
+        => new(seed, period, stream.GetTypeCode() is TypeCode.UInt64
+            ? uint.CreateTruncating(Convert.ToUInt64(stream, CultureInfo.InvariantCulture))
+            : uint.CreateTruncating(Convert.ToInt64(stream, CultureInfo.InvariantCulture)));
 }
 
 [ComplexValueObject]

@@ -2,7 +2,6 @@ using Foundation;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -17,8 +16,8 @@ internal static class Tensors {
         internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
             => (from executable in use(IO.lift(() => scope.Encoder.Graphs.Cached(pass)))
                 from bound in IO.lift(() => executable.Value.Bound(feeds, targets))
-                from inputs in Data(bound.Feeds)
-                from outputs in Data(bound.Targets)
+                from inputs in scope.Data(bound.Feeds)
+                from outputs in scope.Data(bound.Targets)
                 from encoded in IO.lift(() => {
                     using NSAutoreleasePool pool = new();
                     CommandStream stream = scope.Stream.Settled();
@@ -29,11 +28,9 @@ internal static class Tensors {
                         .Filter(result => !outputs.Exists(output => ReferenceEquals(output, result))).Iter(static result => result.Dispose());
                 })
                 select unit).Bracket();
-    }
 
-    private static IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images)
-        => images.MapM(static image =>
-            image.Texture.Wrap().Bind(static view => use(() => NSArray<MPSImage>.FromNSObjects(view))).Bind(static batch => use(() => new MPSGraphTensorData(batch))));
+        private IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images) => images.MapM(image => scope.Wrap(image.Texture).Bind(static view => use(() => MPSGraphTensorData.Create(view))));
+    }
 
     extension(MPSGraph graph) {
 

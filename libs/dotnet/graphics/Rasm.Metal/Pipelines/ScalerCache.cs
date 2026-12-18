@@ -254,7 +254,7 @@ internal static class Upscaling {
                    : from scratch in scope.Rented(() => new() {
                        PixelFormat = target.PixelFormat, Width = target.Width, Height = target.Height, Usage = output.Usage, StorageMode = MTLStorageMode.Private,
                    })
-                     from wrapped in scratch.Wrap()
+                     from wrapped in scope.Wrap(scratch)
                      from scaled in IO.lift(() => Encoded(scratch))
                      from copied in scope.Copy(wrapped, destination, extent)
                      select copied
@@ -263,12 +263,12 @@ internal static class Upscaling {
         Unit Encoded(IMTLTexture written) {
             lock (held.Gate) {
                 ignore(scope.Stream.Settled().Spent((long)extent.Width * extent.Height));
+                ignore(scope.Stream.Claim.Lent(inputs.Select(static input => input.Texture).Append(written)));
                 try {
                     configure();
                     System.Array.ForEach(inputs, static input => input.Bind(input.Texture));
                     output.Bind(written);
-                    using IMTLCommandBuffer root = scope.Stream.RootCommandBuffer;
-                    encode(root);
+                    encode(scope.Stream.RootCommandBuffer);
                     return unit;
                 } finally {
                     System.Array.ForEach(inputs, static input => input.Bind(null));
@@ -289,7 +289,7 @@ internal static class Upscaling {
                     PixelFormat = MTLPixelFormat.R16Float, Width = 1, Height = 1, Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite,
                     StorageMode = MTLStorageMode.Private,
                 })
-                  from wrapped in texture.Wrap()
+                  from wrapped in scope.Wrap(texture)
                   from converted in scope.Dispatch("exposure_half", wrapped, [image])
                   select texture
             select half).As();

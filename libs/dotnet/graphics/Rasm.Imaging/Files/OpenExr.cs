@@ -300,12 +300,17 @@ internal static class OpenExr {
     internal static IO<FileMetadata> Described(Stream stream) => Parsed(stream, static reader => IO.pure(Stated(reader.GetHeader(0))));
 
     private static IO<T> Parsed<T>(Stream stream, Func<ExrReader, IO<T>> read)
-        => (from source in use(() => new StreamDataSource(stream, leaveOpen: true))
-            from reader in use(() => ExrReader.OpenAsyncSource(source, s_whole))
-            from parsed in IO.liftVAsync(environment => reader.ParseHeaderAsync(environment.Token))
-            from opened in IO.lift(Opened(parsed))
-            from held in read(reader)
-            select held).Bracket();
+        => IO.liftVAsync(async env => {
+            StreamDataSource source = new(stream, leaveOpen: true);
+            await using (source.ConfigureAwait(false)) {
+                ExrReader reader = ExrReader.OpenAsyncSource(source, s_whole);
+                await using (reader.ConfigureAwait(false))
+                    return await (from parsed in IO.liftVAsync(environment => reader.ParseHeaderAsync(environment.Token))
+                                  from opened in IO.lift(Opened(parsed))
+                                  from held in read(reader)
+                                  select held).RunAsync(env).ConfigureAwait(false);
+            }
+        });
 
     private static FileMetadata Stated(Header header) {
         Seq<HeaderAttribute> attributes = toSeq(header.Attributes);

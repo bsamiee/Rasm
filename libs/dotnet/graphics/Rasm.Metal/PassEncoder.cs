@@ -163,7 +163,7 @@ public sealed class PassEncoder : IDisposable {
             from root in (from image in scope.Encoded(nodes, pass)
                           from read in readings.MapM(reading => scope.Image(reading).Bind(image => buffer.Reading(reading, image.Texture)))
                           select image.Texture).Bracket().MapFail(scope.Abandon)
-            from released in IO.lift(scope.ReleaseTemporaries)
+            from released in IO.lift(scope.ReleaseImages)
             from joined in buffer.Joined().MapFail(scope.Abandon)
             from _ in IO.lift(() => scope.Finished(root).MapFail(scope.Abandon))
             select root).MapFail(error => {

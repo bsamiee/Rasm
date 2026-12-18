@@ -32,7 +32,7 @@ internal sealed class CommandScope {
     private int _abandoned;
     private readonly Dictionary<UInt128, MPSImage> _encoded = [];
     private Seq<MPSTemporaryImage> _held = [];
-    private readonly List<MPSTemporaryImage> _temporaries = [];
+    private readonly List<MPSImage> _images = [];
 
     internal CommandScope(
         PassEncoder encoder, CommandStream buffer, Option<FrameTextures> frame, PassGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
@@ -61,7 +61,14 @@ internal sealed class CommandScope {
         => IO.lift(TexturePool.Bounded(extent)).Map(bounded => {
             using NSAutoreleasePool pool = new();
             MPSTemporaryImage image = TexturePool.Temporary(Stream, bounded, readers, channels);
-            _temporaries.Add(image);
+            _images.Add(image);
+            return image;
+        });
+
+    internal IO<MPSImage> Wrap(IMTLTexture texture)
+        => IO.lift(() => {
+            MPSImage image = new(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength);
+            _images.Add(image);
             return image;
         });
 
@@ -81,12 +88,12 @@ internal sealed class CommandScope {
             return Stream.Claim.Texture(descriptor);
         });
 
-    internal Unit ReleaseTemporaries() {
+    internal Unit ReleaseImages() {
         using NSAutoreleasePool pool = new();
-        Seq<MPSTemporaryImage> temporaries = toSeq(_temporaries).Strict();
-        _temporaries.Clear();
-        return temporaries.Iter(static image => {
-            ignore(image.Free());
+        Seq<MPSImage> images = toSeq(_images).Strict();
+        _images.Clear();
+        return images.Iter(static image => {
+            ignore(image is MPSTemporaryImage temporary ? temporary.Free() : unit);
             image.Dispose();
         });
     }
@@ -130,7 +137,7 @@ internal sealed class CommandScope {
         Volatile.Write(ref _abandoned, 1);
         using (Activity? active = Interlocked.Exchange(ref _span, value: null))
             _ = active.Failed(error);
-        ignore(ReleaseTemporaries());
+        ignore(ReleaseImages());
         return error;
     }
 
@@ -172,8 +179,8 @@ internal sealed class CommandScope {
         => node.Work switch {
             Work.Frame frame => Bound(frame, nameof(Work.Frame)),
             Work.Guide guide => Bound(guide, guide.Role),
-            Work.Data data => Uploaded(node, data.Source).Bind(static texture => texture.Wrap()),
-            Work.Cached cached => cached.Texture.Wrap(),
+            Work.Data data => Uploaded(node, data.Source).Bind(Wrap),
+            Work.Cached cached => Wrap(cached.Texture),
             Work.FusedChain chain => Transform(node, chain.Source, (source, destination) => Stitched(chain.Steps, source, destination)),
             Work.Kernel kernel => Encoded(node, kernel),
             Work.Filtered { Pass: var pass } => Transform(node, pass.Input, extent => Filtering.Extent(pass.Filter, extent), (source, destination) =>
@@ -255,14 +262,13 @@ internal sealed class CommandScope {
 
     private IO<MPSImage> Destination(Node node, TensorImage shape)
         => node.Key.Match(
-            Some: key => IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => Stream.Claim.Made(key, texture, node.Ancestors, node.Stamps)))
-                .Bind(static texture => texture.Wrap()),
+            Some: key => IO.lift(() => Encoder.Textures.Persistent(shape.Extent, shape.Channels).Map(texture => Stream.Claim.Made(key, texture, node.Ancestors, node.Stamps))).Bind(Wrap),
             None: () => node.Readers > 0
                 ? Temporary(shape.Extent, node.Readers, shape.Channels).Map(static image => (MPSImage)image)
-                : IO.lift(() => Stream.Claim.Texture(shape.Extent, shape.Channels)).Bind(static texture => texture.Wrap()));
+                : IO.lift(() => Stream.Claim.Texture(shape.Extent, shape.Channels)).Bind(Wrap));
 
     private IO<MPSImage> Bound(Work.Supplied work, object subject)
-        => IO.lift(_frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(static found => found.Texture.Wrap());
+        => IO.lift(_frame.Bind(textures => textures.Bound(work)).ToFin(Fault.Of(MetalReason.Missing, subject))).Bind(found => Wrap(found.Texture));
 
     private static IO<PixelExtent> Extent(MPSImage image) => IO.lift(PixelExtent.Validated((int)image.Width, (int)image.Height));
 
@@ -281,8 +287,7 @@ internal sealed class CommandScope {
 
     internal IO<MPSImage> Table(PixelTable table) => Table(table, TexturePool.Digest(table), Encoder.Textures.Uploaded);
 
-    private IO<MPSImage> Table<T>(T table, UInt128 digest, Func<T, Fin<IMTLTexture>> uploaded)
-        => Content(new TextureKey(typeof(T), digest), IO.lift(() => uploaded(table))).Bind(static texture => texture.Wrap());
+    private IO<MPSImage> Table<T>(T table, UInt128 digest, Func<T, Fin<IMTLTexture>> uploaded) => Content(new TextureKey(typeof(T), digest), IO.lift(() => uploaded(table))).Bind(Wrap);
 
     private IO<MPSImage> Handle(TextureBinding source)
         => source switch {

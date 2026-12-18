@@ -156,10 +156,10 @@ internal static class CoreImageRendering {
     }
 
     private static IO<NSFont> Fitted(Option<string> font, Seq<string> elements, int side)
-        => from nominal in use(IO.lift(() => GlyphFonts.Open(font, side)))
+        => from nominal in IO.lift(() => GlyphFonts.Open(font, side))
            from sizes in elements.MapM(element => use(() => new NSAttributedString(element, new NSStringAttributes { Font = nominal })).Map(static text => text.GetSize()))
            let most = sizes.Fold((Width: 1d, Height: 1d), static (held, size) => (double.Max(held.Width, size.Width), double.Max(held.Height, size.Height)))
-           from fitted in use(IO.lift(() => GlyphFonts.Open(font, (NFloat)(side * double.Min(side / most.Width, side / most.Height)))))
+           from fitted in IO.lift(() => GlyphFonts.Open(font, (NFloat)(side * double.Min(side / most.Width, side / most.Height))))
            select fitted;
 
     private static IO<CIImage> Tile(string element, NSFont font, Point cell, int side)
@@ -197,7 +197,7 @@ internal static class CoreImageRendering {
     private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, bool flipped)
         => from extent in destination.Colored
            from context in IO.lift(scope.Encoder.Context.Value)
-           from root in use(() => scope.Stream.Settled().RootCommandBuffer)
+           let root = scope.Stream.Settled().RootCommandBuffer
            from target in use(() => new CIRenderDestination(destination.Texture, root) {
                AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
            })

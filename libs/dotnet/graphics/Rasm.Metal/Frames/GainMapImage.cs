@@ -54,10 +54,10 @@ public static class ImageDestination {
             from data in use(static () => new NSMutableData())
             from destination in use(IO.lift(() => Optional(CGImageDestination.Create(data, type.Identifier, 1, new CGImageDestinationOptions()))
                 .ToFin(Fault.Of(ImagingReason.Unsupported, type.Identifier))))
-            from added in IO.lift(fun(() => {
+            from added in IO.lift(() => {
                 properties[CGImageDestinationOptionsKeys.EncodeRequest] = encodeRequest;
                 destination.AddImage(image, new CGImageDestinationOptions(properties) { LossyCompressionQuality = share });
-            }))
+            })
             from closed in IO.lift(() => Fault.Unless(destination.Close(), ImagingReason.Refused, type.Identifier))
             select (NSData)data);
 
@@ -88,7 +88,7 @@ public static class ImageDestination {
             from named in IO.lift(s_spaces.Find(row => row.Encoding == encoding).ToFin(Fault.Of(ImagingReason.Unsupported, encoding)))
             from space in use(IO.lift(() => Optional(CGColorSpace.CreateWithName(named.Space)).ToFin(Fault.Of(ImagingReason.Unsupported, encoding))))
             let bytes = GC.AllocateUninitializedArray<byte>(checked(frame.Extent.Width * frame.Extent.Height * Unsafe.SizeOf<Vector4>()))
-            from copied in IO.lift(fun(() => frame.CopyTo(bytes.AsMemory().Cast<byte, Vector4>(), AlphaConvention.Associated)))
+            from copied in IO.lift(() => frame.CopyTo(bytes.AsMemory().Cast<byte, Vector4>(), AlphaConvention.Associated))
             from provider in use(() => new CGDataProvider(bytes))
             from image in use(() => new CGImage(
                 Headroom(encoding, MemoryMarshal.Cast<byte, float>(bytes)), frame.Extent.Width, frame.Extent.Height, 8 * sizeof(float), 8 * Unsafe.SizeOf<Vector4>(),
@@ -105,10 +105,10 @@ public static class ImageDestination {
 
     private static IO<NSMutableDictionary> Properties(FileMetadata metadata)
         => from properties in use(static () => new NSMutableDictionary())
-           from tiff in use(static () => new NSMutableDictionary())
-           from exif in use(static () => new NSMutableDictionary())
            from description in IO.lift(metadata.Description)
-           from populated in IO.lift(fun(() => {
+           from populated in IO.lift(() => {
+               using NSMutableDictionary tiff = new();
+               using NSMutableDictionary exif = new();
                metadata.Software.Iter(value => new CGImagePropertiesTiff(tiff).Software = value);
                description.Iter(value => {
                    using NSString description = new(value);
@@ -123,14 +123,13 @@ public static class ImageDestination {
                    using NSString zone = new(value);
                    exif[ImageIO.CGImageProperties.ExifOffsetTimeOriginal] = zone;
                });
-               metadata.Density.Iter(value => {
-                   using NSNumber density = NSNumber.FromDouble(value);
+               metadata.Density.Map(NSNumber.FromDouble).Iter(density => {
                    properties[ImageIO.CGImageProperties.DPIWidth] = density;
                    properties[ImageIO.CGImageProperties.DPIHeight] = density;
                });
                properties[ImageIO.CGImageProperties.TIFFDictionary] = tiff;
                properties[ImageIO.CGImageProperties.ExifDictionary] = exif;
-           }))
+           })
            select properties;
 
     private static float Headroom(ColorEncoding encoding, ReadOnlySpan<float> samples)

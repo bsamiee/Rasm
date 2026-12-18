@@ -77,9 +77,8 @@ public static class ImageDecoding {
             | @catch(static error => error.IsExceptional, error => IO.fail<Option<PixelFrame>>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
 
     private static IO<PixelFrame> Formed(NSUrl address, string path)
-        => from enabled in use(static () => NSNumber.FromBoolean(value: true))
-           from key in IO.lift(ExpandToHdr.Value)
-           from settings in use(() => new NSMutableDictionary { [key] = enabled })
+        => from key in IO.lift(ExpandToHdr.Value)
+           from settings in use(() => new NSMutableDictionary { [key] = NSNumber.FromBoolean(value: true) })
            from image in use(IO.lift(() => Optional(CIImage.FromUrl(address, new CIImageInitializationOptions(settings) { ApplyOrientationProperty = true }))
                .ToFin(Fault.Of(ImagingReason.Unreadable, path))))
            from context in IO.lift(s_context.Value)

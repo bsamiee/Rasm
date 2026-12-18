@@ -85,7 +85,7 @@ public sealed class PassEncoderTests(TestHost host) {
         Assert.NotNull(gate);
         PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(test);
         using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(test);
-        using IMTLCommandBuffer root = command.RootCommandBuffer;
+        IMTLCommandBuffer root = command.RootCommandBuffer;
         root.EncodeWait(gate, 1);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(test);
         try {
@@ -297,7 +297,7 @@ public sealed class EncoderQueueTests(TestHost host) {
         using IMTLSharedEvent? gate = host.Device.CreateSharedEvent();
         Assert.NotNull(gate);
         using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
-        using IMTLCommandBuffer root = command.RootCommandBuffer;
+        IMTLCommandBuffer root = command.RootCommandBuffer;
         root.EncodeWait(gate, 1);
         Task<Fin<Unit>> completed = CommandStream.CompletionAsync(command);
         command.Commit();

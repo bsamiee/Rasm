@@ -35,8 +35,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         using CGImage? baseImage = source.CreateImage((int)source.GetPrimaryImageIndex(), new CGImageOptions());
         Assert.NotNull(baseImage);
         using CIImage standard = new(baseImage);
-        using NSNumber enabled = NSNumber.FromBoolean(value: true);
-        using NSMutableDictionary expand = new() { [ImageDecoding.ExpandToHdr.Value.ThrowIfFail()] = enabled };
+        using NSMutableDictionary expand = new() { [ImageDecoding.ExpandToHdr.Value.ThrowIfFail()] = NSNumber.FromBoolean(value: true) };
         using CIImage? expanded = CIImage.FromUrl(address, expand);
         Assert.NotNull(expanded);
 

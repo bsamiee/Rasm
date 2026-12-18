@@ -106,8 +106,8 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         (string vertexName, string fragmentName) = key.Uniforms == typeof(Present_uniforms)
             ? ("present_vertex", "present_fragment")
             : ("present_projected_vertex", "present_projected_fragment");
-        return (from vertex in use(IO.lift(() => _functions.Function(typeof(ViewportPresenter).Assembly, vertexName)))
-                from fragment in use(IO.lift(() => _functions.Function(typeof(ViewportPresenter).Assembly, fragmentName)))
+        return (from vertex in IO.lift(() => _functions.Function(typeof(ViewportPresenter).Assembly, vertexName))
+                from fragment in IO.lift(() => _functions.Function(typeof(ViewportPresenter).Assembly, fragmentName))
                 from descriptor in use(() => new MTLRenderPipelineDescriptor {
                     VertexFunction = vertex, FragmentFunction = fragment, DepthAttachmentPixelFormat = target.Depth,
                     StencilAttachmentPixelFormat = target.Stencil, RasterSampleCount = target.SampleCount,

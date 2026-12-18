@@ -231,7 +231,7 @@ public sealed class LightTests {
         PixelPass subject = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(subject) };
         Glitch broken = Glitch.Default with {
-            BlockShift = blockShift is float shift ? Some(ShortSideLength.Create(shift)) : None,
+            BlockShift = Optional(blockShift).Traverse(shift => ShortSideLength.Of(shift * extent.ShortSide, extent)).As().ThrowIfFail(),
             LumaCorruption = lumaCorruption,
             Blocks = new Scatter(ShortSideLength.Create(0.125f), ShortSideLength.Create(0.0625f)) {
                 Density = new Varying<float>(1f) { Follows = Some<Coverage>(new CoverageSource.Subject()) },

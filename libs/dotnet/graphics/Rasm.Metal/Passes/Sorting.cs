@@ -62,7 +62,7 @@ internal sealed record AverageRanks(PixelExtent Extent) : GraphPass {
         MPSGraphTensor tail = graph.If(
             graph.LessThan(rank, graph.Int(count), name: null),
             graph.Negative(rank, name: null),
-            graph.Sub(graph.Int(2 * count), rank));
+            graph.Sub(graph.Int(2L * count), rank));
         MPSGraphTensor probabilities = graph.Div(graph.As(tail, MPSDataType.Float32), graph.Scalar(2d * count));
         MPSGraphTensor placed = graph.ScatterAlongAxis(1, probabilities, order, [4, count], MPSGraphScatterMode.Set, name: null);
         return [graph.Shape(graph.Swap(placed, 0, 1), Targets[0].Shape)];

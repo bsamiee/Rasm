@@ -8,6 +8,7 @@ using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Metal;
 using MetalPerformanceShaders;
+using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -112,6 +113,7 @@ internal sealed class PoolClaim(TexturePool textures) {
     private readonly Dictionary<TextureKey, CachedTexture> _made = [];
     private readonly List<(SpareShape Shape, IMTLResource Resource)> _transient = [];
     private HashMap<UInt128, UInt128> _observed;
+    private LanguageExt.HashSet<NativeHandle> _lent;
     private ClaimState _state;
 
     // --- [TEXTURES]
@@ -120,6 +122,8 @@ internal sealed class PoolClaim(TexturePool textures) {
         _observed += stamps;
         return unit;
     }
+
+    internal Unit Lent(IEnumerable<IMTLTexture?> textures) => ignore(_lent = _lent.TryAddRange(textures.OfType<IMTLTexture>().Select(static texture => texture.Handle)));
 
     internal Option<IMTLTexture> Found(TextureKey key)
         => _made.TryGetValue(key, out CachedTexture? made)
@@ -154,13 +158,13 @@ internal sealed class PoolClaim(TexturePool textures) {
     internal Unit Completed(bool succeeded)
         => (Interlocked.Exchange(ref _state, ClaimState.Released), succeeded) switch {
             (ClaimState.Released, _) => unit,
-            (_, true) => textures.Released(_held.Keys, kept: _made, spared: _transient, dropped: [], _observed),
-            (_, false) => textures.Released(_held.Keys, kept: [], spared: [], dropped: Owned, HashMap<UInt128, UInt128>()),
+            (_, true) => textures.Released(_held.Keys, kept: _made, spared: _transient, dropped: [], _observed, _lent),
+            (_, false) => textures.Released(_held.Keys, kept: [], spared: [], dropped: Owned, HashMap<UInt128, UInt128>(), _lent),
         };
 
     internal Option<Unit> Dropped(bool joined)
         => Interlocked.CompareExchange(ref _state, ClaimState.Released, ClaimState.Open) is ClaimState.Open
-            ? Some(textures.Released(_held.Keys, kept: [], spared: [], dropped: joined ? Owned : [], HashMap<UInt128, UInt128>()))
+            ? Some(textures.Released(_held.Keys, kept: [], spared: [], dropped: joined ? Owned : [], HashMap<UInt128, UInt128>(), _lent))
             : None;
 
     private IEnumerable<IMTLResource> Owned => _made.Values.Select(static made => made.Texture).Concat(_transient.Select(static rented => rented.Resource));
@@ -174,6 +178,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
     private readonly Lock _gate = new();
     private readonly Dictionary<TextureKey, CacheEntry> _entries = [];
     private readonly List<(SpareShape Shape, IMTLResource Resource, long Use)> _spares = [];
+    private LanguageExt.HashSet<NativeHandle> _lent;
     private long _uses;
     private bool _disposed;
 
@@ -204,19 +209,19 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
 
     internal Unit Released(
         IEnumerable<TextureKey> held, IEnumerable<KeyValuePair<TextureKey, CachedTexture>> kept, IEnumerable<(SpareShape Shape, IMTLResource Resource)> spared,
-        IEnumerable<IMTLResource> dropped, HashMap<UInt128, UInt128> observed) {
+        IEnumerable<IMTLResource> dropped, HashMap<UInt128, UInt128> observed, LanguageExt.HashSet<NativeHandle> lent = default) {
         lock (_gate) {
             long use = ++_uses;
             ILookup<bool, KeyValuePair<TextureKey, CachedTexture>> fresh = kept.ToLookup(made => !_disposed && !_entries.ContainsKey(made.Key));
             Seq<(TextureKey Key, CacheEntry Entry)> released = toSeq(held).Map(key => (Key: key, Entry: _entries[key])).Strict();
+            _lent = _lent.TryAddRange(released.Map(static entry => entry.Entry.Texture.Handle).Concat(kept.Select(static made => made.Value.Texture.Handle))
+                .Concat(spared.Select(static rented => rented.Resource.Handle)).Concat(dropped.Select(static resource => resource.Handle)).Where(lent.Contains));
             released.Iter(entry => Settled(entry.Key, entry.Entry with { Holds = entry.Entry.Holds - 1, Use = use }));
             (released.Bind(static entry => entry.Entry.Ancestors) + toSeq(fresh[true]).Bind(static made => made.Value.Ancestors)).Distinct()
                 .Iter(ancestor => ignore(_entries.TryGetValue(ancestor, out CacheEntry? entry) ? _entries[ancestor] = entry with { Use = use } : entry));
             dropped.Concat(fresh[false].Select(static made => made.Value.Texture)).AsIterable().Iter(Emptied);
-            spared.AsIterable().Iter(rented => {
-                rented.Resource.SetPurgeableState(MTLPurgeableState.Volatile);
-                _spares.Add((rented.Shape, rented.Resource, use));
-            });
+            spared.AsIterable().Iter(rented => rented.Resource.SetPurgeableState(_lent.Contains(rented.Resource.Handle) ? MTLPurgeableState.KeepCurrent : MTLPurgeableState.Volatile));
+            _spares.AddRange(spared.Select(rented => (rented.Shape, rented.Resource, use)));
             ignore(Shed(_disposed ? long.MaxValue : use - SpareReleases));
             LanguageExt.HashSet<(Type Kind, UInt128 Digest)> replaced = toHashSet(fresh[true].Select(static made => (made.Key.Kind, made.Key.Digest)));
             Seq<KeyValuePair<TextureKey, CacheEntry>> changed = toSeq(_entries.Where(entry => entry.Value.Holds is 0
@@ -246,7 +251,7 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         _entries[key] = entry;
         ignore((entry.Holds, _disposed) switch {
             (0, true) => Evicted([new(key, entry)]),
-            (0, false) => ignore(entry.Texture.SetPurgeableState(MTLPurgeableState.Volatile)),
+            (0, false) => ignore(entry.Texture.SetPurgeableState(_lent.Contains(entry.Texture.Handle) ? MTLPurgeableState.KeepCurrent : MTLPurgeableState.Volatile)),
             _ => unit,
         });
     }
@@ -276,8 +281,9 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         return excess - remaining;
     }
 
-    private static void Emptied(IMTLResource resource) {
-        resource.SetPurgeableState(MTLPurgeableState.Empty);
+    private void Emptied(IMTLResource resource) {
+        resource.SetPurgeableState(_lent.Contains(resource.Handle) ? MTLPurgeableState.KeepCurrent : MTLPurgeableState.Empty);
+        _lent = _lent.Remove(resource.Handle);
         resource.Dispose();
     }
 
@@ -461,8 +467,6 @@ internal static class Canonical {
                 || (read.IOSurface is { } surface && write.IOSurface?.SurfaceId == surface.SurfaceId && read.IOSurfacePlane == write.IOSurfacePlane)
                 || (read.Heap is { } heap && write.Heap?.Handle == heap.Handle && (heap.Type is MTLHeapType.Placement || read.IsAliasable || write.IsAliasable));
         }
-
-        internal IO<MPSImage> Wrap() => use(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength));
     }
 
     extension(MPSImage image) {

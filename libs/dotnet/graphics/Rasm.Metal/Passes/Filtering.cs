@@ -504,12 +504,11 @@ internal static class Filtering {
                 from guidance in Scaled(guide, grid)
                 from coefficients in target.Scope.Scratch(grid)
                 from filter in use(() => new MPSImageGuidedFilter(target.Scope.Encoder.Device, (nuint)(guided.Diameter / scale | 1)) { Epsilon = guided.Epsilon })
-                from regressed in use(() => target.Scope.Stream.Settled().RootCommandBuffer).Bind(root => IO.lift(() =>
-                    filter.EncodeRegression(root, source.Texture, guidance.Texture, weight.Map(static held => held.Texture).ValueUnsafe(), coefficients.Texture))).Bracket()
+                from regressed in IO.lift(() => filter.EncodeRegression(
+                    target.Scope.Stream.Settled().RootCommandBuffer, source.Texture, guidance.Texture, weight.Map(static held => held.Texture).ValueUnsafe(), coefficients.Texture))
                 from full in Scaled(coefficients, extent)
                 from reconstructed in target.Scope.Scratch(extent, 1)
-                from encoded in use(() => target.Scope.Stream.Settled().RootCommandBuffer).Bind(root => IO.lift(() =>
-                    filter.EncodeReconstruction(root, guide.Texture, full.Texture, reconstructed.Texture))).Bracket()
+                from encoded in IO.lift(() => filter.EncodeReconstruction(target.Scope.Stream.Settled().RootCommandBuffer, guide.Texture, full.Texture, reconstructed.Texture))
                 from spread in target.Scope.Dispatch("image_first_channel", target.Destination, [reconstructed])
                 select spread).Bracket();
 

@@ -53,7 +53,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 using Lifetime<IMTLComputePipelineState>? pipeline = Interlocked.Exchange(ref _conversion, value: null);
                 target.Filter(texture => source.Handle != texture.Handle).Iter(texture => {
                     using NSAutoreleasePool pool = new();
-                    using IMTLCommandBuffer root = RootCommandBuffer;
+                    IMTLCommandBuffer root = RootCommandBuffer;
                     Optional(pipeline).Match(
                         Some: held => Encoded(() => root.ComputeCommandEncoder, pass => {
                             IMTLComputePipelineState state = held.Value;
@@ -120,7 +120,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal IO<Unit> Blit(Action<IMTLBlitCommandEncoder> encode, [CallerMemberName] string operation = "")
         => (from pool in use(static () => new NSAutoreleasePool())
-            from root in use(() => Settled().RootCommandBuffer)
+            let root = Settled().RootCommandBuffer
             from encoded in Encoded(() => root.BlitCommandEncoder, encode, operation)
             select encoded).Bracket();
 
@@ -130,12 +130,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     internal Fin<IMTLComputeCommandEncoder> Dispatching(string name, long workUnits) {
         ignore(Spent(workUnits));
-        return Optional(_dispatching ??= Started()).ToFin(Fault.Of(MetalReason.Refused, name));
-    }
-
-    private IMTLComputeCommandEncoder? Started() {
-        using IMTLCommandBuffer root = RootCommandBuffer;
-        return root.ComputeCommandEncoder;
+        return Optional(_dispatching ??= RootCommandBuffer.ComputeCommandEncoder).ToFin(Fault.Of(MetalReason.Refused, name));
     }
 
     internal CommandStream Settled() {
@@ -234,13 +229,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
         _readings.Clear();
         Interlocked.Exchange(ref _conversion, value: null)?.Dispose();
         _ = Interlocked.Exchange(ref _onCommit, value: null);
-        ignore(Handle == NativeHandle.Zero ? unit : Submitted());
+        ignore(Handle != NativeHandle.Zero && RootCommandBuffer is { Status: MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued } root ? Finished(root) : unit);
         return Claim.Dropped(joined: true).Map(_ => Optional(Interlocked.Exchange(ref _onDrop, value: null)).Iter(static drop => drop()));
-    }
-
-    private Unit Submitted() {
-        using IMTLCommandBuffer root = RootCommandBuffer;
-        return root.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued ? Finished(root) : unit;
     }
 
     private static Unit Finished(IMTLCommandBuffer root) {

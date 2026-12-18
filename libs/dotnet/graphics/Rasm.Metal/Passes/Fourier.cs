@@ -87,7 +87,7 @@ internal static class Fourier {
         => (from extent in input.Colored
             from blocks in spread.Colored
             let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
-            from layers in Slices(spread)
+            from layers in Slices(scope, spread)
             from product in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
             select product).Bracket();
 
@@ -170,7 +170,7 @@ internal static class Fourier {
     private static IO<Unit> Blocked(CommandScope scope, PixelExtent spread, MPSImage destination, Func<Spread_block, KernelDispatch> dispatch, Seq<MPSImage> inputs) {
         TensorImage layout = Layout(spread);
         int across = (spread.Width + layout.Extent.Width - 1) / layout.Extent.Width;
-        return from blocks in Slices(destination)
+        return from blocks in Slices(scope, destination)
                from held in IO.lift(Fault.Unless(blocks.Count == layout.Channels / 4, MetalReason.Mismatch, (blocks.Count, layout.Channels / 4)))
                from drawn in blocks.Map(static (block, index) => (Block: block, Index: index)).MapM(placed => scope.Dispatch(
                    dispatch(new Spread_block {
@@ -181,13 +181,13 @@ internal static class Fourier {
                select unit;
     }
 
-    internal static IO<Seq<MPSImage>> Slices(MPSImage image)
+    internal static IO<Seq<MPSImage>> Slices(CommandScope scope, MPSImage image)
         => image.FeatureChannels is 4
             ? IO.pure(Seq(image))
             : toSeq(Range(0, (int)image.FeatureChannels / 4)).MapM(slice =>
                 use(IO.lift(() => Optional(image.Texture.CreateTextureView(image.PixelFormat, MTLTextureType.k2D, new NSRange(0, 1), new NSRange(slice, 1)))
                     .ToFin(Fault.Of(MetalReason.Refused, (image.FeatureChannels, slice)))))
-                   .Bind(static view => view.Wrap()));
+                   .Bind(scope.Wrap));
 
     internal static int Length(int required) => Enumerable.InfiniteSequence(int.Max(1, required), 1).First(IsSmooth);
 
