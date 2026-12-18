@@ -34,6 +34,7 @@ public sealed record CameraFrame(TextureLease Texture) : IDisposable {
 
 public closed record PictureProjection {
     public sealed record Matched : PictureProjection;
+    public sealed record Screen(uint View) : PictureProjection;
     public sealed record Standing : PictureProjection;
     public sealed record Worn(IO<Option<TextureLease>> Depth, float FallbackOpacity, int GridWidth, int GridHeight, float JumpThreshold) : PictureProjection;
 }
@@ -67,7 +68,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             Vector2 a = low.Vector;
             Vector2 b = high.Vector;
             Seq<Vector2> corners = [a, new(b.X, a.Y), b, new(a.X, b.Y)];
-            return a.X >= b.X || a.Y >= b.Y ? [] : Side.Map(edge => Clipped(corners, edge)).IfNone(corners)
+            return Projection is PictureProjection.Screen || a.X >= b.X || a.Y >= b.Y ? [] : Side.Map(edge => Clipped(corners, edge)).IfNone(corners)
                 .Map(uv => sheet.PointAt(uv.X, 1d - uv.Y)).Distinct().Strict();
         }
     }
@@ -138,9 +139,11 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 (_, true) when stage == FrameStage.Overlay => unit,
                 (_, false) when stage == FrameStage.Foreground => unit,
                 (var view, var output) when (args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber == document.RuntimeSerialNumber =>
-                    pictures.Value.Filter(picture => picture.Opacity > 0f && (picture.Projection is PictureProjection.Matched
-                        ? stage != FrameStage.AfterObjects && picture.Stands(args.Viewport, tolerances)
-                        : stage == FrameStage.AfterObjects)).Strict() switch {
+                    pictures.Value.Filter(static picture => picture.Opacity > 0f).Filter(picture => picture.Projection switch {
+                        PictureProjection.Matched => stage != FrameStage.AfterObjects && picture.Stands(args.Viewport, tolerances),
+                        PictureProjection.Screen screen => stage == FrameStage.Overlay && view?.RuntimeSerialNumber == screen.View,
+                        PictureProjection.Standing or PictureProjection.Worn => stage == FrameStage.AfterObjects,
+                    }).Strict() switch {
                             [] when !output && view is not null => Publish(view.RuntimeSerialNumber, stage, None),
                             [] => unit,
                             var active => ignore(Session.Run(MetalFrame.Read(args.Display, tolerances.Absolute).Bind(frame => Paint(args, frame, view, active, stage)).Bracket())),
@@ -181,14 +184,18 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             => from live in IO.lift(() => Optional(view).Filter(_ => !FrameStage.Completes(args.Display))
                    .Map(shown => (View: shown, Key: (View: shown.RuntimeSerialNumber, Id: picture.Identity))))
                from drawn in live.Match(Some: held => Eased(held.Key, picture, held.View), None: () => IO.pure(picture))
-               from tone in (Bounds(args.Viewport, drawn.Outline), args.Viewport.Bounds.Size) switch {
-                   ( { Width: > 0, Height: > 0 } bounds, { Width: > 0, Height: > 0 } port) =>
+               let port = args.Viewport.Bounds.Size
+               let screen = picture.Projection is PictureProjection.Screen
+               let sheet = screen ? SKRect.Create(port.Width, port.Height).AspectFit(new SKSize(picture.Camera.Pixels.Width, picture.Camera.Pixels.Height))
+                   : Bounds(args.Viewport, toSeq(picture.Camera.Sheet.ToPolyline()))
+               let bounds = screen ? sheet : Bounds(args.Viewport, drawn.Outline)
+               from tone in (bounds, port) switch {
+                   ( { Width: > 0, Height: > 0 }, { Width: > 0, Height: > 0 }) =>
                        from pixels in IO.lift(() => args.Display.FrameSize)
-                       let sheet = Bounds(args.Viewport, toSeq(picture.Camera.Sheet.ToPolyline()))
                        let x = (float)pixels.Width / port.Width
                        let y = (float)pixels.Height / port.Height
                        let area = new RectangleF(sheet.Left * x, sheet.Top * y, sheet.Width * x, sheet.Height * y)
-                       let size = picture.Projection is PictureProjection.Matched ? Size.Ceiling(area.Size) : picture.Camera.Pixels
+                       let size = picture.Projection is PictureProjection.Matched or PictureProjection.Screen ? Size.Ceiling(area.Size) : picture.Camera.Pixels
                        from loaded in live.Match(
                            Some: held => Started(held.Key, picture, size, held.View, complete).Map(_ => _shown.Value.Find(held.Key).Map(static owned => owned.Value)),
                            None: () => picture.Loaded(size).Map(Some))
@@ -222,7 +229,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 return unitIO;
             IO<Unit> draw = Scopes.Replace(_shown, key, picture.Loaded(size)).Scoped(scope.Resources).Map(static _ => unit);
             IO<Unit> redraw = IO.lift(() => {
-                if (picture.Projection is PictureProjection.Matched) view.RedrawOverlays();
+                if (picture.Projection is PictureProjection.Matched or PictureProjection.Screen) view.RedrawOverlays();
                 else view.Redraw();
             }).OnMainThread;
             return Scopes.Replace(_running, key, complete ? draw.Map(_ => request) : Scopes.Forked(draw >> redraw).Map(_ => request))
@@ -254,12 +261,12 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     private Fin<Unit> Presented(RhinoViewport viewport, Size pixels, RectangleF area,
         Pass pass, IMTLTexture source, Option<IMTLTexture> depth) {
         return Projection switch {
-            PictureProjection.Matched => Matched(),
+            PictureProjection.Matched or PictureProjection.Screen => Flat(),
             PictureProjection.Standing => Projected(None, depth),
             PictureProjection.Worn worn => Projected(Some(worn), depth),
         };
 
-        Fin<Unit> Matched() {
+        Fin<Unit> Flat() {
             pass.Encoder.SetViewport(new MTLViewport(area.X, area.Y, area.Width, area.Height, 0d, 1d));
             try {
                 return pass.Presenter.Draw(pass.Encoder, pass.Target, source, Opacity, halfPlane: Side.Map(static edge => new HalfPlane(edge, LineSide.Left)), clip: Clip);

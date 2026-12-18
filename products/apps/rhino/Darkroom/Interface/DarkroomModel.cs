@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
@@ -57,11 +58,13 @@ internal static class DarkroomModel {
             PicturePreview.Look => new PictureKind.Graded(state.EffectiveStack),
         }) || pointed).IfNone(() => preview.IfNone(() => state.Shown(session)));
         PictureCache cache = PictureCache.Of(room.Document);
+        Option<PictureProjection> screen = session.Stage.Regions.Head.Filter(_ => view.CornerHeld).Bind(static region =>
+            region.Key is Key.Ordinal seat ? Some<PictureProjection>(new PictureProjection.Screen(seat.Index)) : None);
         CameraPicture active = new(frame.Camera, typeof(DarkroomModel), (state.Picture.SourceId, state.Picture.Revision, kind, state.Picture.Previous),
             RenderPicture.Shown(cache, state, frame, kind)) {
-            Projection = walking
+            Projection = screen.IfNone(() => walking
                 ? s_projections.GetValue(frame, static held => new PictureProjection.Worn(IO.lift(() => held.GuideTexture(GuideRole.Depth)), 0.35f, 128, 96, 0.08f))
-                : new PictureProjection.Matched(),
+                : new PictureProjection.Matched()),
             Opacity = view.CornerHeld ? 0.9f : 1f,
         };
         Widget picture = new WidgetPart(active);
