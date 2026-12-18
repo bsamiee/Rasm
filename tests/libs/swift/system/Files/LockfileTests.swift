@@ -18,7 +18,9 @@ private struct WorkError: Error, Equatable {}
         let folder = try #require(TemporaryDirectory.current)
         let (kept, lost) = (folder.appending(component: "kept.lock"), folder.appending(component: "lost.lock"))
         let outcome = await Result { () async throws(AggregateError<FileError>) in
-            try await Lockfile.withLocks([Lockfile(kept, policy: .init(stale: .seconds(2))), Lockfile(lost, policy: .init(stale: .seconds(2)))]) {
+            try await Lockfile.withLocks(
+                [Lockfile(kept, policy: .init(stale: .seconds(2))), Lockfile(lost, policy: .init(stale: .seconds(2)))], clock: ImmediateClock(), wallClock: { .testEpoch }
+            ) {
                 do { try FileManager.default.removeItem(at: lost) } catch { Issue.record(error) }
                 _ = await Result(catching: Task.waitForCancellation)
             }

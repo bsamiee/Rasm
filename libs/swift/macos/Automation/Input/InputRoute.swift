@@ -21,7 +21,6 @@ internal import WindowServer
     public enum Kind: String, CaseIterable, Codable, Sendable {
         case source
         case accessibility
-        case process
         case window
         case focused
 
@@ -36,7 +35,6 @@ internal import WindowServer
 
     // --- [CASES]
 
-    case process(receiver: pid_t?)
     case window(number: CGWindowID)
     case focused(number: CGWindowID)
 
@@ -44,16 +42,8 @@ internal import WindowServer
 
     var kind: Kind {
         switch self {
-        case .process: .process
         case .window: .window
         case .focused: .focused
-        }
-    }
-
-    func escalation(window: CGWindowID?) -> [Self] {
-        switch (self, window) {
-        case (.process, let number?): [self, .window(number: number)]
-        case (.process, nil), (.window, _), (.focused, _): [self]
         }
     }
 }
@@ -65,7 +55,7 @@ extension InputRoute {
 
     private struct Target: Sendable {
         let process: ProcessInstance
-        let window: (number: CGWindowID, frame: CGRect, stamps: [(field: CGEventField, value: Int64)])?
+        let window: (number: CGWindowID, frame: CGRect, stamps: [(field: CGEventField, value: Int64)])
         let version: UInt32?
         let activation: (serial: ProcessSerial, window: CGWindowID)?
     }
@@ -139,16 +129,12 @@ extension InputRoute {
         let id = { @Sendable (index: Int) in base + Int64(index) + 1 }
         let pointed = timeline.firstIndex { sample in !Self.keyed.contains(sample.event.type) }
         let keyboard = timeline.firstIndex { sample in Self.keyed.contains(sample.event.type) }
-        let target: Target =
+        let points = timeline.filter { sample in !Self.keyed.contains(sample.event.type) }.map(\.event.location)
+        let target =
             switch self {
-            case .process(let receiver): try Self.aimed(serving: receiver ?? process, host: process, window: nil, focusing: nil, authenticating: keyboard, connection: connection)
-            case .window(let number): try Self.aimed(serving: process, host: process, window: number, focusing: nil, authenticating: keyboard, connection: connection)
-            case .focused(let number): try Self.aimed(serving: process, host: process, window: number, focusing: number, authenticating: keyboard, connection: connection)
+            case .window(let number): try Self.aimed(window: number, host: process, focusing: false, pointing: points, authenticating: keyboard, connection: connection)
+            case .focused(let number): try Self.aimed(window: number, host: process, focusing: true, pointing: points, authenticating: keyboard, connection: connection)
             }
-        switch timeline.lazy.filter({ sample in !Self.keyed.contains(sample.event.type) }).allSatisfy({ sample in target.window?.frame.contains(sample.event.location) == true }) {
-        case true: ()
-        case false: throw failure(.outsideWindow)
-        }
         let receiving = target.process
         let receiver = receiving.pid
         let opened: (serial: ProcessSerial, window: CGWindowID)? = try target.activation.flatMap { activation throws(AutomationError) in
@@ -180,16 +166,16 @@ extension InputRoute {
 
         let deliver = { @Sendable (event: CGEvent, stamp: Int64) -> Result<Void, AutomationError> in
             event.setIntegerValueField(.eventSourceUserData, value: stamp)
-            let positioned = Self.keyed.contains(event.type) ? nil : CGPoint(x: event.location.x - (target.window?.frame.minX ?? 0), y: event.location.y - (target.window?.frame.minY ?? 0))
+            let positioned = Self.keyed.contains(event.type) ? nil : CGPoint(x: event.location.x - target.window.frame.minX, y: event.location.y - target.window.frame.minY)
             _ = positioned.map { location in ServerConnection.setEventWindowLocation(event, location) }
-            target.window?.stamps.forEach { stamp in event.setIntegerValueField(stamp.field, value: stamp.value) }
+            target.window.stamps.forEach { stamp in event.setIntegerValueField(stamp.field, value: stamp.value) }
             return switch (receiving.hasExited, target.version) {
             case (true, _): .failure(failure(.system(.noSuchProcess)))
             case (false, let version?) where !connection.authenticateEvent(event, pid: receiver, version: version): .failure(failure(.refused))
-            case (false, _): .success(event.postToPid(receiver))
+            case (false, _): .success(connection.post(event, to: receiver))
             }
         }
-        let lead = target.window.flatMap { _ in pointed }.flatMap { index in
+        let lead = pointed.flatMap { index in
             CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: timeline[index].event.location, mouseButton: .left)
         }
         var delivery = DeliveryState(start: clock.now)
@@ -267,66 +253,55 @@ extension InputRoute {
     // --- [RESOLUTION]
 
     private static func aimed(
-        serving: pid_t, host: pid_t, window number: CGWindowID?, focusing: CGWindowID?, authenticating keyboard: Int?, connection: ServerConnection
+        window number: CGWindowID, host: pid_t, focusing: Bool, pointing points: [CGPoint], authenticating keyboard: Int?, connection: ServerConnection
     ) throws(AutomationError) -> Target {
-        let described: WindowRecord? = try number.map { number throws(AutomationError) in
+        let described: WindowRecord =
             switch connection.window(id: number, reading: []) {
             case let described?: described
             case nil: throw .init(.absent)
             }
+        switch points.allSatisfy({ point in described.bounds.contains(point) }) {
+        case true: ()
+        case false: throw .init(.outsideWindow)
         }
-        let identity = { (pid: pid_t) throws(AutomationError) -> (pid: pid_t, serial: ProcessSerial?, version: UInt32?) in
-            let serial = ProcessSerial.of(pid)
-            let version: UInt32? =
-                switch try AutomationError.catching(as: AutomationError.Reason.init, { () throws(WindowServerError) in try serial?.owner()?.version }) {
-                case let version?: version
-                case nil:
-                    try
-                        (described?.ownerPID == pid && described?.ownerConnection != 0
-                        ? described?.ownerConnection : connection.windows(reading: []).first { row in row.ownerPID == pid && row.ownerConnection != 0 }?.ownerConnection).flatMap {
-                            owner throws(AutomationError) in
-                            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.connectionIdentity(of: owner)?.version }
-                        }
-                }
-            return (pid, serial, version)
-        }
-        let first = try identity(described?.ownerPID ?? serving)
-        let (receiver, serial, resolvedVersion) =
-            switch (first.serial, first.version) {
-            case (nil, nil):
-                try
-                    ((Result { () throws(Errno) in try ProcessResponsibility.responsible(for: first.pid) }[case: \.success]).flatMap { pid in pid != first.pid ? pid : nil }
-                    ?? (first.pid != host ? host : nil)).map(identity) ?? first
-            case (_, _): first
-            }
-        let process = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessInstance(of: receiver) }
+        let receiver = described.ownerPID
+        let serial = ProcessSerial.of(receiver)
         let unserved = AutomationError(.absent)
-        let window: (number: CGWindowID, frame: CGRect, stamps: [(field: CGEventField, value: Int64)])? = try described.map { described throws(AutomationError) in
+        let owned: UInt32? = try keyboard.flatMap { _ throws(AutomationError) in
+            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try serial?.owner()?.version }
+        }
+        let connected: UInt32? =
+            try (keyboard != nil && owned == nil
+            ? (described.ownerConnection != 0 ? described.ownerConnection : connection.windows(reading: []).first { row in row.ownerPID == receiver && row.ownerConnection != 0 }?.ownerConnection)
+            : nil).flatMap { owner throws(AutomationError) in
+                try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.connectionIdentity(of: owner)?.version }
+            }
+        let version = owned ?? connected
+        switch (keyboard, version) {
+        case (.some, nil): throw unserved
+        case (nil, _), (.some, .some): ()
+        }
+        let process = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessInstance(of: receiver) }
+        let field: CGEventField =
             switch CGEventField.windowNumber {
-            case let field?:
-                (
-                    described.id, described.bounds,
-                    [
-                        (.eventTargetUnixProcessID, Int64(receiver)), (field, Int64(described.id)), (.mouseEventWindowUnderMousePointer, Int64(described.id)),
-                        (.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, Int64(described.id))
-                    ]
-                )
+            case let field?: field
             case nil: throw unserved
             }
-        }
-        let version: UInt32? =
-            switch (keyboard, resolvedVersion) {
-            case (_?, nil): throw unserved
-            case (_, let version): version
+        let activation: (serial: ProcessSerial, window: CGWindowID)? =
+            switch (focusing, described.isTransientSurface, serial ?? ProcessSerial.of(host)) {
+            case (false, _, _), (true, true, _): nil
+            case (true, false, let serial?): (serial, number)
+            case (true, false, nil): throw unserved
             }
-        let activation: (serial: ProcessSerial, window: CGWindowID)? = try focusing.flatMap { number throws(AutomationError) -> (serial: ProcessSerial, window: CGWindowID)? in
-            switch (described?.isTransientSurface == true, serial ?? ProcessSerial.of(host)) {
-            case (true, _): nil
-            case (false, let serial?): (serial, number)
-            case (false, nil): throw unserved
-            }
-        }
-        return Target(process: process, window: window, version: version, activation: activation)
+        return Target(
+            process: process,
+            window: (
+                described.id, described.bounds,
+                [
+                    (.eventTargetUnixProcessID, Int64(receiver)), (field, Int64(described.id)), (.mouseEventWindowUnderMousePointer, Int64(described.id)),
+                    (.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, Int64(described.id))
+                ]
+            ), version: version, activation: activation)
     }
 }
 

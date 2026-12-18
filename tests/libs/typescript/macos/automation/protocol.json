@@ -196,7 +196,7 @@
                 {
                     "proof": "change",
                     "route": { "_tag": "window", "number": 101 },
-                    "tried": [{ "route": "process", "failure": { "_tag": "AutomationError", "reason": "readBack", "values": [], "message": "value read back" } }],
+                    "tried": [{ "route": "focused", "failure": { "_tag": "AutomationError", "reason": "readBack", "values": [], "message": "value read back" } }],
                     "activation": { "_tag": "restored", "back": true },
                     "popUps": [{ "window": 202, "closed": true }],
                     "scrolled": { "horizontal": 0.0, "vertical": 0.5, "rows": 25, "showing": [{ "index": 0, "label": "Row 0" }] },
@@ -384,6 +384,5 @@
             { "_tag": "SearchError", "reason": { "_tag": "Ambiguous" }, "subject": "button", "query": "Save", "candidates": ["Save", "Save As"], "message": "Multiple button matching Save, nearest: Save and Save As" }
         ],
         "foreign": { "name": "TestDomain", "message": "top failure", "recoverySuggestion": "retry after permission grant", "cause": { "name": "InnerDomain", "message": "inner failure", "cause": { "_tag": "AutomationError", "reason": "absent", "values": [], "message": "inner absent" } } }
-    },
-    "scalars": { "appleEventDate": "2026-04-01T12:34:56.789Z", "logLine": { "file": "file:///tmp/app.log", "text": "{\"timestamp\":\"2026-04-01T12:34:56.789Z\",\"msg\":\"ok\"}" } }
+    }
 }

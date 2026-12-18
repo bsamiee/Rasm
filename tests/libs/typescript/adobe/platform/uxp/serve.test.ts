@@ -1,21 +1,19 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
+import { UxpPackage } from '@rasm/uxp/package.node';
 import { serve } from '@rasm/uxp/serve.node';
 import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Logger, Option, Path, Queue, Record, Schema, Stream } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { Socket } from 'effect/socket';
-import { vi } from 'vitest';
-
-vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const MACHINE = { platform: 'darwin', home: '/Users/fixture' } as const;
 const FOLDER = '/fixture/plugin';
-const PREFS = join(homedir(), 'Library', 'Application Support', 'Adobe', 'Adobe UXP Developer Tool', 'app_prefs.json');
+const PREFS = join(MACHINE.home, 'Library', 'Application Support', 'Adobe', 'Adobe UXP Developer Tool', 'app_prefs.json');
 const PHOTOSHOP = { appId: 'PS', appName: 'Photoshop', appVersion: '27.11.0' };
 const ILLUSTRATOR = { appId: 'AI', appName: 'Illustrator', appVersion: '29.0.0' };
 
@@ -52,7 +50,7 @@ const developerTools = Effect.fnUntraced(function* () {
     const { address } = Context.get(services, HttpServer.HttpServer);
     assertTrue(NetAddress.isInetAddress(address), 'developer tools must listen on a loopback IP address');
     const fs = filesystem(yield* Schema.encodeEffect(Wire)({ port: String(address.port) }), () => Stream.fromQueue(events).pipe(Stream.onStart(Deferred.succeed(watching, undefined))));
-    const fiber = yield* serve(FOLDER).pipe(Effect.provide([Path.layer, Layer.succeed(FileSystem.FileSystem, fs), Logger.layer([Logger.map(Logger.formatSimple, (message) => Queue.offerUnsafe(logs, message))])]), Effect.forkScoped);
+    const fiber = yield* serve(FOLDER).pipe(Effect.provide([Path.layer, Layer.succeed(FileSystem.FileSystem, fs), Logger.layer([Logger.map(Logger.formatSimple, (message) => Queue.offerUnsafe(logs, message))])]), Effect.provideService(UxpPackage.Machine, MACHINE), Effect.forkScoped);
     const writer = yield* Deferred.await(socket).pipe(Effect.timeout('5 seconds'));
     yield* Deferred.await(watching).pipe(Effect.timeout('5 seconds'));
     return {
@@ -77,7 +75,7 @@ describe(serve, () => {
     it.effect.each([{ port: 65_536 }, { port: 'not a port' }])(
         'rejects $port before opening a connection',
         Effect.fnUntraced(function* ({ port }) {
-            const failure = yield* Effect.flip(serve(FOLDER).pipe(Effect.provideService(FileSystem.FileSystem, filesystem(yield* Schema.encodeEffect(Wire)({ port }))), Effect.provide(Path.layer)));
+            const failure = yield* Effect.flip(serve(FOLDER).pipe(Effect.provideService(FileSystem.FileSystem, filesystem(yield* Schema.encodeEffect(Wire)({ port }))), Effect.provideService(UxpPackage.Machine, MACHINE), Effect.provide(Path.layer)));
             assert.instanceOf(failure, Schema.SchemaError);
             assert.include(failure.message, 'port');
         }),

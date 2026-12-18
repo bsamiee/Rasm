@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
-import { Array, Cause, Effect, Exit, MutableRef, Option, Result, Schema } from 'effect';
+import { Array, Cause, Effect, Exit, Function, MutableRef, Option, Result, Schema } from 'effect';
 import { vi } from 'vitest';
 import { Host } from '#/host';
 
@@ -13,30 +13,19 @@ const { Properties } = await import('@rasm/indesign/scripting/properties');
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.each([
-    { kind: 'FindChangeInnerShadowSetting', field: 'distance', access: 'write', blocked: true },
-    { kind: 'FindChangeDropShadowSetting', field: 'xOffset', access: 'write', blocked: true },
-    { kind: 'FindChangeInnerShadowSetting', field: 'yOffset', access: 'read', blocked: true },
-    { kind: 'FindChangeInnerShadowSetting', field: 'opacity', access: 'read', blocked: false },
-] as const)('guard for $kind.$field access=$access: $blocked', ({ kind, field, access, blocked }) => {
-    assert.strictEqual(Option.isSome(Properties.unavailable(object(kind, '/', {}), field, access)), blocked);
-});
-
-it.each([
-    { kind: 'EventListener', field: 'handler', access: 'read', blocked: true },
-    { kind: 'EventListener', field: 'properties', access: 'read', blocked: true },
-    { kind: 'EventListener', field: 'handler', access: 'write', blocked: false },
-] as const)('guard for $kind.$field access=$access: $blocked', ({ kind, field, access, blocked }) => {
-    const target = object(kind, '/', { handler: () => undefined });
-    assert.strictEqual(Option.isSome(Properties.unavailable(target, field, access)), blocked);
-});
-
-it.each([
-    { id: 26_995, field: 'enabled', access: 'read', blocked: false },
-    { id: 26_996, field: 'enabled', access: 'read', blocked: true },
-    { id: 27_015, field: 'properties', access: 'read', blocked: true },
-    { id: 27_016, field: 'properties', access: 'read', blocked: false },
-] as const)('style set guard for menu action $id.$field access=$access: $blocked', ({ id, field, access, blocked }) => {
-    assert.strictEqual(Option.isSome(Properties.unavailable(object('MenuAction', '/', { id, invoke: () => undefined }), field, access)), blocked);
+    { kind: 'FindChangeInnerShadowSetting', properties: {}, field: 'distance', access: 'write', blocked: true },
+    { kind: 'FindChangeDropShadowSetting', properties: {}, field: 'xOffset', access: 'write', blocked: true },
+    { kind: 'FindChangeInnerShadowSetting', properties: {}, field: 'yOffset', access: 'read', blocked: true },
+    { kind: 'FindChangeInnerShadowSetting', properties: {}, field: 'opacity', access: 'read', blocked: false },
+    { kind: 'EventListener', properties: { handler: Function.constUndefined }, field: 'handler', access: 'read', blocked: true },
+    { kind: 'EventListener', properties: { handler: Function.constUndefined }, field: 'properties', access: 'read', blocked: true },
+    { kind: 'EventListener', properties: { handler: Function.constUndefined }, field: 'handler', access: 'write', blocked: false },
+    { kind: 'MenuAction', properties: { id: 26_995, invoke: Function.constUndefined }, field: 'enabled', access: 'read', blocked: false },
+    { kind: 'MenuAction', properties: { id: 26_996, invoke: Function.constUndefined }, field: 'enabled', access: 'read', blocked: true },
+    { kind: 'MenuAction', properties: { id: 27_015, invoke: Function.constUndefined }, field: 'properties', access: 'read', blocked: true },
+    { kind: 'MenuAction', properties: { id: 27_016, invoke: Function.constUndefined }, field: 'properties', access: 'read', blocked: false },
+] as const)('guards $kind $properties field $field for access=$access: $blocked', ({ kind, properties, field, access, blocked }) => {
+    assert.strictEqual(Option.isSome(Properties.unavailable(object(kind, '/', properties), field, access)), blocked);
 });
 
 it('encodes reference objects and native collections, preserving validity but not a stale name', () => {

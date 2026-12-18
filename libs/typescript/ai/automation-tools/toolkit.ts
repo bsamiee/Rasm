@@ -56,7 +56,7 @@ const AutomationTools = {
                     ),
                 ),
             ),
-            Layer.provide(Layer.unwrap(Cli.useSync(({ state }) => InterfaceMap.layer(state)))),
+            Layer.provide(Layer.unwrap(Cli.useSync(({ state, user }) => InterfaceMap.layer(state, user)))),
         );
     },
 };

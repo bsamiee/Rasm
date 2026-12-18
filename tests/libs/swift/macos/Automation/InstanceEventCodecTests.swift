@@ -19,14 +19,6 @@ struct InstanceEventCodecTests {
         expectNoDifference(mapped, [.created, .moved, .resized, .reordered, .destroyed])
     }
 
-    @Test func encodesWindowMovedEventByTagAndChangeName() throws {
-        let row = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 10, y: 30, width: 800, height: 600), layer: 0, onScreen: true, presented: true)
-        let data = try JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))
-        let fields = try JSONDecoder().decode([String: JSONValue].self, from: data)
-        expectNoDifference(fields["_tag"], .string("window"))
-        expectNoDifference(fields["change"], .string("moved"))
-    }
-
     @Test func encodesTerminationOutcomesConsistently() throws {
         let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let decoder = JSONDecoder()

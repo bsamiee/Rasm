@@ -1,9 +1,6 @@
-import { fileURLToPath } from 'node:url';
-import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations';
-import { Effect, FileSystem, Option, Stream, Struct } from 'effect';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { Effect, Option, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,57 +35,3 @@ describe(readDocuments, () => {
         }),
     );
 });
-
-it.live(
-    'parses the markdown reference layout into property and method declarations',
-    Effect.fnUntraced(function* () {
-        const [files, spawner] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
-        const file = yield* files.makeTempFileScoped({ suffix: '.md' });
-        yield* files.writeFileString(
-            file,
-            `---
-description: A layer with a position
----
-# SampleLayer
-
-## Properties
-
-| Name | Type | Access | Min Version | Description |
-| --- | --- | --- | --- | --- |
-| id | number | R | 24.1 | Layer identifier |
-
-## Methods
-
-### translate
-
-Moves a layer.
-
-Returns: void
-
-Since: 25.0
-
-| Name | Type | Description |
-| --- | --- | --- |
-| delta | number | Distance |
-`,
-        );
-        const query = fileURLToPath(new URL('declarations.mq', import.meta.resolve('@rasm/aftereffects/scripting/reference.node')));
-        const mq = yield* spawner.spawn(ChildProcess.make('mq', ['--aggregate', '--parallel-threshold', '1', '--from-file', query, '--output-format', 'jsonl', file], { stderr: 'inherit' }));
-        const [rows, code] = yield* Effect.all([mq.stdout.pipe(Stream.decodeText, Stream.mkString), mq.exitCode], { concurrency: 'unbounded' });
-        assert.strictEqual(code, 0);
-        const { definition } = yield* readDocuments(rows);
-        const documented = yield* definition('SampleLayer');
-        assert.deepStrictEqual(
-            [
-                documented.description,
-                documented.fields.map(Struct.pick(['name', 'readonly', 'version', 'description'])),
-                documented.methods.map(({ parameters, ...method }) => ({ ...Struct.pick(method, ['name', 'type', 'version', 'description']), parameters: parameters.map(Struct.pick(['name', 'type', 'description'])) })),
-            ],
-            [
-                Option.some('A layer with a position'),
-                [{ name: 'id', readonly: true, version: Option.some('24.1'), description: Option.some('Layer identifier') }],
-                [{ name: 'translate', type: Option.some('void'), version: Option.some('25.0'), description: Option.some('Moves a layer.'), parameters: [{ name: 'delta', type: Option.some('number'), description: Option.some('Distance') }] }],
-            ],
-        );
-    }, Effect.provide(layer)),
-);

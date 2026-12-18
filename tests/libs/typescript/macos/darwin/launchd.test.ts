@@ -1,5 +1,6 @@
-import { closeSync, fstatSync, openSync } from 'node:fs';
-import { constants } from 'node:os';
+import { closeSync, fstatSync, mkdtempSync, openSync, rmSync } from 'node:fs';
+import { constants, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import process from 'node:process';
 import { assert, describe, it, vi } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
@@ -154,8 +155,12 @@ describe('Darwin launchd', () => {
 
     it.live('closes descriptors already acquired if another declared socket cannot be activated', () =>
         Effect.gen(function* () {
+            const folder = yield* Effect.acquireRelease(
+                Effect.sync(() => mkdtempSync(join(tmpdir(), 'launchd-'))),
+                (held) => Effect.sync(() => rmSync(held, { recursive: true, force: true })),
+            );
             const descriptor = yield* Effect.acquireRelease(
-                Effect.sync(() => openSync('/dev/null', 'r')),
+                Effect.sync(() => openSync(join(folder, 'descriptor'), 'w')),
                 (fd) =>
                     Effect.try({ try: () => fstatSync(fd), catch: Function.constVoid }).pipe(
                         Effect.map(() => closeSync(fd)),

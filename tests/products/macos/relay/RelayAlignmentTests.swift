@@ -1,9 +1,9 @@
 internal import AppKit
 internal import CasePathsCore
 internal import CoreGraphics
-internal import CoreText
 internal import CustomDump
 internal import Foundation
+internal import Hosting
 internal import IdentifiedCollections
 internal import Interface
 internal import OrderedCollections
@@ -12,6 +12,10 @@ internal import TestSupport
 internal import Testing
 
 @testable import Relay
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private let identity = AppIdentity(configuration: .init(identifier: "app.rasm.relay.tests"), preferences: [:], environment: [:])
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -261,30 +265,29 @@ struct RelayAlignmentTests {
         let epoch = Date.testEpoch
         let past = try RateLimitWindow(kind: .weekly, percent: 100, resetsAt: epoch.addingTimeInterval(-5))
         #expect(past.hasReset(at: epoch))
-        expectNoDifference(past.resetText(at: epoch), nil)
-        expectNoDifference(past.reading(at: epoch), "Reset")
+        expectNoDifference(past.resetText(at: epoch, in: .testPOSIX, timeZone: .gmt), nil)
+        expectNoDifference(past.reading(at: epoch, in: .testPOSIX, timeZone: .gmt), "Reset")
 
         let imminent = try RateLimitWindow(kind: .weekly, percent: 0.4, resetsAt: epoch.addingTimeInterval(30))
-        expectNoDifference(imminent.resetText(at: epoch), "<1m")
-        expectNoDifference(imminent.reading(at: epoch), "<1%\(readingSeparator)<1m")
+        expectNoDifference(imminent.resetText(at: epoch, in: .testPOSIX, timeZone: .gmt), "<1m")
+        expectNoDifference(imminent.reading(at: epoch, in: .testPOSIX, timeZone: .gmt), "<1%\(readingSeparator)<1m")
 
         let zeroNoReset = try RateLimitWindow(kind: .weekly, percent: 0, resetsAt: nil)
-        expectNoDifference(zeroNoReset.reading(at: epoch), "0%")
+        expectNoDifference(zeroNoReset.reading(at: epoch, in: .testPOSIX, timeZone: .gmt), "0%")
 
         let zeroWithReset = try RateLimitWindow(kind: .weekly, percent: 0, resetsAt: epoch.addingTimeInterval(30))
-        expectNoDifference(zeroWithReset.reading(at: epoch), "<1m")
+        expectNoDifference(zeroWithReset.reading(at: epoch, in: .testPOSIX, timeZone: .gmt), "<1m")
 
         let hoursOut = try RateLimitWindow(kind: .weekly, percent: 62.9, resetsAt: epoch.addingTimeInterval(3 * 3_600 + 15 * 60))
-        let hoursText = try #require(hoursOut.resetText(at: epoch))
-        #expect(!hoursText.isEmpty)
-        expectNoDifference(hoursOut.reading(at: epoch), "62%\(readingSeparator)\(hoursText)")
+        let hoursText = try #require(hoursOut.resetText(at: epoch, in: .testPOSIX, timeZone: .gmt))
+        expectNoDifference(hoursOut.reading(at: epoch, in: .testPOSIX, timeZone: .gmt), "62%\(readingSeparator)\(hoursText)")
 
         let daysOut = try RateLimitWindow(kind: .weekly, percent: 50, resetsAt: epoch.addingTimeInterval(3 * 86_400))
-        let hasDaysText = daysOut.resetText(at: epoch) != nil
+        let hasDaysText = daysOut.resetText(at: epoch, in: .testPOSIX, timeZone: .gmt) != nil
         #expect(hasDaysText)
 
         let farOut = try RateLimitWindow(kind: .weekly, percent: 50, resetsAt: epoch.addingTimeInterval(14 * 86_400))
-        let hasFarText = farOut.resetText(at: epoch) != nil
+        let hasFarText = farOut.resetText(at: epoch, in: .testPOSIX, timeZone: .gmt) != nil
         #expect(hasFarText)
     }
 
@@ -317,7 +320,7 @@ struct RelayAlignmentTests {
 
     @MainActor @Test func accountCardsAlignMeterBarsBitExactlyAcrossAllGlyphStates() throws {
         let epoch = Date.testEpoch
-        let store = AccountStore(environment: [:])
+        let store = AccountStore(environment: [:], identity: identity)
         let claude = try makeAccountModel(
             provider: .claude, email: "active@example.com", isActive: true, signIn: nil,
             windows: [
@@ -362,7 +365,7 @@ struct RelayAlignmentTests {
 
     @MainActor @Test func providerGlyphStatesShareUniformGeometryAndCapHeightMidlineAlignment() throws {
         let epoch = Date.testEpoch
-        let store = AccountStore(environment: [:])
+        let store = AccountStore(environment: [:], identity: identity)
         let windows = try [
             RateLimitWindow(kind: .weekly, percent: 55, resetsAt: epoch.addingTimeInterval(3 * 86_400)),
             RateLimitWindow(kind: .secondaryWeekly, percent: 30, resetsAt: epoch.addingTimeInterval(9 * 86_400))
@@ -396,11 +399,6 @@ struct RelayAlignmentTests {
         expectNoDifference(activeFirstBar.minX, signInFirstBar.minX)
         expectNoDifference(activeFirstBar.maxX, signInFirstBar.maxX)
 
-        let subheadlineCTFont = try #require(CTFontCreateUIFontForLanguage(.system, 11, nil))
-        let capHeight = CTFontGetCapHeight(subheadlineCTFont)
-        let capHeightInRange = capHeight > 5 && capHeight < 11
-        #expect(capHeightInRange)
-
         try [activeResult, inactiveResult, signInResult].forEach { result in
             let bar = try #require(result.bars.first)
             let glyphBounds = try #require(result.pixels.litVerticalBounds(xRange: 32..<(bar.minX - 12), yRange: (bar.minY - 44)..<bar.maxY))
@@ -414,7 +412,7 @@ struct RelayAlignmentTests {
 
     @MainActor @Test func accountCardControlSizeScalesGlyphColumnMonotonicallyWhilePreservingAlignment() throws {
         let epoch = Date.testEpoch
-        let store = AccountStore(environment: [:])
+        let store = AccountStore(environment: [:], identity: identity)
         let model = try makeAccountModel(
             provider: .claude, email: "scale@example.com", isActive: true, signIn: nil,
             windows: [

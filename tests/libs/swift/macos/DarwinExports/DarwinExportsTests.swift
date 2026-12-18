@@ -6,7 +6,6 @@ internal import DarwinExports
 internal import DarwinExportsABI
 internal import Foundation
 internal import Testing
-internal import Vision
 internal import VisionRecognition
 internal import os
 
@@ -74,37 +73,28 @@ private func recognize<Response: Decodable>(_ image: CGImage, options: String, i
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct DarwinExportsTests {
-    @Test func cfNumberUInt64PreservesBounds() throws {
-        let values: [UInt64] = [0, 42, UInt64(Int64.max) + 1, UInt64.max]
-        try values.forEach { expected in
-            var result: CFNumber?
-            unsafe DarwinExportsABI.createUnsignedNumber(expected, &result)
-            let number = try #require(result)
-            expectNoDifference(CFGetTypeID(number), CFNumberGetTypeID())
-            #expect(!CFNumberIsFloatType(number))
-            expectNoDifference((number as NSNumber).uint64Value, expected)
-            var bits: UInt64 = 0
-            let representation = unsafe DarwinExportsABI.readInteger(number, &bits)
-            let expectedTag: IntegerRepresentation = expected > UInt64(Int64.max) ? .unsigned : .signed
-            expectNoDifference(representation, expectedTag)
-            expectNoDifference(bits, expected)
-        }
+    @Test(arguments: [(UInt64.zero, IntegerRepresentation.signed), (42, .signed), (UInt64(Int64.max) + 1, .unsigned), (.max, .unsigned)])
+    func cfNumberUInt64PreservesBounds(value: UInt64, representation: IntegerRepresentation) throws {
+        var result: CFNumber?
+        unsafe DarwinExportsABI.createUnsignedNumber(value, &result)
+        let number = try #require(result)
+        #expect(!CFNumberIsFloatType(number))
+        expectNoDifference((number as NSNumber).uint64Value, value)
+        var bits: UInt64 = 0
+        let read = unsafe DarwinExportsABI.readInteger(number, &bits)
+        expectNoDifference(read, representation)
+        expectNoDifference(bits, value)
     }
 
-    @Test func unifiedLogLifecycle() throws {
+    @Test func unifiedLogRefusesInvalidSubsystemSeverityAndMessage() throws {
         let invalidUTF8: [CChar] = [-1, -2, 0]
         let rejectedNil: Bool = invalidUTF8.withUnsafeBufferPointer { subsystem in
             "suite".withCString { category in unsafe subsystem.baseAddress.map { base in unsafe DarwinExportsABI.openUnifiedLog(base, category) == nil } ?? false }
         }
         #expect(rejectedNil)
 
-        let subsystem = "DarwinExportsTests"
-        let category = "suite"
-        let native = OSLog(subsystem: subsystem, category: category)
-        let maybeLog = subsystem.withCString { subsystem in category.withCString { category in unsafe DarwinExportsABI.openUnifiedLog(subsystem, category) } }
+        let maybeLog = "DarwinExportsTests".withCString { subsystem in "suite".withCString { category in unsafe DarwinExportsABI.openUnifiedLog(subsystem, category) } }
         let log = try unsafe #require(maybeLog, "Expected an open unified log")
-        let severities: [OSLogType] = [.default, .info, .debug, .error, .fault]
-        expectNoDifference(severities.map { severity in unsafe DarwinExportsABI.isUnifiedLogEnabled(log, severity) }, severities.map { severity in native.isEnabled(type: severity) })
         let invalidEnabled = unsafe DarwinExportsABI.isUnifiedLogEnabled(log, OSLogType(rawValue: 255))
         #expect(!invalidEnabled)
         let rejected = invalidUTF8.withUnsafeBufferPointer { bytes in unsafe bytes.baseAddress.map { unsafe !DarwinExportsABI.writeUnifiedLog(log, .info, $0, .private) } }
@@ -141,20 +131,11 @@ struct DarwinExportsTests {
         #expect(envelope.error.reason == "malformed")
     }
 
-    @Test func languageMatcherSeparatesLocales() {
-        let unsupported = Locale.Language(identifier: "tlh")
-        let result = RecognizeDocumentsRequest.recognitionLanguages(for: [Locale.Language(identifier: "en-US"), unsupported])
-        expectNoDifference(result.matched.count, 1)
-        expectNoDifference(result.unmatched, [unsupported])
-        let supported = RecognizeDocumentsRequest().supportedRecognitionLanguages
-        let scripts = ["zh-Hans", "zh-Hant"].map(Locale.Language.init(identifier:))
-        scripts.forEach { language in
-            let matched = RecognizeDocumentsRequest.recognitionLanguages(for: [language])
-            let candidates = supported.filter { candidate in
-                candidate.languageCode == language.languageCode && Locale.Language(identifier: candidate.maximalIdentifier).script == Locale.Language(identifier: language.maximalIdentifier).script
-            }
-            expectNoDifference(matched.unmatched, candidates.isEmpty ? [language] : [])
-            #expect(matched.matched.allSatisfy(candidates.contains))
-        }
+    @Test func matchesRequestedLanguagesByCodeAndScriptAmongTheSupportedOnes() {
+        let supported = ["en-US", "fr-FR", "zh-Hans"].map(Locale.Language.init(identifier:))
+        let requested = ["en-US", "tlh", "zh-Hant", "zh-Hans"].map(Locale.Language.init(identifier:))
+        let result = VisionRecognizer.matchLanguages(requested, against: supported)
+        expectNoDifference(result.matched, [supported[0], supported[2]])
+        expectNoDifference(result.unmatched, [requested[1], requested[2]])
     }
 }

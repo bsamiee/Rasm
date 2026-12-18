@@ -44,28 +44,22 @@ struct WindowLedgerTests {
         expectNoDifference(second.ledger.initialFrame(for: 7, mappedTo: display), a)
     }
 
-    @Test(arguments: [DisplayDirection.left, .right]) func verticalStashesRequireActualEdgeGap(_ edge: DisplayDirection) {
-        let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        let existing = CGRect(x: 0, y: 30, width: 200, height: 300)
-        let stash = StashLedger<Int>().stashing(1, edge: edge, restoredFrame: existing, on: display).ledger
-        let tooClose = stash.stashing(2, edge: edge, restoredFrame: CGRect(x: 0, y: 429, width: 200, height: 100), on: display)
-        let enough = stash.stashing(2, edge: edge, restoredFrame: CGRect(x: 0, y: 430, width: 200, height: 100), on: display)
-        expectNoDifference(tooClose.evicted[1]?.restoredFrame, existing)
-        expectNoDifference(Set(tooClose.ledger.entries.keys), [2])
-        #expect(enough.evicted.isEmpty)
-        expectNoDifference(Set(enough.ledger.entries.keys), [1, 2])
-    }
+    private static let edgeGapCases: [(DisplayDirection, CGRect, CGRect, CGRect)] = [
+        (.left, CGRect(x: 0, y: 30, width: 200, height: 300), CGRect(x: 0, y: 429, width: 200, height: 100), CGRect(x: 0, y: 430, width: 200, height: 100)),
+        (.right, CGRect(x: 0, y: 30, width: 200, height: 300), CGRect(x: 0, y: 429, width: 200, height: 100), CGRect(x: 0, y: 430, width: 200, height: 100)),
+        (.up, CGRect(x: 50, y: 0, width: 200, height: 200), CGRect(x: 349, y: 0, width: 300, height: 100), CGRect(x: 350, y: 0, width: 300, height: 100)),
+        (.down, CGRect(x: 50, y: 0, width: 200, height: 200), CGRect(x: 349, y: 0, width: 300, height: 100), CGRect(x: 350, y: 0, width: 300, height: 100))
+    ]
 
-    @Test(arguments: [DisplayDirection.up, .down]) func horizontalStashesRequireActualEdgeGap(_ edge: DisplayDirection) {
+    @Test(arguments: Self.edgeGapCases) func stashesOnOneEdgeRequireActualEdgeGap(edge: DisplayDirection, existing: CGRect, tooClose: CGRect, enough: CGRect) {
         let display = DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000))
-        let existing = CGRect(x: 50, y: 0, width: 200, height: 200)
         let stash = StashLedger<Int>().stashing(1, edge: edge, restoredFrame: existing, on: display).ledger
-        let tooClose = stash.stashing(2, edge: edge, restoredFrame: CGRect(x: 349, y: 0, width: 300, height: 100), on: display)
-        let enough = stash.stashing(2, edge: edge, restoredFrame: CGRect(x: 350, y: 0, width: 300, height: 100), on: display)
-        expectNoDifference(tooClose.evicted[1]?.restoredFrame, existing)
-        expectNoDifference(Set(tooClose.ledger.entries.keys), [2])
-        #expect(enough.evicted.isEmpty)
-        expectNoDifference(Set(enough.ledger.entries.keys), [1, 2])
+        let evicting = stash.stashing(2, edge: edge, restoredFrame: tooClose, on: display)
+        let coexisting = stash.stashing(2, edge: edge, restoredFrame: enough, on: display)
+        expectNoDifference(evicting.evicted[1]?.restoredFrame, existing)
+        expectNoDifference(Set(evicting.ledger.entries.keys), [2])
+        #expect(coexisting.evicted.isEmpty)
+        expectNoDifference(Set(coexisting.ledger.entries.keys), [1, 2])
     }
 
     @Test func zeroCoexistenceGapAllowsTouchingEdgesButRejectsOverlap() {

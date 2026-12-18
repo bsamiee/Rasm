@@ -1,4 +1,4 @@
-import { type UserInfo, userInfo } from 'node:os';
+import type { UserInfo } from 'node:os';
 import { join, parse } from 'node:path';
 import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
@@ -403,8 +403,8 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
         const [held, entries] = yield* Effect.annotateLogs(Effect.all([Table.get(applications, { bundle, language }), Table.select(containers, { bundle: [bundle], language: [language] })]), { bundle, language });
         return new InterfaceMap({ application: Option.match(held, { onNone: () => InterfaceMap.empty.application, onSome: Struct.get('body') }), containers: Record.fromIterableWith(entries, ({ locator, body }) => [locator, body]) });
     });
-    static readonly open = Effect.fn('InterfaceMap.open')(function* (bundle: string, language: string) {
-        const [loaded, user, sql, services] = yield* Effect.all([InterfaceMap.read(bundle, language), Effect.sync(() => userInfo()), SqlClient.SqlClient, Effect.context<Storage>()]);
+    static readonly open = Effect.fn('InterfaceMap.open')(function* (bundle: string, language: string, user: Parameters<InterfaceMap['observe']>[1]) {
+        const [loaded, sql, services] = yield* Effect.all([InterfaceMap.read(bundle, language), SqlClient.SqlClient, Effect.context<Storage>()]);
         const state = yield* SynchronizedRef.make(loaded);
         const change = <A>(step: (map: InterfaceMap) => readonly [A, InterfaceMap]) =>
             SynchronizedRef.modifyEffect(state, (map) => {
@@ -427,7 +427,7 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
             observePointer: (pointer: (typeof Element.InterfaceTree.Type)['pointer']) => change((map) => [undefined, map.observePointer(pointer)] as const),
         };
     });
-    static readonly layer = (folder: string) => Layer.effect(InterfaceMap.Store, makeStore).pipe(Layer.provide(Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename: join(folder, 'map.sqlite') }))));
+    static readonly layer = (folder: string, user: Parameters<InterfaceMap['observe']>[1]) => Layer.effect(InterfaceMap.Store, makeStore(user)).pipe(Layer.provide(Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename: join(folder, 'map.sqlite') }))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -435,9 +435,9 @@ class InterfaceMap extends Data.Class<{ readonly application: ApplicationState; 
 const describedOptions = Optic.id<InterfaceDescription>()
     .key('containers')
     .forEach((container) => container.key('controls').forEach((control) => control.optionalKey('options').notUndefined()));
-const makeStore = Effect.gen(function* () {
+const makeStore = Effect.fnUntraced(function* (user: Parameters<InterfaceMap['observe']>[1]) {
     const [server, scope, stored] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Storage>()]);
-    const maps = yield* RcMap.make({ lookup: ({ identifier, language }: Pick<Watched, 'identifier' | 'language'>) => InterfaceMap.open(identifier, language) });
+    const maps = yield* RcMap.make({ lookup: ({ identifier, language }: Pick<Watched, 'identifier' | 'language'>) => InterfaceMap.open(identifier, language, user) });
     const driven: RcMap.RcMap<Watched, Effect.Success<ReturnType<typeof InterfaceMap.open>>, Effect.Error<ReturnType<typeof InterfaceMap.open>>> = yield* RcMap.make({
         lookup: ({ instance, ...application }: Watched) => {
             const exited = SubscriptionRef.changes(server.running).pipe(Stream.dropWhile(Predicate.not(Function.flow(Instance.byInstance, Record.has(instance)))), Stream.filter(Predicate.not(Function.flow(Instance.running, Record.has(instance)))), Stream.runHead);

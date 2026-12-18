@@ -1,5 +1,4 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
-import { layer } from '@effect/platform-node/NodeFileSystem';
 import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
 import { Notices } from '@rasm/automation-tools/handle/notices';
 import { View } from '@rasm/automation-tools/handlers/view';
@@ -139,7 +138,7 @@ const fixture: (
         Context.add(Host, host),
         Context.add(Path.Path, path),
         Context.add(View.Side, 640),
-        Context.add(Cli, { logs: '/synthetic/logs', state: '/synthetic/state', cache: (owner, kind) => `${owner}/${kind}` }),
+        Context.add(Cli, { logs: '/synthetic/logs', state: '/synthetic/state', cache: (owner, kind) => `${owner}/${kind}`, user: { username: 'fixture', homedir: '/Users/fixture' } }),
     );
     const pending = yield* Queue.unbounded<Effect.Effect<void, never, Handle | Server>>();
     const handler = Effect.gen(function* () {
@@ -160,7 +159,7 @@ const fixture: (
         Server.make({ retention: Duration.minutes(5), limit: 64, within: Duration.minutes(1), implementation: { name: scheme, version: '1.0.0' } }).pipe(
             Effect.flatMap((server) => server.install(app)),
             Layer.effectDiscard,
-            Layer.provide([layerAead, layerSecureRandom, layer, persisted]),
+            Layer.provide([layerAead, layerSecureRandom, persisted]),
             Layer.orDie,
         ),
         { protocols: [McpProtocol.v2025_11_25] },

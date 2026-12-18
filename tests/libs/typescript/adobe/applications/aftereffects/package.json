@@ -5,7 +5,6 @@
     "type": "module",
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
-        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/aftereffects": "workspace:*",
         "@rasm/object-model": "workspace:*",

@@ -89,12 +89,7 @@ extension ActionStep {
                         default: observed
                         }
                     case .success(let observed): observed
-                    case .failure(let failure):
-                        switch (failure.reason, prepared.planned.fallback) {
-                        case (.readBack, .posting(let entry, let inputs, let readBack)?):
-                            try await deliver(inputs, along: entry, readBack, prepared).with { outcome in outcome.tried.insert(StepOutcome.Attempt(route: .accessibility, failure: failure), at: 0) }
-                        default: StepOutcome(proof: failure.reason == .system(.noSuchProcess) ? .exit : .unanswered, tried: [StepOutcome.Attempt(route: .accessibility, failure: failure)])
-                        }
+                    case .failure(let failure): StepOutcome(proof: failure.reason == .system(.noSuchProcess) ? .exit : .unanswered, tried: [StepOutcome.Attempt(route: .accessibility, failure: failure)])
                     }
                 case .opening: StepOutcome(proof: .change)
                 }
@@ -128,47 +123,40 @@ extension ActionStep {
             let focusing =
                 !foreign && (step.from ?? .accessibility) == .accessibility && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) } && front != process
                 && (target.flatMap { number in windowRecords.first { row in row.id == number } ?? session.connection.window(id: number, reading: []) }?.isTransientSurface != true)
-            let candidates: [InputRoute] =
-                switch (lifted, entry, target) {
-                case (let lifted?, _, _): [lifted.route]
-                case (nil, .window, let number?) where focusing && number != 0: [.focused(number: number)]
-                case (nil, .process(let receiver), let number?) where focusing && number != 0 && (receiver == nil || receiver == process): [.focused(number: number)]
-                default: entry.escalation(window: target)
+            let route: InputRoute =
+                switch (lifted, entry) {
+                case (let lifted?, _): lifted.route
+                case (nil, .window(let number)) where focusing && number != 0: .focused(number: number)
+                case (nil, _): entry
                 }
-            let routes = candidates.filter { route in allowed.contains(route.kind) && !(foreign && route.kind == .focused) }
-            let unsent: [PartialCaseKeyPath<AutomationError.Reason>] = [\.refused, \.absent, \.windowServer]
-            let start: (failed: [StepOutcome.Attempt], reached: Result<StepOutcome, AutomationError>?) = ([], nil)
-            let choices = routes.prefix(inputs.allSatisfy { input in input.edges == ActionStep.everyEdge } ? routes.count : 1)
-            let delivery = await choices.async.reduce(start) { state, route in
-                switch state.reached {
-                case .some: return state
-                case nil:
-                    return
-                        switch await Result(catching: { () async throws(AutomationError) in try await attempt(route, inputs, readBack, prepared, lifted: lifted, barred: barred, after: state.failed) })
-                    {
-                    case .failure(let failure) where unsent.contains(where: { path in failure.reason.is(path) }): (state.failed + [.init(route: route.kind, failure: failure)], nil)
-                    case let reached: (state.failed, reached)
-                    }
-                }
-            }
-            return switch delivery.reached {
-            case let reached?: try reached.get()
-            case nil:
-                let attempts = delivery.failed.isEmpty ? [StepOutcome.Attempt(route: candidates.first?.kind ?? entry.kind, failure: .init(.refused))] : delivery.failed
-                throw .init(.undelivered(routes: attempts))
+            return switch allowed.contains(route.kind) && !(foreign && route.kind == .focused) {
+            case true: try await attempt(route, inputs, readBack, prepared, lifted: lifted, barred: barred)
+            case false: throw .init(.undelivered(routes: [StepOutcome.Attempt(route: route.kind, failure: .init(.refused))]))
             }
         }
 
         private func attempt(
-            _ route: InputRoute, _ inputs: [Input], _ readBack: ReadBack, _ prepared: ReadyStep, lifted: HeldContact?, barred: Bool, after failed: [StepOutcome.Attempt]
+            _ route: InputRoute, _ inputs: [Input], _ readBack: ReadBack, _ prepared: ReadyStep, lifted: HeldContact?, barred: Bool
         ) async throws(AutomationError) -> StepOutcome {
             let process = session.instance.process.pid
             let pressing = inputs.contains { input in input.contact.is(\.button) }
             let pointed = pressing ? inputs.first?.path.first : nil
             let under = try pointed.flatMap { pointed throws(AutomationError) in
-                try prepared.landing.flatMap { landing throws(AutomationError) in
-                    try ActionStep.window(holding: pointed, of: process, among: [landing.number], windowRecords: windowRecords, connection: session.connection, policy: environment.policy)
-                }
+                try ActionStep.window(
+                    holding: pointed, of: process, among: prepared.landing.map { landing in [landing.number] } ?? [], windowRecords: windowRecords, connection: session.connection,
+                    policy: environment.policy)
+            }
+            let tracking =
+                try inputs.contains { input in input.contact.is(\.button) && input.edges.contains(.down) }
+                ? under?.element.map { hit throws(AutomationError) -> Bool in
+                    switch hit.role {
+                    case .some(.window), .some(.toolbar): true
+                    case .some, nil: try hit.elements(.window).first?.elements(.titleUIElement).first == hit
+                    }
+                } ?? false : false
+            switch tracking {
+            case true: throw AutomationError(.startsWindowDrag)
+            case false: ()
             }
             let corners = { (frame: CGRect?) -> [Double] in frame.map { frame in [frame.minX, frame.minY, frame.maxX, frame.maxY] } ?? [] }
             let resolved = inputs.map { input in
@@ -279,9 +267,9 @@ extension ActionStep {
                 let receipt = StepOutcome.InputDelivery(posted: posted.posted, processReceipt: received.load(ordering: .relaxed))
                 return switch posted.proof {
                 case .success(let confirmed):
-                    StepOutcome(proof: confirmed.proof, route: route, inputDelivery: receipt, tried: failed + missed + confirmed.tried, evidence: confirmed.evidence, restored: restored)
+                    StepOutcome(proof: confirmed.proof, route: route, inputDelivery: receipt, tried: missed + confirmed.tried, evidence: confirmed.evidence, restored: restored)
                 case .failure(let failure):
-                    StepOutcome(proof: .unanswered, route: route, inputDelivery: receipt, tried: failed + missed + [StepOutcome.Attempt(route: route.kind, failure: failure)], restored: restored)
+                    StepOutcome(proof: .unanswered, route: route, inputDelivery: receipt, tried: missed + [StepOutcome.Attempt(route: route.kind, failure: failure)], restored: restored)
                 }
             }
             let summoned = { (listed: Set<CGWindowID>) async throws(AutomationError) -> StepOutcome in
@@ -630,38 +618,23 @@ extension ActionStep {
                     await Result { () async throws(AutomationError) in try await session.reference(of: link.mapError(AutomationError.init).get()) }
                 }.first { found in found != .success(nil) }?.get()
             }
-        let remotePrompt: (window: CGWindowID?, receiver: pid_t)? =
+        let keyed =
             switch contact {
-            case .key, .text, .modifiers: await session.promptingReceiver
-            case .button, .hover, .wheel: nil
+            case .key, .text, .modifiers: true
+            case .button, .hover, .wheel: false
             }
-        let focus: (window: CGWindowID?, receiver: pid_t?)? =
-            switch contact {
-            case .key, .text, .modifiers:
-                switch Result(catching: { () throws(AutomationError) in
-                    let application = AXUIElementCreateApplication(process)
-                    let held = try application.elements(.focusedUIElement).first
-                    let heldWindows = try held.map { element throws(AutomationError) in try [element] + element.elements(.window) } ?? []
-                    let serving = held?.actualProcess.flatMap { actual in
-                        let elementWindow = heldWindows.lazy.compactMap(\.drawingWindowID).first
-                        let ownsWindow =
-                            elementWindow.flatMap { number in windowRecords.first { row in row.id == number }?.ownerPID ?? session.connection.window(id: number, reading: [])?.ownerPID } == actual
-                            || windowRecords.contains { row in row.ownerPID == actual && row.ownerConnection != 0 }
-                        return ownsWindow ? actual : nil
-                    }
-                    let focusWindow =
-                        try (application.elements(.focusedWindow) + application.elements(.mainWindow) + heldWindows).lazy.compactMap(\.drawingWindowID).first(where: shown)
-                        ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
-                    return (remotePrompt?.window ?? focusWindow, serving ?? remotePrompt?.receiver)
-                }) {
-                case .success(let focus): focus
-                case .failure(let failure) where failure.reason.is(\.unanswered) || failure.reason.is(\.unansweredMayHaveRun): (remotePrompt?.window, remotePrompt?.receiver)
-                case .failure(let failure): throw failure
-                }
-            case .button, .hover, .wheel: nil
+        let application = AXUIElementCreateApplication(process)
+        let held = try keyed ? application.elements(.focusedUIElement).first : nil
+        let focusedWindow = try keyed ? application.elements(.focusedWindow).lazy.compactMap(\.drawingWindowID).first(where: shown) : nil
+        let holder = try held.flatMap { element throws(AutomationError) in try element.elements(.window).first?.drawingWindowID ?? element.drawingWindowID }
+        let focus: (window: CGWindowID, drawing: CGWindowID)? =
+            switch (keyed, windows.first(where: shown) ?? focusedWindow, holder, held?.drawingWindow(using: windowRecords)) {
+            case (false, _, _, _): nil
+            case (true, let target?, let holder?, let drawing?) where holder == target: (target, drawing)
+            case (true, _, _, _): throw AutomationError(.absent)
             }
-        let window = scrolled.window ?? landing?.number ?? numbers.first ?? focus?.window
-        let route = focus.map { focus in InputRoute.process(receiver: focus.receiver) } ?? window.map(InputRoute.window(number:))
+        let window = focus?.window ?? scrolled.window ?? landing?.number ?? numbers.first
+        let route = (focus?.drawing ?? window).map(InputRoute.window(number:))
         switch contact {
         case .button, .wheel: try await session.requireReachable(control: aimed, window: window)
         case .hover, .key, .text, .modifiers: ()

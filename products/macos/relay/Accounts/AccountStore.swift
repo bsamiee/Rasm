@@ -85,7 +85,7 @@ internal import os
     @ObservationIgnored private var menuVisibility = MenuVisibility.hidden(lastOpened: nil)
     @ObservationIgnored private var recordedDirectory: URL?
     @ObservationIgnored private var refreshWake: AsyncStream<Void>.Continuation?
-    @ObservationIgnored private var host = Host(displayIsAwake: CGDisplayIsAsleep(CGMainDisplayID()) == 0, networkIsReachable: false)
+    @ObservationIgnored private var host = Host(displayIsAwake: false, networkIsReachable: false)
     @ObservationIgnored private var savedRecords: Data?
     @ObservationIgnored private var unreadProviders = Set(Provider.allCases)
 
@@ -97,13 +97,14 @@ internal import os
     private let codex: CodexClient
     private let antigravity: AntigravityClient
     private let logger = Logging.Logger(label: String(reflecting: AccountStore.self))
-    private let signposter = OSSignposter(subsystem: AppIdentity.current.identifier, category: String(reflecting: AccountStore.self))
+    private let signposter: OSSignposter
     private let decoder = JSONDecoder(
         dateDecodingStrategy: .custom { decoder in try decoder.singleValueContainer().decodeIfMatching(String.self).map { value in try Date(value, strategy: .iso8601) } ?? Date(from: decoder) })
     private let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted])
 
-    init(environment: [Subprocess.Environment.Key: String]) {
-        locations = FileLocations(environment: environment)
+    init(environment: [Subprocess.Environment.Key: String], identity: AppIdentity) {
+        locations = FileLocations(environment: environment, state: identity.state)
+        signposter = OSSignposter(subsystem: identity.identifier, category: String(reflecting: AccountStore.self))
         claude = ClaudeClient(locations: locations, environment: environment)
         codex = CodexClient(locations: locations, environment: environment)
         antigravity = AntigravityClient(locations: locations, environment: environment)
@@ -672,6 +673,7 @@ internal import os
         case .starting where !Task.isCancelled: lifecycle = .ready
         default: return
         }
+        await updateHost { host in host.displayIsAwake = CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
         await withDiscardingTaskGroup { group in
             group.addTask(name: "Save") { await self.saves.stream.forEach { _ in await self.save() } }
             group.addTask(name: "Network") { await self.observeNetwork() }

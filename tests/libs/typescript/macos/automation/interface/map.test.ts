@@ -10,7 +10,7 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { Array, DateTime, Deferred, Effect, FileSystem, Layer, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, DateTime, Deferred, Effect, FileSystem, Layer, Option, Path, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
 
@@ -47,8 +47,8 @@ const observation = (patch: Partial<typeof Element.Observation.Encoded>) => deco
 const observedMap = (reads: readonly (typeof Element.Observation.Type)[]) => reads.reduce((map, read) => map.observe(read, OWNER)[1], InterfaceMap.empty);
 const customPointer = (tool: string, digest: string): typeof Element.Pointer.Type => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
 const storageLayer = Effect.map(
-    FileSystem.FileSystem.use((fs) => fs.makeTempFileScoped({ suffix: '.sqlite' })),
-    (filename) => Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename })),
+    Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]),
+    ([folder, path]) => Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })),
 );
 const newDocument = [
     observation({ container: LAYOUT, kind: 'window', layer: 0, size: [1440, 900], conditions: [{ _tag: 'documents', held: false }, { _tag: 'modal' }], controls: { [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…' }, shortcut: { key: 'n', modifiers: ['command'] } } } }),
@@ -453,12 +453,12 @@ it.effect(
         const opened = yield* storageLayer;
         const written = yield* Effect.scoped(
             Effect.gen(function* () {
-                const map = yield* InterfaceMap.open(BUNDLE, 'en');
+                const map = yield* InterfaceMap.open(BUNDLE, 'en', OWNER);
                 yield* Effect.forEach(newDocument, map.observe);
                 return yield* map.present;
             }),
         ).pipe(Effect.provide(opened));
-        const read = yield* InterfaceMap.open(BUNDLE, 'en').pipe(Effect.flatMap(Struct.get('present')), Effect.scoped, Effect.provide(Layer.fresh(opened)));
+        const read = yield* InterfaceMap.open(BUNDLE, 'en', OWNER).pipe(Effect.flatMap(Struct.get('present')), Effect.scoped, Effect.provide(Layer.fresh(opened)));
         assert.deepStrictEqual(Record.keys(written.containers).toSorted(), [DIALOG, LAYOUT].toSorted());
         assert.deepStrictEqual(read, written);
     }, Effect.provide(layer)),
@@ -472,7 +472,7 @@ it.effect(
         const reopening = Array.drop(newDocument, 1).map((read) => Struct.assign(read, { opened: DateTime.add(read.at, { minutes: 2 }), at: DateTime.add(read.at, { minutes: 2 }) }));
         const between = yield* Effect.scoped(
             Effect.gen(function* () {
-                const map = yield* InterfaceMap.open(BUNDLE, 'en');
+                const map = yield* InterfaceMap.open(BUNDLE, 'en', OWNER);
                 yield* Effect.forEach(newDocument, map.observe);
                 const first = yield* Effect.all({ layout: stored(LAYOUT), dialog: stored(DIALOG) });
                 yield* Effect.forEach(again, map.observe);
@@ -500,14 +500,14 @@ it.effect(
         const recalled = InterfaceMap.read(BUNDLE, 'en');
         const [written, aged] = yield* Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const map = yield* InterfaceMap.open(BUNDLE, 'en');
+            const map = yield* InterfaceMap.open(BUNDLE, 'en', OWNER);
             yield* Effect.forEach(newDocument, map.observe);
             const fresh = yield* recalled;
             const rows = yield* sql`UPDATE containers SET body = replace(body, '"label":{"text":"Units"}', '"label":"Units"') WHERE locator = ${DIALOG} RETURNING instr(body, '"label":"Units"') > 0 AS aged`;
             return [fresh, rows] as const;
         }).pipe(Effect.provide(opened));
         const stale = yield* recalled.pipe(Effect.provide(Layer.fresh(opened)));
-        const rewritten = yield* InterfaceMap.open(BUNDLE, 'en').pipe(
+        const rewritten = yield* InterfaceMap.open(BUNDLE, 'en', OWNER).pipe(
             Effect.flatMap(({ observe }) => observe(newDocument[1])),
             Effect.andThen(recalled),
             Effect.provide(Layer.fresh(opened)),
@@ -537,7 +537,7 @@ it.effect.each([
         const neighbor = observation({ container: LAYOUT });
         const persisted = yield* Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient;
-            const map = yield* InterfaceMap.open(BUNDLE, 'en');
+            const map = yield* InterfaceMap.open(BUNDLE, 'en', OWNER);
             yield* Effect.forEach([read, missed, neighbor], map.observe);
             const valid = yield* InterfaceMap.read(BUNDLE, 'en');
             const prior = yield* sql`SELECT json_array_length(body, '$.conditions') AS conditions, json_type(body, ${path}) AS atom, json_extract(body, '$.conditions[' || json_extract(body, ${path}) || '].held') AS held FROM containers WHERE locator = ${DOCUMENT}`;
@@ -575,7 +575,7 @@ it.effect(
         const observations = Stream.make(Event.cases.observed.make({ instance: firstId, identifier: BUNDLE, language: 'en', observation: observed }), Event.cases.observed.make({ instance: firstId, language: 'en', observation: observation({ container: 'unidentified' }) })).pipe(
             Stream.onEnd(Deferred.succeed(delivered, undefined)),
         );
-        const maps = InterfaceMap.layer(folder).pipe(Layer.provide(Layer.mock(AutomationClient, { running, installed, observations })));
+        const maps = InterfaceMap.layer(folder, OWNER).pipe(Layer.provide(Layer.mock(AutomationClient, { running, installed, observations })));
         yield* Effect.gen(function* () {
             const store = yield* InterfaceMap.Store;
             yield* Deferred.await(delivered);
@@ -613,7 +613,7 @@ it('starts a write at the route that last passed read-back in this build, keeps 
             route: { _tag: 'window', number: 7 },
             tried: [
                 { route: 'accessibility', failure: AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'value') },
-                { route: 'process', failure: AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'value') },
+                { route: 'focused', failure: AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'value') },
             ],
             popUps: [],
         }),
@@ -622,7 +622,7 @@ it('starts a write at the route that last passed read-back in this build, keeps 
     const [, dialog] = newDocument;
     const [, rebuilt] = passed.observe(Struct.assign(dialog, { build: Option.some(BUILDS[1]), opened: DateTime.add(dialog.at, { minutes: 5 }), at: DateTime.add(dialog.at, { minutes: 5 }) }), OWNER);
     assert.deepStrictEqual({ unread: read.route(at), passed: passed.route(at), failed: failed.route(at), rebuilt: rebuilt.route(at) }, { unread: Option.none(), passed: Option.some('window'), failed: Option.none(), rebuilt: Option.none() });
-    assert.deepStrictEqual({ passed: failedRoutes(passed), failed: failedRoutes(failed) }, { passed: ['accessibility', 'process'], failed: ['accessibility', 'process', 'window', 'focused'] });
+    assert.deepStrictEqual({ passed: failedRoutes(passed), failed: failedRoutes(failed) }, { passed: ['accessibility', 'focused'], failed: ['accessibility', 'focused', 'window'] });
     assert.strictEqual(passed.prove({ at: { container: DIALOG, control: '["AXButton","Missing"]' }, from: 'accessibility', outcome: Result.fail(AutomationError.of({ _tag: 'Absent' }, 'gone')) }), passed, 'proof for a control the map never read leaves the map as it was');
 });
 

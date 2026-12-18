@@ -1,1 +1,1 @@
-{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../../libs/typescript/data/database" }, { "path": "../../../../../libs/typescript/data/search" }, { "path": "../../../../../libs/typescript/macos/automation" }] }
+{ "extends": "../../../../tsconfig.base.json", "include": ["**/*.ts", "protocol.json"], "references": [{ "path": "../../../../../libs/typescript/data/database" }, { "path": "../../../../../libs/typescript/data/search" }, { "path": "../../../../../libs/typescript/macos/automation" }] }

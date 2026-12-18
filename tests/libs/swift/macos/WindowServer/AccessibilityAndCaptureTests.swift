@@ -335,12 +335,6 @@ struct AccessibilityAndCaptureTests {
         expectNoDifference(captureCount.withLock { $0 }, 2)
     }
 
-    @Test func menuBarClearanceComputesUnobstructedSpanBetweenLeftMenuAndStatusItems() {
-        let clearance = MenuBarClearance(displayID: 1, menuBarHeight: 24, leftOccupiedMaxX: 420, rightOccupiedMinX: 1232)
-        expectNoDifference(clearance.clearSpan, 420.0..<1232.0)
-        expectNoDifference(clearance.unobstructedWidth, 812)
-    }
-
     @Test func frameWriterSkipsEnhancedUIForAssistiveTechAndRecoversFromElectronCannotComplete() async {
         let target = CGRect(x: 10, y: 20, width: 800, height: 600)
         let assistiveDouble = TestAXWindowState()

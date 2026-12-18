@@ -111,30 +111,31 @@ nonisolated struct RateLimitWindow: Codable, Equatable, Sendable {
         }
     }
 
-    func resetText(at now: Date) -> String? {
+    func resetText(at now: Date, in locale: Locale, timeZone: TimeZone) -> String? {
         resetsAt.flatMap { reset in
             let remaining = reset.timeIntervalSince(now)
+            let dates = Date.FormatStyle(locale: locale, calendar: locale.calendar, timeZone: timeZone)
             return switch remaining {
             case ...0: nil
             case ..<60: "<1m"
-            case ..<86_400: Duration.seconds(remaining).formatted(.units(allowed: [.hours, .minutes], width: .narrow))
-            case ..<TimeInterval(6 * 86_400): reset.formatted(.dateTime.weekday(.abbreviated).hour().minute())
-            default: reset.formatted(.monthDay)
+            case ..<86_400: Duration.seconds(remaining).formatted(.units(allowed: [.hours, .minutes], width: .narrow).locale(locale))
+            case ..<TimeInterval(6 * 86_400): reset.formatted(dates.weekday(.abbreviated).hour().minute())
+            default: reset.formatted(dates.month(.abbreviated).day())
             }
         }
     }
 
-    func reading(at now: Date?) -> String {
+    func reading(at now: Date?, in locale: Locale, timeZone: TimeZone) -> String {
         let percentage: String =
             switch percent {
-            case 0: fraction.formatted(.percent)
+            case 0: fraction.formatted(.percent.locale(locale))
             case ..<1: "<1%"
-            default: fraction.formatted(.percent.rounded(rule: .down).precision(.fractionLength(0)))
+            default: fraction.formatted(.percent.rounded(rule: .down).precision(.fractionLength(0)).locale(locale))
             }
         return switch now {
         case nil: percentage
         case let time? where hasReset(at: time): "Reset"
-        case let time?: [percent == 0 && resetsAt != nil ? nil : percentage, resetText(at: time)].compactMap(\.self).joined(separator: readingSeparator)
+        case let time?: [percent == 0 && resetsAt != nil ? nil : percentage, resetText(at: time, in: locale, timeZone: timeZone)].compactMap(\.self).joined(separator: readingSeparator)
         }
     }
 }

@@ -1,5 +1,6 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { createServer } from 'node:http';
+import { type UserInfo, userInfo } from 'node:os';
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeAddressResolver';
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
@@ -8,20 +9,17 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerHttpServices, make } from '@effect/platform-node/NodeHttpServer';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from 'effect/cli';
-import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, HttpStatus, Mime } from 'effect/http';
+import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Mime } from 'effect/http';
 import { AddressResolver, Host, NetAddress } from 'effect/net';
 import { UserDirectories } from 'effect/persistence';
-import { type RpcMessage, RpcSerialization } from 'effect/rpc';
 import { HandleStore } from '#/handle-store.node';
 import { Server } from '#/server';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Called = Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) });
-const isCalled = Schema.is(Called);
 const isListen = Schema.is(Schema.Struct({ 'mcp-method': Schema.Literal('subscriptions/listen') }));
 const isTextResource = Schema.is(McpSchema.TextResourceContents);
 const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapter): adapter is Extract<typeof adapter, { readonly runtime: McpProtocol.StatelessRuntimeDescriptor }> => adapter.runtime._tag === 'Stateless'));
@@ -55,7 +53,7 @@ const CallArguments = {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string }>()('@rasm/mcp/cli.node/Cli') {
+class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: string) => string; readonly logs: string; readonly state: string; readonly user: Pick<UserInfo<string>, 'username' | 'homedir'> }>()('@rasm/mcp/cli.node/Cli') {
     static readonly serve = <E, R, E2, R2, const Flags extends Parameters<typeof Command.withGlobalFlags>[1]>({
         manifest: { identifier, ...manifest },
         instructions,
@@ -91,6 +89,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                 cache: Option.match(output, { onNone: () => dirs.cache(identifier), onSome: Effect.succeed }),
                 logs: Option.match(output, { onNone: () => NodeTelemetry.logDirectory(identifier), onSome: (root) => Effect.succeed(path.join(root, name, 'logs')) }),
                 state: Option.match(state, { onNone: () => dirs.data(identifier), onSome: Effect.succeed }),
+                user: Effect.sync(() => userInfo()),
             }).pipe(Effect.orDie, Effect.map(Struct.evolve({ cache: (root: string) => (owner: string, kind: string) => (Option.isSome(output) ? path.join(root, owner, kind) : path.join(root, kind)) })));
         });
         const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel, Path.Path]), ([{ logs }, level, path]) =>
@@ -208,27 +207,7 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(
     { app, descriptors, gracefulShutdownTimeout }: { readonly app: Layer.Layer<never, E, R>; readonly descriptors: Option.Option<readonly number[]>; readonly gracefulShutdownTimeout: Option.Option<Duration.Duration> },
 ) {
     const [httpServices, draining] = yield* Effect.all([Layer.build(layerHttpServices), Deferred.make<void>()]);
-    const building = Server.routes(manifest, { ...settings, draining }, app).pipe(
-        Layer.unwrap,
-        Layer.provide([McpServer.McpServer.layer, HandleStore.layer]),
-        HttpRouter.toHttpEffect,
-        Effect.provideContext(httpServices),
-        Effect.catchCause((cause) => {
-            const message = Cause.pretty(cause);
-            const serialization = RpcSerialization.jsonRpc({ strict: true });
-            const parser = serialization.makeUnsafe();
-            const unavailable = HttpServerResponse.text(message, { status: HttpStatus.fromLiteral('ServiceUnavailable') });
-            const exit: RpcMessage.ResponseExitEncoded['exit'] = { _tag: 'Failure', cause: [{ _tag: 'Fail', error: McpSchema.InternalError.make({ message }) }] };
-            const answered = Effect.gen(function* () {
-                const request = yield* HttpServerRequest.HttpServerRequest;
-                const body = yield* request.text;
-                const messages = yield* Effect.try({ try: () => parser.decode(body), catch: (error) => McpSchema.ParseError.make({ message: `${request.method} ${request.url} holds no JSON-RPC message`, data: error }) });
-                const encoded = parser.encode(messages.filter(isCalled).map(({ id }): RpcMessage.ResponseExitEncoded => ({ _tag: 'Exit', requestId: id, exit })));
-                return encoded === undefined ? HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Accepted') }) : HttpServerResponse.raw(encoded, { contentType: serialization.contentType });
-            });
-            return Effect.andThen(Effect.logError('application failed to start', cause), HttpRouter.toHttpEffect(Layer.mergeAll(HttpRouter.add('POST', '/', answered), HttpRouter.add('GET', '/', unavailable), HttpRouter.add('DELETE', '/', unavailable))));
-        }),
-    );
+    const building = Server.routes(manifest, { ...settings, draining }, app).pipe(Layer.provide([McpServer.McpServer.layer, HandleStore.layer]), HttpRouter.toHttpEffect, Effect.provideContext(httpServices));
     const handler = yield* Deferred.make<Effect.Success<typeof building>>();
     const listening = yield* Option.filter(descriptors, Array.isReadonlyArrayNonEmpty).pipe(
         Option.match({

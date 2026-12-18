@@ -49,8 +49,12 @@ extension RunningApplication {
     }
 
     public init(_ process: ProcessInstance) throws(ApplicationError) {
+        try self.init(process) { pid throws(ApplicationError) in try NSRunningApplication(processIdentifier: pid).map(Self.init(_:)) }
+    }
+
+    package init(_ process: ProcessInstance, runningAt current: (pid_t) throws(ApplicationError) -> Self?) throws(ApplicationError) {
         self =
-            switch try process.hasExited ? nil : NSRunningApplication(processIdentifier: process.pid).map(Self.init(_:)) {
+            switch try current(process.pid) {
             case let running? where running.process == process: running
             default: throw .init(.notRunning)
             }

@@ -1,20 +1,15 @@
-import { createServer } from 'node:http';
-import { backup, DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { layerSecureRandom } from '@effect/platform-node/NodeCrypto';
-import { layerServer } from '@effect/platform-node/NodeHttpServer';
+import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { Cli } from '@rasm/mcp/cli.node';
 import { ServerConfig } from '@rasm/mcp/client/server-config.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { Array, Cause, ConfigProvider, Context, Deferred, Duration, Effect, Fiber, FiberDiagnostics, FileSystem, Layer, Option, Path, Queue, Schedule, Schema, Stdio, Stream } from 'effect';
-import { McpClient, McpProtocol, McpSchema, Tool, Toolkit } from 'effect/ai';
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServer } from 'effect/http';
+import { Cause, Context, Deferred, Duration, Effect, Fiber, FiberDiagnostics, FileSystem, Layer, Option, Queue, Schema, Stream, Struct } from 'effect';
+import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from 'effect/ai';
+import { HttpRouter, HttpServer } from 'effect/http';
 import { Host } from 'effect/net';
 import { TestClock } from 'effect/testing';
-import { vi } from 'vitest';
 import { Fixtures } from '#/fixtures';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -66,39 +61,6 @@ const begin = Effect.fnUntraced(function* (client: Effect.Success<ReturnType<typ
     const [line, value] = Fixtures.lines(result);
     assert.deepStrictEqual([result.isError, value], [false, 'started']);
     return yield* Effect.fromOption(Fixtures.issued(line));
-});
-
-const launch = Effect.fnUntraced(function* <E, R>(folder: string, app: Layer.Layer<never, E, R>) {
-    const [ready, address] = yield* Effect.all([
-        Deferred.make<void>(),
-        Effect.scoped(
-            Effect.gen(function* () {
-                const listening = Context.get(yield* Layer.build(layerServer(createServer, { host: '127.0.0.1', port: 0 })), HttpServer.HttpServer);
-                return yield* Effect.fromResult(Host.hostPortFromString(new URL(HttpServer.formatAddress(listening.address)).host));
-            }),
-        ),
-    ]);
-    vi.stubEnv('MCPFIXTURE_OUTPUT_DIR', folder);
-    vi.stubEnv('MCPFIXTURE_STATE_DIR', folder);
-    const serving = Cli.serve({
-        manifest: { identifier: 'test.mcpfixture', version: '1.0.0' },
-        instructions: [],
-        settings: [],
-        address: Option.some(address),
-        descriptors: Option.none(),
-        gracefulShutdownTimeout: Option.none(),
-        provider: ConfigProvider.fromUnknown({}),
-        app,
-        ending: Deferred.succeed(ready, undefined).pipe(Effect.andThen(Effect.never)),
-    }).pipe(Effect.provide(Stdio.layerTest({ args: Effect.succeed(['--output-dir', folder, '--state-dir', folder]) })));
-    const server = yield* Effect.forkScoped(serving);
-    yield* ready.pipe(Deferred.await, Effect.raceFirst(Fiber.join(server)));
-    return `http://${Host.formatHostPort(address)}/`;
-});
-const connect = Effect.fnUntraced(function* (url: string) {
-    const client = yield* McpClient.make({ name: 'fixture', version: '1.0.0' }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url, protocol: McpProtocol.v2026_07_28 })), Effect.provide([FetchHttpClient.layer, layerSecureRandom]));
-    const tools = yield* client.listTools();
-    return { call: (name: string, given: Record<string, Schema.Json>, requestState?: string) => Effect.fromOption(Array.findFirst(tools, (tool) => tool.name === name)).pipe(Effect.flatMap((tool) => client.callTool({ tool, arguments: given, requestState }))) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -177,25 +139,23 @@ describe('persistent handles', () => {
     it.live(
         'restores a handle value and the sealed request state after reopening the same persisted server',
         Effect.fnUntraced(function* () {
-            const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const state = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const reopened = Effect.flatMap(jobs(), (job) => Fixtures.connectedOver(McpProtocol.v2026_07_28)(job.registrations, { state }));
             const created = yield* Effect.scoped(
                 Effect.gen(function* () {
-                    const job = yield* jobs();
-                    const url = yield* launch(folder, job.registrations);
-                    const { call } = yield* connect(url);
-                    const count = yield* call('set_count', { count: 17 });
-                    const [line] = Fixtures.lines(count);
+                    const { client } = yield* reopened;
+                    const count = yield* client.callTool({ name: 'set_count', arguments: { count: 17 } });
+                    const [line, value] = Fixtures.lines(count);
                     const handle = yield* Effect.fromOption(Fixtures.issued(line));
-                    const asked = yield* Effect.flip(call('ask_input', { handle }));
-                    const sealed = yield* Schema.decodeUnknownEffect(Schema.Struct({ reason: Schema.TaggedStruct('InputRequiredError', { result: Schema.Struct({ requestState: Schema.String }) }) }))(asked);
-                    assert.deepStrictEqual([count.isError, Fixtures.lines(count)[1]], [false, '17']);
-                    return { handle, sealed: sealed.reason.result.requestState };
+                    const asked = yield* Effect.flip(client.callTool({ name: 'ask_input', arguments: { handle } }));
+                    const sealed = yield* Option.liftPredicate(asked, Schema.is(McpSchema.InputRequired)).pipe(Option.flatMapNullishOr(Struct.get('requestState')), Effect.fromOption);
+                    assert.deepStrictEqual([count.isError, value], [false, '17']);
+                    return { handle, sealed };
                 }),
             );
-            const job = yield* jobs();
-            const { call } = yield* connect(yield* launch(folder, job.registrations));
-            const restored = yield* call('get_count', { handle: created.handle });
-            const resumed = yield* call('ask_input', {}, created.sealed);
+            const { client } = yield* reopened;
+            const restored = yield* client.callTool({ name: 'get_count', arguments: { handle: created.handle } });
+            const resumed = yield* client.callTool({ name: 'ask_input', arguments: {}, requestState: created.sealed });
             assert.deepStrictEqual([restored.isError, Fixtures.lines(restored), resumed.isError, Fixtures.lines(resumed)], [false, ['17'], false, ['draft approved']]);
         }, Effect.provide(layer)),
     );
@@ -203,87 +163,48 @@ describe('persistent handles', () => {
     it.live(
         'restores the interrupted detached call notice and consumes it once after shutdown and restart',
         Effect.fnUntraced(function* () {
-            const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const state = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
             const handle = yield* Effect.scoped(
                 Effect.gen(function* () {
                     const job = yield* jobs();
-                    const { call } = yield* connect(yield* launch(folder, job.registrations));
-                    const first = yield* call('set_count', { count: 41 });
-                    const started = yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(first)[0]));
-                    const detached = yield* Effect.forkChild(call('work', { handle: started }));
+                    const { client } = yield* Fixtures.connected(job.registrations, { state });
+                    const started = yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(yield* client.callTool({ name: 'set_count', arguments: { count: 41 } }))[0]));
+                    const detached = yield* Effect.forkChild(client.callTool({ name: 'work', arguments: { handle: started } }));
                     yield* job.started.pipe(Deferred.await, Effect.raceFirst(Fiber.join(detached)));
                     yield* Queue.offer(job.ended, 'shutdown pending');
                     assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(Fixtures.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', ended: 'shutdown pending' } });
                     return started;
                 }),
             );
-            const job = yield* jobs();
-            const { call } = yield* connect(yield* launch(folder, job.registrations));
-            const result = yield* call('get_count', { handle });
-            const [line, count] = Fixtures.lines(result);
+            const { client } = yield* Fixtures.connected((yield* jobs()).registrations, { state });
+            const [line, count] = Fixtures.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } }));
             assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Finished)(line), count], [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, '41']);
-            assert.deepStrictEqual(Fixtures.lines(yield* call('get_count', { handle })), ['41']);
+            assert.deepStrictEqual(Fixtures.lines(yield* client.callTool({ name: 'get_count', arguments: { handle } })), ['41']);
         }, Effect.provide(layer)),
-    );
-
-    it.live(
-        'recovers a running call as interrupted from an online SQLite snapshot of the server before shutdown',
-        Effect.fnUntraced(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const [folder, snapshot] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
-            const handle = yield* Effect.scoped(
-                Effect.gen(function* () {
-                    const job = yield* jobs();
-                    const { call } = yield* connect(yield* launch(folder, job.registrations));
-                    const first = yield* call('set_count', { count: 23 });
-                    const started = yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(first)[0]));
-                    const detached = yield* Effect.forkChild(call('work', { handle: started }));
-                    yield* job.started.pipe(Deferred.await, Effect.raceFirst(Fiber.join(detached)));
-                    yield* Queue.offer(job.ended, 'snapshot pending');
-                    assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Early)(Fixtures.lines(yield* Fiber.join(detached))[0]), { early: { call: 2, tool: 'work', ended: 'snapshot pending' } });
-                    const db = yield* Effect.acquireRelease(
-                        Effect.sync(() => new DatabaseSync(path.join(folder, 'handles.sqlite'), { readOnly: true })),
-                        (opened) => Effect.sync(() => opened.close()),
-                    );
-                    const statement = db.prepare('SELECT body FROM handles WHERE handle = ?');
-                    const Stored = Schema.Struct({ body: Schema.fromJsonString(Schema.Struct({ running: Schema.Array(Call) })) });
-                    yield* Effect.sync(() => Schema.decodeUnknownOption(Stored)(statement.get(started))).pipe(
-                        Effect.filterOrFail(
-                            (held) => Option.exists(held, ({ body }) => body.running.some(({ call: sequence, tool }) => sequence === 2 && tool === 'work')),
-                            () => new Cause.NoSuchElementError(),
-                        ),
-                        Effect.retry({ schedule: Schedule.spaced('10 millis'), times: 100 }),
-                    );
-                    yield* Effect.promise(() => backup(db, path.join(snapshot, 'handles.sqlite')));
-                    return started;
-                }),
-            );
-            const job = yield* jobs();
-            const { call } = yield* connect(yield* launch(snapshot, job.registrations));
-            const [line, count] = Fixtures.lines(yield* call('get_count', { handle }));
-            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Finished)(line), count], [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, '23']);
-            assert.deepStrictEqual(Fixtures.lines(yield* call('get_count', { handle })), ['23']);
-        }, Effect.provide(layer)),
-    );
-
-    it.live(
-        'serves a JSON-RPC internal error and a 503 status for a failed application startup',
-        Effect.fnUntraced(
-            function* () {
-                const folder = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
-                const url = yield* launch(folder, new Cause.IllegalArgumentError('fixture failed to open').pipe(Layer.effectDiscard));
-                const answered = yield* HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe({ jsonrpc: '2.0', id: 47, method: 'ping' }), HttpClient.execute);
-                const error = yield* Schema.decodeUnknownEffect(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Literal(47), error: Schema.Struct({ code: Schema.Int, message: Schema.String }) }))(yield* answered.json);
-                assert.strictEqual(error.error.code, -32_603);
-                assert.include(error.error.message, 'fixture failed to open');
-                assert.strictEqual((yield* HttpClient.get(url)).status, 503);
-            },
-            Effect.provide([layer, FetchHttpClient.layer]),
-        ),
     );
 });
 
 describe('server declarations and configuration', () => {
+    it.live(
+        'answers a JSON-RPC request with an internal error naming the startup failure and a GET with 503 when the application fails to start',
+        Effect.fnUntraced(function* () {
+            const [name, address] = yield* Effect.all([Server.scheme('fixture'), Effect.fromResult(Host.hostPortFromString('192.0.2.10:7000'))]);
+            const { handler, dispose } = HttpRouter.toWebHandler(
+                Server.routes({ name, version: '1.0.0' }, { retention: Duration.minutes(1), limit: 64, within: Duration.minutes(1), address, hosts: [], instructions: [] }, new Cause.IllegalArgumentError('fixture failed to open').pipe(Layer.effectDiscard)).pipe(
+                    Layer.provide(McpServer.McpServer.layer),
+                    Layer.provide([layerAead, layerSecureRandom, HttpServer.layerServices]),
+                ),
+                { disableLogger: true },
+            );
+            yield* Effect.addFinalizer(() => Effect.promise(dispose));
+            const answered = yield* Effect.promise(() => handler(new Request('http://localhost/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jsonrpc":"2.0","id":47,"method":"ping"}' })));
+            const error = yield* Schema.decodeUnknownEffect(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Literal(47), error: Schema.Struct({ code: Schema.Int, message: Schema.String }) }))(yield* Effect.promise(() => answered.json()));
+            assert.strictEqual(error.error.code, -32_603);
+            assert.include(error.error.message, 'fixture failed to open');
+            assert.strictEqual((yield* Effect.promise(() => handler(new Request('http://localhost/')))).status, 503);
+        }),
+    );
+
     it.live(
         'excludes tools declaring server-owned fields while admitting an ordinary tool',
         Effect.fnUntraced(function* () {

@@ -15,6 +15,7 @@
         "./cli.node": "./cli.node.ts",
         "./client/server-config.node": "./client/server-config.node.ts",
         "./client/upstream": "./client/upstream.ts",
+        "./handle-store.node": "./handle-store.node.ts",
         "./protocol/peer-tools": "./protocol/peer-tools.ts",
         "./protocol/tool-call": "./protocol/tool-call.ts",
         "./resource": "./resource.ts",

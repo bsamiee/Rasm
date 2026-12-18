@@ -202,7 +202,7 @@ let exported: [(target: Target, suite: [String]?)] = [
                 "Applications", "Concurrency", "Encoding", "Files", "Hosting", "Interface", "JSONRPC", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
                 "IdentifiedCollections", "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
             ], exclude: ["AGENTS.md", "CLAUDE.md", "RelayMain.swift", "icons"], swift: resourceSwiftSettings + [.defaultIsolation(MainActor.self)]),
-        ["CasePathsCore", "Encoding", "Interface", "IdentifiedCollections", "OrderedCollections"]
+        ["CasePathsCore", "Encoding", "Hosting", "Interface", "IdentifiedCollections", "OrderedCollections"]
     ), (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"]), nil),
     (library("Atelier", "products/apps/adobe/atelier", ["Applications", "Automation"], exclude: ["Info.plist", "icons", "server"]), nil)
 ]

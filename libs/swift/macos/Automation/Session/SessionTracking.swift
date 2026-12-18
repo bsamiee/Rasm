@@ -172,17 +172,6 @@ extension ApplicationSession {
 
     func container(of control: Int?) -> Int? { control.flatMap { ref in handleStore.controls[ref]?.container ?? handleStore.optionOwners[ref]?.container } }
 
-    var promptingReceiver: (window: CGWindowID?, receiver: pid_t)? {
-        open.values.last(where: { container in container.prompting && !container.closed }).flatMap { container in
-            let pid: pid_t? =
-                handleStore.element(container.ref)?.actualProcess
-                ?? container.window.flatMap { number in reconciliation.rows.first { row in row.number == number }?.remote }.flatMap { remote in
-                    InstanceState.Window.described(remote, in: connection)?.owner
-                }
-            return pid.flatMap { pid in pid != instance.process.pid ? (container.window, pid) : nil }
-        }
-    }
-
     func menuItem(matching chord: KeyChord) async throws(AutomationError) -> Int? {
         let find: () -> Int? = {
             let matches = self.handleStore.controls.values.filter { held in

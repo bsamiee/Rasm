@@ -1,7 +1,6 @@
 internal import Encoding
 internal import Files
 internal import Foundation
-internal import Hosting
 internal import Subprocess
 internal import System
 
@@ -11,9 +10,9 @@ nonisolated struct FileLocations: Sendable {
     let home: URL
     let stateDirectory: URL
 
-    init(environment: [Environment.Key: String]) {
+    init(environment: [Environment.Key: String], state: URL) {
         home = environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory
-        stateDirectory = AppIdentity.current.state
+        stateDirectory = state
     }
 
     var accountsFile: URL { stateDirectory.appending(path: "accounts.json") }

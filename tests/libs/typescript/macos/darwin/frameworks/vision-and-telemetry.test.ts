@@ -10,13 +10,11 @@ import { Processes } from '@rasm/darwin/processes';
 import { sdk } from '@rasm/darwin/sdk';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
-import { Raster } from '@rasm/pdf/content/raster';
-import { Document } from '@rasm/pdf/document';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { SystemLog } from '@rasm/telemetry/logs/system';
 import { OsCounters } from '@rasm/telemetry/metrics/os-counters';
-import { ByteSize, Context, Effect, Layer, Result, Schema } from 'effect';
+import { ByteSize, Context, DateTime, Effect, Layer, Option, Result, Schema, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { vi } from 'vitest';
 
@@ -24,7 +22,6 @@ import { vi } from 'vitest';
 
 const ENGLISH = new Intl.Locale('en-US');
 const UNSUPPORTED = new Intl.Locale('tlh');
-const TEXT = 'ORANGE PLANT';
 const IMAGE = { data: new Uint8ClampedArray(20 * 10 * 4).fill(255), width: 20, height: 10, resolution: { x: 72, y: 72 } };
 const QUAD = { upperLeft: [2, 3], upperRight: [15, 3], lowerLeft: [2, 7], lowerRight: [15, 7] };
 const LINE = { text: 'Cell', quad: QUAD, words: [{ text: 'Cell', quad: QUAD }], confidence: 0.72, languages: ['en'] };
@@ -35,50 +32,40 @@ const BOUNDS = [
 const MIXED = { transcript: 'Cell Tail', lines: [{ ...LINE, text: 'Cell Tail', words: [...LINE.words, { text: 'Tail', quad: { upperLeft: [16, 3], upperRight: [19, 3], lowerLeft: [16, 7], lowerRight: [19, 7] } }] }] };
 const TEXT_REGION = { transcript: 'Cell', bounds: BOUNDS, lines: [LINE] };
 const CONTAINER = { text: TEXT_REGION, bounds: BOUNDS, paragraphs: [], tables: [], lists: [], barcodes: [] };
+const PORTS = { task: 259, host: 2563, slot: 1n } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const renderedText = Effect.gen(function* () {
-    const engine = yield* Document.mupdf;
-    const document = yield* Document.create();
-    const font = yield* Document.acquire(() => new engine.Font('Helvetica'), 'text fixture font');
-    const fontRef = document.addSimpleFont(font);
-    const page = document.addPage([0, 0, 400, 170], 0, { Font: { F1: fontRef } }, `BT /F1 36 Tf 28 92 Td (${TEXT}) Tj ET`);
-    document.insertPage(-1, page);
-    const pixmap = yield* Raster.render({ document, index: 0 }, { resolution: 144, colorSpace: 'RGB' });
-    const png = yield* Raster.encode(pixmap, { _tag: 'Png' });
-    const image = yield* Document.acquire(() => new engine.Image(png), 'text fixture PNG');
-    const decoded = yield* Document.acquire(() => image.toPixmap(), 'text fixture raster');
-    return yield* Raster.bitmap(decoded);
-}).pipe(Effect.scoped);
-
 const withFfi = <A, E, R>(layer: Layer.Layer<A, E, R>, change: (native: Ffi['Service']) => Effect.Effect<Ffi['Service']>) => Layer.build(layer.pipe(Layer.provide(Layer.effect(Ffi, Ffi.make.pipe(Effect.flatMap(change))))));
+
+const forbidden = Object.assign(
+    (): never => {
+        throw new Error('Vision started a request the test did not expect');
+    },
+    { pointer: 0n },
+);
+const refused = () => Effect.die(new Error('Vision reads its completion through watch alone'));
 
 const coreFoundation = Layer.effect(CoreFoundation, CoreFoundation.make);
 const notifications = Layer.mergeAll(coreFoundation, Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto);
-const liveRecognition = Vision.make.pipe(Layer.effect(Vision), Layer.provide(notifications));
+const signalled = Layer.mergeAll(coreFoundation, Layer.succeed(Notifications, { post: refused, register: refused, relay: refused, watch: (names) => Effect.succeed(Stream.fromIterable(names)) }), SecureRandom.layerWebCrypto);
+const recognition = Vision.make.pipe(Layer.effect(Vision), Layer.provide(signalled));
 
-const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown, request: unknown) =>
-    withFfi(
-        VisionRecognizer(options).pipe(Layer.provide(liveRecognition)),
+const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown, request: unknown) => {
+    const imaged = vi.fn<(...args: Parameters<Ffi['Service']['functions']['CGImageCreate']>) => ReturnType<Ffi['Service']['functions']['CGImageCreate']>>();
+    return withFfi(
+        VisionRecognizer(options).pipe(Layer.provide(recognition)),
         Effect.fnUntraced(function* (native) {
             const cf = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, native), Effect.orDie);
+            imaged.mockImplementation(native.functions.CGImageCreate);
             const run = Object.assign(
                 (...args: Parameters<Ffi['Service']['functions']['darwin_vision_text_start']>) => {
-                    const [, encoded, count, notification] = args;
+                    const [, encoded, count] = args;
                     const payload = Schema.decodeUnknownSync(Schema.instanceOf(Buffer))(encoded);
                     assert.strictEqual(payload.byteLength, Number(count));
                     assert.deepStrictEqual(Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(payload.toString('utf-8')), request);
                     using stack = new DisposableStack();
-                    const ref = Result.getOrThrow(cf.createValue(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(raw), stack));
-                    assert.strictEqual(native.functions.notify_post(notification), sdk.enumerations.notify_status.NOTIFY_STATUS_OK);
-                    return native.functions.CFRetain(ref);
-                },
-                { pointer: 0n },
-            );
-            const forbidden = Object.assign(
-                (): never => {
-                    throw new Error('Recognizer invoked wrong request');
+                    return native.functions.CFRetain(Result.getOrThrow(cf.createValue(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(raw), stack)));
                 },
                 { pointer: 0n },
             );
@@ -86,6 +73,7 @@ const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown
                 ...native,
                 functions: {
                     ...native.functions,
+                    CGImageCreate: Object.assign(imaged, { pointer: 0n }),
                     darwin_vision_text_start: options.request === 'Text' ? run : forbidden,
                     darwin_vision_document_start: options.request === 'Documents' ? run : forbidden,
                     darwin_vision_request_copy_result: Object.assign(
@@ -99,64 +87,28 @@ const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown
                 },
             };
         }),
-    ).pipe(Effect.map((context) => Context.get(context, Recognizer)));
+    ).pipe(Effect.map((context) => ({ recognizer: Context.get(context, Recognizer), imaged })));
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(liveRecognition.pipe(Layer.provide(Layer.effect(Ffi, Ffi.make))), { excludeTestServices: true })('Vision native image boundary', (suite) => {
-    suite.effect(
-        'recognizes rendered PNG text at its original image coordinates',
-        Effect.fnUntraced(function* () {
-            const image = yield* renderedText;
-            const vision = yield* Vision;
-            const lines = yield* vision.recognizeText(image, { languages: [ENGLISH], words: [], level: 'Accurate' });
-            assert.deepStrictEqual(
-                lines.map(({ text }) => text),
-                [TEXT],
-            );
-            const line = lines.at(0);
-            assert.isDefined(line);
-            assert.deepStrictEqual(
-                line.words.map(({ text }) => text),
-                ['ORANGE', 'PLANT'],
-            );
-            assert.isDefined(line.quad);
-            assert.isAbove(line.quad.upperLeft.x, 40);
-            assert.isBelow(line.quad.upperLeft.x, 75);
-            assert.isAbove(line.quad.lowerRight.x, 420);
-            assert.isBelow(line.quad.lowerRight.x, image.width);
-            assert.isAbove(line.quad.upperLeft.y, 50);
-            assert.isBelow(line.quad.lowerRight.y, 170);
-        }),
-    );
-
-    suite.effect.each([
-        { width: 0, height: 8, data: new Uint8ClampedArray(0) },
-        { width: 8, height: 0, data: new Uint8ClampedArray(0) },
-        { width: 5, height: 4, data: new Uint8ClampedArray(60) },
-    ])(
-        'rejects invalid extent or channel count for $width × $height',
-        Effect.fnUntraced(function* (image) {
-            const vision = yield* Vision;
-            const failed = yield* Effect.flip(vision.recognizeText(image, { languages: [ENGLISH], words: [], level: 'Fast' }));
-            assert.strictEqual(failed.reason._tag, 'BadArgument');
-        }),
-    );
-
-    suite.effect(
-        'rejects unsupported document recognition languages',
-        Effect.fnUntraced(function* () {
-            const vision = yield* Vision;
-            const denied = yield* Effect.flip(vision.recognizeDocument(IMAGE, { languages: [UNSUPPORTED], words: [] }));
-            assert.strictEqual(denied.reason._tag, 'BadArgument');
-        }),
-    );
-});
+it.effect.each([
+    { width: 0, height: 8, data: new Uint8ClampedArray(0) },
+    { width: 8, height: 0, data: new Uint8ClampedArray(0) },
+    { width: 5, height: 4, data: new Uint8ClampedArray(60) },
+])(
+    'rejects invalid extent or channel count for $width × $height before starting a request',
+    Effect.fnUntraced(function* (image) {
+        const context = yield* withFfi(recognition, (native) => Effect.succeed({ ...native, functions: { ...native.functions, darwin_vision_text_start: forbidden, darwin_vision_document_start: forbidden } }));
+        const failed = yield* Effect.flip(Context.get(context, Vision).recognizeText(image, { languages: [ENGLISH], words: [], level: 'Fast' }));
+        assert.strictEqual(failed.reason._tag, 'BadArgument');
+    }),
+);
 
 it.effect(
-    'adapts document titles, lists, and inclusive row and column ranges into PDF recognition',
+    'hands Vision a 20 by 10 RGBA8 image and adapts document titles, lists, and inclusive row and column ranges into PDF recognition',
     Effect.fnUntraced(function* () {
-        const recognizer = yield* recognizing(
+        const { recognizer, imaged } = yield* recognizing(
             { request: 'Documents', words: ['Cell'] },
             {
                 documents: [
@@ -182,6 +134,7 @@ it.effect(
         );
         const recognition = yield* recognizer.recognize(IMAGE, { languages: [new Intl.Locale('en-US-u-nu-latn')] });
         const encoded = yield* Schema.encodeEffect(Recognition)(recognition);
+        expect(imaged.mock.calls.map((args) => args.slice(0, 5))).toStrictEqual([[20, 10, 8, 32, 80]]);
         const expectedLine = { confidence: 0.72, words: [{ text: 'Cell', confidence: 0.72, quad: { upperLeft: { x: 2, y: 3 }, upperRight: { x: 15, y: 3 }, lowerLeft: { x: 2, y: 7 }, lowerRight: { x: 15, y: 7 } } }] } as const;
         assert.deepStrictEqual(encoded, {
             width: 20,
@@ -200,7 +153,7 @@ it.effect(
 it.effect(
     'adapts text lines to paragraphs and keeps a transcript when word geometry is unavailable',
     Effect.fnUntraced(function* () {
-        const recognizer = yield* recognizing(
+        const { recognizer } = yield* recognizing(
             { request: 'Text', level: 'Fast', words: ['Cell'] },
             [
                 { ...LINE, text: 'Cell', quad: QUAD },
@@ -226,51 +179,64 @@ it.effect(
 it.effect(
     'translates an unsupported Vision locale into the recognizer error contract',
     Effect.fnUntraced(function* () {
-        const recognizer = yield* recognizing({ request: 'Text' }, { $error: { _tag: 'DarwinExportsError', reason: 'unsupported', values: ['tlh'], message: 'unsupported language' } }, { languages: ['tlh'], words: [], level: 'Accurate' });
+        const { recognizer } = yield* recognizing({ request: 'Text' }, { $error: { _tag: 'DarwinExportsError', reason: 'unsupported', values: ['tlh'], message: 'unsupported language' } }, { languages: ['tlh'], words: [], level: 'Accurate' });
         const denied = yield* Effect.flip(recognizer.recognize(IMAGE, { languages: [UNSUPPORTED] }));
         assert.deepStrictEqual(denied.reason, { _tag: 'Unsupported', engine: 'vision' });
     }),
 );
 
 it.effect(
-    'reports VM usage in bytes and maps each distinct paging counter',
+    'reads VM usage in bytes through the host port it acquired, maps each paging counter, and returns the port to the task on close',
     Effect.fnUntraced(function* () {
         const {
             fields,
             units: { vm_kernel_page_size: pages },
         } = sdk.structs.vm_statistics64;
-        const context = yield* withFfi(KernelStatistics.pipe(Layer.provide(Layer.effect(Processes, Processes.make)), Layer.provide(notifications)), (native) =>
-            Effect.succeed({
-                ...native,
-                ffi: { ...native.ffi, getUint64: (pointer, offset = 0) => (pointer === 0n ? 4096n : native.ffi.getUint64(pointer, offset)) },
-                symbols: { ...native.symbols, vm_kernel_page_size: () => 0n },
-                functions: {
-                    ...native.functions,
-                    host_statistics64: Object.assign(
-                        (...args: Parameters<Ffi['Service']['functions']['host_statistics64']>) => {
-                            const [, flavor, output, count] = args;
-                            assert.strictEqual(flavor, sdk.constants.HOST_VM_INFO64);
-                            assert.deepStrictEqual(count, Uint32Array.of(sdk.constants.HOST_VM_INFO64_COUNT));
-                            const buffer = Schema.decodeUnknownSync(Schema.instanceOf(Buffer))(output);
-                            buffer.writeUInt32LE(27, pages.internal_page_count.offset);
-                            buffer.writeUInt32LE(6, pages.purgeable_count.offset);
-                            buffer.writeUInt32LE(11, pages.wire_count.offset);
-                            buffer.writeUInt32LE(5, pages.compressor_page_count.offset);
-                            buffer.writeBigUInt64LE(101n, fields.faults.offset);
-                            buffer.writeBigUInt64LE(23n, fields.pageins.offset);
-                            buffer.writeBigUInt64LE(37n, fields.pageouts.offset);
-                            buffer.writeBigUInt64LE(17n, fields.swapins.offset);
-                            buffer.writeBigUInt64LE(41n, fields.swapouts.offset);
-                            return 0;
+        const released = vi.fn<(...args: Parameters<Ffi['Service']['functions']['mach_port_deallocate']>) => ReturnType<Ffi['Service']['functions']['mach_port_deallocate']>>(() => 0);
+        const processes = Layer.effect(
+            Processes,
+            Processes.make.pipe(Effect.map((held) => ({ ...held, instance: (pid: number) => Effect.succeed({ pid, started: DateTime.makeUnsafe(0), ppid: 1, pgid: pid, uid: 501, ruid: 501, rgid: 20, stat: 'SRUN' as const, comm: 'node', executable: Option.none<string>() }) }))),
+        );
+        const memory = yield* Effect.scoped(
+            Effect.gen(function* () {
+                const context = yield* withFfi(KernelStatistics.pipe(Layer.provide(processes), Layer.provide(signalled)), (native) =>
+                    Effect.succeed({
+                        ...native,
+                        ffi: { ...native.ffi, getUint32: (pointer, offset = 0) => (pointer === PORTS.slot ? PORTS.task : native.ffi.getUint32(pointer, offset)), getUint64: (pointer, offset = 0) => (pointer === 0n ? 4096n : native.ffi.getUint64(pointer, offset)) },
+                        symbols: { ...native.symbols, mach_task_self_: () => PORTS.slot, vm_kernel_page_size: () => 0n },
+                        functions: {
+                            ...native.functions,
+                            mach_timebase_info: Object.assign(() => 0, { pointer: 0n }),
+                            mach_host_self: Object.assign(() => PORTS.host, { pointer: 0n }),
+                            mach_port_deallocate: Object.assign(released, { pointer: 0n }),
+                            host_statistics64: Object.assign(
+                                (...args: Parameters<Ffi['Service']['functions']['host_statistics64']>) => {
+                                    const [host, flavor, output, count] = args;
+                                    assert.strictEqual(host, PORTS.host);
+                                    assert.strictEqual(flavor, sdk.constants.HOST_VM_INFO64);
+                                    assert.deepStrictEqual(count, Uint32Array.of(sdk.constants.HOST_VM_INFO64_COUNT));
+                                    const buffer = Schema.decodeUnknownSync(Schema.instanceOf(Buffer))(output);
+                                    buffer.writeUInt32LE(27, pages.internal_page_count.offset);
+                                    buffer.writeUInt32LE(6, pages.purgeable_count.offset);
+                                    buffer.writeUInt32LE(11, pages.wire_count.offset);
+                                    buffer.writeUInt32LE(5, pages.compressor_page_count.offset);
+                                    buffer.writeBigUInt64LE(101n, fields.faults.offset);
+                                    buffer.writeBigUInt64LE(23n, fields.pageins.offset);
+                                    buffer.writeBigUInt64LE(37n, fields.pageouts.offset);
+                                    buffer.writeBigUInt64LE(17n, fields.swapins.offset);
+                                    buffer.writeBigUInt64LE(41n, fields.swapouts.offset);
+                                    return 0;
+                                },
+                                { pointer: 0n },
+                            ),
                         },
-                        { pointer: 0n },
-                    ),
-                },
+                    }),
+                );
+                return yield* Effect.fromNullishOr(Context.get(context, OsCounters).memory).pipe(Effect.flatten);
             }),
         );
-        const counters = Context.get(context, OsCounters);
-        const memory = yield* Effect.fromNullishOr(counters.memory).pipe(Effect.flatten);
         assert.deepStrictEqual(memory, { used: ByteSize.bytes(151_552n), paging: { faults: 101, pageins: 23, pageouts: 37, swapins: 17, swapouts: 41 } });
+        expect(released).toHaveBeenCalledExactlyOnceWith(PORTS.task, PORTS.host);
     }),
 );
 

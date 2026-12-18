@@ -1,7 +1,7 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Array, Effect, FileSystem, Option, Order, String } from 'effect';
+import { UxpPackage } from '#/package.node';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -16,8 +16,8 @@ const words = (text: string) =>
             .map(({ segment }) => segment),
     );
 const findUxpLogs = Effect.fnUntraced(function* ({ name, version }: { readonly name: string; readonly version: Option.Option<string> }) {
-    const files = yield* FileSystem.FileSystem;
-    const root = join(homedir(), 'Library', 'Logs', 'Adobe');
+    const [files, { home }] = yield* Effect.all([FileSystem.FileSystem, UxpPackage.Machine]);
+    const root = join(home, 'Library', 'Logs', 'Adobe');
     const entries = yield* files.readDirectory(root).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
     const targetWords = words(name);
     const matches = entries.filter((entry) => {

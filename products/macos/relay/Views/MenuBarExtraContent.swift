@@ -243,7 +243,9 @@ struct AccountCards: View {
 struct AccountCard: View {
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.controlSize) private var controlSize
+    @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
+    @Environment(\.timeZone) private var timeZone
 
     let model: AccountModel
     let store: AccountStore
@@ -373,7 +375,7 @@ struct AccountCard: View {
                 Gauge(value: hasReset ? 0 : window.fraction) {
                     Text(window.name).foregroundStyle(theme.colors[activeReading ? .primary : .secondary]).fixedSize(horizontal: false, vertical: true)
                 } currentValueLabel: {
-                    Text(window.reading(at: fresh ? now : nil)).foregroundStyle(theme.colors[activeReading ? .secondary : .muted]).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+                    Text(window.reading(at: fresh ? now : nil, in: locale, timeZone: timeZone)).foregroundStyle(theme.colors[activeReading ? .secondary : .muted]).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
                 }.gaugeStyle(.meter(tone: activeReading ? .accent : .muted)).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)

@@ -95,10 +95,14 @@ public struct AppIdentity: Sendable {
     var preferences: [AbsoluteConfigKey: ConfigValue] { UserDefaults.standard.configValues(of: identifier) }
 
     public init(configuration: Configuration) {
+        self.init(configuration: configuration, preferences: UserDefaults.standard.configValues(of: configuration.identifier), environment: ProcessInfo.processInfo.environment)
+    }
+
+    package init(configuration: Configuration, preferences: [AbsoluteConfigKey: ConfigValue], environment: [String: String]) {
         let identifier = configuration.identifier
         let name = configuration.environmentPrefix
-        let stored = MutableInMemoryProvider(name: identifier, initialValues: UserDefaults.standard.configValues(of: identifier))
-        let providers: [any ConfigProvider] = [EnvironmentVariablesProvider().prefixKeys(with: [name]), stored]
+        let stored = MutableInMemoryProvider(name: identifier, initialValues: preferences)
+        let providers: [any ConfigProvider] = [EnvironmentVariablesProvider(environmentVariables: environment).prefixKeys(with: [name]), stored]
         let unrecognized = UnrecognizedSettings(raw: ConfigReader(providers: providers))
         let settings = ConfigReader(providers: providers, accessReporter: unrecognized)
         self.identifier = identifier

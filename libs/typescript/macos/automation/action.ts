@@ -44,9 +44,9 @@ const input = <Position extends Schema.Top>(position: Position) =>
         modifiers,
         ...Timing,
     }).check(pointed, paced);
-const Kind = Schema.Literals(['source', 'accessibility', 'process', 'window', 'focused']);
-const Route = Object.assign(Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, process: { receiver: Schema.optionalKey(Schema.Int) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber } }), { Kind });
-const from = Schema.optionalKey(Kind.pick(['accessibility', 'process', 'window', 'focused']));
+const Kind = Schema.Literals(['source', 'accessibility', 'window', 'focused']);
+const Route = Object.assign(Schema.TaggedUnion({ source: { member: Schema.String, approximated: Schema.Array(Schema.String) }, window: { number: Element.WindowNumber }, focused: { number: Element.WindowNumber } }), { Kind });
+const from = Schema.optionalKey(Kind.pick(['accessibility', 'window', 'focused']));
 
 class StepOutcome extends Schema.Opaque<StepOutcome>()(
     Schema.Struct({
@@ -90,7 +90,7 @@ const Action = {
     Route,
     Policy: Schema.Struct({
         observe: Schema.Literals(['diagnostics', 'files', 'foreground', 'pixels', 'pasteboard', 'pasteboardText']).pipe(Schema.Array, Schema.optionalKey),
-        through: Schema.optionalKey(Kind.pick(['accessibility', 'process', 'window', 'focused'])),
+        through: Schema.optionalKey(Kind.pick(['accessibility', 'window', 'focused'])),
         batch: Schema.optionalKey(Schema.Literals(['sequential', 'independent'])),
     }),
     Step: Schema.Union([

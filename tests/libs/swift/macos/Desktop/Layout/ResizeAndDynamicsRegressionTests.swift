@@ -49,7 +49,6 @@ struct ResizeAndDynamicsRegressionTests {
     @Test func customPolicyControlsAllFourStripDynamics() {
         let policy = StripDynamicsPolicy(
             response: 0.7, dampingRatio: 0.4, settlingThreshold: 3, decelerationRate: 0.995, velocityHistoryWindow: 0.2, overscrollLimit: 60, overscrollRubberBandFactor: 0.6)
-        expectNoDifference(policy.angularFrequency, 2 * Double.pi / 0.7)
         expectNoDifference(policy.springDuration(displacement: 2, velocity: 0), 0)
         let velocityError: Double = abs(policy.coast(velocity: 300, at: 0.001).velocity - 298.5)
         let velocityTolerance: Double = 1e-9

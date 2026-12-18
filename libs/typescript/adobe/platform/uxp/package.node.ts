@@ -1,15 +1,18 @@
 import { homedir } from 'node:os';
 import { platform } from 'node:process';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { Array, Cause, Config, Effect, FileSystem, Option, Path, Record, Result, Schema, SemVer, Stream, Struct } from 'effect';
+import { Array, Cause, Config, Context, Effect, FileSystem, Option, Path, Record, Result, Schema, SemVer, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { UxpManifest } from '#/manifest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ADOBE: Partial<Record<NodeJS.Platform, Effect.Effect<string, Config.ConfigError, Path.Path>>> = { darwin: Path.Path.useSync((path) => path.join(homedir(), 'Library', 'Application Support', 'Adobe')), win32: Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))) };
-const MACHINE: Partial<Record<NodeJS.Platform, string>> = { darwin: '/Library/Application Support/Adobe' };
+const ADOBE: Partial<Record<NodeJS.Platform, (home: string) => Effect.Effect<string, Config.ConfigError, Path.Path>>> = {
+    darwin: (home) => Path.Path.useSync((path) => path.join(home, 'Library', 'Application Support', 'Adobe')),
+    win32: () => Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))),
+};
+const LOCAL: Partial<Record<NodeJS.Platform, string>> = { darwin: '/Library/Application Support/Adobe' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,9 +31,15 @@ const installId = Schema.decodeEffect(
     ),
 );
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+const Machine = Context.Reference<{ readonly platform: NodeJS.Platform; readonly home: string }>('@rasm/uxp/package.node/Machine', { defaultValue: () => ({ platform, home: homedir() }) });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const adobeFolder = Effect.flatten(Effect.fromOption(Option.fromNullishOr(ADOBE[platform]), () => new Cause.NoSuchElementError(`${platform} holds no per-user Adobe folder, unlike ${Struct.keys(ADOBE).join(' and ')}`)));
+const adobeFolder = Effect.flatMap(Machine, (machine) =>
+    Effect.fromOption(Option.fromNullishOr(ADOBE[machine.platform]), () => new Cause.NoSuchElementError(`${machine.platform} holds no per-user Adobe folder, unlike ${Struct.keys(ADOBE).join(' and ')}`)).pipe(Effect.flatMap((folder) => folder(machine.home))),
+);
 const decodePluginsInfo = Schema.decodeEffect(PluginsInfo);
 const readRegistry = Effect.fnUntraced(function* (file: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -43,6 +52,7 @@ const readRegistry = Effect.fnUntraced(function* (file: string) {
 
 const UxpPackage = {
     archive: '.ccx',
+    Machine,
     adobeFolder,
     planInstall: Effect.fnUntraced(function* ({ id: packageId, name, version, host }: typeof UxpManifest.Package.Type) {
         const [fs, path, root, id] = yield* Effect.all([FileSystem.FileSystem, Path.Path, adobeFolder, installId(packageId)]);
@@ -93,8 +103,8 @@ const UxpPackage = {
     }),
     listInstalled: Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {
         return yield* UxpManifest.hosts[app].pluginsInfo
-            ? Effect.all([Path.Path, adobeFolder]).pipe(
-                  Effect.flatMap(([path, user]) => Effect.forEach([...Array.fromNullishOr(MACHINE[platform]), user], (root) => readRegistry(path.join(root, ...PluginsInfo.file(app))), { concurrency: 'unbounded' })),
+            ? Effect.all([Path.Path, Machine, adobeFolder]).pipe(
+                  Effect.flatMap(([path, machine, user]) => Effect.forEach([...Array.fromNullishOr(LOCAL[machine.platform]), user], (root) => readRegistry(path.join(root, ...PluginsInfo.file(app))), { concurrency: 'unbounded' })),
                   Effect.map(Array.flatMap(Struct.get('plugins'))),
               )
             : Effect.succeed(Array.empty<(typeof PluginsInfo.Type)['plugins'][number]>());

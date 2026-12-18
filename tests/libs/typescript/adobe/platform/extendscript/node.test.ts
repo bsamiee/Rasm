@@ -202,7 +202,7 @@ it.effect(
 </package></dictionary>`;
         yield* fs.writeFileString(path.join(folder, 'javascript.xml'), javascript);
         yield* fs.writeFileString(path.join(folder, 'scriptui.xml'), scriptui);
-        const { definition, index } = yield* readDeclarations(HOST, folder);
+        const { definition, index } = yield* readDeclarations(HOST, folder).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, ChildProcessSpawner.make(() => Effect.die(new Error('cached declarations attach no image')))));
 
         assert.deepStrictEqual(index, { _tag: 'Index', classes: ['File', 'Layer', 'Math', 'Point', 'Rectangle', 'Window'], enumerations: ['BlendMode'] });
         const file = yield* definition('File');

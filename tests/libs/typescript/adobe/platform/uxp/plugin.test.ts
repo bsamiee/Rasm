@@ -353,11 +353,15 @@ it.each([
     assert.strictEqual(UxpPeer.runsIn({ url: new URL('file:///Applications/Photoshop.app/'), name: 'Photoshop' })({ application: actual }), expected);
 });
 
-it('identifies peer routing by application and plugin', () => {
-    const listener = UxpPeer.listener();
-    assert.strictEqual(listener.key(UxpPeer.make({ application: new URL('file:///Applications/Photoshop.app/'), plugin: 'app.fixture' })), 'app.fixture in file:///Applications/Photoshop.app/');
-    assert.strictEqual(listener.path, '/link');
-    assert.deepStrictEqual(listener.origin.trustedOrigins, ['file://']);
+it('keys each peer apart by its application and plugin', () => {
+    const photoshop = new URL('file:///Applications/Photoshop.app/');
+    const keys = [
+        UxpPeer.make({ application: photoshop, plugin: 'app.fixture' }),
+        UxpPeer.make({ application: photoshop, plugin: 'app.other' }),
+        UxpPeer.make({ application: new URL('file:///Applications/InDesign.app/'), plugin: 'app.fixture' }),
+        UxpPeer.make({ application: 'Photoshop', plugin: 'app.fixture' }),
+    ].map(UxpPeer.listener().key);
+    assert.strictEqual(new Set(keys).size, keys.length);
 });
 
 it.each([

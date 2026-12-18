@@ -92,7 +92,7 @@ struct TelemetryConfigurationTests {
 
     @Test func signpostTracerForwardsSpansAttributesAndErrorsToInnerTracer() {
         let inner = InMemoryTracer()
-        let tracer = SignpostTracer(signposter: OSSignposter(subsystem: "example.test", category: .pointsOfInterest), tracer: inner)
+        let tracer = SignpostTracer(signposter: .disabled, tracer: inner)
         let context = InstrumentationContext.topLevel
         tracer.withSpan("capture", context: context, ofKind: .internal) { span in
             span.attributes["frame"] = 1

@@ -1,10 +1,11 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import { Upstream } from '@rasm/mcp/client/upstream';
+import { HandleStore } from '@rasm/mcp/handle-store.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
-import { Array, Cause, Context, Deferred, Duration, Effect, Layer, MutableRef, Option, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Layer, MutableRef, Option, Path, Predicate, Record, Ref, Schema, Stream, String, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer, McpTest, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Host } from 'effect/net';
@@ -179,9 +180,8 @@ const hosted = Effect.fnUntraced(function* (bound: string, settings: Partial<Set
     return {
         probe,
         layer: Server.routes({ ...MANIFEST, name }, { ...SETTINGS, ...settings, address, hosts: ['mcp.example'], instructions: [INSTRUCTIONS.stated, INSTRUCTIONS.shown, INSTRUCTIONS.stated] }, app(probe)).pipe(
-            Layer.unwrap,
-            Layer.provide([McpServer.McpServer.layer, layerAead, layerSecureRandom, HttpServer.layerServices]),
-            Layer.orDie,
+            Layer.provide([McpServer.McpServer.layer, HandleStore.layer]),
+            Layer.provide([layerAead, layerSecureRandom, HttpServer.layerServices, layer, Path.layer]),
         ),
     };
 });
@@ -204,25 +204,29 @@ const relisted = <A, E>(client: McpTest.Client, read: Effect.Effect<A, E>, done:
         Effect.timeoutOrElse({ duration: SETTLED, orElse: () => Effect.fail(new Cause.UnknownError(undefined, `no list change brings the awaited list after ${Duration.format(SETTLED)}`)) }),
     );
 
-const connected = Effect.fnUntraced(function* <E, R>(beside: Layer.Layer<never, E, R>, settings: Partial<Settings> = {}) {
-    const [probe, scheme, served] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Deferred.make<Server['Service']>()]);
-    const combined = Layer.mergeAll(app(probe), beside, Layer.effectDiscard(Server.use((server) => Deferred.succeed(served, server))));
-    const client = yield* McpTest.makeClient(
-        Server.make({ ...SETTINGS, ...settings, implementation: { ...MANIFEST, name: scheme } }).pipe(
-            Effect.flatMap((server) => server.install(combined)),
-            Layer.effectDiscard,
-            Layer.provide([layerAead, layerSecureRandom, layer]),
-            Layer.orDie,
-        ),
-        { protocols: [McpProtocol.v2025_11_25] },
-    );
-    return { probe, client, server: yield* Deferred.await(served) };
-});
+const connectedOver = <const Protocol extends McpProtocol.ProtocolAdapter>(protocol: Protocol) =>
+    Effect.fnUntraced(function* <E, R>(beside: Layer.Layer<never, E, R>, settings: Partial<Settings> = {}) {
+        const [probe, scheme, served] = yield* Effect.all([Probe.make, Server.scheme(MANIFEST.name), Deferred.make<Server['Service']>()]);
+        const combined = Layer.mergeAll(app(probe), beside, Layer.effectDiscard(Server.use((server) => Deferred.succeed(served, server))));
+        const client = yield* McpTest.makeClient(
+            Server.make({ ...SETTINGS, ...settings, implementation: { ...MANIFEST, name: scheme } }).pipe(
+                Effect.flatMap((server) => server.install(combined)),
+                Layer.effectDiscard,
+                Layer.provide(HandleStore.layer),
+                Layer.provide([layerAead, layerSecureRandom, layer, Path.layer]),
+                Layer.orDie,
+            ),
+            { protocols: [protocol] },
+        );
+        return { probe, client, server: yield* Deferred.await(served) };
+    });
+const connected = connectedOver(McpProtocol.v2025_11_25);
 
 const Fixtures = {
     Called,
     PNG,
     connected,
+    connectedOver,
     hosted,
     INSTRUCTIONS,
     issued: (line: string | undefined) => Schema.decodeUnknownOption(Issued)(line).pipe(Option.map(Struct.get('handle'))),

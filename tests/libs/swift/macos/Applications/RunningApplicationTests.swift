@@ -1,29 +1,21 @@
 internal import AppKit
-internal import Applications
 internal import CustomDump
-internal import Foundation
 internal import Processes
 internal import Testing
+
+@testable internal import Applications
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+private let lookups: [(requested: String, running: String?, accepted: Bool)] = [("4242@1700", "4242@1700", true), ("4242@1701", "4242@1700", false), ("4242@1700", nil, false)]
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct RunningApplicationTests {
-    @Test func rejectsDepartedAndStaleInstancesAsNotRunningAndRefusesProhibitedActivation() async throws {
-        let running = try #require(RunningApplication.all().first)
-        expectNoDifference(try RunningApplication(running.process), running)
-        #expect(running.isAlive)
-
-        let decoder = JSONDecoder()
-        let departed = try decoder.decode(type(of: running.process), from: Data(#""\#(Int32.max)@1""#.utf8))
-        let departedError = try #require(throws: ApplicationError.self) { _ = try RunningApplication(departed) }
-        expectNoDifference(departedError.reason, .notRunning)
-
-        let stale = try decoder.decode(type(of: running.process), from: Data(#""\#(running.process.pid)@\#(running.process.started + 1)""#.utf8))
-        let staleError = try #require(throws: ApplicationError.self) { _ = try RunningApplication(stale) }
-        expectNoDifference(staleError.reason, .notRunning)
-
-        let prohibited = try #require(RunningApplication.all { application in application.activationPolicy == .prohibited }.first)
-        let activationError = try await #require(throws: ApplicationError.self) { try await prohibited.activate() }
-        expectNoDifference(activationError.reason, .refused)
+    @Test(arguments: lookups) func acceptsOnlyTheInstanceRunningAtItsPidSinceItsStart(requested: String, running: String?, accepted: Bool) throws {
+        let process = try #require(ProcessInstance(rawValue: requested))
+        let current = try running.map { raw in RunningApplication(application: .current, process: try #require(ProcessInstance(rawValue: raw))) }
+        let found = Result { () throws(ApplicationError) in try RunningApplication(process) { pid throws(ApplicationError) in pid == process.pid ? current : nil } }
+        expectNoDifference(found.map(\.process), accepted ? .success(process) : .failure(ApplicationError(.notRunning)))
     }
 }

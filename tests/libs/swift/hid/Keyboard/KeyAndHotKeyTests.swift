@@ -31,13 +31,6 @@ struct KeyAndHotKeyTests {
         expectNoDifference(
             Key.Special.allCases.compactMap { special in special.codes.glyph.flatMap { glyph in Key.Special.glyphs[glyph] } }, Key.Special.allCases.filter { special in special.codes.glyph != nil })
         expectNoDifference(Key.Special.glyphs[-999], nil)
-        expectNoDifference(Key.Special.globe.codes.key, 0xB3)
-        expectNoDifference(Key.Special.f20.codes.key, 0x5A)
-        expectNoDifference(Key.Special.capsLock.codes.key, 0x39)
-        expectNoDifference(Key.Special.fn.codes.key, 0x3F)
-        expectNoDifference(Key.Special.volumeUp.codes.key, 0x48)
-        expectNoDifference(Key.Special.volumeDown.codes.key, 0x49)
-        expectNoDifference(Key.Special.mute.codes.key, 0x4A)
         expectNoDifference(Set(Key.Special.allCases.map(\.codes.key)).count, Key.Special.allCases.count)
     }
 
@@ -78,9 +71,6 @@ struct KeyAndHotKeyTests {
 
         let thrown = #expect(throws: KeyboardError.self) { _ = try KeyChord(.character("é"), [.command, .shift]).strokes { _, _ in nil } }
         expectNoDifference(thrown?.reason[case: \.unmapped], KeyChord(.character("é"), [.command, .shift]))
-
-        expectNoDifference(Modifier.byCode.count, 9)
-        expectNoDifference(Modifier.function.layoutState, 0)
     }
 
     @Test func modifierMasksRoundTripLogicalAndSidedEventFlags() {

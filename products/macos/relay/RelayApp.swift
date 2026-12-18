@@ -48,7 +48,7 @@ public enum RelayApp {
         NSApplication.shared.unhideWithoutActivation()
         session.install(accessibilityLabel: "Relay")
         defer { session.tearDownSession() }
-        let result = await Result { () async throws(ProcessError) in try await Subprocess.Environment.loginShell(within: .seconds(5), as: AccountStore.init(environment:)) }
+        let result = await Result { () async throws(ProcessError) in try await Subprocess.Environment.loginShell(within: .seconds(5)) { environment in AccountStore(environment: environment, identity: .current) } }
         store = result
         switch result {
         case .failure(let error): Logger(label: String(reflecting: Self.self)).error("Login shell environment read failed", error: error)

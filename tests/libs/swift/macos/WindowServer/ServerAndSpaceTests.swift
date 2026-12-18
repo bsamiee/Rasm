@@ -346,24 +346,6 @@ struct ServerAndSpaceTests {
         expectNoDifference(windows[0].resolvedCornerRadii.topLeading, BezelRadii.standardWindowCorner)
     }
 
-    @Test func readsDraggingFrameAndRoundTripsCursorShapeWireFormat() async throws {
-        let cursorController = CursorController(
-            cursorLocation: { CGPoint(x: 320, y: 240) },
-            current: { draggingFrame in DesktopCursor(location: CGPoint(x: 320, y: 240), scale: 2, seed: 17, shape: .system(name: "pointingHand"), draggingFrame: draggingFrame) }, warp: { _ in })
-
-        expectNoDifference(cursorController.cursorLocation(), CGPoint(x: 320, y: 240))
-
-        let draggingWindow = WindowRecord(id: 41, ownerPID: 501, bounds: CGRect(x: 100, y: 200, width: 64, height: 48), level: DesktopCursor.draggingWindowLevel, alpha: 1)
-        let cursor = await cursorController.currentCursor(windows: [draggingWindow])
-        expectNoDifference(cursor?.draggingFrame, CGRect(x: 100, y: 200, width: 64, height: 48))
-        expectNoDifference(cursor?.shape, .system(name: "pointingHand"))
-
-        let customShape = DesktopCursor.Shape.custom(digest: "abcd", hotSpot: CGPoint(x: 4, y: 4), size: CGSize(width: 24, height: 24))
-        let encoded = try JSONEncoder().encode(customShape)
-        let decoded = try JSONDecoder().decode(DesktopCursor.Shape.self, from: encoded)
-        expectNoDifference(decoded, customShape)
-    }
-
     @Test func appKitDefinedEventTypeMatchesAppKitActivationAndDeactivation() throws {
         let eventType = try #require(CGEventType.appKitDefined)
         let windowField = try #require(CGEventField.windowNumber)

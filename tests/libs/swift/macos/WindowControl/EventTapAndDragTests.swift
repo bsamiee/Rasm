@@ -9,6 +9,7 @@ internal import Keyboard
 internal import Pointer
 internal import Synchronization
 internal import Tagged
+internal import TestSupport
 internal import Testing
 
 @testable internal import WindowControl
@@ -23,6 +24,7 @@ private final class TestEventTapState: Sendable {
     let reenables = AsyncStream<Int>.makeStream()
     let environment = Mutex(DragEnvironmentSnapshot())
     let reads = Mutex(0)
+    let wakes = Deferred<Void>()
     private let tap = Mutex<(@Sendable (CGEventType, CGEvent) -> Bool)?>(nil)
 
     func makeRouter(_ policy: EventTapPolicy, broadcast: Broadcast<InputEvent> = Broadcast()) -> EventTapRouter {
@@ -31,7 +33,7 @@ private final class TestEventTapState: Sendable {
             environment: { [self] _ in
                 reads.withLock { count in count += 1 }
                 return environment.withLock { snapshot in snapshot }
-            },
+            }, clock: ScheduledClock { [wakes] _ in try await wakes.wait() },
             client: EventTapClient(
                 start: { [self] _, _, handler in
                     tap.withLock { installed in installed = handler }
@@ -191,6 +193,7 @@ struct EventTapAndDragTests {
         double.deliver(notice, as: .tapDisabledByTimeout)
         #expect(!router.admitsHeldInput)
         expectNoDifference(double.reenabledCount.withLock { count in count }, 2)
+        double.wakes.resolve(())
         _ = await double.reenables.stream.first { count in count == 3 }
         #expect(router.admitsHeldInput)
 

@@ -51,6 +51,15 @@ extension ActionStep {
             }
         }
 
+        var receiving: InputRoute {
+            get throws(AutomationError) {
+                switch element.drawingWindow(using: session.connection.windows()) {
+                case let number?: .window(number: number)
+                case nil: throw .init(.absent)
+                }
+            }
+        }
+
         func click() throws(AutomationError) -> ExecutionPlan {
             let revealed: ActionStep.Sample? =
                 switch sample {
@@ -82,7 +91,6 @@ extension ActionStep {
         }
 
         func aim(_ typed: [Input], readBack: ReadBack, tried: [StepOutcome.Attempt] = []) throws(AutomationError) -> Planned {
-            let keyed: ExecutionPlan = .posting(route: .process(receiver: element.actualProcess), inputs: typed, readBack: readBack)
             let remote = element.isRemoteWebContent
             let selection = read.values[.selectedTextRange]?.range.flatMap { range in AXValue.encode(CFRange(location: range.location, length: range.length)) }
             let written: AXError? =
@@ -94,10 +102,10 @@ extension ActionStep {
                             ? selection.map { selection in element.writeAttribute(.selectedTextRange, value: selection) } ?? .attributeUnsupported
                             : element.writeAttribute(.focused, value: true as NSNumber)
                     }
-                case .source, .process, .window, .focused: nil
+                case .source, .window, .focused: nil
                 }
             return switch written {
-            case .success: Planned(window: located, plan: keyed, tried: tried, focusRef: step.action.ref)
+            case .success: Planned(window: located, plan: .posting(route: try receiving, inputs: typed, readBack: readBack), tried: tried, focusRef: step.action.ref)
             case .attributeUnsupported, .notImplemented, nil:
                 switch try click() {
                 case .posting(let route, let clicked, _): Planned(window: located, plan: .posting(route: route, inputs: clicked + typed, readBack: readBack), tried: tried, focusRef: step.action.ref)
@@ -121,8 +129,8 @@ extension ActionStep {
             case (.showMenu, _, _): planned(.opening(action: action))
             case (.press, .accessibility, _) where read.actions.contains(.press) && read.opensPopup: planned(.opening(action: action))
             case (.press, .accessibility, _) where read.role == .row && !read.actions.contains(.press): try selectRow()
-            case (.press, .source, _), (.press, .process, _), (.press, .window, _), (.press, .focused, _): planned(try click())
-            case (_, .accessibility, _), (_, .source, _), (_, .process, _), (_, .window, _), (_, .focused, _): try perform(action)
+            case (.press, .source, _), (.press, .window, _), (.press, .focused, _): planned(try click())
+            case (_, .accessibility, _), (_, .source, _), (_, .window, _), (_, .focused, _): try perform(action)
             }
         }
 
@@ -438,11 +446,11 @@ extension ActionStep {
             let settled = landed.map { landed in landed == (span.location, span.length) } == true
             let unmoved = landed.flatMap { landed in read.values[.selectedTextRange]?.range.map { stated in landed == stated } } == true
             let answered: ReadBack = held == chosen || span.length == 0 ? .change : .value(attribute: .selectedText, before: held, after: chosen)
-            let keyed = { (replacement: (text: String, expected: String), refusal: AutomationError) -> Planned in
+            let keyed = { (replacement: (text: String, expected: String), refusal: AutomationError) throws(AutomationError) -> Planned in
                 Planned(
                     window: located,
                     plan: .posting(
-                        route: .process(receiver: element.actualProcess), inputs: [Input(entering: replacement.text)],
+                        route: try receiving, inputs: [Input(entering: replacement.text)],
                         readBack: .value(attribute: .value, before: .text(value), after: .text(replacement.expected), masked: masked)), tried: [.accessibility(refusal)], focusRef: step.action.ref)
             }
             return switch (selected, text.map { text in (text: text, expected: (value as NSString).replacingCharacters(in: span, with: text)) }) {
@@ -450,7 +458,7 @@ extension ActionStep {
             case (.success, nil) where unmoved: planned(.answered(answered))
             case (.success, let replacement?) where settled:
                 switch try window?.value(.document)?.text {
-                case .some: keyed(replacement, .init(.refused))
+                case .some: try keyed(replacement, .init(.refused))
                 case .none:
                     switch element.writeAttribute(.selectedText, value: replacement.text as CFString) {
                     case .success:
@@ -458,7 +466,7 @@ extension ActionStep {
                         case replacement.expected: planned(.proven(.value))
                         case let after: throw .init(.readBack(.text(after)))
                         }
-                    case let refused where [.attributeUnsupported, .notImplemented].contains(refused): keyed(replacement, .init(refused, process: element.process, call: .action))
+                    case let refused where [.attributeUnsupported, .notImplemented].contains(refused): try keyed(replacement, .init(refused, process: element.process, call: .action))
                     case let refused: throw .init(refused, process: element.process, call: .action)
                     }
                 }

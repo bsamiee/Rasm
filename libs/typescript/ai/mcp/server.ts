@@ -8,9 +8,10 @@ import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
-import { HttpRouter } from 'effect/http';
+import { HttpRouter, HttpServerRequest, HttpServerResponse, HttpStatus } from 'effect/http';
 import { Jwk, Jwt } from 'effect/jose';
 import { Host, NetAddress } from 'effect/net';
+import { type RpcMessage, RpcSerialization } from 'effect/rpc';
 import { ToolCall } from '#/protocol/tool-call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -68,6 +69,7 @@ const Leading = Schema.Struct({
 });
 const LEADING_PROPERTIES = Record.map(Leading.fields, (field) => Schema.toJsonSchemaDocument(field, { onExcessProperty: 'error' }).schema);
 const isUuidV7 = Schema.is(Column.Uuid);
+const isCalled = Schema.is(Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) }));
 const isCodedError = Schema.is(Schema.Struct({ code: McpSchema.McpErrorBase.fields.code }));
 const isErrorResult = Schema.is(Schema.Struct({ isError: Schema.Literal(true) }));
 const isInputRequired = Schema.is(McpSchema.InputRequired);
@@ -580,25 +582,44 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     return { ...manifest, protocols: Server.protocols, instructions: Array.dedupe([...instructions, ...Array.flatMap(shown, ({ annotations }) => Context.get(annotations, Instructions))]).join('\n') };
 });
 
-const routes = Effect.fnUntraced(function* <E, R>(manifest: Parameters<typeof prepare>[0], { address, hosts, ...settings }: Parameters<typeof prepare>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) {
+const routes = <E, R>(manifest: Parameters<typeof prepare>[0], { address, hosts, ...settings }: Parameters<typeof prepare>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
     const names = ['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)];
     const bound = Host.formatHostPort(address);
     const allowedOrigins = Array.cartesianWith(['http', 'https'], [...hosts, ...Array.map([...hosts, ...names], (name) => `${name}:${address.port}`), bound], (scheme, host) => `${scheme}://${host}`);
-    const options = yield* prepare(manifest, settings, app);
-    return Layer.merge(
-        McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins }),
-        HttpRouter.middleware(
-            (next) =>
-                OriginPolicy.make({ hosts: [...hosts, ...names, bound] })
-                    .checkAuthority()
-                    .pipe(
-                        Effect.andThen(next),
-                        Effect.catchTag('HttpSecurityError', (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
-                    ),
-            { global: true },
+    return prepare(manifest, settings, app).pipe(
+        Effect.map((options) =>
+            Layer.merge(
+                McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins }),
+                HttpRouter.middleware(
+                    (next) =>
+                        OriginPolicy.make({ hosts: [...hosts, ...names, bound] })
+                            .checkAuthority()
+                            .pipe(
+                                Effect.andThen(next),
+                                Effect.catchTag('HttpSecurityError', (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
+                            ),
+                    { global: true },
+                ),
+            ),
         ),
+        Layer.unwrap,
+        Layer.catchCause((cause) => {
+            const message = Cause.pretty(cause);
+            const serialization = RpcSerialization.jsonRpc({ strict: true });
+            const unavailable = HttpServerResponse.text(message, { status: HttpStatus.fromLiteral('ServiceUnavailable') });
+            const exit: RpcMessage.ResponseExitEncoded['exit'] = { _tag: 'Failure', cause: [{ _tag: 'Fail', error: McpSchema.InternalError.make({ message }) }] };
+            const answered = Effect.gen(function* () {
+                const request = yield* HttpServerRequest.HttpServerRequest;
+                const parser = serialization.makeUnsafe();
+                const body = yield* request.text;
+                const messages = yield* Effect.try({ try: () => parser.decode(body), catch: (error) => McpSchema.ParseError.make({ message: `${request.method} ${request.url} holds no JSON-RPC message`, data: error }) });
+                const encoded = parser.encode(messages.filter(isCalled).map(({ id }): RpcMessage.ResponseExitEncoded => ({ _tag: 'Exit', requestId: id, exit })));
+                return encoded === undefined ? HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Accepted') }) : HttpServerResponse.raw(encoded, { contentType: serialization.contentType });
+            });
+            return Layer.mergeAll(Layer.effectDiscard(Effect.logError('application failed to start', cause)), HttpRouter.add('POST', '/', answered), HttpRouter.add('GET', '/', unavailable), HttpRouter.add('DELETE', '/', unavailable));
+        }),
     );
-});
+};
 
 // --- [SERVER] --------------------------------------------------------------------------
 

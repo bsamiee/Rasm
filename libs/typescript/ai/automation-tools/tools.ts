@@ -242,6 +242,7 @@ const Tools = {
                         { reasons: ['NotOpen', 'Absent', 'Undelivered'], next: inspect.name },
                         { reasons: ['NoChangeSeen', 'UnansweredMayHaveRun', 'OutsideWindow'], next: `${view.name} of front` },
                         { reasons: ['NoBackingStore'], next: `${applications.name} open with activate` },
+                        { reasons: ['StartsWindowDrag'], next: 'press with to' },
                         { reasons: ['AlreadyRunning'], next: `${applications.name} open with new` },
                     ] satisfies readonly { readonly reasons: readonly Exclude<AutomationError['reason']['_tag'], 'Cancelled' | 'Ended' | 'Reported'>[]; readonly next: string }[]
                 )

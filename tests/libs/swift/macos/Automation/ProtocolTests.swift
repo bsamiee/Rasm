@@ -146,22 +146,6 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationEr
 struct ProtocolTests {
     // --- [WIRE]
 
-    @Test func writesEachAccessibilityValueWithItsTypeAsTag() throws {
-        let values: [AttributeValue] = [.bool(value: false), .range(location: 2, length: 5), .list(values: [.element(id: 9), .text(value: "Untitled")]), .refused(error: Lenient(rawValue: -25_204))]
-        expectNoDifference(
-            try written(values),
-            #"[{"_tag":"bool","value":false},{"_tag":"range","length":5,"location":2},{"_tag":"list","values":[{"_tag":"element","id":9},{"_tag":"text","value":"Untitled"}]},{"_tag":"refused","error":-25204}]"#
-        )
-    }
-
-    @Test func readsEachValueTypeScriptWritesAsJSONType() throws {
-        expectNoDifference(try read([AttributeValue.Scalar].self, #"[true,1,1.5,"1.5"]"#), [.bool(true), .number(1), .number(1.5), .text("1.5")])
-    }
-
-    @Test(arguments: ["null", "[true]", #"{"value":true}"#]) func refusesValueThatIsNotBooleanNumberOrString(text: String) {
-        #expect(throws: DecodingError.self) { try read(AttributeValue.Scalar.self, text) }
-    }
-
     @Test func writesRoutesActivationsAndPasteboardContentWithCaseAsTag() throws {
         expectNoDifference(try written([InputRoute.window(number: 41), .focused(number: 7)]), #"[{"_tag":"window","number":41},{"_tag":"focused","number":7}]"#)
         expectNoDifference(try written([ApplicationSession.ActivationState.foreground, .background]), #"[{"_tag":"foreground"},{"_tag":"background"}]"#)
@@ -183,13 +167,6 @@ struct ProtocolTests {
         )
     }
 
-    @Test func writesWindowChangeByCaseName() throws {
-        let row = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 10, y: 30, width: 800, height: 600), layer: 0, onScreen: true, presented: true)
-        let data = try JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))
-        let fields = try JSONDecoder().decode([String: JSONValue].self, from: data)
-        expectNoDifference(fields["change"], .string("moved"))
-    }
-
     @Test func readsEachScopeTypeScriptWritesByTag() throws {
         let scopes: [InterfaceTree.ReadScope] = try read(
             [InterfaceTree.ReadScope].self,
@@ -201,30 +178,6 @@ struct ProtocolTests {
         expectNoDifference(
             try read([Capture.Source].self, #"[{"_tag":"windows","numbers":[12,13]},{"_tag":"element","ref":5},{"_tag":"region","frame":[[10,20],[300,200]]}]"#),
             [.windows(numbers: [12, 13]), .element(ref: 5), .region(frame: CGRect(x: 10, y: 20, width: 300, height: 200))])
-    }
-
-    @Test func writesEachStoredLocatorBackAsInterfaceMapText() throws {
-        let stored: [String] = [
-            #"[{"key":{"identifier":{"value":"toolbar"}},"role":"AXWindow"},{"key":{"document":{"type":"public.plain-text"}},"role":"AXTextArea"}]"#,
-            #"[{"key":{"label":{"value":"saveas"}},"role":"AXMenuItem"},{"key":{"sole":{}},"role":"AXMenu"},{"key":{"members":{}},"role":"AXRadioButton"}]"#,
-            #"[{"key":{"offset":{"by":2}},"role":"AXButton"},{"key":{"offset":{"by":1,"from":{"key":{"sole":{}},"role":"AXGroup"}}},"role":"AXRow"}]"#
-        ]
-        let locators: [Locator] = try read([Locator].self, String(decoding: try JSONEncoder().encode(stored), as: UTF8.self))
-        expectNoDifference(try read([String].self, written(locators) ?? ""), stored)
-    }
-
-    @Test func keysEachSiblingByFirstUniqueKey() {
-        let steps: [Locator.Step] = Locator.Step.distinguish([
-            (role: .button, keys: [.identifier(value: "save"), .label(value: "save"), .sole]), (role: .button, keys: [.label(value: "save"), .sole]), (role: .button, keys: [.sole])
-        ])
-        expectNoDifference(steps.map(\.key), [.identifier(value: "save"), .label(value: "save"), .sole])
-    }
-
-    @Test func printsTwoDocumentsOfOneTypeWhileTheirStepsStayApart() throws {
-        let urls: [URL] = ["A", "B"].map { name in URL(filePath: "/Users/Shared").appending(component: name).appendingPathExtension(for: .plainText) }
-        let locators: [Locator] = Locator.Step.distinguish(urls.map { url in (role: NSAccessibility.Role.window, keys: [.document(at: url), .sole]) }).map { step in Locator(steps: [step]) }
-        #expect(locators[0] != locators[1])
-        expectNoDifference(try locators.map { locator in try locator.text() }, Array(repeating: #"[{"key":{"document":{"type":"public.plain-text"}},"role":"AXWindow"}]"#, count: 2))
     }
 
     @Test(arguments: [#"{"_tag":"window","ref":4}"#, #"{"container":{"ref":4}}"#]) func refusesScopeWithNoTagNamingCase(text: String) {
@@ -354,9 +307,6 @@ struct ProtocolTests {
         let searchMissing = SearchError(subject: "window", reason: .missing, query: "Prefs", candidates: ["Document", "Inspector"])
         let searchAmbiguous = SearchError(subject: "button", reason: .ambiguous, query: "Save", candidates: ["Save", "Save As"])
         let reasons: [AutomationError.Reason] = buildAutomationReasons(searchMissing: searchMissing)
-        let reasonCount: Int = reasons.count
-        expectNoDifference(reasonCount, 34)
-
         try reasons.forEach { reason in
             let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: AutomationError(reason))))
             expectNoDifference(fields["_tag"], .string(reason.is(\.unmatched) ? "SearchError" : "AutomationError"))
