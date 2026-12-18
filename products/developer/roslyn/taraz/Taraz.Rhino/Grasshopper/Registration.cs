@@ -71,7 +71,7 @@ internal abstract class RegistrationAnalyzer(OperationKind memberKind) : ScopeAn
 
     private static ISymbol? Destination(IOperation value, ISymbol container)
         => Iterate(value.Parent, static ancestor => ancestor.Parent).TakeWhile(static ancestor => ancestor is not IBlockOperation).Select(ancestor => ancestor switch {
-            IReturnOperation => FirstAncestor<IOperation>(ancestor, static scope => scope is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
+            IReturnOperation => CallGraph.EnclosingFunction(ancestor) switch {
                 IAnonymousFunctionOperation function => function.Symbol,
                 ILocalFunctionOperation function => function.Symbol,
                 _ => AssociatedMember(container),

@@ -1,6 +1,6 @@
 # [TRZ2004]
 
-Use the document already in scope. Rhino for Mac can change the active document during a command, and a headless document is never the active one in a window. The analyzer needs one unambiguous document, obtained from a parameter, an accessible property of a parameter, or a local holding a document created headlessly.
+Use the document already in scope. Rhino for Mac can change the active document during a command, and a headless document is never the active one in a window. The analyzer needs one unambiguous document, obtained from a parameter, an accessible property of a parameter, or a local holding a document created headlessly. Reads reached only after a null test or a failed type test of that document fall back to the active one, as the document is absent there.
 
 Some geometry members read tolerances from the active document. Sweeps must set both tolerances on every path that reaches them. `Brep.CreateContourCurves` and the interval overload of `Curve.DivideAsContour` take no tolerance, and `Intersection.BrepPlane` and `Intersection.CurvePlane` do. Lofts other than `LoftType.Straight` are reported beside a headless document.
 
@@ -33,6 +33,8 @@ protected override Result RunCommand(RhinoDoc doc, RunMode mode)
 internal static int Count() => RhinoDoc.ActiveDoc?.Objects.Count ?? 0;
 
 internal static int Count(RhinoDoc? doc) => (doc ?? RhinoDoc.ActiveDoc)?.Objects.Count ?? 0;
+
+internal static int Count(RhinoDoc? doc) => doc is RhinoDoc held ? held.Objects.Count : RhinoDoc.ActiveDoc?.Objects.Count ?? 0;
 
 static Brep[] Swept(RhinoDoc doc, Curve rail, Curve shape)
     => new SweepOneRail { SweepTolerance = doc.ModelAbsoluteTolerance, AngleToleranceRadians = doc.ModelAngleToleranceRadians }.PerformSweep(rail, shape);

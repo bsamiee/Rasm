@@ -221,11 +221,13 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
                     : null,
             IParameterReferenceOperation { IsImplicit: false, Parameter: { } parameter }
                 when FirstAncestor<IAnonymousFunctionOperation>(read, function => IsSame(function.Symbol, parameter.ContainingSymbol)) is { Symbol.Parameters.Length: 1 } step
-                && ExplicitParent(step) is IDelegateCreationOperation creation
-                && ExplicitParent(creation) is IArgumentOperation { Parameter: { } continuation, Parent: IInvocationOperation call }
+                && DelegateArgument(step) is { Parameter: { } continuation, Parent: IInvocationOperation call }
                 && (call.Instance is not null || continuation.Ordinal > 0) && InAssemblyOf(call.TargetMethod, Prelude) => Receiver(call),
             _ => null,
         };
+
+    internal static IArgumentOperation? DelegateArgument(IOperation function)
+        => ExplicitParent(function) is IDelegateCreationOperation creation ? ExplicitParent(creation) as IArgumentOperation : null;
 
     // --- [RESOURCES]
 

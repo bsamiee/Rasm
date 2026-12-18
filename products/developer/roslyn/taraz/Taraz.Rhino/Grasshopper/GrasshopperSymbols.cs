@@ -86,6 +86,8 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         $"O:{typeof(Parallel).FullName}.{nameof(Parallel.For)}",
         $"O:{typeof(Parallel).FullName}.{nameof(Parallel.ForEach)}",
         $"O:{typeof(Parallel).FullName}.{nameof(Parallel.Invoke)}",
+        "O:System.Threading.Tasks.Parallel.ForAsync",
+        "O:System.Threading.Tasks.Parallel.ForEachAsync",
         $"O:{typeof(ParallelEnumerable).FullName}.{nameof(ParallelEnumerable.AsParallel)}");
 
     internal ImmutableArray<ISymbol> Tokens { get; } = host.Members("P:Grasshopper2.Doc.Solution.Token");

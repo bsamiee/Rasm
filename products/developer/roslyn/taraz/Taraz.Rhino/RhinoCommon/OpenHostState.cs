@@ -16,7 +16,7 @@ file closed record DrawFact(ISymbol Close) {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file sealed class StatePairs(CompilationStart host, RhinoCommonSymbols sdk) {
+file sealed class ClosingPairs(CompilationStart host, RhinoCommonSymbols sdk) {
     internal ImmutableHashSet<ISymbol> Closings { get; } = [with(SymbolEqualityComparer.Default), .. sdk.ClosingMembers.Values];
 
     internal ISymbol? Close(ISymbol? open) => open is not null && sdk.ClosingMembers.TryGetValue(OriginalDeclaration(open), out ISymbol? close) ? close : null;
@@ -48,7 +48,7 @@ file sealed class StatePairs(CompilationStart host, RhinoCommonSymbols sdk) {
             };
 
         return isUndoRecord
-            ? flow.Escapes(open, IsClosed, rejected: (condition, outcome) => DataFlow.UndoState(condition, outcome) is (var value, false) && IsSerialNumber(value))
+            ? flow.Escapes(open, IsClosed, rejected: (condition, outcome) => DataFlow.NonzeroTest(condition, outcome) is (var value, false) && IsSerialNumber(value))
             : IsOneOf(close.ContainingType, sdk.Streams) ? flow.Exits(open, IsClosed, IsNested) : flow.Escapes(open, IsClosed, IsNested);
     }
 
@@ -60,12 +60,12 @@ file sealed class StatePairs(CompilationStart host, RhinoCommonSymbols sdk) {
 
     // --- [CALLBACKS]
 
-    internal bool IsClosedByTaker(DataFlow flow, IOperation open, ISymbol close, EffectSdk effects, CancellationToken token) {
+    internal bool IsClosedByCallee(DataFlow flow, IOperation open, ISymbol close, EffectSdk effects, CancellationToken token) {
         return CallGraph.EnclosingFunction(open) is IAnonymousFunctionOperation lambda && ExplicitParent(lambda) is IDelegateCreationOperation creation
-            && ExplicitParent(creation) is IArgumentOperation { Parameter: { } opening, Parent: IInvocationOperation { TargetMethod: var taker } call } argument
-            && (IsOneOf(taker, effects.EffectLifts) || call.Arguments.Any(other => other != argument && other.Parameter is { } closing && other.Value.DescendantsAndSelf().Any(IsClose)
+            && ExplicitParent(creation) is IArgumentOperation { Parameter: { } opening, Parent: IInvocationOperation { TargetMethod: var callee } call } argument
+            && (IsOneOf(callee, effects.EffectLifts) || call.Arguments.Any(other => other != argument && other.Parameter is { } closing && other.Value.DescendantsAndSelf().Any(IsClose)
                 && (effects.IsReleaseArgument(call, closing) || (SkipConversions(other.Value) is IDelegateCreationOperation
-                    && RunsInOrder(taker, opening.Ordinal, closing.Ordinal, IsOneOf(close.ContainingType, sdk.Streams), token)))));
+                    && RunsInOrder(callee, opening.Ordinal, closing.Ordinal, IsOneOf(close.ContainingType, sdk.Streams), token)))));
 
         bool IsClose(IOperation step)
             => IsSame(TargetSymbol(step), close) && (IsSameReceiver(flow, CallGraph.Instance(open), CallGraph.Instance(step))
@@ -101,7 +101,7 @@ file sealed class StatePairs(CompilationStart host, RhinoCommonSymbols sdk) {
         && IsSame(argument.Parameter.ContainingSymbol, method);
 }
 
-file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, RhinoCommonSymbols sdk, StatePairs pairs) : ScopeAnalyzer<DrawFact, SymbolAnalysisContext> {
+file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, RhinoCommonSymbols sdk, ClosingPairs pairs) : ScopeAnalyzer<DrawFact, SymbolAnalysisContext> {
     internal override bool ReadsBlocks => true;
 
     protected override IEnumerable<DrawFact> Facts(OperationBlockAnalysisContext block)
@@ -118,7 +118,7 @@ file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, 
             .. from call in calls
                from close in new[] { pairs.Close(call.TargetMethod) }.OfType<ISymbol>()
                where pairs.IsDrawCall(call, method, flow, sdk.BeforeDraw) && pairs.Leaks(flow, call, close)
-               select new DrawFact.Push(close, !flow.Exits(entry, step => step.Syntax == call.Syntax), StatePairs.Finding(call, call.TargetMethod, close)),
+               select new DrawFact.Push(close, !flow.Exits(entry, step => step.Syntax == call.Syntax), ClosingPairs.Finding(call, call.TargetMethod, close)),
             .. from pops in calls
                    .Where(call => pairs.Closings.Contains(OriginalDeclaration(call.TargetMethod)) && pairs.IsDrawCall(call, method, flow, sdk.AfterDraw))
                    .GroupBy(static call => OriginalDeclaration(call.TargetMethod), SymbolEqualityComparer.Default)
@@ -141,7 +141,7 @@ file sealed class ConduitState(CompilationStart host, INamedTypeSymbol conduit, 
            select push.Finding;
 }
 
-file sealed class EffectSteps(EffectSdk effects, StatePairs pairs, DataFlow flow) {
+file sealed class EffectSteps(EffectSdk effects, ClosingPairs pairs, DataFlow flow) {
     internal static (IOperation Earlier, IOperation Later)? Sequence(IOperation operation, EffectSdk effects)
         => SkipConversions(operation) switch {
             ITranslatedQueryOperation { Operation: var query } => Sequence(query, effects),
@@ -191,8 +191,8 @@ file sealed class EffectSteps(EffectSdk effects, StatePairs pairs, DataFlow flow
            from member in new[] { TargetSymbol(open) }.OfType<ISymbol>()
            from close in new[] { pairs.Close(member) }.OfType<ISymbol>()
            from end in HostCalls(release)
-           where IsSame(TargetSymbol(end), close) && StatePairs.IsSameReceiver(flow, CallGraph.Instance(open), CallGraph.Instance(end))
-           select StatePairs.Finding(site, member, close);
+           where IsSame(TargetSymbol(end), close) && ClosingPairs.IsSameReceiver(flow, CallGraph.Instance(open), CallGraph.Instance(end))
+           select ClosingPairs.Finding(site, member, close);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -202,14 +202,14 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
         EffectSdk effects = host.Table(static start => new EffectSdk(start));
-        StatePairs pairs = new(host, sdk);
+        ClosingPairs pairs = new(host, sdk);
 
         IOperation? OpenedState(IOperation operation, ISymbol container, DataFlow flow)
             => operation switch {
                 IInvocationOperation call => pairs.IsDrawCall(call, container, flow, sdk.BeforeDraw) ? null : call,
                 IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } property when write.Target == operation
                     && flow.ReachingDefinitions(write.Value) is { IsEmpty: false } origins && origins.All(static origin => origin.ConstantValue is { HasValue: true, Value: false })
-                    && !flow.Guarded(write, (condition, outcome) => !outcome && StatePairs.IsRead(flow, property, condition)) => write,
+                    && !flow.Guarded(write, (condition, outcome) => !outcome && ClosingPairs.IsRead(flow, property, condition)) => write,
                 _ => null,
             };
 
@@ -224,7 +224,9 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
             bool ProvesNull(IOperation condition, bool outcome)
                 => condition switch {
                     IIsNullOperation { Operand: var tested } => outcome && IsEncoder(tested),
-                    IIsPatternOperation { Value: var tested, Pattern: var pattern } => IsUnmatched(pattern, outcome) && IsEncoder(tested),
+                    IConstantPatternOperation { Value: var constant } pattern => outcome && IsNullConstant(constant) && MatchedValue(pattern) is { } tested && IsEncoder(tested),
+                    (IDeclarationPatternOperation or ITypePatternOperation or IRecursivePatternOperation) and IPatternOperation pattern
+                        => !outcome && MatchedValue(pattern) is { } tested && IsEncoder(tested),
                     _ => DataFlow.Compared(condition, []) is (var left, var right, var equal) && outcome == equal
                         && ((IsNullConstant(left) && IsEncoder(right)) || (IsNullConstant(right) && IsEncoder(left))),
                 };
@@ -236,9 +238,9 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
             new AnalyzerAction.MemberReference([.. sdk.ClosingMembers.Keys], (operation, analysis)
                 => TargetSymbol(operation) is { } member && pairs.Close(member) is { } close
                     && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && OpenedState(operation, analysis.ContainingSymbol, flow) is { } open && !pairs.IsClosedByTaker(flow, operation, close, effects, analysis.CancellationToken)
+                    && OpenedState(operation, analysis.ContainingSymbol, flow) is { } open && !pairs.IsClosedByCallee(flow, operation, close, effects, analysis.CancellationToken)
                     && ((IsOneOf(member, sdk.UndoRecords) && open is IInvocationOperation call && IsResultDiscarded(call)) || pairs.Leaks(flow, open, close))
-                    ? [StatePairs.Finding(open, member, close)]
+                    ? [ClosingPairs.Finding(open, member, close)]
                     : []),
             new AnalyzerAction.NamedType(type => sdk.Conduit is { } conduit && InheritsFrom(type, conduit) ? new ConduitState(host, type, sdk, pairs) : null),
             new AnalyzerAction.MemberReference([.. effects.Sequences, .. effects.Binds], (operation, analysis)
@@ -249,15 +251,8 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
             new AnalyzerAction.MemberReference(sdk.Encoders, (operation, analysis)
                 => operation is IInvocationOperation or IPropertyReferenceOperation && TargetSymbol(operation) is { } member && sdk.EndEncoding is { } end
                     && IsUnended(operation, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
-                    ? [StatePairs.Finding(operation, member, end)]
+                    ? [ClosingPairs.Finding(operation, member, end)]
                     : []),
         ];
     }
-
-    private static bool IsUnmatched(IPatternOperation pattern, bool outcome)
-        => pattern switch {
-            INegatedPatternOperation { Pattern: var negated } => IsUnmatched(negated, !outcome),
-            IConstantPatternOperation => outcome,
-            _ => !outcome,
-        };
 }

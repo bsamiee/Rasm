@@ -23,4 +23,4 @@ string unit = settings.GetString("unit", "mm");
 PersistentSettings? panel = settings.TryGetChild("panel", out PersistentSettings found) ? found : null;
 ```
 
-Reads inside a `try` block with an unconditional `KeyNotFoundException` handler handle missing keys.
+Reads inside a `try` block with an unconditional handler of `KeyNotFoundException` or a base type of it, `Exception` included, handle missing keys.

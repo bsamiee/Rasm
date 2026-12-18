@@ -31,10 +31,8 @@ internal sealed partial class CompilationStart {
 
     internal ImmutableArray<ISymbol> Members(MemberRole role)
         => Members([
-            .. Table(static host => (
-                from row in host.Rows("MemberRoles")
-                where (row is [_, var name] && Enum.IsDefined(typeof(MemberRole), name)) || !host._symbols.GetOrAdd(string.Join(";", row), static _ => []).IsEmpty
-                select row).ToLookup(static row => row[1], static row => row[0], StringComparer.Ordinal))[role.ToString()],
+            .. Table(static host => host.Rows("MemberRoles").Where(static row => row is [_, var name] && Enum.IsDefined(typeof(MemberRole), name))
+                .ToLookup(static row => row[1], static row => row[0], StringComparer.Ordinal))[role.ToString()],
         ]);
 
     internal IEnumerable<ImmutableArray<string>> Rows(string table)

@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -14,84 +13,61 @@ namespace Taraz;
 
 [InterpolatedStringHandler]
 internal readonly ref struct Rewrite(int literalLength, int formattedCount) {
-    private readonly StringBuilder _text = new(literalLength + formattedCount);
+    private readonly ImmutableArray<Edit>.Builder _pieces = ImmutableArray.CreateBuilder<Edit>(formattedCount + Math.Min(literalLength, formattedCount + 1));
 
-    private readonly ImmutableArray<Location>.Builder _operands = ImmutableArray.CreateBuilder<Location>(formattedCount);
+    public void AppendLiteral(string text) => _pieces.Add(new(Location.None, text, []));
 
-    private readonly ImmutableArray<ISymbol>.Builder _members = ImmutableArray.CreateBuilder<ISymbol>();
+    public void AppendFormatted(SyntaxNode operand) => _pieces.Add(Operand(operand.GetLocation()));
 
-    private readonly ImmutableArray<ITypeSymbol>.Builder _types = ImmutableArray.CreateBuilder<ITypeSymbol>();
+    public void AppendFormatted(IOperation operand) => _pieces.Add(Operand(operand.Syntax.GetLocation()));
 
-    public void AppendLiteral(string text) => _text.Append(text);
+    public void AppendFormatted(SyntaxToken token) => _pieces.Add(Operand(token.GetLocation()));
 
-    public void AppendFormatted(SyntaxNode operand) => AppendOperand(operand.GetLocation());
+    public void AppendFormatted(Location operand) => _pieces.Add(Operand(operand));
 
-    public void AppendFormatted(IOperation operand) => AppendOperand(operand.Syntax.GetLocation());
+    public void AppendFormatted(IArgumentOperation argument) => _pieces.Add(Argument(argument, argument.Parameter));
 
-    public void AppendFormatted(SyntaxToken token) => AppendOperand(token.GetLocation());
+    public void AppendFormatted((IArgumentOperation Argument, IParameterSymbol Target) pair) => _pieces.Add(Argument(pair.Argument, pair.Target));
 
-    public void AppendFormatted(Location operand) => AppendOperand(operand);
+    public void AppendFormatted(ITypeSymbol type) => _pieces.Add(TypeName(type));
 
-    public void AppendFormatted(IArgumentOperation argument) => AppendArgument(argument, argument.Parameter);
+    public void AppendFormatted(ISymbol member) => _pieces.Add(Name(member));
 
-    public void AppendFormatted((IArgumentOperation Argument, IParameterSymbol Target) pair) => AppendArgument(pair.Argument, pair.Target);
-
-    public void AppendFormatted(ITypeSymbol type) {
-        _text.Append(Edit.Type);
-        _types.Add(type);
-    }
-
-    public void AppendFormatted(IEnumerable<IArgumentOperation> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<IArgumentOperation> items, string? format) => _pieces.Add(Join(items.Select(static item => Argument(item, item.Parameter)), format));
 
     public void AppendFormatted(IEnumerable<(IArgumentOperation Argument, IParameterSymbol Target)> items, string? format)
-        => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+        => _pieces.Add(Join(items.Select(static item => Argument(item.Argument, item.Target)), format));
 
-    public void AppendFormatted(IEnumerable<ITypeSymbol> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<ITypeSymbol> items, string? format) => _pieces.Add(Join(items.Select(TypeName), format));
 
-    public void AppendFormatted(IEnumerable<ISymbol> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<ISymbol> items, string? format) => _pieces.Add(Join(items.Select(Name), format));
 
-    public void AppendFormatted(IEnumerable<IOperation> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<IOperation> items, string? format) => _pieces.Add(Join(items.Select(static item => Operand(item.Syntax.GetLocation())), format));
 
-    public void AppendFormatted(IEnumerable<SyntaxNode> items, string? format) => Join(items, format, static (rewrite, item) => rewrite.AppendFormatted(item));
+    public void AppendFormatted(IEnumerable<SyntaxNode> items, string? format) => _pieces.Add(Join(items.Select(static item => Operand(item.GetLocation())), format));
 
-    public void AppendFormatted(ISymbol member) => AppendName(member);
-
-    private delegate void Appender<in T>(Rewrite rewrite, T item);
-
-    private void Join<T>(IEnumerable<T> items, string? separator, Appender<T> append) {
-        using IEnumerator<T> values = items.GetEnumerator();
-        if (!values.MoveNext()) return;
-
-        append(this, values.Current);
-        string? delimiter = separator is [.., var last] && last is not '.' && char.GetUnicodeCategory(last) is not UnicodeCategory.OpenPunctuation ? separator + " " : separator;
-        while (values.MoveNext()) {
-            _text.Append(delimiter);
-            append(this, values.Current);
-        }
-    }
-
-    internal Edit ToEdit(Location target) => new(target, _text.ToString(), _operands.ToImmutable()) { Members = _members.ToImmutable(), Types = _types.ToImmutable() };
-
-    private void AppendOperand(Location operand) {
-        _text.Append(Edit.Operand);
-        _operands.Add(operand);
-    }
-
-    private void AppendArgument(IArgumentOperation argument, IParameterSymbol? target) {
-        if (argument.Syntax is not ArgumentSyntax { NameColon: { } name } syntax || target is null || IsSame(argument.Parameter, target)) {
-            AppendOperand(argument.Syntax is ArgumentSyntax ? argument.Syntax.GetLocation() : argument.Value.Syntax.GetLocation());
-            return;
-        }
-
-        AppendName(target);
-        AppendOperand(Location.Create(syntax.SyntaxTree, TextSpan.FromBounds(name.Name.Span.End, syntax.Span.End)));
-    }
+    internal Edit ToEdit(Location target) => Join(_pieces, separator: null) with { Target = target };
 
     internal static string Identifier(ISymbol member) => SyntaxFacts.GetKeywordKind(member.Name) is SyntaxKind.None ? member.Name : "@" + member.Name;
 
-    private void AppendName(ISymbol member) {
-        _text.Append(Identifier(member));
-        _members.Add(member);
+    private static Edit Operand(Location operand) => new(Location.None, Edit.Operand.ToString(), [operand]);
+
+    private static Edit TypeName(ITypeSymbol type) => new(Location.None, Edit.Type.ToString(), []) { Types = [type] };
+
+    private static Edit Name(ISymbol member) => new(Location.None, Identifier(member), []) { Members = [member] };
+
+    private static Edit Argument(IArgumentOperation argument, IParameterSymbol? target)
+        => argument.Syntax is ArgumentSyntax { NameColon: { } name } syntax && target is not null && !IsSame(argument.Parameter, target)
+            ? Join([Name(target), Operand(Location.Create(syntax.SyntaxTree, TextSpan.FromBounds(name.Name.Span.End, syntax.Span.End)))], separator: null)
+            : Operand((argument.Syntax as ArgumentSyntax ?? argument.Value.Syntax).GetLocation());
+
+    private static Edit Join(IEnumerable<Edit> pieces, string? separator) {
+        ImmutableArray<Edit> parts = [.. pieces];
+        string? delimiter = separator is [.., var last] && last is not '.' && char.GetUnicodeCategory(last) is not UnicodeCategory.OpenPunctuation ? separator + " " : separator;
+        return new(Location.None, string.Join(delimiter, parts.Select(static part => part.Text)), [.. parts.SelectMany(static part => part.Operands)]) {
+            Members = [.. parts.SelectMany(static part => part.Members)],
+            Types = [.. parts.SelectMany(static part => part.Types)],
+        };
     }
 }
 
@@ -158,17 +134,12 @@ internal sealed class Draft(SyntaxTree source, ImmutableArray<Edit> edits, Seman
 
     private ImmutableArray<(Location Source, TextSpan Edited)> Copies => field.IsDefault ? field = [.. Edits.SelectMany(CopiesOf)] : field;
 
-    private IEnumerable<(Location Source, TextSpan Edited)> CopiesOf(Edit edit) {
-        int offset = EditedSpan(edit).Start;
-        int index = 0;
-        foreach (char character in edit.Text) {
-            if (character is Edit.Operand) {
-                Location operand = edit.Operands[index++];
-                yield return (operand, new(offset, operand.SourceSpan.Length));
-                offset += operand.SourceSpan.Length;
-            } else offset++;
-        }
-    }
+    private IEnumerable<(Location Source, TextSpan Edited)> CopiesOf(Edit edit)
+        => edit.Text.Split(Edit.Operand).Zip(edit.Operands, static (literal, operand) => (Literal: literal, Operand: operand))
+            .Aggregate((End: EditedSpan(edit).Start, Copies: ImmutableArray<(Location Source, TextSpan Edited)>.Empty), static (copied, row) => (
+                copied.End + row.Literal.Length + row.Operand.SourceSpan.Length,
+                copied.Copies.Add((row.Operand, new TextSpan(copied.End + row.Literal.Length, row.Operand.SourceSpan.Length)))))
+            .Copies;
 
     internal bool HasWholeOperands(Edit edit)
         => Copies.Where(copy => EditedSpan(edit).Contains(copy.Edited)).All(copy =>
@@ -211,9 +182,9 @@ internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode B
         int container = path.Select(static (pair, index) => CanSpeculate(pair.Before) && CanSpeculate(pair.After) ? index : -1).DefaultIfEmpty(-1).Max();
         return path.IsEmpty ? null : new(
             draft, edit, container < 0 ? path : [.. path.Take(container + 1)],
-            container < 0 && edit.Text is "" ? null
-                : (container < 0 ? null : SpeculativeModel(draft.Model, path[container].Before.SpanStart, path[container].After))
-                    ?? draft.EditedModel);
+            container < 0
+                ? edit.Text is "" ? null : draft.EditedModel
+                : SpeculativeModel(draft.Model, path[container].Before.SpanStart, path[container].After) ?? draft.EditedModel);
     }
 
     private static ImmutableArray<(SyntaxNode Before, SyntaxNode After)> ReplacementPath(Draft draft, Edit edit)

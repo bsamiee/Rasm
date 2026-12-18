@@ -87,8 +87,8 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor LoadedPlugInId = Create(
         "TRZ2026", nameof(Rhino.RhinoCommon),
-        "A successful path load can leave the plug-in ID empty",
-        "Validate `{0}` or recover it through `PlugIn.IdFromPath` because the path load can succeed with an empty ID",
+        "Plug-in ID from a path load used untested, test it first",
+        "`{0}` can be `Guid.Empty` after a successful path load, test it or read the ID with `PlugIn.IdFromPath`",
         "The path overload initializes its output to `Guid.Empty`. Test the returned ID or resolve the path before returning the ID as proof of a " +
         "successful load. Equality checks can use operators or `Guid.Equals`.");
 
@@ -167,7 +167,7 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor UnrecordedEdit = Create(
         "TRZ2042", nameof(Rhino.RhinoCommon),
         "Record document edits made from viewport controls",
-        "No undo record is evident for `{0}` from `{1}`, edit inside `OnRunCommand` or record the change on the target document",
+        "`{0}` edits the document from `{1}` with no undo record, edit inside `OnRunCommand` or record the change on the target document",
         "Viewport input handlers run outside commands. Rhino records edits inside a command or an active undo record on the edited document. Use " +
         "`RhinoDocUndoRecord` or pair `BeginUndoRecord` and `EndUndoRecord` around the write. `BeginUndoRecord` returns zero when it opens no record.",
         [WellKnownDiagnosticTags.CompilationEnd]);
@@ -232,14 +232,14 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor ActiveCountBound = Create(
         "TRZ2052", nameof(Rhino.RhinoCommon),
-        "Table indexes bounded by a count without deleted entries",
+        "Table index bounded by `ActiveCount`, bound it by `Count`",
         "`{0}` leaves out deleted entries that keep their index, and `{1}` reads by index, bound the index with `Count` and test `IsDeleted`",
         "Deleted table entries keep their index. `ActiveCount` is the number of remaining entries, so an index bounded by it misses the " +
         "last entries once one is deleted.");
 
     public static readonly DiagnosticDescriptor UnpassedOptions = Create(
         "TRZ2053", nameof(Rhino.RhinoCommon),
-        "File options set and never passed",
+        "File options set and never passed, pass them to the import or export",
         "`{0}` sets file options that no call receives, pass `{0}.ToDictionary()` to the import or export",
         "File options take effect through the dictionary an import or export receives. A call with the path alone never reads them.");
 
@@ -280,8 +280,8 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor PlatformTwin = Create(
         "TRZ2203", nameof(Rhino.Eto),
-        "Use platform font metrics, keyboard modifiers and redraw scheduling",
-        "For `{0}`, use `{1}` because {2}",
+        "Platform behavior written by hand, call the Grasshopper member",
+        "`{0}` misses what `{1}` handles, call `{1}`, as {2}",
         "`HasCommand` and `IsControl` implement specific platform modifier selections. A physical Control key test can be intentional. " +
         "Measure Grasshopper fonts in logical pixels and schedule redraws through Grasshopper during a solution.");
 
@@ -348,7 +348,7 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor UnitScalingResult = Create(
         "TRZ2308", nameof(Rhino.Grasshopper),
-        "The scale is applied only when it equals one",
+        "Unit scale applied only when it equals one, apply it on every path",
         "`{0}` guards multiplication by a factor known to equal one, apply the factor for non-unit scales",
         "Both installed `GetUnitScaling` overloads return true when the factor equals one. The Boolean result is useful for testing identity. Apply the " +
         "factor unconditionally or in the non-identity branch.");

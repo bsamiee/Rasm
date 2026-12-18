@@ -325,13 +325,7 @@ public sealed class StatementRule() : CompilationStartAnalyzer(Descriptors.State
                 ImmutableArray<IOperation> steps = [
                     .. from declaration in (definition.PartialImplementationPart ?? definition).DeclaringSyntaxReferences
                        where definition.ReturnsVoid && IsNonVirtual(definition)
-                       from body in new[] {
-                           host.Operation(declaration.GetSyntax(token), token) switch {
-                               IMethodBodyOperation { BlockBody: var block, ExpressionBody: var expression } => block ?? expression,
-                               ILocalFunctionOperation { Body: var block } => block,
-                               _ => null,
-                           },
-                       }.OfType<IBlockOperation>()
+                       from body in new[] { Ownership.Block(host.Operation(declaration.GetSyntax(token), token)) }.OfType<IBlockOperation>()
                        from statement in body.Descendants().OfType<IExpressionStatementOperation>()
                        where ContainingBody(statement) == ContainingBody(body)
                        select SkipConversions(statement.Operation),

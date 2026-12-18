@@ -25,7 +25,7 @@ file sealed record ParameterSegment((int Start, bool IsExact) Position, Paramete
 // --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk) {
-    private readonly ConcurrentDictionary<IParameterSymbol, ParameterLayout> _layouts = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<IParameterSymbol, Lazy<ParameterLayout>> _layouts = new(SymbolEqualityComparer.Default);
 
     private readonly INamedTypeSymbol? _access = host.Type("T:Grasshopper2.Parameters.Access");
 
@@ -39,7 +39,7 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
 
     private readonly ImmutableArray<ISymbol> _accessOverrides = host.Members("O:Grasshopper2.Parameters.AbstractParameter.OverrideAccess");
 
-    internal ParameterLayout LayoutOf(IParameterSymbol adder, CancellationToken token) => _layouts.GetOrAdd(adder, entry => Compute(entry, [], token));
+    internal ParameterLayout LayoutOf(IParameterSymbol adder, CancellationToken token) => _layouts.GetOrAdd(adder, entry => new Lazy<ParameterLayout>(() => Compute(entry, [], token))).Value;
 
     private ParameterLayout Compute(IParameterSymbol adder, ImmutableArray<ISymbol> callers, CancellationToken token)
         => !IsOneOf(adder, callers) && adder.ContainingSymbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(token) is { } syntax
@@ -163,21 +163,24 @@ public sealed class MutatedInputRule() : CompilationStartAnalyzer(Descriptors.Mu
 
         return grasshopper.DataAccess is not null && rhino.Geometry is { } geometry ? [
             new AnalyzerAction.MemberReference([.. rhino.GeometryEdits, .. rhino.ComponentEdits], (operation, analysis)
-                => operation is IInvocationOperation { Instance: { } receiver, TargetMethod.Name: var name } ? Mutation(operation, receiver, name, analysis) : []),
+                => operation is IInvocationOperation { Instance: { } receiver } ? Mutation(operation, receiver, analysis) : []),
             new AnalyzerAction.Operation([OperationKind.PropertyReference], (operation, analysis)
                 => operation is IPropertyReferenceOperation { Instance: { } receiver, Property: var property } && InAssemblyOf(property, geometry) && IsWrite(operation)
                     && (InheritsFrom(receiver.Type, geometry) || IsOneOf(property.ContainingType, rhino.Components) || (morph is not null && InheritsFrom(receiver.Type, morph)))
-                        ? Mutation(operation, receiver, property.IsIndexer ? property.ContainingType.Name : property.Name, analysis)
+                        ? Mutation(operation, receiver, analysis)
                         : []),
         ] : [];
 
-        IEnumerable<Diagnostic> Mutation(IOperation operation, IOperation receiver, string member, OperationAnalysisContext analysis) {
+        IEnumerable<Diagnostic> Mutation(IOperation operation, IOperation receiver, OperationAnalysisContext analysis) {
             DataFlow flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
             return flow.ReachingDefinitions(receiver, step => Container(step, flow)).Select(origin => origin switch {
                 IArgumentOperation { Parameter.RefKind: RefKind.Out, Parent: IInvocationOperation { TargetMethod: var read } } when HasContract(read, reads) => read,
                 IInvocationOperation { TargetMethod: var conversion } when IsOneOf(conversion, morphs) => conversion,
                 _ => null,
-            }).OfType<IMethodSymbol>().Take(1).Select(source => Diagnostic.Create(Descriptors.MutatedInput, NameLocation(operation), member, source.Name));
+            }).OfType<IMethodSymbol>().Take(1).Select(source => Diagnostic.Create(Descriptors.MutatedInput, NameLocation(operation), TargetSymbol(operation) switch {
+                IPropertySymbol { IsIndexer: true } indexer => indexer.ContainingType.Name,
+                var member => member?.Name,
+            }, source.Name));
         }
 
         IOperation? Container(IOperation value, DataFlow flow)

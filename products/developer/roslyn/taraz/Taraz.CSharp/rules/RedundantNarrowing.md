@@ -1,6 +1,6 @@
 # [TRZ1007]
 
-Redundant `As` or downcast operator, delete the narrowing.
+`As`, `+`, or `>> lower` narrowing a carrier to itself, delete it.
 
 Expression trees and callers capturing source text can observe a narrowing even when its result type stays unchanged.
 

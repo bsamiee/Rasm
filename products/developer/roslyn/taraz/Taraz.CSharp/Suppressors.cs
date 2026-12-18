@@ -70,12 +70,7 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.Nes
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StaticContractSuppressor() : RuleSuppressor(Descriptors.StaticContract) {
     private protected override bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, SuppressionAnalysisContext context)
-        => DeclaredSymbol(diagnostic, context) switch {
-            IMethodSymbol { IsStatic: true } method => method.ExplicitInterfaceImplementations.Any(static contract => contract.IsAbstract),
-            IPropertySymbol { IsStatic: true } property => property.ExplicitInterfaceImplementations.Any(static contract => contract.IsAbstract),
-            IEventSymbol { IsStatic: true } notification => notification.ExplicitInterfaceImplementations.Any(static contract => contract.IsAbstract),
-            _ => false,
-        };
+        => DeclaredSymbol(diagnostic, context) is { IsStatic: true } member && ImplementedInterfaceMembers(member).Any(static contract => contract.IsAbstract);
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

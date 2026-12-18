@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Taraz.Rhino.RhinoCommon;
 
 namespace Taraz.Rhino.Eto;
 
@@ -10,7 +11,7 @@ namespace Taraz.Rhino.Eto;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ModifiedKeyRule() : CompilationStartAnalyzer(Descriptors.ModifiedKey) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ImmutableArray<ISymbol> equalities = host.Members($"M:{typeof(object).FullName}.{nameof(Equals)}({typeof(object).FullName})");
+        ImmutableArray<ISymbol> equalities = host.Table(static host => new RhinoCommonSymbols(host)).Equalities;
         return host.Members("F:Eto.Forms.Keys.KeyMask") is [IFieldSymbol { ConstantValue: int mask }] ? [
             new AnalyzerAction.MemberReference(host.Members("P:Eto.Forms.KeyEventArgs.Key", "P:Eto.Forms.KeyMonitorEventArgs.Key"), (operation, analysis)
                 => operation is IPropertyReferenceOperation { Property: var property } && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow

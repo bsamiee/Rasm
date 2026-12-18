@@ -195,8 +195,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
         internal IMethodSymbol? ForwardedSibling(IMethodSymbol method, CancellationToken token)
             => _forwardedSiblings.GetOrAdd(method.OriginalDefinition, declaration => (
                 from reference in declaration.DeclaringSyntaxReferences
-                let body = host.Operation(reference.GetSyntax(token), token) as IMethodBodyOperation
-                select body?.BlockBody ?? body?.ExpressionBody)
+                select Ownership.Block(host.Operation(reference.GetSyntax(token), token)))
                 .OfType<IBlockOperation>().Select(body => TestedTryMethod(body, declaration)).OfType<IMethodSymbol>().FirstOrDefault());
 
         private IMethodSymbol? RefusedSibling(IOperation operation, IMethodSymbol method, OperationAnalysisContext analysis)

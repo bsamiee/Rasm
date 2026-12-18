@@ -25,9 +25,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
     private static IEnumerable<IOperation> EnclosingFunctions(IOperation operation)
         => Iterate(operation.Parent, static ancestor => ancestor.Parent).Where(static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation);
 
-    private static IOperation OutermostFunction(IOperation operation, IOperation? scope)
-        => Iterate(operation, static ancestor => ancestor.Parent).TakeWhile(ancestor => ancestor != scope)
-            .LastOrDefault(static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation) ?? operation;
+    private static IOperation OutermostFunction(IOperation operation, IOperation? scope) => EnclosingFunctions(operation).TakeWhile(function => function != scope).LastOrDefault() ?? operation;
 
     private static bool IsDeclaredIn(ISymbol variable, IOperation function)
         => ContainingSymbols(variable).Any(scope => IsSame(scope, function switch {
@@ -126,9 +124,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
             => operation is IInvocationOperation { TargetMethod: var method } call
                 && IsCombinator(method)
                     ? FirstWrites(
-                        from argument in call.Arguments
-                        where argument.Parameter?.Type.TypeKind is TypeKind.Delegate
-                        from callback in Bodies(argument, analysis)
+                        from callback in Bodies(call, analysis)
                         from write in Writes(callback)
                         where IsReadAfter(write, callback, call, analysis) && !IsReadInRecovery(write, call, analysis.CancellationToken)
                             && !IsReturnedSeparately(write.Variable, callback, call, analysis) && !IsStateOfType(write.Variable, analysis)
@@ -156,9 +152,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 => part is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var degree }, Value.ConstantValue: { HasValue: true, Value: 1 } }
                     && IsOneOf(degree, _degrees))
                     ? FirstWrites(
-                        from argument in call.Arguments
-                        where argument.Parameter?.Type.TypeKind is TypeKind.Delegate
-                        from callback in Bodies(argument, analysis)
+                        from callback in Bodies(call, analysis)
                         where !callback.Descendants().OfType<IInvocationOperation>()
                             .Any(step => IsOneOf(step.TargetMethod.ContainingType, _locks) || IsOneOf(step.Instance?.Type, _locks))
                         from write in callback.Descendants()
@@ -211,15 +205,19 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 && (work.TypeKind is TypeKind.Delegate || _package.IsEffect(work)) && HasNoValue(consumer.ReturnType)
                 && !IsCombinator(consumer) && !InAssemblyOf(consumer, _package.Option))?.Syntax;
 
-        private IEnumerable<IOperation> Bodies(IArgumentOperation argument, OperationAnalysisContext analysis)
-            => (SkipConversions(argument.Value) is IDelegateCreationOperation { Target: var target }
-                ? [target] : host.Flow(argument, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(argument.Value))
-                .SelectMany(origin => origin switch {
-                    IAnonymousFunctionOperation => [origin],
-                    IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction } local }
-                        => Root(argument).Descendants().Where(operation => operation is ILocalFunctionOperation { Symbol: var function } && IsSame(function, local)),
-                    _ => [],
-                });
+        private IEnumerable<IOperation> Bodies(IInvocationOperation call, OperationAnalysisContext analysis)
+            => from argument in call.Arguments
+               where argument.Parameter?.Type.TypeKind is TypeKind.Delegate
+               from origin in SkipConversions(argument.Value) is IDelegateCreationOperation { Target: var target }
+                   ? [target]
+                   : host.Flow(argument, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(argument.Value)
+               from body in origin switch {
+                   IAnonymousFunctionOperation => [origin],
+                   IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction } local }
+                       => Root(call).Descendants().Where(operation => operation is ILocalFunctionOperation { Symbol: var function } && IsSame(function, local)),
+                   _ => [],
+               }
+               select body;
 
         private IEnumerable<(IOperation Write, ISymbol Variable, IOperation? Receiver)> Writes(IOperation callback)
             => from operation in callback.Descendants()

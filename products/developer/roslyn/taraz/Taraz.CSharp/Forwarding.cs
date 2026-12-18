@@ -386,8 +386,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         private static ExpressionSyntax? ReturnedExpression(SyntaxNode? declaration)
             => declaration switch {
                 VariableDeclaratorSyntax { Initializer.Value: var value } => value,
-                MethodDeclarationSyntax { ExpressionBody.Expression: var value } => value,
-                MethodDeclarationSyntax { Body: var block } => ReturnedExpression(block),
+                MethodDeclarationSyntax method => method.ExpressionBody?.Expression ?? ReturnedExpression(method.Body),
                 PropertyDeclarationSyntax { ExpressionBody.Expression: var value } => value,
                 IndexerDeclarationSyntax { ExpressionBody.Expression: var value } => value,
                 BasePropertyDeclarationSyntax { AccessorList.Accessors: [{ RawKind: (int)SyntaxKind.GetAccessorDeclaration } getter] }

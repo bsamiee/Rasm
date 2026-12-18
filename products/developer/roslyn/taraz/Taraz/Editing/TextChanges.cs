@@ -57,15 +57,10 @@ internal static class TextChanges {
 
     // --- [COMPOSITION]
 
-    internal static ImmutableArray<Edit> Merge(IEnumerable<ImmutableArray<Edit>> groups, CancellationToken token) {
-        ImmutableArray<Edit>.Builder accepted = ImmutableArray.CreateBuilder<Edit>();
-        foreach (ImmutableArray<Edit> group in groups) {
-            token.ThrowIfCancellationRequested();
-            if (!group.Any(edit => accepted.Any(other => Conflict(edit, group, other, accepted, token)))) accepted.AddRange(group);
-        }
-
-        return CombineRemovals(accepted.ToImmutable(), token);
-    }
+    internal static ImmutableArray<Edit> Merge(IEnumerable<ImmutableArray<Edit>> groups, CancellationToken token)
+        => CombineRemovals(groups.Aggregate(ImmutableArray<Edit>.Empty, (accepted, group) => token.IsCancellationRequested ? throw new OperationCanceledException(token)
+            : group.Any(edit => accepted.Any(other => Conflict(edit, group, other, accepted, token))) ? accepted
+            : accepted.AddRange(group)), token);
 
     internal static ImmutableArray<TextChange> ToTextChanges(SyntaxTree tree, ImmutableArray<Edit> edits, CancellationToken token) {
         ILookup<SyntaxTree, Edit> byTree = edits.ToLookup(static edit => edit.Target.SourceTree!);
@@ -110,7 +105,7 @@ internal static class TextChanges {
     internal static bool Overlap(Location left, Location right)
         => left == right || Contains(left, right) || Contains(right, left) || (left.SourceTree == right.SourceTree && left.SourceSpan.OverlapsWith(right.SourceSpan));
 
-    private static bool Conflict(Edit edit, ImmutableArray<Edit> group, Edit other, ImmutableArray<Edit>.Builder accepted, CancellationToken token)
+    private static bool Conflict(Edit edit, ImmutableArray<Edit> group, Edit other, ImmutableArray<Edit> accepted, CancellationToken token)
         => Overlap(edit.Target, other.Target) && !(IsRemoval(edit) && IsRemoval(other))
             && (edit.Target == other.Target || (!(Contains(edit.Target, other.Target) && IsInsideOperand(other, group, token))
             && !(Contains(other.Target, edit.Target) && IsInsideOperand(edit, accepted, token))));
@@ -123,39 +118,12 @@ internal static class TextChanges {
             .. edits.Where(IsRemoval).GroupBy(static edit => edit.Target.SourceTree!).SelectMany(tree => CombineAdjacent(tree, token)),
         ];
 
-    private static IEnumerable<Edit> CombineAdjacent(IGrouping<SyntaxTree, Edit> tree, CancellationToken token) {
-        using IEnumerator<TextSpan> spans = tree.Select(static edit => edit.Target.SourceSpan).OrderBy(static span => span).GetEnumerator();
-        if (!spans.MoveNext()) yield break;
-
-        TextSpan run = spans.Current;
-        TextSpan first = run;
-        Edit RemoveRun() {
-            if (first == run) return new(Location.Create(tree.Key, run), "", []);
-
-            SyntaxNode root = tree.Key.GetRoot(token);
-            SourceText text = tree.Key.GetText(token);
-            int start = run.Start;
-            int end = run.End;
-            while (start < end && char.IsWhiteSpace(text[start])) start++;
-            while (end > start && char.IsWhiteSpace(text[end - 1])) end--;
-            TextSpan removal = end > start ? RemovalSpan(root.FindToken(start), root.FindToken(end - 1), token) : run;
-            return new(Location.Create(tree.Key, removal.Contains(run) && !root.DescendantTrivia(removal).Any(trivia =>
-                !run.Contains(trivia.Span) && trivia.Kind() is not (SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia)) ? removal : run), "", []);
-        }
-
-        while (spans.MoveNext()) {
-            token.ThrowIfCancellationRequested();
-            if (spans.Current.Start > run.End) {
-                yield return RemoveRun();
-                run = spans.Current;
-                first = run;
-            } else {
-                run = TextSpan.FromBounds(run.Start, Math.Max(run.End, spans.Current.End));
-            }
-        }
-
-        yield return RemoveRun();
-    }
+    private static IEnumerable<Edit> CombineAdjacent(IGrouping<SyntaxTree, Edit> tree, CancellationToken token)
+        => tree.Select(static edit => edit.Target.SourceSpan).OrderBy(static span => span)
+            .Aggregate(ImmutableArray<(TextSpan First, TextSpan Run)>.Empty, static (runs, span) => runs is [.., var last] && span.Start <= last.Run.End
+                ? runs.SetItem(runs.Length - 1, (last.First, TextSpan.FromBounds(last.Run.Start, Math.Max(last.Run.End, span.End))))
+                : runs.Add((span, span)))
+            .Select(row => new Edit(Location.Create(tree.Key, row.First == row.Run ? row.Run : RemovalSpan(tree.Key, row.Run, token)), "", []));
 
     // --- [REMOVALS]
 
@@ -184,6 +152,18 @@ internal static class TextChanges {
             (false, true) => TextSpan.FromBounds(lines[top].Start + before.TrimEnd().Length, end),
             _ => TextSpan.FromBounds(start, lines[bottom].End - after.TrimStart().Length),
         };
+    }
+
+    private static TextSpan RemovalSpan(SyntaxTree tree, TextSpan run, CancellationToken token) {
+        SyntaxNode root = tree.GetRoot(token);
+        string removed = tree.GetText(token).ToString(run);
+        int start = run.Start + removed.Length - removed.TrimStart().Length;
+        int end = run.Start + removed.TrimEnd().Length;
+        TextSpan removal = end > start ? RemovalSpan(root.FindToken(start), root.FindToken(end - 1), token) : run;
+        return removal.Contains(run)
+            && !root.DescendantTrivia(removal).Any(trivia => !run.Contains(trivia.Span) && trivia.Kind() is not (SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia))
+            ? removal
+            : run;
     }
 
     private static bool IsInsideOperand(Edit inner, IEnumerable<Edit> group, CancellationToken token)

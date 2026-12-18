@@ -54,9 +54,11 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
                 IAttributeOperation { Operation: IObjectCreationOperation { Type: var attribute, Arguments: [{ Value: var argument }, ..] } }
                     when IsSame(attribute, _jsonSerializable) && SkipConversions(argument) is ITypeOfOperation { TypeOperand: var serialized }
                     => [new TextFlow.SerializedType(serialized.OriginalDefinition)],
-                IParameterReferenceOperation read when IsTextRead(read) && Destinations(read, analysis) is { IsEmpty: false } destinations
+                IParameterReferenceOperation { Parameter: var parameter } read when !IsWrite(read) && !IsInside<INameOfOperation>(read)
+                    && (parameter.Type is ITypeParameterSymbol || host.Compilation.ClassifyCommonConversion(_string, parameter.Type) is { IsImplicit: true, IsUserDefined: false })
+                    && Destinations(read, analysis) is { IsEmpty: false } destinations
                     && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(read).IsEmpty
-                    => [new TextFlow.Parameter(read.Parameter.OriginalDefinition, destinations)],
+                    => [new TextFlow.Parameter(parameter.OriginalDefinition, destinations)],
                 _ when IsTypeName(operation, analysis.CancellationToken) && Destinations(operation, analysis) is { IsEmpty: false } destinations
                     => [new TextFlow.TypeName(operation.Syntax.GetReference(), destinations)],
                 _ => [],
@@ -84,10 +86,6 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
 
         private bool NamesType(IOperation receiver, ISymbol member)
             => InheritsFrom(SkipConversions(receiver).Type, type) && OverriddenMembersAndSelf(member).Any(declaration => IsOneOf(declaration, _names));
-
-        private bool IsTextRead(IParameterReferenceOperation read)
-            => !IsWrite(read) && !IsInside<INameOfOperation>(read)
-            && (read.Parameter.Type is ITypeParameterSymbol || host.Compilation.ClassifyCommonConversion(_string, read.Parameter.Type) is { IsImplicit: true, IsUserDefined: false });
 
         private ImmutableArray<ISymbol> Destinations(IOperation text, OperationAnalysisContext analysis)
             => [
@@ -196,7 +194,7 @@ public sealed class MissingAccessorTargetRule() : CompilationStartAnalyzer(Descr
                 _ => false,
             };
 
-        return runtime.Accessor is null ? [] : [
+        return [
             new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, _)
                 => symbol is IMethodSymbol { IsExtern: true } accessor && FindAttribute(accessor, runtime.Accessor) is { ConstructorArguments: [{ Value: var value }] } attribute
                     && kinds.FirstOrDefault(row => Equals(row.Value, value)) is { Description: { } description } kind

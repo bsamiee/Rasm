@@ -23,6 +23,7 @@ public sealed class UnbudgetedParallelTests : CodeFixVerifier<UnbudgetedParallel
                 Parallel.{|#0:For(0, values.Length, static _ => { })|};
                 access.SetItem(1, Count(values));
                 Parallel.{|TRZ2305:Invoke(static () => { }, static () => { })|};
+                _ = Parallel.{|TRZ2305:ForEachAsync(values, static (_, _) => ValueTask.CompletedTask)|};
             }
 
             private static int Count(int[] input) => input.{|#1:AsParallel()|}.Count();

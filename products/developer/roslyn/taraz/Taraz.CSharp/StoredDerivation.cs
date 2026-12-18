@@ -14,10 +14,7 @@ namespace Taraz.CSharp;
 internal static class MemberValues {
     internal static IOperation? Value(ISymbol member, CompilationStart host, CancellationToken token)
         => (member is IPropertySymbol { GetMethod: var getter } ? getter : member as IMethodSymbol) is { IsAsync: false, DeclaringSyntaxReferences: [var declaration] }
-        && host.Operation(declaration.GetSyntax(token), token) switch {
-            IMethodBodyBaseOperation { BlockBody: var block, ExpressionBody: var expression } => block ?? expression,
-            var operation => operation as IBlockOperation,
-        } is { } body ? SingleOperation(body) : null;
+        && Ownership.Block(host.Operation(declaration.GetSyntax(token), token)) is { } body ? SingleOperation(body) : null;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -217,7 +214,7 @@ public sealed class RecursiveToStringRule() : CompilationStartAnalyzer(Descripto
                     && TraverseBreadthFirst<ITypeSymbol>([record.OriginalDefinition], type => BaseTypesAndSelf(type).TakeWhile(IsInSource)
                             .SelectMany(static ancestor => ancestor.GetMembers()).Where(IsPrinted)
                             .Select(member => PrintedRecord(member, analysis.CancellationToken)?.OriginalDefinition).OfType<ITypeSymbol>(), SymbolEqualityComparer.Default)
-                        .Any(type => BaseTypesAndSelf(type).Any(ancestor => IsSame(ancestor, owner)))
+                        .Any(type => InheritsFrom(type, owner))
                         ? [Diagnostic.Create(Descriptors.RecursiveToString, property.Locations[0], property.Name, record.ToDisplayString(s_displayFormat))]
                         : []),
         ];
@@ -316,12 +313,8 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
                 => reads[state].Select(static read => read.Change).OfType<ISymbol>().ToImmutableArray() is var changes && source switch {
                     { IsView: true } => changes.Any(change => IsSame(change, state)),
                     { Projection: { } projection } => !reads[state].Any(read => SymbolEqualityComparer.Default.Equals(read.Projection, projection))
-                        && changes.Any(change => (change, projection) switch {
-                            (IFieldSymbol or IParameterSymbol or IPropertySymbol { IsIndexer: false }, _) => IsSame(change, projection),
-                            (IMethodSymbol, IPropertySymbol { IsIndexer: false }) => !collections.IsReorder(change),
-                            (_, IPropertySymbol { IsIndexer: false }) => false,
-                            _ => true,
-                        }),
+                        && changes.Any(change => IsSame(change, projection) || (change is not (IFieldSymbol or IParameterSymbol or IPropertySymbol { IsIndexer: false })
+                            && (projection is not IPropertySymbol { IsIndexer: false } || (change is IMethodSymbol && !collections.IsReorder(change))))),
                     _ => collections.IsMutable(MemberType(state)) && (!changes.IsEmpty || state is IParameterSymbol || state.DeclaredAccessibility is not Accessibility.Private
                         || collections.IsConcurrent(MemberType(state)) || stores.Any(store => store.Value is IParameterSymbol && IsSame(store.Member, state))),
                 };

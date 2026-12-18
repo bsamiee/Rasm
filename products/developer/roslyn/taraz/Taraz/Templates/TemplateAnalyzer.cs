@@ -84,7 +84,7 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
             && !IsCapturedAsSyntax(subject, host) && !subject.Descendants().Any(static operation => operation is IInvalidOperation || operation.Type is IErrorTypeSymbol)
             ? rule.With(
                 Location.Create(subject.Syntax.SyntaxTree, TextSpan.FromBounds(match.Sites[0].SpanStart, match.Sites[^1].Span.End)), model,
-                [Edits.Replace(match.Sites[0], Render(match.Text)) with { Members = ReferencedMembers }, .. match.Sites.Skip(1).Select(site => Edits.Remove(site, token))], token,
+                [Render(match.Sites[0], match.Text) with { Members = ReferencedMembers }, .. match.Sites.Skip(1).Select(site => Edits.Remove(site, token))], token,
                 OnOneLine(string.Join(" ", match.Sites.Select(static site => site.ToString()))),
                 OnOneLine(string.Concat(match.Text)))
             : null;
@@ -312,16 +312,11 @@ internal sealed class BoundTemplate(DiagnosticDescriptor rule, IMethodSymbol own
         ];
     }
 
-    private static Rewrite Render(ImmutableArray<Fragment> fragments) {
-        Rewrite text = new(fragments.Sum(static fragment => fragment.Literal.Length), fragments.Length);
-        foreach ((string literal, SyntaxNode? operand, ITypeSymbol? type) in fragments) {
-            text.AppendLiteral(literal);
-            if (operand is not null) text.AppendFormatted(operand);
-            if (type is not null) text.AppendFormatted(type);
-        }
-
-        return text;
-    }
+    private static Edit Render(SyntaxNode site, ImmutableArray<Fragment> fragments)
+        => new(
+            site.GetLocation(),
+            string.Concat(fragments.Select(static fragment => fragment.Literal + (fragment.Operand is null ? "" : Edit.Operand.ToString()) + (fragment.Type is null ? "" : Edit.Type.ToString()))),
+            [.. fragments.Select(static fragment => fragment.Operand?.GetLocation()).OfType<Location>()]) { Types = [.. fragments.Select(static fragment => fragment.Type).OfType<ITypeSymbol>()] };
 
     private static string OnOneLine(string code) => string.Join(" ", code.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }

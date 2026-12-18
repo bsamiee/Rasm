@@ -197,7 +197,7 @@ internal sealed class RuntimeSymbols(CompilationStart host) {
     // --- [RESOURCES]
 
     internal bool IsDisposable(ITypeSymbol? type)
-        => type is not null && _isDisposable.GetOrAdd(type, candidate => !BaseTypesAndSelf(candidate).Any(ancestor => IsSame(ancestor, _task))
+        => type is not null && _isDisposable.GetOrAdd(type, candidate => !InheritsFrom(candidate, _task)
             && candidate.AllInterfaces.Prepend(candidate).Any(contract => IsSame(contract, _disposable) || IsSame(contract, _asyncDisposable)));
 
     internal bool IsDispose(IMethodSymbol method) => OverridesOrImplements(method, contract => IsOneOf(contract, DisposeMethods));

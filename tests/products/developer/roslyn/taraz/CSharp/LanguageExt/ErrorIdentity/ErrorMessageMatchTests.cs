@@ -38,6 +38,8 @@ public sealed class ErrorMessageMatchTests : CodeFixVerifier<ErrorMessageMatchRu
 
             internal static bool Equal(Error error, string input) => input.EndsWith("retry", StringComparison.Ordinal);
             internal static bool Unreachable(Exception error) => (true ? "OK" : error.Message) == "OK";
+            internal static bool Blank(Exception error) => error.Message == "";
+            internal static bool Empty(Error error) => error.Message.Equals("", StringComparison.Ordinal);
 
             internal static bool Dispatch(Error error) {
                 {|#2:switch (error.Message) {

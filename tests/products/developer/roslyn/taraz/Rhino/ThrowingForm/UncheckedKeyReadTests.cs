@@ -47,6 +47,7 @@ public sealed class UncheckedKeyReadTests : CodeFixVerifier<UncheckedKeyReadRule
     [Fact]
     public Task AFilteredCatchCanStillLetAMissingEnumKeyEscape()
         => VerifyAnalyzerAsync("""
+        using System;
         using System.Collections.Generic;
         using Rhino.Collections;
 
@@ -65,6 +66,14 @@ public sealed class UncheckedKeyReadTests : CodeFixVerifier<UncheckedKeyReadRule
                 try {
                     return values.GetEnumValue<View>();
                 } catch (KeyNotFoundException) {
+                    return View.Plan;
+                }
+            }
+
+            internal static View Any(ArchivableDictionary values) {
+                try {
+                    return values.GetEnumValue<View>();
+                } catch (Exception) {
                     return View.Plan;
                 }
             }

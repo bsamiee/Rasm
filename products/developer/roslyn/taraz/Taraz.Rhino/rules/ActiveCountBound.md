@@ -1,6 +1,6 @@
 # [TRZ2052]
 
-Table indexes bounded by `ActiveCount`. Deleted entries keep their index and `ActiveCount` leaves them out, so the loop misses the last entries once one is deleted. `Count` includes deleted entries.
+Table indexes bounded by `ActiveCount`, on either side of the comparison. Deleted entries keep their index and `ActiveCount` leaves them out, so the loop misses the last entries once one is deleted. `Count` includes deleted entries.
 
 ## [01]-[REPORTS]
 

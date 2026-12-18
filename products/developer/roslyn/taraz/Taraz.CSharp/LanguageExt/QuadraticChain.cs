@@ -68,7 +68,7 @@ public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSp
             => FirstAncestor<IOperation>(copy, static ancestor => ancestor is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation);
         static bool IsFoldState(IOperation copy, IParameterSymbol state)
             => EnclosingStep(copy) is IAnonymousFunctionOperation folder && IsSame(state.ContainingSymbol, folder.Symbol)
-            && ExplicitParent(folder) is IDelegateCreationOperation creation && ExplicitParent(creation) is IArgumentOperation {
+            && LanguageExtSymbols.DelegateArgument(folder) is {
                 Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: { Parameters: var inputs, ReturnType: var output } },
                 Parent: IInvocationOperation { TargetMethod.OriginalDefinition: { ContainingType: var owner } fold },
             }

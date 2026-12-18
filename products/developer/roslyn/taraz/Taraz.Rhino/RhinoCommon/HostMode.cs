@@ -247,7 +247,7 @@ public sealed class AbsentHostReadRule() : CompilationStartAnalyzer(Descriptors.
         bool RunsWithoutHost(IOperation read)
             => Root(read).Descendants().Where(operation => IsHostTest(operation) && ContainingBody(operation) == ContainingBody(read)).ToImmutableArray() is { IsEmpty: false } tests
             && !tests.Any(static test => ExplicitParent(test) is IArgumentOperation)
-            && FirstAncestor<ITryOperation>(read, attempt => !attempt.Catches.IsEmpty && attempt.Body.Descendants().Contains(read)) is null;
+            && !RhinoCommonSymbols.IsCaught(read);
 
         return sdk.RunningInRhino.IsEmpty ? [] : [
             new AnalyzerAction.MemberReference(sdk.NativeStates, (read, analysis)

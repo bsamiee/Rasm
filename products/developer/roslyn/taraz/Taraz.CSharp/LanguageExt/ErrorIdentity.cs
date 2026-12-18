@@ -53,11 +53,8 @@ public sealed class CatchPredicateRule() : CompilationStartAnalyzer(Descriptors.
                 && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && TraverseBreadthFirst(
                         flow.ReachingDefinitions(source, EffectSource), origin => Recoveries(origin).SelectMany(recovery => flow.ReachingDefinitions(recovery, EffectSource)))
-                    .Any(origin => origin switch {
-                        IConversionOperation { OperatorMethod.ContainingType: { } owner } => !IsSame(owner, package.IO),
-                        IInvocationOperation inner => !IsDeferred(inner),
-                        _ => true,
-                    })
+                    .Any(origin => (origin is not IConversionOperation { OperatorMethod.ContainingType: var owner } || !IsSame(owner, package.IO))
+                        && (origin is not IInvocationOperation inner || !IsDeferred(inner)))
                 && call.Arguments.Where(static argument => argument.ArgumentKind is not ArgumentKind.DefaultValue)
                     .OrderBy(static argument => argument.Syntax.SpanStart)
                     .Join(catchFunction.Parameters, static argument => argument.Parameter?.Ordinal, static parameter => parameter.Ordinal,
@@ -89,7 +86,7 @@ public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.E
         // --- [ERRORS]
 
         bool IsError(IOperation value) => IsSame(value.Type, package.Error);
-        bool IsManyErrors(ITypeSymbol? type) => BaseTypesAndSelf(type).Any(ancestor => IsSame(ancestor, package.ManyErrors));
+        bool IsManyErrors(ITypeSymbol? type) => InheritsFrom(type, package.ManyErrors);
         bool IsSingleErrorType(ITypeSymbol? type) => !IsManyErrors(type) && BaseTypesAndSelf(type).Skip(1).Any(ancestor => IsSame(ancestor, package.Error));
         static IOperation? MemberOwner(IOperation read, ImmutableArray<ISymbol> members)
             => TargetSymbol(read) is { } member && OverriddenMembersAndSelf(member).Any(declaration => IsOneOf(declaration, members))
@@ -98,12 +95,12 @@ public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.E
         IOperation? WholeError(IOperation part) => MemberOwner(part, parts) is { } whole ? SkipConversions(whole) : null;
         bool IsSingleError(IOperation origin)
             => origin is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } callback }
-                ? FirstAncestor<IAnonymousFunctionOperation>(origin, ancestor => IsSame(ancestor.Symbol, callback))
-                        is { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var fold } } } }
+                ? FirstAncestor<IAnonymousFunctionOperation>(origin, ancestor => IsSame(ancestor.Symbol, callback)) is { } function
+                    && LanguageExtSymbols.DelegateArgument(function) is { Parent: IInvocationOperation { TargetMethod: var fold } }
                     && OverriddenMembersAndSelf(fold).Any(declaration => IsOneOf(declaration, folds))
                 : IsSingleErrorType(origin.Type) || (TargetSymbol(origin) is IMethodSymbol { Parameters: var parameters } factory
                     && (IsOneOf(factory, package.ErrorFactories) || (factory.MethodKind is MethodKind.Conversion && IsSame(factory.ContainingType, package.Error)))
-                    && !(parameters is [{ Type: var input }] && BaseTypesAndSelf(input).Any(ancestor => IsSame(ancestor, exception))));
+                    && !(parameters is [{ Type: var input }] && InheritsFrom(input, exception)));
 
         // --- [COUNTS]
 
@@ -309,7 +306,7 @@ public sealed class RecoveredCancellationRule() : CompilationStartAnalyzer(Descr
             => result.DescendantsAndSelf().Any(operation => operation is IThrowOperation
                 || (TargetSymbol(operation) is { } member && (IsOneOf(member, failures) || IsSame(member, cancelled)))
                 || (operation is IConversionOperation { OperatorMethod: not null, Operand.Type: var source, Type: var target } && package.IsKind(target)
-                    && BaseTypesAndSelf(source).Any(ancestor => IsSame(ancestor, package.Error))));
+                    && InheritsFrom(source, package.Error)));
         bool ReturnsValue(IOperation result, IParameterSymbol? error)
             => !Fails(result)
             && !result.DescendantsAndSelf().Any(operation => (operation.Type?.SpecialType is SpecialType.System_Boolean ? operation : SwitchArms(operation)?.Subject) is { } tested
@@ -406,15 +403,17 @@ public sealed class ErrorMessageMatchRule() : CompilationStartAnalyzer(Descripto
                     => (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern) is IConstantPatternOperation { Value.ConstantValue.Value: 0 },
                 _ => false,
             };
-        static bool IsTextConstant(IOperation value) => SkipConversions(value).ConstantValue.Value is string;
+        static bool IsEmptyText(IOperation value) => SkipConversions(value).ConstantValue is { HasValue: true, Value: null or "" };
+        static bool IsTextConstant(IOperation value) => SkipConversions(value).ConstantValue.Value is string { Length: > 0 };
         static bool MatchesText(IOperation test) => IsTextConstant(test) || test.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => IsTextConstant(constant.Value));
         ImmutableArray<IOperation> ComparedTexts(IOperation operation)
             => operation switch {
                 IBinaryOperation {
                     OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
                     LeftOperand: { Type.SpecialType: SpecialType.System_String } left, RightOperand: { Type.SpecialType: SpecialType.System_String } right,
-                } when !IsNullConstant(SkipConversions(left)) && !IsNullConstant(SkipConversions(right)) => [left, right],
-                IInvocationOperation call when IsOneOf(call.TargetMethod, searches) || (IsOneOf(call.TargetMethod, orderings) && IsEqualityTest(call))
+                } when !IsEmptyText(left) && !IsEmptyText(right) => [left, right],
+                IInvocationOperation call when (IsOneOf(call.TargetMethod, searches) || (IsOneOf(call.TargetMethod, orderings) && IsEqualityTest(call)))
+                    && !call.Arguments.Any(static argument => IsEmptyText(argument.Value))
                     => [.. new[] { call.Instance }.OfType<IOperation>(), .. call.Arguments.Select(static argument => argument.Value)],
                 IIsPatternOperation { Pattern: var pattern, Value: var subject } when MatchesText(pattern) => [subject],
                 _ when SwitchArms(operation) is ( { } subject, var arms) && arms.Any(static arm => arm.Test is { } test && MatchesText(test)) => [subject],
@@ -427,7 +426,7 @@ public sealed class ErrorMessageMatchRule() : CompilationStartAnalyzer(Descripto
                     && FailureOfMessage(texts, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } failure
                         ? [
                             Diagnostic.Create(Descriptors.ErrorMessageMatch, operation.Syntax.GetLocation(), failure.Syntax,
-                                BaseTypesAndSelf(failure.Type).Any(ancestor => IsSame(ancestor, package.Error))
+                                InheritsFrom(failure.Type, package.Error)
                                     ? "`IsType<E>()`, `HasException<E>()`, or `HasCode(ErrorCodes.<code>)`"
                                     : "an `is` pattern on the exception type or the code its type declares"),
                         ]
@@ -464,7 +463,8 @@ public sealed class ErrorMessageTemplateRule() : CompilationStartAnalyzer(Descri
             }
                where argument.Parameter is { Type.SpecialType: SpecialType.System_String }
                let literal = SkipConversions(argument.Value)
-               where literal is ILiteralOperation { ConstantValue: { HasValue: true, Value: string text } }
+               where literal is { ConstantValue: { HasValue: true, Value: string text } }
+                   && literal.DescendantsAndSelf().All(static part => part is ILiteralOperation or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add })
                    && s_placeholder.Matches(text).Cast<Match>().Any(static match => SyntaxFacts.IsValidIdentifier(match.Value.Split([':', ','], count: 2)[0]))
                    && IsMessage(argument.Parameter!, analysis.CancellationToken)
                select Diagnostic.Create(Descriptors.ErrorMessageTemplate, literal.Syntax.GetLocation(), literal.Syntax);

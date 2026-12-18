@@ -18,6 +18,7 @@ public sealed class ErrorMessageTemplateTests : CodeFixVerifier<ErrorMessageTemp
             internal static Error Created() => Error.New({|TRZ1018:"{key} is missing"|});
             internal static Error Expecting() => new Expected({|TRZ1018:"unpaid {amount:C2}"|}, 1_001);
             internal static Error Derived() => new Rejected(Tag: "{category}", Detail: {|TRZ1018:"{όνομα} is invalid"|});
+            internal static Error Joined() => Error.New({|TRZ1018:"{key}" + " is missing"|});
             internal static Error Escaped() => Error.New("{{key}} is missing");
             internal static Error Interpolated(string key) => Error.New($"{key} is missing");
             internal static Error Positional() => Error.New("{0} is missing");

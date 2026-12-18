@@ -290,10 +290,10 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
         ];
         return Rule(
             host.Members("M:Grasshopper2.Doc.Solution.IsParameterHashValid(Grasshopper2.Parameters.IParameter)", "P:Grasshopper2.Doc.Solution.InvalidParameters"),
-            (operation, analysis) => Owner(operation) is { } solution
+            (operation, analysis) => CallGraph.Instance(operation) is { } solution
                 && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(solution, step => step switch {
                     IAwaitOperation { Operation: var awaited } => awaited,
-                    _ when IsOneOf(TargetSymbol(step), taskResults) => Owner(step),
+                    _ when IsOneOf(TargetSymbol(step), taskResults) => CallGraph.Instance(step),
                     _ => null,
                 }) is { IsEmpty: false } origins
                 && origins.All(origin => origin switch {
@@ -303,13 +303,6 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
                 })
                     ? (operation, "reads a solution started without validation", "has no validation results to return")
                     : null);
-
-        static IOperation? Owner(IOperation operation)
-            => operation switch {
-                IInvocationOperation call => call.Instance,
-                IPropertyReferenceOperation property => property.Instance,
-                _ => null,
-            };
 
         bool SkipsValidation(ImmutableArray<IArgumentOperation> arguments)
             => arguments.Any(argument => IsSame(argument.Parameter?.Type, mode) && argument.Value.ConstantValue is { HasValue: true, Value: { } value } && unvalidatedModes.Contains(value));

@@ -29,14 +29,8 @@ file sealed class StateSymbols(CompilationStart host, RhinoCommonSymbols sdk) {
 
     // --- [VALUES]
 
-    internal static IOperation? Collection(IOperation value)
-        => value switch {
-            IArrayElementReferenceOperation element => element.ArrayReference,
-            IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => loop.Collection,
-            _ => null,
-        };
-
-    internal IOperation? Shape(IOperation value) => value is IPropertyReferenceOperation { Instance: { } owner } part && (IsList(part.Type) || IsList(owner.Type)) ? owner : Collection(value);
+    internal IOperation? Shape(IOperation value)
+        => value is IPropertyReferenceOperation { Instance: { } owner } part && (IsList(part.Type) || IsList(owner.Type)) ? owner : RhinoCommonSymbols.SourceCollection(value);
 
     internal bool HoldsState(ITypeSymbol? type) => IsList(type) || BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, _stateTypes) || IsSame(ancestor, Texture));
 
@@ -46,7 +40,7 @@ file sealed class StateSymbols(CompilationStart host, RhinoCommonSymbols sdk) {
 
     internal bool Commits(IMethodSymbol method, CancellationToken token) {
         return _commits.GetOrAdd(method, entry => TraverseBreadthFirst<IMethodSymbol>([entry], body => Called(body).Where(IsInSource), DeclarationComparer.s_shared)
-            .Any(body => body is { IsAbstract: true } or { IsVirtual: true } || Called(body).Any(call => OverriddenMembersAndSelf(call).Any(member => IsOneOf(member, sdk.Commits)))));
+            .Any(body => body is { IsAbstract: true } or { IsVirtual: true } || Called(body).Any(call => IsOneOf(call, sdk.Commits))));
 
         IEnumerable<IMethodSymbol> Called(IMethodSymbol body)
             => (body.PartialImplementationPart ?? body).DeclaringSyntaxReferences
@@ -61,7 +55,7 @@ file sealed class StateSymbols(CompilationStart host, RhinoCommonSymbols sdk) {
 
 file sealed class StateEdit(
     IOperation edit, IOperation changed, ISymbol state, IOperation? value, StateSymbols symbols, RhinoCommonSymbols sdk, DataFlow flow, CancellationToken token) {
-    private readonly ImmutableArray<IOperation> _origins = flow.ReachingDefinitions(changed, StateSymbols.Collection);
+    private readonly ImmutableArray<IOperation> _origins = flow.ReachingDefinitions(changed, RhinoCommonSymbols.SourceCollection);
 
     private readonly ImmutableArray<object> _object = flow.Identity(changed);
 
@@ -103,14 +97,6 @@ file sealed class StateEdit(
 
     // --- [COMMITS]
 
-    private bool Persists(IInvocationOperation call)
-        => call is { TargetMethod: var method, Instance: { } receiver } && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, sdk.Commits))
-        && (method.Parameters.IsEmpty ? IsObject(receiver)
-            : flow.ReachingDefinitions(receiver) is [IPropertyReferenceOperation { Property: var objects, Instance: { } document }] && IsOneOf(objects, sdk.Objects)
-                && IsObjectDocument(document) && Argument(call, 0) is { } id && IsObject(id)
-                && Argument(call, 1) is { } replacement && MemberType(state) is INamedTypeSymbol type && InheritsFrom(method.Parameters[1].Type, type)
-                && DataFlow.SameIdentity(flow.Identity(replacement), _value));
-
     private bool IsHandedOver(IMethodSymbol method, ImmutableArray<IArgumentOperation> arguments)
         => !InAssemblyOf(method, sdk.RhinoObject)
         && (IsInSource(method)
@@ -120,7 +106,13 @@ file sealed class StateEdit(
     private bool Settles(IOperation operation)
         => operation switch {
             IAnonymousFunctionOperation function => function.Body.Descendants().Any(Settles),
-            IInvocationOperation call => Persists(call) || IsHandedOver(call.TargetMethod, call.Arguments),
+            IInvocationOperation { TargetMethod: var method, Instance: { } receiver } call when IsOneOf(method, sdk.Commits)
+                => method.Parameters.IsEmpty ? IsObject(receiver)
+                    : flow.ReachingDefinitions(receiver) is [IPropertyReferenceOperation { Property: var objects, Instance: { } document }] && IsOneOf(objects, sdk.Objects)
+                        && IsObjectDocument(document) && Argument(call, 0) is { } id && IsObject(id)
+                        && Argument(call, 1) is { } replacement && MemberType(state) is INamedTypeSymbol type && InheritsFrom(method.Parameters[1].Type, type)
+                        && DataFlow.SameIdentity(flow.Identity(replacement), _value),
+            IInvocationOperation call => IsHandedOver(call.TargetMethod, call.Arguments),
             IObjectCreationOperation { Constructor: var constructor, Arguments: var arguments }
                 => !InAssemblyOf(constructor, sdk.RhinoObject) && arguments.Any(argument => IsObjectOrValue(argument.Value)),
             _ => Variable(operation) is not null && ExplicitParent(operation) is not IArgumentOperation && IsPassedOn(operation, IsObjectOrValue),
@@ -148,11 +140,11 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
             };
 
         (IOperation Changed, ISymbol Commit)? LostTexture(IOperation edit, IOperation texture, DataFlow flow) {
-            ImmutableArray<IOperation> origins = flow.ReachingDefinitions(texture, StateSymbols.Collection);
+            ImmutableArray<IOperation> origins = flow.ReachingDefinitions(texture, RhinoCommonSymbols.SourceCollection);
             ImmutableArray<ISymbol> stores = [.. origins.Select(TargetSymbol).OfType<ISymbol>().SelectMany(read => sdk.TextureStores[OriginalDeclaration(read)].Take(1))];
             bool IsCopy(IOperation value)
                 => (Variable(value) is not null || value is IArrayElementReferenceOperation)
-                && flow.ReachingDefinitions(value, StateSymbols.Collection).Any(origin => origins.Any(source => source.Syntax == origin.Syntax));
+                && flow.ReachingDefinitions(value, RhinoCommonSymbols.SourceCollection).Any(origin => origins.Any(source => source.Syntax == origin.Syntax));
             bool PassesCopy(IOperation operation) => IsPassedOn(operation, IsCopy);
             return stores is [var store, ..] && stores.Length == origins.Length && flow.Exits(edit, PassesCopy) && !StateSymbols.IsSettledOutside(edit, PassesCopy) ? (texture, store) : null;
         }

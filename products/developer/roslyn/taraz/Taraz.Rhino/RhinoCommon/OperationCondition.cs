@@ -74,8 +74,7 @@ file sealed class StoredData(CompilationStart host, RhinoCommonSymbols sdk) : Co
                     : []),
             new([.. _slotSetters, .. host.Members("O:Rhino.Render.RenderContent.SetExtraRequirementParameter")], (operation, flow)
                 => operation is IInvocationOperation { Instance: { } content } call
-                    && !BaseTypesAndSelf(content.Type).SelectMany(static type => type.GetMembers())
-                        .Any(member => member.IsOverride && OverriddenMembersAndSelf(member).Any(overridden => IsOneOf(overridden, _slotSetters)))
+                    && !RhinoCommonSymbols.HasOverride(content.Type, _slotSetters)
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Object)?.Value is { } value
                     && flow.ReachingDefinitions(value) is { IsEmpty: false } origins
                     && origins.All(static origin => origin.Type is { IsValueType: true } or { SpecialType: SpecialType.System_String })
@@ -330,11 +329,7 @@ file sealed class ShapeInputs(CompilationStart host, RhinoCommonSymbols sdk) : C
                        .Where(argument => argument.Parameter?.Type is INamedTypeSymbol { TypeArguments: [var item] } && IsSame(item, _curveConstraint))
                        .OrderBy(static argument => argument.Parameter?.Ordinal).Skip(1)
                    from source in flow.ReachingDefinitions(curves.Value)
-                   from item in source switch {
-                       ICollectionExpressionOperation list => list.Elements,
-                       IArrayCreationOperation { Initializer.ElementValues: var values } => values,
-                       _ => [],
-                   }
+                   from item in RhinoCommonSymbols.InitializedElements(source)
                    from argument in CallGraph.Arguments(SkipConversions(item))
                    where IsOneOf(TargetSymbol(SkipConversions(argument.Value)), _higherContinuities)
                    select new IgnoredArgument(argument.Value, argument.Value.Syntax, "the curve is an edge constraint. Internal curves constrain position")),

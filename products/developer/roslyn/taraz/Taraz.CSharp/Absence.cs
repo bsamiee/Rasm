@@ -143,7 +143,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
             => SkipConversions(condition) switch {
                 IBinaryOperation { OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var kind, LeftOperand: var left, RightOperand: var right } test
                     when (test.OperatorMethod is null || IsOneOf(test.OperatorMethod.ContainingType, IdentityTypes))
-                    && !IsNaN(defaultValue)
+                    && !Numeric.IsNaN(defaultValue)
                     && ((IsRead(left, parameter) && IsSameConstant(right, defaultValue)) || (IsRead(right, parameter) && IsSameConstant(left, defaultValue)))
                     => kind is BinaryOperatorKind.Equals,
                 IIsPatternOperation { Value: var value, Pattern: var pattern } when IsRead(value, parameter)
@@ -207,7 +207,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
         private ISymbol? ComparedMember(IOperation value, IOperation other)
             => SkipConversions(value) is IPropertyReferenceOperation { Property: var property, Instance: { } text } && IsOneOf(property, TextLength)
                 ? other.ConstantValue is { HasValue: true, Value: 0 } ? ReferencedMember(text) : null
-                : IsEmptyText(other) || IsNaN(other) || IsIdentityDefault(other) ? ReferencedMember(value)
+                : IsEmptyText(other) || Numeric.IsNaN(other) || IsIdentityDefault(other) ? ReferencedMember(value)
                 : null;
 
         private static ISymbol? ReferencedMember(IOperation value) => (SkipConversions(value) as IMemberReferenceOperation)?.Member.OriginalDefinition;
@@ -236,7 +236,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         private bool IsSentinel(IOperation value)
             => IsIdentityDefault(value)
-            || ((IsEmptyText(value) || IsNaN(value)) && IsFallback(value))
+            || ((IsEmptyText(value) || Numeric.IsNaN(value)) && IsFallback(value))
             || (value is IInvocationOperation { TargetMethod: var method, Type: var type } && IsOneOf(method, DefaultingReads) && IsOneOf(type, IdentityTypes));
 
         private bool IsIdentityDefault(IOperation value)
@@ -245,8 +245,6 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 (IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null }) and { Type: var type } => IsOneOf(type, IdentityTypes),
                 _ => false,
             };
-
-        private static bool IsNaN(IOperation value) => value.ConstantValue is { HasValue: true, Value: double.NaN or float.NaN };
 
         private bool IsEmptyText(IOperation value)
             => SkipConversions(value) switch {

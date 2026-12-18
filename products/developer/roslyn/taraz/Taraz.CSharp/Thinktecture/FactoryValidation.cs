@@ -62,8 +62,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
         => CallbackReceiver(callback) is { } receiver && receiver.DescendantsAndSelf().All(static operand => operand.ConstantValue.HasValue || operand.ChildOperations.Any());
 
     private static IOperation? CallbackReceiver(IOperation callback)
-        => ExplicitParent(callback) is IDelegateCreationOperation creation && ExplicitParent(creation) is IArgumentOperation { Parent: IInvocationOperation call } argument
-            && Receiver(call) is { } receiver && receiver != argument.Value
+        => LanguageExtSymbols.DelegateArgument(callback) is { Parent: IInvocationOperation call } argument && Receiver(call) is { } receiver && receiver != argument.Value
             ? receiver : null;
 
     // --- [TABLES]

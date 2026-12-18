@@ -22,8 +22,7 @@ public sealed class VariantCastRule() : CompilationStartAnalyzer(Descriptors.Var
 
         bool IsVariant(IOperation origin)
             => origin is IInvocationOperation { TargetMethod: var reader, Instance: var content } && (IsOneOf(reader, readers)
-                || (IsOneOf(reader, requirementReaders) && !BaseTypesAndSelf(content?.Type).SelectMany(static type => type.GetMembers())
-                    .Any(member => member.IsOverride && OverriddenMembersAndSelf(member).Any(overridden => IsOneOf(overridden, slotReaders)))));
+                || (IsOneOf(reader, requirementReaders) && !RhinoCommonSymbols.HasOverride(content?.Type, slotReaders)));
 
         return readers.IsEmpty && requirementReaders.IsEmpty ? [] : [
             new AnalyzerAction.Operation([

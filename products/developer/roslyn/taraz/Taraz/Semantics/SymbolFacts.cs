@@ -44,7 +44,7 @@ internal static class SymbolFacts {
     internal static ISymbol EnclosingMember(ISymbol symbol)
         => ContainingSymbols(symbol).First(static container => container is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction });
 
-    internal static bool InheritsFrom(ITypeSymbol? type, INamedTypeSymbol root) => BaseTypesAndSelf(type).Any(ancestor => IsSame(ancestor, root));
+    internal static bool InheritsFrom(ITypeSymbol? type, INamedTypeSymbol? root) => BaseTypesAndSelf(type).Any(ancestor => IsSame(ancestor, root));
 
     internal static AttributeData? FindAttribute(ISymbol symbol, INamedTypeSymbol? attribute)
         => attribute is null ? null : symbol.GetAttributes().FirstOrDefault(data => IsSame(data.AttributeClass, attribute));

@@ -123,7 +123,9 @@ public sealed class ActiveCountBoundRule() : CompilationStartAnalyzer(Descriptor
 
         IEnumerable<(ISymbol? Index, IOperation Body)> Iterations(IOperation bound)
             => ExplicitParent(bound) switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.LessThan, LeftOperand: var index, RightOperand: var limit } test when SkipConversions(limit) == bound
+                IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand: var right } test
+                    when (SkipConversions(right) == bound ? (test.OperatorKind, Index: left) : (ReversedComparison(test.OperatorKind), Index: right))
+                        is (BinaryOperatorKind.LessThan, var index)
                     => from loop in Iterate(test.Parent, static child => child.Parent).OfType<ILoopOperation>()
                            .Where(loop => Condition(loop)?.DescendantsAndSelf().Contains(test) is true).Take(1)
                        select (Variable(SkipConversions(index)), loop.Body),

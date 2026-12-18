@@ -109,14 +109,14 @@ public sealed class UnusableRegistrationRule() : CompilationStartAnalyzer(Descri
                 => operation is IInvocationOperation { IsVirtual: false, Instance: IInstanceReferenceOperation } call
                     && analysis.ContainingSymbol is IMethodSymbol { ContainingType: var type } method
                     && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, descriptions)) && BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, customObjects))
-                    && FirstAncestor<ITryOperation>(call, attempt => !attempt.Catches.IsEmpty && attempt.Body.Descendants().Contains(call)) is null
+                    && !RhinoCommonSymbols.IsCaught(call)
                     && !host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).Guarded(call, static (_, _) => true)
                     ? [Diagnostic.Create(Descriptors.UnusableRegistration, call.Syntax.GetLocation(), $"{type.Name}.{method.Name}",
                         call.Syntax, "reads the document copy of the object", "cannot add it because it asks for the description first")]
                     : []),
             new AnalyzerAction.Operation(sdk.Conduit is null ? [] : [OperationKind.ObjectCreation], (operation, _)
                 => operation is IObjectCreationOperation { Constructor.IsImplicitlyDeclared: true, Type: INamedTypeSymbol type, Initializer: var initializer } creation
-                    && BaseTypesAndSelf(type).Any(ancestor => IsSame(ancestor, sdk.Conduit))
+                    && InheritsFrom(type, sdk.Conduit)
                     && ExplicitParent(creation) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }
                     && HasNoState(type) && initializer?.Initializers.Any(step
                         => step is not ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property }, Value.ConstantValue.Value: false }

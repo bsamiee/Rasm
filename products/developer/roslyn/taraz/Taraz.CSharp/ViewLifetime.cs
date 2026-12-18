@@ -10,6 +10,8 @@ namespace Taraz.CSharp;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Views {
+    internal static readonly ImmutableArray<string> s_types = [typeof(Memory<>).FullName, typeof(ReadOnlyMemory<>).FullName, typeof(Span<>).FullName, typeof(ReadOnlySpan<>).FullName];
+
     internal static IOperation? Source(IOperation operation, ImmutableArray<ISymbol> views)
         => operation switch {
             IInvocationOperation { Instance: { } instance, TargetMethod: var method } when IsOneOf(method, views) => instance,
@@ -48,11 +50,10 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
 
     private sealed class Lifetimes(CompilationStart host) {
         private static readonly string s_sequence = typeof(ReadOnlySequence<>).FullName;
-        private static readonly ImmutableArray<string> s_views = [typeof(Memory<>).FullName, typeof(ReadOnlyMemory<>).FullName, typeof(Span<>).FullName, typeof(ReadOnlySpan<>).FullName];
 
         private readonly RuntimeSymbols _runtime = host.Table(static start => new RuntimeSymbols(start));
 
-        private readonly ImmutableArray<ISymbol> _views = host.Members([.. s_views.Append(s_sequence).Select(static view => $"T:{view}")]);
+        private readonly ImmutableArray<ISymbol> _views = host.Members([.. Views.s_types.Append(s_sequence).Select(static view => $"T:{view}")]);
 
         private readonly ImmutableArray<ISymbol> _ownerViews = host.Members(
             $"T:{typeof(Memory<>).FullName}", $"T:{typeof(Span<>).FullName}", $"T:{typeof(ReadOnlySpan<>).FullName}");
@@ -62,8 +63,8 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
         private readonly ImmutableArray<ISymbol> _ownerMembers = host.Members($"P:{typeof(IMemoryOwner<>).FullName}.{nameof(IMemoryOwner<>.Memory)}");
 
         private readonly ImmutableArray<ISymbol> _slices = host.Members([
-            .. s_views.Append(s_sequence).Select(static view => $"O:{view}.{nameof(Memory<>.Slice)}"),
-            .. s_views.Select(static view => $"O:{view}.{WellKnownMemberNames.ImplicitConversionName}"),
+            .. Views.s_types.Append(s_sequence).Select(static view => $"O:{view}.{nameof(Memory<>.Slice)}"),
+            .. Views.s_types.Select(static view => $"O:{view}.{WellKnownMemberNames.ImplicitConversionName}"),
             $"P:{typeof(Memory<>).FullName}.{nameof(Memory<>.Span)}", $"P:{typeof(ReadOnlyMemory<>).FullName}.{nameof(ReadOnlyMemory<>.Span)}",
             $"P:{s_sequence}.{nameof(ReadOnlySequence<>.First)}", $"P:{s_sequence}.FirstSpan",
         ]);
@@ -166,7 +167,6 @@ public sealed class AdvancedBufferViewRule() : CompilationStartAnalyzer(Descript
         string writer = typeof(IBufferWriter<>).FullName;
         string span = typeof(Span<>).FullName;
         string memory = typeof(Memory<>).FullName;
-        ImmutableArray<string> views = [span, typeof(ReadOnlySpan<>).FullName, memory, typeof(ReadOnlyMemory<>).FullName];
         ImmutableArray<ISymbol> advances = host.Members($"O:{writer}.{nameof(IBufferWriter<>.Advance)}");
         ImmutableArray<ISymbol> acquisitions = host.Members($"O:{writer}.{nameof(IBufferWriter<>.GetSpan)}", $"O:{writer}.{nameof(IBufferWriter<>.GetMemory)}");
         ImmutableArray<ISymbol> writableViews = host.Members($"T:{span}", $"T:{memory}");
@@ -195,7 +195,7 @@ public sealed class AdvancedBufferViewRule() : CompilationStartAnalyzer(Descript
             new AnalyzerAction.MemberReference(host.Members($"O:{span}.{nameof(Span<>.Clear)}", $"O:{span}.{nameof(Span<>.Fill)}"), (operation, analysis)
                 => Find((operation as IInvocationOperation)?.Instance, operation, analysis)),
             new AnalyzerAction.MemberReference(host.Members([
-                .. views.SelectMany(static view => new[] { $"O:{view}.{nameof(Span<>.CopyTo)}", $"O:{view}.{nameof(Span<>.TryCopyTo)}" }),
+                .. Views.s_types.SelectMany(static view => new[] { $"O:{view}.{nameof(Span<>.CopyTo)}", $"O:{view}.{nameof(Span<>.TryCopyTo)}" }),
             ]), (operation, analysis) => Find(operation is IInvocationOperation { Arguments: [{ Value: var destination }] } ? destination : null, operation, analysis)),
             new AnalyzerAction.Operation(writes, (operation, analysis) => Find(WrittenView(operation, analysis.ContainingSymbol, writableViews), operation, analysis)),
         ];

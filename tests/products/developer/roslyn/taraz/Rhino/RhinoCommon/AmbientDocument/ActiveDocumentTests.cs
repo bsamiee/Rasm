@@ -89,6 +89,7 @@ public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, Rh
 
         internal static class Counts {
             internal static int FromEither(RhinoDoc first, RhinoDoc second) => RhinoDoc.ActiveDoc?.Objects.Count ?? 0;
+            internal static int Matched(RhinoDoc doc) => doc is RhinoDoc held ? held.Objects.Count : RhinoDoc.ActiveDoc?.Objects.Count ?? 0;
             internal static bool Current(RhinoDoc doc) => ReferenceEquals(doc, RhinoDoc.ActiveDoc);
         }
         """);

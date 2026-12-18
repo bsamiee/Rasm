@@ -40,8 +40,8 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
                         => outcome && IsSameRead(flow, value, input.Value) && IsSame(input.Parameter?.Type, SkipConversions(value).Type),
                     IPropertyReferenceOperation { Property: var validity, Instance: { } tested } when IsOneOf(validity, sdk.ValidityProperties)
                         => outcome && sources is [IPropertyReferenceOperation { Instance: { } measured }] && flow.SameOrigin(tested, measured, static _ => false),
-                    IIsPatternOperation { Value: var tested, Pattern: var pattern } => IsSameRead(flow, value, tested) && outcome == (pattern is INegatedPatternOperation)
-                        && ((pattern as INegatedPatternOperation)?.Pattern ?? pattern) is IConstantPatternOperation { Value: var constant } && IsUnset(flow, constant, value),
+                    IConstantPatternOperation { Value: var constant } pattern
+                        => !outcome && MatchedValue(pattern) is { } tested && IsSameRead(flow, value, tested) && IsUnset(flow, constant, value),
                     _ => DiffersFromUnset(flow, condition, outcome, value),
                 };
 
@@ -64,16 +64,14 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
         }
 
         IEnumerable<IOperation> SequenceElements(DataFlow flow, IOperation predicate)
-            => ExplicitParent(predicate) is IDelegateCreationOperation creation && ExplicitParent(creation) is IArgumentOperation { Parent: IInvocationOperation call }
-                && Receiver(call) is { } sequence
-                ? flow.ReachingDefinitions(sequence).SelectMany(IEnumerable<IOperation> (origin) => origin switch {
-                    ICollectionExpressionOperation { Elements: var items } => items,
-                    IArrayCreationOperation { Initializer.ElementValues: var items } => items,
-                    IInvocationOperation map when IsOneOf(map.TargetMethod, projections) && Argument(map, 1) is { } selector && Lambda(selector) is { } projection
-                        && SingleOperation(projection.Body) is { } item => [item],
-                    _ => [],
-                })
-                : [];
+            => from creation in new[] { ExplicitParent(predicate) }.OfType<IDelegateCreationOperation>()
+               from call in new[] { ExplicitParent(creation) }.OfType<IArgumentOperation>().Select(static argument => argument.Parent).OfType<IInvocationOperation>()
+               from sequence in new[] { Receiver(call) }.OfType<IOperation>()
+               from origin in flow.ReachingDefinitions(sequence)
+               let projected = origin is IInvocationOperation map && IsOneOf(map.TargetMethod, projections) && Argument(map, 1) is { } selector
+                   && Lambda(selector) is { } projection ? SingleOperation(projection.Body) : null
+               from element in projected is null ? RhinoCommonSymbols.InitializedElements(origin) : [projected]
+               select element;
 
         IEnumerable<IOperation> TestedValues(DataFlow flow, IOperation test)
             => test switch {

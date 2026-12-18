@@ -35,6 +35,9 @@ public sealed class PlatformTwinTests : CodeFixVerifier<PlatformTwinRule, RhinoC
             internal static bool Exact(Keys keys)
                 => {|TRZ2203:keys == (!HostUtils.RunningOnOSX ? Keys.Control : Keys.Application)|};
 
+            internal static bool EtoIncludes(Keys keys)
+                => {|TRZ2203:keys.HasFlag(Eto.Platform.Instance.IsMac ? Keys.Application : Keys.Control)|};
+
             internal static bool Physical(Keys keys) => keys.HasFlag(Keys.Control);
             internal static bool AnyCommand(Keys keys) => keys.HasCommand();
             internal static bool CommandAlone(Keys keys) => keys.IsControl();

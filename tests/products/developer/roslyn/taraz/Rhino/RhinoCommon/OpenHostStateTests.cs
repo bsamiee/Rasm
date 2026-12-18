@@ -39,6 +39,42 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
         Diagnostic().WithLocation(0).WithArguments("DisplayPipeline.PushModelTransform", "DisplayPipeline.PopModelTransform"));
 
     [Fact]
+    public Task ViewportPushesAndDynamicViewChangesCloseOnTheSameViewOnEveryPath()
+        => VerifyAnalyzerAsync("""
+        using System;
+        using Rhino.Display;
+        using Rhino.DocObjects;
+
+        internal static class Views {
+            internal static void Zoomed(RhinoViewport viewport, Action zoom) {
+                {|#0:viewport.PushViewProjection()|};
+                zoom();
+                viewport.PopViewProjection();
+            }
+
+            internal static void Restored(RhinoViewport viewport, Action zoom) {
+                viewport.PushViewProjection();
+                try {
+                    zoom();
+                } finally {
+                    viewport.PopViewProjection();
+                }
+            }
+
+            internal static void Planed(RhinoViewport viewport, ConstructionPlane plane) => {|#1:viewport.PushConstructionPlane(plane)|};
+
+            internal static void Dragged(RhinoView view, Action drag) {
+                {|#2:view.BeginDynamicViewChange()|};
+                drag();
+                view.EndDynamicViewChange();
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("RhinoViewport.PushViewProjection", "RhinoViewport.PopViewProjection"),
+        Diagnostic().WithLocation(1).WithArguments("RhinoViewport.PushConstructionPlane", "RhinoViewport.PopConstructionPlane"),
+        Diagnostic().WithLocation(2).WithArguments("RhinoView.BeginDynamicViewChange", "RhinoView.EndDynamicViewChange"));
+
+    [Fact]
     public Task ObjectEffectsExpireWithTheObjectWhileADepthPushSurvivesIt()
         => VerifyAnalyzerAsync("""
         using System.Drawing;

@@ -284,7 +284,21 @@ file sealed class ComponentFacts(CompilationStart host, GrasshopperSymbols sdk, 
                 => [.. block.OperationBlocks.Select(Root).Distinct().SelectMany(static root => root.DescendantsAndSelf())],
             _ => [],
         };
-        return operations.SelectMany(Fields).Concat(block.OwningSymbol is IMethodSymbol { IsStatic: false } owner ? Writes(owner, operations, block) : []);
+        ImmutableArray<ISymbol> owners = block.OwningSymbol is IMethodSymbol { IsStatic: false } instanceMethod ? [OriginalDeclaration(instanceMethod)] : [];
+        return [
+            .. operations.SelectMany(Fields),
+            .. from owner in owners
+               from call in operations.OfType<IInvocationOperation>().Where(static call => call.TargetMethod.MethodKind is MethodKind.Constructor).Take(1)
+               select new Fact.ConstructorCall(owner, call.TargetMethod),
+            .. from owner in owners
+               from write in operations.Where(WritesThreading).Take(1)
+               from body in block.OperationBlocks.Where(body => Root(body) == Root(write)).Take(1)
+               let flow = host.Flow(Root(body), block.GetControlFlowGraph(body), block.CancellationToken)
+               let final = flow.Before(Root(body), WritesThreading)
+               from row in final.Nearest.SelectMany(last => WrittenThreading(last, flow))
+                   .Concat(final.FromEntry || final.Nearest.IsEmpty ? [(ComponentThreading.Inherited, null)] : []).Distinct()
+               select new Fact.ThreadingWrite(owner, row.Threading, row.Field),
+        ];
     }
 
     private IEnumerable<Fact> Fields(IOperation operation)
@@ -295,19 +309,6 @@ file sealed class ComponentFacts(CompilationStart host, GrasshopperSymbols sdk, 
         }) is (var field, var value) && IsSame(field.Type, interfaceThread.ContainingType)
             ? [new Fact.ThreadingField(OriginalDeclaration(field), ConstantThreading(value))]
             : [];
-
-    private IEnumerable<Fact> Writes(IMethodSymbol owner, ImmutableArray<IOperation> operations, OperationBlockAnalysisContext block)
-        => [
-            .. from call in operations.OfType<IInvocationOperation>().Where(static call => call.TargetMethod.MethodKind is MethodKind.Constructor).Take(1)
-               select new Fact.ConstructorCall(OriginalDeclaration(owner), call.TargetMethod),
-            .. from write in operations.Where(WritesThreading).Take(1)
-               from body in block.OperationBlocks.Where(body => Root(body) == Root(write)).Take(1)
-               let flow = host.Flow(Root(body), block.GetControlFlowGraph(body), block.CancellationToken)
-               let final = flow.Before(Root(body), WritesThreading)
-               from row in final.Nearest.SelectMany(last => WrittenThreading(last, flow))
-                   .Concat(final.FromEntry || final.Nearest.IsEmpty ? [(ComponentThreading.Inherited, null)] : []).Distinct()
-               select new Fact.ThreadingWrite(OriginalDeclaration(owner), row.Threading, row.Field),
-        ];
 
     // --- [ASSIGNMENTS]
 
@@ -480,16 +481,17 @@ file sealed class UnrecordedEdits(CompilationStart host, HeadlessDocuments headl
                where IsSame(argument.Parameter?.Type, sdk.Document)
                from parameter in new[] { argument.Parameter }.OfType<ISymbol>().Where(IsInSource)
                select new Fact.ArgumentIdentity(operation.Syntax.GetLocation(), OriginalDeclaration(parameter), DocumentIdentity(argument.Value, flow)),
-            .. from undo in _undoOperations.GetValue(Root(operation), root => new([.. root.DescendantsAndSelf().Where(IsUndoOperation)])).Value
+            .. from undo in _undoOperations.GetValue(Root(operation), root => new([
+                   .. from step in root.DescendantsAndSelf()
+                      let member = TargetSymbol(step)
+                      where IsOneOf(member, sdk.UndoRecords) || IsOneOf(member, _recordConstructors) || IsOneOf(member, _recordingTests) || IsOneOf(member, _recordSerials)
+                      select step,
+               ])).Value
                let document = DocumentIdentity(RecordedDocument(undo), flow)
                where IsRecorded(operation, document, flow)
                from site in CallSites.Of(operation)
                select new Fact.UndoRecord(site.Syntax.GetLocation(), document),
         ];
-
-    private bool IsUndoOperation(IOperation operation)
-        => TargetSymbol(operation) is { } member
-        && (IsOneOf(member, sdk.UndoRecords) || IsOneOf(member, _recordConstructors) || IsOneOf(member, _recordingTests) || IsOneOf(member, _recordSerials));
 
     private static IOperation? RecordedDocument(IOperation undo)
         => undo is IObjectCreationOperation creation ? creation.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value : CallGraph.Instance(undo);
@@ -518,11 +520,11 @@ file sealed class UnrecordedEdits(CompilationStart host, HeadlessDocuments headl
                 || (IsOneOf(method, _recordDisposals) && instance is not null && flow.ReachingDefinitions(instance).Any(Opens)));
 
         bool IsUnopened(IOperation condition, bool outcome)
-            => DataFlow.UndoState(condition, outcome) is (var serial, false) && flow.ReachingDefinitions(serial) is { IsEmpty: false } origins && origins.All(Opens);
+            => DataFlow.NonzeroTest(condition, outcome) is (var serial, false) && flow.ReachingDefinitions(serial) is { IsEmpty: false } origins && origins.All(Opens);
 
         bool IsActive(IOperation condition, bool outcome)
             => (outcome && condition is IPropertyReferenceOperation test && IsOneOf(test.Property, _recordingTests) && IsDocument(test.Instance))
-            || (DataFlow.UndoState(condition, outcome) is (var value, true)
+            || (DataFlow.NonzeroTest(condition, outcome) is (var value, true)
                 && flow.ReachingDefinitions(value) is [IPropertyReferenceOperation { Property: var serial, Instance: var owner }] && IsOneOf(serial, _recordSerials) && IsDocument(owner));
 
         (ImmutableArray<IOperation> nearest, bool fromEntry) = flow.Before(operation, step => Opens(step) || Closes(step));
@@ -543,7 +545,9 @@ file sealed class WorkerAccess(CompilationStart host, ThreadFacts threadFacts, H
             .. threadFacts.Facts(operation, edges, analysis),
             .. headless.Facts(operation, analysis),
             .. operation is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised, Instance: { } watcher } } && IsOneOf(raised, sdk.Watchers)
-                && Host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(watcher).Any(WatchesHeadlessDocuments)
+                && Host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(watcher).Any(origin
+                    => origin is IObjectCreationOperation { Constructor: { } constructor, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: true } }] }
+                    && IsOneOf(constructor, _watcherConstructor))
                 ? edges.Select(edge => new Fact.WatcherHandler(CallGraph.Node(edge.Member), DisplayName(raised)))
                 : [],
         ];
@@ -560,10 +564,6 @@ file sealed class WorkerAccess(CompilationStart host, ThreadFacts threadFacts, H
                select Diagnostic.Create(Descriptors.BackgroundControl, sources.Key, sources.Key.SourceTree?.GetText(token).ToString(sources.Key.SourceSpan),
                    sources.OrderBy(static source => source, StringComparer.Ordinal).First());
     }
-
-    private bool WatchesHeadlessDocuments(IOperation watcher)
-        => watcher is IObjectCreationOperation { Constructor: { } constructor, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: true } }] }
-        && IsOneOf(constructor, _watcherConstructor);
 }
 
 // --- [SOLUTIONS]
@@ -684,7 +684,29 @@ file sealed class SolutionBodies(CompilationStart host, HeadlessDocuments headle
     protected override IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis)
         => headless.Facts(operation, analysis).Concat(operation switch {
             _ when grasshopper.Tokens.IsEmpty => [],
-            ILoopOperation loop => IsBounded(loop) ? [] : [new Fact.Loop(CallGraph.Caller(loop, analysis), loop.Syntax.GetLocation())],
+            IForEachLoopOperation { Collection: var items } when SkipConversions(items) switch {
+                IArrayCreationOperation { DimensionSizes: var sizes } => sizes.All(static size => size.ConstantValue.HasValue),
+                ICollectionExpressionOperation { Elements: var elements } => elements.All(static element => element is not ISpreadOperation),
+                _ => false,
+            } => [],
+            IForLoopOperation {
+                Before: [IVariableDeclarationGroupOperation { Declarations: [IVariableDeclarationOperation { Declarators: [var counter] }] }],
+                Condition: IBinaryOperation {
+                    OperatorMethod: null, LeftOperand: ILocalReferenceOperation left,
+                    RightOperand.ConstantValue: { HasValue: true, Value: int limit },
+                } test,
+                AtLoopBottom: [IExpressionStatementOperation { Operation: var update }],
+            } iteration when counter.Symbol.Type.SpecialType is SpecialType.System_Int32 && counter.Initializer?.Value.ConstantValue.HasValue is true
+                && IsSame(left.Local, counter.Symbol) && AssignedVariables(update).All(variable => IsSame(variable, counter.Symbol))
+                && !iteration.Body.DescendantsAndSelf().SelectMany(AssignedVariables).Any(variable => IsSame(variable, counter.Symbol))
+                && (test.OperatorKind, Step(update)) switch {
+                    (BinaryOperatorKind.LessThan, > 0 and var step) => limit - 1L + step <= int.MaxValue,
+                    (BinaryOperatorKind.LessThanOrEqual, > 0 and var step) => limit + step <= int.MaxValue,
+                    (BinaryOperatorKind.GreaterThan, < 0 and var step) => limit + 1L + step >= int.MinValue,
+                    (BinaryOperatorKind.GreaterThanOrEqual, < 0 and var step) => limit + step >= int.MinValue,
+                    _ => false,
+                } => [],
+            ILoopOperation loop => [new Fact.Loop(CallGraph.Caller(loop, analysis), loop.Syntax.GetLocation())],
             _ => from use in TokenUses(operation)
                  from origin in TokenOrigins(use.Value, Host.Flow(use.Value, analysis.GetControlFlowGraph(), analysis.CancellationToken))
                  from source in new[] { Variable(origin) ?? TargetSymbol(origin) }.OfType<ISymbol>()
@@ -752,33 +774,6 @@ file sealed class SolutionBodies(CompilationStart host, HeadlessDocuments headle
                     && !graph.Reached(inside.SelectMany(static call => call.Bodies), static _ => true, static _ => false).Any(call => checks.Contains(call.Site))
                 select (Body: loops.Key, Loop: loop)).ToLookup(static row => row.Body, static row => row.Loop, SymbolEqualityComparer.Default);
     }
-
-    private static bool IsBounded(ILoopOperation loop)
-        => loop switch {
-            IForEachLoopOperation { Collection: var items } => SkipConversions(items) switch {
-                IArrayCreationOperation { DimensionSizes: var sizes } => sizes.All(static size => size.ConstantValue.HasValue),
-                ICollectionExpressionOperation { Elements: var elements } => elements.All(static element => element is not ISpreadOperation),
-                _ => false,
-            },
-            IForLoopOperation {
-                Before: [IVariableDeclarationGroupOperation { Declarations: [IVariableDeclarationOperation { Declarators: [var counter] }] }],
-                Condition: IBinaryOperation {
-                    OperatorMethod: null, LeftOperand: ILocalReferenceOperation left,
-                    RightOperand.ConstantValue: { HasValue: true, Value: int limit },
-                } test,
-                AtLoopBottom: [IExpressionStatementOperation { Operation: var update }],
-            } iteration when counter.Symbol.Type.SpecialType is SpecialType.System_Int32 && counter.Initializer?.Value.ConstantValue.HasValue is true
-                && IsSame(left.Local, counter.Symbol) && AssignedVariables(update).All(variable => IsSame(variable, counter.Symbol))
-                && !iteration.Body.DescendantsAndSelf().SelectMany(AssignedVariables).Any(variable => IsSame(variable, counter.Symbol))
-                => (test.OperatorKind, Step(update)) switch {
-                    (BinaryOperatorKind.LessThan, > 0 and var step) => limit - 1L + step <= int.MaxValue,
-                    (BinaryOperatorKind.LessThanOrEqual, > 0 and var step) => limit + step <= int.MaxValue,
-                    (BinaryOperatorKind.GreaterThan, < 0 and var step) => limit + 1L + step >= int.MinValue,
-                    (BinaryOperatorKind.GreaterThanOrEqual, < 0 and var step) => limit + step >= int.MinValue,
-                    _ => false,
-                },
-            _ => false,
-        };
 
     private static long Step(IOperation update)
         => update switch {

@@ -3,6 +3,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.Rhino.Grasshopper;
+using Taraz.Rhino.RhinoCommon;
 
 namespace Taraz.Rhino.Eto;
 
@@ -15,7 +16,7 @@ public sealed class PlatformTwinRule() : CompilationStartAnalyzer(Descriptors.Pl
         INamedTypeSymbol? standardFonts = host.Type("T:Grasshopper2.Eto.Drawing.StandardFonts");
         ImmutableArray<ISymbol> logicalText = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)");
         ImmutableArray<ISymbol> processes = host.Table(static host => new GrasshopperSymbols(host)).Processes;
-        ImmutableArray<ISymbol> macTests = host.Members("P:Rhino.Runtime.HostUtils.RunningOnOSX", "M:System.OperatingSystem.IsMacOS");
+        ImmutableArray<ISymbol> macTests = host.Table(static host => new RhinoCommonSymbols(host)).MacTests;
         ImmutableArray<ISymbol> command = host.Members("F:Eto.Forms.Keys.Application");
         ImmutableArray<ISymbol> control = host.Members("F:Eto.Forms.Keys.Control");
         ImmutableArray<ISymbol> flagTests = host.Members($"M:{typeof(Enum).FullName}.{nameof(Enum.HasFlag)}(System.Enum)");

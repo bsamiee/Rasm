@@ -224,6 +224,41 @@ public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSha
         """);
 
     [Fact]
+    public Task AConstructorFillingTheCollectionItsOwnInitializerCreatesRepeatsNothingShared()
+        => VerifyAnalyzerAsync(
+            """
+        using System.Collections.Concurrent;
+        using System.Collections.Generic;
+
+        internal sealed class Table {
+            private readonly Dictionary<int, int> _bits = [];
+            private readonly List<int> _order = new();
+
+            internal Table(int key, int value) {
+                _bits[key] = value;
+                _order.Add(key);
+            }
+        }
+
+        internal sealed class Shared {
+            private readonly Dictionary<int, int> _bits;
+
+            internal Shared(Dictionary<int, int> bits, int key, int value) {
+                _bits = bits;
+                _bits[key] = value;
+            }
+        }
+
+        internal static class Tables {
+            internal static Table Owned(ConcurrentDictionary<int, Table> entries, int key) =>
+                entries.GetOrAdd(key, static value => new Table(value, value));
+
+            internal static Shared Filled(ConcurrentDictionary<int, Shared> entries, Dictionary<int, int> bits, int key) =>
+                entries.GetOrAdd(key, {|TRZ3123:value => new Shared(bits, value, value)|});
+        }
+        """);
+
+    [Fact]
     public Task BothAddAndUpdateCanRunMoreThanOnceBeforePublication()
         => VerifyAnalyzerAsync(
             """

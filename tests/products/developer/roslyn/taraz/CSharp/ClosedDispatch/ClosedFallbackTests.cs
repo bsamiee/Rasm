@@ -127,6 +127,9 @@ public sealed class ClosedFallbackTests : CodeFixVerifier<CatchAllArmRule, CShar
         internal sealed partial class Scalar;
 
         internal static class Choices {
+            private static readonly Shape Current = new Shape.Point();
+            internal static double Stored() =>
+                {|#3:Current is Shape.Circle circle|} ? circle.Radius : Current is Shape.Square square ? square.Side : 0d;
             internal static double Conditional(Shape shape) =>
                 {|#0:shape is Shape.Circle circle|} ? circle.Radius : shape is Shape.Square square ? square.Side : 0d;
 
@@ -163,6 +166,7 @@ public sealed class ClosedFallbackTests : CodeFixVerifier<CatchAllArmRule, CShar
                 Diagnostic("TRZ3004").WithLocation(0).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
                 Diagnostic("TRZ3004").WithLocation(1).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
                 Diagnostic("TRZ3004").WithLocation(2).WithArguments("Conditional dispatch", "Scalar", "call generated `Switch`"),
+                Diagnostic("TRZ3004").WithLocation(3).WithArguments("Conditional dispatch", "Shape", "call generated `Switch`"),
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 

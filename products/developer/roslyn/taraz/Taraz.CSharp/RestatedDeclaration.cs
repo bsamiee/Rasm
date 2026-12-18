@@ -53,7 +53,7 @@ public sealed class DuplicateBodyRule() : CompilationStartAnalyzer(Descriptors.D
                 && method.GetAttributes().IsEmpty && method.GetReturnTypeAttributes().IsEmpty
                 && method.Parameters.All(static parameter
                     => parameter is { RefKind: RefKind.None, ScopedKind: ScopedKind.None, IsParams: false, IsOptional: false } && parameter.GetAttributes().IsEmpty)
-                && block.OperationBlocks is [var operation] && (operation is IMethodBodyOperation body ? body.BlockBody ?? body.ExpressionBody : operation as IBlockOperation) is { } root
+                && block.OperationBlocks is [var operation] && Ownership.Block(operation) is { } root
                 && root.DescendantsAndSelf().ToImmutableArray() is var operations
                 && operations.Where(static part => part is IBinaryOperation or IUnaryOperation or IInvocationOperation or IObjectCreationOperation or IConditionalOperation
                     or ISwitchExpressionOperation or IAssignmentOperation or IWithOperation or IInterpolationOperation).Skip(1).Any()
@@ -177,16 +177,25 @@ public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Desc
             ImmutableHashSet<ISymbol> marshaled = [
                 with(DeclarationComparer.s_shared),
                 .. TraverseBreadthFirst<ITypeSymbol>(
-                    facts.Concat(types.SelectMany(static type => type.GetMembers()).OfType<IMethodSymbol>().Where(IsNative).SelectMany(SignatureTypes)),
-                    MarshaledParts, SymbolEqualityComparer.Default),
+                    facts.Concat(
+                        from type in types
+                        from method in type.GetMembers().OfType<IMethodSymbol>()
+                        where method.IsExtern || type.IsComImport || (FindAttribute(method, _libraryImport) ?? FindAttribute(type, _generatedInterface)) is not null
+                        from part in SignatureTypes(method)
+                        select part),
+                    static part => part switch {
+                        IArrayTypeSymbol array => [array.ElementType],
+                        IPointerTypeSymbol pointer => [pointer.PointedAtType],
+                        INamedTypeSymbol { DelegateInvokeMethod: { } invoke } => SignatureTypes(invoke),
+                        INamedTypeSymbol when IsInSource(part) => part.GetMembers().OfType<IFieldSymbol>().Where(static field => !field.IsStatic).Select(static field => field.Type),
+                        _ => [],
+                    },
+                    SymbolEqualityComparer.Default),
             ];
             return from type in types
                    where type.TypeKind is TypeKind.Delegate && !marshaled.Contains(type) && RestatesFunc(type)
                    select Diagnostic.Create(Descriptors.FuncEquivalentDelegate, type.Locations.FirstOrDefault(), type.Name);
         }
-
-        private bool IsNative(IMethodSymbol method)
-            => method.IsExtern || method.ContainingType.IsComImport || (FindAttribute(method, _libraryImport) ?? FindAttribute(method.ContainingType, _generatedInterface)) is not null;
 
         private bool RestatesFunc(INamedTypeSymbol type)
             => type.DelegateInvokeMethod is { ReturnsByRef: false, ReturnsByRefReadonly: false } invoke && type.GetAttributes().IsEmpty
@@ -205,15 +214,6 @@ public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Desc
                     && (parameter.AllowsRefLikeType || (!argument.IsRefLikeType && argument is not ITypeParameterSymbol { AllowsRefLikeType: true }))).All(static accepted => accepted);
 
         private static IEnumerable<ITypeSymbol> SignatureTypes(IMethodSymbol method) => method.Parameters.Select(static parameter => parameter.Type).Append(method.ReturnType);
-
-        private static IEnumerable<ITypeSymbol> MarshaledParts(ITypeSymbol type)
-            => type switch {
-                IArrayTypeSymbol array => [array.ElementType],
-                IPointerTypeSymbol pointer => [pointer.PointedAtType],
-                INamedTypeSymbol { DelegateInvokeMethod: { } invoke } => SignatureTypes(invoke),
-                INamedTypeSymbol when IsInSource(type) => type.GetMembers().OfType<IFieldSymbol>().Where(static field => !field.IsStatic).Select(static field => field.Type),
-                _ => [],
-            };
     }
 }
 
@@ -254,7 +254,7 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
 
         private readonly ImmutableArray<IMethodSymbol> _formats = GetMethods(host.Compilation.GetSpecialType(SpecialType.System_String), nameof(string.Format));
 
-        private readonly ImmutableArray<IMethodSymbol> _equalities = [
+        private readonly ImmutableArray<ISymbol> _equalities = [
             .. GetMethods(host.Compilation.GetSpecialType(SpecialType.System_String), nameof(Equals)),
             .. GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
         ];
@@ -305,15 +305,7 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
                 ? IsSame(first, target) ? (search, second, target) : IsSame(second, target) ? (search, first, target) : null
                 : null;
 
-        private ImmutableArray<IOperation> ComparedOperands(IOperation? body)
-            => body switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, LeftOperand: var left, RightOperand: var right } => [left, right],
-                IInvocationOperation { Instance: { } left } call
-                    when OverriddenMembersAndSelf(call.TargetMethod).Any(declaration => IsOneOf(declaration, _equalities)) && Argument(call, 0) is { } right => [left, right],
-                IInvocationOperation { Instance: null } call when IsOneOf(call.TargetMethod, _equalities) && Argument(call, 0) is { } left && Argument(call, 1) is { } right
-                    => [left, right],
-                _ => [],
-            };
+        private ImmutableArray<IOperation> ComparedOperands(IOperation? body) => body is not null && DataFlow.Compared(body, _equalities) is (var left, var right, true) ? [left, right] : [];
 
         private static (ITypeSymbol Source, ITypeSymbol Target)? SameNamePair(ISwitchExpressionArmOperation arm)
             => arm is { Guard: null, Pattern: IConstantPatternOperation { Value: var constant } }

@@ -174,20 +174,23 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Serials { get; } = host.Members("P:Rhino.RhinoDoc.RuntimeSerialNumber");
 
-    internal ILookup<ISymbol, ISymbol> DocumentOverloads
-        => field ??= (
-            from active in host.Members(
-                "O:Rhino.RhinoApp.RunScript", "O:Rhino.RhinoApp.SetFocusToMainWindow",
-                "O:Rhino.UI.StatusBar.ShowProgressMeter", "O:Rhino.UI.StatusBar.UpdateProgressMeter", "O:Rhino.UI.StatusBar.HideProgressMeter",
-                "O:Rhino.UI.Panels.ClosePanel", "O:Rhino.UI.DrawingUtilities.CreateMeshPreviewImage",
-                "O:Rhino.Input.RhinoGet.GetPointOnMesh", "O:Rhino.Render.RenderContentType.NewContentFromTypeId").OfType<IMethodSymbol>()
-            from overload in active.ContainingType.GetMembers(active.Name).OfType<IMethodSymbol>()
-            where overload.Parameters.Length == active.Parameters.Length + 1 && overload.Arity == active.Arity && overload.IsStatic == active.IsStatic
-                && SymbolEqualityComparer.Default.Equals(overload.ReturnType, active.ReturnType)
-                && overload.Parameters.Any(document => (document.Type.SpecialType is SpecialType.System_UInt32 || IsSame(document.Type, Document))
-                    && overload.Parameters.Remove(document).Zip(active.Parameters, static (parameter, counterpart)
-                        => parameter.RefKind == counterpart.RefKind && SymbolEqualityComparer.Default.Equals(parameter.Type, counterpart.Type)).All(static isSame => isSame))
-            select (Active: (ISymbol)active, Overload: overload)).ToLookup(static pair => pair.Active, static ISymbol (pair) => pair.Overload, SymbolEqualityComparer.Default);
+    internal ImmutableArray<ISymbol> DocumentlessOverloads
+        => field.IsDefault
+            ? field = [
+                .. from active in host.Members(
+                       "O:Rhino.RhinoApp.RunScript", "O:Rhino.RhinoApp.SetFocusToMainWindow",
+                       "O:Rhino.UI.StatusBar.ShowProgressMeter", "O:Rhino.UI.StatusBar.UpdateProgressMeter", "O:Rhino.UI.StatusBar.HideProgressMeter",
+                       "O:Rhino.UI.Panels.ClosePanel", "O:Rhino.UI.DrawingUtilities.CreateMeshPreviewImage",
+                       "O:Rhino.Input.RhinoGet.GetPointOnMesh", "O:Rhino.Render.RenderContentType.NewContentFromTypeId").OfType<IMethodSymbol>()
+                   where active.ContainingType.GetMembers(active.Name).OfType<IMethodSymbol>().Any(overload
+                       => overload.Parameters.Length == active.Parameters.Length + 1 && overload.Arity == active.Arity && overload.IsStatic == active.IsStatic
+                       && SymbolEqualityComparer.Default.Equals(overload.ReturnType, active.ReturnType)
+                       && overload.Parameters.Any(document => (document.Type.SpecialType is SpecialType.System_UInt32 || IsSame(document.Type, Document))
+                           && overload.Parameters.Remove(document).Zip(active.Parameters, static (parameter, counterpart)
+                               => parameter.RefKind == counterpart.RefKind && SymbolEqualityComparer.Default.Equals(parameter.Type, counterpart.Type)).All(static isSame => isSame)))
+                   select active,
+            ]
+            : field;
 
     internal ImmutableArray<ISymbol> Headless { get; } = host.Members("O:Rhino.RhinoDoc.CreateHeadless", "O:Rhino.RhinoDoc.OpenHeadless");
 
@@ -450,7 +453,8 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             "O:Rhino.Render.PostEffects.PostEffect.BeginChange", "O:Rhino.Render.RenderMaterialTable.BeginChange", "O:Rhino.Render.RenderEnvironmentTable.BeginChange",
             "O:Rhino.Render.RenderTextureTable.BeginChange", "O:Rhino.RhinoDoc.BeginUndoRecord", "O:Rhino.FileIO.BinaryArchiveWriter.BeginWrite3dmChunk",
             "O:Rhino.FileIO.BinaryArchiveReader.BeginRead3dmChunk", "P:Rhino.DocObjects.Tables.ViewTable.RedrawEnabled", "P:Rhino.RhinoDoc.UndoRecordingEnabled",
-            "P:Grasshopper2.Doc.SolutionServer.EnableSolutions")
+            "O:Rhino.Display.RhinoViewport.PushViewProjection", "O:Rhino.Display.RhinoViewport.PushConstructionPlane",
+            "O:Rhino.Display.RhinoView.BeginDynamicViewChange", "P:Grasshopper2.Doc.SolutionServer.EnableSolutions")
         let name = open.Name switch {
             "Push2dProjection" => "PopProjection",
             ['P', 'u', 's', 'h', .. var suffix] => $"Pop{suffix}",
@@ -579,6 +583,27 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
     internal bool IsObjectEdit(ISymbol member) => IsOneOf(member, ObjectEdits) || IsOneOf(member, Commits);
 
     internal bool IsDocumentEdit(ISymbol member) => IsObjectEdit(member) || IsOneOf(member, TableEdits) || IsScript(member);
+
+    internal static IOperation? SourceCollection(IOperation element)
+        => element switch {
+            IArrayElementReferenceOperation read => read.ArrayReference,
+            IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => loop.Collection,
+            _ => null,
+        };
+
+    internal static ImmutableArray<IOperation> InitializedElements(IOperation collection)
+        => collection switch {
+            ICollectionExpressionOperation { Elements: var elements } => elements,
+            IArrayCreationOperation { Initializer.ElementValues: var elements } => elements,
+            _ => [],
+        };
+
+    internal static bool IsCaught(IOperation operation)
+        => FirstAncestor<ITryOperation>(operation, attempt => !attempt.Catches.IsEmpty && attempt.Body.Syntax.Span.Contains(operation.Syntax.Span)) is not null;
+
+    internal static bool HasOverride(ITypeSymbol? type, ImmutableArray<ISymbol> members)
+        => BaseTypesAndSelf(type).SelectMany(static ancestor => ancestor.GetMembers())
+            .Any(member => member.IsOverride && OverriddenMembersAndSelf(member).Any(overridden => IsOneOf(overridden, members)));
 }
 
 internal sealed class EffectSdk(CompilationStart host) {

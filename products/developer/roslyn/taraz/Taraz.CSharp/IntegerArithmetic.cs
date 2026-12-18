@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
+using System.Xml;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -110,6 +111,8 @@ internal static class Numeric {
             IConversionOperation { IsImplicit: true, Operand: var operand } => Constant(operand),
             _ => null,
         };
+
+    internal static bool IsNaN(IOperation value) => value.ConstantValue is { HasValue: true, Value: double.NaN or float.NaN };
 
     internal static bool IsRelational(IOperation operation)
         => operation is IRelationalPatternOperation or IBinaryOperation {
@@ -252,14 +255,18 @@ public sealed class UnorderedComparisonRule() : CompilationStartAnalyzer(Descrip
         INamedTypeSymbol? contract = host.Type("T:System.Numerics.IFloatingPointIeee754`1");
         INamedTypeSymbol? exception = host.Type(typeof(Exception));
         ImmutableArray<ISymbol> sources = host.Members(
-            "O:System.Double.Parse", "O:System.Double.TryParse", "O:System.Single.Parse", "O:System.Single.TryParse", "O:System.Half.Parse", "O:System.Half.TryParse",
-            "M:System.Convert.ToDouble(System.String)", "M:System.Convert.ToDouble(System.String,System.IFormatProvider)",
-            "M:System.Convert.ToSingle(System.String)", "M:System.Convert.ToSingle(System.String,System.IFormatProvider)",
-            "O:System.Xml.XmlConvert.ToDouble", "O:System.Xml.XmlConvert.ToSingle",
-            "O:System.BitConverter.ToDouble", "O:System.BitConverter.ToSingle", "O:System.BitConverter.ToHalf",
-            "O:System.BitConverter.Int64BitsToDouble", "O:System.BitConverter.UInt64BitsToDouble", "O:System.BitConverter.Int32BitsToSingle",
-            "O:System.BitConverter.UInt32BitsToSingle", "O:System.BitConverter.Int16BitsToHalf", "O:System.BitConverter.UInt16BitsToHalf",
-            "O:System.IO.BinaryReader.ReadDouble", "O:System.IO.BinaryReader.ReadSingle", "O:System.IO.BinaryReader.ReadHalf",
+            $"O:{typeof(double).FullName}.{nameof(double.Parse)}", $"O:{typeof(double).FullName}.{nameof(double.TryParse)}",
+            $"O:{typeof(float).FullName}.{nameof(float.Parse)}", $"O:{typeof(float).FullName}.{nameof(float.TryParse)}", "O:System.Half.Parse", "O:System.Half.TryParse",
+            $"M:{typeof(Convert).FullName}.{nameof(Convert.ToDouble)}({typeof(string).FullName})",
+            $"M:{typeof(Convert).FullName}.{nameof(Convert.ToDouble)}({typeof(string).FullName},{typeof(IFormatProvider).FullName})",
+            $"M:{typeof(Convert).FullName}.{nameof(Convert.ToSingle)}({typeof(string).FullName})",
+            $"M:{typeof(Convert).FullName}.{nameof(Convert.ToSingle)}({typeof(string).FullName},{typeof(IFormatProvider).FullName})",
+            $"O:{typeof(XmlConvert).FullName}.{nameof(XmlConvert.ToDouble)}", $"O:{typeof(XmlConvert).FullName}.{nameof(XmlConvert.ToSingle)}",
+            $"O:{typeof(BitConverter).FullName}.{nameof(BitConverter.ToDouble)}", $"O:{typeof(BitConverter).FullName}.{nameof(BitConverter.ToSingle)}",
+            $"O:{typeof(BitConverter).FullName}.{nameof(BitConverter.Int64BitsToDouble)}", "O:System.BitConverter.ToHalf", "O:System.BitConverter.UInt64BitsToDouble",
+            "O:System.BitConverter.Int32BitsToSingle", "O:System.BitConverter.UInt32BitsToSingle", "O:System.BitConverter.Int16BitsToHalf", "O:System.BitConverter.UInt16BitsToHalf",
+            $"O:{typeof(BinaryReader).FullName}.{nameof(BinaryReader.ReadDouble)}", $"O:{typeof(BinaryReader).FullName}.{nameof(BinaryReader.ReadSingle)}",
+            "O:System.IO.BinaryReader.ReadHalf",
             "O:System.Buffers.Binary.BinaryPrimitives.ReadDoubleBigEndian", "O:System.Buffers.Binary.BinaryPrimitives.ReadDoubleLittleEndian",
             "O:System.Buffers.Binary.BinaryPrimitives.ReadSingleBigEndian", "O:System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian",
             "O:System.Buffers.Binary.BinaryPrimitives.ReadHalfBigEndian", "O:System.Buffers.Binary.BinaryPrimitives.ReadHalfLittleEndian",
@@ -269,7 +276,7 @@ public sealed class UnorderedComparisonRule() : CompilationStartAnalyzer(Descrip
 
         ISymbol? NaNSource(IOperation origin)
             => (origin is IArgumentOperation { Parameter.RefKind: RefKind.Out, Parent: IInvocationOperation call } ? call.TargetMethod : TargetSymbol(origin)) is { } member
-                && (IsNaN(origin) || IsOneOf(member, sources)) ? member : null;
+                && (Numeric.IsNaN(origin) || IsOneOf(member, sources)) ? member : null;
 
         IEnumerable<(ISymbol Variable, IOperation Test, IOperation? NaNBranch, IOperation? Refusal)> Comparisons(IOperation choice)
             => choice switch {
@@ -324,9 +331,7 @@ public sealed class UnorderedComparisonRule() : CompilationStartAnalyzer(Descrip
             _ => Enumerable.Empty<ISymbol?>(),
         });
 
-    private static bool IsNaN(IOperation value) => value.ConstantValue is { HasValue: true, Value: double.NaN or float.NaN };
-
-    private static bool NamesNaN(IPatternOperation pattern) => pattern.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => IsNaN(constant.Value));
+    private static bool NamesNaN(IPatternOperation pattern) => pattern.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => Numeric.IsNaN(constant.Value));
 
     private static IOperation LastOperation(IOperation branch) => branch is IBlockOperation { Operations: [.., var last] } ? LastOperation(last) : SkipConversions(branch);
 }
@@ -433,11 +438,15 @@ public sealed class EnumRangeRule() : CompilationStartAnalyzer(Descriptors.EnumR
                    (nameof(Convert.ToInt32), int.MinValue, int.MaxValue), (nameof(Convert.ToUInt32), uint.MinValue, uint.MaxValue),
                    (nameof(Convert.ToInt64), long.MinValue, long.MaxValue), (nameof(Convert.ToUInt64), ulong.MinValue, ulong.MaxValue),
                }
-               from method in host.Members($"M:System.Convert.{row.Name}(System.Object)", $"M:System.Convert.{row.Name}(System.Object,System.IFormatProvider)")
+               from method in host.Members(
+                   $"M:{typeof(Convert).FullName}.{row.Name}({typeof(object).FullName})",
+                   $"M:{typeof(Convert).FullName}.{row.Name}({typeof(object).FullName},{typeof(IFormatProvider).FullName})")
                select (method, row.Least, row.Greatest),
         ];
         ImmutableArray<ISymbol> widths = host.Members(
-            "O:System.Enum.GetUnderlyingType", "M:System.Enum.GetTypeCode", "M:System.Type.GetEnumUnderlyingType", "O:System.Type.GetTypeCode", "O:System.Convert.GetTypeCode",
+            $"O:{typeof(Enum).FullName}.{nameof(Enum.GetUnderlyingType)}", $"M:{typeof(Enum).FullName}.{nameof(Enum.GetTypeCode)}",
+            $"M:{typeof(Type).FullName}.{nameof(Type.GetEnumUnderlyingType)}", $"O:{typeof(Type).FullName}.{nameof(Type.GetTypeCode)}",
+            $"O:{typeof(Convert).FullName}.{nameof(Convert.GetTypeCode)}",
             "O:System.Runtime.CompilerServices.Unsafe.SizeOf");
 
         return [
@@ -468,7 +477,7 @@ public sealed class EnumRangeRule() : CompilationStartAnalyzer(Descriptors.EnumR
 public sealed class EpsilonDivisorRule() : CompilationStartAnalyzer(Descriptors.EpsilonDivisor) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         ImmutableArray<ISymbol> maximums = host.Members(
-            "O:System.Math.Max", "O:System.MathF.Max", "O:System.Double.Max", "O:System.Single.Max", "O:System.Double.MaxNumber", "O:System.Single.MaxNumber");
+            $"O:{typeof(Math).FullName}.{nameof(Math.Max)}", "O:System.MathF.Max", "O:System.Double.Max", "O:System.Single.Max", "O:System.Double.MaxNumber", "O:System.Single.MaxNumber");
         ImmutableArray<ISymbol> clamps = host.Members("O:System.Math.Clamp", "O:System.Double.Clamp", "O:System.Single.Clamp");
 
         double? Least(DataFlow flow, IOperation divisor)

@@ -154,9 +154,9 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
             new AnalyzerAction.Operation([OperationKind.Conditional, OperationKind.Coalesce], (operation, analysis) =>
                 ConditionalTest(operation, analysis.CancellationToken) is (var test, var value, var owner, var type)
                 && !(ExplicitParent(operation) is { } enclosing && Fallback(enclosing) == operation
-                    && ConditionalTest(enclosing, analysis.CancellationToken) is (_, var outerValue, var outerOwner, _) && IsSame(outerOwner, owner) && IsSameVariable(outerValue, value))
+                    && ConditionalTest(enclosing, analysis.CancellationToken) is (_, var outerValue, var outerOwner, _) && IsSame(outerOwner, owner) && IsSameValue(outerValue, value))
                 && Iterate(Fallback(operation), Fallback).Select(next => ConditionalTest(next, analysis.CancellationToken))
-                    .TakeWhile(next => next is (_, var nextValue, var nextOwner, _) && IsSame(nextOwner, owner) && IsSameVariable(nextValue, value))
+                    .TakeWhile(next => next is (_, var nextValue, var nextOwner, _) && IsSame(nextOwner, owner) && IsSameValue(nextValue, value))
                     .Any(next => next is (_, _, _, var nextType) && !IsSame(nextType, type))
                     ? [Diagnostic.Create(Descriptors.FallbackCatchAll, test.Syntax.GetLocation(), "Conditional dispatch", owner.Name, SwitchAdvice(owner, value))]
                     : []),
@@ -184,12 +184,6 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
                 => type,
             _ => null,
         }).OfType<ITypeSymbol>();
-
-    private static bool IsOnlyNullArm(ISwitchExpressionOperation choice, ISwitchExpressionArmOperation arm, CancellationToken token)
-        => choice.Value.Type is { IsReferenceType: true } or { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
-        && !(arm.Pattern is INegatedPatternOperation { Pattern: var excluded } && Constants(excluded).Contains(value: null))
-        && !choice.Arms.Any(other => other != arm && other.Guard is null && Constants(other.Pattern).Contains(value: null))
-        && choice.SemanticModel!.GetTypeInfo(choice.Value.Syntax, token).Nullability.FlowState is not NullableFlowState.NotNull;
 
     private static bool ReturnsSubject(ISwitchExpressionOperation choice, ISwitchExpressionArmOperation arm)
         => IsDerivedFrom(arm.Value, choice.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol);
@@ -307,24 +301,31 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
 
     private static Diagnostic CatchAll(
         ISwitchExpressionOperation choice, ISwitchExpressionArmOperation arm, INamedTypeSymbol owner, ImmutableArray<ISymbol> uncovered, CancellationToken token)
-        => (uncovered, IsOnlyNullArm(choice, arm, token)) switch {
-            ([], false) when owner.TypeKind is TypeKind.Enum
-                => Descriptors.CoveredCatchAll.With(arm.Syntax.GetLocation(), choice.SemanticModel!, [Edits.Remove(arm.Syntax, token)], token, owner.Name),
-            ([], false) => Descriptors.FallbackCatchAll.With(
-                arm.Syntax.GetLocation(), choice.SemanticModel!, [Edits.Remove(arm.Syntax, token)], token, CatchAllArm, owner.Name, "delete it, as every case has an arm"),
-            ([], true) => Descriptors.FallbackCatchAll.With(
-                arm.Syntax.GetLocation(), choice.SemanticModel!, arm.Pattern is IDiscardPatternOperation ? [Edits.Replace(arm.Pattern.Syntax, $"null")] : [], token,
-                CatchAllArm, owner.Name, "write `null` in its place"),
-            (_, var lacksNull) => Descriptors.FallbackCatchAll.With(
-                arm.Syntax.GetLocation(), choice.SemanticModel!, (arm.Pattern, uncovered.OfType<ITypeSymbol>().ToImmutableArray(), lacksNull) switch {
-                    (IDiscardPatternOperation discard, { IsEmpty: false } types, true) => [Edits.Replace(discard.Syntax, $"{types: or} or null")],
-                    (IDiscardPatternOperation discard, { IsEmpty: false } types, false) => [Edits.Replace(discard.Syntax, $"{types: or}")],
-                    _ => [],
-                }, token, CatchAllArm, owner.Name, CaseAdvice([
-                    .. uncovered.Select(symbol => symbol is ITypeSymbol type ? $"`{type.ToMinimalDisplayString(choice.SemanticModel!, arm.Syntax.SpanStart)}`" : EnumMemberName(symbol)),
-                    .. lacksNull ? ["`null`"] : ImmutableArray<string>.Empty,
-                ])),
-        };
+        => (uncovered.Select(symbol => symbol is ITypeSymbol type ? $"`{type.ToMinimalDisplayString(choice.SemanticModel!, arm.Syntax.SpanStart)}`" : EnumMemberName(symbol))
+                .ToImmutableArray(),
+            choice.Value.Type is { IsReferenceType: true } or { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
+                && !(arm.Pattern is INegatedPatternOperation { Pattern: var excluded } && Constants(excluded).Contains(value: null))
+                && !choice.Arms.Any(other => other != arm && other.Guard is null && Constants(other.Pattern).Contains(value: null))
+                && choice.SemanticModel!.GetTypeInfo(choice.Value.Syntax, token).Nullability.FlowState is not NullableFlowState.NotNull) switch {
+                    ([], false) when owner.TypeKind is TypeKind.Enum
+                        => Descriptors.CoveredCatchAll.With(arm.Syntax.GetLocation(), choice.SemanticModel!, [Edits.Remove(arm.Syntax, token)], token, owner.Name),
+                    (var names, var lacksNull) => Descriptors.FallbackCatchAll.With(
+                        arm.Syntax.GetLocation(), choice.SemanticModel!,
+                        (names, lacksNull, arm.Pattern, uncovered.OfType<ITypeSymbol>().ToImmutableArray()) switch {
+                            ([], false, _, _) => [Edits.Remove(arm.Syntax, token)],
+                            ([], true, IDiscardPatternOperation discard, _) => [Edits.Replace(discard.Syntax, $"null")],
+                            (_, true, IDiscardPatternOperation discard, { IsEmpty: false } types) => [Edits.Replace(discard.Syntax, $"{types: or} or null")],
+                            (_, false, IDiscardPatternOperation discard, { IsEmpty: false } types) => [Edits.Replace(discard.Syntax, $"{types: or}")],
+                            _ => [],
+                        },
+                        token, CatchAllArm, owner.Name,
+                        (names, lacksNull) switch {
+                            ([], false) => "delete it, as every case has an arm",
+                            ([], true) => "write `null` in its place",
+                            (_, true) => CaseAdvice([.. names, "`null`"]),
+                            _ => CaseAdvice(names),
+                        }),
+                };
 
     private static string CaseAdvice(ImmutableArray<string> names)
         => names switch {
@@ -351,9 +352,4 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
             ICoalesceOperation { WhenNull: var fallback } => SkipConversions(fallback),
             _ => null,
         };
-
-    private static bool IsSameVariable(IOperation left, IOperation right)
-        => IsSame(Variable(left), Variable(right))
-        || (left is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
-            && right is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance });
 }

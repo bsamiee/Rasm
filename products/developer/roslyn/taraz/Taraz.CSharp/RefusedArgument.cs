@@ -107,8 +107,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
                 }),
             ["static"] => candidate.Value switch {
                 IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } } => true,
-                IPropertyReferenceOperation { Property: { IsStatic: true, SetMethod: null } property }
-                    => property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => IsSame(field.AssociatedSymbol, property)),
+                IPropertyReferenceOperation { Property: { IsStatic: true, SetMethod: null } property } => HasBackingField(property),
                 _ => false,
             },
             ["matches", var pattern] => candidate.Value.ConstantValue is { HasValue: true, Value: string text }
@@ -136,7 +135,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
             ["=null"] => candidate.Value.ConstantValue is { HasValue: true, Value: var constant } ? constant is null : null,
             ["=true"] => candidate.Value.ConstantValue is { HasValue: true, Value: var constant } ? constant is true : null,
             [[('<' or '>' or '=') and var sign, .. var bound]]
-                => (sign, bound.StartsWith("=", StringComparison.Ordinal), Number(candidate.Value), Bound(bound.TrimStart('='), candidate)) switch {
+                => (sign, bound.StartsWith("=", StringComparison.Ordinal), Numeric.Constant(candidate.Value), Bound(bound.TrimStart('='), candidate)) switch {
                     ('=', _, { } left, { } right) => left.Equals(right),
                     ('<', true, { } left, { } right) => left <= right,
                     ('<', false, { } left, { } right) => left < right,
@@ -165,11 +164,6 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
 
     private static double? Bound(string bound, (IOperation Call, IOperation Input, IOperation Value, DataFlow Flow) candidate)
         => double.TryParse(bound, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) ? number
-            : Input(bound, candidate.Call) is { } input && Values(input, candidate.Flow) is [var sole] ? Number(sole)
-            : null;
-
-    private static double? Number(IOperation operation)
-        => operation.ConstantValue is { HasValue: true, Value: IConvertible numeric } && numeric is not (string or char or bool)
-            ? numeric.ToDouble(CultureInfo.InvariantCulture)
+            : Input(bound, candidate.Call) is { } input && Values(input, candidate.Flow) is [var sole] ? Numeric.Constant(sole)
             : null;
 }

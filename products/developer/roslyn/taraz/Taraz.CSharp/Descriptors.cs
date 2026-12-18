@@ -40,7 +40,7 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor RedundantNarrowing = Create(
         "TRZ1007", nameof(CSharp.LanguageExt),
-        "Redundant `As` or downcast operator, delete the narrowing",
+        "`As`, `+`, or `>> lower` narrowing a carrier to itself, delete it",
         "`{0}` narrows `{1}` to itself, write `{2}`",
         "A conversion to K followed by a narrowing to the original carrier adds no information. Keep the original syntax when an expression tree or caller observes it.",
         [Fixable]);
@@ -48,7 +48,7 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor OptionHandlerPassed = Create(
         "TRZ1008", nameof(CSharp.LanguageExt),
         "`Match` passing one case through, call the one-handler member",
-        "`{0}` returns `{1}` value unchanged, write `{2}`",
+        "`{0}` passes its `{1}` value through unchanged, write `{2}`",
         "A Match that returns one case unchanged can use the one-handler overload when its argument and result match, including nested nullable annotations.",
         [Fixable]);
 
@@ -63,7 +63,7 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor LiftedContinuation = Create(
         "TRZ1011", nameof(CSharp.LanguageExt),
-        "`IO.lift` thunk, `IO.pure` value, or `Pure` value lifting what is already evaluated, write the value",
+        "Continuation lifts a value it already holds, map or let it",
         "`{1}` lifts what `{0}` already evaluates, write `{2}`",
         "Use Map or a query let for a calculation that can move without changing observable work. A continuation lifting an unchanged Fin or Either can lift that value directly.",
         [Fixable]);
@@ -105,10 +105,10 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor FinInEffect = Create(
         "TRZ1019", nameof(CSharp.LanguageExt),
         "Result value inside an effect, fail through the effect",
-        "`{0}` holds failure in a result value beside the effect failure channel, return `IO<A>` or `Eff<RT, A>`, " +
-            "lift `Fin` or `Either` through `IO.lift` and `Validation` or `Try` through `ToFin`, and leave `FinT<IO>` `Apply` and `Traverse`, " +
-            "which run effects concurrently and join errors, through `.Run().As().Bind(IO.lift)`",
-        "IO and Eff already carry failure. A result inside either effect creates another failure channel. An Option can still represent a successful search with no match.");
+        "`{0}` holds a failure inside an effect that already carries failure, return `IO<A>` or `Eff<RT, A>`, " +
+            "lifting `Fin` or `Either` through `IO.lift` and `Validation` or `Try` through `ToFin`",
+        "IO and Eff already carry failure. A result inside either effect creates another failure channel. An Option can still represent a successful search with no match. " +
+            "FinT<IO> Apply and Traverse run effects concurrently and join errors, and leave through .Run().As().Bind(IO.lift).");
 
     public static readonly DiagnosticDescriptor OptionalFailureField = Create(
         "TRZ1020", nameof(CSharp.LanguageExt),
@@ -233,7 +233,7 @@ internal static partial class Descriptors {
     public static readonly DiagnosticDescriptor SpanKeyLookup = Create(
         "TRZ1109", nameof(CSharp.Thinktecture),
         "Smart enum key copied to a string, pass the span",
-        "Pass the character span directly to `{0}`",
+        "`{0}` receives the span copied into a string, pass the span to its `ReadOnlySpan<char>` overload",
         "A generated character-span overload avoids the string allocation when the comparer, result and remaining parameters agree. Keep the original argument order.",
         [Fixable]);
 

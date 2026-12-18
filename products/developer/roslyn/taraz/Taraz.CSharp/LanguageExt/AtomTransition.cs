@@ -58,9 +58,8 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
             };
         bool IsInTransaction(IInvocationOperation call, IOperation receiver)
             => IsSame(receiver.Type, package.Ref)
-            && FirstAncestor<IOperation>(call, static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation)
-                is IAnonymousFunctionOperation { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation transaction } } }
-            && IsOneOf(transaction.TargetMethod, package.Transactions);
+            && CallGraph.EnclosingFunction(call) is IAnonymousFunctionOperation function
+            && LanguageExtSymbols.DelegateArgument(function) is { Parent: IInvocationOperation transaction } && IsOneOf(transaction.TargetMethod, package.Transactions);
         IOperation? EarlierRead(IInvocationOperation call, IOperation receiver, DataFlow flow, CancellationToken token) {
             bool replacesValue = call.Arguments.Select(static argument => Lambda(argument.Value)).OfType<IAnonymousFunctionOperation>().ToImmutableArray()
                 is [{ Symbol.Parameters: [var current], Body: var transition }] && !transition.Descendants().Any(operation => IsSame(Variable(operation), current));

@@ -143,7 +143,8 @@ public sealed class UncheckedKeyReadRule() : CompilationStartAnalyzer(Descriptor
         bool IsCaught(IOperation read)
             => Iterate(read.Parent, static child => child.Parent).TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
                 .Any(ancestor => ancestor.Parent is ITryOperation attempt && ancestor == attempt.Body
-                    && attempt.Catches.Any(handler => IsSame(handler.ExceptionType, sdk.MissingKey) && SingleOperation(handler.Handler) is not IThrowOperation
+                    && attempt.Catches.Any(handler => handler.ExceptionType is INamedTypeSymbol caught && InheritsFrom(sdk.MissingKey, caught)
+                        && SingleOperation(handler.Handler) is not IThrowOperation
                         && handler.Filter is null or { ConstantValue: { HasValue: true, Value: true } }));
 
         return [

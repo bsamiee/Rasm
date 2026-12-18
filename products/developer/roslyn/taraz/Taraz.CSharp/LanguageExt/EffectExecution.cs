@@ -32,8 +32,7 @@ public sealed class LiftedContinuationRule() : CompilationStartAnalyzer(Descript
                 : null;
         (IAnonymousFunctionOperation Function, IInvocationOperation Bind)? Continuation(IInvocationOperation step)
             => ExplicitParent(step) is IReturnOperation { Parent: IBlockOperation { Parent: IAnonymousFunctionOperation function } } && SingleOperation(function.Body) == step
-            && ExplicitParent(function) is IDelegateCreationOperation creation && ExplicitParent(creation) is IArgumentOperation { Parent: IInvocationOperation bind }
-            && IsOneOf(bind.TargetMethod, continuations)
+            && LanguageExtSymbols.DelegateArgument(function) is { Parent: IInvocationOperation bind } && IsOneOf(bind.TargetMethod, continuations)
                 ? (function, bind)
                 : null;
 
@@ -139,8 +138,7 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
 
         static bool AcceptsCarrier(IInvocationOperation call, INamedTypeSymbol carrier)
             => FirstAncestor<IAnonymousFunctionOperation>(call, static _ => true) is { } function && SingleOperation(function.Body) == call
-            && ExplicitParent(function) is IDelegateCreationOperation creation
-            && ExplicitParent(creation) is IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method }, Parameter.Ordinal: var ordinal }
+            && LanguageExtSymbols.DelegateArgument(function) is { Parent: IInvocationOperation { TargetMethod: var method }, Parameter.Ordinal: var ordinal }
             && method.ContainingType.GetMembers(method.Name).OfType<IMethodSymbol>().Any(overload => overload.Parameters.Length == method.Parameters.Length
                 && overload.Parameters[ordinal].Type is INamedTypeSymbol { DelegateInvokeMethod: { Parameters: var inputs, ReturnType: var output } }
                 && inputs.Length == function.Symbol.Parameters.Length && IsSame(output, carrier));
@@ -245,11 +243,10 @@ public sealed class StagedReleaseRule() : CompilationStartAnalyzer(Descriptors.S
         bool IsDeferred(IOperation acquisition, IOperation source, CancellationToken token)
             => Iterate(acquisition.Parent, static operation => operation.Parent).TakeWhile(ancestor => !ancestor.Syntax.Span.Contains(source.Syntax.Span))
                 .OfType<IAnonymousFunctionOperation>()
-                .Any(function => package.IsEffect(function.Symbol.ReturnType) && ExplicitParent(function) is IDelegateCreationOperation creation
-                    && ExplicitParent(creation) is IArgumentOperation {
-                        Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: ITypeParameterSymbol },
-                        Parent: IInvocationOperation { TargetMethod: var method } map,
-                    } && InAssemblyOf(method, package.Prelude) && IsNestedEffect(EnclosingReturnType(map, token)));
+                .Any(function => package.IsEffect(function.Symbol.ReturnType) && LanguageExtSymbols.DelegateArgument(function) is {
+                    Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: ITypeParameterSymbol },
+                    Parent: IInvocationOperation { TargetMethod: var method } map,
+                } && InAssemblyOf(method, package.Prelude) && IsNestedEffect(EnclosingReturnType(map, token)));
         return [
             new AnalyzerAction.MemberReference(package.Acquisitions, (operation, analysis) =>
                 operation is IInvocationOperation call && Argument(call, 0) is { } acquisition && package.AcquiredValue(acquisition) is { } resource
@@ -376,8 +373,7 @@ public sealed class EarlyRunRule() : CompilationStartAnalyzer(Descriptors.EarlyR
             => argument is { ArgumentKind: not ArgumentKind.DefaultValue, Parameter.Type: var type, Value: var value }
             && (IsSame(type, package.EnvIO) || IsSame(type, tokenType)) && flow.ReachingDefinitions(value).Any(CanCancel);
         IInvocationOperation? EnclosingStep(IOperation run)
-            => FirstAncestor<IOperation>(run, static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation) is IAnonymousFunctionOperation function
-            && ExplicitParent(function) is IDelegateCreationOperation creation && ExplicitParent(creation) is IArgumentOperation { Parent: IInvocationOperation step }
+            => CallGraph.EnclosingFunction(run) is IAnonymousFunctionOperation function && LanguageExtSymbols.DelegateArgument(function) is { Parent: IInvocationOperation step }
                 ? package.IsEffect(step.TargetMethod.ContainingType) || package.IsEffect(Receiver(step)?.Type) ? step
                     : package.IsResult(Receiver(step)?.Type) ? EnclosingStep(step)
                     : null
