@@ -562,14 +562,16 @@ public actor SessionRegistry {
     }
 
     private nonisolated func report() async {
+        let logger = Logger(label: String(reflecting: SessionRegistry.self))
         await CrashReport.written(since: .now).forEach { found in
-            let reached = (await held ?? [:]).filter { process, _ in
-                switch found {
-                case .success(let report): report.isWritten(by: process)
-                case .failure: true
+            switch found {
+            case .success(let report):
+                let reached = (await held ?? [:]).filter { process, _ in report.isWritten(by: process) }.values.map(\.session)
+                await withDiscardingTaskGroup { group in
+                    reached.forEach { session in group.addTask { await session.emit(.reported(report: report)) } }
                 }
-            }.values.map(\.session)
-            await withDiscardingTaskGroup { group in reached.forEach { session in group.addTask { await session.emit(found.map(InstanceEvent.Change.reported(report:))) } } }
+            case .failure(let failure): logger.warning("Diagnostic report could not be read", error: failure)
+            }
         }
     }
 
