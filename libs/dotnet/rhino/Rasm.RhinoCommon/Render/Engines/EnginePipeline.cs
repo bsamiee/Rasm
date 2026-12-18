@@ -93,22 +93,28 @@ internal sealed class EnginePipeline : RenderPipeline {
     // --- [RENDERS]
 
     internal static IO<Guid> Start(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview)
+        => Run(doc, engine, start, mode, preview, static id => IO.pure(id));
+
+    internal static IO<T> Run<T>(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview, Func<Guid, IO<T>> finished)
         => start switch {
-            RenderStart.Full => Started(doc, engine, start, mode, preview, None),
+            RenderStart.Full => Started(doc, engine, start, mode, preview, None, finished),
             RenderStart.Region region => region.Framed(doc, (port, area) =>
-                IO.lift(area).Bind(rectangle => Started(doc, engine, start, mode, preview, Some(new Region(port, rectangle, region.Output))))),
+                IO.lift(area).Bind(rectangle => Started(doc, engine, start, mode, preview, Some(new Region(port, rectangle, region.Output)), finished))),
         };
 
-    private static IO<Guid> Started(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview, Option<Region> region)
+    private static IO<T> Started<T>(RhinoDoc doc, RenderEngine engine, RenderStart start, RunMode mode, bool preview, Option<Region> region, Func<Guid, IO<T>> finished)
         => (from plugIn in IO.lift(Session.PlugIn)
-            from context in Scopes.Acquired(IO.lift(static () => new EngineContext()), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose)).As())
-            from pipeline in use(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context))
-            from confirmed in engine.ConfirmationSeconds.Traverse(seconds => IO.lift(() => ignore(pipeline.ConfirmationSeconds = seconds))).As()
+            from context in Scopes.Acquired(IO.lift(static () => new EngineContext()), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose).OnMainThread).As())
+            from pipeline in Scopes.Acquired(
+                IO.lift(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context)).OnMainThread,
+                static opened => IO.lift(opened.Dispose).OnMainThread)
+            from confirmed in engine.ConfirmationSeconds.Traverse(seconds => IO.lift(() => ignore(pipeline.ConfirmationSeconds = seconds)).OnMainThread).As()
             from code in IO.lift(() => region
                 .Map(held => held.Output is RegionOutput.Enlarged ? pipeline.Render() : pipeline.RenderWindow(held.Port.View, held.Area, held.Output is RegionOutput.Viewport))
-                .IfNone(pipeline.Render))
-            from ended in IO.lift(pipeline.CommandResult().ToFin(LocalizeRenderReturnCode(code)))
-            select pipeline.RenderSessionId).Bracket();
+                .IfNone(pipeline.Render)).OnMainThread
+            from ended in IO.lift(() => pipeline.CommandResult().ToFin(LocalizeRenderReturnCode(code)).Map(_ => pipeline.RenderSessionId)).OnMainThread
+            from value in finished(ended)
+            select value).Bracket();
 
     internal static IO<Unit> Requested(RenderFrame frame, Seq<RenderChannel> own, Option<RenderChannel> initial)
         => frame.Channels.Bind(channels => frame.Add(toSeq(RenderChannel.Standards.Map(static RenderChannel (standard) => standard).Concat(in own)

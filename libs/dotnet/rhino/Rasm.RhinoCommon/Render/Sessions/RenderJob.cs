@@ -115,6 +115,8 @@ public sealed unsafe record RenderJob {
     private static readonly Atom<HashMap<uint, (RenderJob Job, Guid Session, RenderObservations Watch)>> s_running =
         Atom(HashMap<uint, (RenderJob Job, Guid Session, RenderObservations Watch)>());
 
+    private readonly Option<bool> _closes;
+
     public Renderer Renderer { get; init; } = new Renderer.Current();
 
     public RenderStart Start { get; init; } = new RenderStart.Full();
@@ -131,7 +133,10 @@ public sealed unsafe record RenderJob {
 
     public Seq<Step<RenderSettings>> Settings { get; init; }
 
-    public bool Closes { get; init; } = true;
+    public bool Closes {
+        get => _closes.IfNone(Renderer is Renderer.Own && Start is not RenderStart.Region { Output: RegionOutput.Viewport });
+        init => _closes = Some(value);
+    }
 
     public Option<NodaTime.Duration> Time { get; init; }
 
@@ -191,18 +196,14 @@ public sealed unsafe record RenderJob {
             from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().Within(watch.Finished)
             from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().Within(watch.Cloned)
             let document = doc.RuntimeSerialNumber
-            from started in Renderer switch {
-                Renderer.Own { Engine: var engine } => EnginePipeline.Start(doc, engine, Start, Mode, Preview),
-                Renderer.Current => Launched(doc, Guid.Empty),
-                Renderer.Installed { PlugIn: var plugIn } => Launched(doc, plugIn),
-            }
-            from tracked in s_running.SwapIO(jobs => jobs.AddOrUpdate(document, (this, started, watch)))
-            from value in (from ended in IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
-                               | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted)
-                           from session in watch.Read(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
-                           from result in Completed(session, window, finished).Ensuring(when(Closes, session.Close).As())
-                           select result).Ensuring(s_running.SwapIO(jobs => jobs.Find(document).Exists(held => held.Session == started)
-                               ? jobs.Remove(document) : jobs).Map(unit))
+            from value in Started(doc, started =>
+                (from tracked in s_running.SwapIO(jobs => jobs.AddOrUpdate(document, (this, started, watch)))
+                 from ended in IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
+                     | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted)
+                 from session in watch.Read(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
+                 from result in Completed(session, window, finished).Ensuring(when(Closes, session.Close).As())
+                 select result).Ensuring(s_running.SwapIO(jobs => jobs.Find(document).Exists(held => held.Session == started)
+                     ? jobs.Remove(document) : jobs).Map(unit)))
             select value).Bracket();
 
     private static IO<T> Completed<T>(RenderSession session, Option<Rectangle> window, Func<RenderSession, IO<T>> finished)
@@ -240,16 +241,22 @@ public sealed unsafe record RenderJob {
             => moved.Find(session).Match(Some: next => Traced(moved, next), None: () => session);
     }
 
-    private static IO<Guid> Stopped(RenderObservations watch, Guid session)
+    private IO<Guid> Stopped(RenderObservations watch, Guid session)
         => (from active in watch.Current(session)
             from found in RenderSession.Find(active)
             from stopped in found.Traverse(static held => held.Stop).As()
             from ended in watch.Follow(session)
-            from last in RenderSession.Find(ended)
-            from closed in last.Traverse(static held => held.Close).As()
+            from closed in when(Closes, RenderSession.Find(ended).Bind(static found => found.Traverse(static held => held.Close).As().Map(unit))).As()
             select unit) >> IO.fail<Guid>(Errors.Cancelled);
 
     // --- [STARTS]
+
+    private IO<T> Started<T>(RhinoDoc doc, Func<Guid, IO<T>> finished)
+        => Renderer switch {
+            Renderer.Own { Engine: var engine } => EnginePipeline.Run(doc, engine, Start, Mode, Preview, finished),
+            Renderer.Current => Launched(doc, Guid.Empty).Bind(finished),
+            Renderer.Installed { PlugIn: var plugIn } => Launched(doc, plugIn).Bind(finished),
+        };
 
     private IO<Guid> Launched(RhinoDoc doc, Guid renderer)
         => from before in RenderSession.Latest(Renderer, Some(doc))

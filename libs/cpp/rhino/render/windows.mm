@@ -562,9 +562,13 @@ extern "C" rhino_status rhino_render_session_stop(rhino_uuid id) noexcept {
 
 extern "C" rhino_status rhino_render_session_close(rhino_uuid id) noexcept {
     return values::boundary([session = std::bit_cast<ON_UUID>(id)] {
-        return session_of(session).and_then([](const IRhRdkRenderSession& held) static { return renderer_of(held.RenderEngineId()); }).and_then([](CRhinoRenderPlugIn& renderer) static {
-            return values::require(renderer.CloseRenderWindow() != 0, values::Rhino_error::declined);
-        });
+        return session_of(session)
+            .and_then([](const IRhRdkRenderSession& held) static { return values::present(held.SdkRender(), values::Rhino_error::unsupported); })
+            .and_then([session](const CRhRdkSdkRender& render) {
+                return values::require(render.RenderSessionId() == session, values::Rhino_error::mismatched).and_then([&] {
+                    return values::require(render.CloseWindow(), values::Rhino_error::declined);
+                });
+            });
     });
 }
 
