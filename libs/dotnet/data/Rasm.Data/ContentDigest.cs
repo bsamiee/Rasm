@@ -177,13 +177,13 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
             throw Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed, Count: count)).ToErrorException();
     }
 
-    private int Passed(int count, ReadOnlySpan<byte> buffer)
-        => count switch {
-            > 0 => Appended(buffer[..count]),
-            _ when !buffer.IsEmpty && expected.IsSome && Digest is var actual && expected != Some(actual)
-                => throw Fault.Of(DataReason.Corrupt, (Expected: expected, Actual: actual)).ToErrorException(),
-            _ => count,
-        };
+    private int Passed(int count, ReadOnlySpan<byte> buffer) {
+        int read = count > 0 ? Appended(buffer[..count]) : count;
+        return !buffer.IsEmpty && (read is 0 || limit.Exists(held => _passed == held))
+            && expected.IsSome && Digest is var actual && expected != Some(actual)
+            ? throw Fault.Of(DataReason.Corrupt, (Expected: expected, Actual: actual)).ToErrorException()
+            : read;
+    }
 
     private int Appended(ReadOnlySpan<byte> data) {
         _hash.Append(data);

@@ -23,7 +23,7 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
                 (Engine: typeof(MemoryInterpreter), Region: region, Policy: policy))
             .Map(_ => IO.lift(() => _regions.FindOrAdd(region, () => new Region<TKey, TValue>(region, capacities.Find(region).IfNone(fallback))))
                 .Bind(held => held is Region<TKey, TValue> typed
-                    ? Now.Bind(at => typed.GetOrAdd(key, factory, at, policy, defaultExpiry))
+                    ? typed.GetOrAdd(key, factory, Now, policy, defaultExpiry)
                     : IO.fail<TValue>(Fault.Of(DataReason.Invalid, (Region: region, Key: typeof(TKey), Value: typeof(TValue)))))
                 .Map(IO.pure));
 
@@ -60,40 +60,42 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
 
         internal override Fin<Unit> EvictTag(string tag, Instant at) => Dropped(at, entry => entry.Value.Tags.Exists(held => string.Equals(held, tag, StringComparison.Ordinal)));
 
-        internal IO<TValue> GetOrAdd(TKey key, Func<IO<TValue>> factory, Instant at, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> defaultExpiry)
-            => IO.liftVAsync(env => {
+        internal IO<TValue> GetOrAdd(TKey key, Func<IO<TValue>> factory, IO<Instant> now, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> defaultExpiry)
+            => now.Bind(at => IO.liftVAsync(async env => {
                 Entry entry = _entries.TryGet(key, out Entry? current) switch {
                     true when !current.Expired(at) => current,
                     true => ignore(_entries.TryRemove(KeyValuePair.Create(key, current))).Return(Added()),
                     false => Added(),
                 };
 
-                ValueTask<TValue> pending = entry.Value.GetValueAsync(
+                ValueTask<(TValue Value, Instant StoredAt)> pending = entry.Value.GetValueAsync(
                     key,
                     static (held, load) => IO.lift(load.Factory)
                         .Flatten()
+                        .Bind(value => load.Now.Map(storedAt => (Value: value, StoredAt: storedAt)))
                         .IfFail(error => {
                             _ = load.Entries.TryRemove(KeyValuePair.Create(held, load.Entry));
-                            return IO.fail<TValue>(error);
+                            return IO.fail<(TValue Value, Instant StoredAt)>(error);
                         })
                         .RunAsync(CancellationToken.None)
                         .AsTask(),
-                    (Entries: _entries, Entry: entry, Factory: factory));
-                return pending.IsCompletedSuccessfully ? pending : new ValueTask<TValue>(pending.AsTask().WaitAsync(env.Token));
+                    (Entries: _entries, Entry: entry, Factory: factory, Now: now));
+                ValueTask<(TValue Value, Instant StoredAt)> waiting = pending.IsCompletedSuccessfully ? pending : new(pending.AsTask().WaitAsync(env.Token));
+                return (await waiting.ConfigureAwait(false)).Value;
 
                 Entry Added()
                     => _entries.GetOrAdd(key, static (_, spec) => new Entry(
-                    spec.At, spec.Policy.Bind(static stated => stated.Expiry) || spec.DefaultExpiry, spec.Policy.ToSeq().Bind(static stated => stated.Tags)),
-                    (At: at, Policy: policy, DefaultExpiry: defaultExpiry));
-            });
+                        spec.Policy.Bind(static stated => stated.Expiry) || spec.DefaultExpiry, spec.Policy.ToSeq().Bind(static stated => stated.Tags)),
+                        (Policy: policy, DefaultExpiry: defaultExpiry));
+            }));
 
         private Unit Dropped(Instant at, Func<KeyValuePair<TKey, Entry>, bool> spent)
             => toSeq(_entries).Filter(entry => entry.Value.Expired(at) || spent(entry)).Strict().Iter(entry => ignore(_entries.TryRemove(entry)));
 
-        private sealed class Entry(Instant created, Option<NodaTime.Duration> lifetime, Seq<string> tags) {
-            internal AsyncAtomicFactory<TKey, TValue> Value { get; } = new();
+        private sealed class Entry(Option<NodaTime.Duration> lifetime, Seq<string> tags) {
+            internal AsyncAtomicFactory<TKey, (TValue Value, Instant StoredAt)> Value { get; } = new();
 
-            internal bool Expired(Instant at) => lifetime.Exists(span => at - created >= span);
+            internal bool Expired(Instant at) => lifetime.Exists(span => Value.IsValueCreated && at - Value.ValueIfCreated.StoredAt >= span);
 
             internal Seq<string> Tags { get; } = tags;
         }
