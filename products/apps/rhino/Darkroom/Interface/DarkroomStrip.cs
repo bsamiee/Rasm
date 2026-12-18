@@ -6,12 +6,14 @@ using NodaTime;
 using NodaTime.Text;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
 using Rasm.UI;
@@ -632,10 +634,14 @@ internal static class DarkroomStrip {
         PictureReading picture = state.Picture;
         Seq<TestBand> bands = strip.Bands(state).Strict();
         Option<int> hover = Hovered(strip, bands, room.Hovered).Map(static band => band.Index);
+        Option<(CameraView Viewer, Tolerances Tolerance)> live =
+            from viewer in picture.LiveCamera
+            from tolerance in picture.Tolerance
+            select (viewer, tolerance);
         return from theme in room.Theme.Filter(_ => !bands.IsEmpty)
-               from viewer in picture.LiveCamera
-               from tolerance in picture.Tolerance
-               from visible in frame.Camera.VisibleWindow(viewer, tolerance)
+               from visible in live.Match(
+                   Some: sample => frame.Camera.VisibleWindow(sample.Viewer, sample.Tolerance),
+                   None: static () => Some(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing)))
                select Drawn(theme, visible);
 
         Widget Drawn(SolvedTheme theme, UnitRect visible) {
