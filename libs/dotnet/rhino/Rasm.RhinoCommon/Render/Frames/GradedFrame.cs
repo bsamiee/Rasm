@@ -34,6 +34,7 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Values;
 using Rhino;
+using Rhino.DocObjects;
 using Rhino.Render;
 using Wacton.Unicolour;
 
@@ -388,28 +389,28 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         };
 
     private IO<Option<(Guid Object, Option<Guid> Material)>> Picked(RhinoDoc doc, UnitPoint point, Seq<Guid> objects, Seq<Guid> materials)
-        => (from tolerances in Tolerances.Read(doc)
-            let target = new ViewportTarget.Active()
-            from live in new CameraSource.Port(target).Read(doc)
-            let client = new System.Drawing.Point(int.Min(live.Pixels.Width - 1, (int)(point.Vector.X * live.Pixels.Width)),
-                int.Min(live.Pixels.Height - 1, (int)(point.Vector.Y * live.Pixels.Height)))
-            from hits in Camera.Pose.Matches(live.Pose, tolerances)
-                && double.Abs(Camera.Window.Left - live.Window.Left) <= tolerances.Absolute
-                && double.Abs(Camera.Window.Right - live.Window.Right) <= tolerances.Absolute
-                && double.Abs(Camera.Window.Top - live.Window.Top) <= tolerances.Absolute
-                && double.Abs(Camera.Window.Bottom - live.Window.Bottom) <= tolerances.Absolute
-                ? Picks.Find(doc, new PickRequest(new PickRegion.At(client)) {
-                    Viewport = target,
-                    PickMode = Some(Rhino.Input.Custom.PickMode.Shaded),
-                    SubObjectSelectionEnabled = Some(value: true),
-                })
-                : IO.pure(Seq<PickCapture>())
+        => Viewports.With(doc, new ViewportTarget.Active(), row =>
+            from tolerances in Tolerances.Read(doc, Some(Viewports.SpaceIn(Some(row.Viewport))))
+            from info in use(() => new ViewportInfo(row.Viewport))
+            from pose in IO.lift(CameraPose.Of(info))
+            let units = Viewports.Units(doc, Some(row.Viewport))
+            let camera = Camera.Unit == units ? Camera : Camera.In(units)
+            let size = row.Viewport.Size
+            let client = from matched in Conversions.Present(camera.Pose.Matches(pose, tolerances), camera)
+                         let at = row.Viewport.WorldToClient(matched.Sheet.PointAt((float)point.X, 1d - (float)point.Y))
+                         where at.IsValid && at.X >= 0d && at.X < size.Width && at.Y >= 0d && at.Y < size.Height
+                         select new Point((int)at.X, (int)at.Y)
+            from hits in client.Match(
+                Some: at => Picks.Find(doc, new PickRequest(new PickRegion.At(at)) {
+                    PickMode = Some(Rhino.Input.Custom.PickMode.Shaded), SubObjectSelectionEnabled = Some(value: true),
+                }),
+                None: static () => IO.pure(Seq<PickCapture>()))
             select toSeq(hits.Filter(hit => objects.IsEmpty || objects.Exists(id => id == hit.ObjectId))
-                    .OrderBy(hit => hit.SelectionPoint.Map(location => location.DistanceTo(Camera.Pose.Frame.Origin)).IfNone(double.PositiveInfinity)))
+                    .OrderBy(hit => hit.SelectionPoint.Map(location => location.DistanceTo(camera.Pose.Frame.Origin)).IfNone(double.PositiveInfinity)))
                 .Head.Bind(hit => Optional(doc.Objects.FindId(hit.ObjectId)).Map(found =>
                     (found.Id, (hit.GeometryComponentIndex.Bind(index => Optional(found.GetRenderMaterial(index))).ToSeq() + FrameLayers.Materials(found))
                         .Map(static paint => paint.Id).Find(id => materials.IsEmpty || materials.Exists(candidate => candidate == id))))))
-            .Bracket().OnMainThread;
+            .OnMainThread;
 
     private FrameSample Sample(Vector4 light, UnitPoint point, (Option<Guid> Object, Option<Guid> Material) owner)
         => new(
