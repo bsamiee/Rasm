@@ -143,15 +143,15 @@ internal sealed record PaintPass(PaintCache Cache, Painting Painting) {
     internal Option<Outline> Outlined(LayoutNode layout, SKRect frame, float offset) => Outline.Of(Cache.Outlines, layout, frame, offset).ToOption();
 }
 
-internal sealed record FillKey(LayoutNode Layout, int Index, HashMap<StyleState, float> Tones, SKRect Frame, float Scale, float Clock, Option<SKPoint> Pointer);
+internal sealed record FillKey(LayoutNode Layout, int Index, HashMap<StyleState, float> Tones, SKRect Frame, Option<SKBlender> Blend, float Clock, Option<SKPoint> Pointer);
 
 internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintContext Context, SKRect Frame, int Index) {
     internal Option<SKBlender> Blend { get; init; }
 
     internal Option<SKColorF> Color(ColorValue value) => Context.Color(value, Layout);
 
-    internal FillKey Key(float scale, PaintInputs inputs)
-        => new(Layout, Index, Context.Tones, Frame, scale,
+    internal FillKey Key(PaintInputs inputs)
+        => new(Layout, Index, Context.Tones, Frame, Blend,
             inputs.Timed || inputs.Arts.Exists(icon => icon switch {
                 Icon.Art art => Pass.Cache.Art(Layout, art).Exists(static media => media.Animated),
                 Icon.Outlined => false,
@@ -160,7 +160,7 @@ internal sealed record FillContext(PaintPass Pass, LayoutNode Layout, PaintConte
 
     internal PaintTarget Target
         => new(Frame, Color, length => Layout.Style[length], icon => icon switch {
-            Icon.Art art => Pass.Cache.Art(Layout, art).Bind(static media => media.Still),
+            Icon.Art art => Pass.Cache.ArtFrame(Layout, art, Pass.Painting.Now),
             Icon.Outlined { Shape: var shape } => Color(Layout.Style.Text).Bind(color => Pass.Cache.Glyph(OutlineKey.Glyph(shape, Layout, shape.Set.Box), color)),
         }) {
             Corners = Layout.Corners, Clock = Pass.Clock, Pointer = Pass.PointerAt(Layout),
@@ -260,7 +260,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         SKRect local = SKRect.Create(layout.Frame.Size);
         RoleStyle style = layout.Style;
         Option<SKImageFilter> filter = layout.View.Style.Role.Filter(_ => !style.Filters.IsEmpty).Map(_ => new FillContext(pass, layout, context, local, 0))
-            .Bind(fill => pass.Cache.Filters.GetOrAdd(fill.Key(0f, style.Inputs), () => Filter.Chained(style.Filters, fill.Target, layout.LocalSubtreeBounds)));
+            .Bind(fill => pass.Cache.Filters.GetOrAdd(fill.Key(style.Inputs), () => Filter.Chained(style.Filters, fill.Target, layout.LocalSubtreeBounds)));
         pass.Cache.Opacity(alpha, filter).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = pass.Cache.Layer(style.Cascaded.Blend) }));
         layout.View.Behavior.Link.Iter(link => canvas.DrawUrlAnnotation(local, link.AbsoluteUri).Dispose());
         _ = Backdrops.Drawn(canvas, pass, layout, context, local);
@@ -422,24 +422,18 @@ internal static class Fills {
     internal static Option<Action<SKCanvas>> Fill(FillContext held, Material material, Outline shape)
         => material switch {
             Material.Solid solid => held.Color(solid.Color).Map<Action<SKCanvas>>(color => canvas => shape.Draw(canvas, held.Pass.Cache.Solid(color, held.Blend))),
-            Material.Hatch hatch => Brushed(held, hatch, 0f, () => held.Color(hatch.Color).Map(color => hatch.Lined(color, held.Blend)))
+            Material.Hatch hatch => Brushed(held, hatch, () => held.Color(hatch.Color).Map(color => hatch.Lined(color, held.Blend)))
                 .Map(paint => Clipped(shape, canvas => shape.Draw(canvas, paint))),
-            Material.Skin skin => Brushed(held, skin, 0f, () => new SKPaint { IsAntialias = true, Blender = held.Blend.ValueUnsafe() })
+            Material.Skin skin => Brushed(held, skin, () => new SKPaint { IsAntialias = true, Blender = held.Blend.ValueUnsafe() })
                 .Map(paint => Clipped(shape, canvas => canvas.DrawImageNinePatch(skin.Source, skin.Center, held.Frame, SKFilterMode.Linear, paint))),
-            Material.Drawn { Inputs: { Timed: false, Pointing: false } } drawn => Shaded(held, drawn, shape, held.Context.Scale, dither: false,
-                () => drawn.Shader((held with { Frame = SKRect.Create(held.Frame.Size) }).Target).Bind(shader => held.Pass.Cache.Rastered(shader, held.Frame, held.Context.Scale))),
-            Material.Gradient gradient => Shaded(held, gradient, shape, 0f, dither: true, () => gradient.Shader(held.Target)),
-            Material.Drawn or Material.Noise or Material.Image or Material.Art => Shaded(held, material, shape, 0f, dither: false, () => material.Shader(held.Target)),
+            Material.Gradient or Material.Drawn or Material.Noise or Material.Image or Material.Art
+                => Brushed(held, material, () => material.Shader(held.Target).Map(shader => shader.Using(owned => new SKPaint {
+                    IsAntialias = true, Shader = owned, IsDither = material is Material.Gradient, Blender = held.Blend.ValueUnsafe(),
+                }))).Map<Action<SKCanvas>>(paint => canvas => shape.Draw(canvas, paint)),
         };
 
-    private static Option<Action<SKCanvas>> Shaded(FillContext held, Material material, Outline shape, float scale, bool dither, Func<Option<SKShader>> shader)
-        => Brushed(held, material, scale, () => shader().Map(made => made.Using(owned => new SKPaint {
-            IsAntialias = true, Shader = owned, IsDither = dither,
-            Blender = held.Blend.ValueUnsafe(),
-        })))
-            .Map<Action<SKCanvas>>(paint => canvas => shape.Draw(canvas, paint));
-
-    private static Option<SKPaint> Brushed(FillContext held, Material material, float scale, Func<Option<SKPaint>> brush) => held.Pass.Cache.Brushes.GetOrAdd(held.Key(scale, material.Inputs), brush);
+    private static Option<SKPaint> Brushed(FillContext held, Material material, Func<Option<SKPaint>> brush)
+        => held.Pass.Cache.Brushes.GetOrAdd(held.Key(material.Inputs), brush);
 
     private static Action<SKCanvas> Clipped(Outline shape, Action<SKCanvas> draw)
         => canvas => {

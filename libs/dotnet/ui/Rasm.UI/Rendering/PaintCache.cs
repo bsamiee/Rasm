@@ -1,9 +1,11 @@
 using System.Runtime.CompilerServices;
+using NodaTime;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Plotting;
 using Rasm.UI.Typography;
 using SkiaSharp;
+using SkiaSharp.Skottie;
 using Topten.RichTextKit;
 using Wacton.Unicolour;
 
@@ -93,7 +95,7 @@ internal sealed class PaintCache : IDisposable {
         };
         Blobs = run => TextBlobs.GetOrAdd(run, () => Blob(run));
         _sceneSlots = [TextOutlines, TextBlobs, Outlines, Interiors, Contours, Sprites, Levels, Labels, Slopes, Arts, Decoded, Pictures];
-        _frameSlots = [Filters, Brushes, Valued, Dots, Stamps, Fields, Glyphs, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids];
+        _frameSlots = [Filters, Brushes, Valued, Dots, Stamps, Fields, Glyphs, MotionFrames, Shadows, Casts, Strokes, Fades, Opacities, Tints, Solids];
         Precision = target.BytesPerPixel < 8 ? SKCanvasSaveLayerRecFlags.F16ColorType : SKCanvasSaveLayerRecFlags.None;
     }
 
@@ -129,6 +131,7 @@ internal sealed class PaintCache : IDisposable {
     internal Slot<(LayoutNode Layout, MarkKey Mark, Option<SKColorF> Lead), Option<SKPicture>> Fields { get; } = new(Release);
     private Slot<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release);
     private Slot<ArtKey, LoadedMedia> Arts { get; } = new(Release);
+    private Slot<(Animation Motion, Duration At), SKPicture> MotionFrames { get; } = new(Release);
     private Slot<ImageSource.Backed, SKImage> Pictures { get; } = new(Release, Release);
     private Slot<(ImageSource.Encoded Source, SKSizeI Pixels), Decoded> Decoded { get; } = new(Release);
     private Slot<(Shadow Shadow, SKColorF Color), SKPaint> Shadows { get; } = new(Release);
@@ -215,14 +218,6 @@ internal sealed class PaintCache : IDisposable {
         });
     }
 
-    internal Option<SKShader> Rastered(SKShader drawn, SKRect frame, float scale) {
-        using SKShader owned = drawn;
-        using SKPaint paint = new() { Shader = owned };
-        return Rasterized(frame.Size, scale, _target.ColorType, canvas => canvas.DrawRect(SKRect.Create(frame.Size), paint)).Map(image => image.Using(held =>
-            held.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, new SKSamplingOptions(SKFilterMode.Linear),
-                SKMatrix.CreateScaleTranslation(1f / scale, 1f / scale, frame.Left, frame.Top))));
-    }
-
     private SKSurface? Offscreen(SKImageInfo info)
         => _device switch {
             PaintDevice.Raster => SKSurface.Create(info, _properties),
@@ -287,6 +282,15 @@ internal sealed class PaintCache : IDisposable {
     }
 
     internal Option<LoadedMedia> Art(LayoutNode layout, Icon.Art source) => _retained.Bind(held => held.Art.Find((layout, source)));
+
+    internal Option<SKPicture> ArtFrame(LayoutNode layout, Icon.Art source, Duration now)
+        => Art(layout, source).Bind(held => held switch {
+            LoadedMedia.Lottie { Motion: var motion } => Some(MotionFrames.GetOrAdd((motion, now), () => {
+                SKRect bounds = SKRect.Create(motion.Size);
+                return Recorded(bounds, canvas => motion.Render(canvas, bounds));
+            })),
+            LoadedMedia.Picture or LoadedMedia.Smil => held.Still,
+        });
 
     internal Option<SKImage> Frame(LayoutNode layout, View.Image image, NodaTime.Duration now)
         => image.Source switch {
