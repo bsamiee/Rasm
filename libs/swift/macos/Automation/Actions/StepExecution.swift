@@ -46,7 +46,7 @@ extension ActionStep {
 
     struct PressSurface: Equatable, Sendable {
         static let chrome: [NSAccessibility.Attribute] = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .titleUIElement]
-        static let passive: Set<NSAccessibility.Action> = [.raise, .showMenu]
+        static let passive: Set<NSAccessibility.Action> = [.raise, .showMenu, .scrollToVisibleAction]
         static let taking: [NSAccessibility.Attribute] = [.focused, .value]
 
         let point: CGPoint
