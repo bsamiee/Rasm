@@ -57,7 +57,10 @@ internal static class DarkroomPanes {
             new Shadow(new ColorValue.Fixed(new Unicolour("#000000")) { Alpha = Fraction.Create(0.13f) }, 2f) { Y = 1f }),
     };
     private static readonly StyleSheet s_buttons = new([
-        (s_tile, Frost with {
+        (s_tile, ViewStyle.Unpainted with {
+            Backdrop = Glass,
+            Fills = Seq<Material>(new Material.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.575f) })),
+            Text = s_ink,
             Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Stroke, new Metric.Points(1f))],
             States = [
                 (StyleState.Chosen, new ViewStyle { Strokes = Seq(new Stroke(s_ink with { Alpha = Fraction.Create(0.65f) })) }),

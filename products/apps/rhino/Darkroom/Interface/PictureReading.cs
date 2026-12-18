@@ -122,7 +122,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                         .Map(static value => IO.pure(value)).IfNone(() => Open(entry, shown.Moment, written,
                             _ => KeptFrames.Find(doc, entry, shown.Moment, KeptSize.Picture, written: written),
                             KeptFrames.Find(doc, entry, shown.Moment, KeptSize.Picture, KeptSlot.Previous))).Map(static value => Some(value))),
-                None: () => session.Filter(found => held.ForAll(prior => prior.Id != found.Id || final && !prior.Final)
+                None: () => session.Filter(found => held.ForAll(prior => prior.Id != found.Id || (final && !prior.Final))
                         && state.Exists(static item => item.State.Valuable || item.State.Status is RenderStatus.Rendering or RenderStatus.Completed))
                     .Match(Some: found => Open(found.Id, 0, None, mark =>
                             from stamp in mark.Stamp
