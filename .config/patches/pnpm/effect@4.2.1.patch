@@ -49,7 +49,6 @@ index d313d27c9a0da3420dab57f8542d97be1a3027e9..9d698977ac37740d9124376e1df7345c
   * Groups consecutive equal elements using `Equal.asEquivalence()`.
   *
 diff --git a/dist/Schema.js b/dist/Schema.js
-index a20dd7bc3d0fb7f1108b1ab31a11cd4a1059048a..b085b6a151fcd3b8b9582249343ee5b4750ae088 100644
 --- a/dist/Schema.js
 +++ b/dist/Schema.js
 @@ -3623,7 +3623,7 @@ export function isTrimmed(annotations) {
@@ -57,7 +56,7 @@ index a20dd7bc3d0fb7f1108b1ab31a11cd4a1059048a..b085b6a151fcd3b8b9582249343ee5b4
    const source = regExp.source;
    const flags = regExp.flags;
 -  const canExport = /^[dg]*uy?$/.test(flags);
-+  const canExport = /^[dg]*[uv]y?$/.test(flags) && (flags.includes("u") || Result_.isSuccess(Result_.try(() => new RegExp(source, "u"))));
++  const canExport = /^[dg]*[uv]y?$/.test(flags) && (flags.includes("u") || (!source.includes("&&") && !source.includes("--") && Result_.isSuccess(Result_.try(() => new RegExp(source, "u")))));
    return SchemaAST.isPattern(regExp, {
      toJsonSchema: () => canExport ? {
        pattern: flags.endsWith("y") ? `^(?:${source})` : source
