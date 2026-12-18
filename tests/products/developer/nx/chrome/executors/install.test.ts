@@ -14,11 +14,11 @@ const BUILT = '{ "name": "clipper", "targets": { "build": { "executor": "nx:noop
 
 const test = Workspace.it.extend('installs', ({ workspace }) => async (files: Parameters<typeof workspace.write>[0]) => {
     vi.spyOn(console, 'log').mockReturnValue(undefined);
-    workspace.commands({ 'chrome-devtools': `printf '%s\\n' "$*" >> devtools.txt\ncase "$1" in status) echo '--auto-connect' ;; install_extension) echo '{}' ;; esac` });
     const graph = await workspace
         .install(import.meta.resolve('@rasm/nx-chrome/package.json'))
         .write({ '.gitignore': '.artifacts\n.bin\nnode_modules\n*.txt\n', 'clipper/manifest.json': MANIFEST, ...files })
         .graph(chrome);
+    workspace.commands({ 'chrome-devtools': `printf '%s\\n' "$*" >> devtools.txt\ncase "$1" in status) echo '--auto-connect' ;; install_extension) echo '{}' ;; esac` }, { path: '' });
     await workspace.execute(install, { graph, project: 'clipper', target: 'install' });
     return readFileSync(join(workspace.root, 'devtools.txt'), 'utf-8').trimEnd().split('\n');
 });
