@@ -401,16 +401,18 @@ internal static class ArchParts {
             }).Strict());
 
     private static Widget Pressure(WidgetState<ArchState> state) {
-        bool near = !state.Held && state.Hovered.Exists(key => key.Within(state.Of(ArchGuides.Ring).Key) || key.Within(state.Of(ArchGuides.Foot).Key));
-        Seq<ArchState> targets = (state.Value.Thrust, near) switch {
+        Seq<ArchState> targets = (state.Value.Thrust, state.Held) switch {
             (true, _) => state.Targets.Filter(static target => target.Touched),
-            (false, true) => Seq(state.Value),
-            (false, false) => [],
+            (false, false) => Seq(state.Value),
+            (false, true) => [],
         };
+        bool shown = state.Value.Thrust || state.Hovered.Exists(key =>
+            key.Within(state.Of(ArchGuides.Ring).Key) || key.Within(state.Of(ArchGuides.Foot).Key) || key.Within(state.Of(ArchGuides.Thrust).Key));
         return Monoid.combine(targets.Choose(target =>
             from standing in Standing.Of(target.Arch)
-            select Monoid.combine(target.Arch.Stood.Map(bay => GuideDrawing.ThrustOf(standing, bay)))
-                + (state.Held || target.Relatives.IsSome ? Widget.Empty : GuideDrawing.ThrustPush(standing, target.Arch))));
+            select state.Held
+                ? Monoid.combine(target.Arch.Stood.Map(bay => GuideDrawing.ThrustOf(standing, bay)))
+                : GuideDrawing.ThrustPush(standing, target.Arch, shown ? 1d : 0d)));
     }
 
     private static readonly WidgetStyleSheet s_figures = new(HashMap(
