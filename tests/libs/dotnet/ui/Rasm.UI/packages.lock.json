@@ -38,12 +38,6 @@
         "resolved": "5.6.0",
         "contentHash": "Kcobt3pnOdO0A+6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
-      "Microsoft.Net.Compilers.Toolset": {
-        "type": "Direct",
-        "requested": "[5.15.0-1.26577.1, )",
-        "resolved": "5.15.0-1.26577.1",
-        "contentHash": "N+xu67GhD8VWxD4AE2yzx5AZ4LbHMB4/+H8yjJJewELSV6KMWHAkEb3Eq/oyV3hWXDAe7QEZCJI9ly7hh65leA=="
-      },
       "Microsoft.Testing.Extensions.CrashDump": {
         "type": "Direct",
         "requested": "[2.5.3, )",
@@ -85,12 +79,6 @@
         "requested": "[3.3.7, )",
         "resolved": "3.3.7",
         "contentHash": "4Rc3zup1sZqtlcgkWZOsjoVbhm+RkDvxrFDJfIxi7nr32ZgzVW+zCTBr827+KG/4r5owpchUjqx8tO4K2ZtpOw=="
-      },
-      "PolyType": {
-        "type": "Direct",
-        "requested": "[2.0.0-rc.4, )",
-        "resolved": "2.0.0-rc.4",
-        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
       },
       "Roslynator.Analyzers": {
         "type": "Direct",
@@ -280,8 +268,7 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )"
         }
       },
       "rasm.testing": {
@@ -573,6 +560,12 @@
         "requested": "[2.6.0, )",
         "resolved": "2.6.0",
         "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
+      },
+      "PolyType": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0-rc.4, )",
+        "resolved": "2.0.0-rc.4",
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
       },
       "ProjNET": {
         "type": "CentralTransitive",

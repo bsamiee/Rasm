@@ -51,12 +51,6 @@
         "resolved": "5.6.0",
         "contentHash": "Kcobt3pnOdO0A+6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
-      "Microsoft.Net.Compilers.Toolset": {
-        "type": "Direct",
-        "requested": "[5.15.0-1.26577.1, )",
-        "resolved": "5.15.0-1.26577.1",
-        "contentHash": "N+xu67GhD8VWxD4AE2yzx5AZ4LbHMB4/+H8yjJJewELSV6KMWHAkEb3Eq/oyV3hWXDAe7QEZCJI9ly7hh65leA=="
-      },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
         "requested": "[18.13.4, )",
@@ -128,8 +122,7 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )"
         }
       },
       "rasm.traversals": {
@@ -373,12 +366,6 @@
         "resolved": "5.6.0",
         "contentHash": "Kcobt3pnOdO0A+6CKiMHZdTEluJpsfxiV20axtZdmfBQnDmiWTKPJADlgAfdTuKNAnVarrkJa0UEGwuOo91muw=="
       },
-      "Microsoft.Net.Compilers.Toolset": {
-        "type": "Direct",
-        "requested": "[5.15.0-1.26577.1, )",
-        "resolved": "5.15.0-1.26577.1",
-        "contentHash": "N+xu67GhD8VWxD4AE2yzx5AZ4LbHMB4/+H8yjJJewELSV6KMWHAkEb3Eq/oyV3hWXDAe7QEZCJI9ly7hh65leA=="
-      },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
         "requested": "[18.13.4, )",
@@ -449,8 +436,7 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )"
         }
       },
       "rasm.traversals": {

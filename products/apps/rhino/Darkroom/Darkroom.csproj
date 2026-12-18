@@ -47,9 +47,6 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-    </ItemGroup>
 
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />

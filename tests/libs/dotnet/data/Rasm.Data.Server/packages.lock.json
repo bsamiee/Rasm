@@ -88,12 +88,6 @@
         "resolved": "11.1.0",
         "contentHash": "MkFvvv18k1EvIai6dwQp3n6QblZL5CI1awwbADbB5qqni6uUxyi+xgodfw4MgGfFDkOQzgZbvMYpZ2Q1Wz5IqQ=="
       },
-      "Microsoft.Net.Compilers.Toolset": {
-        "type": "Direct",
-        "requested": "[5.15.0-1.26577.1, )",
-        "resolved": "5.15.0-1.26577.1",
-        "contentHash": "N+xu67GhD8VWxD4AE2yzx5AZ4LbHMB4/+H8yjJJewELSV6KMWHAkEb3Eq/oyV3hWXDAe7QEZCJI9ly7hh65leA=="
-      },
       "Microsoft.Testing.Extensions.CrashDump": {
         "type": "Direct",
         "requested": "[2.5.3, )",
@@ -504,8 +498,7 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )"
         }
       },
       "rasm.testing": {

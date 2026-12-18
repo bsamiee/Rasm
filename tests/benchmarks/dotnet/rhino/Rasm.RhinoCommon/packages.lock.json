@@ -72,12 +72,6 @@
         "resolved": "26.0.11017",
         "contentHash": "LpFdOvwwe+dvXxQQaud0gnCSOgDOcOgWlKxFBkK3/uUSRDprhauoM7q6Ycsmx0G9yLGTBCS2oQXqyaJptdX6bw=="
       },
-      "Microsoft.Net.Compilers.Toolset": {
-        "type": "Direct",
-        "requested": "[5.15.0-1.26577.1, )",
-        "resolved": "5.15.0-1.26577.1",
-        "contentHash": "N+xu67GhD8VWxD4AE2yzx5AZ4LbHMB4/+H8yjJJewELSV6KMWHAkEb3Eq/oyV3hWXDAe7QEZCJI9ly7hh65leA=="
-      },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
         "requested": "[18.13.4, )",
@@ -385,7 +379,6 @@
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NodaTime": "[3.3.7, )",
-          "PolyType": "[2.0.0-rc.4, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -402,7 +395,6 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
-          "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.UI": "[0.1.0, )",
@@ -460,7 +452,6 @@
           "OpenTelemetry.Resources.OperatingSystem": "[1.20.1-beta.1, 1.21.0)",
           "OpenTelemetry.Resources.Process": "[1.20.1-rc.1, 1.21.0)",
           "OpenTelemetry.Resources.ProcessRuntime": "[1.20.1-beta.1, 1.21.0)",
-          "PolyType": "[2.0.0-rc.4, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Data": "[0.1.0, )",
           "Rasm.Drafting": "[0.1.0, )",
@@ -492,7 +483,6 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "NodaTime": "[3.3.7, )",
-          "PolyType": "[2.0.0-rc.4, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Data": "[0.1.0, )",
           "Rasm.Drafting": "[0.1.0, )",
@@ -534,8 +524,7 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )"
         }
       },
       "rasm.traversals": {
@@ -599,7 +588,6 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.UI": "[0.1.0, )",
           "SkiaSharp": "[4.159.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
@@ -1674,12 +1662,6 @@
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.16"
         }
       },
-      "Microsoft.Net.Compilers.Toolset": {
-        "type": "Direct",
-        "requested": "[5.15.0-1.26577.1, )",
-        "resolved": "5.15.0-1.26577.1",
-        "contentHash": "N+xu67GhD8VWxD4AE2yzx5AZ4LbHMB4/+H8yjJJewELSV6KMWHAkEb3Eq/oyV3hWXDAe7QEZCJI9ly7hh65leA=="
-      },
       "Microsoft.VisualStudio.Threading.Analyzers": {
         "type": "Direct",
         "requested": "[18.13.4, )",
@@ -1987,7 +1969,6 @@
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NodaTime": "[3.3.7, )",
-          "PolyType": "[2.0.0-rc.4, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -2004,7 +1985,6 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
-          "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.UI": "[0.1.0, )",
@@ -2062,7 +2042,6 @@
           "OpenTelemetry.Resources.OperatingSystem": "[1.20.1-beta.1, 1.21.0)",
           "OpenTelemetry.Resources.Process": "[1.20.1-rc.1, 1.21.0)",
           "OpenTelemetry.Resources.ProcessRuntime": "[1.20.1-beta.1, 1.21.0)",
-          "PolyType": "[2.0.0-rc.4, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Data": "[0.1.0, )",
           "Rasm.Drafting": "[0.1.0, )",
@@ -2094,7 +2073,6 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "NodaTime": "[3.3.7, )",
-          "PolyType": "[2.0.0-rc.4, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Data": "[0.1.0, )",
           "Rasm.Drafting": "[0.1.0, )",
@@ -2136,8 +2114,7 @@
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )"
         }
       },
       "rasm.traversals": {
@@ -2201,7 +2178,6 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.UI": "[0.1.0, )",
           "SkiaSharp": "[4.159.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },

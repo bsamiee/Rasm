@@ -201,7 +201,6 @@ Solution (`Workspace.slnx`):
 Prerelease channels in force:
 - Forge's `dotnet-sdk` pins a daily SDK build of the newest major, and builds and tools run on that SDK's MSBuild and Roslyn
 - `LangVersion` `preview` in root props enables every preview C# feature
-- `Microsoft.Net.Compilers.Toolset` from feed `dotnet-tools` replaces the compiler of SDKs holding an older Roslyn than the C# extension runs
 - `nx upgrade rasm` counts prerelease packages as candidates, and `NoWarn` `NU5104` in root props lets packages pin prerelease dependencies
 
 Settings in force that depart from SDK defaults, root props meaning `Directory.Build.props` and catalog `Directory.Packages.props`:
@@ -219,7 +218,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [09]   | `ImplicitUsings`                                                 | Root props      | SDK global usings                                 |
 |  [10]   | `Frozen` and `Immutable` usings in place of `Generic`            | Root targets    | Immutable collections by default                  |
 |  [11]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`               | Root props      | Local restores write locks, CI matches them       |
-|  [12]   | `RestoreUseStaticGraphEvaluation`, `RestoreEnableAnalyzerAssets` | Root props      | Static-graph restores, analyzers in locks         |
+|  [12]   | `RestoreUseStaticGraphEvaluation`                                | Root props      | Static-graph restore                              |
 |  [13]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`       | Root props      | No framework fallback, no audit fetch             |
 |  [14]   | `CentralPackageVersionOverrideEnabled` `false`                   | Catalog         | One version per package                           |
 |  [15]   | `CentralPackageTransitivePinningEnabled`                         | Catalog         | Pins in every project but Roslyn components       |
