@@ -132,14 +132,7 @@ internal sealed record RoleStyle {
             ColorValue.Ink { Level: var level } => Some(Colors.Inked(level).ToSKColorF()),
             ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(Shown.Tone)).ToSKColorF()),
             ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent).ToSKColorF()),
-            ColorValue.Current current => current.Channel.Switch(
-                    current.State.Bind(Cascaded.States.Find).Map(Cascaded.Combine).IfNone(Cascaded),
-                    fill: static held => held.Fills.IfNone([]).Choose(Painted),
-                    stroke: static held => held.Strokes.IfNone([]).Map(static stroke => stroke.Color),
-                    text: static held => held.Text.ToSeq())
-                .Choose(candidate => Color(candidate, path))
-                .Head
-                || Enclosing.Filter(_ => current.Channel.Inherited).Bind(enclosing => enclosing.Color(current with { State = None })),
+            ColorValue.Current current => CurrentColor(current.Channel, current.State, path),
             ColorValue.Data => None,
             ColorValue.Mixed mixed => from start in Color(mixed.From, path)
                                       from end in Color(mixed.To, path)
@@ -150,6 +143,14 @@ internal sealed record RoleStyle {
             ColorValue.Relative relative => Color(relative.From, path).Map(origin => relative.Shifted(origin.ToUnicolour()).Mapped(Solved.Theme.Palette.Gamut)),
         } || value.Fallback.Bind(fallback => Color(fallback, path)))
             .Map(color => color.WithAlpha(color.Alpha * (float)value.Alpha));
+
+    private Option<SKColorF> CurrentColor(Channel channel, Option<StyleState> state, Seq<ColorValue> path)
+        => channel.Switch(state.Bind(Cascaded.States.Find).Map(Cascaded.Combine).IfNone(Cascaded),
+                fill: static held => held.Fills.IfNone([]).Choose(Painted),
+                stroke: static held => held.Strokes.IfNone([]).Map(static stroke => stroke.Color),
+                text: static held => held.Text.ToSeq())
+            .Choose(candidate => Color(candidate, path)).Head
+            || Enclosing.Filter(_ => channel.Inherited).Bind(enclosing => enclosing.CurrentColor(channel, None, []));
 
     private static Option<ColorValue> Painted(Material fill)
         => fill switch {
