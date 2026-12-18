@@ -36,8 +36,11 @@ describe('package executor', () => {
         ]);
     });
 
-    test('replaces each earlier archive of its output folder and keeps the other files there', async ({ workspace, packed }) => {
-        await packed({ 'app/dist/index.js': '', 'out/stale.zip': 'stale', 'out/notes.txt': 'kept' }, { source: 'app/dist', outputPath: 'out' });
+    test('retires earlier archives after publishing a replacement', async ({ workspace, packed }) => {
+        await expect(packed({ 'out/stale.zip': 'stale', 'out/notes.txt': 'kept' }, { source: 'missing', outputPath: 'out' })).rejects.toThrow();
+        expect(readdirSync(join(workspace.root, 'out')).toSorted()).toStrictEqual(['notes.txt', 'stale.zip']);
+
+        await packed({ 'app/dist/index.js': '' }, { source: 'app/dist', outputPath: 'out' });
 
         expect(readdirSync(join(workspace.root, 'out')).toSorted()).toStrictEqual(['notes.txt', 'scope-app.zip']);
     });

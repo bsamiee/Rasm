@@ -19,11 +19,9 @@ const packageArchive = executor(
         const fs = yield* FileSystem.FileSystem;
         const base = name ?? NxWorkspace.slug(project.name);
         const destination = name === undefined && extname(outputPath) !== '' ? resolve(root, outputPath) : join(resolve(root, outputPath), extname(base) === '' ? `${base}.zip` : base);
+        const directory = dirname(destination);
         const archiveExt = extname(destination);
         yield* dryRun ? Cause.done(`would write archive: ${destination}`) : Effect.void;
-        yield* fs.makeDirectory(dirname(destination), { recursive: true });
-        const earlier = (yield* fs.glob(`*${archiveExt}`, { root: dirname(destination) })).map((file) => join(dirname(destination), file));
-        yield* Effect.forEach(earlier, (file) => fs.remove(file, { force: true }), { concurrency: 'unbounded', discard: true });
         const listed = yield* source === undefined
             ? Effect.map(sources, (chosen) => {
                   const ancestry = chosen.map(NxWorkspace.ancestors);
@@ -37,9 +35,18 @@ const packageArchive = executor(
                   const at = resolve(root, source);
                   return (yield* fs.stat(at)).type === 'File' ? [[basename(at), at] as const] : (yield* fs.glob(PathFilter.select('**/*', { dot: true }), { root: at })).map((entry) => [normalizePath(entry), join(at, entry)] as const);
               });
+        yield* fs.makeDirectory(directory, { recursive: true });
+        const temporary = yield* fs.makeTempFileScoped({ directory });
         yield* ZipArchive.write(
-            destination,
-            listed.filter(([entry, at]) => !earlier.includes(at) && !entry.endsWith(archiveExt) && !exclude.some((pattern) => (pattern.startsWith('.') && !/[*\/?\[\]]/v.test(pattern) ? entry.endsWith(pattern) : matchesGlob(entry, pattern)))),
+            temporary,
+            listed.filter(([entry]) => !entry.endsWith(archiveExt) && !exclude.some((pattern) => (pattern.startsWith('.') && !/[*\/?\[\]]/v.test(pattern) ? entry.endsWith(pattern) : matchesGlob(entry, pattern)))),
+        );
+        yield* fs.rename(temporary, destination);
+        const earlier = yield* fs.glob(`*${archiveExt}`, { root: directory });
+        yield* Effect.forEach(
+            earlier.filter((file) => file !== basename(destination)),
+            (file) => fs.remove(join(directory, file), { force: true }),
+            { concurrency: 'unbounded', discard: true },
         );
     },
 );
