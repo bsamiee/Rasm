@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, parse, resolve, sep } from 'node:path';
+import { parseJson } from '@nx/devkit';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
@@ -16,7 +17,7 @@ const TRX_REPORTS = PathFilter.select('**/*.[tT][rR][xX]', { dot: true });
 
 const isRunner = Schema.is(Schema.Literals(['microsoft.testing.platform', 'vstest']));
 const decodeCounters = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['total', 'executed', 'passed', 'failed', 'error'], Schema.String.check(Schema.isPattern(/^\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString)))));
-const decodeGlobalJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ test: Schema.optionalKey(Schema.Struct({ runner: Schema.optionalKey(Schema.String) })) })));
+const decodeGlobalJson = Schema.decodeUnknownEffect(Schema.Struct({ test: Schema.optionalKey(Schema.Struct({ runner: Schema.optionalKey(Schema.String) })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -98,6 +99,7 @@ const runTests = executor(
                     onNone: () =>
                         Effect.findFirstFilter(NxWorkspace.ancestors(projectFile), (at) =>
                             fs.readFileString(join(at, 'global.json')).pipe(
+                                Effect.flatMap((text) => Effect.try({ try: () => parseJson(text), catch: (cause) => new Cause.UnknownError(cause, join(at, 'global.json')) })),
                                 Effect.flatMap(decodeGlobalJson),
                                 Effect.map((decoded) => Result.succeed(decoded.test?.runner?.trim().toLowerCase())),
                                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),

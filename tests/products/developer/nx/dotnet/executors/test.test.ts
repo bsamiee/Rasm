@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { normalizePath, type ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
 import { runTests } from '@rasm/nx-dotnet/executors/test/executor';
-import { Formatter, Record } from 'effect';
+import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/msbuild-analyzer';
 
@@ -68,7 +68,7 @@ const it = test
         const graph = await fileWorkspace.graph(plugin);
         return { workspace: fileWorkspace, graph };
     })
-    .extend('trxWorkspace', ({ workspace }) => workspace.write({ 'global.json': Formatter.formatJson({ test: { runner: 'Microsoft.Testing.Platform' } }), [STUB_PROJECT]: '<Project Sdk="Microsoft.NET.Sdk" />', [ASSETS]: '{}' }));
+    .extend('trxWorkspace', ({ workspace }) => workspace.write({ 'global.json': '{ /* CLI test runner */ "test": { "runner": "Microsoft.Testing.Platform" } }', [STUB_PROJECT]: '<Project Sdk="Microsoft.NET.Sdk" />', [ASSETS]: '{}' }));
 
 it('cleans passing run directories on repeated runs while keeping non-empty failing reports outside the test hash', async ({ built: { workspace, graph } }) => {
     const run = (words: readonly string[]) => workspace.execute(runTests, { graph, ...RELEASE_TEST }, { __unparsed__: words });
