@@ -94,9 +94,8 @@ public static partial class FilePublication {
                 Share = FileShare.None,
                 Options = FileOptions.Asynchronous,
             }))
-                .Bind(file => useAsync(IO.pure(file))
-                    .Bind(stream => IO.liftVAsync(() => Encoded(stream, durability, encode).Bracket().RunAsync(scope)))
-                    .Bracket()
+                .Bind(file => IO.liftVAsync(() => Encoded(file, durability, encode).Bracket().RunAsync(scope))
+                    .Ensuring(IO.liftVAsync(() => file.DisposeAsync().ToUnit()))
                     .Bind(value => IO.liftVAsync(() => publish(path, value).RunAsync(scope)))
                     .Ensuring(IO.lift(() => File.Delete(path))))
                 .Uninterrupted
