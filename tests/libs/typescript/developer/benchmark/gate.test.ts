@@ -9,7 +9,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Effect, MutableRef, Option, Order, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';
 import { describe, expect } from 'vitest';
-import { Fixtures } from '#/fixtures';
+import { Fixtures } from '#/suite-builders';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

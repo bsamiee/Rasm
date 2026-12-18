@@ -5,7 +5,7 @@ import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Option } from 'effect';
 import { describe, expect } from 'vitest';
-import { Fixtures } from '#/fixtures';
+import { Fixtures } from '#/suite-builders';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

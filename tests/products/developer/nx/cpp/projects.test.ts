@@ -10,7 +10,7 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
-import { Fixtures } from '#/fixtures';
+import { Fixtures } from '#/configured-graph';
 
 const { it } = Workspace;
 const { configuredGraph, presets, tree } = Fixtures;

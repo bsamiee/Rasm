@@ -3,7 +3,7 @@ import { assert } from '@effect/vitest';
 import { SshClient } from '@rasm/ssh/client';
 import { Array, Effect, Fiber, Option, Path, Schema } from 'effect';
 import { ChildProcess } from 'effect/process';
-import { PeerRequest } from '#/peer';
+import { PeerRequest } from '#/second-client';
 import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -33,7 +33,7 @@ Sshd.describe('sharing', (methods) => {
             const [{ ssh, folder }, host] = yield* Effect.all([sshd.client, sshd.hostFor('process')]);
             const mine = yield* ssh.run(host, connection);
             const request = yield* Schema.encodeEffect(PeerRequest)({ folder, host, forward: Option.none(), calls: 4, remote: connection });
-            const peer = yield* ChildProcess.make(process.execPath, [path.join(import.meta.dirname, 'peer.ts'), request], { stdin: 'ignore', stderr: 'inherit' });
+            const peer = yield* ChildProcess.make(process.execPath, [path.join(import.meta.dirname, 'second-client.ts'), request], { stdin: 'ignore', stderr: 'inherit' });
             assert.deepStrictEqual(yield* Effect.flatMap(Sshd.readLine(peer, 'the second process'), Schema.decodeEffect(PeerRequest.response)), [mine, mine, mine, mine]);
         }),
     );

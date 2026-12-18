@@ -1,7 +1,7 @@
 import boundariesRule from '@rasm/conformance/boundaries/rule';
 import { Array, Order } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Conformance } from '#/workspace';
+import { Conformance } from '#/virtual-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

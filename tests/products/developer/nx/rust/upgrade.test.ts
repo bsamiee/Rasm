@@ -4,7 +4,7 @@ import rust from '@rasm/nx-rust';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/rust-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

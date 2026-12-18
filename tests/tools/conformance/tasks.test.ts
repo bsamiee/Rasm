@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import tasksRule from '@rasm/conformance/tasks/rule';
 import { Array, Order, Predicate } from 'effect';
 import { describe, expect, it, vi } from 'vitest';
-import { Conformance } from '#/workspace';
+import { Conformance } from '#/virtual-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

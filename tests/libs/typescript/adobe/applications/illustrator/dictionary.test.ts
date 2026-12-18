@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { readPreferences } from '@rasm/illustrator/preferences.node';
 import { Effect, Result, Schema } from 'effect';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/installed-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

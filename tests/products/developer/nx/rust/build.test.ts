@@ -6,7 +6,7 @@ import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array } from 'effect';
 import { describe, expect } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/rust-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

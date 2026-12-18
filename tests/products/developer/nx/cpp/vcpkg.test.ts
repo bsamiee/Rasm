@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { Fixtures } from '#/fixtures';
+import { Fixtures } from '#/configured-graph';
 
 const { it } = Workspace;
 const { configuredGraph } = Fixtures;

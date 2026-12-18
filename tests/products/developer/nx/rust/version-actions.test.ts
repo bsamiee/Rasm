@@ -9,7 +9,7 @@ import RustVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-rust/ver
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Arbitrary, Effect, Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/rust-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

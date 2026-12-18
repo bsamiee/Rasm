@@ -3,7 +3,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { render } from '@rasm/premierepro/render';
 import { SearchError } from '@rasm/search/errors';
 import { Effect } from 'effect';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/fake-application';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

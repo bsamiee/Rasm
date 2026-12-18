@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import rust from '@rasm/nx-rust';
 import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
 import { describe, expect } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/rust-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

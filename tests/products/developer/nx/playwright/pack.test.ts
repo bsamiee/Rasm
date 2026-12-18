@@ -4,7 +4,7 @@ import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
-import { PlaywrightFixture } from '#/fixtures';
+import { PlaywrightFixture } from '#/playwright-workspace';
 
 const { it } = Workspace;
 

@@ -3,7 +3,7 @@ import { events } from '@rasm/mediaencoder/events';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Effect, Fiber, Option, Stream } from 'effect';
 import { vi } from 'vitest';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/fake-application';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

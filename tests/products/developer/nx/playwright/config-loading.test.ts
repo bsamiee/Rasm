@@ -4,7 +4,7 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Predicate, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { PlaywrightFixture } from '#/fixtures';
+import { PlaywrightFixture } from '#/playwright-workspace';
 
 const { it } = Workspace;
 

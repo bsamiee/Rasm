@@ -6,7 +6,7 @@ import workspaceRule from '@rasm/conformance/workspace/rule';
 import { Ajv } from 'ajv';
 import { Array, Record, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Conformance } from '#/workspace';
+import { Conformance } from '#/virtual-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 import testsLayoutRule from '@rasm/conformance/tests-layout/rule';
 import { describe, expect, it } from 'vitest';
-import { Conformance } from '#/workspace';
+import { Conformance } from '#/virtual-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

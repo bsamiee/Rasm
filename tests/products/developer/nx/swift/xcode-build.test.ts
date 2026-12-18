@@ -5,7 +5,7 @@ import { run } from '@rasm/nx-swift/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/swift-workspace';
 
 const { it } = Workspace;
 

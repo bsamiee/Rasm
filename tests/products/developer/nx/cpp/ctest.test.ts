@@ -3,7 +3,7 @@ import { refused } from '@rasm/testing-nx/refused';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
-import { Fixtures } from '#/fixtures';
+import { Fixtures } from '#/configured-graph';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

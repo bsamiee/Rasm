@@ -3,7 +3,7 @@ import python from '@rasm/nx-python';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/python-workspace';
 import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

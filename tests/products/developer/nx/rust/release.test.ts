@@ -7,7 +7,7 @@ import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/rust-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

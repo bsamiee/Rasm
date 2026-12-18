@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { readPreferences } from '@rasm/illustrator/preferences.node';
 import { Effect, Option } from 'effect';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/installed-application';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

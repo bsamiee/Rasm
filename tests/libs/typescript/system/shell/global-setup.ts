@@ -1,6 +1,6 @@
 import { Effect } from 'effect';
 import type { TestProject } from 'vitest/node';
-import { Dialects } from '#/dialects';
+import { Dialects } from '#/installed-dialects';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

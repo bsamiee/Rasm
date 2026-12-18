@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { events } from '@rasm/premierepro/events';
 import { Array, Effect, Fiber, Option, Stream } from 'effect';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/fake-application';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

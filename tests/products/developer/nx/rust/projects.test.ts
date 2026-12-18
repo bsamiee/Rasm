@@ -5,7 +5,7 @@ import { refused } from '@rasm/testing-nx/refused';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Predicate, Record, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/rust-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

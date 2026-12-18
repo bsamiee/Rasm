@@ -16,8 +16,8 @@ import { DateTime, Effect, Function, Option, Queue, Record, Redacted, Schema, St
 import { Signature } from 'effect/crypto';
 import { Headers, HttpClient, HttpClientRequest, HttpServerRequest, ProblemDetails } from 'effect/http';
 import { TestClock } from 'effect/testing';
-import { DeliveryFixture } from '#/delivery-fixture';
-import { Fixture } from '#/fixtures';
+import { DeliveryFixture } from '#/typed-delivery';
+import { Fixture } from '#/signed-request';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

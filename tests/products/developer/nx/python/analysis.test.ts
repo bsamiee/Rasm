@@ -6,7 +6,7 @@ import { refused } from '@rasm/testing-nx/refused';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/python-workspace';
 import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

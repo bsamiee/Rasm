@@ -2,7 +2,7 @@ import plugin from '@rasm/nx-vitest';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { installVitest } from '#/installed';
+import { installVitest } from '#/install-vitest';
 
 const { it } = Workspace;
 

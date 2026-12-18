@@ -1,6 +1,6 @@
 import targetsRule from '@rasm/conformance/targets/rule';
 import { describe, expect, it } from 'vitest';
-import { Conformance } from '#/workspace';
+import { Conformance } from '#/virtual-workspace';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

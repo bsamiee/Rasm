@@ -2,7 +2,7 @@ import { Policy } from '@rasm/benchmark/policy';
 import { Sample } from '@rasm/benchmark/sample';
 import { Array, Record, Struct } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Fixtures } from '#/fixtures';
+import { Fixtures } from '#/suite-builders';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

@@ -8,7 +8,7 @@ import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
 import { describe, expect } from 'vitest';
-import { Fixtures } from '#/fixtures';
+import { Fixtures } from '#/configured-graph';
 
 const { it } = Workspace;
 const { configuredGraph, presets, tree } = Fixtures;

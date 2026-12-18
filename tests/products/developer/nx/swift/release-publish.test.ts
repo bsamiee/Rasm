@@ -5,7 +5,7 @@ import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/swift-workspace';
 
 const { it } = Workspace;
 

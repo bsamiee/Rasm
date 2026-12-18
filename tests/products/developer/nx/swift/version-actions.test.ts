@@ -4,7 +4,7 @@ import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import SwiftVersionActions from '@rasm/nx-swift/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Record, Schema, Struct } from 'effect';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/swift-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

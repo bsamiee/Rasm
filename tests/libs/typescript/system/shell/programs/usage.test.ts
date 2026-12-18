@@ -5,7 +5,7 @@ import { Usage } from '@rasm/shell/programs/usage';
 import { Shell } from '@rasm/shell/shell';
 import { Array, Effect, Layer, Option, Schema, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
-import { Dialects } from '#/dialects';
+import { Dialects } from '#/installed-dialects';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
 import { SearchError } from '@rasm/search/errors';
 import { Effect, Option } from 'effect';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/fake-application';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

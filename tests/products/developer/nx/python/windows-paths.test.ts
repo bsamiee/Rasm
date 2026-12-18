@@ -2,7 +2,7 @@ import python from '@rasm/nx-python';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/python-workspace';
 import { uv } from '#/uv';
 
 vi.mock(import('node:path'), async (actual) => {

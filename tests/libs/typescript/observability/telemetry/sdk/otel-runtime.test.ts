@@ -6,7 +6,7 @@ import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Deferred, type Duration, Effect, Fiber, Function, Layer, Logger } from 'effect';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
-import { Reader } from '#/reader';
+import { Reader } from '#/metric-reader';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

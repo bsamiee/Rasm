@@ -4,7 +4,7 @@ import swiftPlugin from '@rasm/nx-swift';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
-import { Fixture } from '#/fixtures';
+import { Fixture } from '#/swift-workspace';
 
 const { it } = Workspace;
 

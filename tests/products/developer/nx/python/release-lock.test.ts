@@ -6,7 +6,7 @@ import python from '@rasm/nx-python';
 import PythonVersionActions, { afterAllProjectsVersioned } from '@rasm/nx-python/version-actions';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
-import { test } from '#/fixtures';
+import { test } from '#/python-workspace';
 import { uv } from '#/uv';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

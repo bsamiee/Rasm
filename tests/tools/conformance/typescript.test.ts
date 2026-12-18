@@ -1,6 +1,6 @@
 import typescriptRule from '@rasm/conformance/typescript/rule';
 import { describe, expect, it } from 'vitest';
-import { Conformance } from '#/workspace';
+import { Conformance } from '#/virtual-workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
