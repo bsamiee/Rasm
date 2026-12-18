@@ -10,6 +10,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
@@ -59,7 +60,7 @@ internal static class EffectRows {
         new() {
             Content = static (snapshot, _, _, query) => snapshot.Targets.Head.ToSeq().Bind(room =>
                 room.RenderingPreview ? Rendering(room, snapshot.Format.Culture) : query.Value.Match(
-                    Some: text => Gallery(room, query, text),
+                    Some: text => Gallery(room, query, text, snapshot.Format.Culture),
                     None: static () => [])),
         },
     ];
@@ -114,6 +115,12 @@ internal static class EffectRows {
             Tone(LightPoint.Light, s_stops, 0.01d),
             Tone(LightPoint.Kelvin, new Notation.Physical(TemperatureUnit.Kelvin), 1d),
             Tone(s_contrast, Scale.Percent.Notation, Scale.Percent.Step),
+            .. room.View.Held<PictureTool.Light>().Map<View>(_ => new View.Opening(
+                new View.Text(DarkroomWords.Write(culture, "Light.Actions")) { Role = TypeRole.Label },
+                new Lazy<View>(() => new Menu<DarkroomState>(LightPoint.Actions(culture).Filter(action => action.Shown(room))
+                    .Map(static action => (Row<DarkroomState>)action), form.State))) {
+                Key = new Key.Named(nameof(LightPoint.Actions)),
+            }).ToSeq(),
             .. advanced ? Seq(
                 SecondaryTone(LightPoint.Tint with { Name = DarkroomWords.Write(culture, "Picture.Tint") }),
                 SecondaryTone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Pivot))),
@@ -259,7 +266,7 @@ internal static class EffectRows {
                     new View.Text(DarkroomWords.Write(LocalText.Culture, "Picture.Changed")) { Role = TypeRole.Label }).ToSeq(),
             ]) { Align = UnitPoint.Leading }, new Lazy<View>(() => new Menu<DarkroomState>(room.Looks.Stacks.Map(look =>
                 (Row<DarkroomState>)Row.Run<DarkroomState>(look.Name, state =>
-                    LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, culture))
+                    ApplyLook(state, look, culture)
                     >> DarkroomState.Write(state.Document, static view => view with { Preview = None }))), snapshot))) {
                 Key = new Key.Named(nameof(Title)),
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = DarkroomWords.Write(LocalText.Culture, "Picture.Choose") },
@@ -458,26 +465,30 @@ internal static class EffectRows {
                 room.Stack.Applied(new EffectEdit.Replace(enabled)), enabled, size);
         });
 
-    private static Fin<DarkroomState> Written(DarkroomState room, Seq<Effect> films) {
-        HashMap<Guid, Effect> next = toHashMap(films.Map(static effect => (effect.Id, effect)));
-        Seq<Effect> visible = Visible(room.Stack).Strict();
-        Seq<EffectEdit> edits = visible.Bind(effect => next.Find(effect.Id).Match<Seq<EffectEdit>>(
+    private static Fin<EffectChain> Edited(EffectChain stack, Seq<Effect> before, Seq<Effect> after) {
+        HashMap<Guid, Effect> next = toHashMap(after.Map(static effect => (effect.Id, effect)));
+        Seq<EffectEdit> edits = before.Bind(effect => next.Find(effect.Id).Match<Seq<EffectEdit>>(
             Some: changed => effect == changed ? [] : [new EffectEdit.Replace(changed)],
             None: () => [new EffectEdit.Remove(effect.Id)]));
-        return room.Stack.Applied(edits).Bind(stack => {
-            Seq<Guid> order = films.Rev().Map(static film => film.Id);
-            Seq<Guid> slots = stack.Effects.Filter(effect => next.ContainsKey(effect.Id)).Map(static effect => effect.Id);
+        HashSet<Guid> existing = toHashSet(before.Map(static effect => effect.Id));
+        Seq<EffectEdit> added = after.Filter(effect => !existing.Contains(effect.Id)).Map<EffectEdit>(static effect => new EffectEdit.Insert(effect));
+        return Fault.Unless(after.Count == next.Count, ImagingReason.Repeated, nameof(Effect.Id)).Bind(_ => stack.Applied(edits + added)).Bind(updated => {
+            Seq<Guid> order = after.Map(static film => film.Id);
+            Seq<Guid> slots = updated.Effects.Filter(effect => next.ContainsKey(effect.Id)).Map(static effect => effect.Id);
             HashMap<Guid, Guid> positions = toHashMap(slots.Zip(order));
-            return slots.SequenceEqual(order) ? stack : stack.Applied(stack.Effects.Map<EffectEdit>((effect, index) =>
+            return slots.SequenceEqual(order) ? updated : updated.Applied(updated.Effects.Map<EffectEdit>((effect, index) =>
                 new EffectEdit.Move(positions.Find(effect.Id).IfNone(effect.Id), index)));
-        }).Map(stack => room with {
+        });
+    }
+
+    private static Fin<DarkroomState> Written(DarkroomState room, Seq<Effect> films)
+        => Edited(room.Stack, room.Stack.Effects.Filter(effect => !room.Stack.IsBase(effect)).Strict(), films.Rev()).Map(stack => room with {
             Stack = stack,
             View = room.View with {
                 Open = room.View.Open.Filter(id => stack.Find(id).IsSome),
                 Preview = room.View.Preview.Filter(preview => preview is not PicturePreview.Layer layer || stack.Find(layer.Id).IsSome),
             },
         });
-    }
 
     private static readonly Property<Effect, float> s_mix = Property.Of(static (Effect held) => held.Mix);
 
@@ -750,8 +761,8 @@ internal static class EffectRows {
     }
 
     private static View Comparison(DarkroomState room, Effect effect, CultureInfo culture) {
-        Seq<View> choices = Seq((LayerProof.Enabled, "Picture.With"), (LayerProof.Bypassed, "Picture.Without"),
-            (LayerProof.Difference, "Picture.Difference")).Map<View>(row => ProofControl(room, effect, row.Item1, DarkroomWords.Write(culture, row.Item2))).Strict();
+        Seq<View> choices = Seq((Mode: LayerProof.Enabled, Message: "Picture.With"), (Mode: LayerProof.Bypassed, Message: "Picture.Without"),
+            (Mode: LayerProof.Difference, Message: "Picture.Difference")).Map<View>(row => ProofControl(room, effect, row.Mode, DarkroomWords.Write(culture, row.Message))).Strict();
         return new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, choices) { Gap = Gap.Inset },
             new View.Flex(PhysicalAxis.Vertical, choices) { Gap = Gap.Inner });
     }
@@ -1013,8 +1024,10 @@ internal static class EffectRows {
 
     // --- [GALLERY]
 
-    public static Fin<(EffectEdit.Insert Edit, EffectChain Stack)> Tried(EffectChain stack, EffectKind kind) {
-        EffectEdit.Insert insert = Insertion(stack, kind);
+    public static Fin<(EffectEdit.Insert Edit, EffectChain Stack)> Tried(EffectChain stack, EffectKind kind) => Trial(stack, kind.First);
+
+    private static Fin<(EffectEdit.Insert Edit, EffectChain Stack)> Trial(EffectChain stack, Effect effect) {
+        EffectEdit.Insert insert = Insertion(stack, effect);
         return stack.Applied(insert).Map(next => (insert, next));
     }
 
@@ -1023,81 +1036,122 @@ internal static class EffectRows {
             ? EffectCatalog.Standard.Kinds.Filter(static kind => kind is not EffectKind<ImageFormation>)
             : EffectCatalog.Standard.Kinds;
 
-    private static EffectEdit.Insert Insertion(EffectChain stack, EffectKind kind) {
+    private static EffectEdit.Insert Insertion(EffectChain stack, Effect effect) {
         HashSet<Guid> used = toHashSet(stack.Effects.Map(static effect => effect.Id) + stack.Unread.Map(static effect => effect.Id));
         Guid id = Enumerable.InfiniteSequence(0, 1)
-            .Select(at => Of(nameof(EffectEdit.Insert), hash => hash.Id(kind.Id).Integer(at)).Id)
+            .Select(at => Of(nameof(EffectEdit.Insert), hash => hash.Id(effect.Kind.Id).Integer(at)).Id)
             .First(candidate => candidate != Guid.Empty && !used.Contains(candidate));
-        return new(kind.First with { Id = id });
+        return new(effect with { Id = id });
     }
 
-    public static Fin<EffectChain> Inserted(EffectChain stack, EffectKind kind) => stack.Applied(Insertion(stack, kind));
+    public static Fin<EffectChain> Inserted(EffectChain stack, EffectKind kind) => stack.Applied(Insertion(stack, kind.First));
 
-    private static Seq<Row<DarkroomState>> Gallery(DarkroomState room, Bound<string> query, string text) {
-        Search search = Search.Of(text);
-        CultureInfo culture = LocalText.Culture;
+    private static (Seq<Looks.Look.Stack> Looks, Seq<Looks.Look.Single> Presets, Seq<(EffectFamily Family, Seq<EffectKind> Members)> Families)
+        Searched(DarkroomState room, string text, CultureInfo culture) {
+        Search search = Search.Of(text.Trim());
         bool Matches(string term) => search.Terms.IsEmpty || search.Matches(term, culture);
-        Seq<EffectKind> kinds = Available(room.Stack).Filter(kind => Matches(kind.Name) || Matches(kind.Family.Caption) || kind.Synonyms.Exists(Matches)).Strict();
+        bool KindMatches(EffectKind kind) => Matches(kind.Name) || Matches(kind.Family.Caption) || kind.Synonyms.Exists(Matches);
+        Seq<EffectKind> available = Available(room.Stack).Strict();
+        Seq<EffectKind> kinds = available.Filter(KindMatches).Strict();
+        Seq<(EffectFamily Family, Seq<EffectKind> Members)> families = toSeq(EffectFamily.Items)
+            .Map(family => (Family: family, Members: kinds.Filter(kind => kind.Family == family).Strict()))
+            .Filter(static family => !family.Members.IsEmpty).Strict();
         Seq<Looks.Look.Stack> looks = room.Looks.Stacks.Filter(look => Matches(look.Name)).Strict();
+        HashSet<EffectKind> offered = toHashSet(available);
+        Seq<Looks.Look.Single> presets = toSeq(room.Looks.Looks.OfType<Looks.Look.Single>())
+            .Filter(look => offered.Contains(look.Effect.Kind) && (search.Terms.IsEmpty ? look.Place.Writable : Matches(look.Name) || KindMatches(look.Effect.Kind)))
+            .Strict();
+        return (looks, presets, families);
+    }
+
+    internal static IO<Unit> Submit(DarkroomState room, Bound<string> query, string text, CultureInfo culture)
+        => Some(text).Filter(static phrase => !string.IsNullOrWhiteSpace(phrase)).Bind(phrase => {
+            var matches = Searched(room, phrase, culture);
+            return matches.Looks.Head.Map(look => ApplyLook(room, look, culture))
+                || matches.Families.Head.Bind(static family => family.Members.Head).Map(kind => Add(room, kind.First))
+                || matches.Presets.Head.Map(look => ApplyPreset(room, look, culture));
+        }).Map(run => run >> CloseSearch(room, query)).IfNone(unitIO);
+
+    private static IO<Unit> ApplyLook(DarkroomState room, Looks.Look.Stack look, CultureInfo culture)
+        => LookLibrary.Apply(room.Document, look, DarkroomWords.AppliedLook(look.Name, culture));
+
+    private static IO<Unit> ApplyPreset(DarkroomState room, Looks.Look.Single look, CultureInfo culture)
+        => from files in IO.lift(() => LookLibrary.MissingFiles(room.Document, look)).OnMainThread
+           from ready in IO.lift(Fault.Unless(files.IsEmpty, DarkroomReason.Missing, DarkroomWords.FormatList(files, culture)))
+           from applied in Add(room, look.Effect)
+           select applied;
+
+    private static IO<Unit> Add(DarkroomState room, Effect effect) {
+        EffectEdit.Insert insert = Insertion(room.Stack, effect);
+        return room.Apply(insert) >> DarkroomState.Write(room.Document, view => view with { Open = view.Open.Add(insert.Effect.Id) });
+    }
+
+    private static IO<Unit> CloseSearch(DarkroomState room, Bound<string> query)
+        => query.Write(EditPhase.Cancel, "") >> DarkroomState.Write(room.Document, static view => view with { Preview = None });
+
+    private static Seq<Row<DarkroomState>> Gallery(DarkroomState room, Bound<string> query, string text, CultureInfo culture) {
+        (Seq<Looks.Look.Stack> looks, Seq<Looks.Look.Single> presets, Seq<(EffectFamily Family, Seq<EffectKind> Members)> families) = Searched(room, text, culture);
+        HashMap<EffectKind, int> present = toHashMap(room.Stack.Effects.CountBy(static effect => effect.Kind).Select(static row => (row.Key, row.Value)));
         string renderLooks = DarkroomWords.Write(culture, "Strip.RenderLooks");
-        IO<Unit> Close() => query.Write(EditPhase.Cancel, "") >> DarkroomState.Write(room.Document, static view => view with { Preview = None });
-        return kinds.IsEmpty && looks.IsEmpty
+        return families.IsEmpty && looks.IsEmpty && presets.IsEmpty
             ? [Row.Show<DarkroomState>(nameof(Search), _ => new View.Text(DarkroomWords.Write(culture, "Refusal.Search.Empty", ("query", text)))) with {
                 Terms = [text],
             }]
             : [
-                .. Some(looks).Filter(static held => !held.IsEmpty).Map(held => (Row<DarkroomState>)new Group<DarkroomState>(
-                    new Items<DarkroomState, Looks.Look.Stack>(new(new Key.Named(nameof(DarkroomState.Looks)), renderLooks, _ => Some(held))) {
-                        Arrangement = DarkroomInterface.Gallery,
-                        Ordered = false, Removable = false,
-                        Identity = Some<Func<Looks.Look.Stack, Key>>(static look => DarkroomInterface.KeyOf(look.Id)),
-                        Hovered = Some<Func<DarkroomState, Option<Looks.Look.Stack>, IO<Unit>>>(static (state, choice) =>
-                            DarkroomState.Write(state.Document, view => view with { Preview = choice.Map<PicturePreview>(static look => new PicturePreview.Look(look.Id)) })),
-                        Activated = Some<Func<DarkroomState, Looks.Look.Stack, IO<Unit>>>((state, look) =>
-                            LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, culture)) >> Close()),
-                        Face = static (state, look) => new Item<Looks.Look.Stack>(look.Name) {
-                            Picture = state.Picture.Frame.Map<ItemPicture>(frame =>
-                                new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, look), size =>
-                                    RenderPicture.Frame(PictureCache.Of(state.Document), state, look.On(state.Stack), None, size))),
-                        },
-                    }) {
-                        Name = renderLooks, Arrangement = DarkroomInterface.Gallery,
-                    }).ToSeq(),
-                .. toSeq(EffectFamily.Items).Choose(family => {
-                    Seq<EffectKind> members = kinds.Filter(kind => kind.Family == family).Strict();
-                    string label = DarkroomWords.Write(culture, "Picture.FamilyLay", ("family", family.Caption));
-                    return Some<Row<DarkroomState>>(new Group<DarkroomState>(new Items<DarkroomState, EffectKind>(
-                        new(new Key.Named(family.Caption), family.Caption, _ => Some(members))) {
-                        Arrangement = DarkroomInterface.Gallery,
-                        Ordered = false, Removable = false,
-                        Identity = Some<Func<EffectKind, Key>>(static kind => DarkroomInterface.KeyOf(kind.Id)),
-                        Hovered = Some<Func<DarkroomState, Option<EffectKind>, IO<Unit>>>(static (state, choice) => DarkroomState.Write(state.Document, view => view with {
-                            Preview = choice.Bind(kind => Tried(state.Stack, kind).ToOption()
-                                .Filter(trial => MissingGuides(state, trial.Edit.Effect).IsEmpty)).Map<PicturePreview>(static trial => new PicturePreview.Chain(trial.Stack)),
-                        })),
-                        Activated = Some<Func<DarkroomState, EffectKind, IO<Unit>>>((state, kind) => {
-                            EffectEdit.Insert insert = Insertion(state.Stack, kind);
-                            return state.Apply(insert) >> DarkroomState.Write(state.Document, view => view with { Open = view.Open.Add(insert.Effect.Id) }) >> Close();
-                        }),
-                        Face = (state, kind) => {
-                            Option<string> missing = MissingNote(MissingGuides(state, kind.First), culture);
-                            return new Item<EffectKind>(kind.Name) {
-                                Terms = kind.Synonyms.Add(kind.Family.Caption),
-                                Note = missing || (state.Stack.Effects.Exists(held => held.Kind == kind) ? Some("•") : None),
-                                Picture = state.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(frame =>
-                                    new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, kind.Id), size =>
-                                        RenderPicture.GalleryTile(PictureCache.Of(state.Document), state, kind, size))),
-                            };
-                        },
-                    }) {
-                        Name = family.Caption, Arrangement = DarkroomInterface.Gallery,
-                        Actions = [Row.Run<DarkroomState>(label, state => DarkroomState.Write(state.Document, view =>
-                            view with { Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Family(family)))) }) >> Close()) with {
-                            Icon = DarkroomPanes.IconFor("Strip"),
-                        }],
-                    }).Filter(_ => !members.IsEmpty);
-                }),
+                .. Cards(new Key.Named(nameof(Looks.Look.Stack)), renderLooks, looks, static look => look.Id,
+                    static (_, look) => Some<PicturePreview>(new PicturePreview.Look(look.Id)),
+                    (state, look) => ApplyLook(state, look, culture),
+                    static (state, look) => new Item<Looks.Look.Stack>(look.Name) {
+                        Picture = state.Picture.Frame.Map<ItemPicture>(frame =>
+                            new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, look), size =>
+                                from bounds in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+                                let extent = frame.Extent.Fitted(bounds)
+                                from image in RenderPicture.Frame(PictureCache.Of(state.Document), state, look.On(state.Stack), None,
+                                    new SKSizeI(extent.Width, extent.Height))
+                                select image)),
+                    }),
+                .. families.Bind(group => Cards(new Key.Named(group.Family.Caption), group.Family.Caption, group.Members,
+                    static kind => kind.Id, static (state, kind) => TrialPreview(state, kind.First),
+                    (state, kind) => Add(state, kind.First),
+                    (state, kind) => Face(state, kind.Id, kind.Name, kind.First, present.Find(kind)
+                        .Map(count => DarkroomWords.Write(culture, "Picture.ExistingEffects", ("count", count)))),
+                    [Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Picture.FamilyLay", ("family", group.Family.Caption)), state =>
+                        DarkroomState.Write(state.Document, view => (state with { View = view })
+                            .Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Family(group.Family))))).View) >> CloseSearch(state, query)) with {
+                        Icon = DarkroomPanes.IconFor("Strip"),
+                    }])),
+                .. Cards(new Key.Named(nameof(Looks.Look.Single)), DarkroomWords.Write(culture, "Picture.EffectPresets"), presets, static look => look.Id,
+                    static (state, look) => TrialPreview(state, look.Effect),
+                    (state, look) => ApplyPreset(state, look, culture),
+                    (state, look) => Face(state, look, look.Name, look.Effect, Some(look.Effect.Kind.Name).Filter(name => name != look.Name))),
             ];
+
+        Seq<Row<DarkroomState>> Cards<T>(Key key, string name, Seq<T> rows, Func<T, Guid> identity, Func<DarkroomState, T, Option<PicturePreview>> preview,
+            Func<DarkroomState, T, IO<Unit>> apply, Func<DarkroomState, T, Item<T>> face, Seq<Command<DarkroomState>> actions = default) where T : notnull
+            => rows.IsEmpty ? [] : [new Group<DarkroomState>(new Items<DarkroomState, T>(new(key, name, _ => Some(rows))) {
+                Arrangement = DarkroomInterface.Gallery,
+                Ordered = false, Removable = false,
+                Identity = Some<Func<T, Key>>(item => DarkroomInterface.KeyOf(identity(item))),
+                Hovered = Some<Func<DarkroomState, Option<T>, IO<Unit>>>((state, item) =>
+                    DarkroomState.Write(state.Document, view => view with { Preview = item.Bind(held => preview(state, held)) })),
+                Activated = Some<Func<DarkroomState, T, IO<Unit>>>((state, item) => apply(state, item) >> CloseSearch(state, query)),
+                Face = face,
+            }) { Name = name, Arrangement = DarkroomInterface.Gallery, Actions = actions }];
+
+        Item<T> Face<T>(DarkroomState state, T item, string name, Effect effect, Option<string> summary) where T : notnull {
+            Option<string> missing = MissingNote(MissingGuides(state, effect), culture);
+            return new Item<T>(name) {
+                Terms = [effect.Kind.Name, effect.Kind.Family.Caption, .. effect.Kind.Synonyms],
+                Note = missing || summary,
+                Picture = state.Picture.Frame.Filter(_ => missing.IsNone).Map<ItemPicture>(frame =>
+                    new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, item, state.View.Spot), size =>
+                        RenderPicture.GalleryTile(PictureCache.Of(state.Document), state, Trial(state.Stack, effect), size))),
+            };
+        }
+
+        static Option<PicturePreview> TrialPreview(DarkroomState state, Effect effect)
+            => Some(effect).Filter(held => state.Picture.Frame.IsSome && MissingGuides(state, held).IsEmpty)
+                .Bind(held => Trial(state.Stack, held).ToOption()).Map<PicturePreview>(static trial => new PicturePreview.Chain(trial.Stack));
     }
 
     // --- [RHINO]
@@ -1107,7 +1161,7 @@ internal static class EffectRows {
         Presentation = new Presentation(nameof(Darkroom)),
         Children = [Seq(new Group<EffectChain>(
             new Items<EffectChain, Effect>(Property.Of(static (EffectChain stack) => stack.Effects) with {
-                Write = Some<Func<EffectChain, Seq<Effect>, Fin<EffectChain>>>(static (stack, effects) => EffectChain.Validated(effects, stack.Unread)),
+                Write = Some<Func<EffectChain, Seq<Effect>, Fin<EffectChain>>>(static (stack, effects) => Edited(stack, stack.Effects, effects)),
             }) {
                 Added = Some<Command<EffectChain>>(Row.Choose<EffectChain, EffectKind>(DarkroomWords.Write(LocalText.Culture, "Picture.AddEffect"), Available, Inserted) with {
                     Face = static (_, kind) => new Item<EffectKind>(kind.Name) { Section = Some(kind.Family.Caption) },

@@ -440,6 +440,11 @@ inline auto inset_clip(const Rows& rows [[clang::lifetimebound]], const rhino_in
     return inset.clip == 0U ? std::nullopt : as<ON_Curve>(rows.geometries[inset.clip - 1U]);
 }
 
+inline auto inset_anchor(const Reader& reader, const rhino_inset& inset) -> ON_3dPoint {
+    const auto places = places_of(reader, inset.anchor);
+    return places.empty() ? place_of(reader, inset.center) : places.front();
+}
+
 inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rhino_drag&> {
     return part.and_then([&rows](std::uint32_t index) {
         const rhino_input& input = rows.parts[index].input;
@@ -537,7 +542,7 @@ struct Scalar_walk {
 
     auto operator()(const rhino_burst& burst) const -> void { (*this)(burst.at); }
 
-    auto operator()(const rhino_inset& inset) const -> void { (*this)(inset.center, inset.zoom, inset.radius, inset.edge, inset.minimum, inset.section); }
+    auto operator()(const rhino_inset& inset) const -> void { (*this)(inset.center, inset.anchor, inset.zoom, inset.radius, inset.edge, inset.minimum, inset.section, inset.camera_axes); }
 
     auto operator()(const rhino_image& image) const -> void { (*this)(image.at, image.width, image.height); }
 

@@ -178,13 +178,6 @@ internal static class ArchParts {
 
     // --- [RING]
 
-    private static Widget Pushed(ArchState state)
-        => state.Thrust
-            ? Widget.Empty
-            : Standing.Solve(state.Arch).Match(
-                Succ: standing => GuideDrawing.ThrustOf(standing, state.Arch),
-                Fail: error => GuideDrawing.UnavailableThrust(state.Arch, error));
-
     private static readonly Handle<ArchState> s_ring = Part(ArchGuides.Ring, static (ring, arch, state) => {
         (Option<Arc> radial, Seq<Point3d> bedding, Seq<Point3d> outline, Plane outward) = ArchGuides.RingGuide(arch);
         Curve rail = radial.Match<Curve>(Some: static arc => new ArcCurve(arc), None: () => new PolylineCurve(bedding));
@@ -208,9 +201,7 @@ internal static class ArchParts {
             }),
         ];
     }) with {
-        Explanation = Pushed,
-        Alongside = Pushed,
-        Follows = static state => state.Arch.Ring.IsSome ? Standing.Sentence(state.Arch) : "a line, no stones",
+        Follows = static state => state.Arch.Ring.IsNone ? "A line, no stones" : new Readout(),
     };
 
     private static readonly Handle<ArchState> s_foot = RingPart(ArchGuides.Foot, static (foot, arch, section, _) =>
@@ -219,9 +210,6 @@ internal static class ArchParts {
                 Rank = 1, Style = Square(120d, 12d), HoverInstance = new Key.Ordinal(station is 0d ? 0U : (uint)section.Ring.Count),
             }))) with {
         Offered = static state => state.Arch.Ring.IsSome && state.Type.Focus.IsNone,
-        Explanation = Pushed,
-        Alongside = Pushed,
-        Follows = static state => Standing.Sentence(state.Arch),
     };
 
     private static readonly Handle<ArchState> s_slope = RingPart(ArchGuides.Slope, static (slope, arch, section, _) => {
@@ -388,8 +376,8 @@ internal static class ArchParts {
 
     // --- [ROW]
 
-    private static readonly Handle<ArchState> s_row = RingPart(ArchGuides.Bays, static (bays, arch, _, state) => {
-        (Ray3d ray, double pitch) = ArchGuides.RowGuide(arch, state.Value.Stone);
+    private static readonly Handle<ArchState> s_row = Part(ArchGuides.Bays, static (bays, arch, _) => {
+        (Ray3d ray, double pitch) = ArchGuides.RowGuide(arch);
         return [
             (Handles.Along(bays, ray, pitch).Arrowed(new Plane(ray.Position, ray.Direction), 20d) with { Appearance = new HandlePaint.Directed(Axes.X) })
                 .Gripped(static grip => grip with { Rank = 3, Style = grip.Style with { PickboxRadius = 15d, Reveal = WidgetReveal.Near(95d) } }),
@@ -399,7 +387,7 @@ internal static class ArchParts {
     private static readonly Handle<ArchState> s_between = Part(ArchGuides.Pier, static (pier, arch, _) => [
         (Handles.Along(pier, ArchGuides.PierRay(arch)) with { Appearance = new HandlePaint.Directed(Axes.X) })
             .Gripped(static grip => grip with { Rank = 2, Style = grip.Style with { PickboxRadius = 12d, Reveal = WidgetReveal.Near(90d) } }),
-    ]) with { Offered = static state => state.Arch.Ring.IsSome && state.Bays > 1, Follows = static state => string.Create(CultureInfo.CurrentCulture, $"{state.Bays} bays") };
+    ]) with { Offered = static state => state.Bays > 1, Follows = static state => string.Create(CultureInfo.CurrentCulture, $"{state.Bays} bays") };
 
     // --- [WIDGET]
 
@@ -421,18 +409,23 @@ internal static class ArchParts {
 
     private static readonly WidgetStyle s_old = new() {
         Width = Some<Scalar>(1d), Dash = (3d, 3d), Opacity = Some<Scalar>(0.42d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
+        Depth = WidgetDepth.XRay, OccludedOpacity = 0.32d,
         Leave = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(220d), Easing.EaseOut),
     };
 
     private static readonly WidgetStyle s_live = new() {
-        Stroke = Some<WidgetPaint>(GuideDrawing.Active), Width = Some<Scalar>(1.65d), Reveal = WidgetReveal.Always,
+        Stroke = Some<WidgetPaint>(GuideDrawing.Active), Width = Some<Scalar>(1.7d), Depth = WidgetDepth.XRay,
+        OccludedDash = (2d, 3d), OccludedOpacity = 0.38d, Reveal = WidgetReveal.Always,
     };
 
     private static readonly WidgetStyle s_beds = new() {
-        Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.65d), Reveal = WidgetReveal.Always,
+        Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.74d), Depth = WidgetDepth.Visible, Reveal = WidgetReveal.Always,
     };
 
-    private static readonly WidgetStyle s_rear = s_beds with { Opacity = Some<Scalar>(0.42d), Dash = (4d, 3d), HaloWidth = 0d };
+    private static readonly WidgetStyle s_rear = s_beds with {
+        Depth = WidgetDepth.XRay, Width = Some<Scalar>(0.85d), Opacity = Some<Scalar>(0.49d),
+        Dash = (4d, 3d), OccludedDash = (2d, 4d), OccludedOpacity = 0.32d, HaloWidth = 0d,
+    };
 
     internal static Widget Contour(Arch arch, WidgetStyle style)
         => new(arch.Stood.Map(bay => new WidgetPart(new Primitive.Path(bay.Contour.Map(static at => (ScalarPoint)at)
@@ -480,17 +473,18 @@ internal static class ArchParts {
 
     private static Widget Pressure(WidgetState<ArchState> state) {
         ArchState current = state.Value;
-        Seq<ArchState> targets = (current.Thrust, state.Held) switch {
-            (true, _) => state.Targets.Filter(static target => target.Touched),
-            (false, false) when current.Arch.Ring.IsSome && state.Hovered.Exists(key => key.Within(state.Of(ArchGuides.Ring).Key)
-                || key.Within(state.Of(ArchGuides.Foot).Key) || key.Within(state.Of(ArchGuides.Thrust).Key)) => [current],
+        bool comparing = state.Held && (state.Holds(ArchGuides.Ring) || state.Holds(ArchGuides.Foot));
+        bool approaching = !state.Held && current.Arch.Ring.IsSome && (HoveredStone(state.Hovered).IsSome
+            || state.Hovered.Exists(key => key.Within(state.Of(ArchGuides.Ring).Key) || key.Within(state.Of(ArchGuides.Foot).Key)));
+        Seq<ArchState> targets = (current.Thrust, comparing, approaching) switch {
+            (true, false, _) => state.Targets.Filter(static target => target.Touched),
+            (_, true, _) => state.Targets,
+            (_, _, true) => [current],
             _ => [],
         };
-        return Monoid.combine(targets.Map(target => Standing.Solve(target.Arch).Match(
-            Succ: standing => current.Thrust && !state.Held
-                ? GuideDrawing.ThrustPush(standing, target.Arch, state)
-                : GuideDrawing.ThrustOf(standing, target.Arch),
-            Fail: error => GuideDrawing.UnavailableThrust(target.Arch, error))));
+        bool diagram = !state.Held && current.Relatives.IsNone && (current.Thrust || state.Inspecting)
+            && current.Primary.ForAll(primary => primary.Owner == current.Owner);
+        return Monoid.combine(targets.Map(target => ThrustDrawing.Draw(target, state, diagram, comparing)));
     }
 
     private static readonly WidgetStyleSheet s_figures = new(HashMap(

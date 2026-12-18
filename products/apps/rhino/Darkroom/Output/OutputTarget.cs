@@ -199,7 +199,7 @@ internal closed record OutputTarget {
             Dng or Jpeg or GainMap or Bmp or Targa => OfferedDepths[0],
         };
 
-    private Option<bool> AlphaChannel
+    internal Option<bool> AlphaChannel
         => this switch {
             Png { Alpha: var alpha } => alpha,
             Tiff { Alpha: var alpha } => alpha,
@@ -220,6 +220,16 @@ internal closed record OutputTarget {
             Dng or Layered or Jpeg or Heic or GainMap => fitted,
         };
     }
+
+    internal OutputTarget WithAlpha(bool alpha)
+        => this switch {
+            Png png => png with { Alpha = alpha },
+            Tiff tiff => tiff with { Alpha = alpha },
+            Exr exr => exr with { Alpha = alpha },
+            Bmp bmp => bmp with { Alpha = alpha },
+            Targa targa => targa with { Alpha = alpha },
+            Dng or Layered or Jpeg or Heic or GainMap => this,
+        };
 
     public OutputTarget WithDepth(OutputDepth depth)
         => OfferedDepths.Exists(offered => offered == depth)
@@ -273,6 +283,9 @@ internal closed record OutputTarget {
             Png or Tiff or Dng or Jpeg or Heic or GainMap or Bmp or Targa => Seq<LayerKey>(new LayerKey.Beauty()),
         };
 
+    public Seq<LayerKey> IncludedLayers(EffectChain stack, Option<Seq<RenderChannel>> channels = default)
+        => Layers(stack, channels).Filter(key => !SupportsLayers || !Omissions.Contains(key));
+
     private static Seq<LayerKey> Guides(Seq<RenderChannel> available, bool mattes, bool ids)
         => available.Bind(channel => channel switch {
             RenderChannel.Standard { Channel: Rhino.Render.RenderWindow.StandardChannels.ObjectIds or Rhino.Render.RenderWindow.StandardChannels.MaterialIds } index =>
@@ -299,12 +312,35 @@ internal closed record OutputTarget {
         return long.CreateSaturating(((Int128)extent.Width * extent.Height * BitDepth.Bits * (AlphaChannel.IfNone(this is Layered) ? 4 : 3) * layers + 7) / 8);
     }
 
+    public long EstimatedBytes(PixelExtent extent, EffectChain stack, Option<Seq<RenderChannel>> channels = default) {
+        int color = (AlphaChannel.IfNone(this is Layered) ? 4 : 3) * BitDepth.Bits;
+        Seq<LayerKey> layers = IncludedLayers(stack, channels);
+        int bits = this switch {
+            Exr { HasLayers: true } exr => layers.Sum(layer => layer switch {
+                LayerKey.Beauty => color,
+                LayerKey.Raw => 4 * BitDepth.Bits,
+                LayerKey.Channel { Source: RenderChannel.Standard { Channel: Rhino.Render.RenderWindow.StandardChannels.DistanceFromCamera } } =>
+                    (exr.Position ? 4 : 1) * OutputDepth.Float32.Bits,
+                LayerKey.Channel { Source: RenderChannel.Standard { Channel: Rhino.Render.RenderWindow.StandardChannels.NormalXYZ } } => 3 * OutputDepth.Float32.Bits,
+                LayerKey.Channel { Source: RenderChannel.Standard { Channel: Rhino.Render.RenderWindow.StandardChannels.AlbedoRGB } } => 3 * BitDepth.Bits,
+                LayerKey.Channel { Source: RenderChannel.Standard source } when source.Wireframe => 4 * BitDepth.Bits,
+                LayerKey.Channel or LayerKey.Matte => OutputDepth.Float32.Bits,
+                LayerKey.Stage or LayerKey.Effect => color,
+            }),
+            Layered => color * (1 + layers.Count),
+            Bmp => AlphaChannel.IfNone(false) ? 32 : 24,
+            _ => color,
+        };
+        return long.CreateSaturating(((Int128)extent.Width * extent.Height * bits + 7) / 8);
+    }
+
     // --- [PUBLICATION]
 
     public Fin<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default, Option<double> density = default)
         => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), DarkroomReason.ColorDepth, BitDepth)
            from extension in Extension
-           select new FrameSave.Encoded(extension, (_, stream) => Metadata(print.Document, Some(print.Camera), density)
+           from camera in print.Window.Map(window => print.Camera.Cropped(window)).IfNone(() => Fin.Succ(print.Camera))
+           select new FrameSave.Encoded(extension, (_, stream) => Metadata(print.Document, Some(camera), density)
                .Bind(metadata => Write(print, stack, metadata, stream))) { Parts = parts }.Staged(print.Frame);
 
     private IO<Unit> Write(FramePrint print, EffectChain stack, FileMetadata metadata, Stream stream) {

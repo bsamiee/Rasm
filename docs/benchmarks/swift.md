@@ -15,10 +15,11 @@ Swift suites under `tests/benchmarks/swift/` run `ordo-one/package-benchmark` th
 ## [02]-[LAYOUT]
 
 ```text
-tests/benchmarks/swift/
-  headless/Benchmarks/<Suite>/          # suites without a window or GPU
-  metal/Benchmarks/MetalBenchmarks/     # suites on a Metal 4 device, warming one renderer
-tests/support/swift/BenchmarkSupport/   # modes, units, smoke limits, GPU metric
+tests/
+├── benchmarks/swift/
+│   ├── headless/Benchmarks/<Suite>/       # Suites without a window or GPU
+│   └── metal/Benchmarks/MetalBenchmarks/  # Suites on a Metal 4 device, warming one renderer
+└── support/swift/BenchmarkSupport/        # Modes, units, smoke limits, GPU metric
 ```
 
 - Cases take `<Type>.<member>` of the measured member, with parameters in `tags` under lowerCamelCase keys and values free of spaces and `/`
@@ -62,20 +63,19 @@ tests/support/swift/BenchmarkSupport/   # modes, units, smoke limits, GPU metric
 ## [05]-[SUITES]
 
 Each case group names the production change that turns it red and the metric that change moves first:
-
-- `Appearance` `PerceptualColor.gamutMapped`: `ColorGamut.bisectChroma` takes more bisection steps, or `gamutMapped` drops its in-gamut early return (`instructions`)
+- `Appearance` `PerceptualColor.gamutMapped`: `bisectChroma` taking more steps, or `gamutMapped` dropping its in-gamut return (`instructions`)
 - `Appearance` `PerceptualColor.encoded`: `ColorGamut.encodeTransfer` applies its transfer per scalar in place of per `SIMD3` (`instructions`)
 - `Appearance` `PerceptualColor.mixed`: `PerceptualColor.mixed` computes `.oklab` twice per operand (`instructions`)
 - `Appearance` `PerceptualColor.deltaE`: `deltaE2000` computes `cieLab` per term in place of once per color (`instructions`)
 - `Appearance` `PerceptualColor.contrast`: `contrast(against:)` rebuilds its backdrop arrays or readings per surface (`alloc_count`)
-- `Appearance` `ViewingConditions.correlates`: `forwardCAM16` and `forwardHellwig2022` build a `CAMEnvironment` per call in place of the stored one (`instructions`)
+- `Appearance` `ViewingConditions.correlates`: `forwardCAM16` and `forwardHellwig2022` building a `CAMEnvironment` per call (`instructions`)
 - `Appearance` `ViewingConditions.color`: `inverseCAM16` and `inverseHellwig2022` build a `CAMEnvironment` per call (`instructions`)
 - `Appearance` `ViewingConditions.difference`: `ViewingConditions.ucs(of:)` computes correlates twice per color (`instructions`)
 - `Appearance` `ColorDeficiency.simulate`: `ConeType.deprived` builds its projection bases per call in place of the static table (`alloc_count`)
 - `Appearance` `ColorDeficiency.daltonize`: `daltonize` simulates twice before redistributing (`instructions`)
 - `Appearance` `ColorDeficiency.isConfusable`: `isConfusable` builds the dichromacy list per call or tests every deficiency (`alloc_count`)
-- `Appearance` `SolvedColorScheme.solve`: `ContrastSolver.solve` always runs `correcting()`, rebuilding the scheme per bisection probe (`instructions`)
-- `Appearance` `ColorScale.solve`: `ColorScale.tone()` finds the chroma cusp per tone, or `ContrastEvaluation.solve` takes more samples (`instructions`)
+- `Appearance` `SolvedColorScheme.solve`: `ContrastSolver.solve` rebuilding the scheme per bisection probe (`instructions`)
+- `Appearance` `ColorScale.solve`: `ColorScale.tone()` finding the cusp per tone, or more `ContrastEvaluation` samples (`instructions`)
 - `ConcurrencyRPC` `Broadcast.yield`: `Broadcast.yield` copies its continuations into a new array per message (`alloc_count`)
 - `ConcurrencyRPC` `JSONLines.chunks`: `Chunks.Frames.frame` copies the remainder per frame in place of keeping its slice (`alloc_bytes`)
 - `ConcurrencyRPC` `JSONRPCError.encode`: `EncodedError.encode` bridges every node through `NSError` (`alloc_count`)

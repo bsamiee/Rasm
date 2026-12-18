@@ -178,6 +178,33 @@ struct MetalPipelineUnitTests {
         expectNoDifference(try texture.texel(2, 2, mipmapLevel: 1), SIMD4<UInt8>(11, 17, 29, 255))
     }
 
+    @Test func rejectsCoordinatesOutsideTheSelectedMip() throws {
+        let device = try MetalDevice.current
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 9, height: 7, mipmapped: true)
+        descriptor.storageMode = .shared
+        let texture = try #require(device.makeTexture(descriptor: descriptor))
+        #expect(throws: TextureFixtureError.self) { try texture.texel(4, 2, mipmapLevel: 1) }
+        #expect(throws: TextureFixtureError.self) { try texture.texels(in: MTLRegionMake2D(1, 1, .max, 1), mipmapLevel: 1) }
+        #expect(throws: TextureFixtureError.self) { try texture.texels(mipmapLevel: texture.mipmapLevelCount) }
+    }
+
+    @Test func rejectsTypesWithACompatibleByteCountAndWrongChannels() throws {
+        let device = try MetalDevice.current
+        let texture = try device.makeTexture(width: 1, height: 1) { _, _ in SIMD4<UInt8>(7, 132, 240, 255) }
+        #expect(throws: TextureFixtureError.self) { try texture.texels(as: SIMD2<UInt16>.self) }
+        #expect(throws: TextureFixtureError.self) {
+            try device.makeTexture(width: 1, height: 1, pixelFormat: .r32Float) { _, _ in UInt32(0x3F80_0000) }
+        }
+    }
+
+    @Test func roundTripsSingleChannelIntegerTexels() throws {
+        let device = try MetalDevice.current
+        let expected: [UInt16] = [5, .max, 0x8101, 23, 0x1111, 0]
+        let texture = try device.makeTexture(width: 3, height: 2, pixelFormat: .r16Uint) { x, y in expected[y * 3 + x] }
+        expectNoDifference(try texture.texels(as: UInt16.self), expected)
+        expectNoDifference(try texture.texel(1, 1, as: UInt16.self), 0x1111)
+    }
+
     @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {
         let device = try MetalDevice.current
         var arena = ScratchArena(device: device, initialCapacity: 4_096)

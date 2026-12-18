@@ -19,6 +19,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rasm.UI;
 using Rasm.UI.Editing;
@@ -70,12 +71,15 @@ internal sealed record DarkroomView {
     public bool Loupe { get; init; }
     public Option<UnitRect> Region { get; init; }
     public HashSet<Guid> LeftOut { get; init; }
+    internal Option<WorkId> DeliveryRun { get; init; }
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
     public WaveformSignal Waveform { get; init; } = WaveformSignal.Luma;
     public Option<Fraction> ScopeColumn { get; init; }
     public HashSet<Key> Visible { get; init; }
     public Option<Guid> Entry { get; init; }
     internal Option<(Guid Entry, int Frame)> CameraFrame { get; init; }
+    internal CameraLoop CameraLoop { get; init; }
+
     internal Option<CameraPlayback> CameraPlayback { get; init; }
     public int Moment { get; init; }
     public Option<OutputProof> OutputProof { get; init; }
@@ -137,11 +141,11 @@ internal sealed record DarkroomState(
     public bool HasWordsPill(SessionView session)
         => !Walled && !Run.Running && !Run.Paused
             && (View.ViewportComparison.IsSome || Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == DarkroomInterface.Picture && View.Tool.Exists(static tool =>
-                tool is PictureTool.Strip or PictureTool.Light or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
+                tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
 
     public bool MorningWall
-        => View.Wall is WallState.Morning || (View.Wall is WallState.Closed
-        && Run.Work.Exists(work => work.Status is WorkStatus.Completed && Some(work.Id) != View.Wall.Seen));
+        => !Run.Running && !Run.Paused && (View.Wall is WallState.Morning || (View.Wall is WallState.Closed
+        && Run.Work.Exists(work => work.Status is WorkStatus.Completed && Some(work.Id) != View.Wall.Seen)));
 
     public bool Walled => View.Wall is WallState.Every || MorningWall;
 
@@ -152,15 +156,13 @@ internal sealed record DarkroomState(
         }
     }
 
-    public Seq<QueuedRender> Proofs {
-        get {
-            Seq<QueuedRender> batch = Run.Work.Map(static item => item.Data.Entries).IfNone([]);
-            HashSet<Guid> shown = toHashSet(batch.Map(static entry => entry.Id));
-            return batch + Prints.Filter(entry => !shown.Contains(entry.Id));
-        }
-    }
+    public Seq<QueuedRender> MorningPrints => Run.Work.IsSome ? Run.Entries.Filter(entry => Run.HasKept(entry.Id)).Strict() : Prints;
 
-    public Seq<QueuedRender> Deliverable => Prints.Filter(entry => !View.LeftOut.Contains(entry.Id));
+    public Seq<QueuedRender> Proofs => Run.Work.IsSome ? Run.Entries : Prints;
+
+    public Seq<QueuedRender> Deliverable => (MorningWall ? MorningPrints : View.DeliveryRun.Match(
+        Some: batch => Run.Work.Exists(work => work.Id == batch) ? MorningPrints : [], None: () => Prints))
+        .Filter(entry => !View.LeftOut.Contains(entry.Id));
 
     public DarkroomState ShutWall() => this with { View = View with { Wall = new WallState.Closed(Run.Work.Map(static item => item.Id) || View.Wall.Seen), Preview = None } };
 

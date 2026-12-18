@@ -57,35 +57,37 @@ public class DisplayListBenchmarks {
         _poseB = [.. initialOffsets];
         _poseB[0] = _poseA[0] + DragShift;
         BaySpan initial = new(toSeq(_poseA).Map(static offset => new BaySlot(offset)).Strict());
-        ((_peer, _shown, _store), _scope) = RhinoBenchHost.OpenSession(
-            from native in RhinoBenchHost.Native
-            from document in Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Interface), RhinoProcess.Closed)
-            let source = StateSource.Held(initial)
-            from store in Scopes.Acquired(Store.Open(source, RhinoQuantities.Of(document)))
-            from history in IO.lift(static () => new WidgetHistory())
-            from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
-            let drawn = new WidgetSource<BaySpan>.State(source, new WidgetHost.Drawn(document)) { Together = store.Together }
-            let defined =
-                from snapshot in store.Now
-                from units in DocumentUnits.Read(document)
-                let state = new WidgetState<BaySpan>(snapshot, source.Write, document, units, None, None, None, history, shaping)
-                select (Build(state), state)
-            from scope in IO.env
-            from peer in IO.lift(() => new WidgetPeer<BaySpan>(drawn, document, defined, scope))
-            from shown in peer.Added
-            select (peer, shown, store));
-        try {
-            _toSecond = true;
-            _ = Drag();
-            _boundsB = CurrentBounds(_poseB[0]);
-            _ = Drag();
-            _boundsA = CurrentBounds(_poseA[0]);
-            DigestValidator.Require(nameof(Drag), _boundsA.IsValid && _boundsB.IsValid
-                && double.Abs(_boundsB.Max.Y - _boundsA.Max.Y - DragShift) <= 1e-3d);
-        } catch {
-            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
-            throw;
-        }
+        _scope = RhinoBenchHost.OpenSession(
+            DisplayBenchHarness.InDocument(document =>
+                from source in IO.lift(() => StateSource.Held(initial))
+                from store in Scopes.Acquired(Store.Open(source, RhinoQuantities.Of(document)))
+                from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
+                let history = new WidgetHistory()
+                let drawn = new WidgetSource<BaySpan>.State(source, new WidgetHost.Drawn(document)) { Together = store.Together }
+                let defined =
+                    from snapshot in store.Now
+                    from units in DocumentUnits.Read(document)
+                    let state = new WidgetState<BaySpan>(snapshot, source.Write, document, units, None, None, None, history, shaping)
+                    select (Build(state), state)
+                from prepared in Scopes.Serialized<(WidgetPeer<BaySpan> Peer, ShownWidget Shown)>(serialize =>
+                    from scope in IO.env
+                    let pictures = Atom(Seq<CameraPicture>())
+                    let readiness = Atom(HashMap<CameraPicture.FrameKey, bool>())
+                    let peer = new WidgetPeer<BaySpan>(drawn, document, defined, pictures, readiness, serialize, scope)
+                    from shown in peer.Added
+                    select ((peer, shown), unitIO))
+                select (prepared.Peer, prepared.Shown, store)),
+            (prepared, cancellation) => {
+                (_peer, _shown, _store) = prepared;
+                _toSecond = true;
+                _ = Drag();
+                _boundsB = CurrentBounds(_poseB[0]);
+                cancellation.ThrowIfCancellationRequested();
+                _ = Drag();
+                _boundsA = CurrentBounds(_poseA[0]);
+                DigestValidator.Require(nameof(Drag), _boundsA.IsValid && _boundsB.IsValid
+                    && double.Abs(_boundsB.Max.Y - _boundsA.Max.Y - DragShift) <= 1e-3d);
+            }).Scope;
     }
 
     [Benchmark]
@@ -110,15 +112,12 @@ public class DisplayListBenchmarks {
     }
 
     [GlobalCleanup]
-    public void Verify() {
-        try {
+    public void Verify()
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => {
             ValidateCurrent();
             _ = Drag();
             ValidateCurrent();
-        } finally {
-            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
-        }
-    }
+        }));
 
     private Widget Build(WidgetState<BaySpan> state) {
         Seq<Bound<double>> bounds = state
@@ -150,6 +149,8 @@ public class DisplayListBenchmarks {
         Snapshot<BaySpan> snapshot = RhinoBenchHost.Run(DigestValidator.Required(_store).Now);
         DigestValidator.Require(nameof(Drag), !snapshot.Targets.IsEmpty
             && double.Abs(snapshot.Targets[0].Slots[0].Offset - expectedOffset) <= 1e-9d);
-        return RhinoBenchHost.Run(DigestValidator.Required(_shown).Bounds);
+        ShownWidget shown = DigestValidator.Required(_shown);
+        DigestValidator.Require(nameof(Drag), shown.IsPresented);
+        return RhinoBenchHost.Run(shown.Bounds);
     }
 }

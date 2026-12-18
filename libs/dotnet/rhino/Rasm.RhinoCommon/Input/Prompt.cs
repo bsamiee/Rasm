@@ -170,6 +170,9 @@ public static class PromptOptions {
 
     // --- [LOWERING]
 
+    public static PromptOptions<T> Choose<T>(string name, Func<RhinoDoc, IO<T>> chosen)
+        => new() { Rows = [(getter, doc) => IO.lift(Named(name)).Bind(word => Plain(getter, word, None, hidden: false, () => chosen(doc)))] };
+
     public static PromptOptions<T> Of<TState, T>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed,
         Seq<Command<TState>> commands = default, Option<Func<IO<T>>> afterOperation = default)
         where TState : notnull

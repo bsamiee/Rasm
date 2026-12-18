@@ -10,6 +10,16 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public sealed record SensorGate(double WidthMillimeters, double HeightMillimeters) {
+    public static SensorGate FullFrame { get; } = new(36d, 24d);
+
+    internal Fin<double> Radius(double aspect)
+        => Fault.Unless(WidthMillimeters is > 0d and < double.PositiveInfinity
+                && HeightMillimeters is > 0d and < double.PositiveInfinity
+                && aspect is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (this, aspect))
+            .Map(_ => 0.5d * double.Min(WidthMillimeters / double.Max(1d, aspect), HeightMillimeters * double.Min(1d, aspect)));
+}
+
 public closed record CameraLens {
     public sealed record Parallel(double Extent, bool Reflected = false) : CameraLens;
 
@@ -19,15 +29,18 @@ public closed record CameraLens {
 
     // --- [FOCUS]
 
-    public static Fin<double> Angle(UnitsNet.Length focal, double aspect) {
-        double millimeters = focal.Millimeters.ToDouble();
-        return Fault.Unless(millimeters is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, focal)
-            .Bind(_ => Lensed(aspect, camera => camera.Camera35mmLensLength = millimeters, static camera => camera.CameraAngle));
-    }
+    public static Fin<double> Angle(UnitsNet.Length focal, double aspect, SensorGate? gate = null)
+        => from radius in (gate ?? SensorGate.FullFrame).Radius(aspect)
+           let millimeters = focal.Millimeters.ToDouble()
+           from valid in Fault.Unless(millimeters is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, focal)
+           select double.Atan2(radius, millimeters);
 
-    public Fin<Option<UnitsNet.Length>> Focal(double aspect)
-        => Valid.Bind(_ => RadiansOf.Traverse(radians => Lensed(aspect, camera => camera.CameraAngle = radians,
-            static camera => UnitsNet.Length.FromMillimeters(camera.Camera35mmLensLength))).As());
+    public Fin<Option<UnitsNet.Length>> Focal(double aspect, SensorGate? gate = null)
+        => from valid in Valid
+           from focal in RadiansOf.Traverse(radians =>
+               from radius in (gate ?? SensorGate.FullFrame).Radius(aspect)
+               select UnitsNet.Length.FromMillimeters(radius / double.Tan(radians))).As()
+           select focal;
 
     private Option<double> RadiansOf
         => this switch {
@@ -35,15 +48,6 @@ public closed record CameraLens {
             Perspective lens => lens.Radians,
             TwoPoint lens => lens.Radians,
         };
-
-    private static Fin<T> Lensed<T>(double aspect, Action<ViewportInfo> set, Func<ViewportInfo, T> read) {
-        using ViewportInfo camera = ViewportInfo.DefaultPerspective;
-        return Fault.Unless(aspect is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, aspect).Map(_ => {
-            camera.FrustumAspect = aspect;
-            set(camera);
-            return read(camera);
-        });
-    }
 
     // --- [PROJECTION]
 
@@ -153,7 +157,8 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
         Plane frame = across.IsTiny()
             ? new Plane(location, back)
             : new Plane(location, across, Vector3d.CrossProduct(back, across));
-        return Fault.Unless(location.IsValid && target.IsValid && up.IsValid && frame.IsValid, RhinoReason.Invalid, (location, target, up))
+        return Fault.Unless(location.IsValid && target.IsValid && back.IsValid && !back.IsTiny()
+                && up.IsValid && !up.IsTiny() && frame.IsValid, RhinoReason.Invalid, (location, target, up))
             .Map(_ => this with { Frame = frame, Target = target });
     }
 

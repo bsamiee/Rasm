@@ -324,9 +324,9 @@ auto topology_strokes(std::ranges::input_range auto&& curves) -> Primitive_cache
 
 auto brep_edges(const ON_Brep& brep, const rhino_geometry_primitive& geometry) -> Primitive_cache {
     auto edges = brep.m_E | std::views::filter([&](const ON_BrepEdge& edge) {
-        return geometry.display == rhino_geometry_display_boundary ? edge.m_ti.Count() == 1
+        return geometry.display == rhino_geometry_display_boundary   ? edge.m_ti.Count() == 1
                : geometry.display == rhino_geometry_display_features ? !edge.IsSmoothManifoldEdge(geometry.feature_angle)
-                                                                   : true;
+                                                                     : true;
     });
     return topology_strokes(edges | std::views::transform([](const ON_BrepEdge& edge) static { return std::unique_ptr<ON_Curve>{edge.DuplicateCurve()}; }));
 }
@@ -344,30 +344,32 @@ auto mesh_edges(const ON_Mesh& mesh, const rhino_geometry_primitive& geometry) -
     const auto exposed = [&](int index) {
         const ON_MeshTopologyEdge& edge = topology.m_tope[index];
         const auto crease = [&] {
-            const auto& first = normals[static_cast<std::size_t>(edge.m_topfi[0])];
-            const auto& last = normals[static_cast<std::size_t>(edge.m_topfi[1])];
-            return !first.IsValid() || !last.IsValid() || ON_DotProduct(first, last) <= cosine;
+            return values::elements_of(edge.m_topfi, 2U)
+                .transform([&](std::span<const int> faces) {
+                    const auto& first = normals[static_cast<std::size_t>(faces.front())];
+                    const auto& last = normals[static_cast<std::size_t>(faces.back())];
+                    return !first.IsValid() || !last.IsValid() || ON_DotProduct(first, last) <= cosine;
+                })
+                .value_or(true);
         };
-        return geometry.display == rhino_geometry_display_boundary ? edge.m_topf_count == 1
-               : features ? edge.m_topf_count != 2 || !topology.IsWeldedEdge(index) || crease()
-                          : true;
+        return geometry.display == rhino_geometry_display_boundary ? edge.m_topf_count == 1 : features ? edge.m_topf_count != 2 || !topology.IsWeldedEdge(index) || crease() : true;
     };
-    return topology_strokes(std::views::indices(topology.TopEdgeCount()) | std::views::filter(exposed)
-                            | std::views::transform([&](int index) { return std::make_unique<ON_LineCurve>(topology.TopEdgeLine(index)); }));
+    return topology_strokes(
+        std::views::indices(topology.TopEdgeCount()) | std::views::filter(exposed) | std::views::transform([&](int index) { return std::make_unique<ON_LineCurve>(topology.TopEdgeLine(index)); }));
 }
 
 auto subd_edges(const ON_SubD& subd, rhino_geometry_display display) -> Primitive_cache {
     ON_SubDEdgeIterator iterator = subd.EdgeIterator();
-    const auto curves = std::views::indices(subd.EdgeCount()) | std::views::transform([&](unsigned int) {
+    const auto shown = [display](const ON_SubDEdge& held) {
+        return display == rhino_geometry_display_boundary ? held.FaceCount() == 1U : display == rhino_geometry_display_features ? held.FaceCount() != 2U || held.IsCrease() || held.IsSharp() : true;
+    };
+    auto strokes = std::ranges::fold_left(std::views::indices(subd.EdgeCount()), std::vector<Stroke>{}, [&](std::vector<Stroke> prior, unsigned int) {
         const auto* edge = iterator++;
-        const auto shown = [display](const ON_SubDEdge& held) {
-            return display == rhino_geometry_display_boundary ? held.FaceCount() == 1U
-                   : display == rhino_geometry_display_features ? held.FaceCount() != 2U || held.IsCrease() || held.IsSharp()
-                                                                : true;
-        };
-        return std::unique_ptr<ON_Curve>{edge != nullptr && shown(*edge) ? edge->EdgeSurfaceCurve(true) : nullptr};
+        std::unique_ptr<ON_Curve> curve{edge != nullptr && shown(*edge) ? edge->EdgeSurfaceCurve(true) : nullptr};
+        curve ? prior.push_back(Stroke{.curve = std::move(curve)}) : static_cast<void>(0);
+        return prior;
     });
-    return topology_strokes(curves);
+    return {.strokes = std::move(strokes)};
 }
 
 auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geometry, const std::optional<Primitive_cache::Gradient>& gradient) -> Primitive_cache {
@@ -384,8 +386,7 @@ auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geomet
     const auto solid = [](Solid value) static { return Primitive_cache{.solid = std::make_unique<Solid>(std::move(value))}; };
     const auto with_brep = [&](const std::shared_ptr<const ON_Brep>& form) {
         const auto shaded = [&] {
-            auto edges = display == rhino_geometry_display_default ? form->m_E | std::views::transform(nurbs_of) | std::views::join | std::ranges::to<std::vector>()
-                                                                 : std::vector<ON_NurbsCurve>{};
+            auto edges = display == rhino_geometry_display_default ? form->m_E | std::views::transform(nurbs_of) | std::views::join | std::ranges::to<std::vector>() : std::vector<ON_NurbsCurve>{};
             return solid(Solid{.form = form, .edges = std::move(edges), .material = material()});
         };
         return !form ? Primitive_cache{} : wires ? brep_edges(*form, geometry) : display == rhino_geometry_display_silhouette ? solid(Solid{.form = form}) : shaded();
@@ -413,9 +414,9 @@ auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geomet
         with_brep,
         [&](const std::shared_ptr<const ON_Surface>& surface) { return with_brep(std::shared_ptr<const ON_Brep>{surface->BrepForm()}); },
         [&](const std::shared_ptr<const ON_SubD>& subd) {
-            return wires ? subd_edges(*subd, display)
+            return wires                                          ? subd_edges(*subd, display)
                    : display == rhino_geometry_display_silhouette ? with_brep(std::shared_ptr<const ON_Brep>{subd->BrepForm()})
-                                                                 : solid(Solid{.subd = CRhinoSubDDisplay::Create(*subd), .material = material()});
+                                                                  : solid(Solid{.subd = CRhinoSubDDisplay::Create(*subd), .material = material()});
         },
         [](const std::shared_ptr<const ON_Annotation>& annotation) {
             return Primitive_cache{.solid = std::make_unique<Solid>(Solid{.annotation = decltype(Solid::annotation){annotation->Duplicate()}})};

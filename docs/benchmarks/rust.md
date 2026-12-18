@@ -26,13 +26,14 @@ Rejected packages:
 ## [02]-[LAYOUT]
 
 ```text
-tests/benchmarks/rust/<category>/
-  Cargo.toml            # rasm-bench-<category>, one [[bench]] per profile, harness = false
-  <profile>.rs          # mod workloads, one driver call
-  workloads.rs          # cases() chaining every crate module
-  workloads/<crate>.rs  # cases of one library crate
-  fixtures/             # public files a format reads
-tests/support/rust/bench/  # rasm-bench: cases, drivers, counters, smoke, reports
+tests/
+├── benchmarks/rust/<category>/
+│   ├── Cargo.toml            # rasm-bench-<category>, one [[bench]] per profile, harness = false
+│   ├── <profile>.rs          # mod workloads, one driver call
+│   ├── workloads.rs          # cases() chaining every crate module
+│   ├── workloads/<crate>.rs  # Cases of one library crate
+│   └── fixtures/             # Public files a format reads
+└── support/rust/bench/       # rasm-bench: cases, drivers, counters, smoke, reports
 ```
 
 - `[[bench]]` names select their profile, and any other name runs as `timing`
@@ -69,7 +70,6 @@ tests/support/rust/bench/  # rasm-bench: cases, drivers, counters, smoke, report
 ## [05]-[SUITES]
 
 Each case group names the production change that turns it red and the metric that change moves first:
-
 - `derang` `breakpoint-edit`: breakpoints answer skips the `rasm_mcp::Report` budget and sends one row per held breakpoint (`wall_ns`)
 - `mcp` `hub-request`: `Instrumentation::finish` builds the operation `Histogram` per request in place of its `LazyLock` (`instructions`)
 - `mcp` `report-layout`: `report::print` formats every row before the budget cuts them (`instructions`)
@@ -143,7 +143,7 @@ Each case group names the production change that turns it red and the metric tha
 - `site` `scale-factors`: `Crs::factors` builds its projections and `Distortion` per grid point (`instructions`)
 - `site` `survey`: `measure` builds `Geodesic::wgs84()` per course (`instructions`)
 - `solar_geometry` `incidence`: `Occlusion::incidence` allocates its array row-major, striding each column write (`cycles`)
-- `solar_geometry` `sky-view`: `Occlusion::exposed` casts `rays::crossings` in place of any-hit `rays::occluded` with no translucent elements (`instructions`)
+- `solar_geometry` `sky-view`: `Occlusion::exposed` casting `rays::crossings` in place of any-hit `rays::occluded` (`instructions`)
 - `solar_geometry` `solar-envelope`: `envelope` bulk-loads the edge `RTree` per cell in place of once per heading (`instructions`)
 - `solar_geometry` `sunlit-sampling`: `events::sampled` scans lit windows from the start in place of `partition_point` (`instructions`)
 - `weather` `sky-matrix`: `sky::matrix` allocates radiance row-major, striding each hour column (`cycles`)
@@ -180,7 +180,7 @@ Each case group names the production change that turns it red and the metric tha
 - `ifc` `alignment-project`: `Alignment::samples` steps at the chord sagitta, multiplying `frame()` calls (`instructions`)
 - `http` `serve`: `serve` wraps every exact-size body in a stream, dropping the `size_hint` guard (`wall_ns`)
 - `dynamic_simulation` `ode`: `assign` rebuilds the sparse Jacobian from triplets per evaluation (`instructions`)
-- `dynamic_simulation` `ode-gradient`: `Free::sens_mul_inplace` balances twice per product, or the adjoint product assembles the transposed stiffness per call (`instructions`)
+- `dynamic_simulation` `ode-gradient`: `Free::sens_mul_inplace` balancing twice, or the adjoint assembling stiffness per call (`instructions`)
 - `dynamic_simulation` `ode-sweep`: `ode::sweep` solves parameter columns sequentially (`wall_ns`)
 - `dynamic_simulation` `steady-state`: `lumped::steady` uses a dense LU in place of `sp_cholesky` (`instructions`)
 - `dynamic_simulation` `cosimulation`: `master::trajectory` rebuilds coupling lists per communication step (`instructions`)

@@ -200,6 +200,15 @@ struct ImagingUnitTests {
     }
 
     @Test(.temporaryDirectory) func streamsBoundedMultiStripMmapExportForRGBA8AndRGBA16FloatAndCleansUpOnFailure() async throws {
+        func expectSimilar(_ actual: RGBA8Raster, _ expected: RGBA8Raster, sourceLocation: SourceLocation = #_sourceLocation) {
+            #expect(actual.width == expected.width, sourceLocation: sourceLocation)
+            #expect(actual.height == expected.height, sourceLocation: sourceLocation)
+            let mismatch = zip(actual.pixels, expected.pixels).enumerated().first { _, pair in
+                pair.0.indices.contains { channel in abs(Int(pair.0[channel]) - Int(pair.1[channel])) > 2 }
+            }
+            #expect(mismatch == nil, sourceLocation: sourceLocation)
+        }
+
         let width = 64
         let height = 513
         let topHalf = CIImage(color: CIColor(red: 0.85, green: 0.15, blue: 0.15, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 256, width: width, height: 257))
@@ -215,15 +224,14 @@ struct ImagingUnitTests {
         expectNoDifference(pngProps.pixelHeight, height)
 
         let decodedPNG = try await ImageThumbnail.file(pngURL).decode(maximumPixelDimension: height)
-        let pixels = try decodedPNG.rgba8()
+        let pixels = try decodedPNG.premultipliedRGBA8(in: CGColorSpace.displayP3)
         let preview = try await revision.preview(maximumPixelDimension: height)
-        let previewPixels = try preview.rgba8()
-        let topOffset = (10 * decodedPNG.width + 10) * 4
-        let bottomOffset = ((decodedPNG.height - 10) * decodedPNG.width + 10) * 4
-        #expect(pixels[topOffset] > pixels[topOffset + 2])
-        #expect(pixels[bottomOffset + 2] > pixels[bottomOffset])
-        expectNoDifference(previewPixels.count, pixels.count)
-        #expect(zip(previewPixels, pixels).allSatisfy { preview, exported in abs(Int(preview) - Int(exported)) <= 2 })
+        let previewPixels = try preview.premultipliedRGBA8(in: CGColorSpace.displayP3)
+        let top = pixels[10, 10]
+        let bottom = pixels[10, pixels.height - 10]
+        #expect(top.x > top.z)
+        #expect(bottom.z > bottom.x)
+        expectSimilar(pixels, previewPixels)
 
         let translucent = CIImage(color: CIColor(red: 0.8, green: 0.2, blue: 0.1, alpha: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
         let translucentRevision = try RasterRevision(translucent)
@@ -235,10 +243,9 @@ struct ImagingUnitTests {
         try ImageStreamExporter.export(translucentRevision, to: customURL, context: unpremultipliedContext)
         let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)
         let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
-        let defaultPixels = try defaultImage.rgba8()
-        let customPixels = try customImage.rgba8()
-        let pixelsMatch = zip(defaultPixels, customPixels).allSatisfy { left, right in abs(Int(left) - Int(right)) <= 2 }
-        #expect(pixelsMatch)
+        let defaultPixels = try defaultImage.premultipliedRGBA8(in: CGColorSpace.displayP3)
+        let customPixels = try customImage.premultipliedRGBA8(in: CGColorSpace.displayP3)
+        expectSimilar(customPixels, defaultPixels)
 
         let tiffURL = directory.appending(path: "streamed-hdr.tiff")
         try ImageStreamExporter.export(revision, to: tiffURL, region: CGRect(x: 0, y: 0, width: 32, height: 300), layout: .rgba16Float)

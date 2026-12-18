@@ -1,5 +1,7 @@
 using System.Numerics;
 using Arches.Masonry;
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using Rasm.Geometry;
 using Rasm.UI.Editing.Quantities;
@@ -153,18 +155,31 @@ internal static class SettingOut {
 
     // --- [LOCI]
 
+    private static readonly ICache<(ArchType Type, ArchCrown Crown, int Lobes, double Low, double High, Seq<double> Landmarks),
+        Seq<(double Rise, Complex Center)>> s_loci = new ConcurrentLruBuilder<
+            (ArchType Type, ArchCrown Crown, int Lobes, double Low, double High, Seq<double> Landmarks), Seq<(double Rise, Complex Center)>>()
+        .WithCapacity(64).WithAtomicGetOrAdd().Build();
+
+    private static Option<Complex> Visible(Option<Complex> center) => center.Filter(static at => at.Magnitude < 1.36);
+
     public static Seq<(double Rise, Complex Center)> Centers(ArchShape shape, Scale range) {
         double rise = double.Abs(shape.Rise);
-        double reach = double.Min(range.High.At, double.Max(2d, rise + 1d));
-        Seq<Seq<(double Rise, Complex Center)>> runs = shape.Profile.Foiled || shape.Type.Focus.IsSome
-            ? []
-            : toSeq(toSeq(Generate.LinearSpaced(81, range.Low.At, reach).Append(rise).Concat(range.Landmarks.Map(static mark => mark.At))
-                        .Where(at => at >= range.Low.At && at <= reach).Distinct().Order())
-                    .Map(at => (Rise: at, Shape: shape.Risen(at)))
-                    .Choose(static row => row.Shape.Type.Pin(row.Shape.Profile).Filter(static center => center.Magnitude < 1.36).Map(center => (row.Rise, Center: center)))
-                    .GroupAdjacent(static sample => Axis(sample.Center))
-                    .Select(static run => toSeq(run).Strict()))
-                .Strict();
+        if (shape.Profile.Foiled || shape.Type.Focus.IsSome || !range.Nearest(rise).At.Equals(rise)
+            || Visible(shape.Type.Pin(shape.Profile)).Case is not Complex live)
+            return [];
+
+        double reach = double.Min(range.High.At, double.Max(2d, double.Ceiling(rise) + 1d));
+        Seq<(double Rise, Complex Center)> locus = s_loci.GetOrAdd(
+            (shape.Type, shape.Crown, shape.Lobes, range.Low.At, reach, range.Landmarks.Map(static mark => mark.At).Strict()),
+            static key => toSeq(Generate.LinearSpaced(81, key.Low, key.High).Concat(key.Landmarks)
+                    .Where(at => at >= key.Low && at <= key.High).Distinct().Order())
+                .Choose(at => {
+                    ArchType type = key.Type.At(at);
+                    return Visible(type.Pin(type.Struck(key.Crown, key.Lobes, at))).Map(center => (at, center));
+                }).Strict());
+        Seq<Seq<(double Rise, Complex Center)>> runs = toSeq(locus.Filter(sample => sample.Rise != rise).Add((rise, live))
+            .OrderBy(static sample => sample.Rise).GroupAdjacent(static sample => Axis(sample.Center))
+            .Select(static run => toSeq(run).Strict())).Strict();
         return runs.Map(static (run, index) => (Run: run, Index: index))
             .Find(row => row.Run.Exists(sample => sample.Rise == rise))
             .Map(row => Axis(row.Run[0].Center)

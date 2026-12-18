@@ -2,29 +2,37 @@
 
 __lazy_modules__ = ("memray",)
 
+from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager, ExitStack
 from contextvars import ContextVar
 import ctypes
+import errno
 from functools import cache, partial, wraps
 import gc
 import hashlib
 import inspect
-from itertools import repeat
+from io import DEFAULT_BUFFER_SIZE
+from itertools import repeat, starmap
 import operator
 import os
 from pathlib import Path
+from shutil import which
+import signal
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 import tracemalloc
 from typing import Final, Protocol
 
+from expression import Ok
 from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 import psutil
 import pytest
 import pytest_benchmark.fixture
+import pytest_benchmark.session
 
 if sys.platform != "win32":
     import memray
@@ -75,6 +83,7 @@ class _Stack(Protocol):
 _PCORE_SHARE: Final = 0.98
 _MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
 _SAMPLING = ContextVar("sampling", default=True)
+_MEMRAY_TRACKING = ContextVar("memray_tracking", default=False)
 _BUDGETS: Final = ("limit_memory", "limit_leaks", "limit_leaked_objects")
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -251,7 +260,11 @@ def _bytes_written() -> int | None:
         case "darwin", DarwinCounters(logical_writes=written_bytes):
             return written_bytes
         case "linux", _:
-            return int({key: value for key, _, value in (line.partition(": ") for line in Path("/proc/self/io").read_text(encoding="utf-8").splitlines())}["write_bytes"])
+            try:
+                with Path("/proc/self/io").open(encoding="utf-8") as counters:
+                    return next((int(value) for key, _, value in map(lambda line: line.partition(": "), counters) if key == "write_bytes"), None)
+            except (FileNotFoundError, PermissionError):
+                return None
         case _:
             return None
 
@@ -273,21 +286,24 @@ def _idle() -> None:
     return None
 
 
-def _called(run: Callable[[], object], /) -> None:
-    run()
+def _positive_calls(calls: int, /) -> None:
+    if calls < 1:
+        raise ValueError("Measurement calls must be positive")
+
+
+def _repeated(run: Callable[[], object], calls: int, /) -> None:
+    deque(starmap(run, repeat((), calls)), maxlen=0)
 
 
 @contextmanager
 def _settled() -> Generator[None]:
     gc.collect()
-    with ExitStack() as cleanup:
-        match gc.isenabled():
-            case True:
-                cleanup.callback(gc.enable)
-            case False:
-                pass
-        gc.disable()
+    restore = gc.enable if gc.isenabled() else gc.disable
+    gc.disable()
+    try:
         yield
+    finally:
+        restore()
 
 
 def _counted(after: DarwinCounters, before: DarwinCounters, /) -> DarwinCounters:
@@ -296,27 +312,29 @@ def _counted(after: DarwinCounters, before: DarwinCounters, /) -> DarwinCounters
 
 def _change[V](read: Callable[[], V | None], change: Callable[[V, V], V], run: Callable[[], object], calls: int, /) -> V | None:
     with _settled():
-        before = read()
-        seq.iter(_called)(repeat(run, calls))
+        if (before := read()) is None:
+            return None
+        _repeated(run, calls)
         after = read()
-    return None if before is None or after is None else change(after, before)
+    return None if after is None else change(after, before)
 
 
 @_metric
 def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns retired instructions and cycles per call across `calls` calls on Darwin, net of the pass's own reads and loop, failing a pass the efficiency cores ran, and no metric elsewhere."""
-    match _change(darwin_counters, _counted, run, calls), _change(darwin_counters, _counted, _idle, calls):
-        case DarwinCounters() as spent, DarwinCounters() if spent.pcycles < _PCORE_SHARE * spent.cycles:
-            pytest.fail(f"p_core_ratio {spent.pcycles / spent.cycles:.3f} below {_PCORE_SHARE} across {calls} calls", pytrace=False)
-        case DarwinCounters() as spent, DarwinCounters() as idle:
-            return {"instructions": (spent.instructions - idle.instructions) / calls, "cycles": (spent.cycles - idle.cycles) / calls}
-        case _:
-            return {}
+    _positive_calls(calls)
+    if sys.platform != "darwin" or (spent := _change(darwin_counters, _counted, run, calls)) is None:
+        return {}
+    if spent.cycles and spent.pcycles < _PCORE_SHARE * spent.cycles:
+        pytest.fail(f"p_core_ratio {spent.pcycles / spent.cycles:.3f} below {_PCORE_SHARE} across {calls} calls", pytrace=False)
+    idle = _change(darwin_counters, _counted, _idle, calls)
+    return {} if idle is None else {"instructions": (spent.instructions - idle.instructions) / calls, "cycles": (spent.cycles - idle.cycles) / calls}
 
 
 @_metric
 def written(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns bytes written per call across `calls` calls, logical writes from `proc_pid_rusage` on Darwin and `/proc/self/io` dirtied bytes on Linux, and no metric elsewhere."""
+    _positive_calls(calls)
     match _change(_bytes_written, operator.sub, run, calls):
         case None:
             return {}
@@ -330,60 +348,75 @@ def _collections() -> tuple[int, ...]:
 
 @_metric
 def traced(run: Callable[[], object], /) -> dict[str, float]:
-    """Returns the Python heap peak of one call above the heap it started on and the collections it ran per generation, apart from any counter pass as tracing adds instructions to every allocation."""
+    """Returns the Python heap peak and collection counts per generation for one call."""
+    if tracemalloc.is_tracing():
+        raise RuntimeError("A tracemalloc trace is already active")
     gc.collect()
-    with ExitStack() as cleanup:
-        match tracemalloc.is_tracing():
-            case False:
-                tracemalloc.start()
-                cleanup.callback(tracemalloc.stop)
-            case True:
-                pass
-        held, _ = tracemalloc.get_traced_memory()
-        tracemalloc.reset_peak()
-        before = _collections()
+    before = _collections()
+    tracemalloc.start()
+    try:
         run()
-        after = _collections()
         _, peak = tracemalloc.get_traced_memory()
-    return {"peak_bytes": peak - held, **{f"gen{generation}_collections": end - start for generation, (start, end) in enumerate(zip(before, after, strict=True))}}
+    finally:
+        tracemalloc.stop()
+    return {"peak_bytes": peak, **{f"gen{generation}_collections": end - start for generation, (start, end) in enumerate(zip(before, _collections(), strict=True))}}
 
 
 def _allocations(run: Callable[[], object], calls: int, /) -> int:
     releases = frozenset((memray.AllocatorType.FREE, memray.AllocatorType.MUNMAP, memray.AllocatorType.PYMALLOC_FREE))
-    with TemporaryDirectory(prefix="rasm-allocated-") as folder:
+    with TemporaryDirectory(prefix="allocation-profile-") as folder:
         capture = Path(folder, "capture.bin")
         with memray.Tracker(capture, trace_python_allocators=True):
-            seq.iter(_called)(repeat(run, calls))
+            _repeated(run, calls)
         with closing(memray.FileReader(capture)) as reader:
-            return sum(record.allocator not in releases for record in reader.get_allocation_records())
+            return sum(record.n_allocations for record in reader.get_allocation_records() if record.allocator not in releases)
 
 
 @_metric
 def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
-    """Returns native and Python allocations per call across `calls` calls under a memray tracker, net of the tracker's own pass, and no metric on Windows, which memray lacks."""
-    match sys.platform:
-        case "win32":
-            return {}
-        case _:
-            return {"alloc_count": (_allocations(run, calls) - _allocations(_idle, calls)) / calls}
+    """Returns allocations per call net of an idle Memray pass when Memray can own a capture."""
+    _positive_calls(calls)
+    return {} if sys.platform == "win32" or _MEMRAY_TRACKING.get() else {"alloc_count": (_allocations(run, calls) - _allocations(_idle, calls)) / calls}
 
 
 @_metric
 def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -> dict[str, float]:
-    """Returns a child's peak resident bytes from POSIX `os.wait4` where available, failing a child that exits non-zero."""
-    match sys.platform:
-        case "win32":
-            code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode, {}
-        case _:
-            silent = ((os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0), (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0), (os.POSIX_SPAWN_DUP2, 1, 2))
-            _, status, usage = os.wait4(os.posix_spawnp(command[0], tuple(command), os.environ if env is None else env, file_actions=silent), 0)
-            code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
-
-    match code:
-        case 0:
+    """Returns a child's peak resident bytes where `os.wait4` is available and reports stderr on failure."""
+    if not command or isinstance(command, str):
+        raise ValueError("A process measurement requires an executable and its argument sequence")
+    with TemporaryFile() as errors:
+        match sys.platform:
+            case "win32":
+                code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors).returncode, {}
+            case _:
+                redirections = (
+                    (os.POSIX_SPAWN_DUP2, errors.fileno(), 2),
+                    (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+                    (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0),
+                )
+                executable = command[0]
+                if not os.path.dirname(executable):
+                    if (resolved := which(executable, path=os.pathsep.join(os.get_exec_path(env)))) is None:
+                        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), executable)
+                    executable = resolved
+                child = os.posix_spawn(executable, tuple(command), env, file_actions=redirections)
+                try:
+                    _, status, usage = os.wait4(child, 0)
+                except BaseException:
+                    match catch(os.waitpid, exception=ChildProcessError)(child, os.WNOHANG):
+                        case Ok((0, _)):
+                            catch(os.kill, exception=ProcessLookupError)(child, signal.SIGKILL)
+                            os.waitpid(child, 0)
+                        case _:
+                            pass
+                    raise
+                code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
+        if code == 0:
             return metrics
-        case _:
-            pytest.fail(f"{command[0]} exited {code}", pytrace=False)
+        errors.seek(max(0, errors.seek(0, os.SEEK_END) - DEFAULT_BUFFER_SIZE))
+        diagnostic = errors.read(DEFAULT_BUFFER_SIZE).decode("utf-8", errors="replace").strip()
+    status_line = f"{command[0]} exited {code}"
+    pytest.fail(f"{status_line}\n{diagnostic}" if diagnostic else status_line, pytrace=False)
 
 
 # --- [GATES]
@@ -413,23 +446,41 @@ pytest_plugins = () if sys.platform == "win32" else ("pytest_memray.plugin",)
 
 
 def _tracked(config: pytest.Config, /) -> bool:
-    match config.getoption("memray", default=None):
-        case None:
-            return False
-        case flag:
-            return bool(flag or config.getini("memray"))
+    return config.pluginmanager.has_plugin("memray_manager") and bool(config.getoption("memray") or config.getini("memray"))
 
 
-def _measuring(config: pytest.Config, /) -> bool:
-    return _tracked(config) or any(config.getoption(option, default=None) for option in ("benchmark_only", "benchmark_disable", "benchmark_json"))
+def _memory_profiled(item: pytest.Function, /) -> bool:
+    return _tracked(item.config) or (item.config.pluginmanager.has_plugin("memray_manager") and any(map(item.get_closest_marker, _BUDGETS)))
+
+
+def _measuring(module: pytest.Module, /) -> bool:
+    config = module.config
+    match config.pluginmanager.get_plugin("pytest-benchmark"):
+        case pytest_benchmark.session.BenchmarkSession(skip=False) as session:
+            return _tracked(config) or bool(
+                module.path.match("bench_*.py")
+                or session.only
+                or session.json
+                or session.save
+                or session.autosave
+                or session.compare
+                or config.getoption("benchmark_disable")
+                or config.getoption("benchmark_enable")
+            )
+        case _:
+            return _tracked(config)
 
 
 def _measured(item: pytest.Item, /) -> bool:
-    match item:
-        case pytest.Function(fixturenames=names) if "benchmark" in names:
-            return _measuring(item.config) and not item.config.getoption("benchmark_skip", default=False)
+    match item, item.config.pluginmanager.get_plugin("pytest-benchmark"):
+        case pytest.Function(fixturenames=names), pytest_benchmark.session.BenchmarkSession(skip=skip) if "benchmark" in names:
+            return not skip
+        case _, pytest_benchmark.session.BenchmarkSession(only=True):
+            return False
+        case pytest.Function(), _:
+            return _memory_profiled(item)
         case _:
-            return item.config.pluginmanager.has_plugin("memray_manager") and any(map(item.get_closest_marker, _BUDGETS))
+            return False
 
 
 @pytest.hookimpl(trylast=True)
@@ -440,14 +491,17 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
-@pytest.hookimpl(tryfirst=True)
-def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Collects unreachable objects before a measured case sets up."""
-    match _measured(item):
-        case True:
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object]:
+    """Settles unreachable objects around the complete measured case and its fixtures."""
+    measured = _measured(item)
+    if measured:
+        gc.collect()
+    try:
+        return (yield)
+    finally:
+        if measured:
             gc.collect()
-        case False:
-            pass
 
 
 @pytest.hookimpl(wrapper=True)
@@ -456,26 +510,25 @@ def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> Generator[None, object, o
     benchmark = pyfuncitem.funcargs.get("benchmark")
     with ExitStack() as cleanup:
         cleanup.callback(_SAMPLING.reset, _SAMPLING.set(not isinstance(benchmark, pytest_benchmark.fixture.BenchmarkFixture) or benchmark.enabled))
+        cleanup.callback(_MEMRAY_TRACKING.reset, _MEMRAY_TRACKING.set(_memory_profiled(pyfuncitem)))
         return (yield)
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_runtest_teardown(item: pytest.Item) -> None:
-    """Collects unreachable objects after a measured case tears down."""
-    match _measured(item):
-        case True:
-            gc.collect()
-        case False:
-            pass
-
-
-@pytest.hookimpl(wrapper=True)
+@pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
-    """Fails a measured case that skipped, as pytest-benchmark's JSON never records one and the gate would pass it unseen."""
+    """Fails cases missing required measurements and excludes failed cases from benchmark data."""
     report = yield
     match report:
         case pytest.TestReport(outcome="skipped", longrepr=(_, _, str(reason))) if _measured(item):
             report.outcome, report.longrepr = "failed", f"Measured case skipped: {reason}"
+        case _:
+            pass
+    match item:
+        case pytest.Function(funcargs=arguments) if isinstance(fixture := arguments.get("benchmark"), pytest_benchmark.fixture.BenchmarkFixture):
+            if report.when == "call" and report.passed and fixture.enabled and (fixture.has_error or not fixture.stats):
+                report.outcome, report.longrepr = "failed", "Benchmark case recorded no timing samples"
+            if report.failed:
+                fixture.has_error = True
         case _:
             pass
     return report
@@ -486,7 +539,7 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, p
     """Fails a measured session's module that skipped at import, as its cases never reach the benchmark JSON."""
     report = yield
     match collector, report:
-        case pytest.Module(), pytest.CollectReport(outcome="skipped", longrepr=(_, _, str(reason))) if _measuring(collector.config):
+        case pytest.Module(), pytest.CollectReport(outcome="skipped", longrepr=(_, _, str(reason))) if _measuring(collector):
             report.outcome, report.longrepr = "failed", f"Measured module skipped: {reason}"
         case _:
             pass

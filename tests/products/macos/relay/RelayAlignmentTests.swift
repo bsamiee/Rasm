@@ -35,30 +35,24 @@ private struct RenderedBand: Equatable, Sendable {
     var width: Int { maxX - minX + 1 }
 }
 
-private struct PixelBuffer: Sendable {
-    let width: Int
-    let height: Int
-    let bytes: [UInt8]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+private extension RGBA8Raster {
     init(image: NSImage) throws {
         let resolvedImage = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let cgImage = try #require(resolvedImage)
-        let hasDimensions = cgImage.width > 0 && cgImage.height > 0
-        try #require(hasDimensions)
-        width = cgImage.width
-        height = cgImage.height
-        bytes = try cgImage.rgba8(in: CGColorSpace.sRGB)
+        self = try cgImage.premultipliedRGBA8(in: CGColorSpace.sRGB)
     }
 
     func isLit(x: Int, y: Int, threshold: UInt8 = 2) -> Bool {
-        let offset = (y * width + x) * 4
-        return bytes[offset] > threshold || bytes[offset + 1] > threshold || bytes[offset + 2] > threshold
+        let pixel = self[x, y]
+        return max(pixel.x, pixel.y, pixel.z) > threshold
     }
 
     func alphaPixelCount(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> Int {
-        let clampedX = max(0, xRange.lowerBound)..<min(width, xRange.upperBound)
-        let clampedY = max(0, yRange.lowerBound)..<min(height, yRange.upperBound)
-        return clampedY.reduce(0) { total, row in total + clampedX.count { column in bytes[(row * width + column) * 4 + 3] > threshold } }
+        let clampedX = xRange.clamped(to: 0..<width)
+        let clampedY = yRange.clamped(to: 0..<height)
+        return clampedY.reduce(0) { total, row in total + clampedX.count { column in self[column, row].w > threshold } }
     }
 
     func meterTrackBands(minimumRunWidth: Int, threshold: UInt8 = 2) -> [RenderedBand] {
@@ -76,8 +70,8 @@ private struct PixelBuffer: Sendable {
     }
 
     func litVerticalBounds(xRange: Range<Int>, yRange: Range<Int>, threshold: UInt8 = 10) -> (minY: Int, maxY: Int)? {
-        let clampedX = max(0, xRange.lowerBound)..<min(width, xRange.upperBound)
-        let clampedY = max(0, yRange.lowerBound)..<min(height, yRange.upperBound)
+        let clampedX = xRange.clamped(to: 0..<width)
+        let clampedY = yRange.clamped(to: 0..<height)
         let litRows = clampedY.filter { row in clampedX.contains { column in isLit(x: column, y: row, threshold: threshold) } }
         return litRows.first.flatMap { first in litRows.last.map { last in (first, last) } }
     }
@@ -88,8 +82,6 @@ private struct PixelBuffer: Sendable {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct RelayAlignmentTests {
     @Test func accountUsageCodableRoundTripPreservesArrayWireFormatOrderAndReportedRestriction() throws {
@@ -303,12 +295,12 @@ struct RelayAlignmentTests {
         expectNoDifference(plain.size, CGSize(width: 22, height: 18))
         expectNoDifference(dotted.size, CGSize(width: 22, height: 18))
 
-        let plainPixels = try PixelBuffer(image: plain)
-        let repeatPixels = try PixelBuffer(image: plainRepeat)
-        let dottedPixels = try PixelBuffer(image: dotted)
+        let plainPixels = try RGBA8Raster(image: plain)
+        let repeatPixels = try RGBA8Raster(image: plainRepeat)
+        let dottedPixels = try RGBA8Raster(image: dotted)
 
-        expectNoDifference(plainPixels.bytes, repeatPixels.bytes)
-        let dotChangedPixels = plainPixels.bytes != dottedPixels.bytes
+        expectNoDifference(plainPixels.pixels, repeatPixels.pixels)
+        let dotChangedPixels = plainPixels.pixels != dottedPixels.pixels
         #expect(dotChangedPixels)
 
         let outerDotX = (dottedPixels.width * 19 / 22)..<(dottedPixels.width * 21 / 22)
@@ -350,7 +342,7 @@ struct RelayAlignmentTests {
         let hasTallCards = host.bounds.height > 200
         #expect(hasTallCards)
 
-        let pixels = try PixelBuffer(image: renderer.image(of: host))
+        let pixels = try RGBA8Raster(image: renderer.image(of: host))
 
         let bars = pixels.meterTrackBands(minimumRunWidth: 400)
         expectNoDifference(bars.count, 7)
@@ -375,10 +367,10 @@ struct RelayAlignmentTests {
         let signIn = try makeAccountModel(provider: .claude, email: "card@example.com", isActive: false, signIn: .missing, windows: windows, observedAt: epoch)
 
         let renderer = ViewRendering()
-        func measure(_ model: AccountModel) throws -> (size: CGSize, bars: [RenderedBand], pixels: PixelBuffer) {
+        func measure(_ model: AccountModel) throws -> (size: CGSize, bars: [RenderedBand], pixels: RGBA8Raster) {
             let card = AccountCard(model: model, store: store, now: epoch, remove: {}).padding(16).frame(width: 384).background(Color.black)
             let host = renderer.host(card)
-            let pixels = try PixelBuffer(image: renderer.image(of: host))
+            let pixels = try RGBA8Raster(image: renderer.image(of: host))
             return (host.bounds.size, pixels.meterTrackBands(minimumRunWidth: 400), pixels)
         }
 
@@ -423,7 +415,7 @@ struct RelayAlignmentTests {
 
         func measureBars(controlSize: ControlSize) throws -> [RenderedBand] {
             let card = AccountCard(model: model, store: store, now: epoch, remove: {}).controlSize(controlSize).padding(16).frame(width: 384).background(Color.black)
-            return try PixelBuffer(image: renderer.image(of: card)).meterTrackBands(minimumRunWidth: 400)
+            return try RGBA8Raster(image: renderer.image(of: card)).meterTrackBands(minimumRunWidth: 400)
         }
 
         let smallBars = try measureBars(controlSize: .small)

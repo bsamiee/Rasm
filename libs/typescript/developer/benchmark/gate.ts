@@ -2,7 +2,7 @@ import { availableParallelism, cpus } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, pipe, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, Number, pipe, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { BenchmarkError } from '#/errors';
 import { Policy } from '#/policy';
 import { Suite } from '#/suite';
@@ -14,17 +14,6 @@ const Report = Schema.Struct({ head: Suite, base: Schema.optionalKey(Suite), com
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeReport = Schema.encodeSync(Report);
-const defaulted = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description: string) => schema.annotate({ description, default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
-
-const publish = (file: string, report: typeof Report.Type) =>
-    Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const folder = dirname(file);
-        yield* fs.makeDirectory(folder, { recursive: true });
-        const staged = join(yield* fs.makeTempDirectoryScoped({ directory: folder, prefix: `.${basename(file)}-` }), basename(file));
-        yield* fs.writeFileString(staged, `${Formatter.formatJson(encodeReport(report), { space: 4 })}\n`);
-        yield* fs.rename(staged, file);
-    }).pipe(Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -35,7 +24,7 @@ const BenchGate = {
             Record.map(({ schema, description }) => Schema.optionalKey(schema).annotate({ description })),
             Struct.omit(Struct.keys(defaults)),
         ),
-        ...Record.map(defaults, (fallback, name) => defaulted(Policy.thresholds[name].schema, fallback, Policy.thresholds[name].description)),
+        ...Record.map(defaults, (fallback, name) => pipe(Policy.thresholds[name], ({ schema, description }) => schema.annotate({ description, default: fallback }).pipe(Schema.withDecodingDefaultKey<(typeof Policy.thresholds)[K]['schema']>(Effect.succeed(fallback))))),
     }),
     base: Effect.fnUntraced(function* <E = never, R = never>({ root, ref, prepare }: { readonly root: string; readonly ref: string; readonly prepare?: ((tree: string) => Effect.Effect<unknown, E, R>) | undefined }) {
         const fs = yield* FileSystem.FileSystem;
@@ -57,7 +46,7 @@ const BenchGate = {
     }),
     open: Effect.fnUntraced(function* (spec: { readonly ecosystem: string; readonly suite: string } & Partial<Record<'gpu' | 'toolchain' | 'artifact', string | undefined>> & ConstructorParameters<typeof Policy>[0]) {
         const { ecosystem, suite, gpu, toolchain, artifact, ...thresholds } = spec;
-        const policy = new Policy(thresholds);
+        const policy = yield* Policy.makeEffect(thresholds).pipe(Effect.mapError(BenchmarkError.from({ _tag: 'Refused', detail: 'benchmark thresholds fall outside their bounds' }, suite)));
         const stated = { ...(gpu !== undefined && { gpu }), ...(toolchain !== undefined && { toolchain }) };
         const validate = Effect.fnUntraced(function* (measured: Suite) {
             const cpuModel = cpus()[0]?.model;
@@ -69,7 +58,18 @@ const BenchGate = {
             ];
             return yield* Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'benchmarks errored, skipped or recorded no metrics', findings }, suite)) : Effect.succeed(stamped);
         });
-        const report = (contents: typeof Report.Type) => UndefinedOr.match(artifact, { onUndefined: () => Effect.void, onDefined: (file) => publish(file, contents) });
+        const report = UndefinedOr.match(artifact, {
+            onUndefined: () => (_: typeof Report.Type) => Effect.void,
+            onDefined: (file) =>
+                Effect.fnUntraced(function* (contents: typeof Report.Type) {
+                    const fs = yield* FileSystem.FileSystem;
+                    const folder = dirname(file);
+                    yield* fs.makeDirectory(folder, { recursive: true });
+                    const staged = join(yield* fs.makeTempDirectoryScoped({ directory: folder, prefix: `.${basename(file)}-` }), basename(file));
+                    yield* fs.writeFileString(staged, `${Formatter.formatJson(encodeReport(contents), { space: 4 })}\n`);
+                    yield* fs.rename(staged, file);
+                }, Effect.scoped),
+        });
         const compare = Effect.fnUntraced(function* (baseline: Suite, measured: Suite) {
             const [base, head] = yield* Effect.all([validate(baseline), validate(measured)]);
             const evaluation = policy.evaluateSuite(base, head);
@@ -83,7 +83,7 @@ const BenchGate = {
             compare,
             smoke: (measured: Suite) => Effect.tap(validate(measured), (head) => report({ head })),
             paired: <E, R>({ minimum, ...sides }: Omit<Parameters<typeof BenchGate.paired<E, R>>[0], 'required'> & { readonly minimum?: number | undefined }) =>
-                BenchGate.paired({ ...sides, required: (round) => Math.max(policy.required(round), ...Array.fromNullishOr(minimum)) }).pipe(Effect.flatMap(({ base, head }) => compare(base, head))),
+                BenchGate.paired({ ...sides, required: (round) => UndefinedOr.match(minimum, { onUndefined: () => policy.required(round), onDefined: Number.max(policy.required(round)) }) }).pipe(Effect.flatMap(({ base, head }) => compare(base, head))),
         };
     }),
 };

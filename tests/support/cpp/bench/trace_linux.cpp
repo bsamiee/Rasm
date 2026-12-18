@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -25,11 +24,11 @@ using bench::Image;
 struct Tracing {
     static std::array<Image, 3> allocators;
     static pthread_once_t initialized;
-    static std::atomic<void (*)(std::size_t, std::size_t) noexcept> record;
 };
 
 constinit std::array<Image, 3> Tracing::allocators{};
 constinit pthread_once_t Tracing::initialized = PTHREAD_ONCE_INIT;
+[[gnu::tls_model("initial-exec")]] constinit thread_local bool unwinding{};
 
 struct Walk {
     std::array<const void*, bench_stack_depth> stack{};
@@ -64,36 +63,34 @@ static auto visit_frame(_Unwind_Context* context, void* argument) noexcept -> _U
 }
 }
 
-auto capture_walk(Walk& walk) noexcept -> void { static_cast<void>(_Unwind_Backtrace(&visit_frame, &walk)); }
-
-auto skip_walk(Walk&) noexcept -> void {}
-
-auto traced(std::size_t taken, std::size_t released) noexcept -> void {
-    Walk walk{};
-    (taken > 0U ? &capture_walk : &skip_walk)(walk);
-    bench::moved(taken, released, walk.stack);
-}
-
-auto untraced(std::size_t, std::size_t) noexcept -> void {}
-
-constinit std::atomic<void (*)(std::size_t, std::size_t) noexcept> Tracing::record{&untraced};
-
 }
 
 // --- [RECORDING] -----------------------------------------------------------------------
 
-extern "C" void bench_moved(std::size_t taken, std::size_t released) noexcept { Tracing::record.load(std::memory_order_acquire)(taken, released); }
+extern "C" void bench_moved(std::size_t taken, std::size_t released) noexcept {
+    if (unwinding || (taken == 0U && released == 0U)) {
+        return;
+    }
+    const bench::Allocation_event event;
+    if (!event) {
+        return;
+    }
+    Walk walk{};
+    if (taken != 0U) {
+        unwinding = true;
+        static_cast<void>(_Unwind_Backtrace(&visit_frame, &walk));
+        unwinding = false;
+    }
+    event.moved(taken, released, walk.stack);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto bench::trace_hooked() noexcept -> bool { return image_of(std::bit_cast<std::uintptr_t>(&std::realloc)).begin != image_of(std::bit_cast<std::uintptr_t>(&malloc_usable_size)).begin; }
 
-auto bench::start_trace() noexcept -> void {
-    static_cast<void>(pthread_once(&Tracing::initialized, &initialize_tracing));
-    Tracing::record.store(&traced, std::memory_order_release);
-}
+auto bench::start_trace() noexcept -> void { static_cast<void>(pthread_once(&Tracing::initialized, &initialize_tracing)); }
 
-auto bench::stop_trace() noexcept -> void { Tracing::record.store(&untraced, std::memory_order_release); }
+auto bench::stop_trace() noexcept -> void {}
 
 auto bench::traced_events() noexcept -> bench_reading {
     constexpr auto unread = std::numeric_limits<double>::quiet_NaN();

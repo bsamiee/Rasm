@@ -17,14 +17,16 @@ Suites declare `rasm-testing[bench]` in their uv root's `bench` group, which bri
 ## [02]-[LAYOUT]
 
 ```text
-tests/benchmarks/python/
-├── libraries/<category>/     # rasm-bench-<category>, library interpreter
-└── blender/                  # Blender uv root and interpreter
-    ├── libraries/            # rasm-bench-blender-libraries, headless
-    ├── extension/            # rasm-bench-extension, inside Blender
-    └── <product>/            # rasm-bench-<product>, inside Blender
-tests/support/python/testing/bench.py      # rasm.testing.bench
-tests/support/python/blender_host/bench/   # rasm.blender_host.bench: scenes, devices, Cycles log
+tests/
+├── benchmarks/python/
+│   ├── libraries/<category>/  # rasm-bench-<category>, library interpreter
+│   └── blender/               # Blender uv root and interpreter
+│       ├── libraries/         # rasm-bench-blender-libraries, headless
+│       ├── extension/         # rasm-bench-extension, inside Blender
+│       └── <product>/         # rasm-bench-<product>, inside Blender
+└── support/python/
+    ├── testing/bench.py       # rasm.testing.bench
+    └── blender_host/bench/    # rasm.blender_host.bench: scenes, devices, Cycles log
 ```
 
 - Projects are uv members without `[build-system]`, and Blender projects take a `suites` row in `nx.json`
@@ -69,27 +71,26 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 ## [05]-[BREAKS]
 
 Each row names the production change that turns its cases red and the metric that change moves:
-
-- `bench_records_stores` `test_record_file_written`: `RecordFile.written` encoding the record twice, or syncing more than the staged file and its folder (`wall_ns`, `written_bytes`)
-- `bench_records_stores` `test_record_file_read`: `RecordFile.read` decoding to builtins before converting in place of its typed decoder (`wall_ns`, `alloc_count`)
+- `bench_records_stores` `test_record_file_written`: `RecordFile.written` encoding twice, or syncing past the staged file (`written_bytes`)
+- `bench_records_stores` `test_record_file_read`: `RecordFile.read` decoding to builtins in place of its typed decoder (`wall_ns`, `alloc_count`)
 - `bench_records_stores` `test_content_hash`: `content_hash` re-encoding each mapping to order its keys (`wall_ns`, `instructions`)
-- `bench_records_stores` `test_content_hash_arrays`: `content_hash` widening a whole plane to `float64` at once in place of chunk by chunk (`peak_bytes`, `wall_ns`)
+- `bench_records_stores` `test_content_hash_arrays`: `content_hash` widening a whole plane to `float64` in place of chunks (`peak_bytes`, `wall_ns`)
 - `bench_records_trees` `test_tree_diff`, `test_tree_merge`: `diff` or `merge` finding owners by scanning rows in place of the keyed index (`wall_ns`)
-- `bench_records_trees` `test_tree_transfer`, `test_tree_revert`: `transfer` or `revert` rebuilding owners the trees do not share (`wall_ns`, `peak_bytes`)
+- `bench_records_trees` `test_tree_transfer`, `test_tree_revert`: `transfer` or `revert` rebuilding unshared owners (`wall_ns`, `peak_bytes`)
 - `bench_records_trees` `test_reached`: `reached` testing visits against a sequence in place of a set, quadratic on the lattice (`wall_ns`)
 - `bench_typography_builds`: `constructed` importing the original or compiling features more than once per build (`wall_ns`, `peak_bytes`)
 - `bench_typography_measure`: `gap` measuring disjoint pairs past their box separation, or a restroke fit restarting per mark (`wall_ns`)
-- `bench_typography_paths`: `union`, `groups`, or `offset` running one boolean per glyph pair in place of one per span or glyph (`wall_ns`, `instructions`)
-- `bench_typography_plans`: plan rule or `Metrics.measured` shaping a corpus line again in place of reading the shaped cache (`wall_ns`, `instructions`)
+- `bench_typography_paths`: `union`, `groups`, or `offset` running a boolean per glyph pair (`wall_ns`, `instructions`)
+- `bench_typography_plans`: plan rule or `Metrics.measured` reshaping a line in place of reading the cache (`wall_ns`, `instructions`)
 - `bench_typography_requirements`: requirement measuring outlines or pieces per glyph pair in place of once per glyph (`wall_ns`)
 - `bench_typography_runs`: warm `Binary` building its HarfBuzz font, shape plan, or outline cache again (`wall_ns`, `alloc_count`)
 - `bench_cli_invocations` `test_invoked`: dispatch opening telemetry or reading settings again inside a held scope (`wall_ns`)
-- `bench_cli_invocations` `test_invoked_cold`: `--version` importing telemetry, settings, or the array package at start (`wall_ns`, `resident_peak_bytes`)
+- `bench_cli_invocations` `test_invoked_cold`: `--version` importing telemetry, settings, or arrays at start (`wall_ns`, `resident_peak_bytes`)
 - `bench_telemetry_entries` `test_logger_disabled`: disabled entry merging context or formatting before its level check (`wall_ns`)
-- `bench_telemetry_entries` `test_handler_formatted`, `test_relayed`: redaction walking an entry once per credential key, or relay decoding child output before splitting lines (`wall_ns`)
+- `bench_telemetry_entries` `test_handler_formatted`, `test_relayed`: per-key redaction walks, or relay decoding before splitting (`wall_ns`)
 - `bench_imaging_buffers`: depth coding or the OpenImageIO crossing copying the plate once per channel (`wall_ns`, `peak_bytes`)
 - `bench_imaging_calibration`: patch means read pixel by pixel, or the matrix fit solving every outlier pass from scratch (`wall_ns`)
-- `bench_imaging_comparison`: `Comparison.of` copying a strided view contiguous, or forming the display image once per measure (`wall_ns`, `instructions`)
+- `bench_imaging_comparison`: `Comparison.of` copying a strided view, or forming the display image per measure (`wall_ns`, `instructions`)
 - `bench_imaging_documents`: layer data or the composite encoded twice per write (`wall_ns`)
 - `bench_imaging_film`: `Film.developed` working in `float64` over the whole plate, or the bake developing node by node (`wall_ns`, `instructions`)
 - `bench_imaging_images`: eXR writes or reads passing through a `float64` copy of the plate (`wall_ns`, `written_bytes`)
@@ -101,7 +102,7 @@ Each row names the production change that turns its cases red and the metric tha
 - `bench_imaging_multilayer`: pass read decoding every part, or the fingerprint hashing pixels row by row (`wall_ns`)
 - `bench_imaging_panoramas`: mapping building a rotation per pixel (`wall_ns`)
 - `bench_imaging_processors`: equal conversions missing the config's processor cache, or a cold build reading the config again (`wall_ns`)
-- `bench_imaging_tiles`: grain filtered spatially in place of the frequency domain, or the pupil transformed per wavelength again (`wall_ns`, `peak_bytes`)
+- `bench_imaging_tiles`: grain filtered spatially in place of by frequency, or the pupil transformed per wavelength (`wall_ns`, `peak_bytes`)
 - `bench_rendering_queue`: queue decode, step expansion, or a progress poll scanning every job per render (`wall_ns`)
 - `bench_rendering_references`: reference rasterizing pixel by pixel (`wall_ns`)
 - `bench_rendering_solar`: sun positions evaluated minute by minute in place of vectorized, or day events stepped in place of solved (`wall_ns`)

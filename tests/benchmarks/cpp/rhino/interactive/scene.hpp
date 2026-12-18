@@ -5,11 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <numeric>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -17,15 +17,16 @@
 
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
+#include "rhino/geometry_kernel.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/runtime.hpp"
 #include "rhino/session/display.h"
 #include "rhino/session/library.h"
-#include "rhino/session/session.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
+#include "rhino/viewport/displays.hpp"
 
 namespace bench::interactive {
 
@@ -189,25 +190,37 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
     };
 }
 
-inline auto with_list(benchmark::State& state, const Display_list& fixture, auto work) -> void {
-    std::size_t releases{};
-    const auto session = open_session();
+inline auto with_registered_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino_session*, rhino_handle> auto work) -> void {
+    const auto session = open_session(state);
     const auto spec = fixture.spec();
     const rhino_display_callbacks callbacks{
-        .on = [](void*, const rhino_display_event*) { return rhino_status_done; }, .released = [](void* context) { ++*static_cast<std::size_t*>(context); }, .context = &releases
+        .on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr
     };
-    rhino_handle handle{};
-    const bool registered = session.has_value() && rhino_display_list_add(session->held.get(), &spec, callbacks, &handle) == rhino_status_done;
-    auto* const held = registered ? session->held->interactive->scene->lists.find(handle)
-                                        .transform([](const std::shared_ptr<rhino::interactive::scene::List>& found) static noexcept { return found.get(); })
-                                        .value_or(nullptr)
-                                  : nullptr;
-    const auto ready = held != nullptr ? std::optional<std::reference_wrapper<rhino::interactive::scene::List>>{*held} : std::nullopt;
-    verify_oracle(state, ready.has_value(), "Rhino refused the display list");
-    std::ranges::for_each(ready, [&](rhino::interactive::scene::List& list) {
-        work(*session->held, handle, list);
-        verify_oracle(state, rhino_release(session->held.get(), handle) == rhino_status_done && releases == 1U, "display-list callback ownership was not released exactly once");
+    std::ranges::for_each(session, [&](const auto& opened) {
+        auto* const held = opened.held.get();
+        rhino_handle handle{};
+        const auto status = rhino_display_list_add(held, &spec, callbacks, &handle);
+        verify_oracle(state, rhino_status_done, status);
+        if (status == rhino_status_done) {
+            work(held, handle);
+            verify_oracle(state, rhino_status_done, rhino_release(held, handle));
+        }
     });
+}
+
+inline auto with_scene_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino::interactive::scene::List&> auto work) -> void {
+    const test::Geometry_kernel kernel;
+    const rhino_display_callbacks callbacks{
+        .on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr
+    };
+    constexpr unsigned first_pool = 1U;
+    constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
+    const auto scene = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
+    const auto list = add_list(*scene, fixture.spec(), callbacks, rhino::interactive::scene::Clock::time_point{}).and_then([&](rhino_handle handle) { return scene->lists.find(handle); });
+    verify_oracle(state, list.has_value(), "Rhino refused the native display list");
+    if (list) {
+        work(*list->get());
+    }
 }
 
 auto display_list_define(benchmark::State& state) -> void;

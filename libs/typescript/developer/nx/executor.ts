@@ -59,12 +59,15 @@ class Step extends Schema.Opaque<Step>()(Schema.Struct({ executor: Schema.NonEmp
         const { implementationFactory, schema } = getExecutorInformation(provider, name, context.root, context.projectsConfigurations.projects);
         const combined = yield* decodeStepOptions(combineOptionsForExecutor(dryRun ? { dryRun: true } : {}, undefined, { options: stated.options }, schema, context.projectName ?? null, relative(context.root, context.cwd), context.isVerbose));
         const forwarded = (stated.forwardAllArgs ?? true) && Array.isReadonlyArrayNonEmpty(__unparsed__) ? { ...combined, __unparsed__: [...__unparsed__] } : combined;
-        const produced = yield* Effect.try({
-            try: () => implementationFactory()(forwarded, { ...context, target: { ...context.target, executor: stated.executor, options: forwarded } }),
-            catch: Runtime.normalizeError,
-        });
-        const outcomes = Symbol.asyncIterator in produced ? yield* Stream.runCollect(Stream.fromAsyncIterable(produced, Runtime.normalizeError)) : [yield* Effect.tryPromise({ try: () => produced, catch: Runtime.normalizeError })];
-        return outcomes.every(({ success }) => success) ? undefined : yield* new Cause.UnknownError(undefined, `${stated.executor} failed for ${context.projectName ?? context.root}`);
+        const failed = (cause?: unknown) => new Cause.UnknownError(cause, `${stated.executor} failed for ${context.projectName ?? context.root}`);
+        const outcomes = yield* Effect.try({
+            try: () => {
+                const produced = implementationFactory()(forwarded, { ...context, target: { ...context.target, executor: stated.executor, options: forwarded } });
+                return Symbol.asyncIterator in produced ? Stream.fromAsyncIterable(produced, failed) : Stream.fromEffect(Effect.tryPromise({ try: () => produced, catch: failed }));
+            },
+            catch: failed,
+        }).pipe(Stream.unwrap, Stream.runCollect);
+        return outcomes.every(({ success }) => success) ? undefined : yield* failed();
     });
     static readonly Entry = Schema.Union([Command.Entry, Step]);
     static readonly perform = Effect.fnUntraced(function* (entry: Command | Step, options: Parameters<typeof Command.run>[1] & Parameters<typeof Step.run>[1]) {
@@ -97,19 +100,22 @@ class Folder extends Schema.Opaque<Folder>()(Schema.Struct({ variable: Schema.St
         const requested = new Set(Array.getSomes(named));
         const roots = [...requested].filter((folder) => !owned.has(folder) && NxWorkspace.ancestors(folder).every((at) => !owned.has(at) && !requested.has(at)));
         const kept = new Set([...owned].flatMap(NxWorkspace.ancestorsOrSelf));
-        const contents = (folder: string) => {
-            const absolute = (entry: string) => path.join(folder, entry);
-            const descend = (at: string) => at === folder || (kept.has(at) && !owned.has(at));
-            const entries = PathFilter.include({
-                match: (entry) => {
-                    const at = absolute(entry);
-                    return !kept.has(at) && descend(path.dirname(at));
-                },
-                matchesBelow: (directory) => descend(absolute(directory)),
-            });
-            return fs.glob(PathFilter.select([entries]), { root: folder }).pipe(Effect.map(Array.map(absolute)));
-        };
-        const [listed, unread] = yield* Effect.partition(roots, contents, { concurrency: 'unbounded' });
+        const [listed, unread] = yield* Effect.partition(
+            roots,
+            (folder) => {
+                const absolute = (entry: string) => path.join(folder, entry);
+                const descend = (at: string) => at === folder || (kept.has(at) && !owned.has(at));
+                const entries = PathFilter.include({
+                    match: (entry) => {
+                        const at = absolute(entry);
+                        return !kept.has(at) && descend(path.dirname(at));
+                    },
+                    matchesBelow: (directory) => descend(absolute(directory)),
+                });
+                return fs.glob(PathFilter.select([entries]), { root: folder }).pipe(Effect.map(Array.map(absolute)));
+            },
+            { concurrency: 'unbounded' },
+        );
         return [...unread, ...(yield* Folder.remove(listed.flat(), { root, dryRun }))];
     });
 }
@@ -190,8 +196,7 @@ const executor = Object.assign(
                             return ((yield* Effect.promise(() => createProjectFileMapUsingProjectGraph(projectGraph)))[project.name] ?? []).map(Struct.get('file'));
                         }),
                     );
-                    const operated = operate(decoded, { ...context, project, files, sources, outputs, launch, seed });
-                    yield* Pull.catchDone(Effect.provideService(operated, ChildProcessSpawner.ChildProcessSpawner, launch.spawner), Console.log);
+                    yield* Pull.catchDone(operate(decoded, { ...context, project, files, sources, outputs, launch, seed }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner)), Console.log);
                     return { success: true };
                 },
                 (effect) => Runtime(effect),

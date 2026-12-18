@@ -1,9 +1,15 @@
 """Outcomes, fault assertions, and loopback HTTP hosting of `rasm.testing`."""
 
+from collections.abc import Callable
+from contextlib import closing
 from enum import StrEnum
-from functools import partial
+from http import HTTPStatus
+from http.client import HTTPConnection, HTTPMessage
 from io import BytesIO
+import os
+from pathlib import Path
 import socket
+import sys
 from urllib.parse import urlparse
 
 import anyio
@@ -31,14 +37,11 @@ class _DomainReason(StrEnum):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _exchange(url: str, raw_request: bytes, /) -> bytes:
-    """Sends one raw HTTP/1.0 request over TCP and reads until the server closes the connection."""
-    parsed = urlparse(url)
-    assert parsed.hostname is not None
-    assert parsed.port is not None
-    with socket.create_connection((parsed.hostname, parsed.port), timeout=5.0) as connection:
-        connection.sendall(raw_request)
-        return b"".join(iter(partial(connection.recv, 4096), b""))
+def _exchange(url: str, sending: Callable[[HTTPConnection], None], /) -> tuple[int, HTTPMessage, bytes]:
+    with closing(HTTPConnection(urlparse(url).netloc, timeout=5.0)) as connection:
+        sending(connection)
+        with connection.getresponse() as response:
+            return response.status, response.headers, response.read()
 
 
 @pytest.mark.parametrize("outcome, expected", [(Ok(42), 42), (Ok(""), ""), (Ok(None), None)], ids=["int", "empty-str", "none"])
@@ -123,43 +126,64 @@ def test_tcp_opens_for_a_test_requesting_the_event_loop_and_stays_refused_for_ot
     pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket", "-W", "error").assert_outcomes(passed=2)
 
 
-@pytest.mark.enable_socket
-def test_hosted_captures_method_path_headers_and_body(hosted: Hosted) -> None:
-    """`hosted` serves loopback HTTP, records lower-cased headers and full body, and returns the configured answer."""
-    url, received = hosted(lambda request: Answer(status=201, headers={"X-Echo": request.headers["x-trace"]}, body=request.body.upper()))
-    raw = _exchange(url, b"POST /jobs/submit HTTP/1.0\r\nHost: 127.0.0.1\r\nX-Trace: req-99\r\nContent-Length: 7\r\n\r\nframe-7")
-    head, _, payload = raw.partition(b"\r\n\r\n")
+def test_hosted_captures_chunked_request_body_and_repeated_headers(hosted: Hosted) -> None:
+    """Chunked bodies assemble completely and repeated field lines keep their order in both directions."""
+    def submit(connection: HTTPConnection) -> None:
+        connection.putrequest("POST", "/jobs/submit")
+        connection.putheader("X-Trace", "first")
+        connection.putheader("x-trace", "café")
+        connection.putheader("Transfer-Encoding", "chunked")
+        connection.endheaders((b"fra", b"me-7"), encode_chunked=True)
 
-    assert head.startswith((b"HTTP/1.1 201 ", b"HTTP/1.0 201 "))
-    assert b"x-echo: req-99" in head.lower()
-    assert payload == b"FRAME-7"
-    assert len(received) == 1
-    assert isinstance(received[0], Received)
-    assert (received[0].method, received[0].path, received[0].body) == ("POST", "/jobs/submit", b"frame-7")
-    assert received[0].headers["x-trace"] == "req-99"
+    url, received = hosted(
+        lambda request: Answer(status=HTTPStatus.CREATED, headers=tuple(("X-Echo", value) for name, value in request.header_items if name == "x-trace"), body=request.body.upper())
+    )
+    status, headers, payload = _exchange(url, submit)
+
+    assert (status, headers.get_all("x-echo"), payload) == (HTTPStatus.CREATED, ["first", "café"], b"FRAME-7")
+    (request,) = received
+    assert (request.method, request.path, request.headers["x-trace"], request.body) == ("POST", "/jobs/submit", "café", b"frame-7")
 
 
-@pytest.mark.enable_socket
+def test_hosted_omits_an_incomplete_request_after_disconnect(hosted: Hosted) -> None:
+    """A truncated upload leaves no captured request and the server still handles another connection."""
+    url, received = hosted(lambda request: Answer(body=request.path.encode()))
+    endpoint = urlparse(url)
+    assert endpoint.hostname is not None and endpoint.port is not None
+    with socket.create_connection((endpoint.hostname, endpoint.port), timeout=5) as client, client.makefile("rb") as response:
+        client.sendall(b"POST /partial HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nfirst")
+        client.shutdown(socket.SHUT_WR)
+        response.read()
+
+    status, _, payload = _exchange(url, lambda connection: connection.request("GET", "/complete"))
+    assert (status, payload) == (HTTPStatus.OK, b"/complete")
+    assert tuple(request.path for request in received) == ("/complete",)
+
+
 def test_hosted_answer_gate_blocks_response_until_event_releases(hosted: Hosted, portal: BlockingPortal) -> None:
-    """An `Answer` with `gate` holds the response deterministically until `gate.set()` without wall-clock sleeps."""
+    """A gated response waits for release while the same server answers another request."""
     arrived = portal.call(anyio.Event)
     release = portal.call(anyio.Event)
 
-    def respond(_request: Received) -> Answer:
-        arrived.set()
-        return Answer(status=202, body=b"released", gate=release)
+    def respond(request: Received) -> Answer:
+        match request.path:
+            case "/gated":
+                arrived.set()
+                return Answer(status=HTTPStatus.ACCEPTED, body=b"released", gate=release)
+            case _:
+                return Answer(body=b"independent")
 
     url, received = hosted(respond)
-    future = portal.start_task_soon(anyio.to_thread.run_sync, _exchange, url, b"GET /gated HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+    future = portal.start_task_soon(anyio.to_thread.run_sync, _exchange, url, lambda connection: connection.request("GET", "/gated"))
     portal.call(arrived.wait)
-    assert len(received) == 1
+    status, _, payload = _exchange(url, lambda connection: connection.request("GET", "/independent"))
+    assert (status, payload) == (HTTPStatus.OK, b"independent")
+    assert tuple(request.path for request in received) == ("/gated", "/independent")
     assert not future.done()
 
     portal.call(release.set)
-    raw = future.result(timeout=5)
-    head, _, payload = raw.partition(b"\r\n\r\n")
-    assert head.startswith((b"HTTP/1.1 202 ", b"HTTP/1.0 202 "))
-    assert payload == b"released"
+    status, _, payload = future.result(timeout=5)
+    assert (status, payload) == (HTTPStatus.ACCEPTED, b"released")
 
 
 def test_loopback_listeners_reach_tcp_and_hosted_servers_stop_with_a_gated_request_in_flight(pytester: pytest.Pytester) -> None:
@@ -187,11 +211,21 @@ def test_loopback_listeners_reach_tcp_and_hosted_servers_stop_with_a_gated_reque
         from urllib.parse import urlparse
 
         import anyio
+        import pytest
 
         from rasm.testing.hosting import Answer
 
 
-        def test_unreleased_gate_shutdown(hosted, portal):
+        @pytest.fixture
+        def client():
+            with socket.socket() as connection:
+                connection.settimeout(5)
+                yield connection
+                with connection.makefile("rb") as response:
+                    assert b"late" not in response.read()
+
+
+        def test_unreleased_gate_shutdown(client, hosted, portal):
             arrived = portal.call(anyio.Event)
             never = portal.call(anyio.Event)
 
@@ -201,10 +235,9 @@ def test_loopback_listeners_reach_tcp_and_hosted_servers_stop_with_a_gated_reque
 
             url, _ = hosted(hold)
             parsed = urlparse(url)
-            client = socket.create_connection((parsed.hostname, parsed.port), timeout=5.0)
+            client.connect((parsed.hostname, parsed.port))
             client.sendall(b"GET /stall HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n")
             portal.call(arrived.wait)
-            client.close()
     """,
     )
     pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_socket", "-p", "rasm.testing.plugin", "--disable-socket").assert_outcomes(passed=3)
@@ -393,7 +426,8 @@ def test_benchmark_plugin_collects_garbage_around_cases_and_smoke_runs_each_work
     assert outcome.ret == pytest.ExitCode.OK
 
 
-def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pytest.Pytester) -> None:
+@pytest.mark.parametrize("mode", [(), ("--benchmark-disable",)], ids=["timed", "smoke"])
+def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pytest.Pytester, mode: tuple[str, ...]) -> None:
     """A measured session fails a skipped benchmark case and a module skipped at import, and keeps a skipped case that measures nothing."""
     pytester.makepyfile(
         bench_skipped="""
@@ -411,11 +445,123 @@ def test_benchmark_plugin_fails_skipped_measured_cases_and_modules(pytester: pyt
             pytest.skip("not a benchmark")
     """,
     )
-    outcome = pytester.runpytest_subprocess(
-        "--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--benchmark-disable", "--continue-on-collection-errors", "-o", "python_files=bench_*.py"
-    )
+    arguments = ("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench", "--continue-on-collection-errors", "-o", "python_files=bench_*.py")
+    outcome = pytester.runpytest_subprocess(*arguments, *mode)
     outcome.assert_outcomes(failed=1, skipped=1, errors=1)
     outcome.stdout.fnmatch_lines_random(["*Measured case skipped: Skipped: absent input*", "*Measured module skipped: Skipped: could not import 'rasm_absent_module'*"])
+
+
+def test_benchmark_plugin_reports_cases_missing_from_a_direct_timed_run(pytester: pytest.Pytester) -> None:
+    """An enabled run fails when a benchmark skips or never records timing, even without export flags."""
+    pytester.makepyfile("""
+        import pytest
+
+        def test_skipped(benchmark):
+            pytest.skip("absent input")
+
+        def test_omitted(benchmark):
+            benchmark.extra_info["digest"] = "case without timing"
+
+        def test_timed(benchmark):
+            assert benchmark.pedantic(lambda: 17, rounds=2) == 17
+
+        def test_unmeasured():
+            pytest.skip("not a benchmark")
+    """)
+    plugins = ("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench")
+    outcome = pytester.runpytest_subprocess(*plugins)
+    outcome.assert_outcomes(passed=1, failed=2, skipped=1)
+    outcome.stdout.fnmatch_lines_random(["*Measured case skipped: Skipped: absent input*", "*Benchmark case recorded no timing samples*"])
+    pytester.runpytest_subprocess(*plugins, "--benchmark-skip").assert_outcomes(skipped=4)
+
+
+def test_benchmark_counter_unavailability_does_not_run_the_workload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing counter sample disables its pass before a workload can write or consume input."""
+    monkeypatch.setattr(bench, "darwin_counters", lambda: None)
+
+    def invoked() -> None:
+        pytest.fail("the unavailable counter pass replayed the workload")
+
+    assert bench.counted(invoked, calls=2) == {}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Memray requires POSIX")
+def test_benchmark_allocation_pass_defers_to_pytest_memray(pytester: pytest.Pytester) -> None:
+    """A case with a Memray budget leaves the active tracker in control."""
+    pytester.makepyfile("""
+        import pytest
+        from rasm.testing.bench import allocated
+
+        @pytest.mark.limit_memory("1 MB")
+        def test_profiled(benchmark):
+            assert benchmark.pedantic(lambda: 17, rounds=2) == 17
+            assert allocated(lambda: pytest.fail("the allocation pass replayed the workload"), calls=1) == {}
+
+        def test_unprofiled(benchmark):
+            assert benchmark.pedantic(lambda: 29, rounds=2) == 29
+            assert allocated(lambda: bytearray(1024), calls=16)["alloc_count"] > 0
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", "rasm.testing.bench").assert_outcomes(passed=2)
+
+
+def test_benchmark_heap_pass_owns_its_trace(pytester: pytest.Pytester) -> None:
+    """A transient allocation contributes to the peak, and an existing trace keeps its own peak."""
+    pytester.makepyfile("""
+        import tracemalloc
+
+        import pytest
+        from rasm.testing.bench import traced
+
+        def test_peak():
+            size = 2 ** 20
+            metrics = traced(lambda: bytearray(size))
+            assert size <= metrics["peak_bytes"] < 2 * size
+            assert not tracemalloc.is_tracing()
+
+        def test_existing_trace():
+            tracemalloc.start()
+            try:
+                bytearray(2 ** 20)
+                before = tracemalloc.get_traced_memory()[1]
+                with pytest.raises(RuntimeError, match="already active"):
+                    traced(lambda: pytest.fail("the workload ran under the caller's trace"))
+                assert tracemalloc.get_traced_memory()[1] >= before
+            finally:
+                tracemalloc.stop()
+    """)
+    pytester.runpytest_subprocess("--disable-plugin-autoload").assert_outcomes(passed=2)
+
+
+def test_benchmark_child_pass_reports_the_childs_final_diagnostic() -> None:
+    """A subprocess can fail after a large stderr write and still report its final diagnostic."""
+    script = "import sys; sys.stderr.write('context\\n' * 100_000); sys.exit('missing prerequisite')"
+    with pytest.raises(pytest.fail.Exception, match="(?s)exited 1.*missing prerequisite"):
+        bench.waited((sys.executable, "-c", script))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="wait4 and executable lookup via the supplied PATH require POSIX")
+def test_benchmark_child_pass_measures_executable_from_supplied_path(tmp_path: Path) -> None:
+    """Child measurement searches the supplied PATH and reports peak resident bytes."""
+    executable = tmp_path / "measured-python"
+    executable.symlink_to(sys.executable)
+    assert bench.waited((executable.name, "-c", "raise SystemExit(0)"), env={"PATH": str(tmp_path)})["resident_peak_bytes"] > 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="wait4 requires POSIX")
+def test_benchmark_child_pass_reaps_interrupted_child(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Interrupting the wait reaps the spawned child before propagating the interruption."""
+    children: list[int] = []
+
+    def interrupted(pid: int, _options: int) -> None:
+        children.append(pid)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "wait4", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        bench.waited((sys.executable, "-c", ""))
+    (child,) = children
+    with pytest.raises(ChildProcessError):
+        os.waitpid(child, 0)
 
 
 def test_footprint_budget_uses_native_byte_delta(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -443,8 +589,13 @@ def test_array_digests_are_layout_independent_and_cover_shape_dtype_and_bytes() 
     dense = numpy.arange(6, dtype=numpy.int16).reshape(2, 3)
     strided = numpy.zeros((2, 6), dtype=numpy.int16)
     strided[:, ::2] = dense
-    assert digest_array(dense) == digest_array(strided[:, ::2])
-    assert len({digest_array(dense), digest_array(dense.reshape(3, 2)), digest_array(dense.astype(numpy.uint16)), digest_array(dense + 1)}) == 4
+    digest = digest_array(dense)
+    assert digest_array(strided[:, ::2]) == digest
+    assert digest_array(numpy.asfortranarray(dense)) == digest
+    assert digest_array(dense[:, ::-1]) == digest_array(dense[:, ::-1].copy())
+    assert digest != digest_array(dense.reshape(3, 2))
+    assert digest != digest_array(dense.astype(numpy.uint16))
+    assert digest != digest_array(dense + 1)
     with pytest.raises(ValueError, match="nondeterministic pointer bytes"):
         digest_array(numpy.asarray(["pixel"], dtype=object))
 
@@ -457,13 +608,17 @@ def test_uniform_and_swatch_arrays_preserve_color_and_alpha() -> None:
 
 def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -> None:
     """The grid shape never changes with storage layout, and seeded outputs are reproducible."""
-    actual = synthetic_hdr_grid(16, 12, channels=4, seed=21, strided=True, denormal=True)
+    actual = synthetic_hdr_grid(16, 12, channels=4, seed=21, edge_alpha=0.25, strided=True, denormal=True)
     assert actual.shape == (16, 12, 4)
     assert actual.dtype == numpy.float32
     assert not actual.flags.c_contiguous
     assert numpy.all((actual[:2, :1, :3] > 0) & (actual[:2, :1, :3] < numpy.finfo(numpy.float32).tiny))
-    numpy.testing.assert_array_equal(actual, synthetic_hdr_grid(16, 12, channels=4, seed=21, strided=True, denormal=True))
-    assert digest_array(actual) != digest_array(synthetic_hdr_grid(16, 12, channels=4, seed=22, strided=True, denormal=True))
+    assert actual[0, 0, 3] == 0.25
+    assert actual[8, 6, 3] == 1.0
+    numpy.testing.assert_array_equal(actual, synthetic_hdr_grid(16, 12, channels=4, seed=21, edge_alpha=0.25, strided=True, denormal=True))
+    reseeded = synthetic_hdr_grid(16, 12, channels=4, seed=22, edge_alpha=0.25, strided=True, denormal=True)
+    numpy.testing.assert_array_equal(actual[..., 3], reseeded[..., 3])
+    assert not numpy.array_equal(actual[..., :3], reseeded[..., :3])
 
 
 def test_draw_ttf_has_requested_cmap_advance_bounds_and_name() -> None:
@@ -477,11 +632,23 @@ def test_draw_ttf_has_requested_cmap_advance_bounds_and_name() -> None:
 
 
 def test_probe_font_keeps_required_letters_and_layout_features() -> None:
-    """Requested script letters survive selection and lam-alef ligature is emitted in the binary."""
+    """Required script letters map through cmap and the ligature substitutes their ordered glyphs."""
     data, joining, codes = probe_font(2, with_features=True, required=(0x0627, 0x0644))
     assert codes == (0x0627, 0x0644)
     assert joining[0x0627] == ("R", "ALEF")
     assert joining[0x0644] == ("D", "LAM")
     with TTFont(BytesIO(data)) as font:
-        assert "uni0644_uni0627" in font.getGlyphOrder()
-        assert {record.FeatureTag for record in font["GSUB"].table.FeatureList.FeatureRecord} == {"fina", "init", "medi", "rlig"}
+        cmap = font.getBestCmap()
+        assert cmap is not None
+        assert (cmap[0x0627], cmap[0x0644]) == ("uni0627", "uni0644")
+        substitutions = font["GSUB"].table
+        features = {record.FeatureTag: record.Feature for record in substitutions.FeatureList.FeatureRecord}
+        assert set(features) == {"fina", "init", "medi", "rlig"}
+        ligatures = {
+            (lead, *ligature.Component): ligature.LigGlyph
+            for index in features["rlig"].LookupListIndex
+            for subtable in substitutions.LookupList.Lookup[index].SubTable
+            for lead, rules in subtable.ligatures.items()
+            for ligature in rules
+        }
+        assert ligatures == {("uni0644", "uni0627"): "uni0644_uni0627"}

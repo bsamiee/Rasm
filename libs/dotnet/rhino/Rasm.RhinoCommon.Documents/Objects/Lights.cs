@@ -231,17 +231,18 @@ public static class Lights {
     // --- [WRITES]
 
     public static IO<RowChanges> AimAt(RhinoDoc doc, Guid id, Point3d target)
-        => (from row in IO.lift(() => Optional(doc.Lights.FindIndex(doc.Lights.Find(id, ignoreDeleted: true)))
+        => IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
+                .Bind(index => Optional(doc.Lights.FindIndex(index)))
                 .Filter(static found => !found.IsDeleted && !found.IsReference && !found.IsLocked)
                 .ToFin(Fault.Of(RhinoReason.Unwritable, id)))
-            from changed in Edited(doc, row, Step.Then<Light>(light => IO.lift(
+            .Bind(row => Edited(doc, row, Step.Then<Light>(light => IO.lift(
                 from beam in LightAim.Of(light).ToFin(Fault.Of(RhinoReason.Unavailable, light.LightStyle))
                 from aimed in beam.Toward(target, doc.ModelAbsoluteTolerance)
                 from applied in light.LightStyle is LightStyle.WorldRectangular
                     ? Fault.Unless(light.Transform(Transform.Rotation(beam.Direction, aimed.Direction, beam.Origin)), RhinoReason.Declined, id)
                     : SetDirection(light, aimed.Direction)
-                select light)))
-            select changed).OnMainThread;
+                select light))))
+            .OnMainThread;
 
     private static Fin<Unit> SetDirection(Light light, Vector3d direction) {
         light.Direction = light.LightStyle is LightStyle.WorldSpot ? direction : direction / direction.Length * light.Direction.Length;

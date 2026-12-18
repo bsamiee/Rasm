@@ -90,7 +90,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                Targets = IO.lift(() => host.Shown.Targets(host.Scope)),
                Painted = pipeline => IO.lift(() => host.Paint(pipeline)),
                Pressed = (doc, viewport, at) => host.Hit(viewport, new Point2d(at.X, at.Y), viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d)
-                   .Match(Some: part => host.Run(doc, part), None: static () => unitIO),
+                   .Match(Some: hit => host.Run(doc, hit.Part, hit.Surface), None: static () => unitIO),
            }, host.Refreshed);
 
     private static IO<Func<ThemeKey, Fin<Unicolour>>> Paletted
@@ -410,6 +410,9 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             Primitive.Label => unit,
             Primitive.Image image => Imaged(pipeline, pipeline.ModelTransform * moved * image.At.Value(scope), image, scope),
             Primitive.Built or Primitive.Painting or Primitive.Burst or Primitive.Field or Primitive.Inset or CameraPicture => unit,
+            Primitive.Geometry { Display: rhino_geometry_display.faces } geometry => Colored(style.Fill, scope)
+                .Filter(static color => color.A > 0).Iter(color => DrawFaces(pipeline, moved, geometry, color, style, scope)),
+            Primitive.Geometry { Display: rhino_geometry_display.silhouette } => unit,
             Primitive.Geometry { Value: Curve curve } => Modeled(pipeline, moved, display => fun(() => display.DrawCurve(curve, stroke, width))()),
             Primitive.Geometry { Value: Brep brep } => Modeled(pipeline, moved, display => fun(() => display.DrawBrepWires(brep, stroke))()),
             Primitive.Geometry { Value: Mesh mesh } => Modeled(pipeline, moved, display => fun(() => display.DrawMeshWires(mesh, stroke))()),
@@ -436,6 +439,31 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                     across.From.Value(scope) + (across.To.Value(scope) - across.From.Value(scope)) * index / double.Max(1d, values.Count - 1d),
                     along.From.Value(scope) + (along.To.Value(scope) - along.From.Value(scope)) * value, 0d)), stroke, width))()),
         };
+
+    private static Unit DrawFaces(DisplayPipeline pipeline, Transform moved, Primitive.Geometry shape, Color color, WidgetStyle style, ScalarScope scope) {
+        double opacity = color.A / (double)byte.MaxValue * double.Clamp(style.Opacity.Map(held => held.Value(scope)).IfNone(1d), 0d, 1d);
+        bool tested = !style.Depth.Exists(static depth => depth == WidgetDepth.Overlay);
+        using Material material = new() {
+            DiffuseColor = shape.Texture.IsSome ? Color.White : Color.FromArgb(color.R, color.G, color.B),
+            Transparency = 1d - opacity,
+            Shine = shape.Material.Map(static finish => finish.Gloss * Material.MaxShine).IfNone(0d),
+            DisableLighting = shape.Material.Match(Some: static finish => !finish.Lit, None: () => shape.Texture.IsSome),
+        };
+        _ = shape.Texture.Exists(material.SetBitmapTexture);
+        using DisplayMaterial display = new(material);
+        using Brep? converted = shape.Value switch {
+            Extrusion extrusion => extrusion.ToBrep(splitKinkyFaces: true),
+            Surface surface => surface.ToBrep(),
+            _ => null,
+        };
+        return DrawState.Within([new DrawState.Testing(tested), new DrawState.Writing(tested && opacity >= 1d), new DrawState.Model(moved)], active => shape.Value switch {
+            Mesh mesh => fun(() => active.DrawMeshShaded(mesh, display))(),
+            SubD subd => fun(() => active.DrawSubDShaded(subd, display))(),
+            Brep brep => fun(() => active.DrawBrepShaded(brep, display))(),
+            _ when converted is not null => fun(() => active.DrawBrepShaded(converted, display))(),
+            _ => unit,
+        })(pipeline).ThrowIfFail();
+    }
 
     private static Unit Modeled(DisplayPipeline pipeline, Transform model, Func<DisplayPipeline, Fin<Unit>> draw) => DrawState.Within([new DrawState.Model(model)], draw)(pipeline).ThrowIfFail();
 

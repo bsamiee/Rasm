@@ -4,14 +4,21 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
+#define BENCH_NOEXCEPT noexcept
 extern "C" {
+#else
+#define BENCH_NOEXCEPT
 #endif
 
-#pragma clang assume_nonnull begin
+#ifdef __clang__
+#define BENCH_NULLABLE _Nullable
+#else
+#define BENCH_NULLABLE
+#endif
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-enum { bench_site_capacity = 8192, bench_stack_depth = 4 };
+enum { bench_stack_depth = 4, bench_site_capacity = 8192 + 1 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,30 +35,36 @@ typedef struct bench_reading {
 } bench_reading;
 
 typedef struct bench_site {
-    const void* _Nullable stack[bench_stack_depth];
+    const void* BENCH_NULLABLE stack[bench_stack_depth];
     uint64_t count;
     uint64_t bytes;
 } bench_site;
 
+typedef struct bench_site_extent {
+    size_t required;
+    bool recording;
+} bench_site_extent;
+
 // --- [RECORDING] -----------------------------------------------------------------------
 
-[[gnu::nothrow]] void bench_contended();
+void bench_contended(void) BENCH_NOEXCEPT;
 #ifdef __APPLE__
-[[gnu::nothrow]] void bench_resizing(size_t size);
+void bench_resizing(size_t size) BENCH_NOEXCEPT;
 #elifdef __linux__
-[[gnu::nothrow]] void bench_moved(size_t taken, size_t released);
+void bench_moved(size_t taken, size_t released) BENCH_NOEXCEPT;
 #endif
 
 // --- [READING] -------------------------------------------------------------------------
 
-[[gnu::nothrow]] bool bench_ledger_hooked();
-[[gnu::nothrow]] void bench_ledger_clear();
-[[gnu::nothrow]] void bench_ledger_start();
-[[gnu::nothrow]] void bench_ledger_stop();
-[[gnu::nothrow]] bench_reading bench_ledger_read();
-[[gnu::nothrow]] bench_site bench_ledger_site(size_t index);
+bool bench_ledger_hooked(void) BENCH_NOEXCEPT;
+void bench_ledger_clear(void) BENCH_NOEXCEPT;
+void bench_ledger_start(void) BENCH_NOEXCEPT;
+void bench_ledger_stop(void) BENCH_NOEXCEPT;
+bench_reading bench_ledger_read(void) BENCH_NOEXCEPT;
+[[nodiscard]] bench_site_extent bench_ledger_copy_sites(bench_site* BENCH_NULLABLE output, size_t capacity) BENCH_NOEXCEPT;
 
-#pragma clang assume_nonnull end
+#undef BENCH_NULLABLE
+#undef BENCH_NOEXCEPT
 
 #ifdef __cplusplus
 }

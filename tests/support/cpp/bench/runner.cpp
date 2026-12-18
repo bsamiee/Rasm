@@ -29,6 +29,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -173,13 +174,25 @@ auto ledger_reading() noexcept -> Reading {
 }
 
 auto call_sites(double iterations) -> std::vector<Call_site> {
-    const auto sites = std::views::indices(bench_site_capacity + 1UZ) | std::views::transform([](std::size_t index) static {
-        const auto site = bench_ledger_site(index);
-        return site.count > 0U ? std::optional{site} : std::nullopt;
-    }) | std::views::join | std::ranges::to<std::vector>();
-    if (sites.empty()) {
+    const auto copy_sites = [](bench_site* output, std::size_t capacity) static {
+        const auto [required, recording] = bench_ledger_copy_sites(output, capacity);
+        if (recording) {
+            throw std::logic_error("Allocation call sites require stopped counting");
+        }
+        return required;
+    };
+    std::unique_ptr<bench_site[]> storage;
+    std::size_t capacity{};
+    auto required = copy_sites(nullptr, capacity);
+    while (required > capacity) {
+        capacity = capacity == 0U ? required : std::size_t{bench_site_capacity};
+        storage = std::make_unique_for_overwrite<bench_site[]>(capacity);
+        required = copy_sites(storage.get(), capacity);
+    }
+    if (required == 0U) {
         return {};
     }
+    const std::span sites{storage.get(), required};
     const auto addresses_of = [](const bench_site& site) static {
         return std::span{site.stack} | std::views::take_while([](const void* address) static { return address != nullptr; }) | std::views::transform([](const void* address) static {
             return std::bit_cast<cpptrace::frame_ptr>(address) - 1U;

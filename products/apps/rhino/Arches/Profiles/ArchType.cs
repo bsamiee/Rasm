@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using System.Globalization;
 using System.Numerics;
 using System.Text.Json.Serialization;
 using BitFaster.Caching;
@@ -33,10 +32,26 @@ internal sealed partial class ArchFamily {
     [IgnoreMember]
     private bool Joined { get; init; }
 
+    private static readonly Lazy<FrozenDictionary<ArchFamily, (Seq<ArchType> Types, Option<Scale> Range)>> s_catalog =
+        new(() => ArchType.Items.GroupBy(static type => type.Family).ToFrozenDictionary(
+            static family => family.Key,
+            static family => {
+                Seq<ArchType> types = toSeq(family).Strict();
+                Seq<Scale> scales = types.Choose(static type => type.Rises).Strict();
+                Option<Scale> range = family.Key.Joined
+                    ? Some(Scale.Length.Within(scales.Map(static scale => scale.Low).MinBy(static limit => limit.At),
+                        scales.Map(static scale => scale.High).MaxBy(static limit => limit.At)) with {
+                        Signed = true,
+                        Landmarks = toSeq(scales.Bind(static scale => scale.Landmarks).Distinct().OrderBy(static mark => mark.At)).Strict(),
+                    })
+                    : None;
+                return (types, range);
+            }));
+
     public string Title => Item.Named(unit, this).Name;
 
     [IgnoreMember]
-    public Seq<ArchType> Types => field.IsEmpty ? field = toSeq(ArchType.Items).Filter(type => type.Family == this).Strict() : field;
+    public Seq<ArchType> Types => s_catalog.Value[this].Types;
 
     public string Forms {
         get {
@@ -50,19 +65,7 @@ internal sealed partial class ArchFamily {
     }
 
     [IgnoreMember]
-    public Option<Scale> Range {
-        get {
-            if (!Joined || field.IsSome)
-                return field;
-
-            Seq<Scale> scales = Types.Choose(static type => type.Rises).Strict();
-            return field = Scale.Length.Within(scales.Map(static scale => scale.Low).MinBy(static limit => limit.At),
-                scales.Map(static scale => scale.High).MaxBy(static limit => limit.At)) with {
-                Signed = true,
-                Landmarks = toSeq(scales.Bind(static scale => scale.Landmarks).OrderBy(static mark => mark.At)).Strict(),
-            };
-        }
-    }
+    public Option<Scale> Range => s_catalog.Value[this].Range;
 }
 
 [SmartEnum<string>]
@@ -150,7 +153,7 @@ internal sealed partial class ArchType {
     };
     [Display(Name = "Lobed Horseshoe")]
     public static readonly ArchType LobedHorseshoe = new(nameof(LobedHorseshoe), ArchFamily.Horseshoe, "Horseshoe circle cut into lobes",
-        static (_, lobes, rise) => Strokes.Foils(ArchCrown.Rounded, lobes, static centers => centers[^1], rise - 0.25 / rise)) {
+        static (_, lobes, rise) => Strokes.Foils(ArchCrown.Rounded, lobes, rise - 0.25 / rise)) {
         Form = "lobed",
         Rises = Range(Limit.Of(0.5, ArchReason.LobeUnfooted), double.PositiveInfinity, s_returns),
         Start = Returned(1d / 3d),
@@ -287,15 +290,15 @@ internal sealed partial class ArchType {
         ],
     };
     public static readonly ArchType Quatrefoil = new(nameof(Quatrefoil), ArchFamily.Multifoil, "Four lobes with a cusp at the crown",
-        static (crown, _, _) => Strokes.Foils(crown, 4, static centers => centers[^1])) {
+        static (crown, _, _) => Strokes.Foils(crown, 4)) {
         Crowns = s_eitherCrown, Construction = static profile => SettingOut.Wheel(profile),
     };
     public static readonly ArchType Cinquefoil = new(nameof(Cinquefoil), ArchFamily.Multifoil, "Five lobes",
-        static (crown, _, _) => Strokes.Foils(crown, 5, centers => crown == ArchCrown.Pointed ? -Complex.Conjugate(centers[^2]) : centers[^1])) {
+        static (crown, _, _) => Strokes.Foils(crown, 5)) {
         Crowns = s_eitherCrown, Construction = static profile => SettingOut.Wheel(profile),
     };
     public static readonly ArchType Multifoil = new(nameof(Multifoil), ArchFamily.Multifoil, "Variable count of lobes with a cusp at the crown when even",
-        static (crown, lobes, _) => Strokes.Foils(crown, lobes, static centers => centers[^1])) {
+        static (crown, lobes, _) => Strokes.Foils(crown, lobes)) {
         Form = "variable number of lobes",
         Crowns = s_eitherCrown, Lobes = 7, Construction = static profile => SettingOut.Wheel(profile),
     };
@@ -333,7 +336,7 @@ internal sealed partial class ArchType {
     public ArchFamily Family { get; }
     public string Help { get; }
     [IgnoreMember]
-    public string Form { get => field ?? CultureInfo.CurrentCulture.TextInfo.ToLower(Title); private init; }
+    public string Form { get => field ?? Title.ToLowerInvariant(); private init; }
     [IgnoreMember]
     public Option<Scale> Rises { get; private init; }
     [IgnoreMember]
@@ -360,7 +363,8 @@ internal sealed partial class ArchType {
 
     public ArchType At(double rise)
         => Family.Range.IsSome
-            ? Family.Types.Find(type => type.Rises.Exists(scale => scale.Nearest(rise).Refusal.IsNone)).IfNone(this)
+            ? Family.Types.Find(type => type.Rises.Exists(scale => scale.Low.At == rise && scale.High.At == rise))
+                .IfNone(() => Family.Types.Find(type => type.Rises.Exists(scale => scale.Low.At <= rise && rise <= scale.High.At)).IfNone(this))
             : this;
 }
 
@@ -371,6 +375,7 @@ internal sealed record ArchShape {
         new ConcurrentLruBuilder<(ArchType Type, ArchCrown Crown, int Lobes, double Rise), ArchProfile>().WithCapacity(128).WithAtomicGetOrAdd().Build();
 
     public ArchShape(ArchType type, ArchCrown crown, int lobes, double rise) {
+        ArgumentOutOfRangeException.ThrowIfNotEqual(double.IsFinite(rise), true, nameof(rise));
         Type = type;
         Crown = type.Crowns.Find(crown.Equals).IfNone(type.Crowns[0]);
         Lobes = type.Lobes.IsNone ? 1 : lobes switch {
@@ -378,7 +383,7 @@ internal sealed record ArchShape {
             > MaximumLobes => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, ArchReason.LobesMany.Message),
             _ => lobes,
         };
-        Rise = double.CopySign(type.Rises.Map(scale => scale.Nearest(double.Abs(rise)).At).IfNone(() => Profile.Rise), rise);
+        Rise = double.CopySign(type.Rises.Map(scale => scale.Nearest(double.Abs(rise)).At).IfNone(() => ProfileAt(0d).Rise), rise);
     }
 
     public ArchType Type { get; }
@@ -387,9 +392,10 @@ internal sealed record ArchShape {
     public double Rise { get; }
 
     [JsonIgnore]
-    public ArchProfile Profile
-        => s_profiles.GetOrAdd((Type, Crown, Lobes, Type.Rises.IsSome ? double.Abs(Rise) : 0d),
-            static key => key.Type.Struck(key.Crown, key.Lobes, key.Rise));
+    public ArchProfile Profile => ProfileAt(Type.Rises.IsSome ? double.Abs(Rise) : 0d);
+
+    private ArchProfile ProfileAt(double rise)
+        => s_profiles.GetOrAdd((Type, Crown, Lobes, rise), static key => key.Type.Struck(key.Crown, key.Lobes, key.Rise));
 
     public static ArchShape First(ArchType type) => new(type, type.Crowns[0], type.Lobes.IfNone(1), type.Start);
 

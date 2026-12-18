@@ -47,7 +47,10 @@ struct Selection_tally {
         const CRhinoCurveObject* const curve = document.AddCurveObject(ON_Line{start, start + ON_3dVector{1.0, 2.0, 0.75}});
         const Selection_tally empty{.object = curve == nullptr ? 0U : curve->RuntimeSerialNumber(), .document = document.RuntimeSerialNumber()};
         std::vector<Selection_tally> received(subscribers, empty);
-        const auto session = open_session();
+        const auto session = open_session(state);
+        if (!session) {
+            return;
+        }
         const rhino_watch watch{.kinds = mask, .subject = {}, .headless = headless, .answers = false, .reserved = {}};
         const auto subscribe = [&](Selection_tally& total) {
             const rhino_watch_callbacks callbacks{
@@ -66,7 +69,7 @@ struct Selection_tally {
             rhino_handle subscription{};
             return rhino_watch_register(session->held.get(), &watch, callbacks, &subscription) == rhino_status_done;
         };
-        const bool watching = curve != nullptr && session.has_value() && std::ranges::all_of(received, subscribe);
+        const bool watching = curve != nullptr && std::ranges::all_of(received, subscribe);
         ON_SimpleArray<const CRhinoObject*> selected;
         selected.Append(curve);
         const ON_SimpleArray<const CRhinoObject*> cleared;

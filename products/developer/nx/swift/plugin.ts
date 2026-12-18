@@ -635,7 +635,7 @@ const plugin = Plugin({
                               schemes.filter(Struct.get('tests')).flatMap(({ plans }) =>
                                   plans.flatMap(({ entries }) => entries.flatMap(({ container: at, target, selected }) => Array.fromNullishOr(hostOf(selected)).flatMap((host) => packageAt(at).flatMap(({ targets }) => targets.filter(({ name: held }) => held === target).map((member) => ({ member, host })))))),
                               ),
-                              (a, b) => a.member === b.member && a.host === b.host,
+                              (a, b) => a.member === b.member,
                           );
                           const archiveScope = scopeOf(
                               'archive',

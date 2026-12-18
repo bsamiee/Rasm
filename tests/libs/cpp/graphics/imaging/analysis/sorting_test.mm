@@ -87,7 +87,7 @@ TEST_CASE("Luminance sorting recovers straight light but excludes hidden colors"
 
 TEST_CASE("Row sorting orders each span by seam phase then key, holds gaps, and sorts whole rows by a signed channel", "[gpu][analysis]") {
     @autoreleasepool {
-        const auto width = GENERATE(1UZ, 11UZ, 65UZ);
+        const auto width = GENERATE(1UZ, 11UZ, 64UZ, 65UZ);
         const auto channel = GENERATE(0, 1, -1, 3);
         CAPTURE(width, channel);
         constexpr std::array<std::array<float, 4>, 11> pattern{

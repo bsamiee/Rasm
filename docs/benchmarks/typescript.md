@@ -23,28 +23,29 @@ Vitest runs `bench(name, options, fn)` registrations inside an `it` body and han
 Each library category holds one benchmark project, and hosts and products keep their own projects beside `libraries/`:
 
 ```text
-tests/benchmarks/typescript/
-  vitest.config.ts            Discovers suites and selects the macOS provider when available
-  libraries/<category>/       @rasm/bench-<category>, one project per libs/typescript/<category>
-    package.json              devDependencies on the category's packages alone
-    tsconfig.json
-    <package>.bench.ts        benchmarks of one package (vector.bench.ts for @rasm/vector)
-    <package>-<module>.bench.ts  one module of a package spanning regimes (pdf-content.bench.ts)
-    <concept>.ts              fixture generator or corpus shared by the category's files (passage.ts)
-    <concept>.worker.ts       worker entry a cold-start benchmark spawns
-    fixtures/                 pinned inputs, README.md naming source, license, and SHA-256
-  typecheck/                  @rasm/bench-typecheck, compiler counts for concrete library programs
-  <product>/                  @rasm/bench-<product>, one project per benchmarked product (nx/ a hyperfine harness)
-  atelier/                    @rasm/bench-atelier, Adobe host benchmarks with metadata.host set to adobe
-tests/support/typescript/bench/  @rasm/bench, the harness every benchmark project imports
-  vitest.ts                   benchConfig: Node and Chromium benchmark projects over @rasm/testing/vitest discovery
-  workload.ts                 Workload.measure: registers, runs, and verifies a list of workloads
-  sampler.ts                  sample: batch calibration, timing, probe passes, and digests of one group
-  provider.ts                 nodeProvider: heap counters and host record, with an optional counter probe
-  provider.config.ts          Portable Node provider
-  browser-provider.ts         Chromium provider reading layout, style, and script durations over CDP
-  runner.ts                   runBenchmarks: merge-base comparison command of harnesses outside Vitest
-  subprocess.ts               measureCommands: hyperfine rows over a scratch folder and fixed environment
+tests/
+├── benchmarks/typescript/
+│   ├── vitest.config.ts                 # Discovers suites, selects the macOS provider when available
+│   ├── libraries/<category>/            # @rasm/bench-<category>, one per libs/typescript/<category>
+│   │   ├── package.json                 # devDependencies on the category's packages alone
+│   │   ├── tsconfig.json
+│   │   ├── <package>.bench.ts           # One package (vector.bench.ts for @rasm/vector)
+│   │   ├── <package>-<module>.bench.ts  # One module spanning regimes (pdf-content.bench.ts)
+│   │   ├── <concept>.ts                 # Fixture generator or corpus shared by the category's files
+│   │   ├── <concept>.worker.ts          # Worker entry a cold-start benchmark spawns
+│   │   └── fixtures/                    # Pinned inputs, README.md naming source, license, SHA-256
+│   ├── typecheck/                       # @rasm/bench-typecheck, compiler counts of library programs
+│   ├── atelier/                         # @rasm/bench-atelier, Adobe hosts, metadata.host adobe
+│   └── <product>/                       # @rasm/bench-<product>, one per product (nx/ a hyperfine harness)
+└── support/typescript/bench/            # @rasm/bench, the harness every benchmark project imports
+    ├── vitest.ts                        # benchConfig: Node and Chromium projects over @rasm/testing discovery
+    ├── workload.ts                      # Workload.measure: registers, runs, verifies workloads
+    ├── sampler.ts                       # sample: batch calibration, timing, probe passes, digests
+    ├── provider.ts                      # nodeProvider: heap counters, host record, optional counter probe
+    ├── provider.config.ts               # Portable Node provider
+    ├── browser-provider.ts              # Chromium provider reading layout, style, script durations over CDP
+    ├── runner.ts                        # runBenchmarks: merge-base comparison of harnesses outside Vitest
+    └── subprocess.ts                    # measureCommands: hyperfine rows over a scratch folder and fixed environment
 ```
 
 Layout rules:
@@ -234,48 +235,47 @@ Pass a generic function to `work` through an arrow (`(program) => run(program)`)
 ## [07]-[BREAKS]
 
 Each suite or case group names the production change that turns it red and the metric that change moves:
-
-- `bench-adobe` `@rasm/acrobat` form fields: work per field added to the `suppressDialogs` proxies or to `ExtendScriptHost.reply` decoding (`wall_ns`, `alloc_bytes`)
-- `bench-adobe` `@rasm/extendscript` lowering and bundling: pass or plugin added to `ExtendScript.lower`, `wrap`, or `bundleScript` (`wall_ns`, `alloc_bytes`)
-- `bench-adobe` `@rasm/object-model` paths and encoding: `containment.reference` or `resolve` walking the tree past its index, or `encode` copying each node (`wall_ns`, `alloc_bytes`)
-- `bench-adobe` Illustrator, InDesign, and Photoshop shortcuts: preference or shortcut files read or decoded more than once per read (`wall_ns`, `alloc_bytes`)
-- `bench-ai` `@rasm/automation-tools` locate and recall: `InterfaceIndex.locate` or `recall` scanning every element of a capture (`wall_ns`, `alloc_bytes`)
+- `bench-adobe` `@rasm/acrobat` form fields: work per field added to `suppressDialogs` or `ExtendScriptHost.reply` (`wall_ns`, `alloc_bytes`)
+- `bench-adobe` `@rasm/extendscript` lowering and bundling: pass added to `ExtendScript.lower`, `wrap`, or `bundleScript` (`wall_ns`, `alloc_bytes`)
+- `bench-adobe` `@rasm/object-model` paths and encoding: `resolve` walking past its index, or `encode` copying each node (`wall_ns`, `alloc_bytes`)
+- `bench-adobe` Illustrator, InDesign, and Photoshop shortcuts: shortcut files read or decoded twice per read (`wall_ns`, `alloc_bytes`)
+- `bench-ai` `@rasm/automation-tools` locate and recall: `InterfaceIndex.locate` or `recall` scanning every element (`wall_ns`, `alloc_bytes`)
 - `bench-ai` `@rasm/mcp` tool calls: decode, encode, or queueing added per call to server dispatch (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/database` index plans: `Catalog.plan` comparing more of each table than the new index reads (`wall_ns`)
-- `bench-data` `@rasm/database` insert and range select: statement prepared per row in `Table.insert`, or rows decoded twice in `Table.select` (`wall_ns`, `alloc_bytes`)
+- `bench-data` `@rasm/database` insert and range select: `Table.insert` preparing per row, or `Table.select` decoding twice (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/format`: formatter built per call in place of once per locale and option set (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/object-storage`: extra copy of object bytes in `put` or `get`, or a read per key in `list` (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/quran`: slower row decoding in `Corpus.decode`, or text rebuilt per ayah in `corpus.text` (`wall_ns`, `alloc_bytes`)
 - `bench-data` `@rasm/search`: index build or match doing more work per name or tab (a second pass, a copy of the index) (`wall_ns`, `alloc_bytes`)
-- `bench-documents` `@rasm/pdf` imposition and assembly: page trees copied per page in `Imposition.impose` or `Assembly.merge` (`wall_ns`, `alloc_bytes`)
+- `bench-documents` `@rasm/pdf` imposition: `Imposition.impose` or `Assembly.merge` copying page trees per page (`wall_ns`, `alloc_bytes`)
 - `bench-documents` `@rasm/pdf` signing: document digested more than once in `Signatures.sign` or `verify` (`wall_ns`)
-- `bench-documents` `@rasm/pdf` PDF/A: unchanged streams re-encoded in conversion, or objects parsed twice in `Validation.validate` (`wall_ns`, `alloc_bytes`)
-- `bench-documents` `@rasm/pdf` page content and structure: content streams parsed more than once per page, or structure nodes serialized per write (`wall_ns`, `alloc_bytes`)
+- `bench-documents` `@rasm/pdf` PDF/A: conversion re-encoding unchanged streams, or `Validation.validate` parsing twice (`wall_ns`, `alloc_bytes`)
+- `bench-documents` `@rasm/pdf` content: content streams parsed twice per page, or structure serialized per write (`wall_ns`, `alloc_bytes`)
 - `bench-graphics` `@rasm/color` rasters and LUTs: pixel loops allocating per pixel, or a transform rebuilt per call (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/color` gamut, palettes, ICC, and pigments: more samples, solver steps, or tag decoding per call than the result needs (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/color` gamut, palettes, ICC, and pigments: extra samples, solver steps, or tag decoding per call (`wall_ns`, `alloc_bytes`)
 - `bench-graphics` `@rasm/color` schemes, glass, and ASE: contrast solving or swatch encoding repeated per color (`wall_ns`, `alloc_bytes`)
 - `bench-graphics` `@rasm/iconography`: symbol optimization, sprite packing, or rasterizing repeated per symbol or size (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/vector` paths and measure: curve walks splitting or allocating per segment in bounds, transform, flatten, or measure (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/vector` booleans, strokes, and offsets: sweep testing more segment pairs, or offsets flattening curves the result keeps (`wall_ns`, `alloc_bytes`)
-- `bench-graphics` `@rasm/vector` triangulation, medial axis, and spatial index: work per vertex or box beyond the algorithm, or `SpatialIndex.search` visiting nodes its box excludes (`wall_ns`, `alloc_bytes`)
-- `bench-macos` `@rasm/macos-automation` interface map: `interfaceMap.observe` matching each control against every known control (`wall_ns`, `instructions`)
-- `bench-macos` `@rasm/darwin`: extra system calls per record, process, or interface, or a slower polling interval in Vision recognition (`wall_ns`, `instructions`)
-- `bench-messaging` `@rasm/cloudevents`: batch codecs encoding or decoding an event more than once, or the stream decoder buffering whole input (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/vector` paths and measure: curve walks splitting or allocating per segment (`wall_ns`, `alloc_bytes`)
+- `bench-graphics` `@rasm/vector` booleans and offsets: sweep testing extra segment pairs, or offsets flattening kept curves (`wall_ns`)
+- `bench-graphics` `@rasm/vector` triangulation, medial axis, spatial index: extra work per vertex, or search visiting excluded nodes (`wall_ns`)
+- `bench-macos` `@rasm/macos-automation` interface map: `interfaceMap.observe` matching each control against every other (`wall_ns`, `instructions`)
+- `bench-macos` `@rasm/darwin`: extra system calls per record or process, or slower Vision polling (`wall_ns`, `instructions`)
+- `bench-messaging` `@rasm/cloudevents`: batch codecs coding an event twice, or the stream decoder buffering all input (`wall_ns`, `alloc_bytes`)
 - `bench-messaging` `@rasm/schema-registry`: schema looked up or compiled per record in the Avro or Protobuf codec (`wall_ns`, `alloc_bytes`)
 - `bench-messaging` `@rasm/webhooks`: signature or body decoded more than once in `receiver.verify` (`wall_ns`, `alloc_bytes`)
-- `bench-network` `@rasm/http`: signature base or content digest rebuilt per component, or `EventSource.parse` copying chunks (`wall_ns`, `alloc_bytes`)
+- `bench-network` `@rasm/http`: signature base rebuilt per component, or `EventSource.parse` copying chunks (`wall_ns`, `alloc_bytes`)
 - `bench-network` `@rasm/rpc`: per-call framing, serialization, or serial queueing added to the duplex client (`wall_ns`, `alloc_bytes`)
 - `bench-network` `@rasm/ssh`: smaller SFTP request windows or an extra copy per chunk (`wall_ns`)
 - `bench-observability` `@rasm/telemetry`: span encoding repeated per export, or file writes flushed per record (`wall_ns`, `alloc_bytes`)
 - `bench-system` `@rasm/shell`: parse, resolution, or expansion doing work per line or word beyond one pass (`wall_ns`, `alloc_bytes`)
 - `bench-system` `@rasm/tui`: list search or cursor travel recomputing the whole viewport per step (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `harfbuzzjs`: build of `@rasm/harfbuzz` slowing module load or `shape` (optimization level, added features) (`wall_ns`, `alloc_bytes`)
+- `bench-typography` `harfbuzzjs`: `@rasm/harfbuzz` build slowing module load or `shape` (`wall_ns`, `alloc_bytes`)
 - `bench-typography` `icu`: build or baked data of `@rasm/icu` slowing load, segmentation, reordering, or case mapping (`wall_ns`, `alloc_bytes`)
-- `bench-typography` `@rasm/typography` shaping, paragraphs, and kerning: shaping, line breaking, or kerning repeated per run, line, or glyph (`wall_ns`, `alloc_bytes`)
+- `bench-typography` `@rasm/typography`: shaping, line breaking, or kerning repeated per run, line, or glyph (`wall_ns`, `alloc_bytes`)
 - `bench-typography` `@rasm/typography` faces and subsets: wOFF2 decoding or subsetting done more than once per face (`wall_ns`, `alloc_bytes`)
 - `bench-web` `@rasm/web-hosting`: `Renderer.render` doing work per row beyond writing it (`wall_ns`, `alloc_bytes`)
 - `bench-web` `@rasm/web-media`: image probe decoding more of the file than its header and placeholder need (`wall_ns`)
-- `bench-web` `@rasm/web-ui`: `FocusStrip` placement per step, or listbox mount and keyed reorder touching more nodes (`wall_ns`, layout and style durations)
+- `bench-web` `@rasm/web-ui`: `FocusStrip` placing per step, or listbox reorder touching extra nodes (`wall_ns`, layout and style durations)
 - `bench-oxlint` `oxlint-plugin-taraz`: rule visiting more nodes or building a matcher per file (`wall_ns`)
 - `bench-stylelint` `stylelint-taraz`: entry importing more modules at load, or a rule doing more per declaration (`wall_ns`, `alloc_bytes`)
 - `bench-varaq` `@rasm/varaq` ranking: `Rank.recent`, `Rank.index`, or `Rank.query` sorting or scanning beyond its order (`wall_ns`, `alloc_bytes`)
@@ -286,5 +286,5 @@ Each suite or case group names the production change that turns it red and the m
 - `bench-nx` `cache`: target outputs or inputs widened, or an executor run the cache cannot restore (`wall_ns`)
 - `bench-nx` `batch`: batch implementation of an `@rasm/nx-*` executor doing setup per task (`wall_ns`)
 - `bench-nx` `hk`: step added or widened in `.config/hk.pkl`, or a step cache missing on unchanged files (`wall_ns`, `step_<name>_ns`)
-- `bench-atelier` Photoshop, InDesign, Illustrator, and Acrobat: work added to Atelier's `execute_script` path (checks, peer transport, result decoding) or its `view` render (`wall_ns` against `host_ns`)
+- `bench-atelier` Adobe hosts: work added to Atelier's `execute_script` path or `view` render (`wall_ns` against `host_ns`)
 - `bench-typecheck` `typecheck`: type in a `libs/typescript` program raising compiler work (`type_instantiations`, `type_count`, `symbol_count`)

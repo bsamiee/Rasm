@@ -281,16 +281,12 @@ private:
         Membership(id<MTL4CommandQueue> _Nonnull owner, id<MTLResidencySet> _Nonnull resources) noexcept
             : queue{owner}, set{resources} {
             [set requestResidency];
-            [queue addResidencySet:set];
         }
 
         Membership(Membership&&) = delete;
         auto operator=(Membership&&) -> Membership& = delete;
 
-        ~Membership() {
-            [queue removeResidencySet:set];
-            [set endResidency];
-        }
+        ~Membership() { [set endResidency]; }
     };
 
     Residency_scope(std::shared_ptr<Membership> membership, Residency_metrics metrics) noexcept
@@ -364,29 +360,34 @@ public:
     template <Readback T>
     auto read(id<MTLBuffer> _Nullable buffer) const -> std::expected<std::vector<T>, Compute_error> {
         const auto bytes = buffer != nil && buffer.device == device() ? buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)) : std::span<const std::byte>{};
-        const bool valid = !bytes.empty() && bytes.size() % sizeof(T) == 0U;
-        return valid ? [&] -> std::expected<std::vector<T>, Compute_error> {
-            std::vector<T> output(bytes.size() / sizeof(T));
-            std::ranges::copy(bytes, std::as_writable_bytes(std::span{output}).begin());
-            return output;
-        }()
-                     : std::unexpected{Compute_error{.kind = Compute_failure::readback, .detail = "Expected a shared buffer with complete output elements"}};
+        return bytes.empty() ? failure(Compute_failure::readback, "Expected a nonempty shared buffer on the harness device")
+                             : readback<T>(bytes.size(), [bytes](std::span<std::byte> destination) { std::ranges::copy(bytes, destination.begin()); });
     }
 
     template <Readback T>
     auto read_texture(id<MTLTexture> _Nullable texture, std::optional<NSUInteger> slice = {}) const -> std::expected<std::vector<T>, Compute_error> {
-        const bool accessible = texture != nil && texture.device == device() && texture.storageMode == MTLStorageModeShared && !texture.framebufferOnly;
-        const bool valid_slice = slice ? texture.textureType == MTLTextureType2DArray && *slice < texture.arrayLength : texture.textureType == MTLTextureType2D;
-        const auto layout = accessible && valid_slice ? footprint(MTLSizeMake(texture.width, texture.height, 1), texture.pixelFormat) : std::nullopt;
-        const bool matches = layout && (std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, *layout));
-        return matches ? [&] -> std::expected<std::vector<T>, Compute_error> {
-            @autoreleasepool {
-                std::vector<T> output(layout->required_bytes / sizeof(T));
-                [texture getBytes:output.data() bytesPerRow:layout->row_bytes bytesPerImage:0U fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height) mipmapLevel:0 slice:slice.value_or(0U)];
-                return output;
+        @autoreleasepool {
+            if (texture == nil || texture.device != device() || texture.storageMode != MTLStorageModeShared || texture.framebufferOnly) {
+                return failure(Compute_failure::readback, "Expected a shared CPU-readable texture on the harness device");
             }
-        }()
-                       : failure(Compute_failure::readback, "Expected a shared 2D texture or valid array slice matching the requested element layout");
+            const auto type = texture.textureType;
+            const bool valid_slice = slice ? type == MTLTextureType2DArray && *slice < texture.arrayLength : type == MTLTextureType2D;
+            if (!valid_slice) {
+                return failure(Compute_failure::readback, "Expected a 2D texture or an explicit in-range slice of a 2D array texture");
+            }
+            const auto region = MTLRegionMake2D(0U, 0U, texture.width, texture.height);
+            const auto layout = footprint(region.size, texture.pixelFormat);
+            if (!layout || (!std::same_as<T, std::byte> && !pixel_matches(std::type_identity<T>{}, *layout))) {
+                return failure(Compute_failure::readback, "Texture format or dimensions do not match the requested element layout");
+            }
+            return readback<T>(layout->required_bytes, [&](std::span<std::byte> destination) {
+                if (slice) {
+                    [texture getBytes:destination.data() bytesPerRow:layout->row_bytes bytesPerImage:0U fromRegion:region mipmapLevel:0U slice:*slice];
+                } else {
+                    [texture getBytes:destination.data() bytesPerRow:layout->row_bytes fromRegion:region mipmapLevel:0U];
+                }
+            });
+        }
     }
 
 private:
@@ -394,6 +395,17 @@ private:
     struct State;
 
     auto library() const noexcept -> id<MTLLibrary> _Nonnull;
+
+    template <Readback T>
+    static auto readback(std::size_t byte_count, std::invocable<std::span<std::byte>> auto copy) -> std::expected<std::vector<T>, Compute_error> {
+        const auto count = byte_count / sizeof(T);
+        if (byte_count % sizeof(T) != 0U || count == 0U || count > std::vector<T>{}.max_size()) {
+            return failure(Compute_failure::readback, "Output byte count cannot be represented as complete elements");
+        }
+        std::vector<T> output(count);
+        std::invoke(std::move(copy), std::as_writable_bytes(std::span{output}));
+        return output;
+    }
 
     struct Footprint {
         NSUInteger row_bytes;

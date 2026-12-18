@@ -1,7 +1,5 @@
-import CoreGraphics
 @unsafe @preconcurrency import Metal
 import Rendering
-import SwiftUI
 import TestSupport
 import Testing
 

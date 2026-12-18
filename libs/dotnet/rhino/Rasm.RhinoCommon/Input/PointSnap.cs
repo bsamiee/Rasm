@@ -89,7 +89,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
                 Resolved = Conversions.Present(point),
                 Parameter = parameter,
                 On = touched.Map(static reference => SnapReference.Of(reference)),
-               })).Bracket();
+               })).Bracket());
 
     private static Option<double> CurveParameter(GetPoint getter) {
         Curve? curve = getter.PointOnCurve(out double parameter);

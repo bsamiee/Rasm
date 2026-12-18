@@ -16,6 +16,7 @@ using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Mounting;
+using Rasm.UI.Parts;
 using Rasm.UI.Styling;
 using Rhino;
 using SkiaSharp;
@@ -127,7 +128,7 @@ internal static class DarkroomInterface {
     // --- [PANEL]
 
     private static View Panel(SessionView session, Tool<DarkroomState> page, Option<View> tabs, TextField search, Form<DarkroomState> form) {
-        SKSize size = session.Stage.Panel.Map(static panel => panel.Frame.Size).IfNone(SKSize.Empty);
+        SKSize size = session.Stage.Panel.Map(static panel => panel.Frame.Size).IfNone(session.Stage.Bounds.Size);
         CultureInfo culture = form.State.Format.Culture;
         bool look = page.Key == Picture;
         bool finding = search.Value.Value.IsSome;
@@ -135,9 +136,10 @@ internal static class DarkroomInterface {
             !room.RenderingPreview && !room.Walking && room.Picture.Frame.IsSome && room.View.Held<PictureTool.Layers>().IsSome);
         bool field = look && !layers && form.State.Targets.Head.Exists(room => !room.RenderingPreview && room.View.Naming.IsNone
             && (finding || room.Picture.Frame.IsSome));
-        bool wide = size.Width >= 560f && size.Width > size.Height;
-        PhysicalAxis axis = wide ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
-        (PhysicalAxis Axis, float Height) layout = (axis, size.Height > 0f ? size.Height : session.Stage.Bounds.Height);
+        bool across = size.Width >= 560f && (session.Stage.PanelAxis == Some(PhysicalAxis.Horizontal)
+            || (session.Panel == PanelState.Undocked && size.Width > size.Height));
+        PhysicalAxis axis = across ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
+        (PhysicalAxis Axis, float Height) layout = (axis, size.Height);
         Seq<View> header = tabs.Map(static view => view with {
             BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
         }).ToSeq();
@@ -169,14 +171,26 @@ internal static class DarkroomInterface {
 
     private static View SearchEntry(CultureInfo culture, TextField search, Snapshot<DarkroomState> state) {
         string prompt = DarkroomWords.Write(culture, "Picture.Search");
+        string dismiss = DarkroomWords.Write(culture, "Picture.CloseSearch");
+        Sizing.Fixed close = new(new Metric.Controls(0.75f));
         return new View.Flex(PhysicalAxis.Horizontal, [
             search with {
                 Spoken = search.Spoken with { Shortcut = Find.Keys },
                 Value = search.Value with { Name = prompt, Domain = new Domain<string>.Text(new TextRules { Placeholder = prompt }) },
+                Submitted = Some<Func<string, IO<Unit>>>(text => state.Targets.Head
+                    .Map(room => EffectRows.Submit(room, search.Value, text, culture)).IfNone(unitIO)),
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
             },
-            .. search.Value.Value.Map(_ => Form.Button(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Picture.Close"),
-                room => search.Value.Write(EditPhase.Cancel, "") >> DarkroomState.Write(room.Document, static view => view with { Preview = None })), state)).ToSeq(),
+            .. search.Value.Value.Filter(static text => text.Length == 0).Map<View>(_ => new View.Layers {
+                Style = new(StyleRole.Dismiss),
+                BoxSizing = new BoxSizing(close, close),
+                Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = dismiss },
+                Behavior = Behavior.None with {
+                    Help = new View.Text(dismiss),
+                    Part = new Part.Press(_ => search.Value.Write(EditPhase.Cancel, "") >> state.Targets.Head
+                        .Map(room => DarkroomState.Write(room.Document, static view => view with { Preview = None })).IfNone(unitIO)),
+                },
+            }).ToSeq(),
         ]) {
             Style = new(s_search),
             Align = UnitPoint.Center,
@@ -192,7 +206,8 @@ internal static class DarkroomInterface {
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             },
             new View.Text(DarkroomWords.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
-            .. look ? Seq(Form.Button(Find with { Name = DarkroomWords.Write(culture, "Picture.Browse"), Icon = DarkroomPanes.IconFor("Looks") }, state)) : [],
+            look ? Form.Button(Find with { Name = DarkroomWords.Write(culture, "Picture.Browse"), Icon = DarkroomPanes.IconFor("Looks") }, state)
+                : Form.Button(SceneLighting.Choose, state),
         ]) { Gap = Gap.Inset };
     }
 

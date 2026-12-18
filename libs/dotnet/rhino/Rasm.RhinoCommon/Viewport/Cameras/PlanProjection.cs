@@ -15,6 +15,13 @@ public sealed class PlanProjection {
             (Camera.Window.Top - delta * Camera.Pose.Frame.YAxis) / Camera.Window.Height);
     }
 
+    public Fin<(Seq<Point2d> Outline, Point2d Near, Point2d Far)> Project(CameraFrustum frustum) {
+        Point2d near = Project(frustum.Near.Center);
+        return frustum.Footprint(Camera.Pose.Frame with { Origin = frustum.Near.Center }).Map(outline =>
+            (outline.Map(point => new Point2d(near.X + point.X / Camera.Window.Width, near.Y - point.Y / Camera.Window.Height)).Strict(),
+                near, Project(frustum.Far.Center)));
+    }
+
     public static Fin<PlanProjection> Fit(Plane orientation, BoundingBox bounds, Size pixels, LengthUnit units, double minimumSpan, double border)
         => from valid in Fault.Unless(orientation.IsValid && bounds.IsValid && pixels is { Width: > 0, Height: > 0 }
                 && minimumSpan is > 0d and < double.PositiveInfinity && border is >= 1d and < double.PositiveInfinity,

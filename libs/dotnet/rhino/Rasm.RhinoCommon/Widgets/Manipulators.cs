@@ -92,28 +92,59 @@ public closed record Manipulators {
 
     public sealed record SunPath(Bound<SunWindow> Window, SunSite Site, Sphere Dome) : Manipulators {
         internal override Widget Drawn()
-            => Window.Value.Map(held => Pathed(Window, Dome, local => Dome.Center + Dome.Radius
-                * Site.Direction(Site.InstantOf(local)), held, held.Start.Date.AtMidnight())).IfNone(Widget.Empty);
+            => Window.Value.Map(held => held.Step.HasTimeComponent
+                ? Daily(Window, held, At)
+                : Seasonal(Window, held, At)).Map(path =>
+                path + new WidgetPart(new Primitive.Path(Dome.Center)) { Role = WidgetRole.Guide }).IfNone(Widget.Empty);
+
+        private Point3d At(LocalDateTime local) => Dome.Center + Dome.Radius * Site.Direction(Site.InstantOf(local));
     }
 
-    private static Widget Pathed(Bound<SunWindow> window, Sphere dome, Func<LocalDateTime, ScalarPoint> placed, SunWindow held, LocalDateTime midnight) {
-        Rail day = new(new Primitive.Path(toSeq(Enumerable.Range(0, (int)(NodaTime.Duration.FromDays(1) / held.Step.ToDuration()) + 1))
-            .Map(index => placed(midnight.PlusTicks(index * held.Step.ToDuration().BclCompatibleTicks)))) { Degree = 3 }, 0d, NodaTime.Duration.FromDays(1).TotalSeconds);
-        return new WidgetPart(new Primitive.Path(held.Frames.Map(placed)) { Degree = 3 }) { Role = WidgetRole.Line, Style = s_lined }
-            + new WidgetPart(new Primitive.Ruler(day, Graduation.Time) { Labeled = false }) { Role = WidgetRole.Tick }
-            + new WidgetPart(new Primitive.Path(dome.Center)) { Role = WidgetRole.Guide }
-            + Handles.Of(new Motion.Along(Clocked(window, new Key.Named(nameof(SunWindow.Start)),
-                static held => held.Start, static (held, start) => SunWindow.Validated(start, held.End, held.Step)), day))
-            + Handles.Of(new Motion.Along(Clocked(window, new Key.Named(nameof(SunWindow.End)),
-                static held => held.End, static (held, end) => SunWindow.Validated(held.Start, end, held.Step)), day));
+    private static Widget Daily(Bound<SunWindow> window, SunWindow held, Func<LocalDateTime, Point3d> placed) {
+        LocalDate date = held.Start.Date;
+        long end = NodaConstants.TicksPerDay - 1;
+        double last = (double)end / NodaConstants.TicksPerSecond;
+        double sample = NodaConstants.SecondsPerHour / 4d;
+        double At(LocalDateTime local) => (double)local.TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond;
+        LocalDateTime Time(double seconds) => date.At(LocalTime.FromTicksSinceMidnight(
+            long.Clamp((long)double.Round(seconds * NodaConstants.TicksPerSecond), 0L, end)));
+        return SunTrack(window, new Scale(new Notation.Time(NodaTime.Duration.FromSeconds(1))).Within(0d, last),
+            Rail.Through(toSeq(Enumerable.Range(0, (int)(last / sample) + 1)).Map(index => index * sample).Add(last).Map(seconds => (seconds, placed(Time(seconds))))),
+            At, Time, Graduation.Time);
     }
 
-    private static Bound<double> Clocked(Bound<SunWindow> bound, Key key, Func<SunWindow, LocalDateTime> read, Func<SunWindow, LocalDateTime, Fin<SunWindow>> write)
-        => bound.Part(key, held => (double)read(held).TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond,
-            (held, seconds) => write(held, read(held)
-                .Date.At(LocalTime.FromTicksSinceMidnight(long.Clamp((long)(seconds * NodaConstants.TicksPerSecond), 0L, NodaConstants.TicksPerDay - 1L))))) with {
-            Domain = new Domain<double>.Measured(new Scale(new Notation.Time(NodaTime.Duration.FromMinutes(1))).Within(0d, NodaTime.Duration.FromDays(1).TotalSeconds)),
-        };
+    private static Widget Seasonal(Bound<SunWindow> window, SunWindow held, Func<LocalDateTime, Point3d> placed) {
+        LocalDate first = new(held.Start.Year, 1, 1);
+        LocalDate last = new(held.End.Year, 12, 31);
+        LocalTime time = held.Start.TimeOfDay;
+        int days = Period.Between(first, last, PeriodUnits.Days).Days;
+        double At(LocalDateTime local) => Period.Between(first, local.Date, PeriodUnits.Days).Days;
+        LocalDateTime Date(double day) => first.PlusDays((int)double.Round(day)).At(time);
+        int stride = int.Max(1, days / 366);
+        Seq<double> stations = toSeq(Enumerable.Range(0, (days - 1) / stride + 1)).Map(index => (double)(index * stride)).Add(days);
+        return SunTrack(window, Scale.Count.Within(0d, days),
+            Rail.Through(stations.Map(day => (day, placed(Date(day))))),
+            At, Date, []);
+    }
+
+    private static Widget SunTrack(Bound<SunWindow> window, Scale scale, Option<Rail> shaped,
+        Func<LocalDateTime, double> read, Func<double, LocalDateTime> placed, Seq<Graduation> graduations)
+        => shaped.Map(rail => {
+            Bound<double> start = Clocked(window, new Key.Named(nameof(SunWindow.Start)),
+                held => read(held.Start), (held, value) => SunWindow.Validated(placed(value), held.End, held.Step), scale);
+            Bound<double> end = Clocked(window, new Key.Named(nameof(SunWindow.End)),
+                held => read(held.End), (held, value) => SunWindow.Validated(held.Start, placed(value), held.Step), scale);
+            Bound<double> from = start.Below(end);
+            Bound<double> to = end.Above(start);
+            return new WidgetPart(new Primitive.Ruler(rail, graduations) { Labeled = false }) { Role = WidgetRole.Tick }
+                + new WidgetPart(new Primitive.Ruler(rail, []) { Drawn = Some((from.Number(), to.Number())), Labeled = false }) { Role = WidgetRole.Line, Style = s_lined }
+                + Handles.Of(new Motion.Along(from, rail))
+                + Handles.Of(new Motion.Along(to, rail));
+        }).IfNone(Widget.Empty);
+
+    private static Bound<double> Clocked(Bound<SunWindow> bound, Key key,
+        Func<SunWindow, double> read, Func<SunWindow, double, Fin<SunWindow>> write, Scale scale)
+        => bound.Part(key, read, write) with { Domain = new Domain<double>.Measured(scale) };
 
     // --- [EXTENTS]
 

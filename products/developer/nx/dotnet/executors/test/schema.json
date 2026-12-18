@@ -3,9 +3,9 @@
     "version": 2,
     "type": "object",
     "properties": {
-        "project": { "type": "string", "description": "Project file, relative to the workspace root" },
-        "configuration": { "type": "string", "description": "MSBuild configuration to test" },
-        "resultsDirectory": { "type": "string", "description": "Report directory of this configuration, relative to the workspace root" },
+        "project": { "type": "string", "minLength": 1, "description": "Project file, relative to the workspace root" },
+        "configuration": { "type": "string", "minLength": 1, "description": "MSBuild configuration to test" },
+        "resultsDirectory": { "type": "string", "minLength": 1, "description": "Report directory of this configuration, relative to the workspace root" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["project", "configuration", "resultsDirectory"],

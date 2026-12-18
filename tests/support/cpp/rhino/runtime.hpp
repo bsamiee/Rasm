@@ -1,18 +1,24 @@
 #pragma once
 
 #include <benchmark/state.h>
+#include <magic_enum/magic_enum.hpp>
+#include <rhinoSdkApp.h>
 
-#include <algorithm>
+#include <bit>
 #include <concepts>
 #include <cstdint>
+#include <format>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <string_view>
+#include <utility>
 
-#include "bench/oracle.hpp"
 #include "rhino/geometry_kernel.hpp"
 #include "rhino/headless_document.hpp"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
+#include "rhino/values/identities.h"
 
 namespace bench {
 
@@ -30,18 +36,50 @@ struct Session {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto open_session() -> std::optional<Session> {
-    constexpr rhino_uuid product{.data1 = 0x395173BEU, .data2 = 0xE221U, .data3 = 0x45F3U, .data4 = {0x85U, 0x31U, 0x2AU, 0x0BU, 0x68U, 0xC9U, 0xD1U, 0x04U}};
+inline auto open_session(benchmark::State& state) -> std::optional<Session> {
+    if (state.skipped()) {
+        return std::nullopt;
+    }
+    const auto refused = [&state](std::string_view entry, rhino_status status) {
+        const auto name = magic_enum::enum_name(status);
+        state.SkipWithError(std::format("{} returned {} ({})", entry, name.empty() ? "unknown status" : name, std::to_underlying(status)));
+        return std::nullopt;
+    };
+    if (const auto status = rhino_interface_verify(RHINO_INTERFACE_DIGEST); status != rhino_status_done) {
+        return refused("rhino_interface_verify", status);
+    }
     Session session;
-    const bool opened = rhino_interface_verify(RHINO_INTERFACE_DIGEST) == rhino_status_done && rhino_open(product, std::out_ptr(session.held)) == rhino_status_done;
-    return opened ? std::optional<Session>{std::move(session)} : std::nullopt;
+    static const auto product = std::bit_cast<rhino_uuid>(ON_CreateId());
+    if (const auto status = rhino_open(product, std::out_ptr(session.held)); status != rhino_status_done) {
+        return refused("rhino_open", status);
+    }
+    if (!session.held) {
+        state.SkipWithError("rhino_open returned rhino_status_done without a session handle");
+        return std::nullopt;
+    }
+    return session;
 }
 
 inline auto with_document(benchmark::State& state, std::invocable<CRhinoDoc&, std::uint32_t> auto work) -> void {
+    if (state.skipped()) {
+        return;
+    }
+    if (!RhinoIsMainThread()) {
+        state.SkipWithError("Headless document creation requires the Rhino main thread");
+        return;
+    }
     const test::Headless_document opened;
-    const auto headless = opened.ready() ? std::optional<CRhinoDoc&>{*opened.document} : std::nullopt;
-    verify_oracle(state, headless.has_value(), "Rhino opened no headless document, as no Rhino runs this process");
-    std::ranges::for_each(headless, [&](CRhinoDoc& document) { work(document, opened.ownership.get()); });
+    if (!opened.ownership) {
+        state.SkipWithError("CRhinoDoc::CreateDocument returned no document runtime serial");
+        return;
+    }
+    const auto serial = opened.ownership.get();
+    if (!opened.ready()) {
+        state.SkipWithError(opened.document == nullptr ? std::format("CRhinoDoc::FromRuntimeSerialNumber could not find document {}", serial)
+                                                     : std::format("Rhino created document {} without headless mode", serial));
+        return;
+    }
+    std::invoke(std::move(work), *opened.document, serial);
 }
 
 }

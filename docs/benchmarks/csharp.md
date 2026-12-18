@@ -18,16 +18,18 @@ BenchmarkDotNet suites under `tests/benchmarks/dotnet/` measure .NET libraries h
 ## [02]-[LAYOUT]
 
 ```text
-tests/benchmarks/dotnet/
-  Directory.Build.props                               # BenchmarkDotNet, Rasm.Benchmarking, generated-project settings
-  <category>/<Assembly>/<Assembly>.Benchmarks.csproj  # one per library assembly, BenchHost on hosted ones
-  <category>/<Assembly>/Program.cs                    # BenchmarkEntry.RunAsync with its BenchHost
-  <category>/<Assembly>/<Folder>/<Type>Benchmarks.cs  # one class per library type, folder as in libs/dotnet
-  rhino/Directory.Build.props                         # RhinoHost.props for every Rhino project
-tests/support/dotnet/
-  Rasm.Benchmarking/                                  # profiles, diagnosers, seeded generator, digest validator
-  RhinoHost/                                          # Rhino startup, display harness, Grasshopper 2 plug-in
-  MacOSHost/                                          # macOS app on Apple silicon, unhosted library elsewhere
+tests/
+├── benchmarks/dotnet/
+│   ├── Directory.Build.props             # BenchmarkDotNet, Rasm.Benchmarking, generated-project settings
+│   ├── rhino/Directory.Build.props       # RhinoHost.props for every Rhino project
+│   └── <category>/<Assembly>/
+│       ├── <Assembly>.Benchmarks.csproj  # One per library assembly, BenchHost on hosted ones
+│       ├── Program.cs                    # BenchmarkEntry.RunAsync with its BenchHost
+│       └── <Folder>/<Type>Benchmarks.cs  # One class per library type, folders as in libs/dotnet
+└── support/dotnet/
+    ├── Rasm.Benchmarking/                # Profiles, diagnosers, seeded generator, digest validator
+    ├── RhinoHost/                        # Rhino startup, display harness, Grasshopper 2 plug-in
+    └── MacOSHost/                        # macOS app on Apple silicon, unhosted library elsewhere
 ```
 
 - `Rasm.Benchmarking` references no host SDK, so Rhino helpers sit in `RhinoHost`
@@ -82,8 +84,7 @@ Hosted sessions too long for a case (Rhino load, document open) take `dotnet-cou
 ## [05]-[SUITES]
 
 Each case names the production change that turns it red and the metric that shows it:
-
-- `ObjectPlacement` `Tidy`: one Kiwi solver per `ForestDisjointSet` component turns into one for all constraints, or `Horizon` scans all pairs (`wall_ns`)
+- `ObjectPlacement` `Tidy`: one Kiwi solver for all constraints in place of one per component, or `Horizon` scanning all pairs (`wall_ns`)
 - `ObjectPlacement` `Layered`: constraint per object pair replaces the shared `Boundary` per layer pair (`wall_ns`)
 - `ComponentSolve` `PerItem`: `DynamicInvoke` replaces the `MethodInvoker` cached per layout (`wall_ns`, `alloc_bytes`)
 - `ComponentSolve` `WholeTree`: `Whole` calls `Solved` per peer in place of once (`wall_ns`)

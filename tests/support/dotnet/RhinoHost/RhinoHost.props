@@ -37,20 +37,30 @@
         <RhinoApplication Condition="'$(RhinoApplication)' == ''">/Applications/Rhino $(RhinoSdkMajor).app</RhinoApplication>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino for Mac" Condition="$([MSBuild]::IsOSPlatform(`OSX`))">
-        <_RhinoFrameworks>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(RhinoApplication)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
-        <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
-    </PropertyGroup>
-
     <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`Windows`))">
         <RhinoApplication>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(RhinoSdkMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == 'windows' and '$(RhinoApplication)' != ''">
-        <_RhinoSystem>$([System.IO.Path]::GetDirectoryName('$(RhinoApplication)'))</_RhinoSystem>
+    <PropertyGroup Label="Rhino Installation" Condition="'$(RhinoApplication)' != ''">
+        <_RhinoApplicationPath>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(RhinoApplication)'))</_RhinoApplicationPath>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Mac" Condition="'$(_RhinoApplicationPath)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))">
+        <_RhinoFrameworks>$([MSBuild]::NormalizeDirectory('$(_RhinoApplicationPath)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
+        <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == 'windows' and '$(_RhinoApplicationPath)' != ''">
+        <_RhinoSystem>$([System.IO.Path]::GetDirectoryName('$(_RhinoApplicationPath)'))</_RhinoSystem>
         <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoSystem)', 'netcore'))</_RhinoResources>
         <_RhinoRuntimes Condition="Exists('$(_RhinoSystem)/runtimes')">$([System.IO.Directory]::GetDirectories('$(_RhinoSystem)/runtimes', 'win-*'))</_RhinoRuntimes>
         <RuntimeIdentifier Condition="'$(_RhinoRuntimes)' != '' and !$(_RhinoRuntimes.Contains(';'))">$([System.IO.Path]::GetFileName('$(_RhinoRuntimes)'))</RuntimeIdentifier> <!-- A single runtime identifies Rhino's architecture, including x64 Rhino on Arm64 Windows -->
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino Runtime Configuration" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != ''">
+        <_RhinoRuntimeFile>dotnetstart.$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 1)).runtimeconfig.json</_RhinoRuntimeFile>
+        <_RhinoRuntimeConfiguration>$([MSBuild]::NormalizePath('$(_RhinoResources)', '$(_RhinoRuntimeFile)'))</_RhinoRuntimeConfiguration>
+        <_RhinoRuntimeConfiguration Condition="'$(_RhinoSystem)' != '' and !Exists('$(_RhinoRuntimeConfiguration)')">$([MSBuild]::NormalizePath('$(_RhinoSystem)', '$(_RhinoRuntimeFile)'))</_RhinoRuntimeConfiguration>
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations" Condition="'$(RhinoInProcess)' == 'true'">
@@ -83,19 +93,25 @@
         </PackageReference>
     </ItemGroup>
 
-    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSPlatform(`OSX`))">
-        <_RhinoRuntimeAssembly Include="$(_RhinoResources)RhinoCommon.dll;$(_RhinoResources)Rhino.UI.dll;$(_RhinoResources)Eto.dll;$(_RhinoResources)System.Windows.Forms.dll;$(_RhinoResources)System.Windows.Forms.Primitives.dll" />
+    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and '$(_RhinoResources)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))">
+        <_RhinoMetadataName Include="RhinoCommon;Rhino.UI;Eto;System.Windows.Forms;System.Windows.Forms.Primitives" />
+        <_RhinoMetadataCandidate Include="@(_RhinoMetadataName->'$(_RhinoResources)%(Identity).dll')" />
+        <_RhinoRuntimeAssembly Include="@(_RhinoMetadataCandidate)"
+                               Condition="'@(_RhinoMetadataCandidate->Exists()->Count())' == '@(_RhinoMetadataCandidate->Count())'" />
         <Reference Include="@(_RhinoRuntimeAssembly)" Private="true" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Installation" Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and Exists('$(RhinoApplication)/Contents/Info.plist')">
-        <NxRuntimeInput Include="git hash-object --no-filters &quot;$(RhinoApplication)/Contents/Info.plist&quot;" />
-        <NxRuntimeInput Include="@(_RhinoRuntimeAssembly->Exists()->'git hash-object --no-filters &quot;%(FullPath)&quot;')" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino on Linux" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSPlatform(`Linux`))">
+    <ItemGroup Label="Rhino SDK Metadata" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSUnixLike()) and '@(_RhinoRuntimeAssembly)' == ''">
         <Reference Include="$(PkgRhinoCommon)/lib/net48/*.dll" Private="true" Condition="'$(PkgRhinoCommon)' != ''" />
         <Reference Include="$(MonoGac)/System.Windows.Forms/*/System.Windows.Forms.dll" Private="true" Condition="'$(MonoGac)' != ''" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Installation">
+        <_RhinoCacheFile Include="$(_RhinoApplicationPath)/Contents/Info.plist"
+                         Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(_RhinoApplicationPath)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))" />
+        <_RhinoCacheFile Include="$(_RhinoResources)RhinoCommon.dll" Condition="'$(_RhinoSystem)' != ''" />
+        <_RhinoCacheFile Include="$(_RhinoRuntimeConfiguration);@(_RhinoRuntimeAssembly)" />
+        <NxRuntimeInput Include="@(_RhinoCacheFile->Exists()->'git hash-object --no-filters &quot;%(FullPath)&quot;')" />
     </ItemGroup>
 
     <ItemGroup Label="Platform References" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true'">

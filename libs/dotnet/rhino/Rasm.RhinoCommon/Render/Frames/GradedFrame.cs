@@ -87,6 +87,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private readonly FrozenDictionary<GuideRole, IMTLTexture> _planes;
     private readonly FrozenDictionary<GuideRole, UInt128> _digests;
     private readonly HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> _owners;
+    private readonly HashSet<RenderWindow.StandardChannels> _identifiable;
     private readonly HashMap<Guid, ushort> _renderIds;
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Microsoft.VisualStudio.Threading.AsyncSemaphore _gate = new(1);
@@ -102,6 +103,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         (_run, Camera, _window, Extent, _encoder, _light, _rgba, _textures, Stamp, _owners) =
             (run with { Camera = Some(camera) }, camera, window, light.Size, encoder, Atom(light), rgba, textures, stamp, owners);
         _renderIds = toHashMap(toSeq(owners).Bind(static entry => entry.Value.Map(owner => (owner, entry.Key.Id))));
+        _identifiable = toHashSet(toSeq(owners).Filter(static entry => entry.Value.Count is 1).Map(static entry => entry.Key.Channel));
         _guides = guides.Map(guide => (guide.Role, guide.Frame, Range: new Lazy<(float Least, float Most)>(() =>
             RangeOf(guide.Frame, Conversions.Present(guide.Role == GuideRole.Depth, camera.Window.Far))))).Strict();
         _planes = textures.ToFrozenDictionary(static row => row.Key, row => row.Value.Reading(encoder.Queue));
@@ -119,6 +121,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     public Seq<RenderOwnerId> CapturedOwnerIds
         => toSeq(_owners).Map(static entry => new RenderOwnerId(entry.Key.Channel, entry.Key.Id, entry.Value));
+
+    public bool CanIdentify(GuideRole role) => _identifiable.Contains(role.Channel.Channel) && _guides.Exists(guide => guide.Role == role);
 
     public Option<TextureLease> GuideTexture(GuideRole role) => _textures.TryGetValue(role, out TextureLease? held) ? held.Retain() : None;
 
@@ -437,7 +441,10 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => ViewDepthAt(point).Map(depth => UnitsNet.Length.FromMeters(depth * LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)));
 
     public Option<Point3d> SurfaceAt(UnitPoint point)
-        => ViewDepthAt(point).Map(depth => Camera.SheetAt(depth).PointAt(point.Vector.X, 1d - point.Vector.Y));
+        => ViewDepthAt(point).Filter(depth => depth >= Camera.Window.Near).Map(depth => {
+            System.Drawing.Point pixel = Pixel(Extent, point);
+            return Camera.SheetAt(depth).PointAt((pixel.X + 0.5d) / Extent.Width, 1d - (pixel.Y + 0.5d) / Extent.Height);
+        });
 
     private Seq<Guid> Candidates(GuideRole role, UnitPoint point)
         => Guided(role, point).Bind(texel => float.IsFinite(texel.X) && texel.X >= 0f && texel.X <= ushort.MaxValue

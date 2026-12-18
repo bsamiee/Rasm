@@ -29,7 +29,7 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.D
             from present in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, Viewports))
             from legs in rows.MapM(row => Captured(document, row))
             from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
-            from handle in use(IO.lift(() => new MotionHandle(document, this, Frames.IfNone(tick => Drawn(rows, tick)), legs)), static motion => motion.Stop())
+            from handle in use(IO.lift(() => new MotionHandle(document, this, legs)), static motion => motion.Stop())
             from resumed in handle.Resume()
             select handle).OnMainThread;
 
@@ -38,16 +38,14 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.D
             from camera in CameraSource.Read(document, row)
             select (row, camera)).Bracket();
 
-    private IO<Unit> Drawn(Seq<ViewportRef> rows, Func<NodaTime.Duration, bool> tick)
-        => (from start in IO.lift(Clock.GetTimestamp)
-            let views = Viewport.Viewports.Views(rows)
-            let moved = toHashSet(views.Map(static view => view.RuntimeSerialNumber))
-            from ticking in HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.DrawForeground += h, static h => DisplayPipeline.DrawForeground -= h)
-                .Choose(args => Optional(args.Viewport.ParentView).Filter(view => moved.Contains(view.RuntimeSerialNumber)).Map(unit))
-                .PerTurn()
-                .Within(_ => IO.lift(() => ignore(tick(Clock.GetElapsedTime(start).ToDuration()))))
-            from redrawn in IO.lift(() => views.Iter(static view => view.Redraw()))
-            select unit).OnMainThread;
+    internal IO<Unit> Drawn(Func<NodaTime.Duration, bool> tick, Func<Error, IO<Unit>> failed)
+        => Scopes.Forked(MainLoop.Continuous(
+            from start in IO.lift(Clock.GetTimestamp)
+            let step = MainLoop.Turn >> IO.lift(() => tick(Clock.GetElapsedTime(start).ToDuration())).OnMainThread
+            from ended in step.RepeatUntil(static next => !next)
+            select unit).OnMainThread
+            | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), failed)).Map(unit);
+
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -62,9 +60,9 @@ public sealed class MotionHandle {
         public uint Written { get; init; } = Row.Viewport.ChangeCounter;
         public bool Current => Row.Viewport.Id == Id && Row.Viewport.ChangeCounter == Written && Row.Viewport.IsValidCamera && !Row.ProjectionLocked;
 
-        public IO<ViewportMotion> At(double share)
+        public IO<ViewportMotion> At(RhinoDoc doc, double share)
             => from camera in IO.lift(Path(share))
-               from written in when(!Shown.SameProjection(camera), Write(Row, camera)).As()
+               from written in when(!Shown.SameProjection(camera), Write(doc, Row, camera)).As()
                select this with { Shown = camera, Written = Row.Viewport.ChangeCounter };
     }
 
@@ -80,15 +78,14 @@ public sealed class MotionHandle {
 
     private readonly RhinoDoc _document;
     private readonly CameraMove _move;
-    private readonly Func<Func<NodaTime.Duration, bool>, IO<Unit>> _frames;
     private readonly TaskCompletionSource<Fin<Unit>> _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Atom<(MotionState Prior, MotionState Next)> _state;
 
-    internal MotionHandle(RhinoDoc document, CameraMove move, Func<Func<NodaTime.Duration, bool>, IO<Unit>> frames, Seq<(ViewportRef Row, CameraView Opening)> legs) {
+    internal MotionHandle(RhinoDoc document, CameraMove move, Seq<(ViewportRef Row, CameraView Opening)> legs) {
         Func<CameraView, Func<double, Fin<CameraView>>> path = move.Path.IfNone(start => Toward(start, move.To));
         MotionState opening = new(legs.Map(leg => new ViewportMotion(leg.Row, leg.Opening, path(leg.Opening))).Strict(),
             NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused());
-        (_document, _move, _frames, _state) = (document, move, frames, Atom((Prior: opening, Next: opening)));
+        (_document, _move, _state) = (document, move, Atom((Prior: opening, Next: opening)));
     }
 
     public IO<Unit> Completed => Session.Waited(_ended.Task.WaitAsync).Bind(static ended => IO.lift(ended));
@@ -138,8 +135,13 @@ public sealed class MotionHandle {
 
     private IO<Unit> Framed(Seq<ViewportMotion> viewports, EnvIO scope)
         => from held in Viewports.Views(viewports.Map(static leg => leg.Row)).MapM(static view => use(() => new RhinoViewDynamicChange(view)))
-           from linked in _frames(now => Tick(scope, now))
+           let frames = _move.Frames.IfNone(tick => _move.Drawn(tick, error => Failed(scope, error)))
+           from linked in frames(now => Tick(scope, now))
            select unit;
+
+    private IO<Unit> Failed(EnvIO scope, Error error)
+        => _state.ValueIO.Bind(value => when(value.Next.Phase is Phase.Running run && ReferenceEquals(run.Source, scope),
+            Halt(error)).As()).OnMainThread.Uninterrupted;
 
     private bool Tick(EnvIO scope, NodaTime.Duration now)
         => Session.Run(
@@ -162,13 +164,15 @@ public sealed class MotionHandle {
         return live.IsEmpty
             ? Halt(Errors.Cancelled).Map(static _ => false)
             : from progress in IO.lift(() => _move.Progress(share))
-              from shown in Commits.Drawn(_document, _move.Redraw, Unrecorded(live, live.MapM(leg => leg.At(progress))))
+              from shown in Commits.Drawn(_document, _move.Redraw, Unrecorded(live, live.MapM(leg => leg.At(_document, progress))))
               from updated in Transition(held => held with { Viewports = shown })
               from ended in when(share >= 1d, Halt(unit)).As()
               select share < 1d;
     }
 
-    private static IO<Unit> Write(ViewportRef row, CameraView camera) => IO.lift(() => camera.Write(row.Viewport)) >> row.Commit;
+    private static IO<Unit> Write(RhinoDoc doc, ViewportRef row, CameraView camera)
+        => IO.lift(() => row.View is RhinoPageView ? camera.Write(row.Viewport) : CameraPlayer.Apply(doc, row, camera, record: false))
+            >> row.Commit;
 
     private IO<T> Unrecorded<T>(Seq<ViewportMotion> viewports, IO<T> body)
         => iff(
@@ -198,8 +202,8 @@ public sealed class MotionHandle {
     private IO<Unit> Finished(MotionState state)
         => state.Viewports.Filter(static leg => leg.Row.Pending.IsSome && leg.Current && !leg.Opening.SameProjection(leg.Shown)).Strict() switch {
             { IsEmpty: true } => unitIO,
-            var details => Unrecorded(details, Calls.Each(details.Map(static leg => Write(leg.Row, leg.Opening)))).Map(unit)
-                >> Commits.Commit(_document, nameof(CameraMove), Calls.Each(details.Map(static leg => Write(leg.Row, leg.Shown))), _move.Redraw).Map(unit),
+            var details => Unrecorded(details, Calls.Each(details.Map(leg => Write(_document, leg.Row, leg.Opening)))).Map(unit)
+                >> Commits.Commit(_document, nameof(CameraMove), Calls.Each(details.Map(leg => Write(_document, leg.Row, leg.Shown))), _move.Redraw).Map(unit),
         };
 
     private static IO<Unit> Released(Phase prior)

@@ -66,8 +66,7 @@ const plugin = Plugin({
                           ]);
                           return {
                               ...(groupName !== undefined && { name: groupName }),
-                              targets: [
-                                  ...(Array.isReadonlyArrayNonEmpty(analysisGroups)
+                              targets: Array.isReadonlyArrayNonEmpty(analysisGroups)
                                       ? [
                                             {
                                                 verb: 'check',
@@ -83,8 +82,7 @@ const plugin = Plugin({
                                                 },
                                             },
                                         ]
-                                      : []),
-                              ],
+                                      : [],
                           };
                       });
                       return {

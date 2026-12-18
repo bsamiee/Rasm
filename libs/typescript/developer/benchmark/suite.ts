@@ -51,21 +51,23 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     static readonly merge = (rounds: Array.NonEmptyReadonlyArray<Suite>): Effect.Effect<Suite, BenchmarkError> => {
         const first = Array.headNonEmpty(rounds);
         const placement = rounds.flatMap(({ host }) => Array.fromNullishOr(host?.pCoreRatio));
-        const [merged, divergent] = Array.partition(Record.toEntries(Array.groupBy(rounds.flatMap(Struct.get('benchmarks')), Struct.get('name'))), ([name, entries]) => {
-            const failed = entries.find(isErrored);
-            if (failed !== undefined) return Result.succeed(failed);
-
-            const head = Array.headNonEmpty(entries);
-            const required = Record.toEntries(head.metrics);
-            const ok =
-                entries.length === rounds.length &&
-                entries.every(({ digest, metrics }) => digest === head.digest && Record.keys(metrics).length === required.length && required.every(([m, s]) => Option.exists(Record.get(metrics, m), (h) => h.unit === s.unit && sameSeries(h, s) && (s.sampling !== 'exact' || h.samples.every((v) => v === s.samples[0])))));
-            const metrics = Record.map(head.metrics, (series, metric) => {
-                const pooled = Array.flatMap(entries, ({ metrics: m }) => m[metric]?.rounds ?? [m[metric]?.samples ?? series.samples]);
-                return { ...series, samples: Array.flatten(pooled), rounds: pooled };
-            });
-            return ok ? Result.succeed({ ...head, metrics }) : Result.fail(name);
-        });
+        const [merged, divergent] = Array.partition(Record.toEntries(Array.groupBy(rounds.flatMap(Struct.get('benchmarks')), Struct.get('name'))), ([name, entries]) =>
+            Option.match(Array.findFirst(entries, isErrored), {
+                onSome: Result.succeed,
+                onNone: () => {
+                    const head = Array.headNonEmpty(entries);
+                    const required = Record.toEntries(head.metrics);
+                    const ok =
+                        entries.length === rounds.length &&
+                        entries.every(({ digest, metrics }) => digest === head.digest && Record.keys(metrics).length === required.length && required.every(([m, s]) => Option.exists(Record.get(metrics, m), (h) => h.unit === s.unit && sameSeries(h, s) && (s.sampling !== 'exact' || h.samples.every((v) => v === s.samples[0])))));
+                    const metrics = Record.map(head.metrics, (series, metric) => {
+                        const pooled = Array.flatMap(entries, ({ metrics: m }) => m[metric]?.rounds ?? [m[metric]?.samples ?? series.samples]);
+                        return { ...series, samples: Array.flatten(pooled), rounds: pooled };
+                    });
+                    return ok ? Result.succeed({ ...head, metrics }) : Result.fail(name);
+                },
+            }),
+        );
         return Array.match([...divergent, ...rounds.flatMap((round) => (sameSuite(first, round) ? [] : [`${round.ecosystem}/${round.suite}`]))], {
             onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'benchmark coverage, digest, or metric metadata changed between rounds', findings }, first.suite)),
             onEmpty: () => Effect.succeed(new Suite({ ...first, ...(first.host !== undefined && Array.isReadonlyArrayNonEmpty(placement) && { host: { ...first.host, pCoreRatio: Array.min(placement, Number.Order) } }), benchmarks: merged })),

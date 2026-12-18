@@ -268,13 +268,13 @@ struct EffectsOracleTests {
         }
     }
 
-    @Test(.metal4, arguments: [(1, 1, Int?.none), (1, 1, 0), (3, 2, 5), (5, 3, 11)], [MTLPixelFormat.r8Unorm, .rgba32Float]) func jumpFloodDistance(
-        _ mask: (width: Int, height: Int, seed: Int?), _ format: MTLPixelFormat
+    @Test(.metal4, arguments: [(1, 1, [Int]()), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])], [MTLPixelFormat.r8Unorm, .rgba32Float]) func jumpFloodDistance(
+        _ mask: (width: Int, height: Int, seeds: [Int]), _ format: MTLPixelFormat
     ) async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)
-        let (width, height, seed) = mask
-        let foreground = (0..<(width * height)).map { $0 == seed }
+        let (width, height, seeds) = mask
+        let foreground = (0..<(width * height)).map { seeds.contains($0) }
         let source =
             try format == .r8Unorm
             ? device.makeTexture(width: width, height: height, pixelFormat: format, usage: .shaderRead) { x, y in foreground[y * width + x] ? UInt8.max : 0 }
@@ -287,7 +287,13 @@ struct EffectsOracleTests {
         expectNoDifference(feedback.error, nil)
         let expected = Self.signedDistances(foreground, width: width).map { SIMD4($0, max(0, $0), max(0, -$0), 1) }
         let actual = try output.texels(as: SIMD4<Float>.self)
-        #expect(actual.elementsEqual(expected) { pixel, target in pixel.indices.allSatisfy { abs(pixel[$0] - target[$0]) <= 0.002 } })
+        try #require(actual.count == expected.count)
+        let mismatch = actual.indices.first { index in
+            actual[index].indices.contains { !(abs(actual[index][$0] - expected[index][$0]) <= 0.002) }
+        }
+        if let mismatch {
+            #expect(actual[mismatch] == expected[mismatch], "First out-of-tolerance field sample at (\(mismatch % width), \(mismatch / width))")
+        }
     }
 
     @Test(.metal4) func layerStylesDistance() async throws {
@@ -319,8 +325,14 @@ struct EffectsOracleTests {
 
         let values = try field.texels(as: SIMD4<Float>.self)
         let expected = Self.signedDistances(foreground, width: width).map { distance in distance - (distance < 0 ? -0.5 : 0.5) }
-        let maximumError = zip(values, expected).map { actual, expected in abs(actual.x - expected) }.max() ?? .infinity
-        #expect(maximumError < 1e-4)
+        try #require(values.count == expected.count)
+        let mismatch = values.indices.first { index in
+            let distance = values[index].x
+            return !distance.isFinite || abs(distance - expected[index]) >= 1e-4
+        }
+        if let mismatch {
+            #expect(values[mismatch].x == expected[mismatch], "First out-of-tolerance distance at (\(mismatch % width), \(mismatch / width))")
+        }
         #expect(values.allSatisfy { sample in abs(hypot(sample.y, sample.z) - 1) < 1e-4 })
         let probes: [(x: Int, y: Int, normal: SIMD2<Float>)] = [(9, 2, SIMD2(0, -1)), (4, 7, SIMD2(-1, 0)), (12, 10, SIMD2(1, 0)), (6, 16, SIMD2(-1, 0)), (25, 12, SIMD2(0, 1))]
         probes.forEach { probe in

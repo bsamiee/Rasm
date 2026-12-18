@@ -4,7 +4,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Console, Effect, Exit, FileSystem, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Config, Console, Effect, Exit, FileSystem, Match, Option, Path, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { Toml, Xml } from 'effect/encoding';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { decodeBlenderBenchmark } from '#/executors/test-host/decode';
@@ -121,28 +121,22 @@ const testHost = executor(
                 ),
             );
         });
-        const measured = (tree: string, extension: string) =>
-            Effect.gen(function* () {
-                const artifacts = yield* fs.makeTempDirectoryScoped({ prefix: 'blender-bench-' });
-                yield* session(tree, extension, artifacts);
-                const texts = yield* Effect.all(Record.map({ benchmarkText: 'benchmark.json', verdictText: 'session-exit.json', metricsText: 'metrics.json' }, (name) => read(path.join(artifacts, name))));
-                return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(
-                    Effect.filterOrFail(
-                        ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
-                        ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%, observed ${host?.pCoreRatio}` }, subject),
-                    ),
-                );
-            }).pipe(Effect.scoped);
-        const archived = (tree: string) =>
-            Effect.gen(function* () {
-                const prior = yield* NxWorkspace.decodeFile(Manifest, manifest, { root: tree, ...Manifest.decoding });
-                const listed = yield* Effect.forEach(Array.dedupe(built.map((file) => path.dirname(file))), (folder) => Effect.map(NxWorkspace.list(path.join(tree, folder)), Array.map((name) => path.join(folder, name))));
-                return yield* prior.archive(tree, listed.flat(), subject);
-            });
+        const measured = Effect.fnUntraced(function* (tree: string, extension: string) {
+            const artifacts = yield* fs.makeTempDirectoryScoped({ prefix: 'blender-bench-' });
+            yield* session(tree, extension, artifacts);
+            const texts = yield* Effect.all(Record.map({ benchmarkText: 'benchmark.json', verdictText: 'session-exit.json', metricsText: 'metrics.json' }, (name) => read(path.join(artifacts, name))));
+            return yield* decodeBlenderBenchmark({ ...texts, suiteName, subject: artifacts, gpu }).pipe(
+                Effect.filterOrFail(
+                    ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
+                    ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%, observed ${host?.pCoreRatio}` }, subject),
+                ),
+            );
+        }, Effect.scoped);
         const compared = Effect.fnUntraced(function* () {
             const gate = yield* BenchGate.open({ ecosystem: 'blender', suite: suiteName, gpu, artifact: path.join(directory, 'suite.json'), ...floors, ...thresholds });
             const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) });
-            const prior = yield* archived(tree);
+            const listed = yield* Effect.forEach(Array.dedupe(built.map((file) => path.dirname(file))), (folder) => Effect.map(NxWorkspace.list(path.join(tree, folder)), Array.map((name) => path.join(folder, name))));
+            const prior = yield* (yield* NxWorkspace.decodeFile(Manifest, manifest, { root: tree, ...Manifest.decoding })).archive(tree, listed.flat(), subject);
             return yield* gate.paired({ base: () => measured(tree, prior), head: () => measured(root, archive), baseCommit: sha });
         });
         const tested = Effect.fnUntraced(function* () {
@@ -152,7 +146,11 @@ const testHost = executor(
             );
             yield* session(root, archive, artifacts);
         });
-        yield* benchmark ? (smoke === true ? Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'blender-bench-' }), (artifacts) => session(root, archive, artifacts)).pipe(Effect.scoped) : compared()) : tested().pipe(Effect.scoped);
+        yield* Match.value({ benchmark, smoke: smoke === true }).pipe(
+            Match.when({ benchmark: false }, () => tested().pipe(Effect.scoped)),
+            Match.when({ smoke: true }, () => Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'blender-bench-' }), (artifacts) => session(root, archive, artifacts)).pipe(Effect.scoped)),
+            Match.orElse(() => compared()),
+        );
     },
 );
 

@@ -90,7 +90,7 @@ const runCmake = executor.batch(
                 const invoke = (argv: readonly string[], index: number) => Array.match(argv, { onEmpty: () => Effect.void, onNonEmpty: ([program, ...args]) => run([program, ...args, ...owed(index < commands.length - 1)], { cwd, ...STDIO }) });
                 return compile.pipe(
                     Effect.andThen(installing),
-                    Effect.andThen(launch.channels === undefined ? Effect.forEach(commands, invoke, { discard: true }) : Effect.validate(commands, invoke, { discard: true })),
+                    Effect.andThen(launch.channels === undefined ? Effect.forEach(commands, invoke, { discard: true }).pipe(Effect.mapError(Array.of)) : Effect.validate(commands, invoke, { discard: true })),
                     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, launch.spawner),
                     Effect.exit,
                     Effect.map((exit) => [id, exit] as const),
@@ -104,11 +104,12 @@ const runCmake = executor.batch(
                 const [runnable, blocked] = Array.partition(group, (unit) => (required(unit.task).some(({ id }) => Option.exists(Record.get(settled, id), ({ causes, skipped }) => skipped || causes.length > 0)) ? Result.fail(unit) : Result.succeed(unit)));
                 const ran = Array.isReadonlyArrayNonEmpty(runnable)
                     ? yield* perform(runnable).pipe(
+                          Effect.map(Array.map(([id, exit]) => ({ id, causes: Option.toArray(Exit.getCause(exit)) }))),
                           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, Array.headNonEmpty(runnable).task.launch.spawner),
-                          Effect.catch((error) => Effect.succeed(runnable.map(({ task }) => [task.id, Exit.fail(error)] as const))),
+                          Effect.catch((error) => Effect.succeed(runnable.map(({ task }) => ({ id: task.id, causes: [Cause.fail(error)] })))),
                       )
                     : [];
-                const merged = Array.reduce([...ran.map(([id, exit]) => ({ id, causes: Exit.match(exit, { onSuccess: () => [], onFailure: (cause) => [cause] }), skipped: false })), ...blocked.map(({ task }) => ({ id: task.id, causes: [], skipped: true }))], settled, (state, { id, causes, skipped }) =>
+                const merged = Array.reduce([...ran.map(({ id, causes }) => ({ id, causes, skipped: false })), ...blocked.map(({ task }) => ({ id: task.id, causes: [], skipped: true }))], settled, (state, { id, causes, skipped }) =>
                     Record.set(state, id, { causes: [...(state[id]?.causes ?? []), ...causes], skipped: skipped || state[id]?.skipped === true }),
                 );
                 const done = Array.dedupe(group.filter(({ task }) => settles.get(task.id) === index).map(({ task }) => task.id));

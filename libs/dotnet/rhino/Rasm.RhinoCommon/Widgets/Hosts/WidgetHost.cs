@@ -27,6 +27,7 @@ public enum WidgetNeeds {
     KernedText = 1 << 12,
     Painting = 1 << 13,
     Metal = 1 << 14,
+    SurfacePreview = 1 << 15,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -102,8 +103,10 @@ public closed record WidgetHost {
                     && (drag.Guide.Constraint.IsSome || drag.Motions.Exists(static motion => Handles.Ranged(motion.By).IsSome))), WidgetNeeds.GripConstraint),
                 (widget.Parts.Exists(static part => part.Step.IsSome || part.Scroll.IsSome || !part.Fields.IsEmpty), WidgetNeeds.Wheel),
                 (widget.Parts.Exists(static part => part.Input is not PartInput.Passive), WidgetNeeds.Keys),
-                (widget.Styles.Exists(static style => style.OccludedOpacity.Exists(static opacity => opacity > 0d) || style.GhostedOpacity.Exists(static opacity => opacity > 0d)),
+                (widget.Styles.Exists(static style => style.Depth.IsSome || style.OccludedOpacity.Exists(static opacity => opacity > 0d) || style.GhostedOpacity.Exists(static opacity => opacity > 0d)),
                     WidgetNeeds.DepthOrder),
+                (widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Geometry geometry
+                    && (geometry.Display != default || geometry.Material.IsSome))), WidgetNeeds.SurfacePreview),
                 (this is Overlay { View: ViewScope.One }, WidgetNeeds.OneViewport),
                 (widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Painting)), WidgetNeeds.Painting),
                 (widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Field or Primitive.Burst or Primitive.Inset)),

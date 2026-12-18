@@ -317,12 +317,13 @@ internal static class RenderPicture {
            from image in Backed(cache.GetOrRender(key, () => scale == EffectScale.Fine ? Native(frame, chain, crop, extent) : Proxy(frame, chain, Some(crop), extent)))
            select image;
 
-    internal static IO<Rasm.UI.Media.ImageSource> Proof(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Effect effect, SKSizeI size)
+    internal static IO<Rasm.UI.Media.ImageSource> Proof(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Effect effect, SKSizeI size,
+        Option<PixelExtent> analysis = default)
         => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from chain in IO.lift(stack)
            from place in effect.Runs && effect.Kind.Scale == EffectScale.Broad
                ? Differenced(cache, room.Picture, frame,
-                   new PictureKind.Film(chain, effect.Id, DarkroomWords.FilmGain(hovered: false), LightTheme: false), frame.Extent.Fitted(s_proxy),
+                   new PictureKind.Film(chain, effect.Id, DarkroomWords.FilmGain(hovered: false), LightTheme: false), frame.Extent.Fitted(analysis.IfNone(s_proxy)),
                    (_, reach) => IO.pure(reach.Peak > 0f ? reach.Place : room.View.Spot))
                : IO.pure(room.View.Spot)
            from picture in Patch(cache, room, chain, effect.Kind.Scale, place, size)
@@ -330,7 +331,7 @@ internal static class RenderPicture {
 
     public static IO<Rasm.UI.Media.ImageSource> GalleryTile(PictureCache cache, DarkroomState room,
         Fin<(EffectEdit.Insert Edit, EffectChain Stack)> candidate, SKSizeI size)
-        => IO.lift(candidate).Bind(trial => Proof(cache, room, trial.Stack, trial.Edit.Effect, size));
+        => IO.lift(candidate).Bind(trial => Proof(cache, room, trial.Stack, trial.Edit.Effect, size, PixelExtent.Validated(size.Width, size.Height).ToOption()));
 
     public static IO<Rasm.UI.Media.ImageSource> Frame(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Option<UnitRect> crop, SKSizeI size)
         => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
@@ -382,7 +383,7 @@ internal static class RenderPicture {
     private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, PixelPass.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film)
         => graph.Without(film.Effect).Map(bypassed => {
             PixelPass after = Display(graph);
-            PixelPass before = ReferenceEquals(graph.Root, bypassed.Root) ? after : Display(bypassed);
+            PixelPass before = ReferenceEquals(graph.Root, bypassed.Root) && graph.Context.Encoding == bypassed.Context.Encoding ? after : Display(bypassed);
             Measurement.Reach reach = film.Gain switch {
                 DifferenceGain.Fixed => new(before, ReachQuantile),
                 DifferenceGain.Scaled scaled => new(before, scaled.Quantile, scaled.Window, scaled.Analysis, scaled.Interior),

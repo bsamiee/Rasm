@@ -72,6 +72,10 @@ auto take_resized() noexcept -> std::size_t {
 auto ignore_resized(std::size_t) noexcept -> void {}
 
 auto logged(std::uint32_t type, std::uintptr_t, std::uintptr_t released, std::uintptr_t, std::uintptr_t block, std::uint32_t) noexcept -> void {
+    const bench::Allocation_event event;
+    if (!event) {
+        return;
+    }
     const auto asking = [frame = __builtin_frame_address(0)] noexcept {
         std::array<void*, 20> frames{};
         const auto depth = backtrace_from_fp(frame, frames.data(), static_cast<int>(frames.size()));
@@ -88,7 +92,7 @@ auto logged(std::uint32_t type, std::uintptr_t, std::uintptr_t released, std::ui
     const bool frees = is(Malloc_event::frees);
     const auto taken = allocates ? size_of(block) : 0UZ;
     const auto resized = block != 0U && allocates && frees && Tracing::ready.load(std::memory_order_acquire) ? take_resized() : 0UZ;
-    bench::moved(taken, !frees ? 0UZ : allocates ? resized : size_of(released), taken == 0U ? std::array<const void*, bench_stack_depth>{} : asking());
+    event.moved(taken, !frees ? 0UZ : allocates ? resized : size_of(released), taken == 0U ? std::array<const void*, bench_stack_depth>{} : asking());
 }
 
 auto unlogged(std::uint32_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std::uint32_t) noexcept -> void {}

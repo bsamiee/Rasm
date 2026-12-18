@@ -168,8 +168,13 @@ auto decode(const Scene& state, const rhino_display_list& spec, std::optional<co
 auto redraw_hint(const Scene& state, const List& list, const CRhinoViewport& view) -> std::optional<unsigned int> {
     auto hosts = hosts_of(state, list.handle) | std::views::values;
     auto shown = hosts | std::views::filter([&](const auto& host) { return host->shows(view); });
+    const auto reads_depth = [&](const rhino_part& part) {
+        constexpr auto tested = rhino_style_flags_visible | rhino_style_flags_xray;
+        return (list.rows->styles[part.style].flags & tested) != 0U && belongs_to(part, view.ViewportId());
+    };
     return std::ranges::empty(shown) ? std::nullopt
-         : std::ranges::all_of(shown, [](const auto& host) { return host->overlaid(); }) ? std::optional<unsigned int>{CRhinoView::refresh_display_hint}
+         : std::ranges::all_of(shown, [](const auto& host) { return host->overlaid(); }) && !std::ranges::any_of(list.rows->parts, reads_depth)
+             ? std::optional<unsigned int>{CRhinoView::refresh_display_hint}
          : std::optional<unsigned int>{CRhinoView::regenerate_display_hint};
 }
 

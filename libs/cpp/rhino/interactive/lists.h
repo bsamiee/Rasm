@@ -769,6 +769,7 @@ typedef struct rhino_inset {
     rhino_inset_flags flags;
     rhino_range camera_axes;
     rhino_range geometry;
+    rhino_range anchor;
 } rhino_inset;
 
 typedef union rhino_primitive_data {

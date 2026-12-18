@@ -57,7 +57,14 @@ public sealed record AffineMap {
 
 internal static class Complexes {
     extension(Complex value) {
-        internal double Cross(Complex other) => (Complex.Conjugate(value) * other).Imaginary;
+        internal double Cross(Complex other) {
+            double forward = value.Real * other.Imaginary;
+            double reverse = value.Imaginary * other.Real;
+            return double.IsFinite(forward) && double.IsFinite(reverse)
+                ? forward - reverse + (double.FusedMultiplyAdd(value.Real, other.Imaginary, -forward)
+                    - double.FusedMultiplyAdd(value.Imaginary, other.Real, -reverse))
+                : forward - reverse;
+        }
     }
 }
 

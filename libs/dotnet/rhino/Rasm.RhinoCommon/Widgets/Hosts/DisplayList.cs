@@ -715,6 +715,7 @@ internal sealed unsafe class DisplayList {
     private rhino_inset Framed(Primitive.Inset inset, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
         rhino_inset frame = new() {
             center = Lowered(inset.Center), zoom = Lowered(inset.Zoom), radius = Lowered(inset.Radius), places = Lowered(inset.Places),
+            anchor = Lowered(inset.Anchor.ToSeq(), point => Lowered(point)),
             clip = inset.Clip.Map(outline => 1u + Crossed(outline)).IfNone(0u),
             filter = inset.Filter.Match(Some: filter => filter switch {
                 SKFilterMode.Nearest => rhino_inset_filter.nearest,
@@ -726,17 +727,17 @@ internal sealed unsafe class DisplayList {
                 || model.CameraPlane.Exists(static plane => !plane.IsValid) || model.CameraPlane.IsSome && model.Fit.IsSome
                 || model.Section.Exists(static plane => !plane.IsValid) || model.Sections.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
                 || model.Layers.Exists(static layer => layer.Mode.Exists(static id => id == Guid.Empty) || layer.Objects.Exists(static id => id == Guid.Empty))
-                || !model.Geometry.ForAll(IsInsetGeometry) || !model.Layers.ForAll(static layer => layer.Geometry.ForAll(IsInsetGeometry))
+                || !model.PreviewGeometry.ForAll(IsInsetGeometry) || !model.Layers.ForAll(static layer => layer.PreviewGeometry.ForAll(IsInsetGeometry))
                 => Failing(Fault.Of(RhinoReason.Invalid, model), frame),
             Primitive.Inset.Model model => frame with {
                 viewport = model.Viewport.IfNone(Guid.Empty),
                 mode = model.Mode.IfNone(Guid.Empty),
                 objects = _objects.Add(model.Objects.AsSpan()),
-                geometry = _insetGeometry.Add(model.Geometry, Crossed),
+                geometry = _insetGeometry.Add(model.PreviewGeometry, Crossed),
                 camera_axes = Lowered(model.CameraPlane.ToSeq().Bind(static plane => Seq((Point3d)plane.XAxis, (Point3d)plane.YAxis)), At),
-                layers = _insetLayers.Add(model.Layers.Filter(static layer => !layer.Objects.IsEmpty || !layer.Geometry.IsEmpty), layer => new rhino_inset_layer {
+                layers = _insetLayers.Add(model.Layers.Filter(static layer => !layer.Objects.IsEmpty || !layer.PreviewGeometry.IsEmpty), layer => new rhino_inset_layer {
                     objects = _objects.Add(layer.Objects.AsSpan()),
-                    geometry = _insetGeometry.Add(layer.Geometry, Crossed),
+                    geometry = _insetGeometry.Add(layer.PreviewGeometry, Crossed),
                     mode = layer.Mode.IfNone(Guid.Empty),
                     ink = layer.Ink.Map(ink => Colors(ink, environment, floor: 0d, opaque: true).Shown).IfNone(default(rhino_color)),
                 }),

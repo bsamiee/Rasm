@@ -28,20 +28,32 @@ extension HUDPipelineRegistry.Entry {
         let device = try MetalDevice.current
         let pipeline = try await HUDPipelineRegistry.shared.entry(for: pass, pixelFormat: .bgra8Unorm, device: device, reflection: [.bindingInfo, .bufferTypeInfo]).completed()
         let reflection = try #require(pipeline.reflection)
+        let vertex = reflection.vertexBindings
         let fragment = reflection.fragmentBindings
         switch pass {
-        case .radialMenu: try fragment.expectBuffer(RadialMenuUniforms.self, at: 0)
+        case .radialMenu:
+            try vertex.expectBuffer(RadialMenuUniforms.self, at: 0)
+            try fragment.expectBuffer(RadialMenuUniforms.self, at: 0)
         case .zoneQuad, .zoneField:
+            try vertex.expectBuffer(ZonePassUniforms.self, at: 0)
+            try vertex.expectBuffer(ZoneInstance.self, at: 1)
             try fragment.expectBuffer(ZonePassUniforms.self, at: 0)
             try fragment.expectBuffer(ZoneInstance.self, at: 1)
         case .tilingGuide:
-            try reflection.vertexBindings.expectBuffer(ZonePassUniforms.self, at: 0)
-            try fragment.expectBuffer(TilingGuideInstance.self, at: 1)
+            let fields: [PartialKeyPath<TilingGuideInstance>] = [\.bounds, \.primaryColor, \.secondaryColor, \.pointer, \.lineWidth, \.centerRatio, \.cornerRadius, \.progress, \.kind, \.activeSector]
+            try vertex.expectBuffer(ZonePassUniforms.self, at: 0)
+            try vertex.expectBuffer(TilingGuideInstance.self, at: 1, fields: fields)
+            try fragment.expectBuffer(TilingGuideInstance.self, at: 1, fields: fields)
         case .focusBorder:
-            try fragment.expectBuffer(FocusBorderUniforms.self, at: 0)
+            let fields: [PartialKeyPath<FocusBorderUniforms>] = [\.viewport, \.time, \.hdrBoost, \.railWidth, \.sheenWidth, \.style, \.flags, \.phase, \.rampCount, \.dash]
+            try vertex.expectBuffer(FocusBorderUniforms.self, at: 0, fields: fields)
+            try fragment.expectBuffer(FocusBorderUniforms.self, at: 0, fields: fields)
+            try vertex.expectBuffer(FocusBorderInstance.self, at: 1)
             try fragment.expectBuffer(FocusBorderInstance.self, at: 1)
             try fragment.expectBuffer(SIMD4<Float>.self, at: 2)
         case .windowProxy:
+            try vertex.expectBuffer(WindowProxyUniforms.self, at: 0)
+            try vertex.expectBuffer(WindowProxyInstance.self, at: 1)
             try fragment.expectBuffer(WindowProxyUniforms.self, at: 0)
             try fragment.expectBuffer(WindowProxyInstance.self, at: 1)
         }

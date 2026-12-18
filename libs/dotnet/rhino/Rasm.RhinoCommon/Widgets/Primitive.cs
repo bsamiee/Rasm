@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Widgets;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record InsetLayer(Seq<Guid> Objects) {
-    public Seq<GeometryBase> Geometry { get; init; }
+    public Seq<GeometryBase> PreviewGeometry { get; init; }
     public Option<Guid> Mode { get; init; }
     public Option<ColorBinding> Ink { get; init; }
 }
@@ -200,6 +200,7 @@ public closed record Primitive {
     }
 
     public closed record Inset(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Primitive {
+        public Option<ScalarPoint> Anchor { get; init; }
         public Seq<LabelPlace> Places { get; init; }
 
         public Option<SKFilterMode> Filter { get; init; }
@@ -211,7 +212,7 @@ public closed record Primitive {
             public Option<Plane> CameraPlane { get; init; }
             public Option<Guid> Mode { get; init; }
             public Seq<Guid> Objects { get; init; }
-            public Seq<GeometryBase> Geometry { get; init; }
+            public Seq<GeometryBase> PreviewGeometry { get; init; }
             public bool Selection { get; init; }
             public Seq<InsetLayer> Layers { get; init; }
             public Option<Plane> Section { get; init; }
@@ -259,7 +260,7 @@ public closed record Primitive {
             Label { At: var at } => [at.Value(scope)],
             Field surface => toSeq(new Rectangle3d(surface.Plane, surface.Bounds.X, surface.Bounds.Y).ToPolyline()),
             Burst burst => [burst.At.Value(scope)],
-            Inset inset => [inset.Center.Value(scope)],
+            Inset inset => [inset.Anchor.IfNone(inset.Center).Value(scope)],
             Painting { At: var at } => [at.Value(scope)],
             Image { At: var at } => [at.Value(scope)],
             Grip { At: var at } => [at.Value(scope)],

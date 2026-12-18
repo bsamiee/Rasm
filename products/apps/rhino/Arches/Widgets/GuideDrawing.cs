@@ -5,10 +5,6 @@ using Rasm.Geometry;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Media;
-using Rasm.UI.Styling;
-using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Wacton.Unicolour;
@@ -36,7 +32,10 @@ internal static class GuideDrawing {
             color.With(new ColorModifier.Adjust(ColorChannel.Alpha, light)),
             color.With(new ColorModifier.Adjust(ColorChannel.Alpha, dark))));
 
-    private static readonly WidgetStyle s_ink = new() { Stroke = Some<WidgetPaint>(Ink), Ink = Some<WidgetPaint>(Ink), HaloWidth = 0d, Reveal = WidgetReveal.Always };
+    private static readonly WidgetStyle s_ink = new() {
+        Stroke = Some<WidgetPaint>(Ink), Ink = Some<WidgetPaint>(Ink), HaloWidth = 0d, Depth = WidgetDepth.XRay,
+        OccludedOpacity = 0.28d, OccludedDash = Mark.Drawn, Reveal = WidgetReveal.Always,
+    };
     private static readonly WidgetStyle s_struck = s_ink with { Width = Some<Scalar>(1.55d) };
     private static readonly WidgetStyle s_enclosing = s_ink with { Width = Some<Scalar>(1d), Dash = Mark.Drawn, Opacity = Some<Scalar>(0.64d) };
     private static readonly Seq<ColorBinding> s_compass = [

@@ -200,12 +200,15 @@ public sealed record Handle(WidgetPart Grip) {
 
     private Widget Railed
         => Grip.Input switch {
-            PartInput.Hold { Drag: var drag } => Ruled(drag.Motions
-                .Map((motion, index) => (Motion: motion, Outer: Grip.Motions
-                    .Filter(held => !drag.Motions.Exists(moved => ReferenceEquals(moved, held))).Strict() + drag.Motions.Take(index)))
-                .Choose(row => Handles.Traced(this, row.Motion, row.Outer))),
+            PartInput.Hold { Drag: var drag } => Ruled(Tracks(drag)),
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => Grip,
         };
+
+    private Seq<Track> Tracks(Drag drag) {
+        Seq<Motion> parent = Grip.Motions.Filter(held => !drag.Motions.Exists(moved => ReferenceEquals(moved, held))).Strict();
+        return drag.Motions.Map((motion, index) => Handles.Traced(this, motion, parent + drag.Motions.Take(index)))
+            .Choose(static track => track).Strict();
+    }
 
     private Widget Ruled(Seq<Track> tracks)
         => new([
@@ -304,7 +307,9 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
 
     public Scalar Side => Row.Scale.Signed ? (Value < 0d).Choose(-1d, 1d) : 1d;
 
-    public Seq<Landmark> Landmarks => Row.Scale.Landmarks;
+    public Seq<Landmark> Landmarks { get; } = Row.Scale.Landmarks.Strict();
+
+    private Seq<Landmark> Labeled { get; } = toSeq(Row.Scale.Landmarks.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At)).Strict();
 
     private Scalar Size => Value * Side;
 
@@ -356,9 +361,8 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
         Readout limits = Passed.Fold(new Readout(), (held, end) => held + (new Readout(end.Limit.Refusal
                 .Map(static error => (ReadoutRun)new ReadoutRun.Text($"\n{error.Message}") { Accent = 1d }).ToSeq())
             + new Readout(new ReadoutRun.Text($"\n{LocalText.Of("Limit").Local}  "), new ReadoutRun.Value(end.Limit.At * Side, Row.Format))).Shown(end.When));
-        Seq<Landmark> named = toSeq(Landmarks.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At));
-        Readout caught = named.Fold(new Readout(), (held, mark) => held + ((Readout)$"\n{mark.Title}").Shown(Stands(mark)));
-        return heading + limits + (caught + follows.Shown(1d - named.Fold((Scalar)0d, (any, mark) => any.Max(Stands(mark))))).Shown(1d - refused);
+        Readout caught = Labeled.Fold(new Readout(), (held, mark) => held + ((Readout)$"\n{mark.Title}").Shown(Stands(mark)));
+        return heading + limits + (caught + follows.Shown(1d - Labeled.Fold((Scalar)0d, (any, mark) => any.Max(Stands(mark))))).Shown(1d - refused);
     }
 
     public Scalar Stands(Landmark mark) => Size.Is(mark.At);
@@ -373,7 +377,8 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
 
     public Seq<Landmark> Nearest(int count) {
         Option<double> held = BoundComponents.For(Motion.By).ToOption().Bind(codec => codec.Values(Motion.By).Head);
-        return toSeq(Landmarks.OrderBy(mark => held.Map(value => double.Abs(double.Abs(value) - mark.At)).IfNone(mark.At)).Take(count)).Strict();
+        return toSeq(Labeled.OrderBy(mark => held.Map(value => double.Abs((Row.Scale.Signed ? double.Abs(value) : value) - mark.At)).IfNone(mark.At))
+            .Take(count)).Strict();
     }
 
     public Option<Seq<Primitive>> Named(IEnumerable<Landmark> marks, Func<Landmark, Scalar> when, int priority, double most)
@@ -717,7 +722,9 @@ public static class Handles {
             Bar = (at, half) => Barred(rail, row, at, half),
             Place = rail.Place,
             Whole = Some((rail.From, rail.To)),
-            Ticks = Some<Primitive>(new Primitive.Ruler(rail, Graded(row, graduations)) { Ends = false }),
+            Ticks = Some<Primitive>(new Primitive.Ruler(rail, Graded(row, graduations)) {
+                Ends = false, SnapTo = motion.Spans.IsEmpty ? Some(motion.By) : None,
+            }),
         };
 
     private static Track Turned(WidgetPart grip, Motion motion, ComponentRow row, Seq<Motion> outer, Plane plane, ScalarPoint center, Seq<Graduation> graduations) {

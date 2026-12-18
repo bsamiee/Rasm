@@ -358,6 +358,7 @@ struct Evaluation {
     std::vector<Placement> placements;
     std::vector<Primitive_cache> built{};
     std::vector<Primitive_cache> ghosted{};
+    std::vector<std::pair<double, std::uint32_t>> surface_order{};
     std::vector<std::array<std::optional<Rail_track>, magic_enum::enum_count<Source>()>> tracks{};
     std::vector<std::optional<Text>> readouts{};
     std::vector<Candidate> candidates{};

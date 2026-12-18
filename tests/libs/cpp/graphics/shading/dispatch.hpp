@@ -51,8 +51,12 @@ auto run_probe(const Compute_harness& harness, std::string_view entry, std::size
         }};
     };
     const auto steps = std::views::indices(passes) | std::views::transform(pass_of) | std::ranges::to<std::vector>();
-    const auto laid = checked(harness.run(steps).and_then([&](const auto&) { return harness.read<Output>(output); }));
-    return std::views::indices(laid.size()) | std::views::transform([&](std::size_t at) { return laid[((at % passes) * count) + (at / passes)]; }) | std::ranges::to<std::vector>();
+    auto laid = checked(harness.run(steps).and_then([&](const auto&) { return harness.read<Output>(output); }));
+    if constexpr (passes == 1UZ) {
+        return laid;
+    } else {
+        return std::views::indices(laid.size()) | std::views::transform([&](std::size_t at) { return laid[((at % passes) * count) + (at / passes)]; }) | std::ranges::to<std::vector>();
+    }
 }
 
 template <typename Output, auto Cases = std::array<std::uint32_t, 0>{}>

@@ -1,28 +1,125 @@
 internal import AppKit
+internal import CoreGraphics
 internal import CoreText
 internal import CustomDump
 internal import Foundation
+internal import QuartzCore
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+private final class AppearanceSampleView: NSView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_: NSRect) {
+        let bounds = self.bounds
+        NSColor.textColor.setFill()
+        NSBezierPath.fill(CGRect(origin: bounds.origin, size: CGSize(width: bounds.width / 2, height: bounds.height / 2)))
+    }
+}
+
+private struct AppearanceSample: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let appKitScheme = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua])
+        HStack(spacing: 0) {
+            Rectangle().fill(appKitScheme == .darkAqua ? .white : .black)
+            Rectangle().fill(colorScheme == .dark ? .white : .black)
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct LayoutsAndFeedbackTests {
-    @MainActor @Test func layoutThatFitsSelectsHorizontalWhenWideAndFallsBackWhenNarrow() {
+    @MainActor @Test(arguments: [(CGFloat(248), CGFloat(24)), (247, 52)]) func layoutThatFitsChangesOrientationAtItsMinimumWidth(width: CGFloat, height: CGFloat) {
         let adaptive = LayoutThatFits(in: .horizontal, HStackLayout(spacing: 8), VStackLayout(alignment: .leading, spacing: 4)) {
             Color.clear.frame(width: 120, height: 24)
             Color.clear.frame(width: 120, height: 24)
         }
 
-        let renderer = ViewRendering()
-        let wideHost = renderer.host(adaptive.frame(width: 300))
-        let narrowHost = renderer.host(adaptive.frame(width: 150))
+        let host = ViewRendering().host(adaptive.frame(width: width))
+        #expect(host.bounds.size == CGSize(width: width, height: height))
+    }
 
-        expectNoDifference(wideHost.fittingSize.height, 24)
-        expectNoDifference(narrowHost.fittingSize.height, 52)
+    @MainActor @Test(arguments: [ColorScheme.light, .dark]) func appKitCapturePreservesFlippedBoundsAppearanceAndTransparency(scheme: ColorScheme) throws {
+        let size = CGSize(width: 17.25, height: 11.5)
+        let host = AppearanceSampleView(frame: CGRect(x: 2, y: 5, width: 40, height: 20))
+        host.bounds = CGRect(origin: CGPoint(x: 7, y: 3), size: size)
+        host.appearance = try #require(NSAppearance(named: scheme == .dark ? .darkAqua : .aqua))
+        let child = NSView(frame: CGRect(x: host.bounds.midX, y: host.bounds.midY, width: size.width / 2, height: size.height / 2))
+        child.wantsLayer = true
+        child.layer?.backgroundColor = NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 0.5).cgColor
+        host.addSubview(child)
+
+        let previousContext = NSGraphicsContext.current
+        let image = try ViewRendering(scale: 1.5).image(of: host)
+        #expect(NSGraphicsContext.current === previousContext)
+        let raster = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let bitmap = NSBitmapImageRep(cgImage: try #require(raster))
+        #expect(image.size == host.bounds.size)
+        #expect(bitmap.pixelsWide == 26)
+        #expect(bitmap.pixelsHigh == 18)
+
+        let textPixel = try #require(bitmap.colorAt(x: 6, y: 4)?.usingColorSpace(.sRGB))
+        let clearPixel = try #require(bitmap.colorAt(x: 6, y: 13))
+        let childPixel = try #require(bitmap.colorAt(x: 19, y: 13)?.usingColorSpace(.sRGB))
+        #expect(textPixel.alphaComponent == 1)
+        #expect((textPixel.redComponent > 0.5) == (scheme == .dark))
+        #expect(clearPixel.alphaComponent == 0)
+        #expect(childPixel.blueComponent > childPixel.greenComponent + childPixel.redComponent)
+        #expect(abs(childPixel.alphaComponent - 0.5) <= 1 / CGFloat(UInt8.max))
+    }
+
+    @MainActor @Test(arguments: [(CGFloat(0.5), 9, 6), (1.5, 26, 18), (3, 52, 35)], [ColorScheme.light, .dark]) func swiftUICaptureScopesAppKitAndSwiftUIAppearance(
+        resolution: (scale: CGFloat, width: Int, height: Int), scheme: ColorScheme
+    ) throws {
+        let size = CGSize(width: 17.25, height: 11.5)
+        let rendering = ViewRendering(scale: resolution.scale, colorScheme: scheme)
+        let ambient = try #require(NSAppearance(named: scheme == .dark ? .aqua : .darkAqua))
+        var capture: Result<NSImage, any Error>?
+        ambient.performAsCurrentDrawingAppearance {
+            capture = Result { try rendering.image(of: AppearanceSample(), size: size) }
+            #expect(NSAppearance.currentDrawing().name == ambient.name)
+        }
+
+        let image = try #require(capture).get()
+        let raster = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let bitmap = NSBitmapImageRep(cgImage: try #require(raster))
+        #expect(image.size == size)
+        #expect(bitmap.pixelsWide == resolution.width)
+        #expect(bitmap.pixelsHigh == resolution.height)
+
+        let centerY = bitmap.pixelsHigh / 2
+        let appKitPixel = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 4, y: centerY)?.usingColorSpace(.sRGB))
+        let swiftUIPixel = try #require(bitmap.colorAt(x: bitmap.pixelsWide * 3 / 4, y: centerY)?.usingColorSpace(.sRGB))
+        #expect(appKitPixel.alphaComponent == 1)
+        #expect(swiftUIPixel.alphaComponent == 1)
+        #expect((appKitPixel.redComponent > 0.5) == (scheme == .dark))
+        #expect((swiftUIPixel.redComponent > 0.5) == (scheme == .dark))
+    }
+
+    @MainActor @Test func swiftUICaptureKeepsTheIntrinsicPointSize() throws {
+        let size = CGSize(width: 13.25, height: 7.5)
+        let image = try ViewRendering(scale: 0.75).image(of: Color.blue.frame(width: size.width, height: size.height))
+        let representation = unsafe image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let raster = try #require(representation)
+        #expect(image.size == size)
+        #expect(raster.width == 10)
+        #expect(raster.height == 6)
+    }
+
+    @MainActor @Test(arguments: [CGSize(width: 0, height: 12), CGSize(width: 1 << 32, height: 1 << 31)]) func captureRejectsUnrepresentableBounds(size: CGSize) {
+        let renderer = ViewRendering(scale: 1)
+        let bounds = CGRect(origin: .zero, size: size)
+        let error = ViewRendering.CaptureError.invalidBounds(bounds, scale: 1)
+        #expect(throws: error) { try renderer.image(of: Color.blue, size: size) }
+        #expect(throws: error) { try renderer.image(of: NSView(frame: bounds)) }
     }
 
     @MainActor @Test func alignedColumnsShareWidthsAcrossIndependentRows() {

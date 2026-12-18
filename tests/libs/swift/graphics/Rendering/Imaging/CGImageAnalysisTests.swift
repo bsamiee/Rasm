@@ -14,6 +14,39 @@ struct CGImageAnalysisTests {
         (16, .init(alpha: .premultipliedLast, byteOrder: .order16Little))
     ]
 
+    @Test func readsPremultipliedRGBAFromPaddedBGRARows() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let bytes = Data([
+            0x10, 0x20, 0x30, 0x80, 0x81, 0x21, 0x11, 0xFF, 0, 0, 0, 0, 0xDE, 0xAD, 0xBE, 0xEF,
+            0x09, 0x08, 0x07, 0x7F, 0x17, 0x19, 0x13, 0x45, 0x86, 0x74, 0x90, 0xA0, 0xEF, 0xBE, 0xAD, 0xDE
+        ])
+        let provider = try #require(CGDataProvider(data: bytes as CFData))
+        let image = try #require(
+            unsafe CGImage(
+                width: 3, height: 2, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 16, space: space, bitmapInfo: .init(alpha: .premultipliedFirst, byteOrder: .order32Little),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let raster = try image.premultipliedRGBA8(in: CGColorSpace.sRGB)
+        expectNoDifference(raster.pixels, [
+            SIMD4(0x30, 0x20, 0x10, 0x80), SIMD4(0x11, 0x21, 0x81, 0xFF), .zero,
+            SIMD4(0x07, 0x08, 0x09, 0x7F), SIMD4(0x13, 0x19, 0x17, 0x45), SIMD4(0x90, 0x74, 0x86, 0xA0)
+        ])
+        expectNoDifference(raster[0, 1], SIMD4(0x07, 0x08, 0x09, 0x7F))
+        #expect(throws: CGImageFixtureError.nonRGBColorSpace(name: CGColorSpace.genericGrayGamma2_2 as String)) {
+            _ = try image.premultipliedRGBA8(in: CGColorSpace.genericGrayGamma2_2)
+        }
+    }
+
+    @Test func drawsUnevenBandsInQuartzCoordinates() throws {
+        let image = try CGImage.grayscaleBands(3, width: 2, height: 5)
+        let raster = try image.premultipliedRGBA8(in: CGColorSpace.sRGB)
+        let white = SIMD4<UInt8>(255, 255, 255, 255)
+        let gray = SIMD4<UInt8>(128, 128, 128, 255)
+        let black = SIMD4<UInt8>(0, 0, 0, 255)
+        expectNoDifference(raster.pixels, [white, white, white, white, gray, gray, gray, gray, black, black])
+        #expect(throws: CGImageFixtureError.invalidBandCount(count: 6, height: 5)) { _ = try CGImage.grayscaleBands(6, width: 2, height: 5) }
+        #expect(throws: CGImageFixtureError.invalidDimensions(width: 0, height: 5)) { _ = try CGImage.bitmap(width: 0, height: 5) }
+    }
+
     @Test(arguments: layouts) func distinguishesNewTailPixelsFromOngoingChanges(depth: Int, bitmap: CGBitmapInfo) throws {
         func frame(tail: CGColor) throws -> CGImage {
             try CGImage.bitmap(width: 17, height: 33, colorSpace: CGColorSpace.displayP3, bitmapInfo: bitmap, bitsPerComponent: depth, fill: .black) { context in

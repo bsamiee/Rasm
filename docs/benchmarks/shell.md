@@ -6,10 +6,10 @@ Project `@rasm/bench-commands` measures published commands and agent hooks as wh
 
 ```text
 tests/benchmarks/shell/commands/
-├── package.json   # measured toolchains in metadata.technologies
-├── cli.ts         # runBenchmarks over its suites, exported modes
-├── suites.ts      # rows: argv, prepare, input, runs, verify
-└── inputs/        # recorded protocol and hook messages
+├── package.json  # Measured toolchains in metadata.technologies
+├── cli.ts        # runBenchmarks over its suites, exported modes
+├── suites.ts     # Rows: argv, prepare, input, runs, verify
+└── inputs/       # Recorded protocol and hook messages
 ```
 
 - `@rasm/bench/runner` compares suites with the merge base, and `@rasm/bench/subprocess` measures rows in a scratch folder under a fixed environment
@@ -36,7 +36,6 @@ Rejected tools:
 ## [03]-[BREAKS]
 
 Each row names the production change that turns it red and the metric that change moves:
-
-- `foundry/version`, `foundry/help`: import-time work added to the `rasm-foundry` console script (a module imported at top level, commands built eagerly) (`wall_ns`, `resident_peak_bytes`)
-- `derang/initialize`, `derang/tools-list`: startup work added to `derang` before it answers (eager indexing, tool schemas built per request) (`wall_ns`, `instructions`, `resident_peak_bytes`)
+- `foundry/version`, `foundry/help`: import-time work added to the `rasm-foundry` script (top-level imports, eager commands) (`wall_ns`)
+- `derang/initialize`, `derang/tools-list`: startup work before `derang` answers (eager indexing, per-request schemas) (`wall_ns`)
 - `orchestrate-guard/pre-invocation`: imports or file reads added to the hot path of `orchestrate_guard.py` (`wall_ns`, `resident_peak_bytes`)

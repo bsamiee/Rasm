@@ -15,7 +15,6 @@
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
-#include "rhino/interactive/scene/model.hpp"
 #include "rhino/session/display.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
@@ -66,20 +65,14 @@ struct Values_case {
 
 constexpr auto reverse_parent_of(std::uint32_t part, std::uint32_t count) noexcept -> std::uint32_t { return count - 1U - (((count - 2U) - part) / 2U); }
 
-auto bounds_of(rhino_session& session, rhino_handle list) -> ON_BoundingBox {
+auto bounds_of(rhino_session* session, rhino_handle list) -> ON_BoundingBox {
     rhino_bounding_box bounds{};
-    return rhino_display_list_bounds_read(&session, list, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
+    return rhino_display_list_bounds_read(session, list, &bounds) == rhino_status_done ? std::bit_cast<ON_BoundingBox>(bounds) : ON_BoundingBox::EmptyBoundingBox;
 }
 
 auto lifted(Display_list list) -> Display_list {
     std::ranges::for_each(list.parts, [](rhino_part& part) static { part.origin.y.constant += lift; });
     return list;
-}
-
-auto valid_topological_order(std::span<const std::uint32_t> order, std::uint32_t count) -> bool {
-    const auto position = [order](std::uint32_t part) { return std::ranges::find(order, part) - order.begin(); };
-    return std::ranges::is_permutation(order, std::views::indices(count))
-           && std::ranges::all_of(std::views::indices(count - 1U), [&](std::uint32_t part) { return position(reverse_parent_of(part, count)) < position(part); });
 }
 
 auto shared_scale(std::uint32_t slot) noexcept -> double { return 0.45 + (0.02 * static_cast<double>(slot)); }
@@ -174,15 +167,18 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
 [[gnu::aligned(128)]] auto display_list_define(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
+    const auto components = std::views::indices(count) | std::views::transform([&](std::uint32_t) { return static_cast<std::uint32_t>(lcg.next_index(list_components)); })
+                            | std::ranges::to<std::vector>();
     const auto fixture = display_list_of(
         count,
         list_components,
         lcg,
         [&](std::uint32_t part) -> std::vector<rhino_operation> {
-            const auto component = static_cast<std::uint32_t>(lcg.next_index(list_components));
             return part + 1U == count
                        ? std::vector{constant(1.0)}
-                       : std::vector{operation(rhino_operation_kind_placed, reverse_parent_of(part, count)), operation(rhino_operation_kind_component, component), operation(rhino_operation_kind_add)};
+                       : std::vector{
+                             operation(rhino_operation_kind_placed, reverse_parent_of(part, count)), operation(rhino_operation_kind_component, components[part]), operation(rhino_operation_kind_add)
+                         };
         },
         [&](std::uint32_t) {
             const double outer = 2.5 + (lcg.next_unit() * 4.0);
@@ -191,16 +187,26 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
     const auto moved = lifted(fixture);
     const Define_specs specs{.base = fixture.spec(), .moved = moved.spec()};
     const double expected_max_z = std::ranges::max(fixture.parts | std::views::transform([](const rhino_part& part) static { return part.origin.z.constant; }));
-    with_list(state, fixture, [&](rhino_session& session, rhino_handle list, rhino::interactive::scene::List& held) {
+    with_registered_list(state, fixture, [&](rhino_session* session, rhino_handle list) {
+        const auto center_x = [&](this const auto& placed, std::uint32_t part) -> double {
+            return part + 1U == count ? 1.0 : placed(reverse_parent_of(part, count)) + fixture.values[components[part]];
+        };
+        const auto expected_max_x = std::ranges::max(std::views::indices(count) | std::views::transform([&](std::uint32_t part) {
+            const rhino_sector& sector = fixture.primitives[part].data.sector;
+            const ON_Plane plane{ON_3dPoint{center_x(part), 0.0, 0.0}, std::bit_cast<ON_3dVector>(sector.plane.xaxis), std::bit_cast<ON_3dVector>(sector.plane.yaxis)};
+            const auto end_x = [&](double radius) { return ON_Arc{plane, radius, sector.to.constant}.BoundingBox().Max().x; };
+            return std::max(end_x(sector.inner.constant), end_x(sector.outer.constant));
+        }));
         const auto original = bounds_of(session, list);
         const auto defined = measure_batch(
-            state, 2, [&] { return rhino_display_list_define(&session, list, &specs.base) == rhino_status_done && rhino_display_list_define(&session, list, &specs.moved) == rhino_status_done; });
+            state, 2, [&] { return rhino_display_list_define(session, list, &specs.base) == rhino_status_done && rhino_display_list_define(session, list, &specs.moved) == rhino_status_done; });
         const auto current = bounds_of(session, list);
         const double tolerance = ON_SQRT_EPSILON * (original.Diagonal().Length() + lift + 1.0);
         verify_oracle(state,
-            defined && held.rows->stack == 2U && held.rows->valued.frames.size() == count && valid_topological_order(held.rows->defined.frames, count) && original.IsValid() && current.IsValid()
+            defined && original.IsValid() && current.IsValid()
                 && current.m_min.DistanceTo(original.m_min + ON_3dVector{0.0, lift, 0.0}) <= tolerance && current.m_max.DistanceTo(original.m_max + ON_3dVector{0.0, lift, 0.0}) <= tolerance,
-            "display-list redefinition violated topological ordering or lifted extents");
+            "display-list redefinition did not lift the complete bounds");
+        verify_oracle(state, expected_max_x, current.m_max.x, tolerance);
         verify_oracle(state, expected_max_z, current.m_max.z, tolerance);
         processed(state, count, count * (sizeof(rhino_part) + sizeof(rhino_primitive)) + fixture.operations.size() * sizeof(rhino_operation));
     });
@@ -210,11 +216,11 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
     const Values_case scenario = values_case_of(count, kind, lcg);
-    with_list(state, scenario.fixture, [&](rhino_session& session, rhino_handle list, rhino::interactive::scene::List&) {
+    with_registered_list(state, scenario.fixture, [&](rhino_session* session, rhino_handle list) {
         const auto warmed = bounds_of(session, list);
         verify_oracle(state, warmed.IsValid(), "could not evaluate initial display-list bounds");
         const auto frame = [&](const std::vector<double>& values) {
-            const bool changed = rhino_display_list_values_set(&session, list, 0U, values.data(), values.size(), {}) == rhino_status_done;
+            const bool changed = rhino_display_list_values_set(session, list, 0U, values.data(), values.size(), {}) == rhino_status_done;
             return changed ? bounds_of(session, list) : ON_BoundingBox::EmptyBoundingBox;
         };
         const Bounds_pair last = measure_batch(state, 2, [&] { return Bounds_pair{.updated = frame(scenario.targets), .restored = frame(scenario.fixture.values)}; });

@@ -50,8 +50,15 @@ public sealed record FrustumWindow(double Left, double Right, double Bottom, dou
         double near = double.Lerp(Near, end.Near, share);
         double from = perspective ? near / Near : 1d;
         double to = perspective ? near / end.Near : 1d;
-        return new(double.Lerp(Left * from, end.Left * to, share), double.Lerp(Right * from, end.Right * to, share),
-            double.Lerp(Bottom * from, end.Bottom * to, share), double.Lerp(Top * from, end.Top * to, share), near, double.Lerp(Far, end.Far, share));
+        double x = double.Lerp(CenterX * from, end.CenterX * to, share);
+        double y = double.Lerp(CenterY * from, end.CenterY * to, share);
+        double width = Blend(Width * from, end.Width * to) / 2d;
+        double height = Blend(Height * from, end.Height * to) / 2d;
+        return new(x - width, x + width, y - height, y + height, near, double.Lerp(Far, end.Far, share));
+
+        double Blend(double first, double last) => perspective
+            ? double.Exp(double.Lerp(double.Log(first), double.Log(last), share))
+            : double.Lerp(first, last, share);
     }
 
     internal double HorizontalRadius => double.Max(Right, -Left);
@@ -77,6 +84,13 @@ public sealed record FocalBlur(ViewInfoFocalBlurModes Mode, double Distance, dou
 
     internal void Write(ViewInfo view) => (view.FocalBlurMode, view.FocalBlurDistance, view.FocalBlurAperture, view.FocalBlurJitter, view.FocalBlurSampleCount)
         = (Mode, Distance, Aperture, Jitter, Samples);
+
+    internal FocalBlur Toward(FocalBlur end, double share)
+        => Mode == ViewInfoFocalBlurModes.Manual && end.Mode == Mode ? this with {
+            Distance = double.Lerp(Distance, end.Distance, share),
+            Aperture = double.Lerp(Aperture, end.Aperture, share),
+            Jitter = double.Lerp(Jitter, end.Jitter, share),
+        } : this;
 }
 
 public sealed record CameraFrustum {
@@ -165,13 +179,19 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
     // --- [TRANSFORMS]
 
     public Fin<Transform> Map(CoordinateSystem source, CoordinateSystem destination)
-        => Projection().Bind(camera => {
-            using (camera)
-                return camera.GetXform(source, destination) switch {
-                    { IsValid: true } transform => Fin.Succ(transform),
-                    _ => Fault.Of(RhinoReason.Declined, (source, destination)),
-                };
-        });
+        => (source, destination) switch {
+            (CoordinateSystem.Camera, CoordinateSystem.World) when Pose.Frame.IsValid
+                => Transform.PlaneToPlane(Plane.WorldXY, Pose.Frame),
+            (CoordinateSystem.World, CoordinateSystem.Camera) when Pose.Frame.IsValid
+                => Transform.PlaneToPlane(Pose.Frame, Plane.WorldXY),
+            _ => Projection().Bind(camera => {
+                using (camera)
+                    return camera.GetXform(source, destination) switch {
+                        { IsValid: true } transform => Fin.Succ(transform),
+                        _ => Fault.Of(RhinoReason.Declined, (source, destination)),
+                    };
+            }),
+        };
 
     public double TargetDepth => -Pose.Frame.DistanceTo(Pose.Target);
 
@@ -248,8 +268,10 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         return progress => progress switch {
             0d => this,
             1d => end,
-            > 0d and < 1d => at(progress).Bind(pose => (end with { Pose = pose })
-                .Reframed(blend ? Window.Between(end.Window, progress, perspective) : end.Window)),
+            > 0d and < 1d => at(progress).Bind(pose => (end with {
+                Pose = pose,
+                Blur = Blur.Map(blur => end.Blur.Fold(blur, (opening, closing) => opening.Toward(closing, progress))),
+            }).Reframed(blend ? Window.Between(end.Window, progress, perspective) : end.Window)),
             _ => Fault.Of(RhinoReason.OutOfRange, progress),
         };
     }
@@ -444,7 +466,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
                     >> row.Commit).OnMainThread)
             select value).Bracket();
 
-    private static void Focus(RhinoViewport viewport, FocalBlur blur) {
+    internal static void Focus(RhinoViewport viewport, FocalBlur blur) {
         using ViewInfo view = new(viewport);
         blur.Write(view);
     }

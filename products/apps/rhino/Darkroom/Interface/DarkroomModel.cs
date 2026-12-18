@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -106,10 +107,10 @@ internal static class DarkroomModel {
                 PictureTool.Layers or PictureTool.Strip => Widget.Empty,
                 PictureTool.Light => LightPoint.Of(room, frame, view.Spot),
                 PictureTool.Part or PictureTool.Vary => handles,
-                PictureTool.HuePick pick => Hue(room, frame.Camera.Sheet, pick.Effect),
+                PictureTool.HuePick pick => Hue(room, frame, pick),
                 PictureTool.Compare compare => kind is PictureKind.Keyed ? Compare(room, frame.Camera.Sheet, compare) : Widget.Empty,
                 PictureTool.Frame framing => Frame(room, frame.Camera, framing),
-                PictureTool.Stops => Levels(room, frame.Camera.Sheet),
+                PictureTool.Stops => Levels(room, frame.Camera.Sheet) + WaveformGuide(state.View, frame.Camera.Sheet),
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
                     state.OwnerName(id), s_white, None))),
             }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty) + Brackets(room, frame));
@@ -133,6 +134,13 @@ internal static class DarkroomModel {
             }));
     }
 
+    private static Widget WaveformGuide(DarkroomView view, Rectangle3d sheet)
+        => view.ScopeColumn.Filter(_ => view.Scope == ScopeKind.Waveform).Map<Widget>(column =>
+            new WidgetPart(new Primitive.Path(sheet.PointAt((float)column, 0d), sheet.PointAt((float)column, 1d))) {
+                Role = WidgetRole.Guide,
+                Style = new WidgetStyle { Stroke = Some(s_white), Reveal = WidgetReveal.Always, OccludedOpacity = 1d },
+            }).IfNone(Widget.Empty);
+
     private static Widget Prints(DarkroomState state, PictureCache cache)
         => new(state.Queue.Entries.Filter(entry => entry.Id != state.Picture.SourceId && state.Run.Kept.Exists(id => id == entry.Id))
             .Choose(entry => state.Picture.Prints.Find(entry.Id).Map(camera => {
@@ -154,17 +162,36 @@ internal static class DarkroomModel {
             Style = new WidgetStyle { Fill = Some(s_clear), Stroke = Some(s_clear) },
         };
 
-    private static Widget Hue(WidgetState<DarkroomState> room, Rectangle3d sheet, Guid id)
-        => (from session in room.Session
-            from at in session.Spot.Bind(room.Value.Picture.Projected)
-            from sample in room.Value.Picture.Sample(at)
-            let rgb = sample.Color.RgbLinear
-            from effect in room.Value.Stack.Find(id)
-            let light = new Vector3((float)rgb.R, (float)rgb.G, (float)rgb.B)
-            from changed in EffectRows.AppliedHue(effect, light).ToOption()
-            let replace = new EffectEdit.Replace(changed)
-            let name = DarkroomWords.Undo(replace, room.Value.Stack, room.Document, RhinoQuantities.Of(room.Document))
-            select Surface(sheet, room.Press(name, state => state.Stack.Applied(replace).Map(stack => state.Tooled(None) with { Stack = stack })))).IfNone(Widget.Empty);
+    internal static Widget PickSurface(WidgetState<DarkroomState> room, GradedFrame frame, Key key, string name,
+        Func<DarkroomState, UnitPoint, Fin<DarkroomState>> picked) {
+        Rectangle3d sheet = frame.Camera.Sheet;
+        Option<PictureTool> tool = room.Value.View.Tool;
+        return Surface(sheet, new StateEdit((_, point) => room.Press(name, state =>
+            (from at in OnSheet(sheet, point)
+             where state.View.Tool == tool && state.Picture.Frame.Exists(live => ReferenceEquals(live, frame))
+             select picked(state, at)).IfNone(state)).Ran([], point)), key);
+    }
+
+    private static Option<UnitPoint> OnSheet(Rectangle3d sheet, Point3d at)
+        => sheet.Plane.ClosestParameter(at, out double x, out double y) && sheet.Width > 0d && sheet.Height > 0d
+            ? (Fraction.Validated((float)sheet.X.NormalizedParameterAt(x)), Fraction.Validated((float)(1d - sheet.Y.NormalizedParameterAt(y))))
+                .Apply(static (across, down) => new UnitPoint(across, down)).As().ToOption()
+            : None;
+
+    private static Widget Hue(WidgetState<DarkroomState> room, GradedFrame frame, PictureTool.HuePick pick) {
+        CultureInfo culture = LocalText.Culture;
+        string name = DarkroomWords.Write(culture, "Part.SampleHue");
+        Widget surface = PickSurface(room, frame, pick.Setting.Under(DarkroomInterface.KeyOf(pick.Effect)), name, (state, at) =>
+            SceneHue(frame, at).Map(rgb => state.Edited(pick.Effect, effect => EffectRows.AppliedHue(effect, rgb))
+                .Map(static updated => updated.Tooled(None))).IfNone(state));
+        return surface + (from session in room.Session
+                          from at in session.Spot.Bind(room.Value.Picture.Projected)
+                          let word = SceneHue(frame, at).IsSome ? name : DarkroomWords.Write(culture, "Part.NoHue")
+                          select PicturePart.PickCaption(word, "", At(frame.Camera.Sheet, at))).IfNone(Widget.Empty);
+    }
+
+    internal static Option<Vector3> SceneHue(GradedFrame frame, UnitPoint point)
+        => frame.At(point).Bind(static sample => sample.SceneRgb).Filter(static rgb => HueRange.HasHue(rgb));
 
     // --- [COMPARISON]
 
@@ -388,7 +415,7 @@ internal static class DarkroomModel {
                 && room.View.CameraPlayback.IsNone && snapshot.Motion.Count > 1)
             .Map(snapshot => new Widget(new WidgetPart(new Primitive.Path(snapshot.Motion.Map(static point => (ScalarPoint)point).Strict())) {
                 Role = WidgetRole.Guide,
-                Style = new WidgetStyle { Width = Some<Scalar>(1d), Opacity = Some<Scalar>(0.62d) },
+                Style = new WidgetStyle { Width = Some<Scalar>(1d), OccludedOpacity = 1d },
             }) + snapshot.Cameras.Find(camera => camera.Entry == room.View.Entry)
                 .Map(static camera => CameraRows.Frustum(camera.Camera)).IfNone(Widget.Empty)).IfNone(Widget.Empty);
 

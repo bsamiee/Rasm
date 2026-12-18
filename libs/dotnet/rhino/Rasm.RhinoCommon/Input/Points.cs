@@ -30,7 +30,7 @@ public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane)
     public Vector3d Direction { get; init; }
     public Space Space { get; init; } = Space.Model;
 
-    internal static ViewFrame Of(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane()) {
+    public static ViewFrame Of(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane()) {
         Direction = viewport.CameraDirection, Space = Viewports.SpaceIn(Some(viewport)),
     };
 }
@@ -176,7 +176,7 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
            from face in knownFace.IsSome || landed.IsSome ? IO.pure(knownFace) :
                (from port in pickedView from at in client from accepts in faces select (Port: port, At: at, Accepts: accepts)).Match(
                    Some: sample => Picks.Face(sample.Port, sample.At, hit =>
-                       ProjectFace(hit, point, tolerance, projectFaces && snap.IsNone).Filter(sample.Accepts)),
+                       ProjectFace(hit, point, tolerance, projectFaces && snap.IsNone && UnderPointer(sample.Port, sample.At, point)).Filter(sample.Accepts)),
                    None: static () => IO.pure(Option<FaceHit>.None))
            select new PointPick(point, Viewports.Units(doc, viewport), view) {
                Base = Conversions.Present(getter.TryGetBasePoint(out Point3d start), start),
@@ -189,6 +189,10 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
 
     internal static Option<FaceHit> ProjectFace(FaceHit face, Point3d point, double tolerance, bool project)
         => project ? Some(face) : face.Landed(point, tolerance);
+
+    private static bool UnderPointer(RhinoViewport viewport, System.Drawing.Point at, Point3d point)
+        => point.IsValid && viewport.WorldToClient(point) is { IsValid: true } projected
+           && projected.DistanceTo(new Point2d(at.X, at.Y)) <= (viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d);
 }
 
 public sealed record WindowPick(Either<System.Drawing.Point, System.Drawing.Rectangle> At, Option<ViewFrame> View);

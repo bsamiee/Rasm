@@ -337,10 +337,12 @@ const plugin = Plugin({
                                 const d = manifests[id]?.project;
                                 return (matches.includes(STUBS) || !(d?.classifiers ?? []).includes('Typing :: Stubs Only')) && Array.match(Record.keys(d?.['entry-points'] ?? {}), { onEmpty: Function.constTrue, onNonEmpty: loads });
                             });
-                            const includes = (name: string) => Option.exists(Option.fromUndefinedOr(providers.get(name)), (ids) =>
-                                !declaredClosure.isDisjointFrom(ids) || groups.some((id) => !groupClosures.getOrInsertComputed(id, () => reachDeclared([id])).isDisjointFrom(ids)),
-                            );
-                            return { group: group?.name, selection, includes, importInputs: [...dirInputs, ...fileInputs], plugins: localNames(plugins, context.readProjectName).filter((n) => n !== nxName) };
+                            return {
+                                group: group?.name,
+                                selection,
+                                includes: (name: string) =>
+                                    Option.exists(Option.fromUndefinedOr(providers.get(name)), (ids) => !declaredClosure.isDisjointFrom(ids) || groups.some((id) => !groupClosures.getOrInsertComputed(id, () => reachDeclared([id])).isDisjointFrom(ids))),
+                                importInputs: [...dirInputs, ...fileInputs], plugins: localNames(plugins, context.readProjectName).filter((n) => n !== nxName) };
                         });
                     const check = (
                         command: Array.NonEmptyReadonlyArray<string>,

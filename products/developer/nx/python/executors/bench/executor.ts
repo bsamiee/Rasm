@@ -4,7 +4,7 @@ import { BenchGate } from '@rasm/benchmark/gate';
 import { Pytest } from '@rasm/benchmark/pytest';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, FileSystem, Schema } from 'effect';
+import { Array, Effect, FileSystem, Match, Schema } from 'effect';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -69,7 +69,11 @@ const bench = executor(
             const { sha, tree } = yield* BenchGate.base({ root, ref: base ?? getBaseRef(nxJsonConfiguration), prepare: NxWorkspace.restore(context) });
             return yield* gate.paired({ base: (index) => measure(tree, `base-${index}`), head: (index) => measure(root, `head-${index}`), baseCommit: sha });
         });
-        yield* smoke === true ? pytest(root, ['--benchmark-disable']) : dryRun ? pytest(root, timing(join(rounds, 'head.json'))) : compare;
+        yield* Match.value({ smoke: smoke === true, dryRun }).pipe(
+            Match.when({ smoke: true }, () => pytest(root, ['--benchmark-disable'])),
+            Match.when({ dryRun: true }, () => pytest(root, timing(join(rounds, 'head.json')))),
+            Match.orElse(() => compare),
+        );
     },
 );
 

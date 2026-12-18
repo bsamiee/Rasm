@@ -50,15 +50,17 @@ public class ObjectPlacementBenchmarks {
     [ParamsAllValues]
     public PlacementRegime Layout { get; init; }
 
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
+
     [GlobalSetup]
     public void Prepare() {
-        _ = Grasshopper2BenchPlugIn.EnsureLoaded();
         Seq<ObjectPlacement> placements = Layout switch {
             PlacementRegime.Tidy => [new ObjectPlacement.Tidy()],
             PlacementRegime.Layered => [new ObjectPlacement.Layered()],
         };
         _scope = RhinoBenchHost.OpenSession(
-            from document in GrasshopperHost.Inert
+            from document in Grasshopper2BenchPlugIn.Loaded >> GrasshopperHost.Inert
             let head = new ModularHost<AffineStage>()
             let tail = new ModularHost<SumStage>()
             let chains = toSeq(Range(0, Rows)).Map(_ => toSeq(Range(0, Columns)).Map(static _ => new ModularHost<AffineStage>()).Strict()).Strict()
@@ -85,23 +87,23 @@ public class ObjectPlacementBenchmarks {
             let initial = toHashMap(objects.Map(static item => (item.InstanceId, (item.Attributes.Pivot, item.Attributes.AggregateBounds))))
             let edges = links.Map(static link => (link.Source.InstanceId, link.Target.InstanceId)).Strict()
             select (IO.lift(() => ObjectPlacement.Arranged(document, objects, placements, SnappingSettings.Default)).OnMainThread, initial, edges),
-            (prepared, _) => {
+            (prepared, cancellation) => {
                 (_arrange, _initial, _edges) = prepared;
-                _expected = Digest();
-            }).Scope;
+                _expected = Digest(cancellation);
+            }, Cancellation).Scope;
     }
 
     [Benchmark]
-    public Seq<(IDocumentObject Object, PointF Pivot)> Arranged() => RhinoBenchHost.Run(DigestValidator.Required(_arrange));
+    public Seq<(IDocumentObject Object, PointF Pivot)> Arranged() => RhinoBenchHost.Run(DigestValidator.Required(_arrange), Cancellation);
 
     [GlobalCleanup]
     public void Verify()
-        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.RequireEqual(nameof(Arranged), _expected, Digest())));
+        => RhinoBenchHost.CloseSession(ref _scope, IO.lift(() => DigestValidator.RequireEqual(nameof(Arranged), _expected, Digest(Cancellation))));
 
     private static (Component Source, Component Target, int Input) Link(Component source, Component target, int input) => (source, target, input);
 
-    private ulong Digest() {
-        Seq<(IDocumentObject Object, PointF Pivot)> moves = Arranged();
+    private ulong Digest(CancellationToken cancellation) {
+        Seq<(IDocumentObject Object, PointF Pivot)> moves = RhinoBenchHost.Run(DigestValidator.Required(_arrange), cancellation);
         HashMap<Guid, PointF> moved = toHashMap(moves.Map(static move => (move.Object.InstanceId, move.Pivot)));
         HashMap<Guid, RectangleF> placed = _initial.Map((id, start) => start.Bounds + moved.Find(id).Map(pivot => pivot - start.Pivot).IfNone(PointF.Empty));
         RectangleF[] boxes = [.. placed.Values];

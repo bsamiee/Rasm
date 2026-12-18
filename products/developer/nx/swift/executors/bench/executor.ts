@@ -188,21 +188,24 @@ const bench = Object.assign(
                 const argv = ['swift', 'package', ...traited.flags, '--disable-sandbox', '--scratch-path', traited.scratch, '--force-resolved-versions', ...buildCache, 'benchmark', ...flags, ...exported, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
                 return dryRun ? Effect.as(Console.log(`would run: BENCHMARK_MODE=${environment} ${CommandLine.display(argv)}`), Option.none<string[]>()) : Effect.asSome(execute(argv, environment, at.cwd));
             };
-            const record = (selected: keyof typeof MODES, folder: string, at = head) =>
-                invoke(selected, [...EXPORT_FLAGS, '--path', folder], at).pipe(
-                    Effect.flatMap((out) =>
-                        out.pipe(
-                            Option.map((lines) => decodeRun({ mode: selected, folder, output: lines })),
-                            Effect.transposeOption,
-                        ),
-                    ),
-                );
-            const suite = (runs: Array.NonEmptyReadonlyArray<Effect.Success<ReturnType<typeof decodeRun>>>) =>
-                Effect.map(decodeRuns(runs), (suites) => new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((measured) => (measured.suite === project.name ? measured.benchmarks : measured.benchmarks.map((entry) => ({ ...entry, name: `${measured.suite}/${entry.name}` })))) }));
             const measure = (phases: readonly (keyof typeof MODES)[], at = head) =>
                 Effect.fnUntraced(function* (prefix: string) {
-                    const runs = Array.getSomes(yield* Effect.forEach(phases, (phase) => record(phase, `${prefix}-${phase}`, at)));
-                    return Array.isReadonlyArrayNonEmpty(runs) ? Option.some(yield* suite(runs)) : Option.none<Suite>();
+                    const runs = Array.getSomes(
+                        yield* Effect.forEach(phases, (phase) => {
+                            const folder = `${prefix}-${phase}`;
+                            return invoke(phase, [...EXPORT_FLAGS, '--path', folder], at).pipe(
+                                Effect.flatMap((out) =>
+                                    out.pipe(
+                                        Option.map((lines) => decodeRun({ mode: phase, folder, output: lines })),
+                                        Effect.transposeOption,
+                                    ),
+                                ),
+                            );
+                        }),
+                    );
+                    return Array.isReadonlyArrayNonEmpty(runs)
+                        ? Option.some(yield* Effect.map(decodeRuns(runs), (suites) => new Suite({ ecosystem: 'swift', suite: project.name, benchmarks: suites.flatMap((measured) => (measured.suite === project.name ? measured.benchmarks : measured.benchmarks.map((entry) => ({ ...entry, name: `${measured.suite}/${entry.name}` })))) })))
+                        : Option.none<Suite>();
                 });
             const scratchFolder = fs.makeTempDirectoryScoped({ prefix: 'bench-swift-' });
             yield* dryRun || report === undefined ? Effect.void : fs.remove(report, { recursive: true, force: true });

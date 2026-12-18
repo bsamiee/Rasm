@@ -181,7 +181,7 @@ TEST_CASE("Concurrent profiles elect one owner for both defaults and refused ale
     }
 }
 
-TEST_CASE("Batch edits from the host share the isolated domain with individual preferences and spare unrelated applications", "[host]") {
+TEST_CASE("Batch edits share the isolated domain with individual host preferences", "[host]") {
     @autoreleasepool {
         const Profile profile;
         const Profile foreign;
@@ -192,6 +192,7 @@ TEST_CASE("Batch edits from the host share the isolated domain with individual p
         const auto host = kCFPreferencesAnyHost;
         CFPreferencesSetAppValue(domain, CFSTR("foreign"), (__bridge CFStringRef)foreign.domain);
         CFPreferencesSetAppValue(domain, CFSTR("obsolete"), kCFPreferencesCurrentApplication);
+        CHECK([@"obsolete" isEqual:CFBridgingRelease(CFPreferencesCopyValue(domain, domain, user, host))]);
         const auto changes = @{foreign.domain : profile.alerts};
         const auto removed = @[ profile.domain ];
         CFPreferencesSetMultiple((__bridge CFDictionaryRef)changes, (__bridge CFArrayRef)removed, application, user, host);
@@ -207,7 +208,40 @@ TEST_CASE("Batch edits from the host share the isolated domain with individual p
     }
 }
 
-TEST_CASE("Every preference reader resolves the host application to the isolated domain", "[host]") {
+TEST_CASE("Named Foundation writes replace and remove the isolated persistent domain", "[host]") {
+    @autoreleasepool {
+        const Profile profile;
+        const Profile unrelated;
+        NSString* const application = [profile.directory stringByAppendingPathComponent:@"application"];
+        NSProcessInfo* const process = NSProcessInfo.processInfo;
+        NSString* const process_name = process.processName;
+        process.processName = application;
+        const bool installed = background_install(profile.domain.UTF8String, profile.alerts.UTF8String);
+        process.processName = process_name;
+        REQUIRE(installed);
+
+        const auto domain = (__bridge CFStringRef)profile.domain;
+        const auto other_domain = (__bridge CFStringRef)unrelated.domain;
+        const auto user = kCFPreferencesCurrentUser;
+        const auto host = kCFPreferencesAnyHost;
+        const auto initial = @{profile.domain : profile.directory};
+        const auto replacement = @{profile.alerts : unrelated.alerts};
+        CFPreferencesSetMultiple((__bridge CFDictionaryRef)initial, nullptr, domain, user, host);
+        CFPreferencesSetValue((__bridge CFStringRef)profile.alerts, (__bridge CFStringRef)unrelated.directory, other_domain, user, host);
+
+        CHECK([initial isEqualToDictionary:[profile.original persistentDomainForName:application]]);
+        [profile.original setPersistentDomain:replacement forName:application];
+        CHECK([replacement isEqualToDictionary:CFBridgingRelease(CFPreferencesCopyMultiple(nullptr, domain, user, host))]);
+        CHECK([[NSUserDefaults.standardUserDefaults stringForKey:profile.alerts] isEqualToString:unrelated.alerts]);
+
+        [profile.original removePersistentDomainForName:application];
+        CHECK(CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)profile.alerts, domain, user, host)) == nil);
+        CHECK([profile.original persistentDomainForName:application] == nil);
+        CHECK([unrelated.directory isEqual:CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)profile.alerts, other_domain, user, host))]);
+    }
+}
+
+TEST_CASE("Host preference reads resolve the current application and its process name to the isolated domain", "[host]") {
     @autoreleasepool {
         const Profile profile;
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
@@ -296,7 +330,7 @@ TEST_CASE("A modal window is refused with its title and every text it holds", "[
     }
 }
 
-TEST_CASE("Refused sheets report one asynchronous cancellation each and attach no windows", "[host]") {
+TEST_CASE("Refused sheets cancel once on the main thread without attaching", "[host]") {
     @autoreleasepool {
         const Profile profile;
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
@@ -309,22 +343,34 @@ TEST_CASE("Refused sheets report one asynchronous cancellation each and attach n
         critical.title = @"critical window";
         alert.messageText = @"alert text";
 
-        NSMutableArray<NSNumber*>* const ordinary_replies = [NSMutableArray array];
-        NSMutableArray<NSNumber*>* const critical_replies = [NSMutableArray array];
-        NSMutableArray<NSNumber*>* const alert_replies = [NSMutableArray array];
-        [parent beginSheet:ordinary completionHandler:^(NSModalResponse response) { [ordinary_replies addObject:@(response)]; }];
-        [parent beginCriticalSheet:critical completionHandler:^(NSModalResponse response) { [critical_replies addObject:@(response)]; }];
-        [alert beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) { [alert_replies addObject:@(response)]; }];
-        CHECK(ordinary_replies.count == 0U);
-        CHECK(critical_replies.count == 0U);
-        CHECK(alert_replies.count == 0U);
+        SheetDelegate* const ordinary_replies = [SheetDelegate new];
+        SheetDelegate* const critical_replies = [SheetDelegate new];
+        SheetDelegate* const alert_replies = [SheetDelegate new];
+        const auto complete = [](SheetDelegate* replies) {
+            return ^(NSModalResponse response) { [replies sheetDidEnd:nil returnCode:response contextInfo:nullptr]; };
+        };
+        __block NSUInteger openings = 0;
+        NSNotificationCenter* const notifications = NSNotificationCenter.defaultCenter;
+        const auto observer = [notifications addObserverForName:NSWindowWillBeginSheetNotification object:parent queue:nil usingBlock:^(NSNotification*) { ++openings; }];
+
+        [parent beginSheet:ordinary completionHandler:complete(ordinary_replies)];
+        [parent beginCriticalSheet:critical completionHandler:complete(critical_replies)];
+        [alert beginSheetModalForWindow:parent completionHandler:complete(alert_replies)];
+        CHECK([ordinary_replies replies].empty());
+        CHECK([critical_replies replies].empty());
+        CHECK([alert_replies replies].empty());
         CHECK(parent.sheets.count == 0U);
 
-        REQUIRE(drain_main_queue());
-        const auto cancelled = @[@(NSModalResponseAbort)];
-        CHECK([ordinary_replies isEqualToArray:cancelled]);
-        CHECK([critical_replies isEqualToArray:cancelled]);
-        CHECK([alert_replies isEqualToArray:cancelled]);
+        const bool drained = drain_main_queue();
+        [notifications removeObserver:observer];
+        REQUIRE(drained);
+        const std::vector cancelled{Sheet_reply{nil, NSModalResponseAbort, nullptr, true}};
+        CHECK([ordinary_replies replies] == cancelled);
+        CHECK([critical_replies replies] == cancelled);
+        CHECK([alert_replies replies] == cancelled);
+        CHECK(openings == 0U);
+        CHECK_FALSE(ordinary.sheet);
+        CHECK_FALSE(critical.sheet);
         CHECK(parent.sheets.count == 0U);
         const auto log = profile.log();
         REQUIRE(log != nil);
@@ -370,6 +416,7 @@ TEST_CASE("Refused delegate sheets return their sender and borrowed context once
         CHECK([alert_delegate replies] == alert_replies);
         CHECK(attachments == 0U);
         CHECK(parent.sheets.count == 0U);
+        CHECK_FALSE(sheet.sheet);
         CHECK(sheet.sheetParent == nil);
         const auto entries = [profile.log() componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
         REQUIRE(entries.count == 3U);
@@ -378,27 +425,32 @@ TEST_CASE("Refused delegate sheets return their sender and borrowed context once
     }
 }
 
-TEST_CASE("Delegate sheets without a delegate or selector are refused and recorded", "[host]") {
+TEST_CASE("Sheets without a completion callback are refused and recorded", "[host]") {
     @autoreleasepool {
         const Profile profile;
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         NSApplication* const app = NSApplication.sharedApplication;
         NSWindow* const parent = make_window();
         NSWindow* const sheet = make_window();
+        NSWindow* const critical = make_window();
         NSAlert* const alert = [NSAlert new];
         SheetDelegate* const delegate = [SheetDelegate new];
         sheet.title = @"sheet without a delegate";
         alert.messageText = @"alert without a selector";
+        critical.title = @"critical sheet without a handler";
 
         begin_legacy_sheet(app, sheet, parent, nil, @selector(sheetDidEnd:returnCode:contextInfo:), nullptr);
         begin_legacy_sheet(alert, parent, delegate, nullptr, nullptr);
+        [parent beginCriticalSheet:critical completionHandler:nil];
         REQUIRE(drain_main_queue());
         CHECK([delegate replies].empty());
         CHECK(parent.sheets.count == 0U);
+        CHECK_FALSE(critical.sheet);
         const auto entries = [profile.log() componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
-        REQUIRE(entries.count == 3U);
+        REQUIRE(entries.count == 4U);
         CHECK([entries[0U] containsString:sheet.title]);
         CHECK([entries[1U] containsString:alert.messageText]);
+        CHECK([entries[2U] containsString:critical.title]);
     }
 }
 

@@ -68,6 +68,12 @@ internal static class StandardLooks {
         Stack("Warm", Warmth(7800d), Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.MediumHighContrast)))),
         Stack("Night", Light(-1.25f), Warmth(3800d), Stock(Bloom.Default, 0.4f), Stock(ImageFormation.Default)),
         Stack("Monochrome", Stock(new ImageFormation(new ToneMapping.AgXView(AgXLook.Greyscale)))),
+        Stack("Silver Print",
+            Stock(new ContrastGrade(Amount: 0.97f, Saturation: 0f)),
+            Stock(FilmGrain.Default with { Intensity = 0.065f, Chroma = 0f, Shadows = 0.3f, Midtones = 0.85f, Highlights = 0.2f }, 0.65f),
+            Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmStock.Silver with {
+                PrintCharacteristic = FilmCharacteristic.Default with { Toe = new(0.42f, 0.24f), Shoulder = new(0.64f, 0.83f) },
+            })))),
         Stack("Print", Stock(new ImageFormation(ToneMapping.FilmPrint.Default)), Stock(Vignette.Default, 0.25f)),
         Stack("Film", Stock(new ImageFormation(ToneMapping.FilmicView.Default)), Stock(FilmGrain.Default)),
     ];

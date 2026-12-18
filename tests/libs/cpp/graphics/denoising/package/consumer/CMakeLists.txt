@@ -5,13 +5,13 @@ project(rasm-denoising-consumer LANGUAGES C CXX OBJCXX)
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include(consumer)
-find_package(OpenImageDenoise CONFIG REQUIRED)
 find_library(metal_framework Metal REQUIRED)
 find_library(foundation_framework Foundation REQUIRED)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 test_consumer(rasm-denoising SYMBOLS metal_)
+find_package(OpenImageDenoise CONFIG REQUIRED)
 
 set(runtime OpenImageDenoise::OpenImageDenoise OpenImageDenoise::OpenImageDenoise_core OpenImageDenoise::OpenImageDenoise_device_metal)
 foreach(target IN LISTS runtime)

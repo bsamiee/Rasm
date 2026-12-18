@@ -39,7 +39,10 @@ internal closed record ProfileLine {
     public static Seq<double> Sampling(double from, double to, params Seq<ProfileLine> profiles) {
         int count = int.Max(2, (int)double.Ceiling(double.Abs(to - from) * 72d)) + 1;
         double direction = double.CopySign(1d, to - from);
-        Seq<double> stations = profiles.Bind(static profile => profile.Stations);
+        Seq<double> stations = profiles.Bind(static profile => {
+            Seq<double> cuts = profile.Stations.Add(1d);
+            return cuts + (0d.Cons(cuts).Zip(cuts, static (start, end) => (start + end) / 2d));
+        });
         return toSeq(Generate.LinearSpaced(count, from, to)
             .Concat(stations.Add(1d).Concat(stations.Map(static station => 2d - station))
                 .Where(station => direction * from < direction * station && direction * station < direction * to))
@@ -70,7 +73,10 @@ internal closed record ProfileLine {
 
         private double ArcShare => Half.Length / Length;
 
-        public Option<Fin<ArcChain>> Whole { get; } = TangentEnd.IsNone ? Some(Opposite(Half).Bind(Half.Joined)) : None;
+        private readonly Lazy<Option<Fin<ArcChain>>> _whole =
+            new(() => TangentEnd.IsNone ? Some(Opposite(Half).Bind(Half.Joined)) : None);
+
+        public Option<Fin<ArcChain>> Whole => _whole.Value;
 
         private protected override (Complex Point, Complex Tangent, Option<int> Arc) HalfAt(double share) {
             double arcShare = ArcShare;
@@ -234,19 +240,23 @@ internal static class Strokes {
         return ArchProfile.Of([new ArcTurn.To(Foot / 2d, turn), new ArcTurn.To(center, apex)], Gothic(apex.Imaginary));
     }
 
-    public static ArchProfile Foils(ArchCrown crown, int lobes, Func<Seq<Complex>, Complex> crowned, double lift = 0d) {
+    public static ArchProfile Foils(ArchCrown crown, int lobes, double lift = 0d) {
         double below = double.Atan(lift);
         int divisions = lobes - 1;
         double step = (crown.Sweep + below) / divisions;
         double chord = 2d * double.Sin(step / 2d);
         double enclosing = 0.5 * double.Hypot(1d, lift);
         PlanarCircle wheel = new(new(crown.Center * enclosing / (1d - crown.Center + chord), 0.5 * lift), enclosing / (1d - crown.Center + chord));
-        Seq<Complex> centers = toSeq(Range(0, lobes)).Map(lobe => wheel.Center + Complex.FromPolarCoordinates(wheel.Radius, double.Pi + below - step * lobe)).Strict();
+        Complex Center(int lobe) => wheel.Center + Complex.FromPolarCoordinates(wheel.Radius, double.Pi + below - step * lobe);
         double reach = chord * wheel.Radius;
         Seq<ArcTurn> line = toSeq(Range(0, lobes / 2)).Map(static pair => 2 * pair)
-            .Map(ArcTurn (at) => new ArcTurn.To(centers[at], at + 1 == divisions ? Apex(centers[at], reach) : centers[at + 1]) { Sense = -1 });
+            .Map(ArcTurn (at) => {
+                Complex center = Center(at);
+                return new ArcTurn.To(center, at + 1 == divisions ? Apex(center, reach) : Center(at + 1)) { Sense = -1 };
+            });
+        Complex lastCusp = Center(divisions - 1);
         return ArchProfile.Of(
-            int.IsEvenInteger(lobes) ? line : line.Add(CrownLobe(crowned(centers), centers[^2])),
+            int.IsEvenInteger(lobes) ? line : line.Add(CrownLobe(crown == ArchCrown.Pointed ? -Complex.Conjugate(lastCusp) : Center(divisions), lastCusp)),
             crown == ArchCrown.Pointed ? Gothic(double.Sqrt(0.25 + wheel.Center.Real)) : Centered(0d, wheel.Center.Imaginary + enclosing),
             Some(wheel));
     }
@@ -268,16 +278,18 @@ internal static class Strokes {
     }
 
     public static ArchProfile Catenary(double rise) {
-        double Upper(double bound) => Hung(bound) >= rise ? bound : Upper(bound * 2d);
-        double low = double.Min(1e-6, rise);
-        double high = Upper(double.Max(1d, double.Log(4d) + double.Log(rise + 0.25d) + 2d));
-        double hung = -Foot.Real / Brent.FindRoot(half => Hung(half) - rise, low, high, accuracy: 1e-12);
+        double target = double.Log(rise);
+        double high = double.Max(2d, target + double.Log(double.Max(2d, target)) + 4d);
+        double hung = -Foot.Real / Brent.FindRoot(
+            half => 2d * double.Log(double.Sinh(half / 2d)) - double.Log(half) - target,
+            1e-6, high, accuracy: 1e-12);
         double length = double.Hypot(rise, double.Sqrt(rise) * double.Sqrt(2d * hung));
         return new(new ProfileLine.Traced(length,
             share => {
                 double fromCrown = (1d - share) * length;
                 double sag = fromCrown * (fromCrown / (double.Hypot(hung, fromCrown) + hung));
-                return (new Complex(-hung * double.Asinh(fromCrown / hung), rise - sag), new Complex(hung, fromCrown));
+                Complex point = share is 0d ? Foot : new(-hung * double.Asinh(fromCrown / hung), rise - sag);
+                return (point, new Complex(hung, fromCrown));
             },
             (conditions, frame, span) => new CurveFit.Catenary(frame.YAxis, new CatenaryShape.Through(frame.PointAt(0d, rise * span)))
                 .Run(conditions, [frame.PointAt(Foot.Real * span, 0d), frame.PointAt(-Foot.Real * span, 0d)])));
@@ -287,11 +299,22 @@ internal static class Strokes {
         double slope = 4d * rise;
         double Length(double x) => (x * double.Hypot(1d, slope * x) + double.Asinh(slope * x) / slope) / 4d;
         double length = Length(1d);
+        Lazy<CubicSpline> inverse = new(() => {
+            double[] parameters = Generate.LinearSpaced(33, 0d, 1d);
+            return CubicSpline.InterpolatePchipSorted([.. parameters.Select(Length)], parameters);
+        });
         return new(new ProfileLine.Traced(length,
             share => {
-                double target = 1d - share;
-                double x = target is 0d or 1d ? target : NewtonRaphson.FindRootNearGuess(
-                    at => Length(at) / length - target, at => double.Hypot(1d, slope * at) / (2d * length), double.Sqrt(target), 0d, 1d, accuracy: 1e-13);
+                double target = (1d - share) * length;
+                double Correct(double at) => double.Clamp(at - 2d * (Length(at) - target) / double.Hypot(1d, slope * at), 0d, 1d);
+                double x = share switch {
+                    0d => 1d,
+                    1d => 0d,
+                    _ => Correct(Correct(inverse.Value.Interpolate(target))) is var estimate
+                        && double.Abs(Length(estimate) - target) <= 1e-13 * length
+                            ? estimate
+                            : Brent.FindRoot(at => Length(at) / length - target / length, 0d, 1d, accuracy: 1e-13),
+                };
                 return (new Complex(-x / 2d, rise * (1d - x) * (1d + x)), new Complex(1d, slope * x));
             },
             (conditions, frame, span) => new CurveFit.Parabola(ParabolaPoint.Vertex)

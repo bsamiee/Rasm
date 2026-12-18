@@ -17,18 +17,24 @@ public sealed record Joint(Complex Intrados, Complex Extrados) {
 }
 
 public sealed record JointThrust {
-    internal JointThrust(Joint joint, Complex force, double eccentricity, int sense)
-        => (Joint, Force, Eccentricity, Normal) = (joint, force, eccentricity, sense * (joint.Span / Complex.Abs(joint.Span)).Cross(force));
+    internal JointThrust(Joint joint, Complex force, double eccentricity, int sense) {
+        Complex span = joint.Span;
+        double length = Complex.Abs(span);
+        Complex contact = span / length;
+        double shear = double.FusedMultiplyAdd(contact.Real, force.Real, contact.Imaginary * force.Imaginary);
+        (Joint, Force, Eccentricity, Normal, Shear, HalfSpan) = (joint, force, eccentricity, sense * contact.Cross(force), shear, length / 2d);
+    }
 
     public Joint Joint { get; }
     public Complex Force { get; }
     public double Eccentricity { get; }
     public double Normal { get; }
-    public double Shear => (Complex.Conjugate(Joint.Span / Complex.Abs(Joint.Span)) * Force).Real;
+    public double Shear { get; }
+    internal double HalfSpan { get; }
     public double RequiredFriction => Normal > 0d ? double.Abs(Shear) / Normal : double.PositiveInfinity;
-    public double EccentricOffset => Eccentricity * Complex.Abs(Joint.Span) / 2d;
+    public double EccentricOffset => Eccentricity * HalfSpan;
     public Complex At => Joint.At(Eccentricity);
-    public double EdgeClearance => Complex.Abs(Joint.Span) / 2d - double.Abs(EccentricOffset);
+    public double EdgeClearance => HalfSpan - double.Abs(EccentricOffset);
 }
 
 [ValueObject<double>]
@@ -49,10 +55,8 @@ public sealed record ThrustLine {
     internal ThrustLine(Funicular polygon, Seq<(JointThrust Joint, int Before)> crossings, int direction, double tolerance) {
         (Polygon, Joints, Thrust, _tolerance) = (polygon, crossings.Map(static crossing => crossing.Joint).Strict(), direction * polygon.Horizontal, tolerance);
         Complex[] vertices = [.. polygon.Vertices];
-        Paths = crossings.Zip(crossings.Tail, (start, end) => {
-            Seq<Complex> path = [start.Joint.At, .. vertices.AsSpan(start.Before + 1, end.Before - start.Before), end.Joint.At];
-            return path;
-        }).Strict();
+        Paths = crossings.Zip(crossings.Tail, (start, end) =>
+            Seq<Complex>([start.Joint.At, .. vertices.AsSpan(start.Before + 1, end.Before - start.Before), end.Joint.At])).Strict();
     }
 
     public Funicular Polygon { get; }
@@ -66,7 +70,7 @@ public sealed record ThrustLine {
     public double RequiredFriction => Joints.Max(static joint => joint.RequiredFriction);
 
     public bool Contains(JointThrust joint, ThrustBand band)
-        => joint.Normal > 0d && (double.Abs(joint.Eccentricity) - (double)band) * Complex.Abs(joint.Joint.Span) / 2d <= _tolerance;
+        => joint.Normal > 0d && (double.Abs(joint.Eccentricity) - (double)band) * joint.HalfSpan <= _tolerance;
 
     public Seq<(int Joint, JointThrust Thrust)> Departures(ThrustBand band)
         => Joints.Map(static (thrust, index) => (Joint: index, Thrust: thrust))
@@ -169,7 +173,7 @@ public sealed record MasonryRing {
         => WithSolver(solver => bands.FoldWhileM(
             Option<(ThrustBand Band, ThrustLine Line)>.None,
             (_, band) => LeastThrust(solver, band, token).Map(line => line.Map(held => (Band: band, Line: held))),
-            static pair => pair.Item1.IsNone).As(), token);
+            static pair => pair.State.IsNone).As(), token);
 
     private Fin<Option<ThrustLine>> LeastThrust(HighsLpSolver solver, ThrustBand band, CancellationToken token)
         => Constrain(solver, (double)band, token)

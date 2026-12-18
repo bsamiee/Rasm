@@ -28,9 +28,9 @@ public closed record RestorePacing {
 
     public sealed record ConstantTime(int Frames, NodaTime.Duration Delay) : RestorePacing;
 
-    internal Fin<Unit> Restore(NamedViewTable table, int index, ViewInfo stored, RhinoViewport viewport)
+    internal Fin<Unit> Restore(NamedViewTable table, int index, RhinoViewport viewport)
         => this switch {
-            Immediate { MatchAspect: true } => Fit(table, index, viewport, stored.Viewport.FrustumAspect),
+            Immediate { MatchAspect: true } => Fault.Unless(table.RestoreWithAspectRatio(index, viewport), RhinoReason.Declined, index),
             Immediate => Fault.Unless(table.Restore(index, viewport), RhinoReason.Declined, index),
             ConstantSpeed { UnitsPerFrame: var units, Delay: var delay } => Animated(index, delay, units,
                 milliseconds => table.RestoreAnimatedConstantSpeed(index, viewport, units, milliseconds)),
@@ -44,17 +44,7 @@ public closed record RestorePacing {
            from restored in Fault.Unless(restore(milliseconds), RhinoReason.Declined, index)
            select restored;
 
-    private static Fin<Unit> Fit(NamedViewTable table, int index, RhinoViewport viewport, double aspect)
-        => from view in Optional(viewport.ParentView).Filter(view => view.MainViewport.Id == viewport.Id).ToFin(Fault.Of(RhinoReason.Unsupported, viewport.Id))
-           let port = viewport.Size
-           from measured in Fault.Unless(port is { Width: > 0, Height: > 0 } && aspect is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (port, aspect))
-           let fitted = port.Width > port.Height * aspect
-               ? new Size(int.CreateChecked(double.Round(port.Height * aspect, MidpointRounding.ToEven)), port.Height)
-               : new Size(port.Width, int.CreateChecked(double.Round(port.Width / aspect, MidpointRounding.ToEven)))
-           from usable in Fault.Unless(fitted is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, fitted)
-           from restored in Fault.Unless(table.Restore(index, viewport), RhinoReason.Declined, index)
-           from sized in Viewports.Resize(view, fitted)
-           select sized;
+
 }
 
 public sealed record NamedViewState(StateName Name, ViewportTarget Source) : NamedState(NamedViews.Table, Name) {
@@ -241,7 +231,7 @@ public sealed class NamedViews : NamedTable {
             select applied).Bracket().OnMainThread;
 
     internal static IO<Unit> Applied(RhinoDoc doc, int index, ViewInfo stored, RhinoViewport viewport, RestorePacing pacing)
-        => IO.lift(() => pacing.Restore(doc.NamedViews, index, stored, viewport))
+        => IO.lift(() => pacing.Restore(doc.NamedViews, index, viewport))
             .Bind(_ => when(ViewSettings.DefinedViewSetDisplayMode, Moded(viewport, stored.DisplayModeId)).As());
 
     internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<RhinoViewport, IO<Unit>>> apply = default)

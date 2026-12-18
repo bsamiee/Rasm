@@ -680,7 +680,8 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const 
                         };
                     });
                 });
-                return run(overlay, mouse, Raising{.edits = {Raised{.defined = held.defined, .list = held.part.list, .edit = input.edit, .point = point.value_or(hit->station)}}}, now);
+                const ON_3dPoint station = image ? point.value_or(ON_3dPoint::Origin) : hit->station;
+                return run(overlay, mouse, Raising{.edits = {Raised{.defined = held.defined, .list = held.part.list, .edit = input.edit, .point = station}}}, now);
             }
             case rhino_input_kind_choose:
                 return commit(overlay, mouse, held.part.list, held.part.part, input.component, input.choice, now);

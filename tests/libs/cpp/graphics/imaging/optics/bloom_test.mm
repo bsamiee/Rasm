@@ -23,9 +23,10 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Ghost copies average the narrow and wide sources within the image ellipse and carry no alpha", "[gpu][optics]") {
+TEST_CASE("Ghost copies average the narrow and wide sources with cyclic color within the image ellipse", "[gpu][optics]") {
     const auto count = GENERATE(0, 1, 2, 5);
-    CAPTURE(count);
+    const auto colored = GENERATE(false, true);
+    CAPTURE(count, colored);
     @autoreleasepool {
         constexpr auto width = 5UZ;
         constexpr auto height = 3UZ;
@@ -37,7 +38,7 @@ TEST_CASE("Ghost copies average the narrow and wide sources within the image ell
             return std::array{0.75F, 0.125F * static_cast<float>(height - at / width), 0.25F * static_cast<float>(at % width), 0.25F};
         }) | std::ranges::to<std::vector>();
         const Image image{.extent = MTLSizeMake(width, height, 1)};
-        const Ghost_copies settings{.count = count, .first = 1, .last = 1, .modulation = 0, .shift = 0};
+        const Ghost_copies settings{.count = count, .first = 1, .last = 1, .modulation = colored ? 1.0F : 0.0F, .shift = 0};
         const auto actual = test::metal::rgba32f_pass(image.gpu,
             {.entry = "ghost_copies",
                 .grid = image.extent,
@@ -51,10 +52,14 @@ TEST_CASE("Ghost copies average the narrow and wide sources within the image ell
             const auto dx = static_cast<double>(2 * x + 1) / static_cast<double>(width) - 1;
             const auto dy = static_cast<double>(2 * y + 1) / static_cast<double>(height) - 1;
             const auto fade = std::max(0.0, 1 - dx * dx - dy * dy);
-            const auto light = [&](std::size_t lane) {
-                const auto near = static_cast<double>(narrow[at][lane]);
-                const auto far = static_cast<double>(wide[at][lane]);
-                return count == 0 ? 0.0 : fade * (count == 1 ? near : (near + far) / 2);
+            const auto light = [&](int channel) {
+                const auto lane = static_cast<std::size_t>(channel);
+                const auto narrow_light = static_cast<double>(narrow[at][lane]);
+                const auto wide_light = static_cast<double>(wide[at][lane]);
+                const auto copies = colored ? (count + 2 - channel) / 3 : count;
+                const auto mean_copy = colored ? channel + 1.5 * (copies - 1) : 0.5 * (count - 1);
+                const auto wide_share = mean_copy / std::max(1, count - 1);
+                return count == 0 ? 0.0 : fade * copies * ((1 - wide_share) * narrow_light + wide_share * wide_light) / count;
             };
             const std::array expected{light(0), light(1), light(2), 0.0};
             CHECK_THAT(actual[at], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));

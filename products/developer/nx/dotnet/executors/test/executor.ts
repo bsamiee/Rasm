@@ -1,15 +1,15 @@
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Cause, Effect, FileSystem, Option, Path, Schema } from 'effect';
+import { Cause, Console, Effect, FileSystem, Option, Path, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runTests = executor(
     Schema.Struct({
-        project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
-        configuration: Schema.String.annotate({ description: 'MSBuild configuration to test' }),
-        resultsDirectory: Schema.String.annotate({ description: 'Report directory of this configuration, relative to the workspace root' }),
+        project: Schema.NonEmptyString.annotate({ description: 'Project file, relative to the workspace root' }),
+        configuration: Schema.NonEmptyString.annotate({ description: 'MSBuild configuration to test' }),
+        resultsDirectory: Schema.NonEmptyString.annotate({ description: 'Report directory of this configuration, relative to the workspace root' }),
     }).annotate({ description: "Runs the project's Microsoft.Testing.Platform suites seeded from the task, replacing the reports in its results directory" }),
     function* ({ configuration, project, resultsDirectory, __unparsed__ }, { root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
@@ -26,6 +26,7 @@ const runTests = executor(
         const publish = fs.rename(reports, path.join(stage, 'replaced')).pipe(
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
             Effect.andThen(fs.rename(written, reports)),
+            Effect.andThen(Console.log(`Test results in ${resultsDirectory}`)),
         );
         yield* run(['dotnet', 'test', '--project', projectFile, '--no-build', '--configuration', configuration, '--results-directory', written, '--results-directory-layout', 'per-module', ...__unparsed__], {
             cwd: path.dirname(projectFile),

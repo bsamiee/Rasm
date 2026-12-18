@@ -18,6 +18,7 @@ public closed record WireframeEdges {
 }
 
 public sealed record WireframePreview {
+    private static readonly WidgetPaint s_clear = new WidgetPaint.Hsv(0d, 0d, 0d, 0d);
     private static readonly WidgetStyle s_faces = new() { HaloWidth = 0d, Reveal = WidgetReveal.Always, Depth = WidgetDepth.Visible };
 
     public WireframeEdges Edges { get; init; } = new WireframeEdges.All();
@@ -45,13 +46,13 @@ public sealed record WireframePreview {
             WireframeEdges.Boundary => (rhino_geometry_display.boundary, 0d),
             WireframeEdges.Features feature => (rhino_geometry_display.features, feature.Angle),
         };
-        Seq<WidgetPart> faces = Face.Map(fill => Layer(surfaces.Map(shape => new Primitive.Geometry(shape) {
+        Seq<WidgetPart> faces = Face.Map(fill => Layer(surfaces.Map<Primitive>(shape => new Primitive.Geometry(shape) {
             Display = rhino_geometry_display.faces, Material = Material,
         }), (s_faces with { Fill = Some(fill) }).Combine(Faces))).ToSeq();
-        Seq<WidgetPart> edges = Edges is WireframeEdges.None ? [] : Seq(Layer(parts.Map(shape => new Primitive.Geometry(shape) {
-            Display = display, FeatureAngle = angle,
-        }), Wires));
-        Seq<WidgetPart> silhouette = Silhouette.Map(style => Layer(surfaces.Map(static shape => new Primitive.Geometry(shape) {
+        Seq<WidgetPart> edges = Edges is WireframeEdges.None ? [] : Seq(Layer(parts.Map<Primitive>(shape => new Primitive.Geometry(shape) {
+            Display = shape is Brep or Extrusion or Surface or Mesh or SubD or Curve or Hatch ? display : default, FeatureAngle = angle,
+        }), Wires with { Fill = Some(s_clear) }));
+        Seq<WidgetPart> silhouette = Silhouette.Map(style => Layer(surfaces.Map<Primitive>(static shape => new Primitive.Geometry(shape) {
             Display = rhino_geometry_display.silhouette,
         }), (Wires with { Depth = WidgetDepth.Visible }).Combine(style))).ToSeq();
         return new Widget(faces + edges + silhouette);

@@ -116,7 +116,7 @@ auto subd_points(const CRhinoPickContext& context, const ON_SubD& subd, const CR
     return context.PickSubD(ON_SubDMeshFragmentIterator{subd}, settings, points) > 0U ? std::optional{std::move(points)} : std::nullopt;
 }
 
-auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -> std::optional<Pick_sample> {
+auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry, bool faces) -> std::optional<Pick_sample> {
     Pick_sample hit;
     const auto picked = [&hit](bool held) { return held ? std::optional{hit} : std::nullopt; };
     const bool window = context.m_pick_style == CRhinoPickContext::window_pick;
@@ -127,7 +127,7 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -
             hit.point = index >= 0 && index < cloud->m_P.Count() ? std::optional{cloud->m_P[index]} : std::nullopt;
             return picked(found);
         },
-        [&](const std::shared_ptr<const ON_Mesh>& mesh) { return mesh_hit(context, *mesh, context.m_pick_mode == CRhinoPickContext::shaded_pick ? Mesh_pick::shaded : Mesh_pick::wireframe); },
+        [&](const std::shared_ptr<const ON_Mesh>& mesh) { return mesh_hit(context, *mesh, faces || context.m_pick_mode == CRhinoPickContext::shaded_pick ? Mesh_pick::shaded : Mesh_pick::wireframe); },
         [&](const std::shared_ptr<const ON_SubD>& subd) {
             const auto points =
                 subd_points(context, *subd, window ? CRhinoSubDPickSettings::CreateFromObjectAndGetObjectFilters(*subd, true, true, ON::subd_object, 0U) : CRhinoSubDPickSettings::Defaults);
@@ -191,7 +191,7 @@ auto pick_geometry(const CRhinoPickContext& context, const Geometry& geometry) -
     });
 }
 
-auto pick_form(const CRhinoPickContext& context, Solid& solid, CRhinoCacheHandle& filled, const Reader& reader) -> std::optional<Pick_sample> {
+auto pick_form(const CRhinoPickContext& context, Solid& solid, CRhinoCacheHandle& filled, const Reader& reader, bool faces_only) -> std::optional<Pick_sample> {
     const auto wires = [&] { return pick_sequence(solid.edges, context, [&](const ON_NurbsCurve& edge) { return curve_hit(context, edge); }); };
     const auto shaded = [&] {
         const Look look = look_of(reader, reader.evaluation().at);
@@ -209,7 +209,7 @@ auto pick_form(const CRhinoPickContext& context, Solid& solid, CRhinoCacheHandle
         const auto exterior = outlined ? wires() : std::nullopt;
         return context.m_pick_style == CRhinoPickContext::window_pick && painted && outlined ? (exterior ? interior : std::nullopt) : nearer(interior, exterior);
     };
-    return context.m_pick_mode == CRhinoPickContext::shaded_pick ? shaded() : wires();
+    return faces_only || context.m_pick_mode == CRhinoPickContext::shaded_pick ? shaded() : wires();
 }
 
 }
@@ -235,7 +235,10 @@ auto bounds_of(const Reader& reader, std::uint32_t primitive) -> ON_BoundingBox 
         [&](const rhino_label& label) { return at(label.at); },
         [&](const rhino_image& image) { return at(image.at); },
         [&](const rhino_burst& burst) { return at(burst.at); },
-        [&](const rhino_inset& inset) { return at(inset.center); },
+        [&](const rhino_inset& inset) {
+            const ON_3dPoint point = inset_anchor(reader, inset);
+            return with(ON_BoundingBox{point, point});
+        },
         [&](const rhino_field& field) {
             const ON_Plane plane = *values::plane_of(field.plane);
             const std::array corners{plane.PointAt(field.left, field.bottom), plane.PointAt(field.left, field.top), plane.PointAt(field.right, field.bottom), plane.PointAt(field.right, field.top)};
@@ -269,7 +272,8 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
         return background ? fill_hit(local, built).transform([](Pick_sample hit) static {
             hit.background = true;
             return hit;
-        }) : traced(local);
+        })
+                          : traced(local);
     };
     const auto reached = [&](const ON_BoundingBox& box) -> std::optional<Pick_sample> {
         const double distance = box.IsValid() ? box.MinimumDistanceTo(ON_3dPoint{*pointer}) : std::numeric_limits<double>::infinity();
@@ -282,7 +286,22 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                 const Geometry& geometry = reader.rows().geometries[row.geometry];
                 const bool reachable = geometry.visit(values::Overloaded{[](const std::shared_ptr<const ON_Light>&) static { return true; }, [&near](const auto&) { return near(); }});
                 const auto picked = [&](const CRhinoPickContext& local) {
-                    return nearer(traced(local), built.solid && built.solid->form ? pick_form(local, *built.solid, built.filled, reader) : pick_geometry(local, geometry));
+                    const auto form = [&](bool faces) {
+                        return built.solid && built.solid->form ? pick_form(local, *built.solid, built.filled, reader, faces) : pick_geometry(local, geometry, faces);
+                    };
+                    switch (row.display) {
+                    case rhino_geometry_display_default:
+                        return nearer(traced(local), form(false));
+                    case rhino_geometry_display_faces:
+                        return form(true);
+                    case rhino_geometry_display_silhouette:
+                        return std::optional<Pick_sample>{};
+                    case rhino_geometry_display_edges:
+                    case rhino_geometry_display_boundary:
+                    case rhino_geometry_display_features:
+                        return traced(local);
+                    }
+                    std::unreachable();
                 };
                 return reachable ? copy.local().and_then(picked) : std::nullopt;
             },
@@ -318,7 +337,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                                          };
                                          return placed == transform && (clip ? inside(*clip) : delta.Length() <= radius) ? std::optional{Pick_sample{}} : std::nullopt;
                                      })
-                               : point_hit(world, place_of(reader, inset.center), placed);
+                               : point_hit(world, inset_anchor(reader, inset), placed);
             },
             [&](const rhino_image& image) { return pointer && device ? reached(image_box_of(reader, image, *device * placed)) : point_hit(world, place_of(reader, image.at), placed); },
             [&](const rhino_uuid& item) {
@@ -415,20 +434,19 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
             });
         };
         const auto read = [&] {
-            return nearest_of(accepted(reader, 0U, Claim::readout),
-                [&](const Candidate& candidate) -> std::optional<Hit> {
-                    const double distance = candidate.anchor.box.MinimumDistanceTo(ON_3dPoint{pointer});
-                    const ON_3dPoint origin = placement.frame.xform * ON_3dPoint::Origin;
-                    return distance <= pixels ? std::optional{Hit{
-                                                    .distance = distance / evaluation.dpi,
-                                                    .depth = camera ? -(*camera * origin).z : 0.0,
-                                                    .origin = origin,
-                                                    .part = reader.part(),
-                                                    .selection_distance = distance / pixels,
-                                                    .selection_point = origin
-                                                }}
-                                              : std::nullopt;
-                });
+            return nearest_of(accepted(reader, 0U, Claim::readout), [&](const Candidate& candidate) -> std::optional<Hit> {
+                const double distance = candidate.anchor.box.MinimumDistanceTo(ON_3dPoint{pointer});
+                const ON_3dPoint origin = placement.frame.xform * ON_3dPoint::Origin;
+                return distance <= pixels ? std::optional{Hit{
+                                                .distance = distance / evaluation.dpi,
+                                                .depth = camera ? -(*camera * origin).z : 0.0,
+                                                .origin = origin,
+                                                .part = reader.part(),
+                                                .selection_distance = distance / pixels,
+                                                .selection_point = origin
+                                            }}
+                                          : std::nullopt;
+            });
         };
         return nearer(nearest_of(std::views::indices(placement.copies), near_copy), read());
     };

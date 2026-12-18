@@ -29,7 +29,9 @@ namespace Darkroom.Queue;
 internal sealed record QueueProgress(Instant Started, BatchProgress Batch) {
     public Option<Guid> Rendering { get; init; }
     public Option<SequenceNumber> Position { get; init; }
+    public Option<Instant> FrameStarted { get; init; }
     public Option<Instant> DeliveringAt { get; init; }
+    public bool RetrySealed { get; init; }
     public long Peak { get; init; }
 
     public static StoreCodec<QueueProgress> Codec { get; } = DictionaryCodec.Info<QueueProgress>();
@@ -40,25 +42,36 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
     // --- [FORECASTS]
 
     private HashMap<Guid, NodaTime.Duration> Times { get; init; }
-    private Option<NodaTime.Duration> Average { get; init; }
+    private HashMap<Guid, NodaTime.Duration> Remaining { get; init; }
 
-    public Option<NodaTime.Duration> Time(QueuedRender entry) => (Times.Find(entry.Id) || Average).Map(time => time * entry.Frames);
+    public Option<NodaTime.Duration> Time(Guid entry) => Times.Find(entry);
+
+    public Option<NodaTime.Duration> Left(Guid entry) => Remaining.Find(entry);
 
     public static QueueEstimate Of(QueueJob job, QueueProgress progress, Instant now, bool sampled) {
         Seq<(Guid Id, Seq<NodaTime.Duration> Times, int Count, int Done)> rows = job.Entries.Map((entry, index) => {
             Option<TakeProgress> take = progress.Batch.Takes.At(index);
             Seq<Option<FrameTiming>> frames = take.Map(static held => held.Frames).IfNone([]);
-            return (entry.Id, Times: frames.Somes().Map(static timing => timing.Setup + timing.Render + timing.Save).Strict(),
+            return (entry.Id, Times: frames.Somes().Map(static timing => timing.Setup + timing.Render + timing.Save)
+                .Filter(static time => time > NodaTime.Duration.Zero).Strict(),
                 Count: take.Exists(static held => held.SkippedAt.IsSome) ? frames.Count : entry.Frames, Done: frames.Count);
         }).Strict();
         Option<NodaTime.Duration> mean = Mean(rows.Bind(static row => row.Times));
-        HashMap<Guid, NodaTime.Duration> times = toHashMap(rows.Choose(row =>
-            (sampled ? row.Times.At(1) || row.Times.Head : Mean(row.Times)).Map(perFrame => (row.Id, perFrame))));
-        Option<NodaTime.Duration> span = rows.Filter(static row => row.Count > row.Done)
-            .Traverse(row => (times.Find(row.Id) || mean).Map(each => each * (row.Count - row.Done)))
-            .As().Map(static remaining => remaining.Fold(NodaTime.Duration.Zero, static (total, each) => total + each));
+        var timed = rows.Map(row => (row.Id, row.Count, row.Done,
+            Measured: row.Times.Fold(NodaTime.Duration.Zero, static (total, each) => total + each),
+            Rate: (sampled ? row.Times.At(1) || row.Times.Head : Mean(row.Times)) || mean)).Strict();
+        var pending = timed.Filter(static row => row.Count > row.Done).Strict();
+        HashMap<Guid, NodaTime.Duration> remaining = toHashMap(pending.Choose(row => from each in row.Rate
+            let elapsed = progress.FrameStarted.Filter(_ => progress.Rendering == Some(row.Id)).Map(at => now - at).IfNone(NodaTime.Duration.Zero)
+            where elapsed < each
+            select (row.Id, each * (row.Count - row.Done) - NodaTime.Duration.Max(NodaTime.Duration.Zero, elapsed))));
+        Option<NodaTime.Duration> span = Conversions.Present(!pending.IsEmpty && remaining.Count == pending.Count,
+            remaining.Values.Aggregate(NodaTime.Duration.Zero, static (total, each) => total + each));
         return new QueueEstimate(progress.Batch.Completed, rows.Sum(static row => (long)row.Count), span.Map(left => (left, now + left)), progress.Peak) {
-            Times = times, Average = mean,
+            Times = toHashMap(timed.Choose(row => row.Count == row.Done
+                ? Conversions.Present(row.Measured > NodaTime.Duration.Zero, (row.Id, row.Measured))
+                : row.Rate.Map(each => (row.Id, each * (row.Count - row.Done) + row.Measured)))),
+            Remaining = remaining,
         };
     }
 
@@ -124,28 +137,37 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
     public bool CanResume => !Running && (Interrupted || Work.Exists(static item => item.Status is WorkStatus.DeadLettered));
 
+    public Seq<QueuedRender> Entries => Work.Map(static item => item.Data.Entries).IfNone([]);
+
+    public bool HasKept(Guid entry) => Kept.Contains(entry) && TakeOf(entry).Exists(static take => !take.Frames.IsEmpty);
+
+    public bool CanRetry(Guid entry) => Skipped(entry).IsSome && (Work.Exists(static item => item.Status is WorkStatus.Completed) || Retrying.IsSome);
+
     // --- [ENTRIES]
 
     public Option<Progress> Of(Guid entry)
-        => _takes.Find(entry).Map(held => held.Take.Match(
+        => Takes.Find(entry).Map(held => held.Take.Match(
             Some: take => take.Skipped.Match<Progress>(
                 Some: static reason => new Progress.Failed(Error.New(reason)),
                 None: () => take.Frames.Count >= held.Entry.Frames ? new Progress.Done()
-                    : new Progress.Running(Some((Done: (long)take.Frames.Count, Total: (long)held.Entry.Frames)))),
+                    : Rendering == Some(entry) ? new Progress.Running(Some((Done: (long)take.Frames.Count, Total: (long)held.Entry.Frames)))
+                    : new Progress.Waiting()),
             None: () => Rendering == Some(entry) ? new Progress.Running(None) : new Progress.Waiting()));
 
-    public Option<TakeProgress> TakeOf(Guid entry) => _takes.Find(entry).Bind(static held => held.Take);
+    public Option<TakeProgress> TakeOf(Guid entry) => Takes.Find(entry).Bind(static held => held.Take);
 
     public Option<string> Skipped(Guid entry) => TakeOf(entry).Bind(static take => take.Skipped);
 
-    public HashMap<Guid, Seq<RenderFinding>> Refusals { get; } = toHashMap(Findings.Found.Filter(static finding => finding.Grade is CheckGrade.Refusal)
-        .Choose(finding => finding.Job.Bind(index => Planned.At(index)).Map(id => (Id: id, Finding: finding)))
-        .GroupBy(static row => row.Id, static row => row.Finding)
-        .Select(static group => (group.Key, toSeq(group).Strict())));
+    public HashMap<Guid, Seq<RenderFinding>> Refusals => _refusals.Findings == Findings && _refusals.Planned == Planned
+        ? _refusals.Rows : Refused(Findings, Planned);
 
     public Option<string> Missing(Guid entry) => Refusals.Find(entry).Bind(static rows => rows.Head).Map(static found => found.Reason.Message);
 
-    public Option<NodaTime.Duration> Time(QueuedRender entry) => Estimate.Bind(estimate => estimate.Time(entry));
+    public Option<NodaTime.Duration> Time(QueuedRender entry) => Takes.Find(entry.Id)
+        .Filter(held => (held.Entry with { Name = entry.Name, Active = entry.Active }) == entry)
+        .Bind(_ => Estimate.Bind(estimate => estimate.Time(entry.Id)));
+
+    public Option<NodaTime.Duration> Left(Guid entry) => Estimate.Bind(estimate => estimate.Left(entry));
 
     public RenderQueue Passing(RenderQueue queue) => queue with { Entries = queue.Entries.Map(held => Missing(held.Id).Map(_ => held with { Active = false }).IfNone(held)) };
 
@@ -153,6 +175,9 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
         => Work.Bind(item => (item.Status, item.Detail) switch {
             (WorkStatus.Ready, { IsSome: true } detail) => detail.Map(reason => DarkroomWords.Write(LocalText.Culture, "Run.Retries",
                 ("clock", DarkroomWords.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("reason", reason))),
+            (WorkStatus.Ready, _) when item.VisibleAt <= DarkroomPlugIn.Now && OtherDocument.IsSome
+                => OtherDocument.Map(other => DarkroomWords.Write(LocalText.Culture, "Run.WaitingFor", ("doc", other.DocumentName))),
+            (WorkStatus.Ready, _) when item.VisibleAt <= DarkroomPlugIn.Now => Some(DarkroomWords.Write(LocalText.Culture, "Run.Queued")),
             (WorkStatus.Ready, _) => Some(DarkroomWords.Write(LocalText.Culture, "Run.Starts",
                 ("clock", DarkroomWords.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("priority", item.Priority))),
             (WorkStatus.DeadLettered, var detail) => Some(DarkroomWords.Write(LocalText.Culture, "Notice.Queue.Exhausted",
@@ -160,9 +185,23 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
             (WorkStatus.Leased or WorkStatus.Completed or WorkStatus.Cancelled, _) => None,
         });
 
-    private readonly HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> _takes = Work
-        .Map(item => toHashMap(item.Data.Entries.Map((entry, index) => (entry.Id, (entry, item.Checkpoint.Bind(progress => progress.Batch.Takes.At(index)))))))
-        .IfNone([]);
+    private readonly (Option<WorkItem<QueueJob, QueueProgress>> Work, HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Rows) _takes
+        = (Work, Indexed(Work));
+
+    private readonly (RenderFindings Findings, Seq<Guid> Planned, HashMap<Guid, Seq<RenderFinding>> Rows) _refusals
+        = (Findings, Planned, Refused(Findings, Planned));
+
+    private HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Takes => _takes.Work == Work ? _takes.Rows : Indexed(Work);
+
+    private static HashMap<Guid, (QueuedRender Entry, Option<TakeProgress> Take)> Indexed(Option<WorkItem<QueueJob, QueueProgress>> work)
+        => work.Map(item => toHashMap(item.Data.Entries.Map((entry, index) =>
+            (entry.Id, (entry, item.Checkpoint.Bind(progress => progress.Batch.Takes.At(index))))))).IfNone([]);
+
+    private static HashMap<Guid, Seq<RenderFinding>> Refused(RenderFindings findings, Seq<Guid> planned)
+        => toHashMap(findings.Found.Filter(static finding => finding.Grade is CheckGrade.Refusal)
+            .Choose(finding => finding.Job.Bind(index => planned.At(index)).Map(id => (Id: id, Finding: finding)))
+            .GroupBy(static row => row.Id, static row => row.Finding)
+            .Select(static group => (group.Key, toSeq(group).Strict())));
 
 }
 

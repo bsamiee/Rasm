@@ -1,17 +1,18 @@
-"""pytest plugin of the `hosting` extra: an event loop thread and the HTTP servers a test hosts on it, each on a loopback port answering from a function of the test."""
+"""Host scripted HTTP servers on loopback for pytest."""
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from datetime import timedelta
 import functools
+from http import HTTPStatus
+from io import BytesIO
 import socket
+from typing import override
 
 import anyio
 from anyio.from_thread import BlockingPortal, start_blocking_portal
-from anyio.itertools import accumulate, repeat, takewhile
-from expression import option, Some
 from hypercorn.asyncio import serve
-from hypercorn.config import Config
+from hypercorn.config import Config, Sockets
 from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, Scope
 import msgspec
 import pytest
@@ -20,109 +21,104 @@ import pytest
 
 type Hosted = Callable[[Callable[[Received], Answer]], tuple[str, Sequence[Received]]]
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_LOOPBACK = ("127.0.0.1", 0)
+
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Received(msgspec.Struct, frozen=True, kw_only=True):
-    """Request a hosted server received: method, path, headers under lower-case names, whole body, and the event loop clock when the body ended."""
+    """Complete request with ordered field lines and the event loop time at body completion.
+
+    Header names are lowercase. `headers` gives each field's last value, and `header_items` preserves repeated fields.
+    """
 
     method: str
     path: str
     headers: Mapping[str, str]
+    header_items: tuple[tuple[str, str], ...]
     body: bytes
     at: timedelta
 
 
 class Answer(msgspec.Struct, frozen=True, kw_only=True):
-    """Response a hosted server sends once optional `gate` is set and `delay` has passed."""
+    """Response sent after an optional gate and delay, with ordered field lines or a header mapping."""
 
-    status: int = 200
-    headers: Mapping[str, str] = {}
+    status: int = HTTPStatus.OK
+    headers: Mapping[str, str] | Sequence[tuple[str, str]] = ()
     body: bytes = b""
     delay: timedelta = timedelta()
     gate: anyio.Event | None = None
 
 
+class _LoopbackConfig(Config):
+    def __init__(self, listener: socket.socket, /) -> None:
+        self.listener = listener
+        self.graceful_timeout = 0
+
+    @override
+    def create_sockets(self) -> Sockets:
+        return Sockets(secure_sockets=[], insecure_sockets=[self.listener], quic_sockets=[])
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Received], Answer], /) -> tuple[str, Sequence[Received]]:
-    """Serves HTTP/1.1 and h2c on a loopback port the system picks, answering each request from `answering` on the portal's event loop, until the exit stack's scope ends.
+async def _read_body(receive: ASGIReceiveCallable, /) -> bytes | None:
+    with BytesIO() as body:
+        while True:
+            event = await receive()
+            if event["type"] == "http.disconnect":
+                return None
+            if event["type"] != "http.request":
+                raise RuntimeError(f"Unexpected HTTP request event {event['type']}")
+            body.write(event["body"])
+            if not event["more_body"]:
+                return body.getvalue()
 
-    Returns:
-        The server's base URL and the requests it received so far, in arrival order.
-    """
-    received: list[Received] = []
-    stopped = portal.call(anyio.Event)
 
-    async def waited(gate: anyio.Event | None, delay: timedelta, /) -> bool:
-        """Waits for optional `gate` and `delay`, cancelling immediately when the server stops."""
-        reached = False
+async def _respond(receive: ASGIReceiveCallable, send: ASGISendCallable, answer: Answer, /) -> None:
+    async def ready() -> None:
+        if answer.gate is not None:
+            await answer.gate.wait()
+        if answer.delay > timedelta():
+            await anyio.sleep(answer.delay.total_seconds())
 
-        async def finish() -> None:
-            nonlocal reached
-            await option.of_optional(gate).amap(lambda ready: ready.wait())
-            await Some(delay).filter(lambda duration: duration > timedelta()).amap(lambda duration: anyio.sleep(duration / timedelta(seconds=1)))
-            reached = True
-            waiting.cancel_scope.cancel()
-
-        async def stop() -> None:
-            await stopped.wait()
-            waiting.cancel_scope.cancel()
-
-        async with anyio.create_task_group() as waiting:
-            waiting.start_soon(finish)
-            waiting.start_soon(stop)
-        return reached
-
-    async def read_body(receive: ASGIReceiveCallable, /) -> bytes:
-        async def chunk(prior: tuple[bytes, bool] | None, _: tuple[bytes, bool] | None, /) -> tuple[bytes, bool] | None:
-            match prior:
-                case _, True:
-                    match await receive():
-                        case {"type": "http.request", "body": bytes(value), "more_body": bool(more)}:
-                            return value, more
-                        case _:
-                            return None
-                case _:
-                    return None
-
-        async def present(part: tuple[bytes, bool] | None, /) -> bool:
-            await anyio.lowlevel.checkpoint_if_cancelled()
-            return part is not None
-
-        chunks = accumulate(repeat(None), chunk, initial=(b"", True))
-        return b"".join([part[0] async for part in takewhile(present, chunks) if part is not None])
-
-    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
-        match scope:
-            case request_scope if request_scope["type"] == "http":
-                body = await read_body(receive)
-                request = Received(
-                    method=request_scope["method"],
-                    path=request_scope["path"],
-                    headers={name.decode(): value.decode() for name, value in request_scope["headers"]},
-                    body=body,
-                    at=timedelta(seconds=anyio.current_time()),
-                )
-                received.append(request)
-                answer = answering(request)
-                match await waited(answer.gate, answer.delay):
-                    case True:
-                        await send({"type": "http.response.start", "status": answer.status, "headers": [(name.encode(), value.encode()) for name, value in answer.headers.items()]})
-                        await send({"type": "http.response.body", "body": answer.body, "more_body": False})
-                    case False:
-                        return
-            case _:
+    if answer.gate is not None or answer.delay > timedelta():
+        async with anyio.as_completed(ready(), receive()) as completed:
+            if await (await completed.receive()) is not None:
                 return
 
-    listener = socket.create_server(("127.0.0.1", 0))
-    host, port = listener.getsockname()
-    config = Config()
-    config.bind, config.graceful_timeout = [f"fd://{listener.detach()}"], 0
-    served = portal.start_task_soon(functools.partial(serve, app, config, shutdown_trigger=stopped.wait))
-    stack.callback(served.result)
-    stack.callback(portal.call, stopped.set)
+    headers = answer.headers.items() if isinstance(answer.headers, Mapping) else answer.headers
+    await send({"type": "http.response.start", "status": answer.status, "headers": [(name.encode("ascii"), value.encode("latin-1")) for name, value in headers]})
+    await send({"type": "http.response.body", "body": answer.body, "more_body": False})
+
+
+def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Received], Answer], /) -> tuple[str, Sequence[Received]]:
+    received: list[Received] = []
+
+    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+        if scope["type"] == "lifespan":
+            await receive()
+            await send({"type": "lifespan.startup.complete"})
+            await receive()
+            await send({"type": "lifespan.shutdown.complete"})
+        elif scope["type"] == "http" and (body := await _read_body(receive)) is not None:
+            at = timedelta(seconds=anyio.current_time())
+            headers = tuple((name.decode("ascii").lower(), value.decode("latin-1")) for name, value in scope["headers"])
+            request = Received(method=scope["method"], path=scope["path"], headers=dict(headers), header_items=headers, body=body, at=at)
+            received.append(request)
+            await _respond(receive, send, answering(request))
+
+    with ExitStack() as starting:
+        listener = starting.enter_context(socket.create_server(_LOOPBACK))
+        host, port = listener.getsockname()
+        stopped = portal.call(anyio.Event)
+        served = portal.start_task_soon(functools.partial(serve, app, _LoopbackConfig(listener), shutdown_trigger=stopped.wait, mode="asgi"))
+        starting.callback(served.result)
+        starting.callback(portal.call, stopped.set)
+        stack.enter_context(starting.pop_all())
     return f"http://{host}:{port}", received
 
 
@@ -138,7 +134,7 @@ def portal() -> Iterator[BlockingPortal]:
 
 @pytest.fixture
 def hosted(portal: BlockingPortal) -> Iterator[Hosted]:
-    """Yields the start of an HTTP server answering from a function, which returns the server's base URL and the requests it received, each server stopped after the test."""
+    """Start loopback HTTP/1.1 and h2c servers and record completed requests in body completion order."""
     with ExitStack() as stack:
         yield functools.partial(_hosting, stack, portal)
 
@@ -146,7 +142,7 @@ def hosted(portal: BlockingPortal) -> Iterator[Hosted]:
 @pytest.fixture
 def loopback_socket() -> Iterator[socket.socket]:
     """Yields a listening socket bound to an ephemeral loopback port."""
-    with socket.create_server(("127.0.0.1", 0)) as listener:
+    with socket.create_server(_LOOPBACK) as listener:
         yield listener
 
 

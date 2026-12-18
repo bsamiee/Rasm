@@ -96,6 +96,27 @@ describe('Google Benchmark report', () => {
         }),
     );
 
+    it.effect('combines counted allocations from matching call stacks and retains unattributed bytes', () =>
+        Effect.gen(function* () {
+            const timed = yield* read([{ name: 'Build', real_time: 100, label: '{"sites":[{"stack":["timed"],"allocations":1,"bytes":999}]}' }]);
+            const counted = yield* read([
+                {
+                    name: 'Build',
+                    real_time: 800,
+                    label: Formatter.formatJson({
+                        sites: [
+                            { stack: ['reserve', 'build'], allocations: 0.5, bytes: 32 },
+                            { stack: [], allocations: 0.25, bytes: 20 },
+                            { stack: ['reserve', 'build'], allocations: 0.25, bytes: 16 },
+                        ],
+                    }),
+                },
+            ]);
+
+            expect(timed.beside(counted).causes('Build')).toStrictEqual(['0.75 allocations, 48 bytes per iteration in reserve < build', '0.25 allocations, 20 bytes per iteration in unattributed call sites']);
+        }),
+    );
+
     it.effect.each([
         { case: 'a case that reports an error', rows: [{ name: 'BM', error_occurred: true, error_message: 'out of memory' }], message: 'out of memory' },
         { case: 'a case that skips itself', rows: [{ name: 'BM', skipped: true, skip_message: 'no device' }], message: 'no device' },

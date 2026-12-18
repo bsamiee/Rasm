@@ -28,8 +28,8 @@ const Comparison = Schema.Struct({
     ...Struct.Record(['benchmark', 'metric'] as const, Schema.String),
     unit: Schema.UndefinedOr(Schema.String),
     statistic: Schema.Literals(['median', 'p90']),
-    ...Struct.Record(['baselineMedian', 'candidateMedian', 'n', 'deltaRatio'] as const, Schema.Number),
-    ...Struct.Record(['lower', 'upper', 'pValue', 'qValue'] as const, Schema.UndefinedOr(Schema.Number)),
+    ...Struct.Record(['baselineMedian', 'candidateMedian', 'n', 'deltaRatio'] as const, Schema.Finite),
+    ...Struct.Record(['lower', 'upper', 'pValue', 'qValue'] as const, Schema.UndefinedOr(Schema.Finite)),
     status: Schema.Literals(['regressed', 'improved', 'unchanged', 'insufficient']),
     reason: Schema.UndefinedOr(Schema.Literals(['invalid-observations', 'insufficient-resolution', 'zero-tolerance', 'tail-regression', 'median-regression'])),
 });

@@ -21,8 +21,9 @@ public static class RhinoBenchHost {
 
     public static IO<Unit> Native => RhinoProcess.Native.OnMainThread;
 
-    public static (T Value, EnvIO Scope) OpenSession<T>(IO<T> setup, Action<T, CancellationToken>? validate = null) {
-        EnvIO scope = EnvIO.New(token: s_cancellation.Value);
+    public static (T Value, EnvIO Scope) OpenSession<T>(IO<T> setup, Action<T, CancellationToken>? validate = null,
+        CancellationToken cancellationToken = default) {
+        EnvIO scope = EnvIO.New(token: cancellationToken.CanBeCanceled ? cancellationToken : s_cancellation.Value);
         try {
             T value = Run(setup.OnMainThread.Scoped(Some(scope)));
             scope.Token.ThrowIfCancellationRequested();

@@ -9,8 +9,8 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
-#include <memory>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -438,15 +438,17 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
                     object->SetBrep(new ON_Brep{source});
                     held.silhouette = std::move(object);
                 };
-                !held.silhouette || prior != current ? std::ranges::for_each(form, renew) : static_cast<void>(0);
+                !held.silhouette || prior != current ? static_cast<void>(std::ranges::for_each(form, renew)) : static_cast<void>(0);
             };
             held.form ? create() : static_cast<void>(0);
             const auto drawn = [&](const Layer& layer) {
                 const auto period = static_cast<unsigned int>(std::clamp(std::round((look.dash_on + look.dash_off) * look.dpi), 2.0, 32.0));
                 const auto dash = static_cast<unsigned int>(std::clamp(std::round(look.dash_on * look.dpi), 1.0, static_cast<double>(period - 1U)));
                 const unsigned int all = std::numeric_limits<unsigned int>::max();
-                const unsigned int pattern = look.dash_on > 0.0 && look.dash_off > 0.0
-                    ? std::ranges::fold_left(std::views::indices(32U), 0U, [&](unsigned int bits, unsigned int index) { return bits | ((index % period < dash ? 1U : 0U) << index); }) : all;
+                const unsigned int pattern =
+                    look.dash_on > 0.0 && look.dash_off > 0.0
+                        ? std::ranges::fold_left(std::views::indices(32U), 0U, [&](unsigned int bits, unsigned int index) { return bits | ((index % period < dash ? 1U : 0U) << index); })
+                        : all;
                 pipeline.DrawSilhouette(held.silhouette.get(), static_cast<float>(look.width * look.dpi) + layer.spread, *layer.stroke, pattern);
             };
             held.silhouette ? draw_layers(pipeline, halo_of(look), Layer{.spread = 0.0F, .stroke = color, .accent = color}, drawn) : static_cast<void>(0);
@@ -481,54 +483,55 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
         const boost::scope::scope_exit popped{[&pipeline] noexcept { pipeline.PopObjectColor(); }};
         std::invoke(drawn);
     };
-    const auto drew_model = [&] { geometry.visit(values::Overloaded{
-        [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
-            std::ranges::for_each(
-                point_style(look, outline.has_value()), [&](ERhinoPointStyle shape) { pipeline.DrawPointCloud(*cloud, static_cast<float>(look.extent * look.dpi), shape, stroke, &built.filled); });
-        },
-        [&](const std::shared_ptr<const ON_Mesh>& mesh) {
-            std::ranges::for_each(material, [&](const CDisplayPipelineMaterial& prepared) {
-                shaded([&] { pipeline.DrawShadedMeshes(std::array{mesh.get()}.data(), 1, &prepared, std::array{&built.filled}.data()); });
-            });
-            std::ranges::for_each(solid, [&](Solid& held) { std::ranges::for_each(wires, [&](const ON_Color& wire) { pipeline.DrawWireframeMesh(*mesh, wire, &held.wires); }); });
-        },
-        [&](const std::shared_ptr<const ON_SubD>&) {
-            CRhinoSubDDisplayAttributes attributes;
-            std::ranges::for_each(solid, [&](const Solid& held) {
-                const auto surface = [&](const CDisplayPipelineMaterial& prepared) {
-                    attributes.m_bDrawEdges = false;
-                    attributes.m_bDrawSurface = true;
-                    attributes.SetMaterialOverride(&prepared);
-                    shaded([&] { pipeline.DrawSubD(held.subd, attributes); });
-                };
-                const auto trace = [&](const ON_Color&) {
-                    attributes.m_bDrawEdges = true;
-                    attributes.m_bDrawSurface = false;
-                    attributes.SetMaterialOverride(nullptr);
-                    colored([&] { pipeline.DrawSubD(held.subd, attributes); });
-                };
-                std::ranges::for_each(material, surface);
-                std::ranges::for_each(wires, trace);
-            });
-        },
-        [&](const std::shared_ptr<const ON_Annotation>&) {
-            std::ranges::for_each(solid, [&](const Solid& held) {
-                std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& written) { pipeline.DrawAnnotation(*held.annotation, written, nullptr, &built.filled); });
-            });
-        },
-        [&](const std::shared_ptr<const ON_TextDot>& dot) { pipeline.DrawDot(*dot, fill, ink, stroke, &built.filled); },
-        [&](const std::shared_ptr<const ON_Light>& light) { pipeline.DrawLight(*light, stroke); },
-        [&](const std::shared_ptr<const ON_NurbsCage>& cage) { colored([&] { pipeline.DrawNurbsCage(*cage); }); },
-        [&]<values::One_of<ON_Brep, ON_Surface> Built>(const std::shared_ptr<const Built>&) { std::ranges::for_each(solid, draw_form); },
-        []<values::One_of<ON_Curve, ON_Hatch> Built>(const std::shared_ptr<const Built>&) {}
-    }); };
+    const auto drew_model = [&] {
+        geometry.visit(values::Overloaded{
+            [&](const std::shared_ptr<const ON_PointCloud>& cloud) {
+                std::ranges::for_each(
+                    point_style(look, outline.has_value()), [&](ERhinoPointStyle shape) { pipeline.DrawPointCloud(*cloud, static_cast<float>(look.extent * look.dpi), shape, stroke, &built.filled); });
+            },
+            [&](const std::shared_ptr<const ON_Mesh>& mesh) {
+                std::ranges::for_each(material,
+                    [&](const CDisplayPipelineMaterial& prepared) { shaded([&] { pipeline.DrawShadedMeshes(std::array{mesh.get()}.data(), 1, &prepared, std::array{&built.filled}.data()); }); });
+                std::ranges::for_each(solid, [&](Solid& held) { std::ranges::for_each(wires, [&](const ON_Color& wire) { pipeline.DrawWireframeMesh(*mesh, wire, &held.wires); }); });
+            },
+            [&](const std::shared_ptr<const ON_SubD>&) {
+                CRhinoSubDDisplayAttributes attributes;
+                std::ranges::for_each(solid, [&](const Solid& held) {
+                    const auto surface = [&](const CDisplayPipelineMaterial& prepared) {
+                        attributes.m_bDrawEdges = false;
+                        attributes.m_bDrawSurface = true;
+                        attributes.SetMaterialOverride(&prepared);
+                        shaded([&] { pipeline.DrawSubD(held.subd, attributes); });
+                    };
+                    const auto trace = [&](const ON_Color&) {
+                        attributes.m_bDrawEdges = true;
+                        attributes.m_bDrawSurface = false;
+                        attributes.SetMaterialOverride(nullptr);
+                        colored([&] { pipeline.DrawSubD(held.subd, attributes); });
+                    };
+                    std::ranges::for_each(material, surface);
+                    std::ranges::for_each(wires, trace);
+                });
+            },
+            [&](const std::shared_ptr<const ON_Annotation>&) {
+                std::ranges::for_each(solid, [&](const Solid& held) {
+                    std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& written) { pipeline.DrawAnnotation(*held.annotation, written, nullptr, &built.filled); });
+                });
+            },
+            [&](const std::shared_ptr<const ON_TextDot>& dot) { pipeline.DrawDot(*dot, fill, ink, stroke, &built.filled); },
+            [&](const std::shared_ptr<const ON_Light>& light) { pipeline.DrawLight(*light, stroke); },
+            [&](const std::shared_ptr<const ON_NurbsCage>& cage) { colored([&] { pipeline.DrawNurbsCage(*cage); }); },
+            [&]<values::One_of<ON_Brep, ON_Surface> Built>(const std::shared_ptr<const Built>&) { std::ranges::for_each(solid, draw_form); },
+            []<values::One_of<ON_Curve, ON_Hatch> Built>(const std::shared_ptr<const Built>&) {}
+        });
+    };
     const auto drew_edges = [&] {
         const int bias = pipeline.ZBiasMode();
         pipeline.SetZBiasMode(ZBM_TOWARDS_CAMERA);
         const boost::scope::scope_exit restored{[&pipeline, bias] noexcept { pipeline.SetZBiasMode(bias); }};
         std::ranges::for_each(outline, [&](const ON_Color& color) {
-            const Ink ink = ink_of(color, look, 0.0F, halo_of(look));
-            std::ranges::for_each(built.strokes, [&](Stroke& edge) { draw_curve(pipeline, *edge.curve, ink, edge.cache); });
+            const Ink pen = ink_of(color, look, 0.0F, halo_of(look));
+            std::ranges::for_each(built.strokes, [&](Stroke& edge) { draw_curve(pipeline, *edge.curve, pen, edge.cache); });
         });
     };
     switch (row.display) {

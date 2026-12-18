@@ -47,11 +47,10 @@ internal static class ArchGuides {
         Scale rises = state.Reach.Map(reach => reach.Rescaled(state.Span))
             .IfNone(() => state.Arch.Row.Rail.IsSome ? OnCurve(double.Abs(state.Rise)) with { Signed = true }
                 : Scale.Length.Above(Limit.Of(Narrowest * state.Metre * double.Abs(state.Arch.Shape.Rise), ArchReason.SpanFollows)) with { Signed = true });
-        double factor = CrownRay(state.Arch).Factor;
         return rises with {
             High = double.IsPositiveInfinity(rises.High) && state.Arch.Shape.Profile.Foiled ? s_maximumDistance : rises.High,
-            Landmarks = rises.Landmarks + (state.Arch.Plumb && state.Type.Focus.IsNone
-                ? Shared(state, "crown", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up / factor : 0d)
+            Landmarks = rises.Landmarks + (state.Arch.Plumb && state.Type.Focus.IsNone && !state.Arch.Shape.Profile.Foiled
+                ? Shared(state, "crown", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up : 0d)
                 : []),
         };
     }
@@ -65,29 +64,41 @@ internal static class ArchGuides {
         Property.Of(static (ArchState state) => state.Rise, static (state, rise) => state.Risen(rise)),
         Rises);
 
-    public static Option<Property<ArchState, double>> Radius(ArchState state, Scale rises, int index) {
+    public static Option<Property<ArchState, double>> Radius(ArchState state, Scale rises, int index)
+        => state.Type.Own.Map(own => own.Rescaled(state.Span)).Bind(own => RadiusOn(state, rises, own, index));
+
+    private static Option<Property<ArchState, double>> RadiusOn(ArchState state, Scale rises, Scale own, int index) {
         ArchShape shape = state.Arch.Shape;
         double span = state.Span;
         double At(double height) {
-            ArchProfile profile = shape.Risen(height / span).Profile;
+            ArchProfile profile = new ArchShape(shape.Type, shape.Crown, shape.Lobes, height / span).Profile;
             return profile.Arcs.At(index).Map(static arc => arc.Radius)
                 .IfNone(() => profile.Line is ProfileLine.Struck { TangentEnd.IsSome: true } ? double.PositiveInfinity : profile.Arcs[^1].Radius) * span;
         }
 
-        Limit low = rises.Low with { At = At(rises.Low.At) };
-        Limit high = double.IsFinite(rises.High) ? rises.High with { At = At(rises.High.At) } : rises.High;
-        if (low.At == high.At || low.At.AlmostEqualRelative(high.At, ArchProfile.Tolerance))
+        Limit start = own.Low.At > rises.Low.At ? own.Low : rises.Low;
+        Limit end = own.High.At < rises.High.At ? own.High : rises.High;
+        double anchor = double.Abs(state.Rise);
+        double radiusAtAnchor = shape.Profile.Arcs[index].Radius * span;
+        Limit low = start with { At = At(start.At) };
+        Limit high = double.IsFinite(end) ? end with { At = At(end.At) } : end;
+        if (low.At == high.At || low.At.AlmostEqualRelative(high.At, ArchProfile.Tolerance) || start.At > anchor || anchor > end.At
+            || radiusAtAnchor < double.Min(low.At, high.At) || radiusAtAnchor > double.Max(low.At, high.At))
             return None;
 
         Scale radii = Scale.Length.Within(low.At < high.At ? low : high, low.At < high.At ? high : low) with {
-            Landmarks = rises.Landmarks.Filter(mark => mark.At > 0d && mark.At >= rises.Low && mark.At <= rises.High)
+            Landmarks = rises.Landmarks.Filter(mark => mark.At >= start && mark.At <= end)
                 .Map(mark => mark with { At = At(mark.At) }).Filter(static mark => double.IsFinite(mark.At)).Strict(),
         };
-        Fin<ArchState> Risen(ArchState held, double radius)
-            => Bisection.TryFindRoot(height => At(height) - radius, rises.Low.At,
-                double.IsFinite(rises.High) ? rises.High.At : double.Max(span, 2d * radius + span), ArchProfile.Tolerance * span, 200, out double height)
-                ? held.Risen(double.CopySign(height, held.Rise))
-                : Fault.Of(ArchReason.RadiusMissed, radius);
+        Fin<ArchState> Risen(ArchState held, double radius) {
+            double limit = double.IsFinite(end) ? end.At : double.Max(anchor, 2d * radius + span);
+            double Edge(double distance) => double.Min(At(distance), double.MaxValue) - radius;
+            (double from, double to) = (radius < radiusAtAnchor) == (low.At < high.At) ? (start.At, anchor) : (anchor, limit);
+            return radius.AlmostEqualRelative(radiusAtAnchor, ArchProfile.Tolerance) ? held
+                : Brent.TryFindRoot(Edge, from, to, ArchProfile.Tolerance * span, 100, out double height)
+                    ? held.Shaped(new ArchShape(shape.Type, held.Crown, held.Lobes, double.CopySign(height / span, held.Rise)))
+                    : Fault.Of(ArchReason.RadiusMissed, radius);
+        }
 
         return Own(Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Rise.Key), "Radius",
             held => held.Arch.Shape.Profile.Arcs.At(index).Map(arc => arc.Radius * held.Span)) {
@@ -159,8 +170,12 @@ internal static class ArchGuides {
 
     public static Property<ArchState, double> Pier { get; } = Length(
         Property.Of(static (ArchState state) => state.Pier, static (state, pier) => state.Arch.Rowed(state.Arch.Row with { Pier = Some(pier) }).Map(state.With)),
-        static state => Scale.Length.Above(Limit.Of(2d * state.Stone.Foot, ArchReason.RingsOverlap)) with {
-            Landmarks = [new(2d * state.Stone.Foot, "Rings meet"), new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
+        static state => {
+            (Limit minimum, string meeting) = state.Arch.Ring.Map(static ring => (Limit.Of(2d * ring.Foot, ArchReason.RingsOverlap), "Rings meet"))
+                .IfNone(((Limit)0d, "Springings meet"));
+            return Scale.Length.Above(minimum) with {
+                Landmarks = [new(minimum.At, meeting), new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
+            };
         });
 
     // --- [STONES]
@@ -394,10 +409,11 @@ internal static class ArchGuides {
             .Map(rail => (index, rail, BedLine(arch, section, section.Beds[index])))).Strict()).IfNone([]);
     }
 
-    public static (Ray3d Ray, double Pitch) RowGuide(Arch arch, ArchRing stone) {
+    public static (Ray3d Ray, double Pitch) RowGuide(Arch arch) {
         Vector3d along = arch.Span.Frame.XAxis;
         double pitch = arch.Length + arch.Pier;
-        return (new Ray3d(arch.Span.End + along * (stone.Foot - pitch), along), pitch);
+        double foot = arch.Ring.Map(static ring => ring.Foot).IfNone(0d);
+        return (new Ray3d(arch.Span.End + along * (foot - pitch), along), pitch);
     }
 
     public static Ray3d PierRay(Arch arch) => new(arch.Span.End, arch.Span.Frame.XAxis);

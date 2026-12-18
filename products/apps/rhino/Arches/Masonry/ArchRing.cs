@@ -166,13 +166,16 @@ internal sealed class RingSection {
 
     private (double InsideStart, double InsideEnd, double OutsideStart, double OutsideEnd) Limits(int stone) {
         (double from, double to) = Stones[stone];
-        double end = Rim(Raised(stone)).End;
+        double raised = Raised(stone);
+        double end = Rim(raised).End;
+        double start = RimStation(from, raised);
+        double stop = RimStation(to, raised);
         int side = stone - Ring.Count / 2;
         return _crownCut.Value.Filter(_ => side is -1 or 0).Match(
             Some: cut => side is -1
-                ? (Cut(from), cut.Inner, Station(from, end), cut.Outer)
-                : (2d - cut.Inner, Cut(to), end - cut.Outer, Station(to, end)),
-            None: () => (Cut(from), Cut(to), Station(from, end), Station(to, end)));
+                ? (Cut(from), cut.Inner, start, cut.Outer)
+                : (2d - cut.Inner, Cut(to), end - cut.Outer, stop),
+            None: () => (Cut(from), Cut(to), start, stop));
     }
 
     public (Joint Start, Joint End) StoneEnds(int stone) {
@@ -200,33 +203,53 @@ internal sealed class RingSection {
     public (Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks) Rim(double raised)
         => raised is 0d ? _extrados.Value : raised == Ring.KeyProjection ? _raisedExtrados.Value : Offset(raised);
 
-    public double RimStation(double along, double raised = 0d) => Station(along, Rim(raised).End);
+    public double RimStation(double along, double raised = 0d) {
+        (Option<ArcChain> arcs, _, double end, _) = Rim(raised);
+        if (along is 0d or 1d or 2d)
+            return along * end / 2d;
+
+        return arcs.Match(
+            Some: chain => {
+                (Complex origin, Complex normal) = Bed(along);
+                Complex target = origin + normal * Thickness(along, raised);
+                bool left = along < 1d;
+                return (chain.ParametersAt(target).Head ||
+                    toSeq(chain.Crossings(origin, normal)
+                        .Where(parameter => left ? parameter <= 0.5 : parameter >= 0.5)
+                        .OrderBy(parameter => Complex.Abs(chain.At(parameter).Point - target))).Head)
+                    .Map(static parameter => 2d * parameter).IfNone(along);
+            },
+            None: () => along < 1d ? along : end - (2d - along));
+    }
+
+    private double Thickness(double along, double raised)
+        => double.Lerp(Ring.Crown, Ring.Foot, double.Abs(1d - along)) + raised;
 
     private (Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks) Offset(double raised) {
-        double height = Ring.Crown + raised;
-        Complex Edge(double along) {
-            (Complex at, Complex outward) = Bed(along);
-            double distance = Aim.IsSome
-                ? (height - at.Imaginary) / outward.Imaginary
-                : double.Lerp(height, Ring.Foot + raised, double.Abs(1d - along));
-            return at + outward * distance;
-        }
-
+        double height = Thickness(1d, raised);
         ArcCorner corner = Ring.Corner == ArcCorner.Extended && Profile.Pointed && Profile.Arcs is [.., { Sweep: > 0d } hollow]
             && hollow.Radius - height < double.Abs(hollow.Center.Real) ? ArcCorner.ByCurvature : Ring.Corner;
         Seq<double> joins = Profile.Bedding.Stations;
         Option<ArcChain> exact = Profile.Bedding is ProfileLine.Struck struck && Aim.IsNone && Ring.Taper is 1d
             ? struck.Whole.Bind(whole => whole.Bind(chain => chain.Offset(height, corner)).ToOption())
             : None;
+        if (exact.Case is ArcChain exactChain)
+            return (exact, along => exactChain.At(along / 2d).Point, 2d, exactChain.Stations.Init.Map(static at => 2d * at).Strict());
+
+        Complex Edge(double along) {
+            (Complex at, Complex outward) = Bed(along);
+            return at + outward * (Aim.IsSome ? (height - at.Imaginary) / outward.Imaginary : Thickness(along, raised));
+        }
+
         if (!Profile.Pointed || Aim.IsSome)
-            return (exact, Edge, 2d, (joins.Add(1d) + joins.Rev().Map(static join => 2d - join)).Strict());
+            return (None, Edge, 2d, (joins.Add(1d) + joins.Rev().Map(static join => 2d - join)).Strict());
 
         Complex eave = Edge(1d);
         Complex crown = Profile.Bedding.At(1d);
-        Option<ArcChain> crownPair = exact.IsNone && Profile.Bedding is ProfileLine.Struck { Half.Arcs: [.., var last], TangentEnd.IsNone: true }
+        Option<ArcChain> crownPair = Profile.Bedding is ProfileLine.Struck { Half.Arcs: [.., var last], TangentEnd.IsNone: true }
             ? ArcChain.Validated([last, new CircularArc(-Complex.Conjugate(last.Center), last.End, last.Sweep)], ArchProfile.Tolerance)
                 .Bind(chain => chain.Offset(height, corner)).ToOption()
-            : exact;
+            : None;
         Complex center = crownPair.Filter(static chain => int.IsEvenInteger(chain.Arcs.Count))
             .Map(static chain => chain.Arcs[chain.Arcs.Count / 2 - 1].Center).IfNone(crown);
         Complex apex = crownPair.Map(static chain => chain.At(0.5).Point).IfNone(crown + Complex.ImaginaryOne * height);
@@ -238,7 +261,7 @@ internal sealed class RingSection {
                 <= 3d => -Complex.Conjugate(cap.At(3d - along)),
                 _ => Edge(along - 2d),
             };
-        return (exact, At, 4d, (joins + Seq(1d, 2d, 3d) + joins.Rev().Map(static join => 4d - join)).Strict());
+        return (None, At, 4d, (joins + Seq(1d, 2d, 3d) + joins.Rev().Map(static join => 4d - join)).Strict());
     }
 
     private Option<(double Inner, double Outer)> ResolveCrownCut() {
@@ -250,10 +273,9 @@ internal sealed class RingSection {
         double from = Stones[leftStone].From;
         double innerLo = Cut(from);
         (_, Func<double, Complex> at, double end, _) = Rim(0d);
-        double outerLo = at(1d).Real < -half ? 1d : from;
-        double outerHi = at(1d).Real < -half ? 2d : 1d;
-        return end is 4d
-            && Profile.Line.At(innerLo).Real < -half - ArchProfile.Tolerance
+        double outerLo = RimStation(from);
+        double outerHi = end / 2d;
+        return Profile.Line.At(innerLo).Real < -half - ArchProfile.Tolerance
             && at(outerLo).Real < -half - ArchProfile.Tolerance
             && Brent.TryFindRoot(t => Profile.Line.At(t).Real + half, innerLo, 1d, ArchProfile.Tolerance, 100, out double innerParam)
             && Brent.TryFindRoot(s => at(s).Real + half, outerLo, outerHi, ArchProfile.Tolerance, 100, out double outerParam)
@@ -264,19 +286,15 @@ internal sealed class RingSection {
                 : None;
     }
 
-    private static double Station(double along, double end) => along switch { < 1d => along, > 1d => end - (2d - along), _ => end / 2d };
-
     public Complex Outer(double along, double raised = 0d) {
-        (_, Func<double, Complex> at, double end, _) = Rim(raised);
-        return at(Station(along, end));
+        (_, Func<double, Complex> at, _, _) = Rim(raised);
+        return at(RimStation(along, raised));
     }
 
     // --- [OUTLINES]
 
-    public Seq<Complex> Extrados(double from, double to, double raised = 0d) {
-        (_, _, double extent, _) = Rim(raised);
-        return ExtradosBetween(Station(from, extent), Station(to, extent), raised);
-    }
+    public Seq<Complex> Extrados(double from, double to, double raised = 0d)
+        => ExtradosBetween(RimStation(from, raised), RimStation(to, raised), raised);
 
     private Seq<Complex> ExtradosBetween(double start, double end, double raised) {
         (_, Func<double, Complex> point, double extent, Seq<double> breaks) = Rim(raised);
@@ -304,9 +322,7 @@ internal sealed class RingSection {
         (Option<ArcChain> arcs, Func<double, Complex> at, _, Seq<double> breaks) = Rim(Raised(stone));
         double inside = double.Abs(to - from) * Profile.Line.Length;
         double outside = Aim.IsSome ? Complex.Abs(at(end) - at(start)) :
-            arcs.Bind(chain => from first in chain.ParametersAt(at(start)).Head
-                               from last in chain.ParametersAt(at(end)).Last
-                               select double.Abs(last - first) * chain.Length)
+            arcs.Map(chain => double.Abs(end - start) * chain.Length / 2d)
                 .IfNone(() => {
                     Seq<double> stops = start.Cons(breaks.Filter(knot => start < knot && knot < end)).Add(end).Strict();
                     return stops.Zip(stops.Tail, LengthOfPanel).Sum();

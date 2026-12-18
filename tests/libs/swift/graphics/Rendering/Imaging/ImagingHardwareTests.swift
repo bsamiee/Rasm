@@ -46,11 +46,11 @@ internal import Testing
         let flippedBack = try queue.createCGImage(from: scene, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
         expectNoDifference(flippedBack.width, 16)
         expectNoDifference(flippedBack.height, 16)
-        let cgPixels = try flippedBack.rgba8()
-        let cgTop = (2 * 16 + 2) * 4
-        let cgBottom = (13 * 16 + 2) * 4
-        #expect(cgPixels[cgTop] > cgPixels[cgTop + 2])
-        #expect(cgPixels[cgBottom + 2] > cgPixels[cgBottom])
+        let cgPixels = try flippedBack.premultipliedRGBA8(in: CGColorSpace.displayP3)
+        let cgTop = cgPixels[2, 2]
+        let cgBottom = cgPixels[2, 13]
+        #expect(cgTop.x > cgTop.z)
+        #expect(cgBottom.z > cgBottom.x)
 
         let roundTrip = try queue.makeTexture(width: 16, height: 16, role: .working, usage: [.shaderRead, .shaderWrite], storageMode: .shared)
         let pixel = SIMD4<UInt8>(0x11, 0x88, 0xEE, 0xFF)

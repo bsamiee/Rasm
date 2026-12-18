@@ -33,7 +33,7 @@ namespace Darkroom.Interface;
 
 internal sealed record LevelsReading(
     Samples PictureHistogram, Samples PlainHistogram,
-    Fraction NearWhite, Seq<(UnitPoint At, int Stops)> StopLabels,
+    Option<Fraction> NearWhite, Seq<(UnitPoint At, int Stops)> StopLabels,
     Option<(ScopeKind Kind, Scope Specification, Seq<Figure.Field> Fields)> ScopePlot) {
     public const int NearWhiteCode = byte.MaxValue - 2;
 }
@@ -110,7 +110,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Atom<long> revisions = Atom(0L);
         Atom<(long Model, long Cameras)> plan = Atom((Model: 0L, Cameras: 0L));
         Atom<HashMap<Guid, long>> ports = Atom(HashMap<Guid, long>());
-        HostEvent<Unit> model = DocumentEvents.ModelChanged(doc).PerTurn()
+        HostEvent<Unit> model = (DocumentEvents.ModelChanged(doc) + DocumentEvents.PropertiesChanged.In(doc).Signal()).PerTurn()
             .Choose(_ => Some(plan.Swap(static revision => (revision.Model + 1, revision.Cameras)))).Signal();
         HostEvent<Unit> cameras = NamedStates.Catalog([NamedViews.Table, Snapshots.Table]).Marks
             .Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).PerTurn()
@@ -315,8 +315,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                    select (graph.Root, requests, new Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading>(readings => {
                        Samples measured = Histogram(readings, bars);
                        double pixels = MemoryMarshal.ToEnumerable(measured.Values).Sum(static value => (double)value);
-                       Fraction nearWhite = readings.Find(clipping).Map(result => result is MeasuredValue.Clipped clipped && pixels > 0d
-                           ? Fraction.Clamped((float)(clipped.AboveAny / pixels)) : Fraction.MinValue).IfNone(Fraction.MinValue);
+                       Option<Fraction> nearWhite = readings.Find(clipping).Bind(result => result is MeasuredValue.Clipped clipped && pixels > 0d
+                           ? Some(Fraction.Clamped((float)(clipped.AboveAny / pixels))) : None);
                        return this with {
                            LutOmitted = graph.Omitted.Strict(),
                            Tones = display.Bind(readings.Find).Bind(static result => result is MeasuredValue.Tones tones ? Some(tones.Grid) : Option<ToneField.Grid>.None),

@@ -557,7 +557,7 @@ const Plugin = Object.assign(
                         const launch = (suite || verb === 'bench' || row.channels !== undefined) && row.target.executor !== undefined && !row.target.executor.startsWith('nx:');
                         const keepGoing = (launch || verb === 'check') && row.target.executor === `${NxWorkspace.library.name}:run`;
                         const channels = row.target.executor === undefined && row.channels !== undefined ? extendDependencies(row.channels) : row.channels;
-                        const target = keepGoing || channels !== undefined ? { ...row.target, options: { ...(keepGoing && { keepGoing: true }), ...row.target.options, ...(channels !== undefined && { channels }) } } : row.target;
+                        const target = keepGoing || channels !== undefined ? { ...row.target, options: { ...(keepGoing && { keepGoing: true }), ...(Predicate.isObject(row.target.options) && row.target.options), ...(channels !== undefined && { channels }) } } : row.target;
                         const base = row.merge === true ? spreadTarget(target) : target;
                         const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
                         const name = row.verb === undefined ? row.name : resolveTargetName(raw, row.verb, row.tool);

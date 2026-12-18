@@ -22,12 +22,12 @@
 #include "rhino/library_session.hpp"
 #include "rhino/session/display.h"
 #include "rhino/session/library.h"
-#include "rhino/session/session.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
 #include "rhino/viewport/drawings.h"
+#include "rhino/viewport/displays.hpp"
 
 namespace {
 
@@ -639,7 +639,7 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
     CHECK(std::array{bounds.max.x, bounds.max.y, bounds.max.z} == expected);
 }
 
-TEST_CASE_METHOD(Display, "A bounds read resolves a list once after each value edit and reuses that resolve while nothing changes", "[rhino][lists]") {
+TEST_CASE("A bounds read resolves a list once after each value edit and reuses that resolve while nothing changes", "[rhino][lists]") {
     const Scene scene{};
     auto spec = scene.list();
     const std::array operations{rhino_operation{.constant = 0.0, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = rhino_operation_kind_component, .second = 0U}};
@@ -649,21 +649,29 @@ TEST_CASE_METHOD(Display, "A bounds read resolves a list once after each value e
     populate(spec, rhino_display_pool_operations, operations);
     populate(spec, rhino_display_pool_primitives, points);
     populate(spec, rhino_display_pool_parts, parts);
-    REQUIRE(rhino_display_list_add(ownership.get(), &spec, callbacks, &handle) == rhino_status_done);
-    const auto refreshes = [this] {
-        const auto* const held = ownership->interactive->scene->lists.find(handle);
-        REQUIRE(held != nullptr);
-        REQUIRE_FALSE(held->evaluations.empty());
-        return held->evaluations.front().refreshes;
+    constexpr unsigned first_pool = 1U;
+    constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
+    const auto editor = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
+    const rhino_display_callbacks callbacks{
+        .on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr
     };
-    rhino_bounding_box bounds{};
-    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+    constexpr rhino::interactive::scene::Clock::time_point now{};
+    const auto handle = add_list(*editor, spec, callbacks, now);
+    REQUIRE(handle.has_value());
+    const auto held = editor->lists.find(*handle);
+    REQUIRE(held.has_value());
+    const auto refreshes = [&list = *held->get()] {
+        REQUIRE_FALSE(list.evaluations.empty());
+        return list.evaluations.front().refreshes;
+    };
+    REQUIRE(read_list_bounds(*editor, *handle, now).has_value());
     const auto first = refreshes();
-    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+    REQUIRE(read_list_bounds(*editor, *handle, now).has_value());
     CHECK(refreshes() == first);
     const auto moved = -scene.values.front();
-    REQUIRE(rhino_display_list_values_set(ownership.get(), handle, 0U, &moved, 1U, {}) == rhino_status_done);
-    REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
+    REQUIRE(set_list_values(*editor, *handle, 0U, std::span{&moved, 1U}, {}, now).has_value());
+    const auto bounds = read_list_bounds(*editor, *handle, now);
+    REQUIRE(bounds.has_value());
     CHECK(refreshes() == first + 1U);
-    CHECK_THAT(bounds.min.x, Catch::Matchers::WithinAbs(moved, 0.0));
+    CHECK_THAT(bounds->min.x, Catch::Matchers::WithinAbs(moved, 0.0));
 }

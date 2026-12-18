@@ -27,6 +27,8 @@ namespace Arches.Widgets;
 
 internal static class ArchMenu {
     private static readonly ConditionalWeakTable<RhinoDoc, ConditionalWeakTable<Arch, Lazy<Option<string>>>> s_openings = [];
+    private static readonly ConditionalWeakTable<ArchState, FrozenDictionary<ArchType, Fin<(Arch Arch, Seq<Complex> Outline)>>> s_forms = [];
+    private static readonly ConditionalWeakTable<Arch, Widget> s_numbers = [];
 
     public static IO<Unit> FollowWalls(RhinoDoc doc) => (DocumentEvents.ModelChanged(doc) + DocumentEvents.LayersChanged.In(doc).Signal()
             + DocumentEvents.PropertiesChanged.In(doc).Signal()).Within(_ => IO.lift(() => s_openings.Remove(doc)).Map(unit));
@@ -34,6 +36,16 @@ internal static class ArchMenu {
     private static Fin<ArchState> Open(ArchFamily family, ArchState state) => state with { Relatives = Some(family), MenuRow = 0 };
 
     private static Fin<ArchState> Close(ArchState state) => state with { Relatives = None, MenuRow = 0 };
+
+    private static Fin<ArchState> Choose(ArchState state, ArchType type) => state.Touched && state.Type != type
+        ? ArchGuides.Type.Written(state, type).Bind(Close) : Close(state);
+
+    private static Seq<Complex> Outline(Arch arch) {
+        double floor = -arch.Stilt / arch.Length;
+        return arch.Section.Map(section => section.Outline(floor)).IfNone(() => floor is 0d
+            ? arch.Shape.Profile.Line.Sampled()
+            : [Strokes.Foot + new Complex(0d, floor), .. arch.Shape.Profile.Line.Sampled(), -Strokes.Foot + new Complex(0d, floor)]);
+    }
 
     public static StateEdit Toggle(WidgetState<ArchState> state) {
         ArchFamily family = state.Value.Type.Family;
@@ -49,6 +61,10 @@ internal static class ArchMenu {
         },
         new Update<ArchState>(Close) {
             Name = "Close", Keys = Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None }),
+            Shown = static state => state.Relatives.IsSome,
+        },
+        new Update<ArchState>(Close) {
+            Name = "Close profile chooser", Keys = Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.Spacebar) { Modifiers = KeyModifiers.None }),
             Shown = static state => state.Relatives.IsSome,
         },
     ];
@@ -117,20 +133,16 @@ internal static class ArchMenu {
         QuantityFormat format = theme.Host.Format;
         Notation.Spatial length = new();
         string Measure(double distance) => format.Write(length, distance);
+        FrozenDictionary<ArchType, Fin<(Arch Arch, Seq<Complex> Outline)>> formsByType = s_forms.GetValue(current, static held => held.Family.Types
+            .ToFrozenDictionary(static type => type, type => Choose(held, type).Map(next => (next.Arch, Outline: Outline(next.Arch)))));
         Seq<(StripTile Tile, Seq<Seq<Complex>> Lines, double Roof)> choices = current.Family.Types.Map(type => {
             bool selected = type == current.Type;
-            Fin<ArchState> Apply(ArchState held) => held.Touched && held.Type != type
-                ? ArchGuides.Type.Written(held, type).Bind(Close)
-                : Close(held);
-            Fin<ArchState> proposed = Apply(current);
-            Arch view = proposed.Map(static next => next.Arch).IfFail(arch);
+            Fin<(Arch Arch, Seq<Complex> Outline)> proposed = formsByType[type];
+            (Arch view, Seq<Complex> outline) = proposed.IfFail(() => (arch, Outline(arch)));
             WidgetStyle style = Lettered(selected ? s_active : s_quiet, size, selected);
-            double floor = -view.Stilt / view.Length;
-            Seq<Complex> outline = view.Section.Map(section => section.Outline(floor)).IfNone(() => floor is 0d
-                ? view.Shape.Profile.Line.Sampled() : [Strokes.Foot + new Complex(0d, floor), .. view.Shape.Profile.Line.Sampled(), -Strokes.Foot + new Complex(0d, floor)]);
             double roof = outline.Map(point => viewport.WorldToClient(view.At(point)))
                 .Filter(static point => point.IsValid).Map(point => point.Y / dpi).Min(double.PositiveInfinity);
-            Option<StateEdit> choose = proposed.ToOption().Map(_ => state.Press(type.Title, Apply));
+            Option<StateEdit> choose = proposed.ToOption().Map(_ => state.Press(type.Title, held => Choose(held, type)));
             return (Choice(state.Width(type.Title, size, style), type.Title, proposed.Match(_ => type.Help, static error => error.Message),
                 choose, selected ? None : proposed.ToOption().Map<Func<Scalar, Widget>>(next => at => ArchMotion.Proposed(arch, next.Arch, at)),
                 style, selected) with {
@@ -223,7 +235,8 @@ internal static class ArchMenu {
         }
         return new StripRow(height, gap, (crowns
             + (current.Type.Lobes.IsSome ? Count(ArchGuides.Lobes, "lobe", "lobes") : [])
-            + (current.Arch.Ring.IsSome ? Count(ArchGuides.Count, "stone", "stones") + Count(ArchGuides.Bays, "bay", "bays") : [])).Strict());
+            + (current.Arch.Ring.IsSome ? Count(ArchGuides.Count, "stone", "stones") : [])
+            + Count(ArchGuides.Bays, "bay", "bays")).Strict());
     }
 
     private static WidgetStyle Lettered(ColorBinding ink, double size, bool selected) {
@@ -279,15 +292,13 @@ internal static class ArchMenu {
             Change(ArchGuides.Keystone, keyed ? "Remove keystone" : "Add keystone", keyed ? "Level the crown stone" : "Raise and widen the crown stone",
                 Requires("A line has no stones"), Key, Geometry),
             Change(ArchGuides.Thrust, current.Thrust ? "Hide thrust" : "Show thrust", "Line the weight takes through the stones",
-                Requires("A line carries nothing"), Pin, static (next, _) => next.Thrust
-                    ? Standing.Solve(next.Arch).Match(
-                        Succ: standing => GuideDrawing.ThrustOf(standing, next.Arch),
-                        Fail: error => GuideDrawing.UnavailableThrust(next.Arch, error))
-                    : Widget.Empty),
+                Requires("A line carries nothing"), Pin, static (next, _) => next.Thrust ? ThrustDrawing.Preview(next.Arch) : Widget.Empty),
             Action(new Key.Named(WallOpening.Definition.EnglishName), "Cut opening", "Cut the wall behind this arch", opening,
                 Run(WallOpening.Definition), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), "Split stones", "Make each stone a solid, numbered from the left foot", split,
-                Run(ArchEditing.Stones), _ => Monoid.combine(state.Targets.Map(static held => Numbered(held.Arch)))),
+                Run(ArchEditing.Stones), _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
+            Action(new Key.Named(ArchEditing.Edit.EnglishName), "Edit values", "Enter dimensions or set a curve for the bays", None,
+                Run(ArchEditing.Edit), static _ => Widget.Empty),
         ]) { Uniform = true, Divider = new WidgetStyle { Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d } };
     }
 

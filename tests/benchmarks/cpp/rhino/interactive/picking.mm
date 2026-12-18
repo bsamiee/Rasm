@@ -102,7 +102,7 @@ auto pick_fixture_of(std::uint32_t count, Deterministic_lcg& lcg) -> Display_lis
     const auto count = static_cast<std::uint32_t>(state.range(0));
     Deterministic_lcg lcg{interactive_seed ^ count};
     const auto fixture = pick_fixture_of(count, lcg);
-    with_list(state, fixture, [&](rhino_session&, rhino_handle, rhino::interactive::scene::List& held) {
+    with_scene_list(state, fixture, [&](rhino::interactive::scene::List& held) {
         CRhinoViewport viewport;
         const auto view = perspective_view(viewport);
         verify_oracle(state, view.has_value(), "could not configure perspective viewport for picking");

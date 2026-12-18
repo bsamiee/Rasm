@@ -52,6 +52,7 @@ internal sealed partial class PartBy {
     public static readonly PartBy Light = new();
     public static readonly PartBy Distance = new();
     public static readonly PartBy Hue = new();
+    public static readonly PartBy Gradient = new();
 }
 
 [SmartEnum]

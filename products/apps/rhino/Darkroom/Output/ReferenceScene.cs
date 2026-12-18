@@ -1,9 +1,29 @@
 using System.Numerics;
+using System.Globalization;
 using MathNet.Numerics.Distributions;
 using MathNet.Numerics.Random;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
+using Rasm.Metal;
 
 namespace Darkroom.Output;
+
+internal static class ReferenceScene {
+    internal static IO<PixelFrame> Rendered(ReferenceChoice choice, PixelExtent extent) {
+        ReferenceLighting lighting = choice.Distribution.Map(distribution => distribution.Rolled(choice.Seed)).IfNone(choice.Preset.Lighting);
+        ColorEncoding encoding = new(Gamut.StandardRgb, new Transfer.Linear());
+        return PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(lighting, choice.Seed)), extent)
+            .Map(frame => frame.As(frame.Content.Encoded(encoding)));
+    }
+
+    internal static FileMetadata Described(ReferenceChoice choice, FileMetadata metadata)
+        => metadata with { Fields = metadata.Fields.Add(nameof(ReferenceChoice.Seed), choice.Seed.ToString(CultureInfo.InvariantCulture))
+            .Add(choice.Distribution.IsSome ? nameof(ReferenceDistribution) : nameof(ReferencePreset),
+                choice.Distribution.Map(static distribution => distribution.Key).IfNone(choice.Preset.Key)) };
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 

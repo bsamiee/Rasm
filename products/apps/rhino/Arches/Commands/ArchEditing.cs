@@ -1,5 +1,6 @@
 using System.Globalization;
 using Arches.Masonry;
+using Arches.Profiles;
 using Arches.Widgets;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
@@ -9,8 +10,10 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rhino;
@@ -35,8 +38,13 @@ internal static class ArchEditing {
 
     // --- [EDIT]
 
+    private static readonly Domain<ArchType>.Offered s_profiles = new(toSeq(ArchType.Items));
+
+    private static readonly Seq<Handle<ArchState>> s_editable = ArchParts.All.Map(static handle =>
+        handle is Handle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict();
+
     public static CommandDefinition Edit { get; } = new("ArchEdit", CommandInput.Editing(
-        "Value to change", ArchParts.All, static run => s_arches.Ask(run.Document).Bind(ids => Selected(run.Document, ids)).Map(_ => ArchState.Selected(run.Document)),
+        "Value to change", s_editable, static run => s_arches.Ask(run.Document).Bind(ids => Selected(run.Document, ids)).Map(_ => ArchState.Selected(run.Document)),
         static (run, source) => [
             new Operation<ArchState>(_ => Along(run, source)) { Name = "Along" },
             new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None })
@@ -65,10 +73,10 @@ internal static class ArchEditing {
          let format = RhinoQuantities.Of(run.Document, coordinates: true)
          let volume = new Notation.Spatial { Power = 3 }
          from prepared in cut.MapM(held => Prepared(held, value => format.Write(volume, value)))
-         from placed in run.Commit(said,
+         from placed in run.Commit(said, (
              from pieces in prepared.MapM(held => Loosened(run.Document, held.Source, held.Name, held.Members))
              from selected in Selected(run.Document, pieces.Flatten().Strict())
-             select unit)
+             select unit).BracketFail())
          from told in CommandRun.Tell(said)
          select unit).Bracket())) {
         Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot", Icon = ArchesPlugIn.Icon("Stones") },
@@ -90,14 +98,20 @@ internal static class ArchEditing {
 
     private static IO<(Guid Source, string Name, Seq<GeometryPair> Members)> Prepared((RhinoObject Object, Arch Arch, Seq<Brep> Stones) cut, Func<double, string> measured)
         => from attributes in Scopes.Acquired(Scopes.Transfer(cut.Stones.Map((stone, index) =>
-               IO.lift(() => stone.GetVolume()).Bind(volume => Numbered(cut.Object.Attributes, index + 1, measured(volume))))))
+               IO.lift(() => stone.GetVolume() is > 0d and < double.PositiveInfinity and var volume
+                   ? Fin.Succ(volume) : Fault.Of(RhinoReason.Unreadable, cut.Object.Id, index))
+                   .Bind(volume => Numbered(cut.Object.Attributes, index + 1, measured(volume))))))
            select (cut.Object.Id, $"{cut.Arch.Shape.Type.Title} {cut.Object.Id:N}", cut.Stones.Zip(attributes, static (stone, data) => new GeometryPair(stone, data)).Strict());
 
     private static IO<Seq<Guid>> Loosened(RhinoDoc doc, Guid source, string name, Seq<GeometryPair> pieces)
-        => from placed in ObjectEdits.Add(doc, pieces)
-           from grouped in Groups.Put(doc, None, new GroupSpec(name, new ObjectTarget.Ids(placed)))
-           from removed in ObjectEdits.Remove(doc, new ObjectTarget.Ids([source]), Prune.Delete)
-           from deleted in IO.lift(() => Fault.Unless(removed.Contains(source), RhinoReason.Declined, source))
+        => from original in IO.lift(() => Conversions.Required(doc.Objects.FindId(source), subject: source))
+           from placed in pieces.MapM(piece => Scopes.Acquired(
+               ObjectEdits.Add(doc, [piece]).Bind(ids => IO.lift(Conversions.Required(ids.Head, subject: source))),
+               id => Calls.Accepted(() => doc.Objects.Delete(id, quiet: true)).OnMainThread))
+           from grouped in Scopes.Acquired(Groups.Put(doc, None, new GroupSpec(name, new ObjectTarget.Ids(placed))),
+               group => Groups.Remove(doc, new ComponentRef<Group>.ById(group.Id)).Map(unit))
+           from removed in Scopes.Acquired(Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)),
+               _ => Calls.Accepted(() => doc.Objects.Undelete(original)).OnMainThread)
            select placed;
 
     private static IO<ObjectAttributes> Numbered(ObjectAttributes source, int number, string volume)

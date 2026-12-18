@@ -103,21 +103,17 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
                    .Map(station => (station.Entry, Camera: In(station.View, units.Length))).Strict()
                let motion = cameras.Find(row => row.Entry == room.View.Entry).Map(row => row.Camera.Motion
                    .Map(point => point * Scale(row.Camera.View.Unit, units.Length)).Strict()).IfNone([])
-               from site in IO.lift(() => Site(doc)).OnMainThread
-               let box = BoundingBox.Union(site.Model, new BoundingBox(located.Map(static row => row.Camera.Pose.Frame.Origin).Concat(motion)))
+               from anchor in EarthAnchor.Read(doc)
+               let compass = anchor.Map(static site => site.Compass).Filter(static plane => plane.IsValid)
+               from model in IO.lift(() => doc.Objects.BoundingBoxVisible).OnMainThread
+               let box = BoundingBox.Union(model, new BoundingBox(located.Map(static row => row.Camera.Pose.Frame.Origin).Concat(motion)))
                from plan in IO.lift(() => box.IsValid
-                   ? PlanProjection.Fit(site.Compass.IfNone(Plane.WorldXY), box, Pixels, units.Length,
+                   ? PlanProjection.Fit(compass.IfNone(Plane.WorldXY), box, Pixels, units.Length,
                        units.Tolerances.Absolute, 1d / (1d - 2d * Reach / Points.Height)).Map(Some)
                    : Fin.Succ(Option<PlanProjection>.None))
-               from drawn in plan.Traverse(projection => (site.Model.IsValid ? Lines(room, cache, projection.Camera) : IO.pure(Option<byte[]>.None))
-                   .Map(lines => Placed(projection, located, motion, lines, units, site.Compass.IsSome))).As()
+               from drawn in plan.Traverse(projection => (model.IsValid ? Lines(room, cache, projection.Camera) : IO.pure(Option<byte[]>.None))
+                   .Map(lines => Placed(projection, located, motion, lines, units, compass.IsSome))).As()
                select drawn.IfNone(() => new KeyPlanSnapshot(None, [], units));
-    }
-
-    private static (BoundingBox Model, Option<Plane> Compass) Site(RhinoDoc doc) {
-        using EarthAnchorPoint anchor = doc.EarthAnchorPoint;
-        Option<Plane> compass = anchor.EarthLocationIsSet() ? Some(anchor.GetModelCompass()).Filter(static plane => plane.IsValid) : None;
-        return (doc.Objects.BoundingBoxVisible, compass);
     }
 
     private static CameraView In(CameraView camera, LengthUnit unit)
@@ -170,7 +166,7 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
            from track in entry.Series.Filter(static series => series.Moves).Traverse(series => entry.Track(room.Document, series, opening)).As()
            let moment = room.View.CameraFrame.Filter(held => held.Entry == entry.Id).Map(static held => held.Frame).IfNone(0)
            from at in IO.lift(track.Map(found => found.Frame(int.Min(moment, found.Count - 1))).IfNone(() => Fin.Succ(opening)))
-           from sized in IO.lift(FixedPixels(entry.Size).Map(at.Sized).IfNone(() => Fin.Succ(at)))
+           from sized in IO.lift(entry.OutputCamera(at))
            let path = track.Filter(_ => room.View.Entry == Some(entry.Id)).Map(Track).IfNone([])
            select (sized, path);
 
@@ -182,29 +178,34 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
 
     private static KeyPlanSnapshot Placed(PlanProjection plan, Seq<(Option<Guid> Entry, CameraView Camera)> views,
         Seq<Point3d> motion, Option<byte[]> lines, DocumentUnits units, bool northUp) {
-        Vector2 At(Point3d point) {
-            Point2d normalized = plan.Project(point);
-            return new((float)(normalized.X * Points.Width), (float)(normalized.Y * Points.Height));
-        }
+        Vector2 At(Point3d point) => OnMap(plan.Project(point));
         return new(lines, views.Map(row => Projected(row.Entry, row.Camera)).Strict(), units) {
             Motion = motion, Track = motion.Map(At).Strict(), ModelWidth = Some(plan.Camera.Window.Width), NorthUp = northUp,
         };
 
         KeyPlanCamera Projected(Option<Guid> entry, CameraView camera) {
-            Vector2 origin = At(camera.Pose.Frame.Origin);
-            Plane basis = plan.Camera.Pose.Frame with { Origin = camera.Pose.Frame.Origin };
+            Point2d eye = plan.Project(camera.Pose.Frame.Origin);
+            Vector2 origin = OnMap(eye);
+            Point2d Offset(Point2d point) => new((point.X - eye.X) * Points.Width, (point.Y - eye.Y) * Points.Height);
+            Vector2 Place(Point2d point, double scale) {
+                Point2d delta = Offset(point);
+                return origin + new Vector2((float)(delta.X * scale), (float)(delta.Y * scale));
+            }
             return (from frustum in camera.Frustum(new Interval(0d, camera.TargetDepth))
-                    from footprint in frustum.Footprint(basis)
-                    let corners = footprint.Map(point => At(basis.PointAt(point.X, point.Y))).Strict()
-                    let radius = corners.Map(point => Vector2.Distance(origin, point)).Max(0f)
-                    let scale = radius > 0f ? float.Clamp(radius, Reach / 3f, Reach) / radius : 1f
-                    let outline = corners.Map(point => origin + (point - origin) * scale).Strict()
-                    let near = origin + (At(frustum.Near.Center) - origin) * scale
-                    let far = origin + (At(frustum.Far.Center) - origin) * scale
+                    from field in plan.Project(frustum)
+                    let radius = field.Outline.Map(Offset).Map(static point => double.Hypot(point.X, point.Y)).Max(0d)
+                    from finite in Fault.Unless(double.IsFinite(radius), RhinoReason.Invalid, radius)
+                    let scale = radius > 0d ? double.Clamp(radius, Reach / 3d, Reach) / radius : 1d
+                    let outline = field.Outline.Map(point => Place(point, scale)).Strict()
+                    let near = Place(field.Near, scale)
+                    let far = Place(field.Far, scale)
                     select new KeyPlanCamera(entry, origin, outline, Faded(outline, near, far), camera))
                 .IfFail(() => new KeyPlanCamera(entry, origin, [], new GradientShape.Radial(UnitPoint.Center), camera));
         }
     }
+
+    private static Vector2 OnMap(Point2d normalized)
+        => new((float)(normalized.X * Points.Width), (float)(normalized.Y * Points.Height));
 
     private static GradientShape Faded(Seq<Vector2> outline, Vector2 near, Vector2 far) {
         if (outline.Count < 3)
@@ -216,7 +217,7 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
             size.Y is > 0f ? (at.Y - low.Y) / size.Y : 0.5f));
         UnitPoint from = Point(near);
         UnitPoint to = Point(far);
-        return from == to ? new GradientShape.Radial(from) : new GradientShape.Axial(new UnitLine(from, to));
+        return from == to || Vector2.DistanceSquared(near, far) < 1f ? new GradientShape.Radial(from) : new GradientShape.Axial(new UnitLine(from, to));
     }
 }
 

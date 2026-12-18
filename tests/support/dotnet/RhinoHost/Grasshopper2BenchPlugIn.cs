@@ -1,7 +1,16 @@
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
+
 namespace Rasm.RhinoCommon.Host;
 
-public static class Grasshopper2BenchPlugIn {
-    private static readonly Lazy<Unit> s_loaded = new(static () => RhinoBenchHost.Run(GrasshopperHost.Loaded));
+internal static class Grasshopper2BenchPlugIn {
+    private static bool s_loaded;
 
-    public static Unit EnsureLoaded() => s_loaded.Value;
+    internal static IO<Unit> Loaded { get; } = IO.lift(static () => s_loaded)
+        .Bind(static loaded => loaded ? unitIO : GrasshopperHost.Loaded
+            .Map(static _ => {
+                s_loaded = true;
+                return unit;
+            }).Uninterrupted)
+        .OnMainThread;
 }

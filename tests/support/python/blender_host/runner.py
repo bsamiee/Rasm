@@ -1,22 +1,26 @@
 """Outer CLI launcher (`rasm-blender-pytest`): creates one isolated Blender profile, installs the archive once, and runs native pytest inside Blender."""
 
 import argparse
-from collections.abc import Mapping, Sequence
-from contextlib import ExitStack
-from enum import StrEnum
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
+from enum import auto, StrEnum
 from functools import partial
+from itertools import chain, pairwise
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import site
 import subprocess
 import sys
 import sysconfig
 from tempfile import mkdtemp, TemporaryDirectory
-from types import MappingProxyType, TracebackType
+from threading import current_thread, main_thread
+from time import monotonic, sleep
+from types import FrameType, MappingProxyType
+from typing import Annotated
 
-from expression import Error, Ok
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -31,10 +35,10 @@ from rasm.blender_host.archive import InstalledOrigins
 class RunMode(StrEnum):
     """Execution mode selecting Blender windowing, measurement, collected cases, and the session deadline."""
 
-    HEADLESS = "headless"
-    UI = "ui"
-    BENCH = "bench"
-    VIEWPORT = "viewport"
+    HEADLESS = auto()
+    UI = auto()
+    BENCH = auto()
+    VIEWPORT = auto()
 
     @property
     def windowed(self) -> bool:
@@ -66,16 +70,19 @@ class RunMode(StrEnum):
 class GpuBackend(StrEnum):
     """Explicit Blender GPU backend override."""
 
-    METAL = "metal"
-    VULKAN = "vulkan"
-    OPENGL = "opengl"
+    METAL = auto()
+    VULKAN = auto()
+    OPENGL = auto()
 
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _BOOTSTRAP = Path(__file__).with_name("bootstrap.py")
 _INSTALL_FAILURE = re.compile(r"^(?:(?:[0-9:.]+ +[\w.-]+ +\| +)?(?:ERROR|FATAL)\b|\w*Error:|Traceback \(most recent call last\):|Exception in )", re.MULTILINE)
-_STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME"})
+_INSTALL_DIAGNOSTIC_LIMIT = 8192
+_TERMINATION_TIMEOUT = 5
+_STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"})
+_VERDICT_FILE = "session-exit.json"
 _BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({
     "PYTHONHASHSEED": "0",
     "PYTHONNOUSERSITE": "1",
@@ -100,7 +107,7 @@ _LOG_RECORD = catch(msgspec.json.Decoder(_LogRecord).decode, exception=msgspec.D
 class SessionVerdict(msgspec.Struct, frozen=True, kw_only=True):
     """Verdict written by `bootstrap.py` after `pytest` finishes inside Blender."""
 
-    exit_code: int
+    exit_code: Annotated[int, msgspec.Meta(ge=0, le=255)]
     duration_seconds: float
     ru_maxrss_bytes: int
     blender_version: str
@@ -136,97 +143,198 @@ class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
     artifacts: Path | None
     verdict: SessionVerdict | None
     profile_faults: tuple[str, ...]
+    verdict_fault: str | None = None
+
+
+_SESSION_VERDICT = msgspec.json.Decoder(SessionVerdict)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def isolated_profile(root: Path, /) -> tuple[Path, Mapping[str, str]]:
-    """Returns temporary Blender resources and the child environment, including its home and cache fallback."""
+    """Returns temporary Blender resources and child environment with isolated config, home, cache and downloads."""
     root = root.resolve()
     resources, system = root / "user", root / "system-extensions"
-    seq.iter(partial(Path.mkdir, parents=True, exist_ok=True))((resources / "config", resources / "extensions" / "user_default", system))
+    windows_profile = {"APPDATA": root / "AppData" / "Roaming", "LOCALAPPDATA": root / "AppData" / "Local"} if os.name == "nt" else {}
+    seq.iter(partial(Path.mkdir, parents=True, exist_ok=True))((resources / "config", resources / "extensions" / "user_default", system, *windows_profile.values()))
     return resources, {
         **{key: value for key, value in os.environ.items() if not key.startswith(("BLENDER_", "PYTHON", "PYTEST_")) and key not in _STRIPPED_ENV_KEYS},
         "BLENDER_USER_RESOURCES": str(resources),
         "BLENDER_SYSTEM_EXTENSIONS": str(system),
         **dict.fromkeys(("HOME", "TMPDIR", "TMP", "TEMP"), str(root)),
+        **({"USERPROFILE": str(root), "HOMEDRIVE": root.drive, "HOMEPATH": root.root + str(root.relative_to(root.anchor))} if windows_profile else {}),
+        **{key: str(path) for key, path in windows_profile.items()},
     }
 
 
+def _stop_tree(failure: BaseException, process: psutil.Process, /) -> tuple[psutil.Process, ...]:
+    try:
+        process.suspend()
+    except psutil.NoSuchProcess:
+        return ()
+    except psutil.Error as cleanup_failure:
+        failure.add_note(f"Could not suspend Blender process {process.pid}: {cleanup_failure}")
+
+    try:
+        children = process.children()
+    except psutil.NoSuchProcess:
+        return ()
+    except psutil.Error as cleanup_failure:
+        failure.add_note(f"Could not find Blender child processes of {process.pid}: {cleanup_failure}")
+        children = []
+    stopped = tuple(held for child in children for held in _stop_tree(failure, child))
+
+    try:
+        process.kill()
+    except psutil.NoSuchProcess:
+        return stopped
+    except psutil.Error as cleanup_failure:
+        failure.add_note(f"Could not stop Blender process {process.pid}: {cleanup_failure}")
+        with suppress(psutil.Error):
+            process.resume()
+        return stopped
+    return (*stopped, process)
+
+
+def _stop_group(command: subprocess.Popen[bytes], /) -> None:
+    if command.returncode is None:
+        with suppress(ProcessLookupError):
+            os.killpg(command.pid, signal.SIGKILL)
+
+
+def _wait_process(command: subprocess.Popen[bytes], timeout: int, /) -> int:
+    if os.name != "posix":
+        return command.wait(timeout=timeout)
+
+    deadline = monotonic() + timeout
+    while os.waitid(os.P_PID, command.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(command.args, timeout)
+        sleep(min(remaining, 0.05))
+    _stop_group(command)
+    return command.wait(timeout=_TERMINATION_TIMEOUT)
+
+
+def _echo_log(log: Path, /) -> None:
+    with suppress(BrokenPipeError), log.open(encoding="utf-8", errors="replace") as source:
+        shutil.copyfileobj(source, sys.stdout)
+        sys.stdout.flush()
+
+
 def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int, *, echo: bool = False) -> int:
-    def stopped(held: psutil.Process, /) -> tuple[psutil.Process, ...]:
-        """Suspends `held`, stops its descendants, then kills it, returning each process killed, none where `held` exited first."""
-        return (
-            catch(held.suspend, exception=psutil.NoSuchProcess)()
-            .map(
-                lambda _: (
-                    *(killed for child in catch(held.children, exception=psutil.NoSuchProcess)().default_value([]) for killed in stopped(child)),
-                    *catch(held.kill, exception=psutil.NoSuchProcess)().map(lambda _: (held,)).default_value(()),
-                )
-            )
-            .default_value(())
-        )
-
-    with log.open("wb") as stream, subprocess.Popen(arguments, cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT) as command:
-
-        def terminate(_kind: type[BaseException] | None, failure: BaseException | None, _traceback: TracebackType | None) -> None:
-            match failure:
-                case None:
-                    return
-                case _:
-                    failure.add_note(f"Blender process log: {log}")
-            terminated = catch(psutil.Process, exception=psutil.NoSuchProcess)(command.pid).map(stopped)
-            match terminated:
-                case Ok():
-                    pass
-                case Error(exited):
-                    failure.add_note(f"Blender exited before its process tree could be inspected: {exited}")
-            command.kill()
-            command.wait()
-            _, pending = psutil.wait_procs(terminated.default_value(()), timeout=5)
-            match pending:
-                case []:
-                    pass
-                case _:
+    with log.open("wb") as stream:
+        command = subprocess.Popen(arguments, cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT, start_new_session=os.name == "posix")
+    try:
+        status = _wait_process(command, timeout)
+    except BaseException as failure:
+        failure.add_note(f"Blender process log: {log}")
+        try:
+            if os.name == "posix" and not isinstance(failure, ChildProcessError):
+                _stop_group(command)
+            elif os.name == "nt":
+                processes = catch(psutil.Process, exception=psutil.NoSuchProcess)(command.pid).map(partial(_stop_tree, failure)).default_value(())
+                _, pending = psutil.wait_procs(processes, timeout=_TERMINATION_TIMEOUT)
+                if pending:
                     failure.add_note(f"Blender descendants still visible after termination: {pending}")
-
-        with ExitStack() as cleanup:
-            cleanup.push(terminate)
-            status = command.wait(timeout=timeout)
-    match echo:
-        case True:
-            sys.stdout.write(log.read_text(encoding="utf-8", errors="replace"))
-            sys.stdout.flush()
-        case False:
-            pass
+        except (OSError, psutil.Error) as cleanup_failure:
+            failure.add_note(f"Could not stop Blender process tree: {cleanup_failure}")
+        try:
+            command.kill()
+            command.wait(timeout=_TERMINATION_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as cleanup_failure:
+            failure.add_note(f"Could not stop Blender process {command.pid}: {cleanup_failure}")
+        if echo:
+            try:
+                _echo_log(log)
+            except (OSError, UnicodeError) as echo_failure:
+                failure.add_note(f"Could not display Blender process log: {echo_failure}")
+        raise
+    if echo:
+        _echo_log(log)
     return status
 
 
 def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
-    """Copies profile `.log` and `.crash.txt` files into `artifacts/profile-logs` and returns every crash and every log record at `SeverityNumber.ERROR` or above."""
-    logs, crashes = (tuple(sorted(profile.rglob(kind))) for kind in ("*.log", "*.crash.txt"))
-    copies = {source: artifacts / "profile-logs" / source.relative_to(profile) for source in (*logs, *crashes)}
+    """Replaces collected profile logs and crash reports, returning crash paths and numbered error and fatal records."""
+    profile = profile.resolve()
+    evidence = artifacts.resolve() / "profile-logs"
+    if profile.is_relative_to(evidence):
+        raise ValueError(f"Blender profile {profile} overlaps its evidence directory {evidence}")
 
-    def copy_log(pair: tuple[Path, Path], /) -> None:
-        source, destination = pair
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, destination)
+    try:
+        if evidence.is_symlink():
+            evidence.unlink()
+        else:
+            with suppress(FileNotFoundError):
+                shutil.rmtree(evidence)
+    except OSError as failure:
+        return (f"Could not replace Blender profile evidence at {evidence}: {failure}",)
 
-    seq.iter(copy_log)(copies.items())
-    return (
-        *(str(copies[source]) for source in crashes),
-        *(
-            f"{copies[source]}: {line}"
-            for source in logs
-            for line in source.read_text(encoding="utf-8", errors="replace").splitlines()
-            if _LOG_RECORD(line).to_option().filter(lambda record: record.severity_number >= SeverityNumber.ERROR).is_some()
-        ),
-    )
+    def collected(entry: os.DirEntry[str], /) -> tuple[str, ...]:
+        source = Path(entry.path)
+        if source == evidence:
+            return ()
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                return () if source.is_junction() else scanned(source)
+            if not source.name.endswith((".log", ".crash.txt")) or not entry.is_file(follow_symlinks=False):
+                return ()
+            destination = evidence / source.relative_to(profile)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+            if source.name.endswith(".crash.txt"):
+                return (str(destination),)
+            with destination.open(encoding="utf-8", errors="replace") as copied:
+                return tuple(
+                    f"{destination}:{number}: {line.rstrip()}"
+                    for number, line in enumerate(copied, start=1)
+                    if _LOG_RECORD(line).to_option().filter(lambda record: record.severity_number >= SeverityNumber.ERROR).is_some()
+                )
+        except OSError as failure:
+            return (f"Could not collect Blender profile evidence from {source}: {failure}",)
+
+    def scanned(directory: Path, /) -> tuple[str, ...]:
+        try:
+            with os.scandir(directory) as entries:
+                ordered = sorted(entries, key=lambda entry: entry.name)
+            return tuple(fault for entry in ordered for fault in collected(entry))
+        except OSError as failure:
+            return (f"Could not scan Blender profile directory {directory}: {failure}",)
+
+    return scanned(profile)
+
+
+def _read_verdict(path: Path, /) -> tuple[SessionVerdict | None, str | None]:
+    try:
+        return _SESSION_VERDICT.decode(path.read_bytes()), None
+    except FileNotFoundError:
+        return None, f"Blender exited without writing {path.name}"
+    except (OSError, msgspec.DecodeError) as failure:
+        return None, f"Could not read Blender verdict {path}: {failure}"
+
+
+def _install_archive(source: Path, profile: Path, log: Path, environment: Mapping[str, str], startup: tuple[str, ...], /) -> Path:
+    copied = Path(shutil.copyfile(source, profile / source.name))
+    status = _run_process((*startup, "--command", "extension", "install-file", "--repo", "user_default", str(copied)), profile, environment, log, timeout=120)
+    with log.open(encoding="utf-8", errors="replace") as output:
+        chunks = iter(partial(output.readline, _INSTALL_DIAGNOSTIC_LIMIT), "")
+        failure = next((line.rstrip() for previous, line in pairwise(chain(("\n",), chunks)) if previous.endswith("\n") and _INSTALL_FAILURE.match(line)), None)
+    if status != 0 or failure is not None:
+        with log.open("rb") as output:
+            output.seek(max(output.seek(0, os.SEEK_END) - _INSTALL_DIAGNOSTIC_LIMIT, 0))
+            tail = output.read(_INSTALL_DIAGNOSTIC_LIMIT).decode("utf-8", errors="replace").rstrip()
+        detail = "\n".join(entry for entry in (failure if failure is not None and failure not in tail else None, tail) if entry)
+        raise RuntimeError(f"Blender extension install failed (exit {status}): {log}\n{detail}")
+    return copied
 
 
 def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> SessionResult:
     """Creates one isolated Blender profile, installs the optional extension archive once, and runs native pytest inside Blender."""
+    timeout = options.timeout if options.timeout is not None else options.mode.deadline
+    if timeout <= 0:
+        raise ValueError(f"Blender session timeout must be positive, got {timeout}")
     requested = options.blender_bin or os.environ.get("BLENDER_BIN") or "blender"
     match shutil.which(requested):
         case None:
@@ -234,7 +342,7 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
         case found:
             binary = Path(found).resolve()
     expected_build = options.expected_build if options.expected_build is not None else (os.environ.get("BLENDER_BUILD_HASH") or None)
-    startup = ("--offline-mode", "--factory-startup")
+    startup = (str(binary), "--offline-mode", "--factory-startup")
     gpu = ("--gpu-backend", options.gpu_backend.value, "--debug-gpu-backend-no-fallback") if options.gpu_backend is not None else ()
     cycles = ("--debug-cycles", "--verbose", "2") if options.debug_cycles else ()
     site_candidates = (*(location for name in ("purelib", "platlib") if (location := sysconfig.get_path(name))), *site.getsitepackages())
@@ -246,33 +354,10 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
         environment = {**isolated, **_BENCH_PINNED_ENV} if options.mode.measured else isolated
         artifacts = options.artifacts.resolve() if options.artifacts is not None else Path(mkdtemp(prefix="rasm-blender-evidence-"))
         artifacts.mkdir(parents=True, exist_ok=True)
-        seq.iter(partial(Path.unlink, missing_ok=True))(map(artifacts.joinpath, ("session-exit.json", "metrics.json")))
-        profile_faults: list[str] = []
-
-        def installed(source_archive: Path, /) -> Path:
-            source_archive = source_archive.resolve()
-            copied = Path(shutil.copyfile(source_archive, profile / source_archive.name))
-            install_log = artifacts / "install.log"
-            install_status = _run_process((str(binary), *startup, "--command", "extension", "install-file", "--repo", "user_default", str(copied)), profile, environment, install_log, timeout=120)
-            install_output = install_log.read_text(encoding="utf-8", errors="replace")
-            match install_status, _INSTALL_FAILURE.search(install_output):
-                case 0, None:
-                    return copied
-                case _:
-                    raise RuntimeError(f"Blender extension install failed (exit {install_status}): {install_log}\n{install_output[-8000:]}")
-
-        def note_artifacts(_kind: type[BaseException] | None, failure: BaseException | None, _traceback: TracebackType | None) -> None:
-            match failure:
-                case OSError() | subprocess.TimeoutExpired() | msgspec.DecodeError():
-                    failure.add_note(f"Blender test artifacts: {artifacts}")
-                case _:
-                    pass
-
-        with ExitStack() as cleanup:
-            cleanup.callback(lambda: profile_faults.extend(collect_profile_faults(profile, artifacts)))
-            cleanup.push(note_artifacts)
-            copied_archive = None if options.archive is None else installed(options.archive)
-            verdict_path = artifacts / "session-exit.json"
+        try:
+            verdict_path = artifacts / _VERDICT_FILE
+            seq.iter(partial(Path.unlink, missing_ok=True))((verdict_path, artifacts / "metrics.json", artifacts / "install.log", artifacts / "blender.log"))
+            copied_archive = _install_archive(options.archive.resolve(), profile, artifacts / "install.log", environment, startup) if options.archive is not None else None
             bootstrap_args = (
                 "--artifacts",
                 str(artifacts),
@@ -290,7 +375,6 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
                 *options.pytest_args,
             )
             command = (
-                str(binary),
                 *startup,
                 "--console-crash-handler",
                 "--python-exit-code",
@@ -304,26 +388,45 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
                 "--",
                 *bootstrap_args,
             )
-            blender_log = artifacts / "blender.log"
-            process_status = _run_process(command, Path.cwd(), environment, blender_log, timeout=options.timeout or options.mode.deadline, echo=echo)
-            verdict = catch(verdict_path.read_bytes, exception=FileNotFoundError)().map(lambda raw: msgspec.json.decode(raw, type=SessionVerdict)).to_option().to_optional()
+            process_status = _run_process(command, Path.cwd(), environment, artifacts / "blender.log", timeout=timeout, echo=echo)
+            verdict, verdict_fault = _read_verdict(verdict_path)
+        except BaseException as failure:
+            failure.add_note(f"Blender test artifacts: {artifacts}")
+            try:
+                seq.iter(failure.add_note)(collect_profile_faults(profile, artifacts))
+            except OSError as evidence_failure:
+                failure.add_note(f"Could not scan Blender profile {profile}: {evidence_failure}")
+            raise
 
+        profile_faults = collect_profile_faults(profile, artifacts)
         exit_code = process_status or (verdict.exit_code if verdict is not None else 1) or int(bool(profile_faults))
-        match options.artifacts, exit_code:
-            case None, 0:
-                shutil.rmtree(artifacts)
-                evidence = None
-            case _:
-                evidence = artifacts
-        return SessionResult(exit_code=exit_code, artifacts=evidence, verdict=verdict, profile_faults=tuple(profile_faults))
+        remove_artifacts = options.artifacts is None and exit_code == 0
+        if remove_artifacts:
+            shutil.rmtree(artifacts)
+        return SessionResult(exit_code=exit_code, artifacts=None if remove_artifacts else artifacts, verdict=verdict, profile_faults=profile_faults, verdict_fault=verdict_fault)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
+@contextmanager
+def _cli_sigterm() -> Iterator[None]:
+    def terminated(signum: int, _frame: FrameType | None) -> None:
+        raise SystemExit(128 + signum)
+
+    if current_thread() is not main_thread():
+        yield
+        return
+    previous = signal.signal(signal.SIGTERM, terminated)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point for `rasm-blender-pytest`; unknown arguments forward directly to pytest inside Blender."""
-    parser = argparse.ArgumentParser(prog="rasm-blender-pytest", description="Run native pytest suites inside one isolated Blender session.")
+    parser = argparse.ArgumentParser(prog="rasm-blender-pytest", description="Run native pytest suites inside one isolated Blender session.", allow_abbrev=False)
     parser.add_argument("--archive", type=Path, default=None, help="Packed Blender extension .zip archive installed once for the session.")
     parser.add_argument("--test-dependencies", action="store_true", help="Expose the test environment before enabling a probe extension.")
     parser.add_argument("--artifacts", type=Path, default=None, help="Directory for session logs, verdict JSON, and failure evidence.")
@@ -334,6 +437,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--timeout", type=int, default=None, help=f"Session timeout in seconds (default: {', '.join(f'{mode} {mode.deadline}' for mode in RunMode)}).")
     parser.add_argument("--debug-cycles", action="store_true", help="Pass --debug-cycles --verbose 2 to Blender.")
     parsed, remainder = parser.parse_known_args(argv)
+    if parsed.timeout is not None and parsed.timeout <= 0:
+        parser.error("--timeout must be positive")
     pytest_args = tuple(remainder[1:] if remainder and remainder[0] == "--" else remainder)
     options = SessionOptions(
         pytest_args=pytest_args,
@@ -347,13 +452,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         timeout=parsed.timeout,
         debug_cycles=parsed.debug_cycles,
     )
-    result = run_blender_pytest(options)
+    with _cli_sigterm():
+        result = run_blender_pytest(options)
     sys.stderr.writelines((
-        *(("Blender exited without writing session-exit.json\n",) if result.verdict is None else ()),
+        *((f"{result.verdict_fault}\n",) if result.verdict_fault is not None else ()),
         *((f"Blender test artifacts: {result.artifacts}\n",) if result.exit_code else ()),
         *(("Blender profile faults detected:\n", *(f"{fault}\n" for fault in result.profile_faults)) if result.profile_faults else ()),
     ))
-    return result.exit_code
+    return 128 - result.exit_code if result.exit_code < 0 else result.exit_code
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

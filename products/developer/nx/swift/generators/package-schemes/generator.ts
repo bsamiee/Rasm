@@ -41,8 +41,6 @@ const line: Xml.Text = { _tag: 'Text', text: '\n' };
 
 const withBuildForFlags = (entry: Xml.Element, flags: Record.ReadonlyRecord<string, string>): Xml.Element => ({ ...entry, attributes: { ...entry.attributes, ...flags } });
 
-const planEntry = (name: string, container: string): Record.ReadonlyRecord<string, unknown> => ({ target: { containerPath: container, identifier: name, name } });
-
 const serializeEvents = (list: readonly Xml.Event[]) => Stream.fromIterable(list).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
 
 const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string) => Effect.Effect<PackageDump, E>, file: string) {
@@ -124,8 +122,8 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
                   const foreign = rows.filter(({ id }) => id === undefined || !folders.has(dirname(id))).map(Struct.get('entry'));
                   const next = [
                       ...tests.map(({ id, name, container }) => {
-                          const held = Record.remove(stated.get(id) ?? planEntry(name, container), 'skippedTags');
-                          const shaped = Option.match(Record.get(skipped, id), { onNone: () => held, onSome: (tags) => ({ ...held, skippedTags: { tags } }) });
+                          const kept = Record.remove(stated.get(id) ?? { target: { containerPath: container, identifier: name, name } }, 'skippedTags');
+                          const shaped = Option.match(Record.get(skipped, id), { onNone: () => kept, onSome: (tags) => ({ ...kept, skippedTags: { tags } }) });
                           return Record.fromEntries(Array.sort(Record.toEntries(shaped), Order.mapInput(Order.String, ([key]: readonly [string, unknown]) => key)));
                       }),
                       ...foreign,

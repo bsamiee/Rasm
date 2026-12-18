@@ -134,9 +134,9 @@ internal static class DarkroomPanes {
         new Group<DarkroomState> {
             Content = static (_, session, theme, _) => [
                 new Display<DarkroomState>((room, _) => Proof(room, session).Bind(proof =>
-                    from region in session.Stage.Regions.Head.Filter(static region => region.Window.IsNone)
-                    from point in room.Picture.Projected(region.Key, proof.Spot)
-                    let target = new Vector2(region.Frame.Left, region.Frame.Top) + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height)
+                    from target in session.Stage.Regions.Filter(static region => region.Window.IsNone).Choose(region =>
+                        room.Picture.Projected(region.Key, proof.Spot).Map(point => new Vector2(region.Frame.Left, region.Frame.Top)
+                            + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height))).Head
                     let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
                     where bounds.Contains(target.X, target.Y)
                     select Lead(bounds, proof.Edge, proof.Frame, target, theme.Control / 2f))),
@@ -353,7 +353,7 @@ internal static class DarkroomPanes {
             Tool("Layers", "Rail.Layers", new PictureTool.Layers(), docked: true),
             Tool("Frame", "Rail.Frame", new PictureTool.Frame(room.View.Region.IsSome ? new FrameRatio.Crop() : new FrameRatio.Whole())),
         ];
-        float separation = 2f * theme.Points(Gap.Inner) + 4f;
+        float separation = theme.Points(Gap.Group);
         float length = (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation;
         float floatingHeight = session.Stage.Regions.Head.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
         PhysicalAxis axis = floatingHeight < length + 2f * theme.Points(Gap.Float) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;

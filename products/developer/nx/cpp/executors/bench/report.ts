@@ -118,7 +118,7 @@ class Report extends Data.Class<{ readonly suite: Suite; readonly sites: Record.
     });
 
     causes(name: string) {
-        const grouped = Array.groupBy(this.sites[name] ?? [], ({ stack }) => Array.match(stack, { onEmpty: () => 'callers past the site table', onNonEmpty: Array.join(' < ') }));
+        const grouped = Array.groupBy(this.sites[name] ?? [], ({ stack }) => Array.match(stack, { onEmpty: () => 'unattributed call sites', onNonEmpty: Array.join(' < ') }));
         return Record.collect(grouped, (stack, same) => ({ stack, allocations: Number.sumAll(same.map(Struct.get('allocations'))), bytes: Number.sumAll(same.map(Struct.get('bytes'))) }))
             .filter(({ allocations, bytes }) => allocations !== 0 || bytes !== 0)
             .toSorted((l, r) => r.bytes - l.bytes)

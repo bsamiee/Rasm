@@ -1,15 +1,23 @@
 """Unit tests and live Blender smoke tests for `rasm.blender_host`."""
 
+from collections.abc import Callable
+from contextlib import closing
+import hashlib
 from pathlib import Path
+from shlex import quote
+from subprocess import run, TimeoutExpired
+import sys
 import tempfile
 from zipfile import ZipFile
 
 from expression.collections import seq
 import numpy
+import OpenImageIO
 import pytest
 
 from rasm.blender_host.archive import ArchiveManifest, read_manifest, verify_archive_members
-from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr, write_exr
+from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
+from rasm.blender_host.pixels import assert_non_black, assert_pixels_close, pixel_at, read_exr, write_exr
 from rasm.blender_host.runner import collect_profile_faults, run_blender_pytest, SessionOptions
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -78,18 +86,46 @@ def test_verify_archive_members_detects_match_corruption_absence_and_zip_slip(tm
     refused(verify_archive_members(escaping, installed), Reason.OUTSIDE)
 
 
-def test_read_exr_and_pixel_at_roundtrip_asymmetric_image(tmp_path: Path) -> None:
-    """`read_exr` reads float32 OpenEXR data and `pixel_at` maps bottom-left `(x, y)` to top-first row `height - 1 - y`."""
-    exr = tmp_path / "probe.exr"
-    height, width, channels = 3, 4, 4
-    source = numpy.arange(height * width * channels, dtype=numpy.float32).reshape(height, width, channels) / 48.0
-    write_exr(exr, source)
+def test_read_exr_selects_a_subimage_and_returns_its_data_window(tmp_path: Path) -> None:
+    """A cropped second part reads as top-first float pixels at its own dimensions."""
+    path = tmp_path / "passes.exr"
+    beauty = OpenImageIO.ImageSpec(4, 3, 4, OpenImageIO.FLOAT)
+    depth = OpenImageIO.ImageSpec(2, 2, 1, OpenImageIO.HALF)
+    depth.full_width, depth.full_height = beauty.full_width, beauty.full_height
+    depth.x, depth.y = 1, 1
+    samples = numpy.array([[[-0.5], [0.125]], [[2.0], [16.0]]], dtype=numpy.float32)
+    output = OpenImageIO.ImageOutput.create(str(path))
+    assert output is not None
+    with closing(output):
+        assert output.open(str(path), (beauty, depth)), output.geterror()
+        assert output.write_image(numpy.zeros((3, 4, 4), dtype=numpy.float32)), output.geterror()
+        assert output.open(str(path), depth, "AppendSubimage"), output.geterror()
+        assert output.write_image(samples), output.geterror()
 
-    loaded = read_exr(exr)
-    assert loaded.shape == (3, 4, 4)
-    numpy.testing.assert_allclose(loaded, source, rtol=0.0, atol=1e-6)
-    assert pixel_at(loaded, 2, 0) == pytest.approx(tuple(map(float, source[2, 2])), abs=1e-6)
-    assert pixel_at(loaded, 1, 2) == pytest.approx(tuple(map(float, source[0, 1])), abs=1e-6)
+    loaded = read_exr(path, subimage=1)
+    numpy.testing.assert_array_equal(loaded, samples, strict=True)
+    assert pixel_at(loaded, 0, 0) == (2.0,)
+    assert pixel_at(loaded, 1, 1) == (0.125,)
+    with pytest.raises(OSError, match="passes[.]exr.*subimage 2"):
+        read_exr(path, subimage=2)
+
+
+def test_write_exr_preserves_float_values_and_order_from_a_strided_view(tmp_path: Path) -> None:
+    """The file holds the view's logical samples in order and at full float precision."""
+    path = tmp_path / "view.exr"
+    source = (numpy.arange(96, dtype=numpy.float32).reshape(3, 8, 4) / 13 - 1)[::-1, ::2]
+    write_exr(path, source)
+
+    reader = OpenImageIO.ImageBuf(str(path))
+    assert reader.read(), reader.geterror()
+    numpy.testing.assert_array_equal(reader.get_pixels(OpenImageIO.FLOAT), source, strict=True)
+
+
+@pytest.mark.parametrize("coordinates", [(-1, 0), (3, 0), (0, -1), (0, 2)], ids=["left", "right", "bottom", "top"])
+def test_pixel_coordinates_are_bounds_checked(coordinates: tuple[int, int]) -> None:
+    """An out-of-frame Blender coordinate never wraps to the opposite edge of the image."""
+    with pytest.raises(IndexError):
+        pixel_at(numpy.zeros((2, 3, 4), dtype=numpy.float32), *coordinates)
 
 
 def test_assert_pixels_close_passes_within_tolerance_and_dumps_npz_on_failure(tmp_path: Path) -> None:
@@ -116,33 +152,217 @@ def test_assert_pixels_close_passes_within_tolerance_and_dumps_npz_on_failure(tm
         assert tuple(int(axis) for axis in evidence["worst_index"]) == (0, 1, 2)
         assert float(evidence["diff"][0, 1, 2]) == pytest.approx(0.25, abs=1e-6)
 
-    with_nan = reference.copy()
-    with_nan[0, 0, 0] = numpy.nan
-    nan_ref = reference.copy()
-    nan_ref[0, 0, 0] = numpy.nan
-    with pytest.raises(pytest.fail.Exception, match="pixel mismatch"):
-        assert_pixels_close(with_nan, nan_ref, atol=1e-4, label="nan-pair")
+
+def test_pixel_mismatch_points_to_a_pixel_outside_its_own_tolerance(tmp_path: Path) -> None:
+    """A larger permitted HDR change cannot hide the location of a failed shadow pixel."""
+    expected = numpy.array([[[1000.0], [0.0]]])
+    actual = numpy.array([[[1001.0], [0.25]]])
+    with pytest.raises(pytest.fail.Exception, match=r"worst index: \(0, 1, 0\)"):
+        assert_pixels_close(actual, expected, rtol=0.01, atol=0.001, artifacts=tmp_path)
+    with numpy.load(tmp_path / "pixels-failure.npz") as evidence:
+        numpy.testing.assert_array_equal(evidence["outside_tolerance"], [[[False], [True]]])
+
+
+@pytest.mark.parametrize("value", [numpy.nan, numpy.inf, -numpy.inf], ids=["nan", "infinity", "negative-infinity"])
+def test_pixel_mismatch_rejects_matching_nonfinite_samples(value: float) -> None:
+    """Identical nonfinite samples fail even with zero tolerance and raise the pixel diagnostic."""
+    image = numpy.array([0.0, value])
+    with numpy.errstate(invalid="raise"), pytest.raises(pytest.fail.Exception, match=r"worst index: \(1,\)"):
+        assert_pixels_close(image, image.copy(), atol=0.0)
+
+
+def test_pixel_mismatch_survives_unwritable_artifacts(tmp_path: Path) -> None:
+    """An artifact path failure retains the comparison and its failed sample location."""
+    blocked = tmp_path / "blocked"
+    blocked.touch()
+    with pytest.raises(pytest.fail.Exception, match=r"worst index: \(0,\)") as caught:
+        assert_pixels_close(numpy.array([3.0]), numpy.array([2.0]), artifacts=blocked)
+    assert "could not write evidence" in str(caught.value)
+
+
+def test_non_black_rejects_an_hdr_frame_with_zero_mean_rgb() -> None:
+    """Alpha contributes no luminance and float32 extremes preserve a zero RGB mean."""
+    highest = numpy.finfo(numpy.float32).max
+    pixels = numpy.array([[[highest, highest, highest, 1], [-highest, -highest, -highest, 1]]], dtype=numpy.float32)
+    with numpy.errstate(over="raise"), pytest.raises(pytest.fail.Exception, match="mean RGB 0"):
+        assert_non_black(pixels)
+
+
+def test_cycles_log_reports_completed_renders_without_treating_tile_counts_as_bytes() -> None:
+    """Adaptive sampling's path tracing average survives mixed stats, and incomplete work contributes no render."""
+    log = """\
+00:01.00 | Render Scheduler Summary
+00:01.00 |       Path Tracing             0.375000             0.031250
+Image statistics:
+    Tiles:
+      Peak: 512 (50.0%)
+00:01.00 | Render time (without synchronization): 0.625
+00:02.00 |       Path Tracing             0.160000             0.040000
+00:02.00 | Average time per sample: 0.050000 seconds
+00:02.00 | Render time (without synchronization): 0.250
+00:03.00 |       Path Tracing             0.999000             0.999000
+"""
+    assert parse_cycles_log(log) == (CyclesMetrics(render_ns=625_000_000, render_sample_ns=31_250_000), CyclesMetrics(render_ns=250_000_000, render_sample_ns=50_000_000))
 
 
 def test_collect_profile_faults_catches_crashes_and_severe_logs_only(tmp_path: Path) -> None:
     """`collect_profile_faults` reports `.crash.txt` files and `severity_number` 17..24 records while ignoring INFO/WARN."""
     profile = tmp_path / "profile"
-    artifacts = tmp_path / "artifacts"
+    artifacts = profile / "artifacts"
     profile.mkdir()
     artifacts.mkdir()
     (profile / "info.log").write_text('{"severity_number": 9, "body": "ok"}\n{"severity_number": 13, "body": "warn"}\n', encoding="utf-8")
     assert not collect_profile_faults(profile, artifacts)
 
-    (profile / "err.log").write_text('{"severity_number": 17, "body": "boom"}\n', encoding="utf-8")
-    (profile / "blender.crash.txt").write_text("SIGSEGV\n", encoding="utf-8")
+    nested = profile / "nested.log"
+    nested.mkdir()
+    error_log = nested / "err.log"
+    error_log.write_bytes(b'broken\xff\n{"severity_number": 17, "body": "boom"}\n{"severity_number": 24, "body": "fatal"}\n{"severity_number": 25}\n')
+    crash = nested / "blender.crash.txt"
+    crash.write_text("SIGSEGV\n", encoding="utf-8")
     faults = collect_profile_faults(profile, artifacts)
-    assert len(faults) == 2
-    assert any("blender.crash.txt" in entry for entry in faults)
-    assert any('"severity_number": 17' in entry for entry in faults)
+    copied = artifacts / "profile-logs" / nested.name
+    assert len(faults) == 3
+    assert str(copied / crash.name) in faults
+    assert any('"severity_number": 17' in entry and f"{copied / error_log.name}:2:" in entry for entry in faults)
+    assert any('"severity_number": 24' in entry and f"{copied / error_log.name}:3:" in entry for entry in faults)
+    assert (copied / error_log.name).read_bytes() == error_log.read_bytes()
 
-    (profile / "err.log").unlink()
-    (profile / "blender.crash.txt").unlink()
+    error_log.unlink()
+    crash.unlink()
     assert not collect_profile_faults(profile, artifacts)
+    assert not (copied / error_log.name).exists()
+    assert not (copied / crash.name).exists()
+    assert (artifacts / "profile-logs" / "info.log").read_bytes() == (profile / "info.log").read_bytes()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows can require permission to create symbolic links")
+def test_collect_profile_faults_leaves_symbolic_link_targets_alone(tmp_path: Path) -> None:
+    profile = tmp_path / "profile"
+    artifacts = tmp_path / "artifacts"
+    unrelated = tmp_path / "unrelated"
+    seq.iter(Path.mkdir)((profile, artifacts, unrelated))
+    external_log = unrelated / "outside.log"
+    external_log.write_text('{"severity_number": 17}\n', encoding="utf-8")
+    (profile / external_log.name).symlink_to(external_log)
+    (profile / "real.log").write_text('{"severity_number": 9}\n', encoding="utf-8")
+    (artifacts / "profile-logs").symlink_to(unrelated, target_is_directory=True)
+
+    assert not collect_profile_faults(profile, artifacts)
+    assert (artifacts / "profile-logs" / "real.log").is_file()
+    assert tuple(unrelated.iterdir()) == (external_log,)
+
+
+@pytest.fixture
+def child_program(tmp_path: Path) -> Callable[[str], str]:
+    """Supplies an executable that exercises the runner's child process contract without Blender."""
+
+    def program(source: str, /) -> str:
+        script = tmp_path / "launcher.py"
+        script.write_text(source, encoding="utf-8")
+        launcher = tmp_path / "launcher"
+        launcher.write_text(f'#!/bin/sh\nexec {quote(sys.executable)} {quote(str(script))} "$@"\n', encoding="utf-8")
+        launcher.chmod(0o700)
+        return str(launcher)
+
+    return program
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The subprocess fixture uses a POSIX executable shim")
+def test_runner_preserves_process_status_and_diagnoses_invalid_verdict(tmp_path: Path, child_program: Callable[[str], str]) -> None:
+    """Retains a torn verdict and the crashing host's exit status."""
+    binary = child_program("""
+import sys
+from pathlib import Path
+
+verdict = Path(sys.argv[sys.argv.index('--verdict') + 1])
+verdict.write_text('{"exit_code":', encoding='utf-8')
+print('host aborted during verdict write', flush=True)
+sys.exit(23)
+""")
+    result = run_blender_pytest(SessionOptions(pytest_args=(), artifacts=tmp_path / "evidence", blender_bin=binary), echo=False)
+
+    assert result.exit_code == 23
+    assert result.verdict is None
+    assert result.verdict_fault is not None
+    assert "session-exit.json" in result.verdict_fault
+    assert result.artifacts is not None
+    assert (result.artifacts / "session-exit.json").read_text(encoding="utf-8") == '{"exit_code":'
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The subprocess fixture uses a POSIX executable shim")
+def test_runner_keeps_full_install_log_and_bounds_the_error(tmp_path: Path, child_program: Callable[[str], str]) -> None:
+    binary = child_program("""
+print('ERROR: extension rejected ' + 'x' * 65536)
+print('y' * 65536)
+print('installation ended')
+""")
+    artifacts = tmp_path / "evidence"
+    archive = tmp_path / "extension.zip"
+    archive.touch()
+    options = SessionOptions(pytest_args=(), artifacts=artifacts, archive=archive, blender_bin=binary)
+
+    with pytest.raises(RuntimeError, match=r"Blender extension install failed \(exit 0\)") as raised:
+        run_blender_pytest(options, echo=False)
+
+    message = str(raised.value)
+    assert "ERROR: extension rejected" in message
+    assert message.endswith("installation ended")
+    assert len(message) < 32_768
+    assert (artifacts / "install.log").stat().st_size > 131_072
+    assert not (artifacts / "blender.log").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="The subprocess fixture uses a POSIX executable shim")
+@pytest.mark.parametrize("leader_exits", (False, True), ids=("deadline", "exit"))
+def test_runner_releases_orphans_and_preserves_host_evidence(tmp_path: Path, child_program: Callable[[str], str], capsys: pytest.CaptureFixture[str], leader_exits: bool) -> None:
+    """Releases an orphaned child's handle after timeout or host exit and preserves diagnostics."""
+    binary = child_program("""
+from fcntl import flock, LOCK_EX
+import os
+from pathlib import Path
+import sys
+from time import sleep
+
+profile = Path(os.environ['BLENDER_USER_RESOURCES'])
+(profile / 'host.log').write_text('{"severity_number": 17, "body": "stuck"}\\n', encoding='utf-8')
+lease = Path(sys.argv[sys.argv.index('--artifacts') + 1]) / 'worker.lease'
+ready_read, ready_write = os.pipe()
+intermediate = os.fork()
+if intermediate == 0:
+    if os.fork() == 0:
+        os.close(ready_read)
+        with lease.open('wb') as handle:
+            flock(handle, LOCK_EX)
+            print('orphan started', flush=True)
+            os.write(ready_write, b'1')
+            os.close(ready_write)
+            sleep(15)
+    os._exit(0)
+os.close(ready_write)
+assert os.read(ready_read, 1) == b'1'
+os.close(ready_read)
+os.waitpid(intermediate, 0)
+""" + ("sys.exit(23)\n" if leader_exits else "sleep(30)\n"))
+    artifacts = tmp_path / "evidence"
+    options = SessionOptions(pytest_args=(), artifacts=artifacts, blender_bin=binary, timeout=3)
+    if leader_exits:
+        assert run_blender_pytest(options).exit_code == 23
+    else:
+        with pytest.raises(TimeoutExpired, match="timed out"):
+            run_blender_pytest(options)
+
+    assert "orphan started" in capsys.readouterr().out
+    assert "orphan started" in (artifacts / "blender.log").read_text(encoding="utf-8")
+    assert '"body": "stuck"' in (artifacts / "profile-logs" / "user" / "host.log").read_text(encoding="utf-8")
+    locker = """
+from fcntl import flock, LOCK_EX
+from sys import argv
+
+with open(argv[1], 'r+b') as handle:
+    flock(handle, LOCK_EX)
+"""
+    run((sys.executable, "-c", locker, str(artifacts / "worker.lease")), check=True, timeout=3)
 
 
 @pytest.mark.timeout(600)
@@ -218,8 +438,9 @@ def active(*_args):
     pass
 
 
-def test_duplicate_handler_fails_teardown():
+def test_duplicate_handler_fails_teardown(blender_artifacts):
     bpy.app.handlers.load_post.append(active)
+    (blender_artifacts / "frame").write_text("leaked-handler", encoding="utf-8")
 """,
         encoding="utf-8",
     )
@@ -233,7 +454,9 @@ def test_duplicate_handler_fails_teardown():
     assert result.verdict.exit_code == 1
     assert result.verdict.origins is not None
     assert result.verdict.origins.verified_members == 2
+    assert result.verdict.origins.archive_sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
     assert not (tmp_path / "unused-profile").exists()
     assert "handlers.load_post: +1 leaked" in log
+    assert sorted(receipt.read_text(encoding="utf-8") for receipt in result.artifacts.glob("*/frame")) == ["1", "2", "leaked-handler"]
     junit = (tmp_path / "junit.xml").read_text(encoding="utf-8")
-    assert all(field in junit for field in ('tests="6"', 'failures="0"', 'errors="1"')), junit
+    assert all(field in junit for field in ('tests="6"', 'failures="0"', 'errors="1"', 'skipped="0"')), junit

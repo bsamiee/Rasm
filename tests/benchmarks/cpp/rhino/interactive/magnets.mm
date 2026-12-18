@@ -101,7 +101,7 @@ auto probes_of(std::uint32_t count, Deterministic_lcg& lcg) -> std::vector<Attra
     Deterministic_lcg lcg{interactive_seed ^ count};
     const auto fixture = magnet_fixture_of(count, coupling, lcg);
     const auto probes = probes_of(count, lcg);
-    with_list(state, fixture, [&](rhino_session&, rhino_handle, rhino::interactive::scene::List& held) {
+    with_scene_list(state, fixture, [&](rhino::interactive::scene::List& held) {
         rhino::interactive::scene::Evaluation& evaluation = rhino::interactive::scene::viewless(held, rhino::interactive::scene::Clock::time_point{});
         evaluation.screen = ON_Xform::DiagonalTransformation(2.0, 2.0, 1.0);
         rhino::interactive::gestures::Drag drag{

@@ -39,7 +39,7 @@ add_executable(
     scene/programs_test.mm
 )
 target_compile_definitions(rasm-rhino-interactive-tests PRIVATE DISPLAY_LIST_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus")
-target_link_libraries(rasm-rhino-interactive-tests PRIVATE rasm-rhino-scene-fixture rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
+target_link_libraries(rasm-rhino-interactive-tests PRIVATE rasm-rhino-suite rasm-rhino-scene-fixture rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
 set_target_properties(rasm-rhino-interactive-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
 reuse_rhino_headers(rasm-rhino-interactive-tests)
 catch2_suite(rasm-rhino-interactive-tests TIMEOUT 30)

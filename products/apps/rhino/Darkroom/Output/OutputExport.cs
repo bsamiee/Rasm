@@ -7,10 +7,12 @@ using Rasm.Data.Files;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
+using Rasm.Imaging.Warping;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Files;
@@ -77,10 +79,11 @@ internal closed record OutputExport {
                 from extension in IO.lift(Extension.ToFin(Fault.Of(DarkroomReason.Missing, this)))
                 from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As()).OnMainThread
                 from entered in Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Export.FilePrompt"),
-                    new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Save))) {
+                    new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] })) {
                         Default = document.Bind(path => new Stem.DocumentName().Of(Some(path)).ToOption().Map(stem => path.Folder[stem, extension].To())),
                     }).Ask(doc)
-                from path in IO.lift(FilePath.From(entered.Value))
+                from path in IO.lift(FilePath.From(Path.HasExtension(entered.Value) ? entered.Value : entered.Value + extension.To())
+                    .Bind(path => Fault.Unless(path.Extension == Some(extension), RhinoReason.Mismatched, extension).Map(_ => path)))
                 from written in FilePublication.Write(path, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
                     static effects => IO.lift(() => RhinoApp.WriteLine(DarkroomWords.LutOmitted(effects, LocalText.Culture))).OnMainThread)), FileWriteMode.Overwrite)
                 select written,
@@ -93,7 +96,7 @@ internal closed record OutputExport {
     // --- [ENCODING]
 
     internal IO<Unit> Encoded(RhinoDoc doc, EffectChain stack, Stream stream, Option<CameraView> camera = default,
-        Option<Func<Seq<string>, IO<Unit>>> report = default)
+        Option<Func<Seq<string>, IO<Unit>>> report = default, Option<Rectangle> window = default)
         => this switch {
             Lut { Table: var table } =>
                 from graph in LutGraph(doc, stack)
@@ -110,30 +113,48 @@ internal closed record OutputExport {
                     from live in new CameraSource.Rendered().Read(doc)
                     from sized in IO.lift(live.Sized(new Size(extent.Width, extent.Height)))
                     select sized)
-                from extent in IO.lift(PixelExtent.Validated(view.Pixels.Width, view.Pixels.Height))
-                from coordinates in Coordinates(view, stack, extent)
-                from metadata in OutputTarget.Metadata(doc, Some(view))
+                from shown in IO.lift(window.Map(view.Cropped).IfNone(() => Fin.Succ(view)))
+                from extent in IO.lift(PixelExtent.Validated(shown.Pixels.Width, shown.Pixels.Height))
+                from coordinates in Coordinates(view, stack, extent, window)
+                from metadata in OutputTarget.Metadata(doc, Some(shown))
                 from written in new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Rgba)], OutputDepth.Float32, ExrCompression.Zip, Multipart: false)
                     .Write(metadata, stream)
                 select written,
             Reference { Choice: var choice } =>
                 from extent in Framed(doc)
-                let lighting = choice.Distribution.Map(distribution => distribution.Rolled(choice.Seed)).IfNone(choice.Preset.Lighting)
-                from frame in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.ReferenceScene(lighting, choice.Seed)), extent)
+                from frame in ReferenceScene.Rendered(choice, extent)
                 from metadata in OutputTarget.Metadata(doc)
                 from written in new ImageFile.Exr(
-                    [new ExrLayer<PixelFrame>(None, frame.As(frame.Content.Encoded(new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()))), ExrChannels.Rgb)],
-                    OutputDepth.Float32, ExrCompression.Zip, Multipart: false).Write(metadata, stream)
+                    [new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)],
+                    OutputDepth.Float32, ExrCompression.Zip, Multipart: false).Write(ReferenceScene.Described(choice, metadata), stream)
                 select written,
             Legend => IO.fail<Unit>(Fault.Of(DarkroomReason.Missing, this)),
         };
 
-    internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent)
-        => from projection in IO.lift(view.Imaging.Bind(static camera =>
+    internal static Seq<Effect<LensProfile>> Lenses(EffectChain stack)
+        => toSeq(stack.Effects.OfType<Effect<LensProfile>>()).Filter(static lens => lens.Runs).Strict();
+
+    internal static bool HasLensMap(CameraView view, EffectChain stack)
+        => view.Pose.Lens is CameraLens.Perspective or CameraLens.TwoPoint
+            && Lenses(stack).ForAll(static lens => lens.Plain && lens.Mix == 1f);
+
+    internal static IO<PixelFrame> Coordinates(CameraView view, EffectChain stack, PixelExtent extent, Option<Rectangle> window = default)
+        => from source in IO.lift(PixelExtent.Validated(view.Pixels.Width, view.Pixels.Height))
+           from projection in IO.lift(view.Imaging.Bind(static camera =>
                camera.Rectilinear.ToFin(Fault.Of(DarkroomReason.Missing, nameof(Projection.Rectilinear)))))
-           let lens = stack.Effects.Choose(static effect => Optional(effect as Effect<LensProfile>)
-               .Filter(static held => held.On).Map(static held => held.State)).Head.IfNone(LensProfile.Default)
-           from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(lens.Map(projection), extent)), extent)
+           let lenses = Lenses(stack)
+           from valid in IO.lift(Fault.Unless(lenses.ForAll(static lens => lens.Plain && lens.Mix == 1f), RhinoReason.Unsupported, nameof(LensProfile)))
+           let region = window.IfNone(() => new Rectangle(Point.Empty, view.Pixels))
+           from native in IO.lift(PixelExtent.Validated(region.Width, region.Height))
+           let output = new CoordinateMap.Planar(Matrix3x2.CreateScale((float)region.Width / extent.Width, (float)region.Height / extent.Height)
+               * Matrix3x2.CreateTranslation(region.X, region.Y), Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))
+           let map = lenses.Map(lens => lens.State.Map(projection)).Reverse()
+               .Fold((CoordinateMap)output, static (prior, lens) => new CoordinateMap.Composed(prior, lens))
+           let local = window.Map(_ => new CoordinateMap.Planar(Matrix3x2.CreateTranslation(-region.X, -region.Y),
+               Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)))
+           let coordinatesMap = local.Map<CoordinateMap>(offset => new CoordinateMap.Composed(map, offset)).IfNone(map)
+           from coordinates in PassEncoder.Rendered(new PixelPass.Generated(extent, new ProceduralField.STMap(coordinatesMap,
+               window.IsSome ? native : source)), extent)
            select coordinates;
 
     private static IO<EffectGraph> LutGraph(RhinoDoc doc, EffectChain stack)

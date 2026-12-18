@@ -1,9 +1,9 @@
 #pragma once
 
-#include <catch2/catch_test_macros.hpp>
-
 #include <array>
 #include <cstddef>
+#include <expected>
+#include <format>
 #include <span>
 #include <string>
 #include <utility>
@@ -37,10 +37,10 @@ struct Image {
     MTLSize extent{};
 
     auto plane(std::span<const std::array<float, 4>> samples, NSUInteger width) const -> id<MTLTexture> {
-        CAPTURE(width, samples.size());
-        REQUIRE((width != 0 && !samples.empty() && samples.size() % width == 0));
-        const auto size = MTLSizeMake(width, samples.size() / width, 1);
-        return checked(gpu.texture(size, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(samples)));
+        const auto complete = width != 0 && !samples.empty() && samples.size() % width == 0;
+        return checked(complete ? gpu.texture(MTLSizeMake(width, samples.size() / width, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(samples))
+                                : std::unexpected{test::metal::Compute_error{
+                                      .kind = test::metal::Compute_failure::texture, .detail = std::format("Expected complete rows, with {} pixels and width {}", samples.size(), width)}});
     }
 
     template <typename Parameters>

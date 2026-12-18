@@ -28,15 +28,15 @@ Rejected packages:
 ## [02]-[LAYOUT]
 
 ```text
-tests/benchmarks/cpp/
-  <category>/<package>/          # libs/cpp/<category>/<package>/
-    CMakeLists.txt               # guard, add_executable(<library target>-bench), links
-    main.cpp | main.mm           # register_benchmarks
-    <operation>.cpp | .mm        # cases of one operation family and their fixtures
-tests/support/cpp/
-  bench/                         # rasm-bench: runner, oracle, metrics, seeded generator
-  metal/                         # rasm-bench-metal: GPU cases and pipeline metrics
-  rhino/                         # rasm-rhino-bench: Rhino SDK links
+tests/
+├── benchmarks/cpp/<category>/<package>/  # Mirrors libs/cpp/<category>/<package>/
+│   ├── CMakeLists.txt                    # Guard, <library target>-bench executable, links
+│   ├── main.cpp | main.mm                # register_benchmarks
+│   └── <operation>.cpp | .mm             # Cases of one operation family and their fixtures
+└── support/cpp/
+    ├── bench/                            # rasm-bench: runner, oracle, metrics, seeded generator
+    ├── metal/                            # rasm-bench-metal: GPU cases and pipeline metrics
+    └── rhino/                            # rasm-rhino-bench: Rhino SDK links
 ```
 
 - `CMakeLists.txt` returns early where a harness or library target is absent, as with feature `benchmark` unselected
@@ -87,16 +87,15 @@ Each round starts one process for time and a second under `context.counting_envi
 ## [05]-[SUITES]
 
 Each case group names the production change that turns it red:
-
-- `handles/find/*`: `Slot_map::find` adding an indirection or a generation check per lookup, or a slot layout spanning more cache lines (`instructions`, `cpu_ns`, `cache_misses`)
-- `handles/add`, `handles/take_add`, `handles/entries`: `Slot_map` growth allocating per insert, a freed slot left unreused, or iteration visiting free slots (`instructions`, `cpu_ns`, `alloc_count`, `alloc_bytes`)
-- `denoising/*`: `libs/cpp/graphics/denoising` staging a plane copy, adding an OIDN command buffer, or allocating per request (`gpu_ns`, `encode_ns`, `gpu_passes`, `gpu_allocated_bytes`)
-- `imaging/{analysis,color,finish,optics,present,procedural}/*`: kernel of `libs/cpp/graphics/imaging` doing more work per pixel, spilling registers, or growing its compiled pipeline (`gpu_ns`, `pipeline_binary_bytes`, `threadgroup_bytes`)
-- `vector/*`: tiled coverage of `libs/cpp/graphics/vector` binning more segments per tile, adding a pass, or enlarging tile memory (`gpu_ns`, `pass_*_ns`, `stage_*_ns`, `tile_bytes`)
-- `events/deliver_to`: rhino event delivery copying, retaining, or allocating per selection change it hands a watch (`cpu_ns`, `alloc_count`, `objc_retain`)
-- `interactive/display_list_*`: display list definition or value edits revalidating, copying, or resolving more rows than the edit reaches (`cpu_ns`, `instructions`, `alloc_bytes`)
-- `interactive/resolve_candidates`: label declutter comparing candidates beyond its neighborhood, or allocating per resolve (`cpu_ns`, `instructions`, `alloc_count`)
-- `interactive/pick`, `interactive/attract/*`: picking or magnet attraction testing every part over its spatial bounds, or evaluating a list again per query (`cpu_ns`, `instructions`, `alloc_count`)
-- `modeling/morph_apply/*`, `modeling/cage_refine/*`: cage morph or refinement of `libs/cpp/rhino` evaluating the cage per point, or copying control points per call (`cpu_ns`, `instructions`, `alloc_bytes`, `peak_bytes`)
-- `render/channel_read`, `render/channel_write`: render-window channel transfer converting or copying per pixel in place of one span (`cpu_ns`, `instructions`, `alloc_bytes`)
+- `handles/find/*`: `Slot_map::find` adding an indirection or check per lookup, or slots spanning more cache lines (`cpu_ns`)
+- `handles/{add,take_add,entries}`: `Slot_map` allocating per insert, leaving freed slots unused, or visiting free slots (`cpu_ns`, `alloc_count`)
+- `denoising/*`: denoiser staging a plane copy, adding an OIDN command buffer, or allocating per request (`gpu_ns`, `gpu_passes`)
+- `imaging/*`: kernel doing more work per pixel, spilling registers, or growing its pipeline (`gpu_ns`, `pipeline_binary_bytes`)
+- `vector/*`: tiled coverage binning more segments per tile, adding a pass, or enlarging tile memory (`gpu_ns`, `tile_bytes`)
+- `events/deliver_to`: Rhino event delivery copying, retaining, or allocating per selection change (`cpu_ns`, `alloc_count`, `objc_retain`)
+- `interactive/display_list_*`: display list edits revalidating, copying, or resolving rows the edit leaves alone (`cpu_ns`)
+- `interactive/resolve_candidates`: label declutter comparing candidates beyond its neighborhood, or allocating per resolve (`cpu_ns`, `alloc_count`)
+- `interactive/pick`, `interactive/attract/*`: picking or attraction testing parts past their bounds, or a list per query (`cpu_ns`)
+- `modeling/{morph_apply,cage_refine}/*`: cage evaluated per point, or control points copied per call (`cpu_ns`, `alloc_bytes`)
+- `render/channel_{read,write}`: channel transfer converting or copying per pixel in place of one span (`cpu_ns`, `alloc_bytes`)
 - `viewport/depth_scene_render`: depth scene rendering rebuilding its meshes or buffers per frame (`wall_ns`, `cpu_ns`, `alloc_bytes`)

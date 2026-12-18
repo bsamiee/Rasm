@@ -372,12 +372,14 @@ auto add_insets(const Reader& reader, const View& view, std::uint32_t primitive)
     const auto places = slice(reader.rows().label_places, inset.places);
     const auto positioned = [&](std::uint32_t copy) -> std::optional<Candidate> {
         const ON_Xform placed = view.device * reader.placement().frame.sized * copy_of(reader.placement(), copy);
-        return screen_point(placed, center).and_then([&](const ON_2dPoint& origin) -> std::optional<Candidate> {
+        return screen_point(placed, inset_anchor(reader, inset)).and_then([&](const ON_2dPoint& origin) -> std::optional<Candidate> {
             const auto fit = [&] {
-                return screen_point(placed, edge.front())
-                    .transform([&](const ON_2dPoint& end) {
-                        const double span = origin.DistanceTo(end);
-                        return span > 0.0 ? std::min(limit, radius / (std::numbers::sqrt2 * span)) : 0.0;
+                return screen_point(placed, center)
+                    .and_then([&](const ON_2dPoint& sample) {
+                        return screen_point(placed, edge.front()).transform([&](const ON_2dPoint& end) {
+                            const double span = sample.DistanceTo(end);
+                            return span > 0.0 ? std::min(limit, radius / (std::numbers::sqrt2 * span)) : limit;
+                        });
                     })
                     .value_or(0.0);
             };

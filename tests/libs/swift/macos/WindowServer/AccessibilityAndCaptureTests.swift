@@ -512,12 +512,11 @@ struct AccessibilityAndCaptureTests {
         expectNoDifference(captured.bounds, CGRect(x: 0, y: 0, width: 250, height: 140))
         expectNoDifference(captured.image.width, 250)
         expectNoDifference(captured.image.height, 140)
-        let pixels = try captured.image.rgba8(in: CGColorSpace.sRGB)
-        func sample(_ x: Int, _ y: Int) -> SIMD4<UInt8> { SIMD4(pixels.dropFirst((y * captured.image.width + x) * 4).prefix(4)) }
-        expectNoDifference(sample(175, 80), SIMD4(0, 0, 255, 255))
-        expectNoDifference(sample(135, 80), SIMD4(0, 255, 0, 255))
-        expectNoDifference(sample(175, 20), SIMD4(255, 0, 0, 255))
-        expectNoDifference(sample(235, 20), .zero)
+        let pixels = try captured.image.premultipliedRGBA8(in: CGColorSpace.sRGB)
+        expectNoDifference(pixels[175, 80], SIMD4(0, 0, 255, 255))
+        expectNoDifference(pixels[135, 80], SIMD4(0, 255, 0, 255))
+        expectNoDifference(pixels[175, 20], SIMD4(255, 0, 0, 255))
+        expectNoDifference(pixels[235, 20], .zero)
     }
 
     @Test(.timeLimit(.minutes(1))) func frameMotionCoordinatorPreemptsPriorAnimationOnSameWindow() async throws {

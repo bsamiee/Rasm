@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -167,8 +168,31 @@ private:
                        || reader.rows().primitives[index].shape.visit(
                            values::Overloaded{[](const values::One_of<rhino_field, rhino_burst, rhino_inset> auto&) static { return false; }, [](const auto&) static { return true; }});
             };
-            std::ranges::for_each(facts.strokes_on(copy) | std::views::filter(visible),
-                [&](std::uint32_t primitive) { values::contain([&] { scene::draw(state_.get(), reader, primitive, copy, look, view, pipeline); }); });
+            const auto paint = [&](std::uint32_t primitive) { values::contain([&] { scene::draw(state_.get(), reader, primitive, copy, look, view, pipeline); }); };
+            const auto strokes = facts.strokes_on(copy);
+            const auto face_only = [&](std::uint32_t index) {
+                return as<rhino_geometry_primitive>(reader.rows().primitives[index])
+                    .transform([](const rhino_geometry_primitive& geometry) static { return geometry.display == rhino_geometry_display_faces; })
+                    .value_or(false);
+            };
+            const auto planes = [&] {
+                const ON_Xform model = pipeline.ModelTransform();
+                const ON_3dVector direction = pipeline.VP().CameraDirection();
+                const auto distance = [&](std::uint32_t index) {
+                    const ON_3dPoint point = model * reader.cache(index).bounds.Center();
+                    const double depth = point.IsValid() ? ON_DotProduct(direction, ON_3dVector{point}) : 0.0;
+                    return std::pair{std::isfinite(depth) ? -depth : 0.0, index};
+                };
+                auto& ordered = evaluation_.get().surface_order;
+                ordered.clear();
+                ordered.append_range(strokes | std::views::transform(distance));
+                std::ranges::sort(ordered);
+                std::ranges::for_each(ordered, [&](const auto& entry) { paint(entry.second); });
+            };
+            const double transparency = with_opacity(look.fill, look.opacity).FractionAlpha();
+            strokes.size() > 1U && transparency > 0.0 && transparency < 1.0 && std::ranges::all_of(strokes, face_only)
+                ? planes()
+                : static_cast<void>(std::ranges::for_each(strokes | std::views::filter(visible), paint));
         };
         const auto copies = std::views::indices(reader.placement().copies);
         const auto pupil = [&] {
@@ -202,9 +226,7 @@ private:
         const auto sizes = [](const Look& held) static {
             return std::array{held.width, held.halo_width, held.opacity, held.extent, held.inner, held.dpi, static_cast<double>(held.row.get().point_rotation)};
         };
-        const auto same = [&](const Look& batched) {
-            return batched.row.get().point_style == look.row.get().point_style && colors(batched) == colors(look) && identical(sizes(batched), sizes(look));
-        };
+        const auto same = [&](const Look& batched) { return batched.row.get().point_style == look.row.get().point_style && colors(batched) == colors(look) && identical(sizes(batched), sizes(look)); };
         const auto ended = batch_.and_then([&](const Look& batched) { return same(batched) ? std::nullopt : std::optional{batched}; });
         std::ranges::for_each(ended, std::bind_front(&Drawing::paint_points, this));
         batch_ = look;

@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <limits>
 #include <ranges>
 #include <span>
 #include <tuple>
@@ -37,6 +36,7 @@ using test::metal::Dispatch;
 using test::metal::Render_attachment;
 using test::metal::Render_draw;
 using test::metal::Render_pass;
+using test::metal::rgba32f_pass;
 using test::metal::Step;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -112,17 +112,15 @@ inline constexpr auto resolve = [](const Pipeline pipeline,
         switch (pipeline) {
         case Pipeline::compute: {
             auto tiles = tile_pass(harness, uniforms, primitives, std::vector<std::uint32_t>(tile_count_of(uniforms) * primitives.size()));
-            const std::vector untouched(extent.width * extent.height * 4UZ, std::numeric_limits<float>::quiet_NaN());
-            const auto output = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{untouched})));
             auto resolve_tiles = Dispatch{
                 .entry = "vector_resolve_compute",
                 .grid = extent,
-                .buffers = {scene[0], scene[1], scene[2], {.index = 3, .buffer = tiles.buffers[2].buffer}, {.index = 4, .buffer = tiles.buffers[3].buffer}, scene[3], scene[4]},
-                .textures = {{.index = 0, .texture = output}}
+                .buffers = {scene[0], scene[1], scene[2], {.index = 3, .buffer = tiles.buffers[2].buffer}, {.index = 4, .buffer = tiles.buffers[3].buffer}, scene[3], scene[4]}
             };
-            return checked(harness.run(std::array{Step{std::move(tiles)}, Step{std::move(resolve_tiles)}}).and_then([&](const auto&) {
-                return harness.read_texture<std::array<float, 4>>(output);
-            }));
+            std::vector<Step> commands;
+            commands.reserve(2);
+            commands.emplace_back(std::move(tiles));
+            return rgba32f_pass(harness, std::move(resolve_tiles), std::move(commands));
         }
         case Pipeline::render: {
             const auto target = checked(harness.texture(extent, MTLPixelFormatRGBA16Float, MTLTextureUsageRenderTarget));

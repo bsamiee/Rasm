@@ -439,7 +439,7 @@ struct Capture {
         ON_SHA1_Hash source{};
         ON_SHA1_Hash environment{};
         ON_SHA1_Hash objects{};
-        std::weak_ptr<const Rows> geometry{};
+        std::optional<std::weak_ptr<const Rows>> geometry{};
         ON_Xform model{};
     };
 
@@ -635,6 +635,7 @@ struct Capture {
         Slot& slot = slot_at(frames, run, copies);
         const auto target = std::bit_cast<ON_UUID>(inset.viewport);
         const CRhinoViewport* const source = ON_UuidIsNil(target) ? parent.GetRhinoVP() : CRhinoViewport::FromViewportId(target);
+        const bool same_viewport = source == parent.GetRhinoVP();
         const auto& current = reader.evaluation().frame;
         const bool available =
             side > 0 && source != nullptr && current && current->view.viewport && current->view.document && source->DocumentRuntimeSerialNumber() == current->view.document->RuntimeSerialNumber();
@@ -657,7 +658,7 @@ struct Capture {
                        : std::nullopt;
         };
         const auto framed = [&] -> std::optional<ON_Viewport> {
-            ON_Viewport camera = ON_UuidIsNil(target) ? *current->view.viewport : source->VP();
+            ON_Viewport camera = same_viewport ? *current->view.viewport : source->VP();
             ON_Xform clip;
             const int width = camera.ScreenPortWidth();
             const int height = camera.ScreenPortHeight();
@@ -665,7 +666,9 @@ struct Capture {
                                    ? screen_point(camera.ClipModInverseXform() * clip, center)
                                    : std::nullopt;
             return focus.and_then([&](const ON_2dPoint& point) {
-                const double half = 0.5 * side / zoom;
+                const auto* source_pipeline = source->DisplayPipeline();
+                const double source_dpi = same_viewport || source_pipeline == nullptr ? current->view.dpi : dpi_of(*source_pipeline);
+                const double half = 0.5 * side / zoom * source_dpi / current->view.dpi;
                 const double across = half * camera.FrustumWidth() / width;
                 const double up = half * camera.FrustumHeight() / height;
                 const double x = std::lerp(camera.FrustumLeft(), camera.FrustumRight(), 0.5 * (point.x + 1.0));
@@ -685,13 +688,11 @@ struct Capture {
         };
         const auto render = [&](const std::vector<ON_PlaneEquation>& sections) -> id<MTLTexture> {
             const auto mode = std::bit_cast<ON_UUID>(inset.mode);
-            const ON_UUID display = ON_UuidIsNil(mode) && !ON_UuidIsNil(target) ? source->View().m_display_mode_id : mode;
+            const ON_UUID display = ON_UuidIsNil(mode) && !same_viewport ? source->View().m_display_mode_id : mode;
             const auto* const attributes = ON_UuidIsNil(display) ? parent.DisplayAttrs() : CRhinoDisplayAttrsMgr::FindDisplayAttrs(display);
             const CRhinoDoc& document = *current->view.document;
             const unsigned int document_serial = document.RuntimeSerialNumber();
             const ON_UUID viewport_id = source->ViewportId();
-            const CRhinoViewport* const host = parent.GetRhinoVP();
-            const bool same_viewport = host != nullptr && viewport_id == host->ViewportId();
             const bool same = pipeline && pipeline->ClonedFrom() == parent.RuntimeSerialNumber();
             const auto* const channel = parent.ChannelAttrs();
             const bool regenerated = slot.frame != current->serial && (!same_viewport || channel == nullptr || channel->m_bFramebufferCleared);
@@ -723,7 +724,7 @@ struct Capture {
                 const auto object_material_of = [&](const auto& row) -> const ON_Material& { return object_of(row).ObjectMaterial(); };
                 const auto matches = [&](const Shot& held) {
                     return held.projection == projection && held.source == source_hash && held.environment == environment_hash && held.objects == objects_hash && held.sections == sections
-                           && (geometry.empty() || (held.geometry.lock() == reader.list().rows && held.model == model))
+                           && (geometry.empty() ? !held.geometry : held.geometry && held.geometry->lock() == reader.list().rows && held.model == model)
                            && held.display != nullptr && *held.display == *attributes && held.model_units == properties.ModelUnitsAndTolerances()
                            && std::ranges::equal(held.layer_modes,
                                layers,
@@ -758,7 +759,7 @@ struct Capture {
                         .source = source_hash,
                         .environment = environment_hash,
                         .objects = objects_hash,
-                        .geometry = geometry.empty() ? std::weak_ptr<const Rows>{} : reader.list().rows,
+                        .geometry = geometry.empty() ? std::nullopt : std::optional{std::weak_ptr<const Rows>{reader.list().rows}},
                         .model = model
                     };
                 };
@@ -853,8 +854,11 @@ struct Capture {
                     selected.SetViewportFilter(*source);
                     selected.EnableSelectedFilter(true, true);
                     selected.EnableVisibleFilter(true);
+                    ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> explicit_ids;
+                    explicit_ids.reserve(found.size());
+                    std::ranges::for_each(found, [&](const auto& row) { explicit_ids.insert(row.first.get().ModelObjectId()); });
                     const auto addition = [&](const CRhinoObject& object) -> std::optional<std::ranges::range_value_t<decltype(found)>> {
-                        return std::ranges::none_of(*authored, [&](const Subject& subject) { return subject.item == decltype(subject.item){object.ModelObjectId()}; })
+                        return !explicit_ids.contains(object.ModelObjectId())
                                    ? std::optional{std::pair{std::cref(object), std::optional<std::size_t>{}}}
                                    : std::nullopt;
                     };
@@ -863,17 +867,17 @@ struct Capture {
                 selection ? include_selection() : skip();
                 const bool restricted = selection || !authored->empty();
                 const auto camera = [&] {
-                    const auto bounds = std::ranges::fold_left(std::views::concat(found | std::views::transform([](const auto& row) static { return row.first.get().BoundingBox(); }),
+                    const auto extent = std::ranges::fold_left(std::views::concat(found | std::views::transform([](const auto& row) static { return row.first.get().BoundingBox(); }),
                         geometry | std::views::transform([&](const Subject& subject) {
-                            auto bounds = reader.rows().geometries[std::get<std::uint32_t>(subject.item)].visit([](const auto& shape) static { return shape->BoundingBox(); });
-                            bounds.Transform(model);
-                            return bounds;
+                            auto box = reader.rows().geometries[std::get<std::uint32_t>(subject.item)].visit([](const auto& shape) static { return shape->BoundingBox(); });
+                            box.Transform(model);
+                            return box;
                         })), restricted ? ON_BoundingBox::EmptyBoundingBox : document.BoundingBox(false, false, true),
-                        [](ON_BoundingBox bounds, const ON_BoundingBox& next) static {
-                            bounds.Union(next);
-                            return bounds;
+                        [](ON_BoundingBox accumulated, const ON_BoundingBox& next) static {
+                            accumulated.Union(next);
+                            return accumulated;
                         });
-                    return aligned(bounds);
+                    return aligned(extent);
                 };
                 return restricted && found.empty() && geometry.empty() ? nil
                     : (axes.empty() ? framed() : camera()).transform([&](const ON_Viewport& projection) { return capture(projection, found, geometry).value_or(nil); }).value_or(nil);
@@ -1086,10 +1090,10 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
     const ON_3dPoint center = pipeline.ModelTransform() * place_of(reader, inset.center);
     const auto viewport_id = std::bit_cast<ON_UUID>(inset.viewport);
     const auto* source = ON_UuidIsNil(viewport_id) ? nullptr : CRhinoViewport::FromViewportId(viewport_id);
-    const ON_Viewport* projection = source != nullptr ? &source->VP() : view.viewport.get();
+    const ON_Viewport* projection = source != nullptr ? &source->VP() : view.viewport ? &*view.viewport : nullptr;
     double pixels{};
     const bool measured = model && projection != nullptr && projection->GetWorldToScreenScale(center, &pixels);
-    const double scale = !model ? 0.0 : inset.camera_axes.count != 0U ? view.dpi * candidate.zoom : measured ? pixels * candidate.zoom : 0.0;
+    const double scale = !model ? 0.0 : inset.camera_axes.count != 0U ? reader.evaluation().dpi * candidate.zoom : measured ? pixels * candidate.zoom : 0.0;
     const bool available = active && (!clip || (outline && !outline->vertices.empty()));
     const id<MTLTexture> scene = available && ON_IsValidPositiveNumber(scale)
                                     ? captured().model(reader, inset, pipeline, center, candidate.zoom, ON_Round(diameter), candidate.run, reader.placement().copies)

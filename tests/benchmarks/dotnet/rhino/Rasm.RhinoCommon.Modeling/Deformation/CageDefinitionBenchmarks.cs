@@ -27,27 +27,28 @@ public class CageDefinitionBenchmarks {
         CageDirection direction = CageDirection.Validated(order: 4, pointCount: PointsPerAxis).ThrowIfFail();
         CageDefinition volume = CageDefinition.Validated(frame, direction, direction, direction).ThrowIfFail();
         _scope = RhinoBenchHost.OpenSession(
-            RhinoBenchHost.Native >> new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket(), (cage, _) => {
-            int degree = direction.Order - 1;
-            Seq<double> knots = cage.R.Knots;
-            double knot = (knots[degree - 1] + knots[degree]) / 2d;
-            _refine = cage.Refine(CageAxis.R, knot).OnMainThread;
-            CageDefinition refined = Refine();
-            int layer = cage.S.PointCount * cage.T.PointCount;
-            DigestValidator.Require(nameof(Refine), refined.R.PointCount == PointsPerAxis + 1 && refined.R.Order == direction.Order
-                && refined.S == cage.S && refined.T == cage.T && refined.R.Knots.SequenceEqual(knots.Append(knot).Order())
-                && refined.Points.Count == cage.Points.Count + layer && refined.Points.Index().All(entry => {
-                    int r = entry.Index / layer;
-                    Point3d point = entry.Item.Location;
-                    return entry.Item.Weight is 1d && r switch {
-                        0 => point == cage.Points[entry.Index].Location,
-                        _ when r > degree => point == cage.Points[entry.Index - layer].Location,
-                        _ => point.DistanceTo(new Line(cage.Points[entry.Index - layer].Location, cage.Points[entry.Index].Location)
-                            .PointAt((knot - knots[r - 1]) / (knots[r + degree - 1] - knots[r - 1]))) <= RhinoMath.ZeroTolerance,
-                    };
-                }));
-            _expected = DigestValidator.HashSpan(refined.Points.AsSpan());
-        }).Scope;
+            RhinoBenchHost.Native >> new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket(),
+            (cage, _) => {
+                int degree = direction.Order - 1;
+                Seq<double> knots = cage.R.Knots;
+                double knot = (knots[degree - 1] + knots[degree]) / 2d;
+                _refine = cage.Refine(CageAxis.R, knot).OnMainThread;
+                CageDefinition refined = Refine();
+                int layer = cage.S.PointCount * cage.T.PointCount;
+                DigestValidator.Require(nameof(Refine), refined.R.PointCount == PointsPerAxis + 1 && refined.R.Order == direction.Order
+                    && refined.S == cage.S && refined.T == cage.T && refined.R.Knots.SequenceEqual(knots.Append(knot).Order())
+                    && refined.Points.Count == cage.Points.Count + layer && refined.Points.Index().All(entry => {
+                        int r = entry.Index / layer;
+                        Point3d point = entry.Item.Location;
+                        return entry.Item.Weight is 1d && r switch {
+                            0 => point == cage.Points[entry.Index].Location,
+                            _ when r > degree => point == cage.Points[entry.Index - layer].Location,
+                            _ => point.DistanceTo(new Line(cage.Points[entry.Index - layer].Location, cage.Points[entry.Index].Location)
+                                .PointAt((knot - knots[r - 1]) / (knots[r + degree - 1] - knots[r - 1]))) <= RhinoMath.ZeroTolerance,
+                        };
+                    }));
+                _expected = DigestValidator.HashSpan(refined.Points.AsSpan());
+            }).Scope;
     }
 
     [Benchmark]
