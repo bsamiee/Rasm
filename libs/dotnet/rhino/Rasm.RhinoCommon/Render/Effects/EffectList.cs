@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.Traversals;
@@ -18,10 +19,6 @@ using Rhino.Render.PostEffects;
 using Rhino.UI.Controls;
 
 namespace Rasm.RhinoCommon.Render.Effects;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal enum EffectStanding { Refused, Current, Behind }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -175,31 +172,29 @@ public static class EffectList {
 
     // --- [INSTANCES]
 
-    private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)> s_running =
-        AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)>();
+    private static readonly AtomHashMap<int, (Guid Effect, Func<Option<Guid>> Rendering, Func<Guid, Option<string>, IO<Unit>> Refresh)> s_running =
+        AtomHashMap<int, (Guid, Func<Option<Guid>>, Func<Guid, Option<string>, IO<Unit>>)>();
 
     internal static IO<Unit> Following
-        => Changes.PerTurn().Within(static serials => serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
-            .MapM(Synced).Map(unit)).Scoped();
+        => when(IO.lift(static () => Native.Available),
+            Changes.PerTurn().Within(static serials => serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
+                .MapM(Synced).Map(unit))).As().Scoped();
 
-    internal static Unit Held(PostEffect effect, Func<string, EffectStanding> standing) => s_running.AddOrUpdate(effect.SerialNumber, (effect, standing));
+    internal static Unit Held(PostEffect effect, Func<Option<Guid>> rendering, Func<Guid, Option<string>, IO<Unit>> refresh)
+        => s_running.AddOrUpdate(effect.SerialNumber, (effect.Id, rendering, refresh));
 
     internal static Unit Released(PostEffect effect) => s_running.Remove(effect.SerialNumber);
 
     private static IO<Unit> Synced(RhinoDoc changed)
-        => from running in IO.lift(static () => toSeq(s_running.Values).Strict())
-           let ids = toHashSet(running.Map(static instance => instance.Effect.Id))
-           from states in running.IsEmpty ? IO.pure(HashMap<Guid, string>()) : Stored(changed, ids)
-           let candidates = running.Choose(instance => states.Find(instance.Effect.Id)
-               .Filter(text => instance.Standing(text) is EffectStanding.Behind)
-               .Map(text => (Instance: instance, Text: text))).Strict()
-           from others in candidates.IsEmpty
-               ? IO.pure(Seq<HashMap<Guid, string>>())
-               : IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()))
-                   .Bind(documents => Calls.Each(documents.Filter(doc => doc.RuntimeSerialNumber != changed.RuntimeSerialNumber).Map(doc => Stored(doc, ids))))
-           from synced in Calls.Each(candidates
-               .Filter(row => !others.Exists(other => other.Find(row.Instance.Effect.Id).Exists(text => row.Instance.Standing(text) is EffectStanding.Current)))
-               .Map(static row => Calls.Accepted(() => row.Instance.Effect.SetParam(StateParameter, row.Text))))
+        => from running in IO.lift(static () => toSeq(s_running.Values).Choose(static instance =>
+               instance.Rendering().Map(id => (Rendering: id, instance.Effect, instance.Refresh))).Strict())
+           from sessions in Calls.Each(running.Map(static row => row.Rendering).Distinct().Map(RenderSession.Find))
+           let owned = toHashSet(sessions.Somes()
+               .Filter(session => session.Document.Exists(doc => doc.RuntimeSerialNumber == changed.RuntimeSerialNumber))
+               .Map(static session => session.Id))
+           let matching = running.Filter(row => owned.Contains(row.Rendering))
+           from states in matching.IsEmpty ? IO.pure(HashMap<Guid, string>()) : Stored(changed, toHashSet(matching.Map(static row => row.Effect)))
+           from synced in Calls.Each(matching.Map(row => row.Refresh(row.Rendering, states.Find(row.Effect))))
            select unit;
 
     private static IO<HashMap<Guid, string>> Stored(RhinoDoc doc, HashSet<Guid> effects)

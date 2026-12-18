@@ -44,12 +44,12 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     private static readonly Atom<Option<EffectDefinition<TState>>> s_prepared = Atom(Option<EffectDefinition<TState>>.None);
 
     private readonly EffectDefinition<TState> _definition;
-    private readonly Atom<TState> _held;
+    private readonly Atom<(TState State, Option<Guid> Rendering)> _held;
 
     protected DefinedEffect() {
         _definition = s_prepared.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(TSelf))).ThrowIfFail();
-        _held = Atom(_definition.Default);
-        EffectList.Held(this, text => EffectList.Decoded(text, _definition.Codec).Map(stored => Standing(_held.Value, stored)).IfFail(EffectStanding.Refused));
+        _held = Atom((_definition.Default, Option<Guid>.None));
+        EffectList.Held(this, () => _held.Value.Rendering, Refreshed);
     }
 
     static IO<Unit> IEffectRegistration.Prepare() => IO.lift(PreparedDefinition).Map(unit);
@@ -63,30 +63,28 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
            from read in EffectList.Decoded(written, built.Codec)
            select s_prepared.Swap(prior => prior || Some(built)).IfNone(built);
 
-    private EffectStanding Standing(TState held, TState stored)
-        => (EqualityComparer<TState>.Default.Equals(stored, held), _definition.CanSynchronize(held) && _definition.CanSynchronize(stored)) switch {
-            (true, _) => EffectStanding.Current,
-            (false, true) => EffectStanding.Behind,
-            (false, false) => EffectStanding.Refused,
-        };
-
     // --- [EXECUTION]
 
     private static readonly LanguageExt.Ref<Seq<Guid>> s_refused = Ref(Seq<Guid>());
 
-    public sealed override Guid[] RequiredChannels => [.. s_rgba.Id.Cons(_definition.Needs(_held.Value).Map(static channel => channel.Id)).Distinct()];
+    public sealed override Guid[] RequiredChannels => [.. s_rgba.Id.Cons(_definition.Needs(_held.Value.State).Map(static channel => channel.Id)).Distinct()];
 
-    public sealed override bool CanExecute(PostEffectPipeline pipeline)
-        => base.CanExecute(pipeline) && _definition.Runs(_held.Value)
-        && ((OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSucc) || _definition.Cpu.IsSome
-            || Refused(pipeline.GPUAllowed, pipeline.RenderingId));
+    public sealed override bool CanExecute(PostEffectPipeline pipeline) {
+        Guid rendering = pipeline.RenderingId;
+        TState state = Tracking(rendering);
+        return base.CanExecute(pipeline) && _definition.Runs(state)
+            && ((OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSucc) || _definition.Cpu.IsSome
+                || Refused(pipeline.GPUAllowed, rendering));
+    }
 
     private static bool Refused(bool gpuAllowed, Guid rendering)
         => Session.Run(s_refused.Exchange(held => held.Exists(id => id == rendering) ? held : rendering.Cons(held.Take(63)).Strict())
                 .Bind(prior => IO.lift(Fault.Unless(prior.Exists(id => id == rendering), RhinoReason.Unsupported, (typeof(TSelf), gpuAllowed, rendering)).Map(static _ => false))))
             .IfFail(alternative: false);
 
-    public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect) => Session.Run(Processed(pipeline, rect, _held.Value)).IsSucc;
+    public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect) => Session.Run(Processed(pipeline, rect, Tracking(pipeline.RenderingId))).IsSucc;
+
+    private TState Tracking(Guid rendering) => _held.Swap(held => (held.State, Conversions.Present(rendering))).State;
 
     private IO<Unit> Processed(PostEffectPipeline pipeline, Rectangle rect, TState state) {
         Seq<RenderChannel> needs = _definition.Needs(state).Distinct().Strict();
@@ -179,7 +177,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
     public sealed override bool GetParam(string param, ref object v) {
         bool found = string.Equals(param, EffectList.StateParameter, StringComparison.Ordinal);
-        v = found ? EffectList.Encoded(_held.Value, _definition.Codec) : v;
+        v = found ? EffectList.Encoded(_held.Value.State, _definition.Codec) : v;
         return found;
     }
 
@@ -190,15 +188,22 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     // --- [PERSISTENCE]
 
     public sealed override bool ReadState(PostEffectState state)
-        => Session.Run(Conversions.Present(state.TryGetValue(EffectList.StateParameter, out string text), text)
-                .Map(stored => IO.lift(() => EffectList.Decoded(stored, _definition.Codec)))
-                .IfNone(() => _definition.Saved.Map(static saved => saved.Read).IfNone(() => IO.pure(_definition.Default)))
-                .Bind(read => writeIO(_held, read)))
-            .IsSucc;
+        => Session.Run(Restored(Conversions.Present(state.TryGetValue(EffectList.StateParameter, out string text), text))
+            .Bind(read => _held.SwapIO(held => (read, held.Rendering)))).IsSucc;
+
+    private IO<TState> Restored(Option<string> text)
+        => text.Map(stored => IO.lift(() => EffectList.Decoded(stored, _definition.Codec)))
+            .IfNone(() => _definition.Saved.Map(static saved => saved.Read).IfNone(() => IO.pure(_definition.Default)));
+
+    private IO<Unit> Refreshed(Guid rendering, Option<string> text)
+        => Restored(text).Bind(next => _held.SwapIO(held => held.Rendering == Some(rendering)
+            && !EqualityComparer<TState>.Default.Equals(held.State, next) && _definition.CanSynchronize(held.State) && _definition.CanSynchronize(next)
+                ? (next, held.Rendering)
+                : held)).Map(unit);
 
     public sealed override bool WriteState(ref PostEffectState state) {
         PostEffectState target = state;
-        return Session.Run(Calls.Accepted(() => target.SetValue(EffectList.StateParameter, EffectList.Encoded(_held.Value, _definition.Codec)))).IsSucc;
+        return Session.Run(Calls.Accepted(() => target.SetValue(EffectList.StateParameter, EffectList.Encoded(_held.Value.State, _definition.Codec)))).IsSucc;
     }
 
     public sealed override void ResetToFactoryDefaults() => ignore(Session.Run(Changing(IO.pure(_definition.Default))));
@@ -206,7 +211,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     private IO<Unit> Changing(IO<TState> next)
         => (from changing in Scopes.Acquired(IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(EndChange).Map(static _ => unit))
             from state in next
-            from written in writeIO(_held, state)
+            from written in _held.SwapIO(held => (state, held.Rendering))
             from changed in IO.lift(Changed)
             select unit).Bracket();
 
