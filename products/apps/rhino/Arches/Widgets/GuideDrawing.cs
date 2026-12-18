@@ -294,6 +294,7 @@ internal static class GuideDrawing {
                 : double.Abs(joint.Eccentricity) > 1d ? "Thrust outside joint"
                 : Readout.Of($"{Readout.Of(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}"));
         }
+
         int half = joints.Count / 2;
         Seq<PlotPoint> points = toSeq(Range(0, half + 1)).Map(index => {
             int bed = half - index;

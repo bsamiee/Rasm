@@ -145,10 +145,10 @@ internal static class DarkroomInterface {
                         Spoken = Accessible.Derived with { Role = AccessRole.Heading },
                     },
                     new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.EmptyHint")) { Style = new(StyleRole.Quiet) }) { Gap = Gap.Inner }).Grown(),
-            .. (room.CanRender ? Seq(action with {
+            .. room.CanRender ? Seq(action with {
                 Style = action.Style with { Role = s_render },
                 BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
-            }) : []),
+            }) : [],
         ]) { Gap = Gap.Group }.Grown();
     }
 

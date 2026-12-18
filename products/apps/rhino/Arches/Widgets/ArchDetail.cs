@@ -282,11 +282,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         Point2d Project(Point3d at) => face(new Complex((at - State.Arch.Facing.Origin) * State.Arch.Facing.XAxis, (at - State.Arch.Facing.Origin) * State.Arch.Facing.YAxis) / State.Span);
         Seq<DetailMark> Traced(Standing standing) {
             Seq<(Seq<Point2d> Path, ColorBinding Paint, Seq<double> Hits)> segments = GuideDrawing.TracedThrust(standing, State.Arch).Map(segment => {
-                    using Curve line = segment.Line;
-                    using CurveIntersections? hits = Intersection.CurveLine(line, axis, tolerance, tolerance);
-                    return (toSeq(Generate.LinearSpacedMap(8 * line.SpanCount + 1, line.Domain.T0, line.Domain.T1, t => Project(line.PointAt(t)))),
-                        (ColorBinding)segment.Paint, hits is null ? Seq<double>() : toSeq(hits.Select(hit => axis.ClosestParameter(hit.PointA))).Strict());
-                }).Strict();
+                using Curve line = segment.Line;
+                using CurveIntersections? hits = Intersection.CurveLine(line, axis, tolerance, tolerance);
+                return (toSeq(Generate.LinearSpacedMap(8 * line.SpanCount + 1, line.Domain.T0, line.Domain.T1, t => Project(line.PointAt(t)))),
+                    (ColorBinding)segment.Paint, hits is null ? Seq<double>() : toSeq(hits.Select(hit => axis.ClosestParameter(hit.PointA))).Strict());
+            }).Strict();
             Seq<DetailMark> lines = segments.Bind(segment => Seq<DetailMark>(
                 new DetailMark.Path(segment.Path, Faded(s_paper, 0.86d), 4.1d), new DetailMark.Path(segment.Path, segment.Paint, 2.05d)));
             return Seq<DetailMark>(new DetailMark.Path(standing.Band.Map(face), s_accent, 0.95d) { Fill = Faded(s_accent, 0.2d), Dash = (3d, 2d), Hatch = s_hatch })

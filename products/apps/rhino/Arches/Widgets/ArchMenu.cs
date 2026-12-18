@@ -143,11 +143,11 @@ internal static class ArchMenu {
     private static StripRow Options(WidgetState<ArchState> state) {
         ArchState current = state.Value;
         ArchFamily family = current.Family;
-        const double size = 12d;
-        WidgetStyle style = Lettered(s_quiet, size, selected: false);
+        const double Size = 12d;
+        WidgetStyle style = Lettered(s_quiet, Size, selected: false);
         StateEdit Kept(string name, Func<ArchState, Fin<ArchState>> change) => state.Press(name, held => held.Touched ? change(held).Map(next => next with { Relatives = Some(family) }) : held);
         StripTile Edit(string name, string help, Option<StateEdit> action, Widget preview)
-            => Choice(16d + state.Width(name, size, style), name, help, action, preview, style);
+            => Choice(16d + state.Width(name, Size, style), name, help, action, preview, style);
 
         Seq<StripTile> crowns = current.Type.Crowns.Filter(crown => crown != current.Crown)
             .Map(crown => {
@@ -169,7 +169,7 @@ internal static class ArchMenu {
 
         Seq<StripTile> lobes = current.Type.Lobes.ToSeq().Bind(_ => {
             string count = string.Create(CultureInfo.CurrentCulture, $"{current.Lobes} lobes");
-            return Seq(Stepped(-1, "−"), new StripTile(state.Width(count, size, style), count) {
+            return Seq(Stepped(-1, "−"), new StripTile(state.Width(count, Size, style), count) {
                 Style = style with { States = [] },
             }, Stepped(1, "+"));
         });
