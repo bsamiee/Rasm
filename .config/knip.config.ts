@@ -100,7 +100,6 @@ export default defineConfig(() =>
             },
             { concurrency: 'unbounded' },
         );
-        // TypeScript resolves a JSON import to its `.d.json.ts`, and knip to the JSON file
         const typedManifests = manifestTypes.map((file): readonly [string, { readonly entry: string[] }] => [dirname(file), { entry: [suffixes.manifestTypes] }]);
         const webApps = hostings
             .map(dirname)

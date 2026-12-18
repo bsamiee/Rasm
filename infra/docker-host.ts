@@ -107,7 +107,6 @@ class DockerHost extends Data.Class<{ readonly domain: string; readonly provider
                     'TRAEFIK_PROVIDERS_DOCKER=true',
                     'TRAEFIK_PROVIDERS_DOCKER_EXPOSEDBYDEFAULT=false',
                 ],
-                // The public proxy and Tailscale Serve own these ports on the other host addresses.
                 ports: Record.values(ENTRYPOINTS).map((port) => ({ ip: '127.0.0.1', internal: port, external: port })),
                 mounts: [
                     { type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock', readOnly: true },

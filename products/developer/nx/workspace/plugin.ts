@@ -17,10 +17,8 @@ trap 'rm -rf "$stage"' EXIT
 [[ ! -d .github ]] || tar -cf - .github | tar -xf - -C "$stage"
 tar -cf - "$@" | tar -xf - -C "$stage"
 cd "$stage"
-# jactionlint and gh-actions-lock find their project at the enclosing Git repository, whose index keeps the files as read
 git init --quiet
 git add --all
-# jactionlint holds back every ref of a workflow the lock lists, so the lock leaves the tree for gh-actions-lock to write afresh
 rm -f "$lock"
 jactionlint update --apply
 [[ ! -f $root/flake.lock ]] || jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))(?:/[^@\\s]+)?)@[0-9a-f]{40}\t$1@\(.rev)"' "$root/flake.lock" |

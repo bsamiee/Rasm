@@ -126,7 +126,6 @@ fn occurrences_returns_empty_for_nonexistent_path_and_all_paths_for_shared_node(
     Ok(())
 }
 
-/// Compares deep chains through `assert!`, as `assert_eq!` formats a deep graph recursively on failure
 #[test]
 fn compose_partial_collects_missing_targets_and_deep_chain_eq_and_drop_are_iterative() -> Result<(), Failure> {
     let mut broken = Node::new(path("P")?);

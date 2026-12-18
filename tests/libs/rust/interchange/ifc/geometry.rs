@@ -91,7 +91,6 @@ fn base64_points_decode_little_endian_float32_positions_and_colors(#[case] data_
     Ok(())
 }
 
-/// PCD v0.7 `TYPE F` stores the packed `0x00RRGGBB` word as an IEEE-754 float, and the LZF case writes one literal run (length minus one, then bytes) after the PCD size prefix
 #[rstest]
 #[case::ascii(pcd_rs::DataKind::Ascii, DataType::String)]
 #[case::ascii_blob(pcd_rs::DataKind::Ascii, DataType::Blob)]
