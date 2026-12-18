@@ -411,7 +411,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
         return StateSource.Join(
             StateSource.Join(arches, thrust, StateSource.Held((Family: Option<ArchFamily>.None, Row: 0)),
                 static (owned, shown, menu) => (Owned: owned, Thrust: shown, Menu: menu), static held => held),
-            new StateReading<(Seq<Arch> All, double Metres)>(Read(doc), Source.empty<Unit>()),
+            new StateReading<(Seq<Arch> All, double Metres)>(Read(doc), DocumentEvents.PropertiesChanged.In(doc).Signal().Feed),
             (one, read) => new ArchState(one.Owned.State, Nearest(one.Owned.State, read.All), read.Metres) {
                 Owner = one.Owned.Owner, Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Menu.Family, MenuRow = one.Menu.Row,
             },
