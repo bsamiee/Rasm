@@ -41,7 +41,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
     private Widget Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<DetailMark> marks,
         Option<Primitive.Inset.Model> model = default)
         => widget.Theme.Map(theme => new Detail(source, radius, title, marks) {
-            Scale = Some((Graduation.Linear(widget.Units, double.Min(19d, radius / 4d) / scale), scale)),
+            Scale = Some(new DetailScale(scale)),
             Avoid = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Bind(static bay => bay.Contour),
             KeepClear = widget.PointerIn(Viewport.Id).ToSeq(),
             PreferredDirection = new Vector2d(0d, 1d),
@@ -325,7 +325,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
                 using Curve line = segment.Line;
                 using CurveIntersections? hits = Intersection.CurveLine(line, axis, tolerance, tolerance);
                 return (toSeq(Generate.LinearSpacedMap(8 * line.SpanCount + 1, line.Domain.T0, line.Domain.T1, t => Project(line.PointAt(t)))),
-                    (ColorBinding)segment.Paint, hits is null ? Seq<double>() : toSeq(hits.Select(hit => axis.ClosestParameter(hit.PointA))).Strict());
+                    segment.Paint, hits is null ? Seq<double>() : toSeq(hits.Select(hit => axis.ClosestParameter(hit.PointA))).Strict());
             }).Strict();
             Seq<DetailMark> lines = segments.Bind(segment => Seq<DetailMark>(
                 new DetailMark.Path(segment.Path, Faded(s_paper, 0.86d), 4.1d), new DetailMark.Path(segment.Path, segment.Paint, 2.05d)));
