@@ -273,8 +273,6 @@ internal static class PicturePart {
                },
                None: () => Put(effect, slots, new Coverage(Layers(effect, slots).Map(static layer => layer with { Inverted = !layer.Inverted }).Strict()))));
 
-    private static Option<MotionCurve.Keys> Keys(Effect effect, Key setting) => KeysAt(effect, BoundSettings(effect, setting).Map(static slots => slots.Value.Key).IfNone(setting));
-
     private static Option<MotionCurve.Keys> KeysAt(Effect effect, Key key)
         => effect.Motions.Find(motion => motion.Setting == key && motion.Curve is MotionCurve.Keys { Points.Count: >= 2 })
             .Bind(static motion => motion.Curve is MotionCurve.Keys keys ? Some(keys) : None);
@@ -528,7 +526,8 @@ internal static class PicturePart {
             || (from layer in layers.Head
                 from end in Number(slots.Value, effect)
                 let start = end * Lower(effect, slots, layers)
-                select Reversed(layer, slots) ? (end, start) : (start, end));
+                let reversed = Reversed(layer, slots)
+                select (First: reversed ? end : start, Second: reversed ? start : end));
     }
 
     private static string EndText(DarkroomState room, Effect effect, Key setting, bool first)
@@ -538,14 +537,17 @@ internal static class PicturePart {
 
     private static Fin<Effect> WrittenEnds(Effect effect, Variation slots, (double First, double Second) ends)
         => KeysAt(effect, slots.Value.Key).Match(
-            Some: keys => effect with {
-                Motions = effect.Motions.Map(motion => motion.Setting == slots.Value.Key
-                    ? motion with { Curve = keys with { Points = keys.Points.Map((point, index) => index switch {
+            Some: keys => {
+                MotionCurve.Keys next = keys with {
+                    Points = keys.Points.Map((point, index) => index switch {
                         0 => point with { Value = ends.First },
                         var at when at == keys.Points.Count - 1 => point with { Value = ends.Second },
                         _ => point,
-                    }).Strict() } }
-                    : motion).Strict(),
+                    }).Strict(),
+                };
+                return effect with {
+                    Motions = effect.Motions.Map(motion => motion.Setting == slots.Value.Key ? motion with { Curve = next } : motion).Strict(),
+                };
             },
             None: () => Amplitudes(effect, slots, ends.First, ends.Second));
 
