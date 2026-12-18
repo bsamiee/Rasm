@@ -85,6 +85,12 @@ internal sealed record DarkroomView {
     internal Option<PicturePreview> Proof => Preview.Filter(_ => AcceptsPreview);
     internal Option<Guid> DisplayMode => Held<PictureTool.Compare>().Bind(static compare => compare.Against is CompareSide.Model model ? Some(model.Mode) : None);
 
+    internal EffectChain DisplayGrade(EffectChain stack, LookLibrary looks)
+        => Plain ? EffectChain.Empty : Proof.Map(preview => preview switch {
+            PicturePreview.Look look => looks.Resolve(Some(look.Id), stack),
+            PicturePreview.Chain chain => chain.Stack,
+        }).IfNone(stack);
+
     public Option<TTool> Held<TTool>() where TTool : PictureTool => Tool.Bind(static tool => tool is TTool held ? Some(held) : None);
 
     public DarkroomView Kept(HashSet<Guid> ready, Seq<QueuedRender> prints)
@@ -106,11 +112,7 @@ internal sealed record DarkroomState(
 
     public string OwnerName(Guid id) => DarkroomWords.OwnerName(Document, id).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
 
-    public EffectChain EffectiveStack
-        => View.Plain ? EffectChain.Empty : View.Proof.Map(preview => preview switch {
-            PicturePreview.Look look => Looks.Resolve(Some(look.Id), Stack),
-            PicturePreview.Chain chain => chain.Stack,
-        }).IfNone(Stack);
+    public EffectChain EffectiveStack => View.DisplayGrade(Stack, Looks);
 
     public EffectChain ViewStack => Chosen.Fold(Stack, (stack, entry) => entry.Stack(Looks, stack));
 
@@ -272,13 +274,14 @@ internal sealed record DarkroomState(
 
     public static StateSource<DarkroomState> Of(RhinoDoc doc) {
         StateSource<DarkroomView> view = ViewOf(doc);
+        StateSource<LookLibrary> looks = LookLibrary.Of(doc);
         StateSource<DarkroomState> state = StateSource.Join(
             StateSource.Join(StateSource.Join(
-                DarkroomSnapshot.Of(doc), LookLibrary.Of(doc), RenderQueue.Of(doc), DeliveryReading.Of(doc), view,
-                static (grade, looks, queue, delivery, shown) => (Grade: grade, Looks: looks, Queue: queue, Delivery: delivery, View: shown),
+                DarkroomSnapshot.Of(doc), looks, RenderQueue.Of(doc), DeliveryReading.Of(doc), view,
+                static (grade, library, queue, delivery, shown) => (Grade: grade, Looks: library, Queue: queue, Delivery: delivery, View: shown),
                 static parts => parts),
                 QueueRun.Reading.State(doc), static (parts, run) => (Parts: parts, Run: run), static held => held.Parts),
-            PictureReading.Of(doc, view),
+            PictureReading.Of(doc, view, looks.Read),
             (held, picture) => new DarkroomState(doc, held.Parts.Grade.Stack, held.Parts.Grade.ActiveLook, held.Parts.Looks,
                 held.Parts.Queue, held.Run, held.Parts.Delivery, picture, held.Parts.View),
             static room => (Parts: (new DarkroomSnapshot(room.Stack, room.ActiveLook), room.Looks, room.Queue, room.Delivery, room.View), room.Run));
