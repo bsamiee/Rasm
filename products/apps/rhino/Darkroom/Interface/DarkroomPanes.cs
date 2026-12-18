@@ -373,10 +373,11 @@ internal static class DarkroomPanes {
             ("Pill.Line", compare.By is FrameKey.Line ? compare.By : new FrameKey.Line(s_divider)),
             ("Pill.Light", compare.By is FrameKey.Light ? compare.By : new FrameKey.Light()),
         ];
-        Seq<(string Label, FrameKey Key)> axes = present.Exists(static channel =>
-            channel is RenderChannel.Standard { Channel: RenderWindow.StandardChannels.DistanceFromCamera })
-            ? keys.Add(("Pill.Distance", compare.By is FrameKey.Distance ? compare.By : new FrameKey.Distance(UnitsNet.Length.FromMeters(19))))
-            : keys;
+        Seq<(string Label, FrameKey Key)> axes = keys + room.Picture.Frame.Bind(static frame => frame.DepthRange)
+            .Map(depth => ("Pill.Distance", Key: compare.By is FrameKey.Distance ? compare.By
+                : new FrameKey.Distance(room.Picture.Sample(room.View.Spot).Bind(static sample => sample.Distance)
+                    .Filter(distance => distance >= depth.Near && distance <= depth.Far)
+                    .IfNone(() => UnitsNet.Length.FromMeters((depth.Near.Meters + depth.Far.Meters) / 2d))))).ToSeq();
         return [
             Said(DarkroomWords.Write(culture, "Pill.Compare")),
             Sided(DarkroomWords.Write(culture, "Pill.Render"), new CompareSide.Plain()),

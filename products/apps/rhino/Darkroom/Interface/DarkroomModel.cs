@@ -168,9 +168,9 @@ internal static class DarkroomModel {
                 ("look", name), ("stops", stops.Format.Write(PicturePart.LightStops.Notation, light.Stops))), 0.5d, 0.26d);
         }
 
-        Widget Distance(FrameKey.Distance distance) {
+        Widget Distance(FrameKey.Distance distance) => room.Value.Picture.Frame.Bind(static frame => frame.DepthRange).Map(depth => {
             Bound<UnitsNet.Length> within = Keyed<FrameKey.Distance>().Of(Property.Of(static (FrameKey.Distance key) => key.Within) with {
-                Domain = static _ => new Domain<UnitsNet.Length>.Measured(Scale.Length.Within(4d, 44d)),
+                Domain = _ => new Domain<UnitsNet.Length>.Measured(Scale.Length.Within(0d, depth.Far.Meters.ToDouble())),
             });
             Point3d left = sheet.PointAt(0.22d, 0.2d);
             Point3d right = sheet.PointAt(0.78d, 0.2d);
@@ -179,7 +179,7 @@ internal static class DarkroomModel {
                     new Rhino.Geometry.Plane(left, sheet.Plane.XAxis), Axes.Z) { Spans = [(0d, left.DistanceTo(right))] })
                 + Caption(DarkroomWords.Write(culture, "Compare.WithinDistance", ("look", name),
                     ("distance", within.Format.Write(Scale.Length.Notation, distance.Within.Meters.ToDouble()))), 0.5d, 0.26d);
-        }
+        }).IfNone(Widget.Empty);
     }
 
     // --- [FRAME]
