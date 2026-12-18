@@ -318,10 +318,10 @@ internal static class GuideDrawing {
             WidgetPaint paint = new WidgetPaint.Ramp(lit, [new GradientStop(0d, color), new GradientStop(1d, blue)]);
             return [
                 new(new Primitive.Path(pole, point.At)) {
-                    Style = s_ink with { Stroke = Some<WidgetPaint>(paint), Width = Some(1d + lit), Opacity = Some(lit.Max(index == half || index is 0 ? 0.88d : 0.48d)) },
+                    Style = s_ink with { Stroke = Some(paint), Width = Some(1d + lit), Opacity = Some(lit.Max(index == half || index is 0 ? 0.88d : 0.48d)) },
                 },
                 new(new Primitive.Path(point.At + new Vector3d(-3d, 0d, 0d), point.At + new Vector3d(3d, 0d, 0d))) {
-                    Style = s_ink with { Stroke = Some<WidgetPaint>(paint), Width = Some<Scalar>(1d), Opacity = Some(0.58d + 0.42d * lit) },
+                    Style = s_ink with { Stroke = Some(paint), Width = Some<Scalar>(1d), Opacity = Some(0.58d + 0.42d * lit) },
                 },
             ];
         });

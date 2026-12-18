@@ -704,7 +704,6 @@ internal sealed unsafe class DisplayList {
             filter = inset.Filter.Match(Some: filter => filter switch {
                 MTLSamplerMinMagFilter.Nearest => rhino_inset_filter.nearest,
                 MTLSamplerMinMagFilter.Linear => rhino_inset_filter.linear,
-                _ => Failing(Fault.Of(RhinoReason.Unsupported, filter), rhino_inset_filter.automatic),
             }, None: static () => rhino_inset_filter.automatic),
         };
         return inset switch {
