@@ -468,10 +468,7 @@ extension ActionStep {
                     case nil: try await read()
                     }
                 let matches = value.states(after, masked: masked, emptyAllowsNewline: true)
-                switch matches {
-                case true: receipt.cancel()
-                case false: ()
-                }
+                _ = (matches ? receipt : nil).map { waiting in waiting.cancel() }
                 _ = await arrived()
                 return switch value {
                 case _ where matches: StepOutcome(proof: .value)
