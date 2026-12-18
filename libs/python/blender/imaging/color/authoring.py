@@ -8,10 +8,11 @@ from typing import Self
 
 from expression import option
 from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
-from rasm.records import accumulated, combined, committed, content_hash, files_copied, joined, Outcome
+from rasm.records import accumulated, combined, committed, content_hash, Fault, files_copied, joined, Outcome, Reason
 
 from .luts import LutFormat
 from .processors import called, processor
@@ -134,15 +135,25 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             config.setWorkingDir(str(stage.absolute()))
             return config
 
+        @catch(exception=OSError)
+        def copies(configs: tuple[PyOpenColorIO.Config, ...]) -> tuple[tuple[pathlib.Path, pathlib.Path], ...]:
+            name = f"{PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME}{PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT}"
+            folders = (
+                *((pathlib.Path(working), stage) for working in (base.getWorkingDir(),) if working),
+                *((folder, stage / folder.name) for folder in self.luts),
+                *((path.parent / folder, stage / folder) for path, source in zip(self.sources, configs, strict=True) for folder in source.getSearchPaths()),
+            )
+            return tuple(
+                pair
+                for source, target in folders
+                for pair in (((entry, target / entry.name) for entry in source.iterdir() if entry.name != name) if target == stage else ((source, target),))
+            )
+
         return joined(
             lambda authored_parts, configs: combined(
                 lambda config, *_: config,
                 called(merged, stage, authored_parts[0], configs),
-                files_copied((
-                    *((pathlib.Path(working), stage) for working in (base.getWorkingDir(),) if working),
-                    *((folder, stage / folder.name) for folder in self.luts),
-                    *((path.parent / folder, stage / folder) for path, source in zip(self.sources, configs, strict=True) for folder in source.getSearchPaths()),
-                )),
+                copies(configs).map_error(partial(Fault.of, Reason.UNWRITABLE, stage)).bind(files_copied),
                 accumulated(committed(stage / name, text.encode()) for name, text in dict(authored_parts[1]).items()),
             ),
             called(authored, stage),
