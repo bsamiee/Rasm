@@ -53,7 +53,9 @@ internal sealed class WidgetHistory {
 }
 
 internal sealed class WidgetMotion(HashMap<Key, object> prior) {
-    private readonly long _timestamp = TimeProvider.System.GetTimestamp();
+    private sealed record RunningCycle(MotionCycle Cycle, NodaTime.Duration Start) {
+        internal Option<Fraction> At(NodaTime.Duration now) => Cycle.At(now - Start);
+    }
 
     internal HashMap<Key, object> Channels { get; private set; }
     internal bool Moving { get; private set; }
@@ -68,11 +70,11 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior) {
         return motion.At(now);
     }
 
-    internal Option<Fraction> Sample(Key key, MotionCycle cycle) {
-        long started = prior.Find(key).Bind(held => held is (MotionCycle Cycle, long Started) run && run.Cycle == cycle
-            ? Some(run.Started) : None).IfNone(_timestamp);
-        Option<Fraction> progress = cycle.At(NodaTime.Duration.FromTimeSpan(TimeProvider.System.GetElapsedTime(started, _timestamp)));
-        Channels = Channels.AddOrUpdate(key, (cycle, started));
+    internal Option<Fraction> Sample(Key key, MotionCycle cycle, NodaTime.Duration now) {
+        RunningCycle running = prior.Find(key).Bind(static held => Optional(held as RunningCycle))
+            .Filter(held => held.Cycle == cycle).IfNone(() => new RunningCycle(cycle, now));
+        Option<Fraction> progress = running.At(now);
+        Channels = Channels.AddOrUpdate(key, running);
         Moving |= progress.IsSome;
         return progress;
     }
@@ -134,8 +136,8 @@ public sealed record WidgetState<TState> where TState : notnull {
     public T Sampled<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
         => Transitions.Sample(_scope.Keyed(key), target, now, curve);
 
-    public Option<Fraction> Sampled(Key key, MotionCycle cycle)
-        => Theme.Filter(static theme => theme.Motion == MotionLevel.Full).Bind(_ => Transitions.Sample(_scope.Keyed(key), cycle));
+    public Option<Fraction> Sampled(Key key, MotionCycle cycle, NodaTime.Duration now)
+        => Theme.Filter(static theme => theme.Motion == MotionLevel.Full).Bind(_ => Transitions.Sample(_scope.Keyed(key), cycle, now));
 
     public double Width(string text, double size, Font.FontWeight weight)
         => Width(text, size, new WidgetStyle { Weight = weight });
