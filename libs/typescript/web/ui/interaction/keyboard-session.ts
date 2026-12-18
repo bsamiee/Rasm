@@ -1,4 +1,4 @@
-import { Array, Clock, Duration, Effect, Option, Record, Ref, Schema, Stream } from 'effect';
+import { Array, Clock, Duration, Effect, Option, Record, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -74,19 +74,15 @@ const KeyboardSession = {
             Effect.andThen(Clock.currentTimeMillis),
             Effect.map((at) => Event.cases.ArmElapsed.make({ at })),
         ),
-    layout: (source: ReadonlyMap<string, string> | (Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & { readonly getLayoutMap: () => Promise<ReadonlyMap<string, string>> }) = (typeof navigator === 'undefined' ? undefined : navigator.keyboard) ?? ASCII_LAYOUT) =>
-        ('getLayoutMap' in source
-            ? Effect.gen(function* () {
-                  const read = Effect.promise(() => Promise.try(() => source.getLayoutMap()).catch(() => ASCII_LAYOUT)).pipe(Effect.map((map) => (map.size === 0 ? ASCII_LAYOUT : map)));
-                  const cached = yield* Ref.make(yield* read);
-                  yield* Stream.fromEventListener(source, 'layoutchange').pipe(
-                      Stream.runForEach(() => Effect.flatMap(read, (next) => Ref.set(cached, next))),
-                      Effect.forkScoped({ startImmediately: true }),
-                  );
-                  return { map: Ref.get(cached) };
-              })
-            : Effect.succeed({ map: Effect.succeed(source) })
-        ).pipe(Effect.map(({ map }) => ({ map, character: (code: string) => Effect.map(map, (resolved) => Option.fromUndefinedOr(resolved.get(code) ?? ASCII_LAYOUT.get(code))) }))),
+    layout: (source: ReadonlyMap<string, string> | Pick<Keyboard, 'getLayoutMap'> = (typeof navigator === 'undefined' ? undefined : navigator.keyboard) ?? ASCII_LAYOUT) => {
+        const map = 'getLayoutMap' in source
+            ? Effect.tryPromise(() => source.getLayoutMap()).pipe(
+                Effect.map((held) => (held.size === 0 ? ASCII_LAYOUT : held)),
+                Effect.orElseSucceed(() => ASCII_LAYOUT),
+            )
+            : Effect.succeed(source);
+        return Effect.succeed({ map, character: (code: string) => Effect.map(map, (resolved) => Option.fromUndefinedOr(resolved.get(code) ?? ASCII_LAYOUT.get(code))) });
+    },
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

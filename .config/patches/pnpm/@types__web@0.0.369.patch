@@ -1,8 +1,7 @@
 diff --git a/index.d.ts b/index.d.ts
-index 220fd67..29b0a16 100644
 --- a/index.d.ts
 +++ b/index.d.ts
-@@ -23903,6 +23903,44 @@ interface KHR_parallel_shader_compile {
+@@ -23903,6 +23903,24 @@ interface KHR_parallel_shader_compile {
      readonly COMPLETION_STATUS_KHR: 0x91B1;
  }
  
@@ -13,41 +12,21 @@ index 220fd67..29b0a16 100644
 + */
 +interface KeyboardLayoutMap extends ReadonlyMap<string, string> {}
 +
-+declare var KeyboardLayoutMap: {
-+    prototype: KeyboardLayoutMap;
-+    new(): KeyboardLayoutMap;
-+};
-+
-+interface KeyboardEventMap {
-+    "layoutchange": Event;
-+}
-+
 +/**
 + * The **`Keyboard`** interface of the Keyboard API provides functions that retrieve keyboard layout maps and toggle capturing of key presses from the physical keyboard.
 + *
 + * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Keyboard)
 + */
-+interface Keyboard extends EventTarget {
-+    /** [MDN Reference](https://developer.mozilla.org/docs/Web/API/Keyboard/layoutchange_event) */
-+    onlayoutchange: ((this: Keyboard, ev: Event) => any) | null;
++interface Keyboard {
 +    getLayoutMap(): Promise<KeyboardLayoutMap>;
 +    lock(keyCodes?: Iterable<string>): Promise<void>;
 +    unlock(): void;
-+    addEventListener<K extends keyof KeyboardEventMap>(type: K, listener: (this: Keyboard, ev: KeyboardEventMap[K]) => any, options?: boolean | AddEventListenerOptions): void;
-+    addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;
-+    removeEventListener<K extends keyof KeyboardEventMap>(type: K, listener: (this: Keyboard, ev: KeyboardEventMap[K]) => any, options?: boolean | EventListenerOptions): void;
-+    removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void;
 +}
-+
-+declare var Keyboard: {
-+    prototype: Keyboard;
-+    new(): Keyboard;
-+};
 +
  /**
   * **`KeyboardEvent`** objects describe a user interaction with the keyboard; each event describes a single interaction between the user and a key (or combination of a key with modifier keys) on the keyboard. The event type (keydown, keypress, or keyup) identifies what kind of keyboard activity occurred.
   *
-@@ -26562,6 +26600,13 @@ interface Navigator extends NavigatorAutomationInformation, NavigatorBadge, Navi
+@@ -26562,6 +26580,13 @@ interface Navigator extends NavigatorAutomationInformation, NavigatorBadge, Navi
       * [MDN Reference](https://developer.mozilla.org/docs/Web/API/Navigator/geolocation)
       */
      readonly geolocation: Geolocation;

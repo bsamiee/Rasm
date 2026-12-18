@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { Duration, Effect, Fiber, Option } from 'effect';
 import { TestClock } from 'effect/testing';
-import { expect, vi } from 'vitest';
+import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -69,19 +69,17 @@ it.effect.each([
 );
 
 it.effect(
-    'follows a layout change, reading the US layout when the keyboard then reports no keys',
+    'reads the current browser layout and uses the US layout when the browser reports no keys',
     Effect.fnUntraced(function* () {
-        const keyboard = Object.assign(new EventTarget(), {
+        const keyboard = {
             getLayoutMap: vi
-                .fn<() => Promise<ReadonlyMap<string, string>>>()
+                .fn<Keyboard['getLayoutMap']>()
                 .mockResolvedValueOnce(new Map([['KeyQ', 'a']]))
-                .mockResolvedValue(new Map()),
-        });
-        const services = yield* Effect.context<never>();
+                .mockResolvedValue(new Map<string, string>()),
+        };
         const { character } = yield* KeyboardSession.layout(keyboard);
-        assert.deepStrictEqual(yield* character('KeyQ'), Option.some('a'));
-        keyboard.dispatchEvent(new Event('layoutchange'));
 
-        yield* Effect.promise(() => vi.waitFor(() => expect(Effect.runSyncWith(services)(character('KeyQ'))).toStrictEqual(Option.some('q'))));
+        assert.deepStrictEqual(yield* character('KeyQ'), Option.some('a'));
+        assert.deepStrictEqual(yield* character('KeyQ'), Option.some('q'));
     }),
 );
