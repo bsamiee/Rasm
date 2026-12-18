@@ -10,6 +10,7 @@ using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using SuperLinq;
@@ -202,11 +203,10 @@ internal static class GuideDrawing {
     private const double Edged = 0.93;
 
     private static readonly ColorBinding s_compression = new ColorBinding.Pair(Rgb(27, 83, 152), Rgb(116, 182, 255));
-    private static readonly ColorBinding s_eccentric = new ColorBinding.Pair(Rgb(135, 71, 17), Rgb(235, 166, 100));
 
     private static readonly Seq<(double Most, ColorBinding Paint)> s_strains = [
         ((double)ThrustBand.MiddleThird + Leeway, s_compression),
-        ((double)ThrustBand.Ring + Leeway, s_eccentric),
+        ((double)ThrustBand.Ring + Leeway, new ColorBinding.Pair(Rgb(135, 71, 17), Rgb(235, 166, 100))),
         (double.PositiveInfinity, Fault),
     ];
 
@@ -271,7 +271,7 @@ internal static class GuideDrawing {
         Seq<(JointThrust Joint, double Station)> stations = standing.Line.Joints.Choose(joint =>
             line.ClosestPoint(arch.At(joint.At), out double station) ? Some((joint, station)) : None).Strict();
         return toSeq(stations.Zip(stations.Tail, (near, far) => (
-                standing.Departures.Contains(near.Joint) || standing.Departures.Contains(far.Joint)
+                Paint: standing.Departures.Contains(near.Joint) || standing.Departures.Contains(far.Joint)
                     ? Fault : Strained(double.Max(double.Abs(near.Joint.Eccentricity), double.Abs(far.Joint.Eccentricity))).Paint,
                 Start: near.Station, End: far.Station))
             .GroupAdjacent(static span => span.Paint))
