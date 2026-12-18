@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Linq.Expressions;
-using NodaTime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -56,7 +55,7 @@ internal sealed class WidgetMotion(HashMap<Key, object> prior) {
     internal HashMap<Key, object> Channels { get; private set; }
     internal bool Moving { get; private set; }
 
-    internal T Sample<T>(Key key, T target, Duration now, TimingCurve curve) where T : notnull, IInterpolated<T> {
+    internal T Sample<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T> {
         Morph<T> motion = curve is TimingCurve.Instant
             ? new(target, target, now, curve)
             : prior.Find(key).Bind(static held => Optional(held as Morph<T>))
@@ -120,8 +119,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public Shaping Shaping => Theme.Map(static theme => theme.Host.Shaping).IfNone(_shaping);
 
-    /// <summary>Samples an interpolated value for both drawing and input. The key identifies the value across widget frames.</summary>
-    public T Sampled<T>(Key key, T target, Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
+    public T Sampled<T>(Key key, T target, NodaTime.Duration now, TimingCurve curve) where T : notnull, IInterpolated<T>
         => Transitions.Sample(_scope.Keyed(key), target, now, curve);
 
     public double Width(string text, double size, Font.FontWeight weight)

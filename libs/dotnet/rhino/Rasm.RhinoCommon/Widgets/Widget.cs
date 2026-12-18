@@ -194,7 +194,6 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> Of) where TState : notnull {
     public Seq<Command<TState>> Commands { get; init; }
     public bool TracksViewport { get; init; }
-    /// <summary>Host capabilities required by widgets that may arrive after the initial frame.</summary>
     public WidgetNeeds Requirements { get; init; }
     public Option<(TimingCurve Leave, Func<TState, TState, Widget> Draw)> Echo { get; init; }
     public Option<Func<WidgetState<TState>, Transform, RhinoViewport, Widget>> Transforming { get; init; }
