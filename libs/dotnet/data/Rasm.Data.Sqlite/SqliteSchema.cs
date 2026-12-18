@@ -384,13 +384,12 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
     internal IO<Seq<SchemaStep>> Reconcile(DataConnection db, SchemaMode mode)
         => mode switch {
             SchemaMode.PlanOnly => Planned(db).Map(static plan => plan.Steps.Map(static row => row.Step).Strict()),
-            SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild =>
+            SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild => (
                 from handle in IO.lift(() => SqliteDatabase.Handle((SqliteConnection)db.OpenDbConnection()))
-                from applied in (from saved in ForeignKeys(handle, -1)
-                                 from disabled in use(ForeignKeys(handle, 0), _ => ForeignKeys(handle, saved).Map(static _ => unit))
-                                 from steps in Applied(db, mode)
-                                 select steps).Bracket()
-                select applied,
+                from saved in ForeignKeys(handle, -1)
+                from disabled in use(ForeignKeys(handle, 0), _ => ForeignKeys(handle, saved).Map(static _ => unit))
+                from steps in Applied(db, mode)
+                select steps).Bracket(),
         };
 
     private static IO<int> ForeignKeys(sqlite3 handle, int enabled)
