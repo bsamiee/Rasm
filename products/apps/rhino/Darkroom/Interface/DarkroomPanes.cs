@@ -53,18 +53,11 @@ internal static class DarkroomPanes {
     };
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
     private static readonly ViewStyle s_pointed = new() { Opacity = Fraction.MaxValue, Strokes = Seq(new Stroke(s_ink)) };
-    internal static Backdrop.Blur Glass { get; } = new(new Metric.Points(32f)) {
-        Saturation = 0.82d,
-        Filters = [Filter.Css.Validated(FilterFunction.Brightness, 1.14f).ThrowIfFail()],
-    };
-    internal static ViewStyle Frost { get; } = new() {
+    internal static Backdrop.Blur Glass { get; } = new(Gap.Group);
+    internal static ViewStyle Frost { get; } = ViewStyle.Unpainted with {
         Backdrop = Glass,
         Fills = Seq<Material>(new Material.Solid(new ColorValue.Ground())),
         Text = s_ink,
-        Shadows = Seq(
-            new Shadow(new ColorValue.Fixed(new Unicolour("#FFFFFF")) { Alpha = Fraction.Create(0.15f) }, 0f) { Inside = true, Y = 1f },
-            new Shadow(new ColorValue.Fixed(new Unicolour("#000000")) { Alpha = Fraction.Create(0.2f) }, 0f) { Inside = true, Y = -1f },
-            new Shadow(new ColorValue.Fixed(new Unicolour("#000000")) { Alpha = Fraction.Create(0.13f) }, 2f) { Y = 1f }),
     };
     private static readonly StyleSheet s_buttons = new([
         (s_tile, ViewStyle.Unpainted with {
