@@ -402,7 +402,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
         IO<Seq<Guid>> scope = touched.Match(Some: static id => IO.pure(Seq(id)), None: () => arches.Read.Map(static rows => rows.Map(static row => row.Owner)));
         StateSource<bool> thrust = new(
             scope.Map(ids => Seq(ids.Exists(pinned.Value.Contains))),
-            HostEvent.Of(pinned).Signal.Feed,
+            HostEvent.Of(pinned).Signal().Feed,
             commit => from ids in scope
                       from visible in IO.lift(commit.Change(ids.Exists(pinned.Value.Contains)))
                       from changed in pinned.SwapIO(current => visible ? current.AddRange(ids) : current.RemoveRange(ids))

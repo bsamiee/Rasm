@@ -104,7 +104,7 @@ public sealed class SettingOutTests {
     public void ACompassCenterBeyondTenSpansIsOmittedFromTheCrownAndJointGuides(double span, double radius, int visible) {
         double rise = radius + double.Sqrt(radius * radius - 0.25d);
         ArchShape shape = ArchShape.First(ArchType.Horseshoe).Risen(rise);
-        Arch arch = new(shape, ArchSpan.Create(Point3d.Origin, new(span, 0d, 0d), Vector3d.ZAxis)) {
+        Arch arch = new(shape, ArchSpan.Validated(Point3d.Origin, new(span, 0d, 0d), Vector3d.ZAxis).ThrowIfFail()) {
             Ring = new ArchRing(span / 12d, span / 4d),
         };
         Assert.Equal(radius, shape.Profile.Arcs[0].Radius, 9);

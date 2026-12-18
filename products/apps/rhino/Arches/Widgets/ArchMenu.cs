@@ -44,7 +44,7 @@ internal static class ArchMenu {
             return Widget.Empty;
 
         Point2d screen = viewport.WorldToClient(top);
-        double dpi = viewport.ParentView.DisplayPipeline.DpiScale;
+        double dpi = viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
         Vector2d up = viewport.WorldToClient(top + arch.Up) - screen;
         Vector2d away = up.IsTiny() ? new Vector2d(0d, 24d) : new Vector2d(up.X, -up.Y) * (24d / up.Length);
         Vector2d position = new(double.Clamp(screen.X / dpi + away.X, 20d, double.Max(20d, viewport.Size.Width / dpi - 20d)) - screen.X / dpi,

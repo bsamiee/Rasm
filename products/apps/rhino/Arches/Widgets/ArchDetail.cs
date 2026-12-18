@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rhino;
 using Rhino.Display;
 using Rhino.Geometry.Intersect;
 using Rhino.UI;
@@ -22,7 +23,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
     private static readonly ColorBinding s_accent = GuideDrawing.Mint;
     private static readonly (double Pitch, double Width, ColorBinding Ink) s_hatch = (8d, 0.72d, GuideDrawing.Mint.With(new ColorModifier.Adjust(ColorChannel.Alpha, 0.42d)));
 
-    private double Dpi => Viewport.ParentView.DisplayPipeline.DpiScale;
+    private double Dpi => Viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
     private double Short => int.Min(Viewport.Size.Width, Viewport.Size.Height) / Dpi;
     private double Radius => double.Clamp(0.142d * Short, 68d, 114d);
 
@@ -68,7 +69,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         bool front = Foreshortened(pixels);
         bool left = Active(widget, ArchParts.Left.Value);
         bool depth = Active(widget, ArchGuides.Depth);
-        Point2d cursor = Viewport.ParentView.ScreenToClient(MouseCursor.Location);
+        Point2d cursor = Viewport.ParentView?.ScreenToClient(MouseCursor.Location) ?? Point2d.Unset;
         bool start = cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.Start)) < cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.End));
         bool stone = Seq<Property<ArchState>>(ArchGuides.KeyProjection, ArchGuides.KeyWidth, ArchGuides.Count, ArchGuides.Joint, ArchGuides.Ring, ArchGuides.Foot)
             .Exists(property => Active(widget, property));
@@ -278,7 +279,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         (Point2d a, Point2d b) = (face(first), face(second));
         Vector2d d = b - a;
         Line axis = new(State.Arch.At(first), State.Arch.At(second));
-        double tolerance = Viewport.ParentView.Document.ModelAbsoluteTolerance;
+        double tolerance = Viewport.ParentView?.Document.ModelAbsoluteTolerance ?? RhinoMath.ZeroTolerance;
         Point2d Project(Point3d at) => face(new Complex((at - State.Arch.Facing.Origin) * State.Arch.Facing.XAxis, (at - State.Arch.Facing.Origin) * State.Arch.Facing.YAxis) / State.Span);
         Seq<DetailMark> Traced(Standing standing) {
             Seq<(Seq<Point2d> Path, ColorBinding Paint, Seq<double> Hits)> segments = GuideDrawing.TracedThrust(
@@ -319,8 +320,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             : Widget.Empty;
 
     private Widget Sectioned(WidgetState<ArchState> widget, Arch before) {
-        bool turn = double.Abs(before.Span.Heading - State.Arch.Span.Heading) > Rhino.RhinoMath.SqrtEpsilon;
-        bool upright = before.Span.Tilt != State.Arch.Span.Tilt || double.Abs(before.Span.Start.Z - State.Arch.Span.Start.Z) > Rhino.RhinoMath.SqrtEpsilon;
+        bool turn = double.Abs(before.Span.Heading - State.Arch.Span.Heading) > RhinoMath.SqrtEpsilon;
+        bool upright = before.Span.Tilt != State.Arch.Span.Tilt || double.Abs(before.Span.Start.Z - State.Arch.Span.Start.Z) > RhinoMath.SqrtEpsilon;
         Vector3d across = State.Arch.Span.Turning.Map(static plane => plane.XAxis).IfNone(Vector3d.XAxis);
         Point2d Project(Point3d point) => upright ? new Point2d((point - Point3d.Origin) * across, point.Z) : new Point2d(point.X, point.Y);
         Seq<Point2d> Outline(Arch arch)
@@ -333,7 +334,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         Seq<Point2d> points = previous + live;
         Point2d center = new((points.Min(static p => p.X) + points.Max(static p => p.X)) / 2d, (points.Min(static p => p.Y) + points.Max(static p => p.Y)) / 2d);
         double extent = points.Max(point => point.DistanceTo(center));
-        if (!(extent > Rhino.RhinoMath.ZeroTolerance))
+        if (!(extent > RhinoMath.ZeroTolerance))
             return Widget.Empty;
 
         double scale = 2d * Radius / (2.85d * extent);

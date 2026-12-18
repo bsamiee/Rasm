@@ -166,7 +166,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
-            let span = ArchSpan.Create(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis)
+            from span in IO.lift(ArchSpan.Validated(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis))
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, 2d * metre) { Count = 5 }) }
             from id in Arch.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
@@ -251,10 +251,12 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             let shape = ArchShape.First(ArchType.Semicircular)
             let ring = new ArchRing(metre / 2d, metre) { Count = 3 }
-            from first in Arch.Definition.Add(doc, new Arch(shape, ArchSpan.Create(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis)) { Ring = Some(ring) })
-            from middle in Arch.Definition.Add(doc, new Arch(shape, ArchSpan.Create(new Point3d(6d * metre, 0d, 0d), new Point3d(10d * metre, 0d, 0d), Vector3d.ZAxis)))
-            from last in Arch.Definition.Add(doc,
-                new Arch(shape, ArchSpan.Create(new Point3d(12d * metre, 0d, 0d), new Point3d(16d * metre, 0d, 0d), Vector3d.ZAxis)) { Ring = Some(ring) })
+            from leftSpan in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
+            from lineSpan in IO.lift(ArchSpan.Validated(new Point3d(6d * metre, 0d, 0d), new Point3d(10d * metre, 0d, 0d), Vector3d.ZAxis))
+            from rightSpan in IO.lift(ArchSpan.Validated(new Point3d(12d * metre, 0d, 0d), new Point3d(16d * metre, 0d, 0d), Vector3d.ZAxis))
+            from first in Arch.Definition.Add(doc, new Arch(shape, leftSpan) { Ring = Some(ring) })
+            from middle in Arch.Definition.Add(doc, new Arch(shape, lineSpan))
+            from last in Arch.Definition.Add(doc, new Arch(shape, rightSpan) { Ring = Some(ring) })
             from selected in Calls.Accepted(() => doc.Objects.Select(first) && doc.Objects.Select(middle) && doc.Objects.Select(last))
             select (first, middle, last, RhinoApp.CommandHistoryWindowText.Length)).OnMainThread);
 
@@ -272,7 +274,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
-            let span = ArchSpan.Create(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis)
+            from span in IO.lift(ArchSpan.Validated(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis))
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, KeyProjection = metre }) }
             from id in Arch.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
@@ -281,7 +283,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Null(doc.Objects.FindId(id));
                 RhinoObject[] stones = [.. doc.Objects.OrderBy(static stone => stone.Geometry.GetBoundingBox(accurate: true).Center.X)];
                 Assert.Equal(5, stones.Length);
-                Assert.Single(stones.Select(static stone => Assert.Single(stone.GetGroupList())).Distinct());
+                Assert.Single(stones.Select(static stone => Assert.Single(stone.GetGroupList() ?? [])).Distinct());
                 Assert.All(stones, (stone, index) => {
                     Assert.Equal((index + 1).ToString(CultureInfo.InvariantCulture), stone.Attributes.Name);
                     Brep block = Assert.IsType<Brep>(stone.Geometry);

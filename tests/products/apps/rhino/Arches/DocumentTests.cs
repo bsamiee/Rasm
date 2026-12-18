@@ -30,6 +30,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
     [Fact]
     public void ABoxExtrusionSuppliesFourPlanarSidesAndBothCapsForTheCut() {
         using Extrusion wall = Extrusion.CreateBoxExtrusion(new Box(new BoundingBox(-5d, 0d, -2d, 5d, 8d, 0d)), cap: true);
+        Assert.NotNull(wall);
         using Brep solid = WallOpening.Solid(wall).ThrowIfFail();
         Assert.True(solid.IsSolid);
         Assert.Equal(6, solid.Faces.Count);
@@ -79,7 +80,8 @@ public sealed class DocumentTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
-            let pair = new Arch(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
+            from pairSpan in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
+            let pair = new Arch(ArchShape.First(ArchType.Semicircular), pairSpan)
             from original in Arch.Definition.Add(doc, pair)
             from copy in Arch.Definition.Add(doc, pair)
             from selected in Calls.Accepted(() => doc.Objects.Select(original) && doc.Objects.Select(copy))
@@ -101,7 +103,8 @@ public sealed class DocumentTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
-            let arch = new Arch(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(Point3d.Origin, new Point3d(6d * metre, 0d, 0d), Vector3d.ZAxis))
+            from span in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(6d * metre, 0d, 0d), Vector3d.ZAxis))
+            let arch = new Arch(ArchShape.First(ArchType.Semicircular), span)
             from id in Arch.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
@@ -131,8 +134,10 @@ public sealed class DocumentTests(Fixtures fixtures) {
         double equilateral = 2d * double.Sqrt(3d);
         await RhinoHost.RunAsync((
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
-            let gothic = new Arch(ArchShape.First(ArchType.Drop), ArchSpan.Create(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
-            let circular = new Arch(ArchShape.First(ArchType.Segmental), ArchSpan.Create(new Point3d(6d * metre, 0d, 0d), new Point3d(11d * metre, 0d, 0d), Vector3d.ZAxis))
+            from gothicSpan in IO.lift(ArchSpan.Validated(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis))
+            from circularSpan in IO.lift(ArchSpan.Validated(new Point3d(6d * metre, 0d, 0d), new Point3d(11d * metre, 0d, 0d), Vector3d.ZAxis))
+            let gothic = new Arch(ArchShape.First(ArchType.Drop), gothicSpan)
+            let circular = new Arch(ArchShape.First(ArchType.Segmental), circularSpan)
             from first in Arch.Definition.Add(doc, gothic)
             from second in Arch.Definition.Add(doc, circular)
             from picked in Calls.Accepted(() => doc.Objects.Select(second) && doc.Objects.Select(first))
@@ -160,8 +165,8 @@ public sealed class DocumentTests(Fixtures fixtures) {
             })
             from redone in UndoRecords.Redo(doc)
             from replayed in IO.lift(() => {
-                Arch restoredFirst = Arch.Definition.State(doc.Objects.FindId(first)).ThrowIfFail();
-                Arch restoredSecond = Arch.Definition.State(doc.Objects.FindId(second)).ThrowIfFail();
+                Arch restoredFirst = Arch.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(first), exactMatch: false)).ThrowIfFail();
+                Arch restoredSecond = Arch.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(second), exactMatch: false)).ThrowIfFail();
                 Assert.Equal(ArchType.Equilateral, restoredFirst.Shape.Type);
                 Assert.Equal(ArchType.Semicircular, restoredSecond.Shape.Type);
                 Assert.Contains(nameof(ArchState.Rise), written.Description, StringComparison.OrdinalIgnoreCase);

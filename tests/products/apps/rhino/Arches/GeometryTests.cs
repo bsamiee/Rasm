@@ -18,7 +18,7 @@ public sealed class GeometryTests {
                 ArchSpan span = ArchSpan.Validated(new(-radius, 0d, 0d), new(radius, 0d, 0d), Vector3d.ZAxis).ThrowIfFail();
                 Arch arch = new(ArchShape.First(ArchType.Semicircular), span) { Ring = new ArchRing(outer - radius, width) { Count = count, Joint = mortar } };
                 using Shapes<Brep> stones = await RhinoHost.RunAsync(ArchGeometry.Stones(ModelGrid.Model, arch));
-                double area = (outer * outer - radius * radius) / 2d;
+                double area = (outer - radius) * (outer + radius) / 2d;
                 double sweep = double.Pi - (count - 1) * mortar / radius;
                 Assert.Equal(count, stones.Values.Count);
                 Assert.Equal(sweep * area * width, stones.Values.Sum(static stone => stone.GetVolume()), sweep * area * ModelGrid.Model.Absolute);

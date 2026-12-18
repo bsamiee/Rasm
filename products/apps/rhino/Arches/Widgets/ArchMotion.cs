@@ -1,6 +1,5 @@
 using System.Globalization;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing.Quantities;
@@ -113,10 +112,9 @@ internal static class ArchMotion {
             Widget motion = double.Abs(turn) > RhinoMath.SqrtEpsilon
                 ? Sweep(before, moved, turn)
                 : shift.IsTiny() ? Widget.Empty
-                : Space.Model.Read(viewport.ParentView.Document).Map<Widget>(units =>
-                    Line(new Primitive.Ruler(new Rail(new Primitive.Path(origin, here), 0d, shift.Length), Graduation.Linear(units)) {
-                        TickSpacing = 12d, Spacing = 56d, Ends = false,
-                    }, s_ink)).IfFail(Widget.Empty)
+                : Line(new Primitive.Ruler(new Rail(new Primitive.Path(origin, here), 0d, shift.Length), Graduation.Linear(widget.Units)) {
+                    TickSpacing = 12d, Spacing = 56d, Ends = false,
+                }, s_ink)
                     + Line(new Primitive.Path(origin, here) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active)
                     + Note(here, Readout.Length(shift.Length).Sized(20d) + "  Move\n"
                         + Readout.Of($"X  {Readout.Length(moved.Span.Start.X)}   Y  {Readout.Length(moved.Span.Start.Y)}   Z  {Readout.Length(moved.Span.Start.Z)}"))

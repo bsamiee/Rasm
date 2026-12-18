@@ -104,6 +104,7 @@ public sealed class StandingTests {
     public void GrowingTheWallAddsOnlyTheStripAboveTheSameLoadedRing() {
         Arch arch = Springings.Semicircle with { Ring = new ArchRing(2d, 2d) { Count = 40 }, Stilt = 1.5 };
         using Brep wall = Brep.CreateFromBox(new BoundingBox(-10d, 0d, -2d, 10d, 10d, 0d));
+        Assert.NotNull(wall);
         Arch loaded = arch with { Wall = Some(WallOpening.Around(wall, arch)) };
         Arch taller = arch with { Wall = Some(new ArchWall(13d, 2d)) };
         double lower = Standing.Of(loaded).ToFin().ThrowIfFail().Weight * 100d;

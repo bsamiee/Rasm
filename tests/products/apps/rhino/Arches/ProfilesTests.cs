@@ -145,7 +145,7 @@ public sealed class ProfilesTests {
             double drop = double.Cosh(1d) - 1d;
             (double height, double falling) = ordinate(x, drop);
             ArchShape shape = ArchShape.First(ArchType.Get(type)).Risen(drop / 2d);
-            Arch arch = new(shape, ArchSpan.Create(new(-radius, 0d, 0d), new(radius, 0d, 0d), Vector3d.ZAxis));
+            Arch arch = new(shape, ArchSpan.Validated(new(-radius, 0d, 0d), new(radius, 0d, 0d), Vector3d.ZAxis).ThrowIfFail());
             using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, arch));
             Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
             Point3d on = new(radius * x, radius * height, 0d);
