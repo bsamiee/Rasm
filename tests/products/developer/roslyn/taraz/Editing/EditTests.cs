@@ -155,7 +155,7 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
         """);
 }
 
-public sealed class NestedEditTests : CodeFixVerifier<MapFlattenRule, CSharpCodeFix, CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class NestedEditTests {
     [Fact]
     public Task FixAllRetainsBothNestedEditsInEvaluationOrderInOnePass()
         => new CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix> {

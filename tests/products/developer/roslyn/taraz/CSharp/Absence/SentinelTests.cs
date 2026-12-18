@@ -7,12 +7,10 @@ namespace Taraz.Tests.CSharp.Absence;
 public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix, CSharpCodeFixTest<SentinelRule, CSharpCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyTheSentinelThatReachesTheStoredMemberRepresentsAbsence()
-        => new CSharpCodeFixTest<SentinelRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyAnalyzerAsync(
+            """
             using System;
             using LanguageExt;
-            using Rhino;
-            using Rhino.Geometry;
 
             internal sealed record Entry(Guid Key);
 
@@ -31,8 +29,7 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
                 internal static Entry Defaulted() => {|TRZ3103:new(default)|};
                 internal static Entry Replaced(Entry entry) => {|TRZ3103:entry with { Key = Guid.Empty }|};
                 internal static Entry Conditional(bool present, Guid key) => {|TRZ3103:new(present ? key : Guid.Empty)|};
-                internal static NumericEntry Unset() => new(RhinoMath.UnsetValue);
-                internal static NumericEntry UnsetCoordinate() => new(Point3d.Unset.X);
+                internal static NumericEntry Minimum() => new(double.MinValue);
                 internal static Entry StoredBefore() {
                     Guid held = Guid.Empty;
                     Entry first = {|TRZ3103:new(held)|};
@@ -54,8 +51,7 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
                     return new(held);
                 }
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 
     [Fact]
     public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness()

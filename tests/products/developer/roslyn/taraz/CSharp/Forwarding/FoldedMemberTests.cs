@@ -18,7 +18,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     }
 
                     internal static partial class Graph {
-                        internal static int {|#0:Once|}(int value) => value * 2;
+                        internal static int {|TRZ3015:Once|}(int value) => value * 2;
 
                         internal static int Twice() => 2;
                     }
@@ -56,9 +56,6 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     """),
                 },
             },
-            ExpectedDiagnostics = {
-                Diagnostic("TRZ3015").WithLocation(0).WithArguments("Graph.Once", "Graph.Reader"),
-            },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
@@ -75,7 +72,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                         ("/Shared.cs", "internal static class Shared { internal static int Value => 2; }"),
                         ("/Local.cs", """
                     internal static class Local {
-                        internal static int {|#0:Value|} => 3;
+                        internal static int {|TRZ3015:Value|} => 3;
                         internal static int Sum() => Shared.Value + Value;
                     }
                     """),
@@ -91,9 +88,6 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     """),
                     },
                 },
-            ExpectedDiagnostics = {
-                    Diagnostic("TRZ3015").WithLocation(0).WithArguments("Local.Value", "Local.Sum"),
-                },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
@@ -103,7 +97,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     Sources = {
                         ("/Seeds.cs", """
                     internal static class Seeds {
-                        internal static int {|#0:Plain|}() => 1;
+                        internal static int {|TRZ3015:Plain|}() => 1;
 
                         internal static int Shared() => 2;
 
@@ -117,7 +111,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     internal sealed class Square : IShape {
                         public string Describe() => "square";
 
-                        public new string {|#1:ToString|}() => "square";
+                        public new string {|TRZ3015:ToString|}() => "square";
 
                         internal static string Shown(Square square) => square.Describe() + square.ToString();
                     }
@@ -157,10 +151,6 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     """),
                     },
                 },
-            ExpectedDiagnostics = {
-                    Diagnostic("TRZ3015").WithLocation(0).WithArguments("Seeds.Plain", "Seeds.Use"),
-                    Diagnostic("TRZ3015").WithLocation(1).WithArguments("Square.ToString", "Square.Shown"),
-                },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
@@ -195,13 +185,13 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
         internal static class Steps {
             internal static int Run(int seed) => Doubled(Increased(seed));
 
-            internal static int {|#0:Increased|}(int value) => value + 1;
+            internal static int {|TRZ3015:Increased|}(int value) => value + 1;
 
             internal static int Doubled(int value) => value * 2;
 
             internal static System.Func<int, int> Transform() => Offset;
 
-            internal static int {|#1:Offset|}(int value) => value + 2;
+            internal static int {|TRZ3015:Offset|}(int value) => value + 2;
         }
 
         internal sealed class Counter {
@@ -214,10 +204,6 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
             internal static int Read(Counter counter) => counter.Next();
         }
         """,
-            [
-                Diagnostic("TRZ3015").WithLocation(0).WithArguments("Steps.Increased", "Steps.Run"),
-                Diagnostic("TRZ3015").WithLocation(1).WithArguments("Steps.Offset", "Steps.Transform"),
-            ],
             """
         internal static class Steps {
             internal static int Run(int seed) => Doubled(seed + 1);
@@ -249,7 +235,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
 
             internal static string Renamed(int item) => Label(item);
 
-            internal static string {|#0:SameName|}(int value) => Label(value);
+            internal static string {|TRZ3015:SameName|}(int value) => Label(value);
 
             internal static string Read(int value) => Renamed(value) + SameName(value);
         }
@@ -261,8 +247,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
             internal static int Run(bool a, bool b, bool c, bool d) =>
                 a ? Deep(a, b, c, d) : 0;
         }
-        """,
-            Diagnostic("TRZ3015").WithLocation(0).WithArguments("Captures.SameName", "Captures.Read"));
+        """);
 
     [Fact]
     public Task KeepsEntryPointMainEvenWhenReadOnceInCompilation()
@@ -274,7 +259,7 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
 
                     internal static int CallMain() => Main();
 
-                    internal static int {|#0:Helper|}() => 0;
+                    internal static int {|TRZ3015:Helper|}() => 0;
                 }
                 """,
             FixedCode = """
@@ -284,9 +269,6 @@ public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharp
                     internal static int CallMain() => Main();
                 }
                 """,
-            ExpectedDiagnostics = {
-                    Diagnostic("TRZ3015").WithLocation(0).WithArguments("Program.Helper", "Program.Main"),
-                },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]

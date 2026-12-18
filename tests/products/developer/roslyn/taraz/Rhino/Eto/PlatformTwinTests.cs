@@ -51,20 +51,14 @@ public sealed class PlatformTwinTests : CodeFixVerifier<PlatformTwinRule, RhinoC
 
         internal sealed class Preview(RhinoDoc document) : Component(Nomen.Empty) {
             protected override void AddInputs(InputAdder inputs) { }
-
             protected override void AddOutputs(OutputAdder outputs) { }
 
-            protected override void Process(IDataAccess data) => {|TRZ2203:document.Views.Redraw()|};
+            protected override void Process(IDataAccess data) {
+                {|TRZ2203:document.Views.Redraw()|};
+                document.RedrawAndReturnImmediately();
+            }
 
             internal void PanelChanged() => document.Views.Redraw();
-        }
-
-        internal sealed class Queued(RhinoDoc document) : Component(Nomen.Empty) {
-            protected override void AddInputs(InputAdder inputs) { }
-
-            protected override void AddOutputs(OutputAdder outputs) { }
-
-            protected override void Process(IDataAccess data) => document.RedrawAndReturnImmediately();
         }
         """);
 }

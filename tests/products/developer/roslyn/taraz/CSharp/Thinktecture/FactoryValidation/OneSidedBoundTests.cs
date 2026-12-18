@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.Thinktecture;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.FactoryValidation;
 
-public sealed class OneSidedBoundTests : CodeFixVerifier<OneSidedBoundRule, CSharpCodeFix, CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class OneSidedBoundTests {
     [Fact]
     public Task ReportsAFloatingValueBoundedOnlyFromBelowOrOnlyFromAbove()
         => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {

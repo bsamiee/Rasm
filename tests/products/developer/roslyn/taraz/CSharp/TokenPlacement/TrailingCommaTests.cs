@@ -46,12 +46,12 @@ public sealed class TrailingCommaTests : CodeFixVerifier<TrailingCommaRule, CSha
                 }
 
                 internal static class Compact {
-                    {{opening}} {{elements}}{|#0:,|} {{closing}}
+                    {{opening}} {{elements}}{|TRZ3117:,|} {{closing}}
                 }
 
                 internal static class Expanded {
                     {{opening}}
-                        {{elements}}{|#1:|}
+                        {{elements}}{|TRZ3117:|}
                     {{closing}}
                 }
                 """,
@@ -73,10 +73,6 @@ public sealed class TrailingCommaTests : CodeFixVerifier<TrailingCommaRule, CSha
                     {{closing}}
                 }
                 """,
-            ExpectedDiagnostics = {
-                Diagnostic("TRZ3117").WithLocation(0).WithArguments(closing[..1], "single-line", "drop"),
-                Diagnostic("TRZ3117").WithLocation(1).WithArguments(closing[..1], "multi-line", "add"),
-            },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]

@@ -8,8 +8,7 @@ namespace Taraz.Tests.Rhino.RhinoCommon.HostMode;
 public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, CSharpCodeFixTest<MacGuardRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task AnImmediateNullDoesNotProveThatAnInteractiveOpenFailed()
-        => VerifyAnalyzerAsync(
-            """
+        => VerifyAnalyzerAsync("""
         using System;
         using Rhino;
 
@@ -45,8 +44,7 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
 
     [Fact]
     public Task OnlyDockingRequiresAPlatformExclusionEvenWhenTheValueComesFromALocal()
-        => VerifyAnalyzerAsync(
-            """
+        => VerifyAnalyzerAsync("""
         using System;
         using Rhino.Display;
 
@@ -63,8 +61,7 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
 
     [Fact]
     public Task APlatformGuardProtectsOnlyTheRestoresItDominates()
-        => VerifyAnalyzerAsync(
-            """
+        => VerifyAnalyzerAsync("""
         using System;
         using System.Runtime.InteropServices;
         using Rhino.Display;
@@ -87,8 +84,7 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
 
     [Fact]
     public Task RestrictingSomeMacVersionsStillExposesPluginStartupArguments()
-        => VerifyAnalyzerAsync(
-            """
+        => VerifyAnalyzerAsync("""
         using System;
         using System.Runtime.Versioning;
         using Rhino.PlugIns;
@@ -120,8 +116,7 @@ public sealed class MacGuardTests : CodeFixVerifier<MacGuardRule, RhinoCodeFix, 
 
     [Fact]
     public Task AnAssemblyExclusionReachesNestedTypes()
-        => VerifyAnalyzerAsync(
-            """
+        => VerifyAnalyzerAsync("""
         using System;
         using System.Runtime.Versioning;
         using Rhino.PlugIns;

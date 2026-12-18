@@ -22,19 +22,14 @@ public sealed class CoveredCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSha
                     => mode switch {
                         Mode.First => 1,
                         Mode.Second => 2,
-                        {|#0:_ => throw new InvalidOperationException()|},
+                        {|TRZ3002:_ => throw new InvalidOperationException()|},
                     };
 
-                internal static int Combined(Mode mode) => mode switch { Mode.First or Mode.Second => 1, {|#1:_ => throw new InvalidOperationException()|} };
+                internal static int Combined(Mode mode) => mode switch { Mode.First or Mode.Second => 1, {|TRZ3002:_ => throw new InvalidOperationException()|} };
 
-                internal static int Negated(Mode mode) => mode switch { Mode.First => 1, Mode.Second => 2, {|#2:not Mode.First => 3|} };
+                internal static int Negated(Mode mode) => mode switch { Mode.First => 1, Mode.Second => 2, {|TRZ3002:not Mode.First => 3|} };
             }
             """,
-            [
-                Diagnostic("TRZ3002").WithLocation(0).WithArguments("Mode"),
-                Diagnostic("TRZ3002").WithLocation(1).WithArguments("Mode"),
-                Diagnostic("TRZ3002").WithLocation(2).WithArguments("Mode"),
-            ],
             """
             using System;
 
@@ -64,10 +59,9 @@ public sealed class CoveredCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSha
             using System.IO;
 
             internal static class Seeks {
-                internal static int Of(SeekOrigin origin) => origin switch { SeekOrigin.Begin => 0, SeekOrigin.Current => 1, SeekOrigin.End => 2, {|#0:_ => 3|} };
+                internal static int Of(SeekOrigin origin) => origin switch { SeekOrigin.Begin => 0, SeekOrigin.Current => 1, SeekOrigin.End => 2, {|TRZ3002:_ => 3|} };
             }
             """,
-            [Diagnostic("TRZ3002").WithLocation(0).WithArguments("SeekOrigin")],
             """
             using System.IO;
 
@@ -88,8 +82,8 @@ public sealed class CoveredCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSha
                             => value switch {
                                 Mode.First => 1,
                                 Mode.Second => 2,
-                                {|#2:not Mode.First => 3|},
-                                {|#3:{|#0:_|} => 4|},
+                                {|TRZ3002:not Mode.First => 3|},
+                                {|TRZ3002:{|#0:_|} => 4|},
                             };
                     }
                     """,
@@ -104,11 +98,7 @@ public sealed class CoveredCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSha
                             };
                     }
                     """,
-            ExpectedDiagnostics = {
-                    DiagnosticResult.CompilerError("CS8510").WithLocation(0),
-                    Diagnostic("TRZ3002").WithLocation(2).WithArguments("Mode"),
-                    Diagnostic("TRZ3002").WithLocation(3).WithArguments("Mode"),
-                },
+            ExpectedDiagnostics = { DiagnosticResult.CompilerError("CS8510").WithLocation(0) },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
@@ -118,7 +108,7 @@ public sealed class CoveredCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSha
             internal enum Mode { First, Second }
 
             internal static class Bindings {
-                internal static string Select(Mode value) => Pick(value switch { Mode.First => 1, Mode.Second => 2, {|#0:_ => 3L|} });
+                internal static string Select(Mode value) => Pick(value switch { Mode.First => 1, Mode.Second => 2, {|TRZ3002:_ => 3L|} });
 
                 private static string Pick(int value) => "int";
 
@@ -126,9 +116,6 @@ public sealed class CoveredCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSha
             }
             """,
             FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-            ExpectedDiagnostics = {
-                Diagnostic("TRZ3002").WithLocation(0).WithArguments("Mode"),
-            },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]

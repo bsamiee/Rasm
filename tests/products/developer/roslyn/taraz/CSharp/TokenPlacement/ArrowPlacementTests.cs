@@ -56,23 +56,21 @@ public sealed class ArrowPlacementTests : CodeFixVerifier<ArrowPlacementRule, CS
     }
 
     [Fact]
-    public Task ACommentBetweenArrowAndBodyForbidsTheEdit() {
-        const string Source = """
+    public Task ACommentBetweenArrowAndBodyForbidsTheEdit()
+        => new CSharpCodeFixTest<ArrowPlacementRule, CSharpCodeFix> {
+            TestCode = """
             internal static class Shapes {
                 internal static int Area(int width, int height) {|TRZ3050:=>|} // product of sides
                     width
                     * height;
             }
-            """;
-        return new CSharpCodeFixTest<ArrowPlacementRule, CSharpCodeFix> {
-            TestCode = Source,
-            FixedCode = Source,
+            """,
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
             GlobalConfig = """
                 is_global = true
                 indent_size = 4
                 """,
         }.RunAsync(TestContext.Current.CancellationToken);
-    }
 
     [Fact]
     public Task TheLastLineUsesTheFilesLineEndingAndConfiguredTabWidth()

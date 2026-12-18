@@ -20,16 +20,16 @@ public sealed class UnbudgetedParallelTests : CodeFixVerifier<UnbudgetedParallel
 
             protected override void Process(IDataAccess access) {
                 ParallelBudget.For(0, values.Length, access.Solution.Token, static _ => { });
-                Parallel.{|#1:For(0, values.Length, static _ => { })|};
+                Parallel.{|#0:For(0, values.Length, static _ => { })|};
                 access.SetItem(1, Count(values));
                 Parallel.{|TRZ2305:Invoke(static () => { }, static () => { })|};
             }
 
-            private static int Count(int[] input) => input.{|#0:AsParallel()|}.Count();
+            private static int Count(int[] input) => input.{|#1:AsParallel()|}.Count();
 
             internal static int Outside(int[] input) => input.AsParallel().Count();
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("ParallelEnumerable.AsParallel"),
-        Diagnostic().WithLocation(1).WithArguments("Parallel.For"));
+        Diagnostic().WithLocation(0).WithArguments("Parallel.For"),
+        Diagnostic().WithLocation(1).WithArguments("ParallelEnumerable.AsParallel"));
 }

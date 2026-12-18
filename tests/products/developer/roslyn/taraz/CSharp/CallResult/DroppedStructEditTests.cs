@@ -9,7 +9,7 @@ public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRu
     public Task ReportsAWritingStructMethodCalledOnACopy()
         => VerifyAnalyzerAsync(
             """
-            using Rhino.Geometry;
+            using System.Drawing;
 
             internal struct Counter {
                 private int _count;
@@ -20,20 +20,20 @@ public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRu
             }
 
             internal static class Sites {
-                private static readonly Point3d s_origin = Point3d.Origin;
+                private static readonly Point s_origin = Point.Empty;
 
                 internal static Counter Current => default;
 
-                internal static void Moved(Curve curve, Transform transform) {
-                    {|TRZ3048:curve.PointAtStart.Transform(transform)|};
+                internal static void Moved(Rectangle bounds) {
+                    {|TRZ3048:bounds.Location.Offset(1, 2)|};
                 }
 
-                internal static void Shifted(Transform transform) {
-                    {|TRZ3048:s_origin.Transform(transform)|};
+                internal static void Shifted() {
+                    {|TRZ3048:s_origin.Offset(1, 2)|};
                 }
 
-                internal static void Each(Point3d[] points, Transform transform) {
-                    foreach (Point3d point in points) {|TRZ3048:point.Transform(transform)|};
+                internal static void Each(Point[] points) {
+                    foreach (Point point in points) {|TRZ3048:point.Offset(1, 2)|};
                 }
 
                 internal static void Counted() {
@@ -47,7 +47,7 @@ public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRu
         => VerifyAnalyzerAsync(
             """
             using System;
-            using Rhino.Geometry;
+            using System.Drawing;
 
             internal struct Counter {
                 private int _count;
@@ -82,14 +82,14 @@ public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRu
 
                 internal static Native Pinned => default;
 
-                internal static Point3d Moved(Curve curve, Transform transform) {
-                    Point3d start = curve.PointAtStart;
-                    start.Transform(transform);
+                internal static Point Moved(Rectangle bounds) {
+                    Point start = bounds.Location;
+                    start.Offset(1, 2);
                     Current.Show();
                     Current.Split(out int half);
                     Held.Dispose();
                     Pinned.Close();
-                    return start + new Vector3d(half, 0d, 0d);
+                    return new Point(start.X + half, start.Y);
                 }
             }
             """);
@@ -98,20 +98,20 @@ public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRu
     public Task OnlyWritableReferencesCarryTheEditBackToTheArray()
         => VerifyAnalyzerAsync(
             """
-            using Rhino.Geometry;
+            using System.Drawing;
 
             internal static class Path {
-                private static ref Point3d Edit(Point3d[] points) => ref points[0];
-                private static ref readonly Point3d Read(Point3d[] points) => ref points[0];
+                private static ref Point Edit(Point[] points) => ref points[0];
+                private static ref readonly Point Read(Point[] points) => ref points[0];
 
-                internal static void Defensive(in Point3d point, Transform change) => {|TRZ3048:point.Transform(change)|};
+                internal static void Defensive(in Point point) => {|TRZ3048:point.Offset(1, 2)|};
 
-                internal static void Writable(ref Point3d point, Transform change) => point.Transform(change);
+                internal static void Writable(ref Point point) => point.Offset(1, 2);
 
-                internal static void Move(Point3d[] points, Transform change) {
-                    Edit(points).Transform(change);
-                    {|TRZ3048:Read(points).Transform(change)|};
-                    foreach (ref Point3d point in System.MemoryExtensions.AsSpan(points)) point.Transform(change);
+                internal static void Move(Point[] points) {
+                    Edit(points).Offset(1, 2);
+                    {|TRZ3048:Read(points).Offset(1, 2)|};
+                    foreach (ref Point point in System.MemoryExtensions.AsSpan(points)) point.Offset(1, 2);
                 }
             }
             """);

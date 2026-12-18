@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.Thinktecture;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.FactoryValidation;
 
-public sealed class ThrowingFactoryTests : CodeFixVerifier<ThrowingFactoryRule, CSharpCodeFix, CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ThrowingFactoryTests {
     [Fact]
     public Task ReportsGeneratedThrowingFactoriesOnCallerData()
         => new CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix> {

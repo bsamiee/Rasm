@@ -1,5 +1,3 @@
-using System.Globalization;
-using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
@@ -59,21 +57,23 @@ public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CS
         }
         """);
 
-    public static TheoryData<int> ShiftCounts => new(0, 23, 24, 31);
-
-    [Theory]
-    [MemberData(nameof(ShiftCounts))]
-    public Task ByteShiftsUseThePromotedWidthEvenForNegativeAndWrappedCounts(int distance) {
-        long largest = byte.MaxValue * (1L << distance);
-        DiagnosticResult overflow = new("TRZ3039", DiagnosticSeverity.Error);
-        return VerifyAnalyzerAsync(
-            string.Create(CultureInfo.InvariantCulture, $$"""
+    [Fact]
+    public Task ByteShiftsUseThePromotedWidthEvenForNegativeAndWrappedCounts()
+        => VerifyAnalyzerAsync(
+            """
             internal static class Words {
-                internal static long Direct(byte value) => {|#0:value << {{distance}}|};
-                internal static long Wrapped(byte value) => {|#1:value << {{distance + 32}}|};
-                internal static long Negative(byte value) => {|#2:value << {{distance - 32}}|};
+                internal static long Zero(byte value) => value << 0;
+                internal static long ZeroWrapped(byte value) => value << 32;
+                internal static long ZeroNegative(byte value) => value << -32;
+                internal static long Fit(byte value) => value << 23;
+                internal static long FitWrapped(byte value) => value << 55;
+                internal static long FitNegative(byte value) => value << -9;
+                internal static long Overflow(byte value) => {|TRZ3039:value << 24|};
+                internal static long OverflowWrapped(byte value) => {|TRZ3039:value << 56|};
+                internal static long OverflowNegative(byte value) => {|TRZ3039:value << -8|};
+                internal static long Highest(byte value) => {|TRZ3039:value << 31|};
+                internal static long HighestWrapped(byte value) => {|TRZ3039:value << 63|};
+                internal static long HighestNegative(byte value) => {|TRZ3039:value << -1|};
             }
-            """),
-            largest > int.MaxValue ? [overflow.WithLocation(0), overflow.WithLocation(1), overflow.WithLocation(2)] : []);
-    }
+            """);
 }

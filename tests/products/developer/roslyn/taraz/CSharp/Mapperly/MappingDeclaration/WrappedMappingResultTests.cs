@@ -1,11 +1,10 @@
-using Microsoft.CodeAnalysis.Testing;
 using Riok.Mapperly;
 using Taraz.CSharp.Mapperly;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly.MappingDeclaration;
 
-public sealed class WrappedMappingResultTests : CodeFixVerifier<WrappedMappingResultRule, CSharpCodeFix, CSharpCodeFixTest<WrappedMappingResultRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class WrappedMappingResultTests {
     [Fact]
     public Task MapperDiscoveryAppliesToBothInputsAndResultsButExcludesIgnoredMethods()
         => new CSharpCodeFixTest<WrappedMappingResultRule, CSharpCodeFix> {

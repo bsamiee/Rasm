@@ -9,22 +9,21 @@ public sealed class UnremovedHandlerTests : CodeFixVerifier<UnremovedHandlerRule
     public Task ReplacingAFieldBeforeDisposalLeavesItsOriginalDelegateSubscribed()
         => VerifyAnalyzerAsync("""
         using System;
-        using Rhino;
 
         internal sealed class Preview : IDisposable {
-            private EventHandler _current;
+            private ConsoleCancelEventHandler _current;
 
             internal Preview() {
                 _current = Draw;
-                {|TRZ3053:RhinoApp.Idle += _current|};
+                {|TRZ3053:Console.CancelKeyPress += _current|};
                 _current = Update;
-                RhinoApp.Idle += _current;
+                Console.CancelKeyPress += _current;
             }
 
-            public void Dispose() => RhinoApp.Idle -= _current;
+            public void Dispose() => Console.CancelKeyPress -= _current;
 
-            private void Draw(object? sender, EventArgs args) { }
-            private void Update(object? sender, EventArgs args) { }
+            private void Draw(object? sender, ConsoleCancelEventArgs args) { }
+            private void Update(object? sender, ConsoleCancelEventArgs args) { }
         }
         """);
 
@@ -32,36 +31,36 @@ public sealed class UnremovedHandlerTests : CodeFixVerifier<UnremovedHandlerRule
     public Task RemovingOneHandlerLeavesTheOtherSubscribedToTheSameEvent()
         => VerifyAnalyzerAsync("""
         using System;
-        using Rhino;
 
         internal sealed class Preview : IDisposable {
-            internal Preview(EventHandler external) {
-                RhinoApp.Idle += Update;
-                {|#0:RhinoApp.Idle += Draw|};
-                RhinoApp.Idle += external;
-                RhinoApp.Idle += Tick;
+            internal Preview(ConsoleCancelEventHandler external) {
+                Console.CancelKeyPress += Update;
+                {|TRZ3053:Console.CancelKeyPress += Draw|};
+                Console.CancelKeyPress += external;
+                Console.CancelKeyPress += Tick;
             }
 
-            public void Dispose() => RhinoApp.Idle -= Update;
+            public void Dispose() => Console.CancelKeyPress -= Update;
 
-            private void Update(object? sender, EventArgs args) { }
-            private void Draw(object? sender, EventArgs args) { }
-            private static void Tick(object? sender, EventArgs args) { }
+            private void Update(object? sender, ConsoleCancelEventArgs args) { }
+            private void Draw(object? sender, ConsoleCancelEventArgs args) { }
+            private static void Tick(object? sender, ConsoleCancelEventArgs args) { }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("RhinoApp.Idle", "Preview"));
+        """);
 
     [Fact]
     public Task AnIdenticalLambdaCannotDetachTheOriginalClosure()
         => VerifyAnalyzerAsync("""
-        using Eto.Forms;
-        using Rhino;
+        using System;
 
-        internal sealed class Preview : Panel {
-            internal void Start() => {|#0:RhinoApp.Idle += (_, _) => Invalidate()|};
+        internal sealed class Preview : IDisposable {
+            private void Invalidate() { }
 
-            internal void Stop() => RhinoApp.Idle -= (_, _) => Invalidate();
+            internal void Start() => {|TRZ3053:Console.CancelKeyPress += (_, _) => Invalidate()|};
+
+            internal void Stop() => Console.CancelKeyPress -= (_, _) => Invalidate();
+
+            public void Dispose() { }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("RhinoApp.Idle", "Preview"));
+        """);
 }

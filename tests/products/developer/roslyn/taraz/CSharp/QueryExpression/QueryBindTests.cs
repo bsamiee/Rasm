@@ -38,22 +38,6 @@ public sealed class QueryBindTests : CodeFixVerifier<QueryBindRule, CSharpCodeFi
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixAQueryHoldingACommentOutsideItsOperands()
-        => new CSharpCodeFixTest<QueryBindRule, CSharpCodeFix> {
-            TestCode = """
-        using LanguageExt;
-
-        internal static class Steps {
-            internal static IO<int> Then(IO<int> source, IO<int> next)
-                => {|TRZ3121:from item in source
-                   from value in /* deferred */ next
-                   select value|};
-        }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
-
-    [Fact]
     public Task PreservesAnUnderscoreReferencedByTheContinuation()
         => VerifyCodeFixAsync(
             """

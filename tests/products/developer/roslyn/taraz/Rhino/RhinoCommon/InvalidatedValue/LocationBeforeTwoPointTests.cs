@@ -34,7 +34,7 @@ public sealed class LocationBeforeTwoPointTests : CodeFixVerifier<LocationBefore
 
             internal static bool Unrestored(RhinoViewport camera, Point3d position, bool quiet) {
                 camera.SetCameraLocation(position, true);
-                bool changed = {|#2:camera.ChangeToTwoPointPerspectiveProjection(10)|};
+                bool changed = {|TRZ2018:camera.ChangeToTwoPointPerspectiveProjection(10)|};
                 if (!changed) return false;
                 if (quiet) return true;
                 camera.SetCameraLocation(position, true);
@@ -43,8 +43,7 @@ public sealed class LocationBeforeTwoPointTests : CodeFixVerifier<LocationBefore
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("camera"),
-        Diagnostic().WithLocation(1).WithArguments("view.MainViewport"),
-        Diagnostic().WithLocation(2).WithArguments("camera"));
+        Diagnostic().WithLocation(1).WithArguments("view.MainViewport"));
 
     [Fact]
     public Task OnlyPathsThatMoveAndReprojectTheSameCameraNeedRestoration()

@@ -1,11 +1,10 @@
-using Microsoft.CodeAnalysis.Testing;
 using Riok.Mapperly;
 using Taraz.CSharp.Mapperly;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly.MappingDeclaration;
 
-public sealed class MemberPathMappingTests : CodeFixVerifier<MemberPathMappingRule, CSharpCodeFix, CSharpCodeFixTest<MemberPathMappingRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class MemberPathMappingTests {
     [Fact]
     public Task OnlyTheSelectedUnmodifiedProjectionCanBecomeAMemberPath()
         => new CSharpCodeFixTest<MemberPathMappingRule, CSharpCodeFix> {
@@ -27,7 +26,7 @@ public sealed class MemberPathMappingTests : CodeFixVerifier<MemberPathMappingRu
                 [NamedMapping("label")]
                 private static string Project(Entry source) {
                     Name label = source.Label;
-                    return {|#0:label.Value|};
+                    return {|TRZ1301:label.Value|};
                 }
 
                 internal static string Read(Entry source) => source.Label.Value;
@@ -60,9 +59,6 @@ public sealed class MemberPathMappingTests : CodeFixVerifier<MemberPathMappingRu
                 private static string Trimmed(Entry source) => source.Label.Value.Trim();
             }
             """,
-            ExpectedDiagnostics = {
-                Diagnostic("TRZ1301").WithLocation(0).WithArguments("Label.Value"),
-            },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]

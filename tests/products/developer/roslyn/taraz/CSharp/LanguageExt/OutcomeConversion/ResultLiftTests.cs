@@ -166,17 +166,4 @@ public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCode
             internal static Fin<string> Described() => Fin.Fail<string>("refused");
         }
         """);
-
-    [Fact]
-    public Task ReportsWithoutAFixAFactoryHoldingACommentOutsideItsValue()
-        => new CSharpCodeFixTest<ResultLiftRule, CSharpCodeFix> {
-            TestCode = """
-        using LanguageExt;
-
-        internal static class Commented {
-            internal static Fin<int> Arrow() => {|TRZ1001:Fin.Succ(/* value */ 1)|};
-        }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
 }

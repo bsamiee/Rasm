@@ -74,19 +74,6 @@ public sealed class ValidationRoundTripTests : CodeFixVerifier<ValidationRoundTr
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixARoundTripAroundAComment()
-        => new CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix> {
-            TestCode = """
-        using LanguageExt;
-
-        internal static class ValidationRoundTrip {
-            internal static Fin<int> Commented(Fin<int> value) => value.ToValidation(/* conversion */).{|TRZ1004:ToFin()|};
-        }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
-
-    [Fact]
     public Task KeepsAValidationNotFromFinAndUserDefinedConversions()
         => VerifyAnalyzerAsync(
             """

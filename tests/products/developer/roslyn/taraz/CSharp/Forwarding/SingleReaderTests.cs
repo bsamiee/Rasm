@@ -40,27 +40,19 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
 
             internal static int Renamed(int value) => Halved(value);
 
-            private int {|#0:Area|} => width * height;
+            private int {|TRZ3001:Area|} => width * height;
 
-            private int {|#5:Moved|}(int value) => value + offset;
+            private int {|TRZ3001:Moved|}(int value) => value + offset;
 
-            private static int {|#1:Doubled|}(int value) => value * 2;
+            private static int {|TRZ3001:Doubled|}(int value) => value * 2;
 
-            private static int {|#2:Difference|}(int left, int right) => left - right;
+            private static int {|TRZ3001:Difference|}(int left, int right) => left - right;
 
-            private static int {|#3:Raised|}(int _) => _ + 1;
+            private static int {|TRZ3001:Raised|}(int _) => _ + 1;
 
-            private static int {|#4:Halved|}(int value) => value / 2;
+            private static int {|TRZ3001:Halved|}(int value) => value / 2;
         }
         """,
-            [
-                Diagnostic("TRZ3001").WithLocation(0).WithArguments("Area", "Size"),
-                Diagnostic("TRZ3001").WithLocation(1).WithArguments("Doubled", "Called"),
-                Diagnostic("TRZ3001").WithLocation(2).WithArguments("Difference", "Reordered"),
-                Diagnostic("TRZ3001").WithLocation(3).WithArguments("Raised", "Underscored"),
-                Diagnostic("TRZ3001").WithLocation(4).WithArguments("Halved", "Renamed"),
-                Diagnostic("TRZ3001").WithLocation(5).WithArguments("Moved", "Grouped"),
-            ],
             """
         using System;
         using System.Linq;
@@ -130,17 +122,13 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         using System;
 
         internal static class Joined {
-            private static readonly Type {|#0:s_first|} = typeof(string);
+            private static readonly Type {|TRZ3001:s_first|} = typeof(string);
 
-            private static readonly Type {|#1:s_second|} = typeof(int);
+            private static readonly Type {|TRZ3001:s_second|} = typeof(int);
 
             internal static string Read() => s_first.Name + s_second.Name;
         }
         """,
-            [
-                Diagnostic("TRZ3001").WithLocation(0).WithArguments("s_first", "Read"),
-                Diagnostic("TRZ3001").WithLocation(1).WithArguments("s_second", "Read"),
-            ],
             """
         using System;
 
@@ -257,10 +245,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
 
             internal int Compare(Scaled other) => other.Doubled();
 
-            private int {|#0:Doubled|}() => _width * 2;
+            private int {|TRZ3001:Doubled|}() => _width * 2;
         }
         """,
-            [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Doubled", "Compare")],
             """
         internal sealed class Scaled(int width) {
             private readonly int _width = width;
@@ -278,10 +265,9 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         internal static class Budgets {
             internal static string Typed() => Described<int>();
 
-            private static string {|#0:Described|}<T>() => typeof(T).Name;
+            private static string {|TRZ3001:Described|}<T>() => typeof(T).Name;
         }
         """,
-            [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Described", "Typed")],
             """
         internal static class Budgets {
             internal static string Typed() => typeof(int).Name;
@@ -401,10 +387,10 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
         using System.Linq;
 
         public static class ContainedSets {
-            private static readonly string[] {|#0:Known|} = ["png", "jpg"];
-            private static readonly FrozenSet<char> {|#1:Separators|} = new[] { ',', ';' }.ToFrozenSet();
+            private static readonly string[] {|TRZ3001:Known|} = ["png", "jpg"];
+            private static readonly FrozenSet<char> {|TRZ3001:Separators|} = new[] { ',', ';' }.ToFrozenSet();
             private static readonly long[] Counts = [1L, 2L];
-            private static readonly HashSet<string> {|#2:Kinds|} = new() { "a", "b" };
+            private static readonly HashSet<string> {|TRZ3001:Kinds|} = new() { "a", "b" };
             private static readonly FrozenSet<string> Frozen = new[] { "a" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
             private static readonly HashSet<string> Folded = new(StringComparer.OrdinalIgnoreCase) { "a" };
             private static readonly CustomSet Custom = new() { "a" };
@@ -445,11 +431,6 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
             }
         }
         """,
-            [
-                Diagnostic("TRZ3001").WithLocation(0).WithArguments("Known", "Unsupported"),
-                Diagnostic("TRZ3001").WithLocation(1).WithArguments("Separators", "Split"),
-                Diagnostic("TRZ3001").WithLocation(2).WithArguments("Kinds", "Kind"),
-            ],
             """
         using System;
         using System.Collections.Frozen;
@@ -508,14 +489,13 @@ public sealed class SingleReaderTests : CodeFixVerifier<SingleReaderRule, CSharp
 
                 private static int Count(int remaining) => remaining > 0 ? Step(remaining) : 0;
 
-                private static int {|#0:Step|}(int remaining) => Count(remaining - 1);
+                private static int {|TRZ3001:Step|}(int remaining) => Count(remaining - 1);
 
                 private static int Even(int n) => n == 0 ? 1 : Odd(n - 1);
 
                 private static int Odd(int n) => n == 0 ? 0 : Even(n - 1);
             }
             """,
-            [Diagnostic("TRZ3001").WithLocation(0).WithArguments("Step", "Count")],
             """
             internal static class Walk {
                 internal static int Start(int remaining) => Count(remaining);

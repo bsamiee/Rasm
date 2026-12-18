@@ -68,7 +68,6 @@ public sealed class CoalescedStreamTests : CodeFixVerifier<IntermediateValueRule
 
                 private RecyclableMemoryStream Cursor => (_second = !_second) ? stream : other;
 
-
                 internal byte[] WithoutHeader(RecyclableMemoryStream source) => source.GetBuffer()[1..(int)source.Length];
                 internal byte[] Ordinary(MemoryStream plain) => plain.GetBuffer()[..(int)plain.Length];
 

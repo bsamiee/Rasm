@@ -57,37 +57,26 @@ public sealed class RejectedDeclarationTests : CodeFixVerifier<RejectedDeclarati
         }
         """);
 
-    public static TheoryData<string> RefusedConversions
-        => [
-            "int {|TRZ2309:Count|}(string text) => text.Length",
-            "void {|TRZ2309:Count|}<T>(T text, out int count) => count = 0",
-            "void {|TRZ2309:Count|}(string text, ref int count) => count = text.Length",
-            "void {|TRZ2309:Count|}(string text, out string copy) => copy = text",
-        ];
-
-    [Theory]
-    [MemberData(nameof(RefusedConversions))]
-    public Task AConversionMustBindOneInputAndOneDifferentConcreteOutput(string declaration)
-        => VerifyAnalyzerAsync($$"""
-        using Grasshopper2.Types.Conversion;
-
-        public static class Conversions {
-            [Merit(Merit.Fair)]
-            public static {{declaration}};
-
-            [Merit(Merit.Fair)]
-            public static void Length(string text, out int count) => count = text.Length;
-        }
-        """);
-
     [Fact]
-    public Task ZeroMeritPreventsRegistrationEvenWhenTheSignatureFits()
+    public Task AConversionMustBindOneInputAndOneDifferentConcreteOutputWithNonZeroMerit()
         => VerifyAnalyzerAsync("""
         using Grasshopper2.Types.Conversion;
 
         public static class Conversions {
+            [Merit(Merit.Fair)]
+            public static int {|TRZ2309:Count|}(string text) => text.Length;
+
+            [Merit(Merit.Fair)]
+            public static void {|TRZ2309:Generic|}<T>(T text, out int count) => count = 0;
+
+            [Merit(Merit.Fair)]
+            public static void {|TRZ2309:ByRef|}(string text, ref int count) => count = text.Length;
+
+            [Merit(Merit.Fair)]
+            public static void {|TRZ2309:Identity|}(string text, out string copy) => copy = text;
+
             [Merit(Merit.Zilch)]
-            public static void {|TRZ2309:Count|}(string text, out int count) => count = text.Length;
+            public static void {|TRZ2309:Unrated|}(string text, out int count) => count = text.Length;
 
             [Merit(Merit.Fair)]
             public static void Length(string text, out int count) => count = text.Length;

@@ -65,7 +65,7 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
 
         internal static class Overlay {
             internal static void Draw(DisplayPipeline display, Transform frame, Action draw) {
-                {|#0:display.PushModelTransform(frame)|};
+                {|TRZ2020:display.PushModelTransform(frame)|};
                 draw();
                 display.PopModelTransform();
             }
@@ -79,8 +79,7 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
                 }
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("DisplayPipeline.PushModelTransform", "DisplayPipeline.PopModelTransform"));
+        """);
 
     [Fact]
     public Task AnUndoRecordRequiresItsOwnDocumentAndItsOwnSerial()
@@ -94,11 +93,11 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
             }
 
             internal static void WrongSerial(RhinoDoc doc, uint earlier) {
-                uint serial = {|#1:doc.BeginUndoRecord("Move")|};
+                uint serial = {|TRZ2020:doc.BeginUndoRecord("Move")|};
                 if (serial != 0) doc.EndUndoRecord(earlier);
             }
 
-            internal static void Dropped(RhinoDoc? doc) => doc?{|#2:.BeginUndoRecord("Move")|};
+            internal static void Dropped(RhinoDoc? doc) => doc?{|TRZ2020:.BeginUndoRecord("Move")|};
 
             internal static void Recorded(RhinoDoc doc, System.Action edit) {
                 uint serial = doc.BeginUndoRecord("Move");
@@ -111,9 +110,7 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("RhinoDoc.BeginUndoRecord", "RhinoDoc.EndUndoRecord"),
-        Diagnostic().WithLocation(1).WithArguments("RhinoDoc.BeginUndoRecord", "RhinoDoc.EndUndoRecord"),
-        Diagnostic().WithLocation(2).WithArguments("RhinoDoc.BeginUndoRecord", "RhinoDoc.EndUndoRecord"));
+        Diagnostic().WithLocation(0).WithArguments("RhinoDoc.BeginUndoRecord", "RhinoDoc.EndUndoRecord"));
 
     [Fact]
     public Task ARejectedChunkNeedsNoEndButAnAcceptedChunkMustEndEvenWhenEmpty()

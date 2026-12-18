@@ -13,12 +13,12 @@ public sealed class UnitScalingResultTests : CodeFixVerifier<UnitScalingResultRu
 
         internal static class Lengths {
             internal static double Meters(IDataAccess access, double length) {
-                bool needed = access.{|#0:GetUnitScaling(UnitSystem.Meters, out double scale)|};
+                bool needed = access.{|TRZ2308:GetUnitScaling(UnitSystem.Meters, out double scale)|};
                 return needed == true ? length * scale : length;
             }
 
             internal static double Local(IDataAccess access, double length)
-                => access.{|#1:GetUnitScaling(out double scale)|} ? length * scale : length;
+                => access.{|TRZ2308:GetUnitScaling(out double scale)|} ? length * scale : length;
 
             internal static double Inverted(IDataAccess access, double length) {
                 if (!access.GetUnitScaling(UnitSystem.Meters, out double scale)) length *= scale;
@@ -36,7 +36,5 @@ public sealed class UnitScalingResultTests : CodeFixVerifier<UnitScalingResultRu
                 return scale == 1 ? length : length * scale;
             }
         }
-        """,
-        Diagnostic().WithLocation(0).WithArguments("GetUnitScaling"),
-        Diagnostic().WithLocation(1).WithArguments("GetUnitScaling"));
+        """);
 }

@@ -1,4 +1,3 @@
-using Microsoft.CodeAnalysis.Testing;
 using Riok.Mapperly;
 using Riok.Mapperly.Abstractions;
 using Taraz.CSharp.Mapperly;
@@ -6,7 +5,7 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly;
 
-public sealed class RedundantMemberMappingTests : CodeFixVerifier<RedundantMemberMappingRule, CSharpCodeFix, CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class RedundantMemberMappingTests {
     [Fact]
     public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename()
         => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {

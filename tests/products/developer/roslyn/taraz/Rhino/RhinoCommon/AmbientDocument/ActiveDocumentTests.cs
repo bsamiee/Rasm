@@ -38,30 +38,30 @@ public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, Rh
     public Task ImplicitDocumentOverloadsRequireAnExplicitChoiceOfArguments()
         => new CSharpCodeFixTest<ActiveDocumentRule, RhinoCodeFix> {
             TestCode = """
-        using Rhino;
-        using Rhino.Commands;
-        using Rhino.Geometry;
+                using Rhino;
+                using Rhino.Commands;
+                using Rhino.Geometry;
 
-        internal sealed class Draw : Command {
-            public override string EnglishName => "Draw";
+                internal sealed class Draw : Command {
+                    public override string EnglishName => "Draw";
 
-            protected override Result RunCommand(RhinoDoc doc, RunMode mode)
-                => {|#0:RhinoApp.RunScript("_Line", false)|} ? Result.Success : Result.Failure;
-        }
+                    protected override Result RunCommand(RhinoDoc doc, RunMode mode)
+                        => {|#0:RhinoApp.RunScript("_Line", false)|} ? Result.Success : Result.Failure;
+                }
 
-        internal static class Sweeps {
-            internal static bool Addressed(RhinoDoc doc) => RhinoApp.RunScript(doc.RuntimeSerialNumber, "_Line", false);
+                internal static class Sweeps {
+                    internal static bool Addressed(RhinoDoc doc) => RhinoApp.RunScript(doc.RuntimeSerialNumber, "_Line", false);
 
-            internal static Brep[] Swept(RhinoDoc doc, Curve rail, Curve shape) {
-                SweepOneRail sweep = new() { SweepTolerance = doc.ModelAbsoluteTolerance };
-                if (rail.IsClosed) sweep.AngleToleranceRadians = doc.ModelAngleToleranceRadians;
-                return {|#1:sweep.PerformSweep(rail, shape)|};
-            }
+                    internal static Brep[] Swept(RhinoDoc doc, Curve rail, Curve shape) {
+                        SweepOneRail sweep = new() { SweepTolerance = doc.ModelAbsoluteTolerance };
+                        if (rail.IsClosed) sweep.AngleToleranceRadians = doc.ModelAngleToleranceRadians;
+                        return {|#1:sweep.PerformSweep(rail, shape)|};
+                    }
 
-            internal static Brep[] Toleranced(RhinoDoc doc, Curve rail, Curve shape)
-                => new SweepOneRail { SweepTolerance = doc.ModelAbsoluteTolerance, AngleToleranceRadians = doc.ModelAngleToleranceRadians }.PerformSweep(rail, shape);
-        }
-        """,
+                    internal static Brep[] Toleranced(RhinoDoc doc, Curve rail, Curve shape)
+                        => new SweepOneRail { SweepTolerance = doc.ModelAbsoluteTolerance, AngleToleranceRadians = doc.ModelAngleToleranceRadians }.PerformSweep(rail, shape);
+                }
+                """,
             FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
             ExpectedDiagnostics = {
                 Diagnostic().WithLocation(0).WithArguments("RhinoApp.RunScript", "doc", "use `doc`"),
@@ -71,8 +71,7 @@ public sealed class ActiveDocumentTests : CodeFixVerifier<ActiveDocumentRule, Rh
 
     [Fact]
     public Task TheCommandDocumentDoesNotBelongToALaterIdleCallback()
-        => VerifyAnalyzerAsync(
-            """
+        => VerifyAnalyzerAsync("""
         using Rhino;
         using Rhino.Commands;
 

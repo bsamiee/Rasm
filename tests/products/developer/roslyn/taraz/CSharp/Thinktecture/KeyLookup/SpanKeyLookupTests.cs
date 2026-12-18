@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.Thinktecture;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.KeyLookup;
 
-public sealed class SpanKeyLookupTests : CodeFixVerifier<SpanKeyLookupRule, CSharpCodeFix, CSharpCodeFixTest<SpanKeyLookupRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SpanKeyLookupTests {
     [Fact]
     public Task ReportsCopiesOnlyWhenTheGeneratedLookupUsesAnAlternateComparer()
         => new CSharpCodeFixTest<SpanKeyLookupRule, CSharpCodeFix> {

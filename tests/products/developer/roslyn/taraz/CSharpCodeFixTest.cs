@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
@@ -26,8 +27,6 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
         DiagnosticVerifier = static (actual, _, verifier) => verifier.True(!s_rules.Contains(actual.Descriptor) || actual.Severity is DiagnosticSeverity.Error,
             $"{actual.Id} was reported as {actual.Severity} instead of an error");
     }
-
-    public LanguageVersion LanguageVersion { get; init; } = LanguageVersion.Preview;
 
     public OutputKind OutputKind {
         get => TestState.OutputKind ?? OutputKind.DynamicallyLinkedLibrary;
@@ -58,18 +57,16 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
 
     protected override CompilationOptions CreateCompilationOptions() => new CSharpCompilationOptions(OutputKind, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
 
-    protected override ParseOptions CreateParseOptions() => new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
+    protected override ParseOptions CreateParseOptions() => new CSharpParseOptions(LanguageVersion.Preview);
 
     protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [.. base.GetDiagnosticAnalyzers(), .. Analyzers];
 
     protected override IEnumerable<Type> GetSourceGenerators() => Generators;
 
     protected override Task RunImplAsync(CancellationToken cancellationToken) {
-        foreach (List<DiagnosticResult> expected in (List<DiagnosticResult>[])[TestState.ExpectedDiagnostics, FixedState.ExpectedDiagnostics, BatchFixedState.ExpectedDiagnostics]) {
-            DiagnosticResult[] located = [.. expected.Select(static result => result.WithOptions(result.Options | DiagnosticOptions.IgnoreAdditionalLocations))];
-            expected.Clear();
-            expected.AddRange(located);
-        }
+        foreach (List<DiagnosticResult> expected in (List<DiagnosticResult>[])[TestState.ExpectedDiagnostics, FixedState.ExpectedDiagnostics, BatchFixedState.ExpectedDiagnostics])
+            foreach (ref DiagnosticResult result in CollectionsMarshal.AsSpan(expected))
+                result = result.WithOptions(result.Options | DiagnosticOptions.IgnoreAdditionalLocations);
 
         return base.RunImplAsync(cancellationToken);
     }

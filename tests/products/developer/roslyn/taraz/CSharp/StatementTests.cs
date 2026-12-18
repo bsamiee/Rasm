@@ -376,34 +376,29 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
     public Task AnOverrideMayRepeatAHostActionButMustExpressAnAccumulationAsAFold()
         => VerifyAnalyzerAsync(
             """
-        using Grasshopper2.Components;
-        using Grasshopper2.Doc;
-        using Grasshopper2.UI;
-        using Rhino.Display;
-        using Rhino.Geometry;
+        using System.Diagnostics;
+        using System.IO;
 
-        internal sealed class Summed : Component {
-            internal Summed() : base(Nomen.Empty) { }
-
-            protected override void AddInputs(InputAdder inputs) { }
-
-            protected override void AddOutputs(OutputAdder outputs) { }
-
-            protected override void Process(IDataAccess access) {
+        internal sealed class Summed : TraceListener {
+            public override void Write(string? message) {
                 double total = 0;
                 {|TRZ3119:foreach|} (double value in new[] { 1d, 2d })
                     {|TRZ3119:total|} += value;
                 _ = total;
             }
+
+            public override void WriteLine(string? message) { }
         }
 
-        internal sealed class Markers(Point3d[] points) : DisplayConduit {
-            protected override void DrawForeground(DrawEventArgs e) {
-                if (points.Length == 1)
-                    e.Display.DrawPoint(points[0]);
-                foreach (Point3d point in points)
-                    e.Display.DrawPoint(point);
+        internal sealed class Markers(string[] lines, TextWriter writer) : TraceListener {
+            public override void Write(string? message) {
+                if (lines.Length == 1)
+                    writer.WriteLine(lines[0]);
+                foreach (string line in lines)
+                    writer.WriteLine(line);
             }
+
+            public override void WriteLine(string? message) { }
         }
         """);
 

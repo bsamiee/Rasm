@@ -108,68 +108,66 @@ public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, Rh
 
     [Fact]
     public Task DeletingAMixedReleaseWouldLeakTheOwnedFont()
-        => new CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix> {
-            TestCode = """
-        using Eto.Drawing;
-        using Grasshopper2.Eto.Drawing;
+        => VerifyUnfixedAsync("""
+            using Eto.Drawing;
+            using Grasshopper2.Eto.Drawing;
 
-        internal static class Labels {
-            internal static float Size(bool shared) {
-                Font font = shared
-                    ? StandardFonts.Mono(FontSize.Large, FontStyle.None)
-                    : StandardFonts.Script(FontSize.Large, FontStyle.None);
-                float size = font.Size;
-                {|#0:font|}.Dispose();
-                return size;
+            internal static class Labels {
+                internal static float Size(bool shared) {
+                    Font font = shared
+                        ? StandardFonts.Mono(FontSize.Large, FontStyle.None)
+                        : StandardFonts.Script(FontSize.Large, FontStyle.None);
+                    float size = font.Size;
+                    {|#0:font|}.Dispose();
+                    return size;
+                }
             }
-        }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-            ExpectedDiagnostics = {
-            Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"),
-        },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """,
+            Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"));
 
     [Fact]
     public Task AReleaseCannotEraseTheAcquisitionOrAnEnclosingStatement()
-        => new CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix> {
-            TestCode = """
-        using System;
-        using Eto.Drawing;
+        => VerifyUnfixedAsync("""
+            using System;
+            using Eto.Drawing;
 
-        internal static class Disposed {
-            internal static void Called() => ({|TRZ2201:(IDisposable)SystemFonts.Label()|}).Dispose();
+            internal static class Disposed {
+                internal static void Called() => ({|TRZ2201:(IDisposable)SystemFonts.Label()|}).Dispose();
 
-            internal static Action Grouped(Font other, bool shared) {
-                Font font = shared ? SystemFonts.Bold() : other;
-                return {|TRZ2201:font|}.Dispose;
+                internal static Action Grouped(Font other, bool shared) {
+                    Font font = shared ? SystemFonts.Bold() : other;
+                    return {|TRZ2201:font|}.Dispose;
+                }
+
+                internal static float Scoped() {
+                    using ({|TRZ2201:Brushes.Black|})
+                    using (Pen pen = {|TRZ2201:Pens.Black|}) return pen.Thickness;
+                }
             }
-
-            internal static float Scoped() {
-                using ({|TRZ2201:Brushes.Black|})
-                using (Pen pen = {|TRZ2201:Pens.Black|}) return pen.Thickness;
-            }
-        }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 
     [Fact]
     public Task OnlyAnOwningEffectReleasesItsCachedResult()
-        => new CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix> {
-            TestCode = """
-        using Eto.Drawing;
-        using LanguageExt;
-        using static LanguageExt.Prelude;
+        => VerifyUnfixedAsync("""
+            using Eto.Drawing;
+            using LanguageExt;
+            using static LanguageExt.Prelude;
 
-        internal static class Disposed {
-            internal static IO<Font> Used() => use({|TRZ2201:() => SystemFonts.User()|});
-            internal static IO<Font> Lifted() => use({|TRZ2201:IO.lift(() => SystemFonts.User())|});
-            internal static IO<SolidBrush> Pure() => use({|TRZ2201:IO.pure(Brushes.Black)|});
-            internal static IO<float> Measured() => IO.lift(() => SystemFonts.Label()).Map(static font => font.Size);
-            internal static IO<Font> Kept() => use(() => SystemFonts.Label(), static _ => unitIO);
-        }
-        """,
+            internal static class Disposed {
+                internal static IO<Font> Used() => use({|TRZ2201:() => SystemFonts.User()|});
+                internal static IO<Font> Lifted() => use({|TRZ2201:IO.lift(() => SystemFonts.User())|});
+                internal static IO<SolidBrush> Pure() => use({|TRZ2201:IO.pure(Brushes.Black)|});
+                internal static IO<float> Measured() => IO.lift(() => SystemFonts.Label()).Map(static font => font.Size);
+                internal static IO<Font> Kept() => use(() => SystemFonts.Label(), static _ => unitIO);
+            }
+            """);
+
+    private static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected) {
+        CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix> test = new() {
+            TestCode = source,
             FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        };
+        test.ExpectedDiagnostics.AddRange(expected);
+        return test.RunAsync(TestContext.Current.CancellationToken);
+    }
 }

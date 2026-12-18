@@ -28,7 +28,6 @@ public sealed class MutableStateTests : CodeFixVerifier<MutableStateRule, CSharp
 
                 internal void Resize(int width) => _width = width;
             }
-
             """);
 
     [Fact]

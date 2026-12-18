@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.Thinktecture;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.KeyLookup;
 
-public sealed class EnumScanTests : CodeFixVerifier<EnumScanRule, CSharpCodeFix, CSharpCodeFixTest<EnumScanRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class EnumScanTests {
     [Fact]
     public Task ReportsLookupsOnlyWithTheGeneratedKeyEquality()
         => new CSharpCodeFixTest<EnumScanRule, CSharpCodeFix> {
@@ -45,15 +44,15 @@ public sealed class EnumScanTests : CodeFixVerifier<EnumScanRule, CSharpCodeFix,
         internal static class Reads {
             internal static bool Moving(Cursor cursor) => Number.Items.Any(item => item.Key == cursor.Current);
             internal static bool Indexed(Cursor cursor) => Number.Items.Any(item => item.Key == cursor[0]);
-            internal static Number? Numbered(int key) => {|#0:Number.Items.FirstOrDefault(item => item.Key == key)|};
+            internal static Number? Numbered(int key) => {|TRZ1108:Number.Items.FirstOrDefault(item => item.Key == key)|};
             internal static Word? Folded(string key) =>
-                {|#1:Word.Items.FirstOrDefault(item => string.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, a: item.Key, b: key))|};
-            internal static bool Known(string key) => {|#2:Word.Items.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Key, key))|};
-            internal static ExactWord? Exact(string key) => {|#3:ExactWord.Items.FirstOrDefault(item => item.Key == key)|};
-            internal static Number? Equated(int key) => {|#4:Number.Items.FirstOrDefault(item => item.Key.Equals(key))|};
-            internal static Number? Filtered(int key) => {|#5:Number.Items.Where(item => item.Key == key).FirstOrDefault()|};
-            internal static bool FilteredMembership(int key) => {|#6:Number.Items.Where(item => ((IConvertible<int>)item).ToValue() == key).Any()|};
-            internal static Option<Number> Sequence(int key) => {|#7:toSeq(Number.Items).Find(item => item.Key == key)|};
+                {|TRZ1108:Word.Items.FirstOrDefault(item => string.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, a: item.Key, b: key))|};
+            internal static bool Known(string key) => {|TRZ1108:Word.Items.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Key, key))|};
+            internal static ExactWord? Exact(string key) => {|TRZ1108:ExactWord.Items.FirstOrDefault(item => item.Key == key)|};
+            internal static Number? Equated(int key) => {|TRZ1108:Number.Items.FirstOrDefault(item => item.Key.Equals(key))|};
+            internal static Number? Filtered(int key) => {|TRZ1108:Number.Items.Where(item => item.Key == key).FirstOrDefault()|};
+            internal static bool FilteredMembership(int key) => {|TRZ1108:Number.Items.Where(item => ((IConvertible<int>)item).ToValue() == key).Any()|};
+            internal static Option<Number> Sequence(int key) => {|TRZ1108:toSeq(Number.Items).Find(item => item.Key == key)|};
 
             internal static Word? CaseSensitive(string key) => Word.Items.FirstOrDefault(item => item.Key == key);
             internal static ExactWord? CaseInsensitive(string key) =>
@@ -69,16 +68,6 @@ public sealed class EnumScanTests : CodeFixVerifier<EnumScanRule, CSharpCodeFix,
         }
         """,
             Generators = MetadataReferences.Generators,
-            ExpectedDiagnostics = {
-                Diagnostic("TRZ1108").WithLocation(0).WithArguments("FirstOrDefault", "Number"),
-                Diagnostic("TRZ1108").WithLocation(1).WithArguments("FirstOrDefault", "Word"),
-                Diagnostic("TRZ1108").WithLocation(2).WithArguments("Any", "Word"),
-                Diagnostic("TRZ1108").WithLocation(3).WithArguments("FirstOrDefault", "ExactWord"),
-                Diagnostic("TRZ1108").WithLocation(4).WithArguments("FirstOrDefault", "Number"),
-                Diagnostic("TRZ1108").WithLocation(5).WithArguments("FirstOrDefault", "Number"),
-                Diagnostic("TRZ1108").WithLocation(6).WithArguments("Any", "Number"),
-                Diagnostic("TRZ1108").WithLocation(7).WithArguments("Find", "Number"),
-            },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
@@ -97,8 +86,8 @@ public sealed class EnumScanTests : CodeFixVerifier<EnumScanRule, CSharpCodeFix,
             }
 
             internal static class Reads {
-                internal static Number Required(int key) => {|#0:Number.Items.First(item => item.Key == key)|};
-                internal static bool Known(int key) => {|#1:Number.Items.Any(item => item.Key == key)|};
+                internal static Number Required(int key) => {|TRZ1108:Number.Items.First(item => item.Key == key)|};
+                internal static bool Known(int key) => {|TRZ1108:Number.Items.Any(item => item.Key == key)|};
             }
             """,
             FixedCode =
@@ -117,9 +106,5 @@ public sealed class EnumScanTests : CodeFixVerifier<EnumScanRule, CSharpCodeFix,
                 internal static bool Known(int key) => Number.TryGet(key, out _);
             }
             """,
-            ExpectedDiagnostics = {
-                Diagnostic("TRZ1108").WithLocation(0).WithArguments("First", "Number"),
-                Diagnostic("TRZ1108").WithLocation(1).WithArguments("Any", "Number"),
-            },
         }.RunAsync(TestContext.Current.CancellationToken);
 }

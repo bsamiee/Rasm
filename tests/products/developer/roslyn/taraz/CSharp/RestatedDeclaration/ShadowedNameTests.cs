@@ -61,13 +61,15 @@ public sealed class ShadowedNameTests : CodeFixVerifier<ShadowedNameRule, CSharp
         => VerifyAnalyzerAsync(
             """
         using System;
-        using System.Drawing;
-        using Eto.Drawing;
+        using System.Threading;
+        using System.Timers;
 
-        internal sealed class Swatch {
-            internal System.Drawing.Color Color => System.Drawing.Color.Red;
+        internal sealed class Clock {
+            internal System.Threading.Timer Timer { get; } = new(static _ => { });
 
-            internal static Eto.Drawing.Color Shown => Eto.Drawing.Colors.Blue;
+            internal long Active => System.Threading.Timer.ActiveCount;
+
+            internal static System.Timers.Timer Scheduled() => new();
 
             internal static int Max(int left, int right) => Math.Max(left, right);
         }

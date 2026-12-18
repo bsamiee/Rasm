@@ -57,7 +57,7 @@ public sealed class UncommittedChangeTests : CodeFixVerifier<UncommittedChangeRu
                 return doc.Objects.ModifyAttributes(found.Id, attributes, true);
             }
 
-            internal static ObjectAttributes Draft(RhinoDoc doc, Guid id) {
+            internal static ObjectAttributes Detached(RhinoDoc doc, Guid id) {
                 ObjectAttributes copy = doc.Objects.FindId(id).Attributes.Duplicate();
                 copy.Name = "Wall";
                 return copy;
@@ -106,12 +106,12 @@ public sealed class UncommittedChangeTests : CodeFixVerifier<UncommittedChangeRu
                 return doc.Objects.ModifyAttributes(found.Id, before, true);
             }
 
-            internal static ObjectAttributes Draft(RhinoDoc doc, Guid id) {
+            internal static ObjectAttributes Detached(RhinoDoc doc, Guid id) {
                 RhinoObject found = doc.Objects.FindId(id);
                 found.Attributes.SetUserString("Key", "Value");
                 ObjectAttributes copy = found.Attributes;
                 copy.EnsurePrivateCopy();
-                copy.Name = "Draft";
+                copy.Name = "Detached";
                 return copy;
             }
         }

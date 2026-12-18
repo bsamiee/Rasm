@@ -24,8 +24,7 @@ public sealed class UnrecordedEditTests : CodeFixVerifier<UnrecordedEditRule, Rh
 
     [Fact]
     public Task AnUndoRecordOnlyCoversWritesBetweenItsBounds()
-        => VerifyAnalyzerAsync(
-            """
+        => VerifyAnalyzerAsync("""
         using Rhino;
         using Rhino.Geometry;
         using Rhino.UI;
@@ -51,14 +50,13 @@ public sealed class UnrecordedEditTests : CodeFixVerifier<UnrecordedEditRule, Rh
             internal static void Wired(UserInterfaceSlider slider, RhinoDoc document) => slider.ValueChanged += (_, _) => _ = {|#2:document.Objects.AddPoint(Point3d.Origin)|};
         }
         """,
-            Diagnostic().WithLocation(0).WithArguments("document.Objects.AddPoint(Point3d.Origin)", "Marker.OnMouseDown"),
-            Diagnostic().WithLocation(1).WithArguments("document.Objects.AddPoint(new Point3d(angle, 0.0, 0.0))", "Marker.OnRotationDrag"),
-            Diagnostic().WithLocation(2).WithArguments("document.Objects.AddPoint(Point3d.Origin)", "UserInterfaceSlider.ValueChanged"));
+        Diagnostic().WithLocation(0).WithArguments("document.Objects.AddPoint(Point3d.Origin)", "Marker.OnMouseDown"),
+        Diagnostic().WithLocation(1).WithArguments("document.Objects.AddPoint(new Point3d(angle, 0.0, 0.0))", "Marker.OnRotationDrag"),
+        Diagnostic().WithLocation(2).WithArguments("document.Objects.AddPoint(Point3d.Origin)", "UserInterfaceSlider.ValueChanged"));
 
     [Fact]
     public Task RunCommandRecordsEditsMadeInOnRunCommand()
-        => VerifyAnalyzerAsync(
-            """
+        => VerifyAnalyzerAsync("""
         using System;
         using Rhino;
         using Rhino.Commands;

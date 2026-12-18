@@ -48,7 +48,7 @@
         <PackageReference Include="UnitsNet" AdditionalReference="true" />
         <Reference Include="$(PkgRiok_Mapperly)/analyzers/roslyn5.0/dotnet/cs/Riok.Mapperly.dll" />
         <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" />
-        <AdditionalAnalyzer Include="Microsoft.CodeAnalysis.NetAnalyzers" /> <!-- CA rules the suppressors answer, loaded from the SDK folder the build reads them from -->
+        <AdditionalAnalyzer Include="Microsoft.CodeAnalysis.NetAnalyzers" />
     </ItemGroup>
 
     <ItemGroup Label="Registration">
@@ -59,7 +59,7 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="StateCompilerFixtures" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolvePackageAssets;ResolveTargetingPackAssets">
+    <Target Name="EmitCompilerFixtures" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolvePackageAssets;ResolveTargetingPackAssets">
         <JoinItems Left="@(ResolvedCompileFileDefinitions)" LeftKey="NuGetPackageId" Right="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" ItemSpecToUse="Left">
             <Output TaskParameter="JoinResult" ItemName="_AdditionalReference" />
         </JoinItems>
@@ -70,6 +70,7 @@
             <AssemblyMetadata Include="TargetingPack" Value="@(TargetingPack->WithMetadataValue('Identity', 'Microsoft.NETCore.App')->'%(NuGetPackageId)|%(NuGetPackageVersion)|%(TargetFramework)')" />
             <AssemblyMetadata Include="AdditionalReference.%(_AdditionalReference.Filename)" Value="%(_AdditionalReference.FullPath)" />
             <AssemblyMetadata Include="AdditionalAnalyzer.%(_AdditionalAnalyzer.Filename)" Value="%(_AdditionalAnalyzer.FullPath)" />
+            <AssemblyMetadata Include="TableDirectory.%(ProjectReference.Filename)" Value="%(ProjectReference.RootDir)%(ProjectReference.Directory)buildTransitive" />
         </ItemGroup>
     </Target>
 </Project>

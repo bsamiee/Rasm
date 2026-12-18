@@ -24,9 +24,18 @@ public sealed class TriedDisposeTests : CodeFixVerifier<TriedDisposeRule, CSharp
                 return {|TRZ1024:Try.lift(() => created.Dispose()).Run()|};
             }
             internal static Fin<Unit> Passed(IDisposable resource) => Try.lift(resource.Dispose).Run();
-            internal static Try<Unit> Deferred(Stream stream) => Try.lift(() => stream.Dispose());
-            internal static Fin<Unit> Conditional(Stream stream, bool owns) => Try.lift(() => { if (owns) stream.Dispose(); }).Run();
-            internal static Fin<Unit> Commit(Stream stream) => Try.lift(() => { stream.Flush(); stream.Dispose(); }).Run();
+            internal static Try<Unit> Deferred() {
+                MemoryStream created = new();
+                return Try.lift(() => created.Dispose());
+            }
+            internal static Fin<Unit> Conditional(bool owns) {
+                MemoryStream created = new();
+                return Try.lift(() => { if (owns) created.Dispose(); }).Run();
+            }
+            internal static Fin<Unit> Commit() {
+                MemoryStream created = new();
+                return Try.lift(() => { created.Flush(); created.Dispose(); }).Run();
+            }
             internal static IO<MemoryStream> Scoped() => use(static () => new MemoryStream(), static stream => stream.Dispose());
         }
         """);

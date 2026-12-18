@@ -1,7 +1,5 @@
-using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace Taraz.Tests;
@@ -9,11 +7,8 @@ namespace Taraz.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class RegistrationTests {
-    private static readonly DiagnosticDescriptor[] s_rules = [.. new[] { typeof(CSharpCodeFix).Assembly, typeof(RhinoCodeFix).Assembly }
-        .SelectMany(static assembly => assembly.GetExportedTypes())
-        .Where(static type => !type.IsAbstract && type.IsDefined(typeof(DiagnosticAnalyzerAttribute), inherit: false))
-        .Select(Activator.CreateInstance)
-        .OfType<DiagnosticAnalyzer>()
+    private static readonly DiagnosticDescriptor[] s_rules = [.. MetadataReferences
+        .DiagnosticAnalyzers([typeof(CSharpCodeFix).Assembly, typeof(RhinoCodeFix).Assembly])
         .SelectMany(static analyzer => analyzer.SupportedDiagnostics)];
 
     [Fact]
@@ -23,7 +18,13 @@ public sealed class RegistrationTests {
     }
 
     [Fact]
-    public void EveryRuleHasItsPage() => Assert.Empty(s_rules.Where(static rule => !File.Exists(Page(rule))).Select(static rule => rule.HelpLinkUri));
+    public void EveryRuleHasItsPage()
+        => Assert.Empty(s_rules
+            .Where(static rule => !File.Exists(Path.Join([
+                MetadataReferences.RepositoryRoot,
+                .. new Uri(rule.HelpLinkUri).Segments.SkipWhile(static segment => !segment.Contains('@', StringComparison.Ordinal)).Skip(1),
+            ])))
+            .Select(static rule => rule.HelpLinkUri));
 
     [Fact]
     public async Task TemplatesCompileUnderTheirOwnImports() {
@@ -48,16 +49,13 @@ public sealed class RegistrationTests {
         CompilationStart host = new(await ReferencedAsync(), new([]), [.. s_rules]);
 
         Assert.Empty(
-            from folder in s_rules.Select(static rule => Path.GetFullPath("../../buildTransitive", Page(rule))).Distinct(StringComparer.Ordinal)
-            from list in Directory.EnumerateFiles(folder, "*.txt")
+            from directory in MetadataReferences.TableDirectories
+            from list in Directory.EnumerateFiles(directory, "*.txt")
             from line in File.ReadLines(list)
             let id = line.Split(';')[0]
             where host.Members(id).IsEmpty
             select $"{Path.GetFileName(list)}: {id}");
     }
-
-    private static string Page(DiagnosticDescriptor rule)
-        => Path.Join([Stated("RepositoryRoot"), .. new Uri(rule.HelpLinkUri).Segments.SkipWhile(static segment => !segment.Contains('@', StringComparison.Ordinal)).Skip(1)]);
 
     private static async Task<Compilation> ReferencedAsync()
         => CSharpCompilation.Create(
@@ -67,8 +65,4 @@ public sealed class RegistrationTests {
                 .. MetadataReferences.Packages,
             ],
             options: new(OutputKind.DynamicallyLinkedLibrary));
-
-    private static string Stated(string key)
-        => Assert.IsType<string>(typeof(RegistrationTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .Single(data => string.Equals(data.Key, key, StringComparison.Ordinal)).Value);
 }

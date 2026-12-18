@@ -90,20 +90,20 @@ public sealed class UnattendedDialogTests : CodeFixVerifier<HostModeRule, RhinoC
     public Task ChangingAGuardCannotSuppressUnrelatedWorkInBatchMode()
         => new CSharpCodeFixTest<HostModeRule, RhinoCodeFix> {
             TestCode = """
-        using Eto.Forms;
-        using Rhino;
+                using Eto.Forms;
+                using Rhino;
 
-        internal static class Prompts {
-            internal static void Logged(Dialog notice) {
-                if (RhinoApp.IsRunningHeadless) return;
-                RhinoApp.WriteLine("window ready");
-                {|#0:notice.ShowModal()|};
-            }
-        }
-        """,
+                internal static class Prompts {
+                    internal static void Logged(Dialog notice) {
+                        if (RhinoApp.IsRunningHeadless) return;
+                        RhinoApp.WriteLine("window ready");
+                        {|#0:notice.ShowModal()|};
+                    }
+                }
+                """,
             FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
             ExpectedDiagnostics = {
-            Diagnostic("TRZ2025").WithLocation(0).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningHeadless"),
-        },
+                Diagnostic("TRZ2025").WithLocation(0).WithArguments("Dialog.ShowModal", "RhinoApp.IsRunningHeadless"),
+            },
         }.RunAsync(TestContext.Current.CancellationToken);
 }

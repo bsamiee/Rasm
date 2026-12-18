@@ -1,14 +1,18 @@
 using Taraz.CSharp;
-using Taraz.Tests.Rhino;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class RefusedArgumentTests(ArgumentContracts contracts) : IClassFixture<ArgumentContracts> {
+public sealed class RefusedArgumentTests {
+    private static readonly string s_path = Path.Join(
+        MetadataReferences.RepositoryRoot, "products/developer/roslyn/taraz", typeof(RefusedArgumentRule).Assembly.GetName().Name, "buildTransitive", "Arguments.txt");
+
+    private static readonly string s_content = File.ReadAllText(s_path);
+
     [Fact]
     public Task TheMetricThatReachesTheTreeDeterminesWhetherPruningIsSound()
         => new CSharpCodeFixTest<RefusedArgumentRule, CSharpCodeFix> {
-            TestState = { AdditionalFiles = { contracts.General } },
+            TestState = { AdditionalFiles = { (s_path, s_content) } },
             TestCode = """
                 using System.Collections.Generic;
                 using SuperClusterKDTree;
@@ -44,7 +48,7 @@ public sealed class RefusedArgumentTests(ArgumentContracts contracts) : IClassFi
     [Fact]
     public Task AllowsCoordinateMetricsAndPairwiseCosine()
         => new CSharpCodeFixTest<RefusedArgumentRule, CSharpCodeFix> {
-            TestState = { AdditionalFiles = { contracts.General } },
+            TestState = { AdditionalFiles = { (s_path, s_content) } },
             TestCode = """
                 using System;
                 using System.Collections.Generic;

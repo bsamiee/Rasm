@@ -11,9 +11,6 @@ public sealed class DroppedOutcomeTests : CodeFixVerifier<DroppedOutcomeRule, CS
             """
             using System;
             using System.Collections.Generic;
-            using Rhino.Display;
-            using Rhino.Geometry;
-            using Rhino.PlugIns;
 
             internal sealed class Node {
                 internal string Label => "";
@@ -24,19 +21,19 @@ public sealed class DroppedOutcomeTests : CodeFixVerifier<DroppedOutcomeRule, CS
             }
 
             internal static class Sites {
-                internal static Plane Framed(RhinoViewport viewport) {
-                    {|TRZ3040:viewport.GetCameraFrame(out Plane frame)|};
-                    return frame;
+                internal static DateTime Parsed(string text) {
+                    {|TRZ3040:DateTime.TryParse(text, out DateTime parsed)|};
+                    return parsed;
                 }
 
-                internal static bool Silent(Guid id) {
-                    {|TRZ3040:PlugIn.GetLoadProtection(id, out bool silent)|};
-                    return silent;
+                internal static bool Enabled(string text) {
+                    {|TRZ3040:bool.TryParse(text, out bool enabled)|};
+                    return enabled;
                 }
 
-                internal static Vector3d Turned(Transform transform, Vector3d up) {
-                    _ = {|TRZ3040:transform.GetQuaternion(out Quaternion turn)|};
-                    return turn.Rotate(up);
+                internal static long Elapsed(string text) {
+                    _ = {|TRZ3040:TimeSpan.TryParse(text, out TimeSpan span)|};
+                    return span.Ticks;
                 }
 
                 internal static double Scaled(Dictionary<int, double> held) {
@@ -133,19 +130,18 @@ public sealed class DroppedOutcomeTests : CodeFixVerifier<DroppedOutcomeRule, CS
     public Task AReplacementOnOneExitLeavesTheOtherExitReadingTheDroppedOutput()
         => VerifyAnalyzerAsync(
             """
-            using Rhino.Display;
-            using Rhino.Geometry;
+            using System;
 
-            internal static class Camera {
-                internal static Point3d Origin(RhinoViewport view, bool reset) {
-                    Plane frame;
-                    _ = {|TRZ3040:view.GetCameraFrame(out frame)|};
-                    if (reset) frame = Plane.WorldXY;
-                    return frame.Origin;
+            internal static class Dates {
+                internal static long Ticks(string text, bool reset) {
+                    DateTime parsed;
+                    _ = {|TRZ3040:DateTime.TryParse(text, out parsed)|};
+                    if (reset) parsed = DateTime.UnixEpoch;
+                    return parsed.Ticks;
                 }
 
-                internal static Point3d Fallback(RhinoViewport view) =>
-                    view.GetCameraFrame(out Plane frame) ? frame.Origin : Point3d.Unset;
+                internal static long Fallback(string text) =>
+                    DateTime.TryParse(text, out DateTime parsed) ? parsed.Ticks : 0L;
             }
             """);
 }

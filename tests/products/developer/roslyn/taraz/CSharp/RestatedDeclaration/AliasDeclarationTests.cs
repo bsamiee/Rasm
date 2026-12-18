@@ -32,38 +32,38 @@ public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule
         """);
 
     [Fact]
-    public Task OnlyAGlobalAliasCanDisambiguateColorsUsedInSeparateFiles()
+    public Task OnlyAGlobalAliasCanDisambiguateExternalTypesUsedInSeparateFiles()
         => new CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix> {
             TestState = { Sources = {
-                ("/Palette.cs", """
-            global using Printed = System.Drawing.Color;
-            using {|TRZ3014:Local|} = System.Drawing.Color;
+                ("/Scheduled.cs", """
+            global using Scheduled = System.Threading.Timer;
+            using {|TRZ3014:Local|} = System.Threading.Timer;
 
             internal static class Paper {
-                internal static Printed Ink => Printed.Black;
-                internal static Local White => Local.White;
+                internal static Scheduled? First => null;
+                internal static Local? Second => null;
             }
             """),
                 ("/Display.cs", """
-            using Eto.Drawing;
+            using System.Timers;
 
             internal static class Display {
-                internal static Color Background => Colors.Blue;
+                internal static Timer? Clock => null;
             }
             """),
             }, },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
-    public Task BothLocalColorTypesRequireTheAliasInTheirOwnFile()
+    public Task BothClashingExternalTypesRequireTheAliasInTheirOwnFile()
         => VerifyAnalyzerAsync(
             """
-        using Eto.Drawing;
-        using Printed = System.Drawing.Color;
+        using System.Timers;
+        using Scheduled = System.Threading.Timer;
 
-        internal static class Palette {
-            internal static Color Background => Colors.Blue;
-            internal static Printed Ink => Printed.Red;
+        internal static class Clocks {
+            internal static Timer? Background => null;
+            internal static Scheduled? Foreground => null;
         }
         """);
 
@@ -71,11 +71,11 @@ public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule
     public Task AnImportAloneCannotEstablishASecondUse()
         => VerifyAnalyzerAsync(
             """
-        using Eto.Drawing;
-        using {|TRZ3014:Ink|} = System.Drawing.Color;
+        using System.Timers;
+        using {|TRZ3014:Scheduled|} = System.Threading.Timer;
 
-        internal static class Paper {
-            internal static Ink Printed => Ink.Red;
+        internal static class Clocks {
+            internal static Scheduled? Foreground => null;
         }
         """);
 

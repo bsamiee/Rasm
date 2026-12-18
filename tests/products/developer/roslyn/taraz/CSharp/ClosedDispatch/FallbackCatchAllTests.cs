@@ -90,7 +90,6 @@ public sealed class FallbackCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSh
             using System;
 
             internal static class Days {
-
                 internal static int Chain(DayOfWeek day) => day == DayOfWeek.Monday ? 1 : day == DayOfWeek.Friday ? 5 : 0;
             }
             """);

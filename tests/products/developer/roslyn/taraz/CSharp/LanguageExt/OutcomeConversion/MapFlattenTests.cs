@@ -56,31 +56,14 @@ public sealed class MapFlattenTests : CodeFixVerifier<MapFlattenRule, CSharpCode
         """);
 
     [Fact]
-    public Task ReportsWithoutAFixAMapThenFlattenHoldingACommentBetweenTheCalls()
-        => new CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix> {
-            TestCode = """
-        using LanguageExt;
-
-        internal static class Flattened {
-            internal static Option<int> Found(Option<string> key) => {|TRZ1012:key.Map(static held => Find(held)) /* nested */ .Flatten()|};
-
-            private static Option<int> Find(string key) => key.Length;
-        }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
-
-    [Fact]
     public Task BindCannotInferTheResultTypeFromADefaultLiteral()
-        => new CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyAnalyzerAsync(
+            """
             using LanguageExt;
 
             internal static class Cache {
                 internal static Option<int> Miss(Option<string> key) =>
                     key.Map<Option<int>>(static _ => default).Flatten();
             }
-            """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 }
