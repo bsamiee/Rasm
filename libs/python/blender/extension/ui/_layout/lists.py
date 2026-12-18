@@ -135,7 +135,8 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
             case Some(listing), Some(picking):
                 match tuple(path for owner, key in (listing, picking) for path in context_path(owner, key).to_list()):
                     case (items, index) if collection.descriptor.prop.is_runtime and self.move.is_none():
-                        column: bpy.types.UILayout = draw_ui_list(layout, context, name, unique_id=owner_key(listing[0]), list_path=items, active_index_path=index, **keywords)  # ty: ignore[invalid-argument-type]
+                        options = {key: value for key, value in keywords.items() if key != "rows"}
+                        column: bpy.types.UILayout = draw_ui_list(layout, context, name, unique_id=owner_key(listing[0]), list_path=items, active_index_path=index, **options)  # ty: ignore[invalid-argument-type]
                     case _:
                         row = layout.row()
                         getattr(row, FUNCTIONS["template_list"].identifier)(name, owner_key(listing[0]), *listing, *picking, **keywords)

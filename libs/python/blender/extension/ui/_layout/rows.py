@@ -140,7 +140,7 @@ class Property(Iconed, frozen=True, kw_only=True):
         function = FUNCTIONS["prop_search"] if self.search.is_some() and self.function == FUNCTIONS["prop"] else self.function
         (member, at), names = held[0], function.parameters
         index = member.index.map(lambda element: {"index": element}).default_value({})
-        iconed = icon.map(lambda value: _iconed(value, layout, context, self.widget(function, member.prop, getattr(*at)))).default_value({})
+        iconed = _iconed(function, self.icon, icon, layout, context, lambda: self.widget(function, member.prop, getattr(*at)))
         options = self.target.labelled(member, context).map(lambda label: {**{key: value for key, value in label.items() if key in names}, **self.keywords, **index, **iconed})
         arguments = tuple(part for _, located in held for part in located) if "property" in names else (getattr(*at),)
         seq.iter(lambda chosen: getattr(layout, function.identifier)(*arguments, **chosen))(identity.reports.settled(options).to_list())
@@ -189,25 +189,20 @@ class OperatorButton(Iconed, frozen=True, kw_only=True):
         return acquired_rows((self.placement,))
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
-        """Resolves the placement, icon, and the widget the function draws once into the button draw: a dropdown, expanded rows, a toolbar item for a tool, or an operator button."""
+        """Resolves the button placement and appearance once."""
         placement = self.placement
         operator, icon = placement.resolved(identity), self.icon.or_else(placement.operator.icon if isinstance(placement.operator, Command) else NOTHING)
-        match self.function.identifier, operator[0] == idname(identity, bpy.ops.wm.tool_set_by_id):
-            case "operator_menu_enum", _:
-                widget: Widget = lambda ui: ui.wcol_menu
-            case "operator_enum", _:
-                widget = lambda ui: ui.wcol_radio
-            case _, True:
-                widget = lambda ui: ui.wcol_toolbar_item
-            case _:
-                widget = lambda ui: ui.wcol_tool
-        return Icons.value(identity, icon).map(lambda value: partial(self.shown, identity, operator, value.map(lambda tinted: (tinted, widget))))
+        widget: Widget = (lambda ui: ui.wcol_toolbar_item) if operator[0] == idname(identity, bpy.ops.wm.tool_set_by_id) else (lambda ui: ui.wcol_tool)
+        return Icons.value(identity, icon).map(lambda value: partial(self.shown, identity, operator, (icon, value, widget)))
 
-    def shown(self, identity: Identity, operator: tuple[str, Pairs], icon: Option[tuple[IconValue, Widget]], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+    def shown(
+        self, identity: Identity, operator: tuple[str, Pairs], appearance: tuple[Option[Icon], Option[IconValue], Widget], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context
+    ) -> None:
         """Draws the button in a row holding the context members it publishes, its icon tinted for its widget, selected while depressed."""
         line = layout.row(align=True) if self.published else layout
         _published(self.published, line, holder, context)
-        iconed = icon.map(lambda held: _iconed(held[0], line, context, (Some(held[1]), self.keywords.get("depress") is True))).default_value({})
+        source, icon, widget = appearance
+        iconed = _iconed(self.function, source, icon, line, context, lambda: (Some(widget), self.keywords.get("depress") is True))
         identity.reports.faulted(_button(line, self.function, operator, {**self.keywords, **iconed}, invoked=_invoked(self.placement.operator)))
 
 
@@ -224,7 +219,7 @@ class Opens(Iconed, frozen=True, kw_only=True):
 
     def shown(self, function: bpy.types.Function, name: str, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws the opener button, its icon tinted for the dropdown widget."""
-        getattr(layout, function.identifier)(name, **self.keywords, **icon.map(lambda value: _iconed(value, layout, context, (Some(lambda ui: ui.wcol_menu), False))).default_value({}))
+        getattr(layout, function.identifier)(name, **{**self.keywords, **_iconed(function, self.icon, icon, layout, context, lambda: (Some(lambda ui: ui.wcol_menu), False))})
 
 
 class Label(Iconed, frozen=True, kw_only=True):
@@ -243,12 +238,12 @@ class Label(Iconed, frozen=True, kw_only=True):
 
     def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws each text, the stated keywords the drawing function takes kept, its icon tinted in the region's text."""
-        keywords = {**self.keywords, **icon.map(lambda value: _iconed(value, layout, context, (NOTHING, False))).default_value({})}
         function = FUNCTIONS["label"] if self.function == FUNCTIONS["label_multiline"] and layout.direction == "HORIZONTAL" else self.function
-        chosen = keywords if function == self.function else {name: value for name, value in keywords.items() if name not in self.function.parameters or name in function.parameters}
+        chosen = self.keywords if function == self.function else {name: value for name, value in self.keywords.items() if name not in self.function.parameters or name in function.parameters}
+        keywords = {**chosen, **_iconed(function, self.icon, icon, layout, context, lambda: (NOTHING, False))}
         parts = ((self.text, {}),) if isinstance(self.text, str) else ((part, {"translate": False}) for part in self.text(context))
         place = getattr(layout, function.identifier)
-        seq.iter(lambda row: place(**{**chosen, **row[1], **({"text": row[0]} if isinstance(row[0], str) else row[0])}))(parts)
+        seq.iter(lambda row: place(**{**keywords, **row[1], **({"text": row[0]} if isinstance(row[0], str) else row[0])}))(parts)
 
 
 class Separator(ConditionalRow, frozen=True, kw_only=True):
@@ -314,10 +309,19 @@ def even(layout: bpy.types.UILayout) -> bpy.types.UILayout:
     return grid
 
 
-def _iconed(icon: IconValue, layout: bpy.types.UILayout, context: bpy.types.Context, button: tuple[Option[Widget], bool]) -> Keywords:
-    """Returns the `icon_value` keyword of the icon in the text color of the widget the button draws as, its selected text while the button draws selected."""
-    widget, selected = button
-    return {"icon_value": icon(*Icons.tint(layout.emboss, context.area, context.region, widget, selected=selected))}
+def _iconed(
+    function: bpy.types.Function, source: Option[Icon], icon: Option[IconValue], layout: bpy.types.UILayout, context: bpy.types.Context, button: Callable[[], tuple[Option[Widget], bool]]
+) -> Keywords:
+    """Returns the function's supported icon argument, tinting previews only where they draw."""
+    parameters = function.parameters
+    match source.to_optional(), icon.to_optional():
+        case _, value if value is not None and "icon_value" in parameters:
+            widget, selected = button()
+            return {"icon_value": value(*Icons.tint(layout.emboss, context.area, context.region, widget, selected=selected))}
+        case str(name), _ if "icon" in parameters:
+            return {"icon": name}
+        case _:
+            return {}
 
 
 def _invoked(operator: object) -> bool:
