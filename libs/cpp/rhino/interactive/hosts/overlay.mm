@@ -226,8 +226,10 @@ auto Canvas::CameraDepth(const ON_Plane& camera) const -> double {
 
 auto Canvas::OnMouseEnter(const CRhinoMouseEventArgs& mouse) -> void {
     const scene::Clock::time_point now = scene::Clock::now();
-    on_pointer(
-        overlay_, mouse, now, [&] { CRhinoUserInterfaceObject::OnMouseEnter(mouse); }, [&](Overlay& overlay, const CRhinoViewport&) { return hover_in(overlay, hovered_, hit(overlay, mouse), now); });
+    on_pointer(overlay_, mouse, now, skip, [&](Overlay& overlay, const CRhinoViewport&) {
+        hover_in(overlay, hovered_, hit(overlay, mouse), now);
+        CRhinoUserInterfaceObject::OnMouseEnter(mouse);
+    });
 }
 
 auto Canvas::OnMouseLeave(const CRhinoMouseEventArgs& mouse) -> void {
