@@ -576,66 +576,75 @@ internal static class EffectRows {
         };
     }
 
-    internal static Group<DarkroomState> Exploded(Snapshot<DarkroomState> snapshot, SolvedTheme theme, SKSize viewport) {
-        CultureInfo culture = snapshot.Format.Culture;
-        string name = snapshot.Targets.Head.Bind(static room => room.BaseLook).Map(static look => look.Name)
-            .IfNone(() => DarkroomWords.Write(culture, "Light.AsRendered"));
-        int count = snapshot.Targets.Head.Map(static room => Visible(room.EffectiveStack).Count).IfNone(0);
-        Arrangement.Sheets sheets = DarkroomInterface.Sheets;
-        float maximum = (viewport.Height - 260f) / int.Max(1, count);
-        static Key Identity(Option<Effect> layer) => layer.Map(static effect => DarkroomInterface.KeyOf(effect.Id)).IfNone(DarkroomInterface.Picture);
-        Property<DarkroomState, Option<Key>> visibility = new(new Key.Named(nameof(PictureTool.Layers.Hidden)), name, static _ => Some(Option<Key>.None)) {
-            Write = Some<Func<DarkroomState, Option<Key>, Fin<DarkroomState>>>(static (room, key) =>
-                (from tool in room.View.Held<PictureTool.Layers>()
-                 from layer in key
-                 let hidden = tool.Hidden.Contains(layer) ? tool.Hidden.Remove(layer) : tool.Hidden.Add(layer)
-                 select room.Tooled(Some<PictureTool>(tool with { Hidden = hidden }))).IfNone(room)),
-        };
-        return new Group<DarkroomState>(Row.Show<DarkroomState>(name, _ =>
-            new View.Flex(PhysicalAxis.Vertical, new View.Text(name) { Role = TypeRole.Title },
-                new View.Text(DarkroomWords.Write(culture, "Layers.Order", ("count", count))) { Role = TypeRole.Note }) { Gap = Gap.Inner }),
-            new Items<DarkroomState, Option<Effect>>(new Property<DarkroomState, Seq<Option<Effect>>>(
-            new Key.Named(nameof(Exploded)), name, static room => Some(Visible(room.EffectiveStack).Map(static effect => Some(effect)).Add(None)))) {
-                Arrangement = Some<Arrangement>(sheets with {
-                    Width = new Metric.Points(float.Min(theme.Points(sheets.Width), viewport.Width / 2f)),
-                    Aspect = snapshot.Targets.Head.Bind(static room => room.Picture.Frame).Map(static frame => FrameAspect(frame.Extent)).IfNone(sheets.Aspect),
-                    Pitch = sheets.Pitch with { Max = new Metric.Points(float.Max(0f, float.Min(maximum, sheets.Pitch.Max.Map(theme.Points).IfNone(maximum)))) },
-                }),
+    internal sealed record Exploded(DarkroomState Room, Form<DarkroomState> Panel) : View.Component {
+        private static Key Identity(Option<Effect> layer) => layer.Map(static effect => DarkroomInterface.KeyOf(effect.Id)).IfNone(DarkroomInterface.Picture);
+
+        public override View Drawn(Context context) {
+            Snapshot<DarkroomState> snapshot = Panel.State;
+            CultureInfo culture = snapshot.Format.Culture;
+            string name = Room.BaseLook.Map(static look => look.Name).IfNone(() => DarkroomWords.Write(culture, "Light.AsRendered"));
+            EffectChain stack = Room.EffectiveStack;
+            Seq<Effect> effects = Visible(stack).Strict();
+            Key key = new Key.Named(nameof(Exploded));
+            Bound<Seq<Option<Effect>>> layers = new(key, name, Some(effects.Map(Some).Add(None)), static _ => unitIO) { Format = snapshot.Format };
+            Property<DarkroomState, Option<Key>> visibility = new(new Key.Named(nameof(PictureTool.Layers.Hidden)), name, static _ => Some(Option<Key>.None)) {
+                Write = Some<Func<DarkroomState, Option<Key>, Fin<DarkroomState>>>(static (room, selected) =>
+                    (from tool in room.View.Held<PictureTool.Layers>()
+                     from layer in selected
+                     select room.Tooled(Some<PictureTool>(tool with { Hidden = tool.Hidden.SymmetricExcept([layer]) }))).IfNone(room)),
+            };
+            PictureCache cache = PictureCache.Of(Room.Document);
+            Arrangement.Sheets sheets = DarkroomInterface.Sheets;
+            bool light = !context.Theme.Dark;
+            View proofs = new CollectionView<Option<Effect>>(layers, Face, Identity) {
+                Key = key,
+                Arrangement = sheets with {
+                    Aspect = Room.Picture.Frame.Map(static frame => FrameAspect(frame.Extent)).IfNone(sheets.Aspect),
+                    WidthShare = Fraction.Create(0.6f),
+                },
+                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
+                Hover = snapshot.Hovered,
                 Ordered = false,
                 Removable = false,
-                Identity = Some(Identity),
-                Selected = Some<Field<DarkroomState>>(new Field<DarkroomState, Option<Key>>(visibility)),
-                Activated = Some<Func<DarkroomState, Option<Effect>, IO<Unit>>>(static (room, layer) => DarkroomState.Write(room.Document, view => view with {
+                Pictures = Panel.Pictures,
+                Chosen = Some(visibility.In(snapshot).Focused(static selected => Some<Selection>(new Selection.One(selected)), static (_, selection) => selection.Lead)),
+                Activated = Some<Func<Option<Effect>, IO<Unit>>>(layer => DarkroomState.Write(Room.Document, view => view with {
                     Open = layer.Map(effect => view.Open.Filter(id => id != effect.Id).Add(effect.Id)).IfNone([]),
                     Tool = None,
                     Preview = None,
                 })),
-                Face = (room, layer) => {
-                    EffectChain stack = room.EffectiveStack;
-                    PictureCache cache = PictureCache.Of(room.Document);
-                    bool light = !theme.Dark;
-                    bool hidden = room.View.Held<PictureTool.Layers>().Exists(tool => tool.Hidden.Contains(Identity(layer)));
-                    return layer.Match(
-                        Some: effect => {
-                            bool hover = snapshot.Hovered == Some(DarkroomInterface.KeyOf(effect.Id));
-                            return new Item<Option<Effect>>(effect.Kind.Name) {
-                                Omitted = hidden || !effect.On,
-                                Note = DarkroomWords.FilmCaption(effect, room.Picture.Reaches.Find(effect.Id), hover, culture),
-                                Picture = Some<ItemPicture>(new ItemPicture.Live((room.Picture.SourceId, room.Picture.Revision, stack, effect.Id, hover, light),
-                                    size => RenderPicture.Film(cache, room with { Stack = stack }, effect, DarkroomWords.FilmGain(hover), light, size)
-                                        .Map(static film => film.Image))),
-                            };
-                        },
-                        None: () => new Item<Option<Effect>>(DarkroomWords.Write(culture, "Files.Layer.Render")) {
-                            Omitted = hidden,
-                            Note = DarkroomWords.Write(culture, "Layers.Base"),
-                            Picture = Some<ItemPicture>(new ItemPicture.Live((room.Picture.SourceId, room.Picture.Revision, stack),
-                                size => RenderPicture.Frame(cache, room, EffectChain.Validated(stack.Effects.Filter(stack.IsBase)), None, size))),
-                        });
-                },
-            }) {
-            Actions = [Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Pill.Done"), static room => room.Tooled(None))],
-        };
+            };
+            View title = new View.Flex(PhysicalAxis.Vertical,
+                new View.Text(name) { Role = TypeRole.Title, MaxLines = 1 },
+                new View.Text(DarkroomWords.Write(culture, "Layers.Order", ("count", effects.Count))) { Role = TypeRole.Note }) {
+                Gap = Gap.Inner,
+            }.Stretched(PhysicalAxis.Horizontal);
+            View done = Form.Button(Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Pill.Done"), static room => room.Tooled(None)), snapshot);
+            return new View.Flex(PhysicalAxis.Vertical,
+                new View.Flex(PhysicalAxis.Horizontal, title, done) { Align = UnitPoint.Center, Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
+                proofs) { Gap = Gap.Group }.Grown();
+
+            Item<Option<Effect>> Face(Option<Effect> layer) {
+                bool hidden = Room.View.Held<PictureTool.Layers>().Exists(tool => tool.Hidden.Contains(Identity(layer)));
+                return layer.Match(
+                    Some: effect => {
+                        bool hover = snapshot.Hovered == Some(Identity(layer));
+                        return new Item<Option<Effect>>(effect.Kind.Name) {
+                            Omitted = hidden || !effect.On,
+                            Note = DarkroomWords.FilmCaption(effect, Room.Picture.Reaches.Find(effect.Id), hover, culture),
+                            Picture = Some<ItemPicture>(new ItemPicture.Live((Room.Picture.SourceId, Room.Picture.Revision, stack, effect.Id, hover, light),
+                                size => RenderPicture.Film(cache, Room with { Stack = stack }, effect, DarkroomWords.FilmGain(hover), light, size)
+                                    .Map(static film => film.Image))),
+                        };
+                    },
+                    None: () => new Item<Option<Effect>>(DarkroomWords.Write(culture, "Files.Layer.Render")) {
+                        Omitted = hidden,
+                        Note = DarkroomWords.Write(culture, "Layers.Base"),
+                        Picture = Some<ItemPicture>(new ItemPicture.Live((Room.Picture.SourceId, Room.Picture.Revision, stack),
+                            size => RenderPicture.Frame(cache, Room, EffectChain.Validated(stack.Effects.Filter(stack.IsBase)), None, size))),
+                    });
+            }
+        }
     }
 
     private static View.Flex Comparison(DarkroomState room, Effect effect) {

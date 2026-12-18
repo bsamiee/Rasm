@@ -69,7 +69,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Arrangement.List list => Listed(Rows(), context, list),
             Arrangement.Form or Arrangement.Outline => Listed(Rows(), context, new Arrangement.List { Height = Sizing.Fill, ScrollChosenIntoView = true }),
             Arrangement.Frames frames => Frames(Rows(), context, frames),
-            Arrangement.Sheets sheets => ProjectedCard.Fit(sheets.Aspect, sheets.Tilt, new SKSize(context.Theme.Points(sheets.Width), float.PositiveInfinity))
+            Arrangement.Sheets sheets => ProjectedCard.Fit(sheets.Aspect, sheets.Tilt,
+                new SKSize(float.Min(context.Theme.Points(sheets.Width), context.Width * (float)sheets.WidthShare), float.PositiveInfinity))
                 .Map(projected => Sheets(Rows(), context.Theme, sheets, projected)).IfNone(static () => new Layers()),
             Arrangement.Gallery gallery => Gallery(Rows(), context, gallery),
             Arrangement.Icons => Segmented(Rows(), static (row, _) => row.Item.Face.Icon.Map(static icon => (View)new Glyph(icon)).IfNone(() => new Text(row.Item.Face.Name))),
@@ -428,7 +429,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         View rail = new Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center,
             new Mark(new Figure.Path([new Vector2(0f, (float)Fraction.Half), new Vector2(1f, (float)Fraction.Half)])) {
                 Style = new(StyleRole.Line) { Rules = new([(StyleRole.Line, new ViewStyle { Strokes = Seq(guide) })]) },
-            }.Grown())) { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(dot)) };
+            }.Grown())) { BoxSizing = new BoxSizing(new Sizing.Fixed(dot), new Sizing.Fixed(dot)) };
         Look stack = new(StyleRole.Sheets) {
             Rules = new([(StyleRole.Sheets, ViewStyle.Unpainted with {
                 Lengths = [(StyleLength.Gap, new Metric.Points(0f))],
@@ -449,20 +450,22 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             View tile = Carded(row, index, BoxSizing.Content, new Look(StyleRole.Card) { States = open ? [StyleState.Chosen] : [] });
             View projectedTile = projected.Drawn(tile, lift: Hover == Some(row.Key) ? rise : 0f);
             View header = sheets.Callouts
-                ? new Flex(PhysicalAxis.Horizontal, projectedTile, rail, new Layers {
+                ? new Flex(PhysicalAxis.Horizontal, new Layers {
                     Style = new(face.Omitted ? StyleRole.Ring : StyleRole.Handle),
                     BoxSizing = new BoxSizing(new Sizing.Fixed(dot), new Sizing.Fixed(dot)),
                 },
-                    new Flex(PhysicalAxis.Vertical, Seq(Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label }))
-                        + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note }).ToSeq())) {
+                    new Flex(PhysicalAxis.Vertical, Seq(Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 }))
+                        + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()) {
+                        Gap = Gap.Inner,
+                    }.Stretched(PhysicalAxis.Horizontal), rail, projectedTile) {
                     Align = UnitPoint.Center,
+                    Gap = Gap.Inner,
                     BoxSizing = projectedTile.BoxSizing with { Width = Sizing.Fill },
                 }
                 : projectedTile;
             float extent = open || index == count - 1 ? float.Max(footprint, pitch) : pitch;
-            View shown = new Layers(new Layers(), header) {
+            View shown = new Flex(PhysicalAxis.Vertical, header) {
                 BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(extent))),
-                Align = UnitPoint.Start,
             };
             Seq<View> body = open ? Bodied(face, held, row.Key, Layout, Relaid, Pictures) + Removal(row).ToSeq() : [];
             return new Flex(PhysicalAxis.Vertical, shown.Cons(body)) {

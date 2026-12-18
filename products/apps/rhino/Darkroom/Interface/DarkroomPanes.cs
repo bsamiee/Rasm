@@ -201,18 +201,13 @@ internal static class DarkroomPanes {
         Shown = static (room, session) => session.Panel == PanelState.Closed && room.Picture.Frame.IsSome,
     };
 
-    public static Pane<DarkroomState> Layers { get; } = new(nameof(Layers), new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true },
-        new Group<DarkroomState> {
-            Content = static (state, session, theme, _) =>
-                session.Tool == DarkroomInterface.Files ? [FileRows.Exploded] : [EffectRows.Exploded(state, theme,
-                    session.Stage.Regions.Head.Map(static region => region.Frame.Size).IfNone(session.Stage.Bounds.Size))],
-        }) {
+    public static Pane<DarkroomState> Files { get; } = new(nameof(Files), new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true },
+        FileRows.Exploded) {
         Width = Sizing.Fill,
         Height = Sizing.Fill,
         Style = s_backdrop,
         Tier = Tier.Card,
-        Shown = static (room, session) => session.Panel != PanelState.Closed && !room.Walled && (session.Tool == DarkroomInterface.Files
-            || (session.Tool == DarkroomInterface.Picture && room.View.Held<PictureTool.Layers>().IsSome && !room.Walking)),
+        Shown = static (room, session) => session.Panel != PanelState.Closed && !room.Walled && session.Tool == DarkroomInterface.Files,
     };
 
     public static Pane<DarkroomState> Wall { get; } = new(nameof(Wall), new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true },
@@ -327,9 +322,10 @@ internal static class DarkroomPanes {
         View bare = Button("Bare", DarkroomWords.Write(culture, session.Hidden ? "Rail.ShowControls" : "Rail.Bare"), toggle, []);
         View Tool<TTool>(string icon, string label, TTool tool) where TTool : PictureTool
             => Button(icon, DarkroomWords.Write(culture, label),
-                room.Picture.Frame.Map(_ => DarkroomPanel.Interface.Show(room.Document).Bind(shown =>
-                    DarkroomState.Write(room.Document, view => OpenTool(room with { View = view }, tool))
-                    >> shown.Session.Show(static state => state with { Layout = state.Layout with { Tool = DarkroomInterface.Picture } }))),
+                room.Picture.Frame.Filter(_ => tool is not PictureTool.Layers || !room.Walking)
+                    .Map(_ => DarkroomPanel.Interface.Show(room.Document, expand: tool is PictureTool.Layers).Bind(shown =>
+                        DarkroomState.Write(room.Document, view => OpenTool(room with { View = view }, tool))
+                        >> shown.Session.Show(static state => state with { Layout = state.Layout with { Tool = DarkroomInterface.Picture } }))),
                 room.View.Held<TTool>().IsSome ? [StyleState.Chosen] : []);
         Seq<View> tools = [
             Tool("Light", "Rail.Light", new PictureTool.Light()),

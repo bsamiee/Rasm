@@ -76,7 +76,7 @@ internal static class DarkroomInterface {
         Start = Some(Picture),
         Panel = Some(Panel),
         Panes = [
-            DarkroomPanes.Layers, DarkroomPanes.Wall, DarkroomPanes.Tiles, DarkroomPanes.Title,
+            DarkroomPanes.Files, DarkroomPanes.Wall, DarkroomPanes.Tiles, DarkroomPanes.Title,
             DarkroomPanes.Words, DarkroomPanes.Corner, DarkroomPanes.Loupe, DarkroomStrip.Pane, DarkroomPanes.Focus,
         ],
         Switcher = new Arrangement.Tabs(),
@@ -125,8 +125,10 @@ internal static class DarkroomInterface {
         bool look = page.Key == Picture;
         PhysicalAxis axis = size.Width > size.Height ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
         bool ready = look && form.State.Targets.Head.Exists(static room => !room.RenderingPreview && room.View.Naming.IsNone);
-        bool finding = ready && search.Value.Value.IsSome;
-        bool field = ready && (finding || form.State.Targets.Head.Exists(static room => room.Picture.Frame.IsSome));
+        bool layers = ready && form.State.Targets.Head.Exists(static room =>
+            !room.Walking && room.Picture.Frame.IsSome && room.View.Held<PictureTool.Layers>().IsSome);
+        bool finding = ready && !layers && search.Value.Value.IsSome;
+        bool field = ready && !layers && (finding || form.State.Targets.Head.Exists(static room => room.Picture.Frame.IsSome));
         string prompt = DarkroomWords.Write(LocalText.Culture, "Picture.Search");
         View entry = new View.Flex(PhysicalAxis.Horizontal, [
             search with {
@@ -157,6 +159,7 @@ internal static class DarkroomInterface {
             _ when !finding && !room.RenderingPreview && room.Picture.Frame.IsNone => EmptyPicture(room, form.State),
             _ when !look => RenderPanel(room, form.State, form),
             _ when finding || room.RenderingPreview => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
+            _ when layers => new EffectRows.Exploded(room, form).Grown(),
             _ => EffectRows.Picture(room, form, axis),
         }).IfNone(static () => new View.Layers());
         return new View.Flex(PhysicalAxis.Vertical, rail, body with { Key = page.Key }) {

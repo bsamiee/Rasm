@@ -440,6 +440,7 @@ public closed record Arrangement {
     }
 
     public sealed record Sheets(SKMatrix Tilt, Metric Width, Factor Aspect, Limits Pitch) : Arrangement {
+        public Fraction WidthShare { get; init; } = Fraction.MaxValue;
         public Option<Metric> Rise { get; init; }
         public bool Callouts { get; init; }
     }
