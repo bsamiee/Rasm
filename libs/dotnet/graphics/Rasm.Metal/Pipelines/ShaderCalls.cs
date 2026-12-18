@@ -192,20 +192,20 @@ internal static partial class ShaderCalls {
                     new Photon_noise_parameters {
                         hot = Scattering(noise.Hot, plane => bind(plane)), size = noise.Size, row = noise.Row,
                         shot = noise.Shot, read = noise.Read, mix = noise.Mix, luminance = noise.Working.Luminance, seed = noise.Seed.Parameters,
+                        window = NoiseWindow(noise.Window),
                     },
                     static (parameters, profile) => parameters with {
-                        window = NoiseWindow(noise.Window),
                         defect_weights = profile.Weights, defect_crosstalk = (float)profile.Crosstalk, defect_softness = (float)profile.Softness,
                     })).Called(Named(noise)),
             PositionalOperation.Grain grain => Parameters.Of(bind => new Grain_parameters {
                 draws = grain.Draws.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), sizes = grain.Sizes, seed = grain.Seed.Parameters,
                 mix = grain.Mix, luminance = grain.Working.Luminance, shadows = grain.Weights.Shadows, midtones = grain.Weights.Midtones,
                 highlights = grain.Weights.Highlights, slopes = grain.Slopes, onset = grain.Onset,
+                window = NoiseWindow(grain.Window),
             }).Called(Named(grain)),
             PositionalOperation.BrightPass bright => Parameters.Of(ParameterMaps.Map(bright)).Called(Named(bright)),
             PositionalOperation.DamageMarks damage => Parameters.Of(bind => new Damage_marks {
                 specks = Spotted(damage.Specks, plane => bind(plane)), dirt = Spotted(damage.Dirt, plane => bind(plane)), blotches = Spotted(damage.Blotches, plane => bind(plane)),
-                window = NoiseWindow(grain.Window),
                 scratches = ParameterMaps.Map(damage.Scratches), scratch_count = damage.ScratchCount, scratch_width = damage.ScratchWidth, scratch_drift = damage.ScratchDrift,
                 scratch_run = damage.Run, wander = damage.Wander, opacity = damage.Opacity,
                 hairs = ParameterMaps.Map(damage.Hairs), hair_count = damage.HairCount, hair_width = damage.HairWidth, hair_length = damage.HairLength, gate = damage.Gate,
@@ -329,16 +329,16 @@ internal static partial class ShaderCalls {
             CoordinateMap.Planar or CoordinateMap.Reprojection or CoordinateMap.Displacement or CoordinateMap.Polar or CoordinateMap.Shaken => 1L,
         };
 
-    private static long Window(Sampling sampling) => long.Max(1L, 4L * sampling.Reach * sampling.Reach);
-
-    private static Fin<Parameters> Mapped(Parameters parameters, CoordinateMap map)
-        => (map, new Map_parameters {
     private static metal_noise_window NoiseWindow(Option<(PixelExtent Extent, Point Origin)> window)
         => window.Map(static region => new metal_noise_window {
             start = new Vector2(region.Origin.X - region.Extent.Width * 0.5f, region.Origin.Y - region.Extent.Height * 0.5f),
             short_side = region.Extent.ShortSide,
         }).IfNone(default(metal_noise_window));
 
+    private static long Window(Sampling sampling) => long.Max(1L, 4L * sampling.Reach * sampling.Reach);
+
+    private static Fin<Parameters> Mapped(Parameters parameters, CoordinateMap map)
+        => (map, new Map_parameters {
             kind = map.Code, sampling = map.Sampling.Code, across = map.Wrap.Across.Code, down = map.Wrap.Down.Code, reach = map.Sampling.Reach,
         }) switch {
             (CoordinateMap.STMap st, var header) => parameters.Record(Parameters.Of(bind => new St_map_map_parameters { map = header, coordinates = bind(st.Coordinates) })),
