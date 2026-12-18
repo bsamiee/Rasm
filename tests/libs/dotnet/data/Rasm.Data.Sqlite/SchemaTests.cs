@@ -175,13 +175,25 @@ public sealed class SchemaTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task AnExplicitRetypeRequiresRebuildPermissionAndConvergesWithoutRounding() {
+    public async Task AnExplicitRetypeRequiresRebuildPermissionAndPreservesValuesAndExternalObjects() {
         CancellationToken token = TestContext.Current.CancellationToken;
         FilePath path = FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail();
         StoreSchema original = StoreSchema.Empty.Entity<Legacy>(static map => map
             .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
         await using (Store seed = await new SqliteAddress(path, original).Open(s_now).RunAsync(token))
             _ = await seed.Run(Tables.Write<Legacy>(WriteMode.Insert, [new(1, long.MaxValue), new(2, long.MinValue)])).RunAsync(token);
+
+        await using SqliteConnection external = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Pooling = false }.ConnectionString);
+        await external.OpenAsync(token);
+        await using SqliteCommand invoiceChanges = new(
+            """
+            CREATE TABLE invoice_changes (id INTEGER PRIMARY KEY);
+            CREATE INDEX amount_lookup ON invoices(Amount);
+            CREATE TRIGGER capture_invoice AFTER INSERT ON invoices
+            BEGIN INSERT INTO invoice_changes(id) VALUES(new.Id); END;
+            """,
+            external);
+        _ = await invoiceChanges.ExecuteNonQueryAsync(token);
 
         StoreSchema revised = StoreSchema.Empty.Entity(static map => map
             .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
@@ -196,6 +208,13 @@ public sealed class SchemaTests(Fixtures fixtures) {
         Seq<Summary> rows = await reopened.Run(Tables.Select<Summary>()).RunAsync(token);
         Assert.Equal([new Summary(1, long.MaxValue), new Summary(2, long.MinValue)], rows.AsEnumerable().OrderBy(static row => row.Id));
         Assert.Empty(await reopened.Run(StoreSchema.Reconcile(SchemaMode.PlanOnly)).RunAsync(token));
+
+        _ = await reopened.Run(Tables.Write<Summary>(WriteMode.Insert, [new(3, 21.5m)])).RunAsync(token);
+        invoiceChanges.CommandText = """
+            SELECT invoices.Amount FROM invoices INDEXED BY amount_lookup
+            JOIN invoice_changes ON invoice_changes.id = invoices.Id
+            """;
+        Assert.Equal("21.5", Assert.IsType<string>(await invoiceChanges.ExecuteScalarAsync(token)));
     }
 
     [Fact]

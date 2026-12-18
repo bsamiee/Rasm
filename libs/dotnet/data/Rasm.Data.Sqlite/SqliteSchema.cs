@@ -386,7 +386,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                 .Ensuring(db.Executed("PRAGMA foreign_keys = ON;")),
         };
 
-    private IO<(Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded)> Planned(DataConnection db)
+    private IO<(Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded, HashSet<(SqliteObjectKind Kind, string Name)> Attached)> Planned(DataConnection db)
         => from exists in IO.liftAsync(env => db.ExecuteAsync<long>(
                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = @ledger)",
                env.Token,
@@ -396,31 +396,50 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                static row => (Table: row.GetString(0), Name: row.GetString(1)),
                "SELECT l.name, x.name FROM pragma_table_list AS l, pragma_table_xinfo(l.name) AS x WHERE l.schema = 'main' AND l.type = 'table'",
                env.Token))
-           select Plan(
+           let plan = Plan(
                toSeq(recorded),
                toHashMap(columns
                    .ToLookup(static column => column.Table, static column => column.Name, StringComparer.Ordinal)
-                   .Select(static table => (table.Key, toHashSet(table)))));
+                   .Select(static table => (table.Key, toHashSet(table)))))
+           select (plan.Steps, plan.Recorded, toHashSet(
+               from row in recorded
+               where row.Kind is SqliteObjectKind.Index or SqliteObjectKind.Trigger
+               select (row.Kind, row.Name)));
 
     private IO<Seq<SchemaStep>> Applied(DataConnection db, SchemaMode mode)
         => IO.liftAsync(env => db.BeginTransactionAsync(env.Token)).Using(transaction =>
                 from plan in Planned(db)
                 from steps in IO.lift(StoreSchema.Gate(mode, plan.Steps.Map(static row => row.Step).Strict()))
-                from ran in steps
-                    .Bind(static step => step switch {
-                        SchemaStep.Create { Sql: var sql } => Seq(sql),
-                        SchemaStep.Alter { Sql: var sql } => Seq(sql),
-                        SchemaStep.Rebuild { Sql: var statements } => statements,
-                        SchemaStep.Hazard => [],
-                    })
-                    .MapM(db.Executed)
+                from applied in steps.MapM(step => Execute(db, plan.Attached, step))
                 from orphans in plan.Steps.Exists(static row => row.Phase is Phase.Rebuild or Phase.Retire)
                     ? IO.liftAsync(env => db.QueryToArrayAsync<string>("""SELECT "table" FROM pragma_foreign_key_check""", env.Token))
                     : IO.pure<string[]>([])
                 from sound in IO.lift(Fault.Unless(orphans is [], DataReason.SchemaBlocked, toSeq(orphans)))
                 from recorded in when(!steps.IsEmpty, Record(db, plan.Recorded))
                 from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
-                select steps);
+                select applied);
+
+    private static IO<SchemaStep> Execute(DataConnection db, HashSet<(SqliteObjectKind Kind, string Name)> attached, SchemaStep step)
+        => from expanded in step is SchemaStep.Rebuild rebuild
+               ? IO.liftAsync(env => db.QueryToArrayAsync(
+                       static row => (Kind: row.GetString(0) is "index" ? SqliteObjectKind.Index : SqliteObjectKind.Trigger, Name: row.GetString(1), Sql: row.GetString(2)),
+                       """
+                       SELECT type, name, sql FROM main.sqlite_schema
+                       WHERE tbl_name = @table COLLATE NOCASE AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY rowid
+                       """,
+                       env.Token,
+                       new DataParameter("table", rebuild.ObjectName)))
+                   .Map<SchemaStep>(held => rebuild with {
+                       Sql = rebuild.Sql + toSeq(held).Filter(row => !attached.Contains((row.Kind, row.Name))).Map(static row => row.Sql),
+                   })
+               : IO.pure(step)
+           from ran in (expanded switch {
+               SchemaStep.Create { Sql: var sql } => Seq(sql),
+               SchemaStep.Alter { Sql: var sql } => Seq(sql),
+               SchemaStep.Rebuild { Sql: var statements } => statements,
+               SchemaStep.Hazard => [],
+           }).MapM(db.Executed)
+           select expanded;
 
     private static IO<Unit> Record(DataConnection db, Seq<SqliteObject> ledger)
         => from created in IO.liftAsync(env => db.CreateTableAsync<SqliteObject>(tableOptions: TableOptions.CreateIfNotExists, token: env.Token))
