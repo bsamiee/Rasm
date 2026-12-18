@@ -282,7 +282,8 @@ auto overlay(const rhino_render_overlay& spec, const rhino_pixels& output) -> st
                 CRhinoDib dib;
                 return values::all(values::require(output.pixel_size == expected_pixel_size, values::Rhino_error::mismatched),
                     values::require(left == 0 && top == 0 && width > 0 && height > 0, values::Rhino_error::out_of_range))
-                    .and_then([&] { return values::require(overlays.CreateOverlays(view, attributes, width, height, flags, true) && overlays.GetOverlay(dib, flags), values::Rhino_error::declined); })
+                    .and_then([&] { return values::require(overlays.CreateOverlays(view, attributes, width, height, flags), values::Rhino_error::failed); })
+                    .and_then([&] { return values::require(overlays.GetOverlay(dib, flags) && dib.IsAllocated(), values::Rhino_error::missing); })
                     .and_then([&] { return values::require(dib.Width() == width && dib.Height() == height, values::Rhino_error::mismatched); })
                     .and_then([&] { return std::invoke(finish, overlays, dib); });
             };

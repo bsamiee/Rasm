@@ -59,10 +59,11 @@ public closed record OverlayFormat {
 public static class FrameOverlay {
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, OverlayFormat format)
-        => use(IO.lift(camera.Info))
-            .Bind(view => IO.lift(() => RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), format.PixelBytes, format.Seed,
-                pixels => Drawn(doc, view, displayMode, features, format, pixels), view)))
-            .Bracket()
+        => IO.lift(() => camera.Info().Bind(owned => {
+            using ViewInfo view = owned;
+            return RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), format.PixelBytes, format.Seed,
+                pixels => Drawn(doc, view, displayMode, features, format, pixels), view);
+        }))
             .OnMainThread;
 
     private static unsafe rhino_status Drawn(RhinoDoc doc, ViewInfo view, Guid displayMode, OverlayFeatures features, OverlayFormat format, rhino_pixels* pixels) {
