@@ -164,10 +164,7 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
     );
 });
 
-const blocking = (name: string, instance: Instance['instance']) =>
-    Effect.map(AutomationClient, (server) =>
-        Stream.merge(SubscriptionRef.changes(server.running).pipe(Stream.map((rows) => Record.get(Instance.byInstance(rows), instance)), ended(name)), prompted(server, name, instance)),
-    );
+const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), ended(name)));
 
 const Target = Object.assign(Key, {
     layer: Effect.gen(function* () {
@@ -345,7 +342,17 @@ const Target = Object.assign(Key, {
     }),
     hold,
     ends: Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
-        Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))).pipe(Option.match({ onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, instance) })),
+        Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))).pipe(
+            Option.match({
+                onNone: () => Effect.succeed(Stream.never),
+                onSome: ({ name, instance }) =>
+                    Effect.zipWith(
+                        blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)),
+                        Effect.map(AutomationClient, (server) => prompted(server, name, instance)),
+                        (state, dialog) => Stream.merge(state, dialog),
+                    ),
+            }),
+        ),
     ),
     blocking,
     condition: Effect.fnUntraced(function* (instances: readonly Instance['instance'][], troubled: boolean = false) {
