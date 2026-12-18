@@ -46,7 +46,6 @@ enum class Failure : std::uint8_t { declined, thrown, missing, out_of_range, mis
 
 struct Violation {
     std::source_location location;
-    std::size_t step;
     Handle<std::uint8_t> key;
 };
 
@@ -76,21 +75,24 @@ struct Resource {
 };
 
 struct Model {
+    static constexpr std::uint8_t pool{7U};
+
     std::map<Handle<std::uint8_t>, std::weak_ptr<Handle<std::uint8_t>>>& issued;
     std::optional<Violation>& failed;
     std::map<Handle<std::uint8_t>, const Resource*> live{};
-    std::size_t available{std::size_t{std::numeric_limits<std::uint8_t>::max()} + 1UZ};
-    std::size_t step{};
+    std::array<unsigned, std::size_t{std::numeric_limits<std::uint8_t>::max()} + 1UZ> attempts{};
+    std::size_t available{attempts.size()};
     std::optional<Handle<std::uint8_t>> peer{};
-    Slot_map<Resource, Handle<std::uint8_t>, Failure> slots{7U};
+    Slot_map<Resource, Handle<std::uint8_t>, Failure> slots{pool};
 
-    auto check(bool holds, Handle<std::uint8_t> key, std::source_location location = std::source_location::current()) const noexcept -> void {
-        failed = failed.or_else([&] noexcept { return holds ? std::nullopt : std::optional{Violation{.location = location, .step = step, .key = key}}; });
+    auto check(bool holds, Handle<std::uint8_t> key, std::source_location location = std::source_location::current()) const noexcept -> const std::optional<Violation>& {
+        failed = failed.or_else([&] noexcept { return holds ? std::nullopt : std::optional{Violation{.location = location, .key = key}}; });
+        return failed;
     }
 
     auto candidates(Handle<std::uint8_t> key) const {
         const auto past = issued.empty() ? std::uint8_t{} : static_cast<std::uint8_t>(issued.rbegin()->first.index + 1U);
-        const auto foreign = static_cast<std::uint8_t>(slots.serial() ^ 1U);
+        constexpr auto foreign = static_cast<std::uint8_t>(pool ^ 1U);
         return std::array{
             key,
             Handle<std::uint8_t>{.index = key.index, .generation = key.generation, .pool = foreign},
@@ -113,7 +115,7 @@ struct Model {
         return record != issued.end() && resource.key == key && resource.owner.use_count() == 1 && resource.owner == record->second.lock();
     }
 
-    auto inspect() const -> void {
+    auto inspect() const -> const std::optional<Violation>& {
         check(slots.size() == live.size(), {});
         check(slots.empty() == live.empty(), {});
         std::ranges::for_each(issued, [&](const auto& record) {
@@ -122,21 +124,21 @@ struct Model {
             std::ranges::for_each(candidates(key), [&](auto candidate) {
                 const auto expected = live.find(candidate);
                 const auto found = slots.find(candidate);
-                const auto failure = candidate.pool == slots.serial() ? Failure::missing : Failure::mismatched;
+                const auto failure = candidate.pool == pool ? Failure::missing : Failure::mismatched;
                 check(expected == live.end() ? found == std::unexpected{failure} : found && std::addressof(found->get()) == expected->second, candidate);
             });
         });
-        check(std::ranges::equal(slots.entries(),
-                  live,
-                  [&](const auto& entry, const auto& expected) {
-                      const auto& [key, resource] = entry;
-                      return key == expected.first && std::addressof(resource) == expected.second && owns(key, resource);
-                  }),
+        return check(std::ranges::equal(slots.entries(),
+                         live,
+                         [&](const auto& entry, const auto& expected) {
+                             const auto& [key, resource] = entry;
+                             return key == expected.first && std::addressof(resource) == expected.second && owns(key, resource);
+                         }),
             {});
     }
 
-    auto retire(Command command, Handle<std::uint8_t> key) -> void {
-        const auto failure = key.pool == slots.serial() ? Failure::missing : Failure::mismatched;
+    auto retire(Command command, Handle<std::uint8_t> key) -> const std::optional<Violation>& {
+        const auto failure = key.pool == pool ? Failure::missing : Failure::mismatched;
         const auto record = live.extract(key);
         available += static_cast<std::size_t>(!record.empty() && key.generation < std::numeric_limits<std::uint8_t>::max());
         const auto transfer = [&](const Resource& taken) noexcept {
@@ -145,14 +147,14 @@ struct Model {
             hidden(key);
         };
         const auto result = command == Command::take ? slots.take(key).transform(transfer) : slots.remove(key);
-        check(record.empty() ? result == std::unexpected{failure} : result.has_value(), key);
+        return check(record.empty() ? result == std::unexpected{failure} : result.has_value(), key);
     }
 
-    auto issue(Outcome outcome, std::size_t nested) -> void {
+    auto issue(Outcome outcome, std::size_t nested) -> const std::optional<Violation>& {
         const auto room = available;
         std::optional<Handle<std::uint8_t>> reserved;
         const auto factory = [&](auto&& key) -> std::expected<Resource, Failure> {
-            check(room != 0UZ && !reserved && key.pool == slots.serial() && key.generation != 0U, key);
+            check(room != 0UZ && !reserved, key);
             check(slots.size() == live.size() && slots.empty() == live.empty(), key);
             check(std::ranges::none_of(live | std::views::keys, [key](auto held) noexcept { return held.index == key.index; }), key);
             reserved = key;
@@ -162,7 +164,11 @@ struct Model {
             check(slots.take(key) == std::unexpected{Failure::missing}, key);
             check(slots.remove(key) == std::unexpected{Failure::missing}, key);
             key = {};
-            std::ranges::for_each(std::views::indices(nested), [&](std::size_t) { issue(Outcome::accept, 0UZ); });
+            std::ranges::for_each(std::views::indices(nested), [&](std::size_t) {
+                const auto oldest = live.empty() ? std::nullopt : std::optional{live.begin()->first};
+                std::ranges::for_each(oldest, [this](Handle<std::uint8_t> held) { retire(Command::take, held); });
+                issue(Outcome::accept, 0UZ);
+            });
             switch (outcome) {
             case Outcome::accept:
                 return resource;
@@ -184,15 +190,15 @@ struct Model {
             check(found && live.emplace(issued_key, std::addressof(found->get())).second, issued_key);
             return issued_key;
         });
-        check(!reserved ? published == std::unexpected{Failure::out_of_range} : accepted ? published == key : published == std::unexpected{refusal}, key);
+        return check(!reserved ? published == std::unexpected{Failure::out_of_range} : accepted ? published == key : published == std::unexpected{refusal}, key);
     }
 
     template <std::invocable Insert>
-    auto place(Insert&& insert) -> void {
+    auto place(Insert&& insert) -> const std::optional<Violation>& {
         const auto room = available;
         const auto result = std::invoke(std::forward<Insert>(insert));
         const auto published = result.transform([&](Handle<std::uint8_t> key) {
-            check(room != 0UZ && key.pool == slots.serial() && key.generation != 0U, key);
+            check(room != 0UZ, key);
             check(std::ranges::none_of(live | std::views::keys, [key](auto held) noexcept { return held.index == key.index; }), key);
             --available;
             const auto found = slots.find(key);
@@ -205,53 +211,50 @@ struct Model {
             check(bound.has_value(), key);
             return key;
         });
-        check(room != 0UZ ? published.has_value() : published == std::unexpected{Failure::out_of_range}, published.value_or(Handle<std::uint8_t>{}));
+        return check(room != 0UZ ? published.has_value() : published == std::unexpected{Failure::out_of_range}, published.value_or(Handle<std::uint8_t>{}));
     }
 
-    auto release_peer() -> void {
+    auto release_peer() -> const std::optional<Violation>& {
         std::ranges::for_each(std::views::indices(std::min(available, 2UZ)), [&](std::size_t) { issue(Outcome::accept, 0UZ); });
         std::ranges::for_each(std::views::indices(static_cast<std::size_t>(live.size() >= 2UZ)), [&](std::size_t) {
             peer = live.rbegin()->first;
             retire(Command::remove, live.begin()->first);
             check(!peer, {});
         });
+        return failed;
     }
 
-    auto apply(Command command, FuzzedDataProvider& input) -> void { std::invoke(effect(command), *this, command, input); }
-
-    template <Outcome outcome, std::size_t nested>
-    static auto issuing(Model& model, Command, FuzzedDataProvider&) -> void {
-        model.issue(outcome, nested);
-    }
-
-    static auto effect(Command command) noexcept -> void (*)(Model&, Command, FuzzedDataProvider&) {
+    auto apply(Command command, FuzzedDataProvider& input) -> std::optional<Violation> {
         switch (command) {
         case Command::remove:
         case Command::take:
-            return [](Model& model, Command chosen, FuzzedDataProvider& input) static {
-                const auto selected = model.issued.empty()
-                                          ? Handle<std::uint8_t>{.generation = 1U, .pool = model.slots.serial()}
-                                          : std::next(model.issued.begin(), static_cast<std::ptrdiff_t>(input.ConsumeIntegralInRange<std::size_t>(0UZ, model.issued.size() - 1UZ)))->first;
-                model.retire(chosen, input.PickValueInArray(model.candidates(selected)));
-            };
+            return retire(command,
+                input.PickValueInArray(
+                    candidates(issued.empty() ? Handle<std::uint8_t>{.generation = 1U, .pool = pool}
+                                              : std::next(issued.begin(), static_cast<std::ptrdiff_t>(input.ConsumeIntegralInRange<std::size_t>(0UZ, issued.size() - 1UZ)))->first)));
         case Command::release_peer:
-            return [](Model& model, Command, FuzzedDataProvider&) static { model.release_peer(); };
+            return release_peer();
         case Command::accept:
-            return &issuing<Outcome::accept, 0UZ>;
+            return issue(Outcome::accept, 0UZ);
         case Command::nested:
-            return &issuing<Outcome::accept, 1UZ>;
+            return issue(Outcome::accept, 1UZ);
         case Command::decline:
-            return &issuing<Outcome::decline, 0UZ>;
+            return issue(Outcome::decline, 0UZ);
         case Command::refused_outer:
-            return &issuing<Outcome::decline, 1UZ>;
+            return issue(Outcome::decline, 1UZ);
         case Command::throwing:
-            return &issuing<Outcome::fail, 0UZ>;
+            return issue(Outcome::fail, 0UZ);
         case Command::throwing_outer:
-            return &issuing<Outcome::fail, 1UZ>;
+            return issue(Outcome::fail, 1UZ);
         case Command::emplace:
-            return [](Model& model, Command, FuzzedDataProvider&) static { model.place([&model] { return model.slots.emplace(model); }); };
+            return place([this] { return slots.emplace(*this); });
         case Command::accept_zero:
-            return [](Model& model, Command, FuzzedDataProvider&) static { model.place([&model] { return model.slots.add([&model] { return Resource{model}; }); }); };
+            return place([this] {
+                return slots.add([this] {
+                    check(available != 0UZ, {});
+                    return Resource{*this};
+                });
+            });
         }
     }
 };
@@ -273,14 +276,21 @@ Resource::Resource(Resource&& source) noexcept
 
 Resource::~Resource() {
     std::ranges::for_each(key, [this](Handle<std::uint8_t> handle) noexcept { model.get().hidden(handle); });
-    std::ranges::for_each(std::views::indices(static_cast<std::size_t>(owner != nullptr)),
-        [this](std::size_t) { std::ranges::for_each(std::exchange(model.get().peer, std::nullopt), [this](Handle<std::uint8_t> target) { model.get().retire(Command::remove, target); }); });
+    const auto peer = owner ? std::exchange(model.get().peer, std::nullopt) : std::nullopt;
+    std::ranges::for_each(peer, [this](Handle<std::uint8_t> target) {
+        model.get().check(key && model.get().slots.remove(*key) == std::unexpected{Failure::missing}, target);
+        model.get().retire(Command::remove, target);
+    });
 }
 
 auto Resource::bind(Handle<std::uint8_t> handle) -> void {
+    auto& state = model.get();
+    const auto generation = ++state.attempts[handle.index];
+    state.check(handle.pool == Model::pool && handle.generation == generation, handle);
+    state.check(generation != 1U || handle.index + 1UZ == state.attempts.size() - state.available, handle);
     key = handle;
     *owner = handle;
-    model.get().check(model.get().issued.emplace(handle, owner).second, handle);
+    state.check(state.issued.emplace(handle, owner).second, handle);
 }
 
 }
@@ -293,17 +303,21 @@ auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string
     FuzzedDataProvider input{bytes.data(), bytes.size()};
     std::map<Handle<std::uint8_t>, std::weak_ptr<Handle<std::uint8_t>>> issued;
     std::optional<Violation> failed;
-    {
+    const auto steps = std::views::indices(bytes.size());
+    const auto refused = [&] {
         Model model{.issued = issued, .failed = failed};
-        std::ranges::for_each(std::views::indices(bytes.size()) | std::views::take_while([&](std::size_t) noexcept { return !failed && input.remaining_bytes() != 0UZ; }), [&](std::size_t step) {
-            model.step = step;
-            model.apply(input.PickValueInArray(magic_enum::enum_values<Command>()), input);
-            model.inspect();
-        });
-    }
+        return std::ranges::find_if(steps,
+            [&](std::size_t) { return input.remaining_bytes() != 0UZ && (model.apply(input.PickValueInArray(magic_enum::enum_values<Command>()), input).has_value() || model.inspect().has_value()); });
+    }();
     return failed
-        .transform([](const Violation& hit) static {
-            return std::format("{}:{} step {} key {}:{}:{}", hit.location.function_name(), hit.location.line(), hit.step, hit.key.pool, hit.key.index, hit.key.generation);
+        .transform([&](const Violation& hit) {
+            return std::format("{}:{} {} key {}:{}:{}",
+                hit.location.function_name(),
+                hit.location.line(),
+                refused == std::ranges::end(steps) ? std::string{"at teardown"} : std::format("step {}", *refused),
+                hit.key.pool,
+                hit.key.index,
+                hit.key.generation);
         })
         .or_else([&] {
             const auto leaked = std::ranges::find_if(issued, [](const auto& record) static noexcept { return !record.second.expired(); });

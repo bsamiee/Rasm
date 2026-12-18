@@ -3,6 +3,11 @@
 #endif
 
 #import <AppKit/NSAlert.h>
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSTextField.h>
+#import <AppKit/NSView.h>
+#import <AppKit/NSWindow.h>
+#include <CoreFoundation/CFNumber.h>
 #include <CoreFoundation/CFPreferences.h>
 #include <CoreFoundation/CFString.h>
 #import <Foundation/NSArray.h>
@@ -12,11 +17,13 @@
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSUUID.h>
 #import <Foundation/NSUserDefaults.h>
+#import <Foundation/NSValue.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
 #include <latch>
+#include <optional>
 #include <thread>
 
 #include "background.h"
@@ -30,13 +37,10 @@ struct Profile {
     NSString* const directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSString* const domain = [directory stringByAppendingPathComponent:@"preferences"];
     NSString* const alerts = [directory stringByAppendingPathComponent:@"alerts.log"];
-    NSUserDefaults* const original;
+    NSUserDefaults* const original = NSUserDefaults.standardUserDefaults;
     NSUserDefaults* const suite = [[NSUserDefaults alloc] initWithSuiteName:domain];
 
-    explicit Profile(NSUserDefaults* const defaults)
-        : original{defaults} {
-        REQUIRE([NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:NO attributes:nil error:nil]);
-    }
+    Profile() { REQUIRE([NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:NO attributes:nil error:nil]); }
 
     Profile(Profile&&) = delete;
     auto operator=(Profile&&) -> Profile& = delete;
@@ -57,7 +61,7 @@ struct Profile {
 
 TEST_CASE("Malformed profile arguments leave the first installation available", "[host]") {
     @autoreleasepool {
-        const Profile profile{NSUserDefaults.standardUserDefaults};
+        const Profile profile;
         const std::array<const char*, 3> malformed{nullptr, "", "\xC3\x28"};
         std::ranges::for_each(malformed, [&](const char* invalid) {
             CHECK_FALSE(background_install(invalid, profile.alerts.UTF8String));
@@ -70,8 +74,8 @@ TEST_CASE("Malformed profile arguments leave the first installation available", 
 
 TEST_CASE("Concurrent profiles elect one owner for both defaults and refused alerts", "[host][concurrency]") {
     @autoreleasepool {
-        const Profile first{NSUserDefaults.standardUserDefaults};
-        const Profile second{NSUserDefaults.standardUserDefaults};
+        const Profile first;
+        const Profile second;
         std::latch start{2};
         bool accepted = false;
         std::jthread worker{[&] {
@@ -104,8 +108,8 @@ TEST_CASE("Concurrent profiles elect one owner for both defaults and refused ale
 
 TEST_CASE("Batch edits from the host share the isolated domain with individual preferences and spare unrelated applications", "[host]") {
     @autoreleasepool {
-        const Profile profile{NSUserDefaults.standardUserDefaults};
-        const Profile foreign{NSUserDefaults.standardUserDefaults};
+        const Profile profile;
+        const Profile foreign;
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         const auto domain = (__bridge CFStringRef)profile.domain;
         const auto application = (__bridge CFStringRef)NSProcessInfo.processInfo.processName;
@@ -128,9 +132,38 @@ TEST_CASE("Batch edits from the host share the isolated domain with individual p
     }
 }
 
+TEST_CASE("Every preference reader resolves the host application to the isolated domain", "[host]") {
+    @autoreleasepool {
+        const Profile profile;
+        REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
+        const auto domain = (__bridge CFStringRef)profile.domain;
+        const auto user = kCFPreferencesCurrentUser;
+        const auto any = kCFPreferencesAnyHost;
+        CFPreferencesSetValue(CFSTR("count"), (__bridge CFNumberRef) @42, domain, user, any);
+        CFPreferencesSetValue(CFSTR("enabled"), kCFBooleanTrue, domain, user, any);
+        const std::array applications{kCFPreferencesCurrentApplication, (__bridge CFStringRef)NSProcessInfo.processInfo.processName};
+        std::ranges::for_each(applications, [&](CFStringRef application) {
+            CAPTURE(((__bridge NSString*)application).UTF8String);
+            const auto valid = [application](auto read, CFStringRef key) {
+                Boolean found = false;
+                const auto value = read(key, application, &found);
+                return found != 0U ? std::optional{value} : std::nullopt;
+            };
+            NSDictionary<NSString*, NSNumber*>* const fetched = CFBridgingRelease(CFPreferencesCopyMultiple((__bridge CFArrayRef) @[ @"count" ], application, user, any));
+            NSArray<NSString*>* const keys = CFBridgingRelease(CFPreferencesCopyKeyList(application, user, any));
+            CHECK([@42 isEqual:CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("count"), application))]);
+            CHECK([@42 isEqual:CFBridgingRelease(CFPreferencesCopyValue(CFSTR("count"), application, user, any))]);
+            CHECK([fetched[@"count"] isEqual:@42]);
+            CHECK([keys containsObject:@"count"]);
+            CHECK(valid(CFPreferencesGetAppIntegerValue, CFSTR("count")) == 42);
+            CHECK(valid(CFPreferencesGetAppBooleanValue, CFSTR("enabled")) == Boolean{true});
+        });
+    }
+}
+
 TEST_CASE("A multiline alert cannot split a refusal or overwrite its predecessor", "[host]") {
     @autoreleasepool {
-        const Profile profile{NSUserDefaults.standardUserDefaults};
+        const Profile profile;
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         NSAlert* const alert = [NSAlert new];
         const auto messages = @[ profile.domain, profile.alerts ];
@@ -149,9 +182,29 @@ TEST_CASE("A multiline alert cannot split a refusal or overwrite its predecessor
     }
 }
 
+TEST_CASE("A modal window is refused with its title and every text it holds", "[host]") {
+    @autoreleasepool {
+        const Profile profile;
+        REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
+        NSApplication* const app = NSApplication.sharedApplication;
+        NSWindow* const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        NSView* const nested = [[NSView alloc] initWithFrame:NSZeroRect];
+        NSString* const outer = @"outer label";
+        NSString* const inner = @"nested label";
+        window.title = profile.domain;
+        [nested addSubview:[NSTextField labelWithString:inner]];
+        [window.contentView addSubview:[NSTextField labelWithString:outer]];
+        [window.contentView addSubview:nested];
+        REQUIRE([app runModalForWindow:window] == NSModalResponseAbort);
+        CHECK([profile.log() containsString:window.title]);
+        CHECK([profile.log() containsString:outer]);
+        CHECK([profile.log() containsString:inner]);
+    }
+}
+
 TEST_CASE("Only the thread refreshing a license can suppress a modal refusal", "[host][concurrency]") {
     @autoreleasepool {
-        const Profile profile{NSUserDefaults.standardUserDefaults};
+        const Profile profile;
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         NSApplication* const app = NSApplication.sharedApplication;
         NSWindow* const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
@@ -173,5 +226,15 @@ TEST_CASE("Only the thread refreshing a license can suppress a modal refusal", "
         [app _orderFrontModalWindow:window relativeToWindow:nil];
         observed.count_down();
         CHECK([profile.log() containsString:window.title]);
+    }
+}
+
+TEST_CASE("A request for a regular activation policy leaves the host prohibited", "[host]") {
+    @autoreleasepool {
+        const Profile profile;
+        REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
+        NSApplication* const app = NSApplication.sharedApplication;
+        CHECK_FALSE([app setActivationPolicy:NSApplicationActivationPolicyRegular]);
+        CHECK(app.activationPolicy == NSApplicationActivationPolicyProhibited);
     }
 }

@@ -89,6 +89,8 @@ Checks:
     - -readability-named-parameter
     # Reports a flag combination cast into an unfixed enumeration, a value the enumeration's range holds
     - -clang-analyzer-optin.core.EnumCastOutOfRange
+    # Reports each literal an AppKit label or title receives, while no target loads a strings table to localize one
+    - -clang-analyzer-optin.osx.cocoa.localizability.NonLocalizedStringChecker
     # `custom-special-members` reports a memberwise copy beside a custom destructor or copy, while a type deleting its moves or copies declares nothing more
     - -cppcoreguidelines-special-member-functions
     # `custom-throw-expression` reports each throw outside a program, where a test raises a foreign type to reach a catch-all arm
@@ -321,13 +323,14 @@ CustomChecks:
       Diagnostic:
           - BindName: access
             Message: 'Union member access outside a C declaration, hold the cases in a `std::variant` and fold it through its `visit` member'
-    # A sequence built from a count with no tuple size behind it, read by a function indexing nothing, instantiates one entity per index where no pack exists to index or bind
+    # A sequence built from a count with no tuple size behind it, read by a function indexing nothing a binding pack binds (an array, tuple, or pair), instantiates one entity per index where no pack exists to index or bind
     - Name: index-sequence
       Query: |-
           let sequence namedDecl(hasAnyName("::std::integer_sequence", "::std::index_sequence", "::std::make_index_sequence", "::std::make_integer_sequence", "::std::index_sequence_for"))
           let sized namedDecl(hasAnyName("::std::tuple_size", "::std::tuple_size_v", "::std::variant_size", "::std::variant_size_v", "::std::extent", "::std::extent_v"))
           let counted typeLoc(loc(qualType(hasDeclaration(namedDecl(hasAnyName("::std::make_index_sequence", "::std::make_integer_sequence"))))), unless(hasDescendant(expr(anyOf(declRefExpr(to(sized)), unresolvedLookupExpr(hasAnyDeclaration(sized)))))), unless(hasDescendant(typeLoc(loc(qualType(hasDeclaration(sized)))))))
-          let access stmt(anyOf(arraySubscriptExpr(), cxxOperatorCallExpr(hasOverloadedOperatorName("[]")), callExpr(callee(functionDecl(hasAnyName("::std::get", "::std::get_if")))), unresolvedLookupExpr(hasAnyDeclaration(namedDecl(hasAnyName("::std::get", "::std::get_if"))))))
+          let bindable expr(anyOf(isTypeDependent(), hasType(hasCanonicalType(constantArrayType())), hasType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(namedDecl(hasAnyName("::std::array", "::std::tuple", "::std::pair"))))))))
+          let access stmt(anyOf(arraySubscriptExpr(hasBase(ignoringParenImpCasts(bindable))), cxxOperatorCallExpr(hasOverloadedOperatorName("[]"), hasArgument(0, ignoringParenImpCasts(bindable))), callExpr(callee(functionDecl(hasAnyName("::std::get", "::std::get_if")))), unresolvedLookupExpr(hasAnyDeclaration(namedDecl(hasAnyName("::std::get", "::std::get_if"))))))
           let element typeLoc(loc(qualType(hasDeclaration(namedDecl(hasAnyName("::std::tuple_element", "::std::tuple_element_t", "::std::variant_alternative", "::std::variant_alternative_t"))))))
           let generated typeLoc(hasAncestor(parmVarDecl(hasDeclContext(functionDecl(hasBody(stmt(unless(hasDescendant(access)), unless(hasDescendant(element)))))))))
           match typeLoc(loc(qualType(hasDeclaration(sequence))), unless(counted), unless(generated)).bind("sequence")

@@ -106,13 +106,13 @@ private:
 template <Workload Run, std::invocable... Refill>
 auto measure_batch(benchmark::State& state, benchmark::IterationCount batch, std::vector<Count> counts, Run run, Refill... refill) -> std::invoke_result_t<Run&> {
     Measurement measurement{state, std::move(counts)};
-    return measurement.finish(std::ranges::fold_left(
-        std::views::iota(0ULL) | std::views::take_while([&](auto) { return state.KeepRunningBatch(batch); }), std::invoke_result_t<Run&>{}, [&](auto, auto) -> std::invoke_result_t<Run&> {
-            auto result = std::invoke(run);
-            benchmark::DoNotOptimize(result);
-            (measurement.outside(refill), ...);
-            return result;
-        }));
+    std::invoke_result_t<Run&> result{};
+    while (state.KeepRunningBatch(batch)) {
+        result = std::invoke(run);
+        benchmark::DoNotOptimize(result);
+        (measurement.outside(refill), ...);
+    }
+    return measurement.finish(std::move(result));
 }
 
 template <Workload Run, std::invocable... Refill>

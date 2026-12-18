@@ -71,9 +71,9 @@ struct Find_row {
 
 constexpr auto payload_of(std::size_t index) noexcept -> std::uint64_t { return (std::uint64_t{index} * 31U) + 7U; }
 
-constexpr auto payload_total(std::size_t count) noexcept -> std::uint64_t { return (31U * (std::uint64_t{count} * (count - 1U) / 2U)) + (7U * std::uint64_t{count}); }
+constexpr auto expected_total(std::size_t count) noexcept -> std::uint64_t { return (31U * (std::uint64_t{count} * (count - 1U) / 2U)) + (7U * std::uint64_t{count}); }
 
-constexpr auto payload_sum(std::span<const std::size_t> indices) noexcept -> std::uint64_t {
+constexpr auto expected_sum(std::span<const std::size_t> indices) noexcept -> std::uint64_t {
     return std::ranges::fold_left(indices | std::views::transform(payload_of), std::uint64_t{0U}, std::plus{});
 }
 
@@ -113,7 +113,7 @@ auto measure_hot_find(benchmark::State& state) -> Find_outcome {
         benchmark::DoNotOptimize(fixture);
         return sum_found(*fixture.pool, fixture.handles);
     });
-    return {.expected = payload_total(count), .actual = actual};
+    return {.expected = expected_total(count), .actual = actual};
 }
 
 auto measure_cold_find(benchmark::State& state) -> Find_outcome {
@@ -131,7 +131,7 @@ auto measure_cold_find(benchmark::State& state) -> Find_outcome {
             return std::ranges::fold_left(view, std::uint64_t{0U}, [](std::uint64_t sum, const Pooled& cold) noexcept { return sum + sum_found(*cold.pool, cold.handles); });
         },
         [&evictor] noexcept { evictor.evict(); });
-    return {.expected = batch * payload_total(count), .actual = actual};
+    return {.expected = batch * expected_total(count), .actual = actual};
 }
 
 auto find_measured(benchmark::State& state, Locality locality) -> Find_outcome {
@@ -180,7 +180,7 @@ auto find_measured(benchmark::State& state, Locality locality) -> Find_outcome {
         return taken;
     });
     const std::uint64_t intact = sum_found(*fixture.pooled.pool, fixture.pooled.handles);
-    verify_oracle(state, digest(std::array{payload_sum(fixture.churned), payload_total(count)}), digest(std::array{actual, intact}));
+    verify_oracle(state, digest(std::array{expected_sum(fixture.churned), expected_total(count)}), digest(std::array{actual, intact}));
     processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
 }
 
@@ -195,7 +195,7 @@ auto find_measured(benchmark::State& state, Locality locality) -> Find_outcome {
         benchmark::DoNotOptimize(*pool);
         return std::ranges::fold_left(pool->entries() | std::views::values, std::uint64_t{0U}, std::plus{});
     });
-    verify_oracle(state, payload_sum(std::span{order}.subspan(vacated.size())), actual);
+    verify_oracle(state, expected_sum(std::span{order}.subspan(vacated.size())), actual);
     const auto live = static_cast<std::int64_t>(fixed_count - vacated.size());
     processed(state, live, live * static_cast<std::int64_t>(sizeof(std::uint64_t)));
 }

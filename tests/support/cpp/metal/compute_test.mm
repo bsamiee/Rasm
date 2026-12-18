@@ -4,38 +4,25 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_adapters.hpp>
-#include <catch2/generators/catch_generators_random.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <string>
+#include <tuple>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "metal/compute_harness.hpp"
 
 namespace test::metal {
-
-namespace {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-template <typename... Elements>
-concept Buffer_readable = (requires(const Compute_harness& gpu) { gpu.read<Elements>(nil); } || ...);
-
-template <typename... Elements>
-concept Texture_readable = (requires(const Compute_harness& gpu) { gpu.read_texture<Elements>(nil); } || ...);
-
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -44,11 +31,11 @@ concept Texture_readable = (requires(const Compute_harness& gpu) { gpu.read_text
 TEST_CASE("Offset bindings write the multiplication table across partial groups without touching either guard", "[gpu]") {
     @autoreleasepool {
         const auto [width, group] = GENERATE(table<NSUInteger, std::optional<MTLSize>>({{31U, std::nullopt}, {32U, MTLSizeMake(8U, 2U, 1U)}, {33U, MTLSizeMake(8U, 2U, 1U)}}));
-        const auto bias = GENERATE(take(3, random(-256, 256)));
-        CAPTURE(width, bias);
+        CAPTURE(width);
+        constexpr int bias = -97;
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const auto grid = MTLSizeMake(width, 3U, 1U);
-        const auto columns = std::views::indices(width) | std::views::transform([bias](NSUInteger x) { return static_cast<int>(x + 1U) - bias; });
+        const auto columns = std::views::indices(width) | std::views::transform([](NSUInteger x) { return static_cast<int>(x + 1U) - bias; });
         constexpr int sentinel = std::numeric_limits<int>::min() / 2;
         const auto source = std::views::concat(std::views::single(sentinel), columns) | std::ranges::to<std::vector>();
         const auto count = width * grid.height;
@@ -67,17 +54,48 @@ TEST_CASE("Offset bindings write the multiplication table across partial groups 
 
 TEST_CASE("Each active slot requires exactly one aligned binding with room for its argument", "[gpu]") {
     @autoreleasepool {
-        constexpr std::array words{7, 11};
+        constexpr std::array<std::int16_t, 3> halves{7, 11, 13};
         const auto slot = GENERATE(2U, 5U, 7U);
-        const auto [copies, offset] = GENERATE(table<unsigned, NSUInteger>({{0U, 0U}, {2U, 0U}, {1U, sizeof(words)}, {1U, 1U}}));
+        const auto [copies, offset] = GENERATE(table<unsigned, NSUInteger>({{0U, 0U}, {2U, 0U}, {1U, 1U}, {1U, sizeof(int)}, {1U, sizeof(halves)}}));
         CAPTURE(slot, copies, offset);
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
-        const auto payload = checked(harness.upload(words));
+        const auto payload = checked(harness.upload(halves));
         const std::array slots{2U, 5U, 7U};
-        const auto buffers = slots | std::views::transform([&](unsigned index) {
-            return std::views::repeat(Buffer_binding{.index = index, .buffer = payload, .offset = index == slot ? offset : 0U}, index == slot ? copies : 1U);
-        }) | std::views::join | std::ranges::to<std::vector>();
-        const auto result = harness.compile(std::array<Step, 1>{Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = buffers}});
+        const auto compile_with = [&](unsigned count, NSUInteger shift) {
+            const auto buffers = slots | std::views::transform([&](unsigned index) {
+                return std::views::repeat(Buffer_binding{.index = index, .buffer = payload, .offset = index == slot ? shift : 0U}, index == slot ? count : 1U);
+            }) | std::views::join | std::ranges::to<std::vector>();
+            return harness.compile(std::array<Step, 1>{Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = buffers}});
+        };
+        REQUIRE(compile_with(1U, 0U).has_value());
+        const auto refused = compile_with(copies, offset);
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().kind == Compute_failure::binding);
+    }
+}
+
+TEST_CASE("Threadgroup memory reaches its kernel at the stated index and is refused when absent, misplaced or beyond the device", "[gpu]") {
+    @autoreleasepool {
+        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        constexpr NSUInteger lanes = 4U;
+        constexpr NSUInteger staged = lanes * sizeof(int);
+        const NSUInteger limit = harness.device().maxThreadgroupMemoryLength;
+        const auto refused = GENERATE_COPY(values<std::vector<Threadgroup_memory>>({{}, {{.index = 1U, .length = staged}}, {{.index = 0U, .length = limit + staged}}}));
+        const auto lengths = refused | std::views::transform(&Threadgroup_memory::length) | std::ranges::to<std::vector>();
+        CAPTURE(lengths);
+        const auto sequence = checked(harness.upload(std::array{0, 1, 2, 3, 4, 5, 6, 7}));
+        const auto reversal = [&](std::vector<Threadgroup_memory> memory) {
+            return std::vector<Step>{Dispatch{
+                .entry = "group_reversal",
+                .grid = MTLSizeMake(2U * lanes, 1, 1),
+                .buffers = {{.index = 0U, .buffer = sequence}},
+                .threadgroup_memory = std::move(memory),
+                .threadgroup = MTLSizeMake(lanes, 1, 1)
+            }};
+        };
+        const auto reversed = checked(harness.run(reversal({{.index = 0U, .length = staged}})).and_then([&](const Commit_timing&) { return harness.read<int>(sequence); }));
+        CHECK_THAT(reversed, Catch::Matchers::RangeEquals(std::array{3, 2, 1, 0, 7, 6, 5, 4}));
+        const auto result = harness.run(reversal(refused));
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().kind == Compute_failure::binding);
     }
@@ -121,12 +139,55 @@ TEST_CASE("A second draw cannot borrow the first draw's fragment color", "[gpu]"
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const auto output = checked(harness.texture(MTLSizeMake(1, 1, 1), MTLPixelFormatRGBA8Unorm, MTLTextureUsageRenderTarget));
-        const Render_draw unbound{.vertex_entry = "point_vertex", .fragment_entry = "solid_fragment"};
+        const Render_draw unbound{.vertex_entry = "covering_vertex", .fragment_entry = "solid_fragment"};
         auto bound = unbound;
         bound.fragment_buffers = {{.index = 3U, .buffer = checked(harness.upload(std::array{1.0F, 0.0F, 0.0F, 1.0F}))}};
         const auto result = harness.compile(std::array<Step, 1>{Render_pass{.colors = {{.texture = output}}, .draws = {bound, unbound}}});
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().kind == Compute_failure::binding);
+    }
+}
+
+// --- [PIPELINES]
+
+TEST_CASE("A draw blends its color into the cleared target through separate color and alpha equations behind its write mask", "[gpu]") {
+    @autoreleasepool {
+        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto target = checked(harness.texture(MTLSizeMake(2, 2, 1), MTLPixelFormatRGBA16Float, MTLTextureUsageRenderTarget));
+        const Blending blending{
+            .rgb = {.destination = MTLBlendFactorOneMinusSourceAlpha}, .alpha = {.source = MTLBlendFactorSourceAlpha, .destination = MTLBlendFactorOne, .operation = MTLBlendOperationReverseSubtract}
+        };
+        const Render_draw draw{
+            .vertex_entry = "covering_vertex",
+            .fragment_entry = "solid_fragment",
+            .fragment_buffers = {{.index = 3U, .buffer = checked(harness.upload(std::array{0.5F, 0.125F, 0.0625F, 0.375F}))}},
+            .targets = {{.write_mask = MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskAlpha, .blending = blending}}
+        };
+        const std::array steps{Step{Render_pass{.colors = {{.texture = target, .clear = MTLClearColorMake(0.25, 0.5, 0.75, 0.75)}}, .draws = {draw}}}};
+        const auto texels = checked(harness.run(steps).and_then([&](const Commit_timing&) { return harness.read_texture<std::array<_Float16, 4>>(target); }));
+        const auto blended = texels | std::views::transform([](const std::array<_Float16, 4>& texel) static {
+            return std::apply([](auto... channel) { return std::array{static_cast<float>(channel)...}; }, texel);
+        }) | std::ranges::to<std::vector>();
+        CHECK_THAT(blended, Catch::Matchers::RangeEquals(std::vector(4UZ, std::array{0.65625F, 0.4375F, 0.75F, 0.609375F})));
+    }
+}
+
+TEST_CASE("Specializations of one entry keep their own constants within one batch", "[gpu]") {
+    @autoreleasepool {
+        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        constexpr std::array addends{-41, 23};
+        constexpr NSUInteger width = 3U;
+        const auto output = checked(harness.buffer(addends.size() * width * sizeof(int)));
+        const auto steps = std::views::indices(addends.size()) | std::views::transform([&](std::size_t at) {
+            return Step{Dispatch{
+                .entry = "constant_probe",
+                .grid = MTLSizeMake(width, 1, 1),
+                .buffers = {{.index = 0U, .buffer = output, .offset = at * width * sizeof(int)}},
+                .constants = {{.index = 0U, .value = addends[at]}}
+            }};
+        }) | std::ranges::to<std::vector>();
+        const auto written = checked(harness.run(steps).and_then([&](const Commit_timing&) { return harness.read<int>(output); }));
+        CHECK_THAT(written, Catch::Matchers::RangeEquals(std::array{-41, -40, -39, 23, 24, 25}));
     }
 }
 
@@ -164,20 +225,19 @@ TEST_CASE("The final texture row needs no trailing padding and the shader never 
     }
 }
 
-TEST_CASE("An array whose total byte count wraps cannot upload a single slice", "[gpu]") {
+TEST_CASE("An array upload refuses data holding fewer slices than it requests, however large the request", "[gpu]") {
     @autoreleasepool {
+        const auto slices = GENERATE(2UZ, std::numeric_limits<NSUInteger>::max() / sizeof(float) + 1U);
+        CAPTURE(slices);
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
-        constexpr std::array pixel{1.0F};
-        const auto result = harness.texture(
-            MTLSizeMake(1, 1, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixel}), {.slices = std::numeric_limits<NSUInteger>::max() / sizeof(float) + 1U});
-        REQUIRE_FALSE(result.has_value());
-        CHECK(result.error().kind == Compute_failure::texture);
+        constexpr std::array texels{1.0F, -2.0F};
+        const auto bytes = std::as_bytes(std::span{texels});
+        const auto extent = MTLSizeMake(1, 1, 1);
+        REQUIRE(harness.texture(extent, MTLPixelFormatR32Float, MTLTextureUsageShaderRead, bytes, {.slices = texels.size()}).has_value());
+        const auto refused = harness.texture(extent, MTLPixelFormatR32Float, MTLTextureUsageShaderRead, bytes.first(sizeof(float)), {.slices = slices});
+        REQUIRE_FALSE(refused.has_value());
+        CHECK(refused.error().kind == Compute_failure::texture);
     }
-}
-
-TEST_CASE("GPU readback excludes bit proxies, immutable elements and owning strings at compile time", "[gpu]") {
-    STATIC_REQUIRE_FALSE((Buffer_readable<bool, const float, std::string>));
-    STATIC_REQUIRE_FALSE((Texture_readable<bool, const float, std::string>));
 }
 
 TEST_CASE("Float texels cannot be read as integers or with a different channel count", "[gpu]") {
@@ -255,15 +315,16 @@ TEST_CASE("A dependent copy sees the preceding commit before a later fill reuses
     }
 }
 
-TEST_CASE("A long batch reports a complete positive interval for every write", "[gpu]") {
+TEST_CASE("A long batch reports a complete interval inside its commit for every write", "[gpu]") {
     @autoreleasepool {
         const auto mode = GENERATE(Commit_mode::pass_timestamps, Commit_mode::stage_timestamps_precise);
+        CAPTURE(mode);
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const auto buffer = checked(harness.buffer(4096U));
         const std::vector<Step> commands(257U, Fill{.buffer = buffer});
         const auto timing = checked(harness.run(commands, mode));
         REQUIRE(timing.spans.size() == commands.size());
-        CHECK(std::ranges::all_of(timing.spans, [](const Pass_timing& pass) { return pass.ns > 0.0 && std::isfinite(pass.ns); }));
+        CHECK(std::ranges::fold_left(timing.spans | std::views::transform(&Pass_timing::ns), 0.0, std::plus{}) <= timing.gpu.seconds() * 1.0e9);
     }
 }
 

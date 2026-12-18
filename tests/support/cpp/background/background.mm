@@ -236,7 +236,8 @@ auto hide_document(NSWindow* window, std::invocable<NSWindowOrderingMode, NSInte
         window.ignoresMouseEvents = YES;
         std::invoke(order, NSWindowBelow, 0);
     };
-    [window isKindOfClass:MRDocumentWindow.class] ? conceal() : void();
+    constexpr auto skip = [] static noexcept {};
+    [window isKindOfClass:MRDocumentWindow.class] ? conceal() : skip();
 }
 
 auto document_class(NSString* type) -> Class {

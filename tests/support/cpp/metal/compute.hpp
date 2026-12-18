@@ -55,6 +55,11 @@ struct Texture_binding {
     id<MTLTexture> _Nullable texture;
 };
 
+struct Threadgroup_memory {
+    NSUInteger index{};
+    NSUInteger length{};
+};
+
 struct Texture_layout {
     NSUInteger bytes_per_row{};
     std::optional<NSUInteger> slices{};
@@ -76,6 +81,7 @@ struct Dispatch {
     MTLSize grid{};
     std::vector<Buffer_binding> buffers{};
     std::vector<Texture_binding> textures{};
+    std::vector<Threadgroup_memory> threadgroup_memory{};
     std::optional<MTLSize> threadgroup{};
     std::vector<id<MTLAllocation>> indirect_resources{};
     std::vector<Function_constant> constants{};
