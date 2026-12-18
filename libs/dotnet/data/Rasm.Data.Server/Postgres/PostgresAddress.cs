@@ -73,6 +73,7 @@ public sealed record PostgresLimits {
 }
 
 public sealed record PostgresAddress(PostgresConnections Connections) : StoreAddress {
+    private const int MinimumServerMajor = 19;
 
     // --- [STORE]
 
@@ -104,9 +105,18 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
         defaults.ApplicationName = $"{DatabaseSchema} {access}";
         NpgsqlDataSourceBuilder builder = new($"{defaults.ConnectionString};{connection}");
         _ = builder.UseNodaTime().UseVector();
+        _ = builder.UsePhysicalConnectionInitializer(RequireSupportedConnection, static connection => {
+            RequireSupportedConnection(connection);
+            return Task.CompletedTask;
+        });
         _ = Loggers.Iter(loggers => builder.UseLoggerFactory(loggers));
         return JsonOptions.Fold(builder, static (held, options) => held.ConfigureJsonOptions(options)).Build();
     }
+
+    public static Fin<Unit> ValidateServerVersion(Version actual)
+        => Fault.Unless(actual.Major >= MinimumServerMajor, DataReason.Unsupported, (ServerVersion: actual, MinimumMajor: MinimumServerMajor));
+
+    private static void RequireSupportedConnection(NpgsqlConnection connection) => _ = ValidateServerVersion(connection.PostgreSqlVersion).ThrowIfFail();
 
     public static Operation<Option<TState>> Aggregate<TState>(StreamKey stream, Option<long> atVersion = default) where TState : class
         => Operation.For<PostgresInterpreter, Option<TState>>(Replay.Idempotent, (postgres, scope) => postgres.Evented(
@@ -361,7 +371,13 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
 
     public ValueTask DisposeAsync() => new(Close.RunAsync().AsTask());
 
-    internal IO<Unit> Reloaded() => Seq(Direct, Pooled, Read).Distinct().MapM(static source => IO.liftAsync(env => source.ReloadTypesAsync(env.Token).ToUnit())).Map(static _ => unit);
+    internal static IO<NpgsqlConnection> Opened(NpgsqlDataSource source)
+        => IO.liftVAsync(env => source.OpenConnectionAsync(env.Token)).Transferring(connection =>
+            IO.lift(PostgresAddress.ValidateServerVersion(connection.PostgreSqlVersion)).Map(_ => connection));
+
+    internal IO<Unit> Reloaded()
+        => Seq(Direct, Pooled, Read).Distinct().MapM(static source => Opened(source)
+            .Using(static connection => IO.liftAsync(env => connection.ReloadTypesAsync(env.Token).ToUnit()))).Map(unit);
 
     private static NpgsqlDataSource Targeted(NpgsqlDataSource source, TargetSessionAttributes session) => source is NpgsqlMultiHostDataSource hosts ? hosts.WithTargetSession(session) : source;
 

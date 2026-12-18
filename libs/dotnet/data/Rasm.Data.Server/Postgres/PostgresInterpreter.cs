@@ -78,7 +78,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false)))
                 .Using(db => body(connection, db)));
 
-    private IO<NpgsqlConnection> Connection(SqlAccess access) => IO.liftVAsync(env => Sources[access].OpenConnectionAsync(env.Token));
+    private IO<NpgsqlConnection> Connection(SqlAccess access) => PostgresSources.Opened(Sources[access]);
 
     private IO<T> Transacted<T>(NpgsqlConnection connection, IsolationLevel level, NpgsqlTransactionOptions options, Func<DataConnection, IO<T>> body)
         => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(transaction =>
@@ -457,11 +457,13 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 .Map(channel => notice with { Channel = channel }));
 
         return Sources.Address.Connections.Subscriber($"{Sources.Address.DatabaseSchema} {subscriber}")
-            .Map(settings => prepared.Bind(slot => IO.lift(() => new LogicalReplicationConnection(settings) { WalReceiverStatusInterval = TimeSpan.FromSeconds(1) })
+            .Map(settings => IO.lift(() => new LogicalReplicationConnection(settings) { WalReceiverStatusInterval = TimeSpan.FromSeconds(1) })
                 .Transferring(connection =>
                     from opened in IO.liftAsync(env => connection.Open(env.Token).ToUnit())
+                    from supported in IO.lift(PostgresAddress.ValidateServerVersion(connection.PostgreSqlVersion))
+                    from slot in prepared
                     from token in IO.token
-                    select new PostgresFeed(connection, publication, slot, token))))
+                    select new PostgresFeed(connection, publication, slot, token)))
             .Map(connect => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
                 .liftIO<IO, Ref<Option<PostgresFeed>>>(PostgresFeed.Held)
                 .Bind(open => SourceT.foreverM(PostgresFeed.Next(open, connect).MapFail(Faulted).Map(Routed))
@@ -520,15 +522,15 @@ internal sealed class PostgresListener : IAsyncDisposable {
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly IO<Instant> _now;
-    private readonly Action<string> _raise = static _ => { };
-    private readonly LanguageExt.Event<string> _notices;
+    private readonly Action<Fin<string>> _raise = static _ => { };
+    private readonly LanguageExt.Event<Fin<string>> _notices;
     private readonly Microsoft.VisualStudio.Threading.AsyncLazy<Unit> _listening;
 
     internal PostgresListener(NpgsqlDataSource direct, string channel, IO<Instant> now) {
         _now = now;
-        _notices = new LanguageExt.Event<string>(ref _raise);
+        _notices = new LanguageExt.Event<Fin<string>>(ref _raise);
         _listening = new Microsoft.VisualStudio.Threading.AsyncLazy<Unit>(
-            () => IO.liftVAsync(env => direct.OpenConnectionAsync(env.Token)).Using(connection =>
+            () => PostgresSources.Opened(direct).Using(connection =>
                     from heard in IO.lift(() => connection.Notification += (_, notice) => _raise(notice.Payload))
                     from listened in IO.lift(() => new NpgsqlCommand($"LISTEN {PostgresSources.Quote(channel)}", connection))
                         .Using(command => IO.liftAsync(env => command.ExecuteNonQueryAsync(env.Token)))
@@ -536,7 +538,12 @@ internal sealed class PostgresListener : IAsyncDisposable {
                     from missed in unless(first, IO.lift(() => _raise(""))).As()
                     from waited in IO.liftAsync(env => connection.WaitAsync(env.Token).ToUnit()).Repeat(Schedule.Forever)
                     select unit)
-                .RetryWhile(Reconnecting, static error => !error.Is(Errors.Cancelled))
+                .RetryWhile(Reconnecting, static error => !error.Is(Errors.Cancelled) && !DataReason.Unsupported.IsCauseOf(error))
+                .IfFail(error => IO.lift(() => {
+                    _ = _ready.TrySetException(error.ToException());
+                    _raise(error);
+                    return unit;
+                }))
                 .RunAsync(_stop.Token)
                 .AsTask(),
             joinableTaskFactory: null);
@@ -554,13 +561,16 @@ internal sealed class PostgresListener : IAsyncDisposable {
 
     internal Source<ChangeNotice> Heard(string channel, Option<string> prefix)
         => new Source<ChangeNotice>(SourceT
-                .liftIO<IO, Source<string>>(
+                .liftIO<IO, Source<Fin<string>>>(
                     from notices in _notices.Subscribe()
                     from started in IO.lift(() => ignore(_listening.GetValueAsync(_stop.Token)))
                     from ready in IO.liftAsync(env => _ready.Task.WaitAsync(env.Token).ToUnit())
-                    select Source.pure("") + notices)
+                    select Source.pure<Fin<string>>("") + notices)
                 .Bind(static notices => notices.runSource)
-                .Bind(payload => _now.Map(at => Read(payload, at))))
+                .Bind(notice =>
+                    from payload in IO.lift(notice)
+                    from at in _now
+                    select Read(payload, at)))
             .Filter(notice => (notice.Channel.Length is 0 || string.Equals(notice.Channel, channel, StringComparison.Ordinal)) && notice.Matches(prefix))
             .Map(notice => notice with { Channel = channel });
 
