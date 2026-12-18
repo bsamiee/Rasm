@@ -255,8 +255,8 @@ internal static class Statistics {
     private static IO<Unit> Clip(Target target, Measurement.Clipping clipping)
         => (from below in target.Scratch
             from above in target.Scratch
-            from lowered in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.Low, above = false.Flag }, below, [target.Source])
-            from raised in target.Scope.Dispatch(new Clipping_samples { level = clipping.Levels.High, above = true.Flag }, above, [target.Source])
+            from lowered in target.Scope.Dispatch(Parameters.Of(new Clipping_samples { level = clipping.Levels.Low, above = false.Flag }).Called("clipping_tallies"), below, [target.Source])
+            from raised in target.Scope.Dispatch(Parameters.Of(new Clipping_samples { level = clipping.Levels.High, above = true.Flag }).Called("clipping_tallies"), above, [target.Source])
             from counted in Tabled(target.Scope, [(below, Whole(target.Extent)), (above, Whole(target.Extent))])
             from placed in target.Scope.Copy(target.Destination, counted)
             select placed).Bracket();
@@ -429,7 +429,7 @@ internal static class Statistics {
             Measurement.Metering metering => Counted(texels.Span[0, 0], metering.Meter).Map(static MeasuredValue (texel) =>
                 new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
             Measurement.Scope scope => Planes(texels, scope.Kind.Planes).Map(static MeasuredValue (planes) => new MeasuredValue.Counts(planes)),
-            Measurement.Clipping => new MeasuredValue.Clipped(Channels(texels.Span[0, 0]), Channels(texels.Span[0, 1])),
+            Measurement.Clipping => Clipping(texels.Span[0, 0], texels.Span[0, 1]),
             Measurement.Palette palette => PaletteEntry.Merge(Entries(texels, 0), palette.Working) switch {
                 { IsEmpty: true } => Fault.Of(ImagingReason.NoSamples, (palette.Size, palette.Region)),
                 var entries => new MeasuredValue.Palette(entries),
@@ -466,7 +466,12 @@ internal static class Statistics {
 
     private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, subject).Map(_ => texel);
 
-    private static ImmutableArray<int> Channels(Vector4 counts) => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
+    private static MeasuredValue.Clipped Clipping(Vector4 below, Vector4 above) {
+        static int Count(float value) => int.CreateSaturating(float.Round(value, MidpointRounding.ToEven));
+        return new MeasuredValue.Clipped([Count(below.X), Count(below.Y), Count(below.Z)], [Count(above.X), Count(above.Y), Count(above.Z)]) {
+            BelowAny = Count(below.W), AboveAny = Count(above.W),
+        };
+    }
 
     private static Fin<Seq<ReadOnlyMemory2D<float>>> Planes(ReadOnlyMemory2D<Vector4> texels, int planes) {
         float[] samples = GC.AllocateUninitializedArray<float>(checked(planes * texels.Height * texels.Width));

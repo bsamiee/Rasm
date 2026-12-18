@@ -24,6 +24,14 @@ auto sampled(const metal::texture2d<float, metal::access::read> source, const Sa
 
 auto chroma(const float3 rgb) -> float { return metal::max3(rgb.r, rgb.g, rgb.b) - metal::min3(rgb.r, rgb.g, rgb.b); }
 
+template <bool Combined>
+auto clipped(const float4 pixel, const Clipping_samples settings) -> float4 {
+    const float4 color = Combined ? unpremultiply_translucent(pixel) : pixel;
+    const bool3 hit = metal::select(color.rgb < settings.level, color.rgb >= settings.level, bool3(settings.above));
+    const bool covered = color.a > 0.0F && (!Combined || present(color));
+    return covered ? float4(float3(hit), float(!Combined || metal::any(hit))) : float4(0.0F);
+}
+
 // --- [SCOPES]
 
 auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
@@ -225,9 +233,14 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     constant Clipping_samples& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const float4 color = source.read(position);
-    const bool3 hit = metal::select(color.rgb < parameters.level, color.rgb >= parameters.level, bool3(parameters.above));
-    output.write(float4(float3(hit), 1.0F) * float(color.a > 0.0F), position);
+    output.write(clipped<false>(source.read(position), parameters), position);
+}
+
+[[kernel]] void clipping_tallies(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    constant Clipping_samples& parameters [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    output.write(clipped<true>(source.read(position), parameters), position);
 }
 
 [[kernel]] void palette_labels(metal::texture2d<float, metal::access::write> output [[texture(0)]],

@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Darkroom.Looks;
@@ -136,7 +137,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                             select Some(opened), IO.pure(Option<GradedFrame>.None), Some(found), final).Map(static value => Some(value)),
                         None: () => IO.pure(held.Filter(static prior => prior.Written.IsNone))))
             from revision in revisions.ValueIO
-            from picture in selected.Traverse(exposure => exposure.Read(revision, stack, shown.Scope)).As()
+            from picture in selected.Traverse(exposure => exposure.Read(revision, stack, shown.Held<PictureTool.Stops>().Map(_ => shown.Scope))).As()
             from tolerances in Tolerances.Read(doc)
             from live in IO.lift(() => Optional(doc.Views.ActiveView)).OnMainThread.Bind(found => found.Traverse(_ => new CameraSource.Port(target).Read(doc)).As())
             let result = picture.IfNone(static () => new PictureReading(None))
@@ -167,15 +168,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         public bool Final => final;
         public Atom<long> Edit { get; } = Atom(0L);
 
-        private readonly Atom<Option<(EffectChain Stack, ScopeKind Scope, PictureReading Picture)>> _grade =
-            Atom(Option<(EffectChain Stack, ScopeKind Scope, PictureReading Picture)>.None);
+        private readonly Atom<Option<(EffectChain Stack, Option<ScopeKind> Scope, PictureReading Picture)>> _grade =
+            Atom(Option<(EffectChain Stack, Option<ScopeKind> Scope, PictureReading Picture)>.None);
         private readonly Atom<Option<(long Edit, DocumentChanges Changes)>> _changes = Atom(Option<(long Edit, DocumentChanges Changes)>.None);
 
-        public IO<PictureReading> Read(long revision, EffectChain stack, ScopeKind scope)
+        public IO<PictureReading> Read(long revision, EffectChain stack, Option<ScopeKind> scope)
             => frame.Match(
                 Some: graded => {
                     IO<PictureReading> reading = _grade.ValueIO.Bind(cached => {
-                        Option<(EffectChain Stack, ScopeKind Scope, PictureReading Picture)> current = cached.Filter(held => held.Picture.Revision == revision);
+                        Option<(EffectChain Stack, Option<ScopeKind> Scope, PictureReading Picture)> current = cached.Filter(held => held.Picture.Revision == revision);
                         IO<PictureReading> rendered = graded.Proxy(RenderPicture.ProxySide, proxy =>
                             current.Map(static held => IO.pure(held.Picture)).IfNone(() => Plain(proxy, new PictureReading(frame) {
                                 Previous = previous, Working = graded.Working, SourceId = id, Revision = revision,
@@ -202,6 +203,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     // --- [MEASUREMENTS]
 
     private static readonly PixelExtent s_grid = PixelExtent.Validated(108, 74).ThrowIfFail();
+    private static readonly ColorEncoding s_linearDisplay = new(ColorEncoding.Srgb.Gamut, new Transfer.Linear());
+    private static readonly float s_labelHeadroom = ScopeKind.Stops.High;
+    private const int ContourInterval = 2;
 
     private static IO<PictureReading> Plain(GradedFrame proxy, PictureReading picture)
         => IO.lift(ScopeKind.Histogram.Scoped(picture.Working)).Bind(histogram => {
@@ -216,23 +220,29 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 }).Bracket();
         });
 
-    private IO<PictureReading> Graded(GradedFrame proxy, EffectChain stack, ScopeKind scope) {
+    private IO<PictureReading> Graded(GradedFrame proxy, EffectChain stack, Option<ScopeKind> scope) {
         Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading> Value)> Select(EffectGraph graph) {
-            PixelPass light = graph.LightStep.Pass;
-            PixelPass.Measured display = new(graph.Root, new Measurement.Tones(s_grid, graph.Context.Working, 0.12f, 0.88f));
-            PixelPass.Measured scene = new(light, new Measurement.Tones(s_grid, Working, 0.12f, 0.88f));
-            PixelPass.Measured clipping = new(graph.Root, new Measurement.Clipping(new LevelRange(0f, 253f / byte.MaxValue)));
-            return from histogram in ScopeKind.Histogram.Scoped(Working)
-                   from plot in Some(scope).Filter(static shown => shown != ScopeKind.Histogram).Traverse(shown => shown.Scoped(Working)).As()
-                   let bars = new PixelPass.Measured(light, new Measurement.Scope(histogram))
-                   let field = plot.Map(kind => new PixelPass.Measured(graph.Root, new Measurement.Scope(kind)))
-                   let requests = Seq(display, scene, clipping, bars).Distinct() + field.ToSeq()
+            (PixelPass light, EffectContext sceneEncoding) = graph.LightStep;
+            PixelPass picture = graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb);
+            PixelPass linear = graph.Root.Converted(graph.Context.Encoding, s_linearDisplay);
+            PixelPass surface = light.Converted(sceneEncoding.Encoding, s_linearDisplay).Exposed(-s_labelHeadroom);
+            PixelPass.Measured display = new(linear, new Measurement.Tones(s_grid, s_linearDisplay.Gamut, 0.12f, 0.88f));
+            PixelPass.Measured scene = new(surface, new Measurement.Tones(s_grid, s_linearDisplay.Gamut, 0f, 1f));
+            PixelPass.Measured clipping = new(picture, new Measurement.Clipping(new LevelRange(float.NegativeInfinity, 253f / byte.MaxValue)));
+            return from histogram in ScopeKind.Histogram.Scoped(s_linearDisplay.Gamut)
+                   from plot in scope.Filter(static shown => shown != ScopeKind.Histogram).Traverse(static shown => shown.Scoped(s_linearDisplay.Gamut)).As()
+                   let bars = new PixelPass.Measured(linear, new Measurement.Scope(histogram))
+                   let field = plot.Map(kind => new PixelPass.Measured(kind switch {
+                       Scope.Histogram or Scope.Chromaticity => linear,
+                       Scope.Waveform or Scope.Vectorscope => picture,
+                   }, new Measurement.Scope(kind)))
+                   let requests = Seq(display) + scope.ToSeq().Bind(_ => Seq(scene, clipping, bars) + field.ToSeq())
                    select (graph.Root, requests, new Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading>(readings => this with {
                        LutOmitted = graph.Omitted.Strict(),
                        Tones = readings.Find(display).Bind(static result => result is MeasuredValue.Tones tones ? Some(tones.Grid) : Option<ToneField.Grid>.None),
-                       Levels = Some(new LevelsReading(Histogram(readings, bars), PlainHistogram,
+                       Levels = scope.Map(_ => new LevelsReading(Histogram(readings, bars), PlainHistogram,
                            readings.Find(clipping).Map(result => result is MeasuredValue.Clipped clipped
-                               ? Fraction.Clamped(clipped.Above.Max() / ((float)proxy.Extent.Width * proxy.Extent.Height)) : Fraction.MinValue).IfNone(Fraction.MinValue),
+                               ? Fraction.Clamped(clipped.AboveAny / ((float)proxy.Extent.Width * proxy.Extent.Height)) : Fraction.MinValue).IfNone(Fraction.MinValue),
                            readings.Find(scene).ToSeq().Bind(static result => result is MeasuredValue.Tones tones ? Labels(tones.Grid) : Seq<(UnitPoint, int)>()),
                            field.Bind(readings.Find).Bind(static result => result is MeasuredValue.Counts counts ? counts.Planes.Last : None)
                                .Bind(static plane => plane.TryGetMemory(out ReadOnlyMemory<float> values)
@@ -250,15 +260,35 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         => new(readings.Find(bars).Bind(static result => result is MeasuredValue.Counts counts ? counts.Planes.Last : None)
             .Bind(static plane => plane.TryGetMemory(out ReadOnlyMemory<float> samples) ? Some(samples) : None).IfNone(ReadOnlyMemory<float>.Empty));
 
-    private static Seq<(UnitPoint At, int Stops)> Labels(ToneField.Grid grid)
-        => toSeq(Enumerable.Range(0, grid.Cells.Length)
-            .Select(index => (At: index, Light: grid.Cells.Span[index]))
-            .Where(static cell => cell.Light.Lightest > 0f)
-            .Select(static cell => (cell.At, Stops: float.Log2((cell.Light.Darkest + cell.Light.Lightest) / (2f * Metering.MiddleGray))))
-            .GroupBy(static cell => 2 * int.Clamp(int.CreateSaturating(float.Round(cell.Stops / 2f, MidpointRounding.ToEven)), -3, 2))
-            .Select(group => (group.MinBy(cell => float.Abs(cell.Stops - group.Key)).At, Stops: group.Key))
-            .Select(cell => (new UnitPoint(Fraction.Clamped((cell.At % grid.Columns + 0.5f) / grid.Columns),
-                Fraction.Clamped((cell.At / grid.Columns + 0.5f) / grid.Rows)), cell.Stops))).Strict();
+    private static Seq<(UnitPoint At, int Stops)> Labels(ToneField.Grid grid) {
+        int low = int.CreateChecked(ScopeKind.Stops.Low) / ContourInterval;
+        int high = int.CreateChecked(ScopeKind.Stops.High) / ContourInterval;
+        float Light(int index) {
+            (float dark, float bright) = grid.Cells.Span[index];
+            return float.Lerp(dark, bright, 0.5f);
+        }
+
+        Vector2 Place(int at) => new((at % grid.Columns + 0.5f) / grid.Columns, (at / grid.Columns + 0.5f) / grid.Rows);
+        int[] steps = [1, grid.Columns];
+        Seq<(float A, float B, Vector2 From, Vector2 To)> edges = toSeq(
+            from at in Enumerable.Range(0, grid.Cells.Length)
+            let across = at % grid.Columns
+            let down = at / grid.Columns
+            where across > 0 && across < grid.Columns - 1 && down > 0 && down < grid.Rows - 1
+            let a = Light(at)
+            from step in steps
+            let b = Light(at + step)
+            where a > 0f && b > 0f && a != b
+            select (A: a, B: b, From: Place(at), To: Place(at + step))).Strict();
+        return toSeq(Enumerable.Range(low + 1, high - low - 1)).Choose(tick => {
+            int stops = tick * ContourInterval;
+            float light = Metering.MiddleGray * float.Exp2(stops - s_labelHeadroom);
+            Vector2 preferred = new(float.Lerp(0.12f, 0.88f, (stops - ScopeKind.Stops.Low) / ScopeKind.Stops.Span), 0.54f);
+            return toSeq(edges.Filter(edge => float.Min(edge.A, edge.B) <= light && float.Max(edge.A, edge.B) > light)
+                .Map(edge => Vector2.Lerp(edge.From, edge.To, (light - edge.A) / (edge.B - edge.A)))
+                .OrderBy(point => Vector2.DistanceSquared(point, preferred))).Head.Map(point => (UnitPoint.Clamped(point), stops));
+        }).Strict();
+    }
 
     // --- [PROJECTION]
 

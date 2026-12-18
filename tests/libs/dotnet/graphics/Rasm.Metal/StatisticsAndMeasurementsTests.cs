@@ -79,10 +79,10 @@ public sealed class StatisticsAndMeasurementsTests {
 
     [Fact]
     public void ClippingIncludesTheHighThresholdAndExcludesTheLowThresholdAndUncoveredPixels() {
-        PixelExtent extent = PixelExtent.Validated(5, 1).ThrowIfFail();
+        PixelExtent extent = PixelExtent.Validated(6, 1).ThrowIfFail();
         Vector4[] pixels = [
             new(0.125f, 0.25f, 0.75f, 1f), new(0.75f, 0.875f, 0.875f, 1f),
-            new(0.4375f, 0.0625f, 0.5f, 0.5f), new(0.5f, 0.125f, 0.5f, 1f), Vector4.Zero,
+            new(0.4375f, 0.0625f, 0.5f, 0.5f), new(0.5f, 0.125f, 0.5f, 1f), new(0.5f, 0.875f, 0.5f, 1f), Vector4.Zero,
         ];
         PixelPass source = TextureSamples.Pass(pixels, extent);
 
@@ -90,7 +90,9 @@ public sealed class StatisticsAndMeasurementsTests {
             PassEncoder.Measure(source, new Measurement.Clipping(new LevelRange(0.25f, 0.75f))).Run());
 
         Assert.Equal([1, 2, 0], [.. measured.Below]);
-        Assert.Equal([2, 1, 3], [.. measured.Above]);
+        Assert.Equal([2, 2, 3], [.. measured.Above]);
+        Assert.Equal(3, measured.BelowAny);
+        Assert.Equal(4, measured.AboveAny);
     }
 
     [Fact]
