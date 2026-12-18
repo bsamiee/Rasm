@@ -8,39 +8,33 @@ internal import WindowServer
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Standing: Sendable {
-    struct Window: Sendable {
-        let number: CGWindowID
-        let owner: pid_t
-        let frame: CGRect
-    }
-
     let pointer: CGPoint?
     let motion: UInt32
     let front: pid_t?
     let keyFocus: pid_t?
-    let stack: [Window]
+    let stack: [WindowRecord]
 
     // --- [QUERIES]
 
     func covered(in after: Self, by target: pid_t) -> [CGWindowID] {
-        let stood: [CGWindowID: Int] = Dictionary(stack.indexed().map { rank, window in (window.number, rank) }) { first, _ in first }
-        let reach = stack.firstIndex { window in window.owner == target } ?? stack.endIndex
-        let risen = after.stack.indexed().filter { _, window in window.owner == target }
-        return after.stack.indexed().compactMap { rank, window in
-            stood[window.number].flatMap { before in
-                let over = risen.contains { above, riser in above < rank && riser.frame.intersects(window.frame) && (stood[riser.number] ?? reach) > before }
-                return window.owner != target && over ? window.number : nil
-            }
-        }
+        let stood: [CGWindowID: Int] = Dictionary(stack.indexed().map { rank, window in (window.id, rank) }) { first, _ in first }
+        let reach = stack.firstIndex { window in window.ownerPID == target } ?? stack.endIndex
+        let risen = after.stack.indexed().filter { _, window in window.ownerPID == target }
+        return after.stack.indexed().filter { rank, window in
+            window.ownerPID != target
+                && stood[window.id].map { before in
+                    risen.contains { above, riser in above < rank && riser.bounds.intersects(window.bounds) && (stood[riser.id] ?? reach) > before }
+                } == true
+        }.map { _, window in window.id }
     }
 
     func raises(in after: Self, by target: pid_t) -> [CGWindowID] {
         let covered = Set(covered(in: after, by: target))
-        return front == after.front ? stack.prefix { window in window.owner == front }.map(\.number).filter(covered.contains).reversed() : []
+        return front == after.front ? stack.prefix { window in window.ownerPID == front }.map(\.id).filter(covered.contains).reversed() : []
     }
 
     func broken(in after: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool) -> [ActionStep.StepOutcome.Disturbance.Invariant] {
-        let frame = { (standing: Self) in aimed.flatMap { number in standing.stack.first { window in window.number == number }?.frame } }
+        let frame = { (standing: Self) in aimed.flatMap { number in standing.stack.first { window in window.id == number }?.bounds } }
         let moved = frame(self).flatMap { was in frame(after).map { now in was.origin != now.origin && was.size == now.size } } == true
         let warped = motion == after.motion && pointer.flatMap { was in after.pointer.map { now in was != now } } == true
         let behind = !consented && front != target
@@ -65,8 +59,7 @@ extension Standing {
         self.init(
             pointer: CGEvent(source: nil)?.location,
             motion: Self.motions.map { type in CGEventSource.counterForEventType(.hidSystemState, eventType: type) }.reduce(0) { total, count in total &+ count }, front: holders.front,
-            keyFocus: holders.keyFocus,
-            stack: ServerConnection.stackedWindows.filter { record in record.level == level }.map { record in Window(number: record.id, owner: record.ownerPID, frame: record.bounds) })
+            keyFocus: holders.keyFocus, stack: ServerConnection.stackedWindows.filter { record in record.level == level })
     }
 
     func repaired(to landed: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool) throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {

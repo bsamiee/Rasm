@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import Testing
+internal import WindowServer
 
 @testable internal import Automation
 
@@ -10,14 +11,14 @@ internal import Testing
 private let owner: pid_t = 10
 private let target: pid_t = 20
 private let bystander: pid_t = 30
-private let document = Standing.Window(number: 1, owner: owner, frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-private let palette = Standing.Window(number: 2, owner: owner, frame: CGRect(x: 900, y: 0, width: 300, height: 300))
-private let inspector = Standing.Window(number: 3, owner: bystander, frame: CGRect(x: 50, y: 50, width: 300, height: 300))
-private let canvas = Standing.Window(number: 4, owner: target, frame: CGRect(x: 100, y: 100, width: 400, height: 300))
-private let backdrop = Standing.Window(number: 5, owner: bystander, frame: CGRect(x: 0, y: 0, width: 2000, height: 1200))
-private let panel = Standing.Window(number: 6, owner: target, frame: CGRect(x: 700, y: 0, width: 300, height: 300))
-private let dragged = Standing.Window(number: 4, owner: target, frame: CGRect(x: 300, y: 220, width: 400, height: 300))
-private let resized = Standing.Window(number: 4, owner: target, frame: CGRect(x: 300, y: 220, width: 640, height: 480))
+private let document = WindowRecord(id: 1, ownerPID: owner, bounds: CGRect(x: 0, y: 0, width: 800, height: 600))
+private let palette = WindowRecord(id: 2, ownerPID: owner, bounds: CGRect(x: 900, y: 0, width: 300, height: 300))
+private let inspector = WindowRecord(id: 3, ownerPID: bystander, bounds: CGRect(x: 50, y: 50, width: 300, height: 300))
+private let canvas = WindowRecord(id: 4, ownerPID: target, bounds: CGRect(x: 100, y: 100, width: 400, height: 300))
+private let backdrop = WindowRecord(id: 5, ownerPID: bystander, bounds: CGRect(x: 0, y: 0, width: 2000, height: 1200))
+private let panel = WindowRecord(id: 6, ownerPID: target, bounds: CGRect(x: 700, y: 0, width: 300, height: 300))
+private let dragged = WindowRecord(id: 4, ownerPID: target, bounds: CGRect(x: 300, y: 220, width: 400, height: 300))
+private let resized = WindowRecord(id: 4, ownerPID: target, bounds: CGRect(x: 300, y: 220, width: 640, height: 480))
 private let resting = [document, palette, inspector, canvas, backdrop]
 private let risen = [canvas, document, palette, inspector, backdrop]
 private let covers: [(before: Standing, after: Standing, covered: Set<CGWindowID>, raises: [CGWindowID])] = [
@@ -39,7 +40,7 @@ private let breaks: [(before: Standing, after: Standing, aimed: CGWindowID?, con
     (standing(resting, front: target, keyFocus: target), standing(risen, front: target, keyFocus: target), 4, false, [])
 ]
 
-private func standing(_ stack: [Standing.Window], front: pid_t = owner, keyFocus: pid_t = owner, pointer: CGPoint = CGPoint(x: 500, y: 400), motion: UInt32 = 7) -> Standing {
+private func standing(_ stack: [WindowRecord], front: pid_t = owner, keyFocus: pid_t = owner, pointer: CGPoint = CGPoint(x: 500, y: 400), motion: UInt32 = 7) -> Standing {
     Standing(pointer: pointer, motion: motion, front: front, keyFocus: keyFocus, stack: stack)
 }
 
