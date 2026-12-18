@@ -88,12 +88,16 @@ extension ActionStep {
                 case .posting(let entry, let inputs, let readBack): try await deliver(inputs, along: entry, readBack, prepared)
                 case .proven(.accepted):
                     switch await Result(catching: { () async throws(AutomationError) in
-                        try await session.next(
-                            { [activation = prepared.activation] change in
-                                await session.evidence(of: change, target: target).map { evidence in
-                                    StepOutcome(proof: .change, activation: activation ?? change[case: \.prompting].flatMap(\.activation), evidence: evidence)
-                                }
-                            }, in: changes, clock: environment.clock, within: environment.policy.inputTiming.settle)
+                        try await settling(
+                            after: { true },
+                            { limit async throws(AutomationError) in
+                                try await session.next(
+                                    { [activation = prepared.activation] change in
+                                        await session.evidence(of: change, target: target).map { evidence in
+                                            StepOutcome(proof: .change, activation: activation ?? change[case: \.prompting].flatMap(\.activation), evidence: evidence)
+                                        }
+                                    }, in: changes, clock: environment.clock, within: limit)
+                            })
                     }) {
                     case .success(let observed): observed ?? StepOutcome(proof: .accepted)
                     case .failure(let failure): refused(failure, .accepted)
@@ -388,6 +392,7 @@ extension ActionStep {
             let clock = environment.clock
             let receipt = Task { await Result { () async throws(AutomationError) -> Bool in try await session.delivered(proving, in: receipts, clock: clock) } }
             defer { receipt.cancel() }
+            let delivered = { @Sendable in await receipt.value[case: \.success] == true }
             func arrived() async -> Result<Bool, AutomationError> {
                 let arrival = await receipt.value
                 received(arrival[case: \.success] == true)
@@ -403,8 +408,9 @@ extension ActionStep {
                 case .failure(let failure): throw failure
                 }
             case .change:
-                let found = try await settling(after: receipt) { limit async throws(AutomationError) in
-                    try await session.next({ (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock, within: limit)
+                let found = try await settling(after: delivered) { limit async throws(AutomationError) in
+                    try await session.next(
+                        { (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock, within: limit)
                 }
                 let unseen: StepOutcome.Proof =
                     switch await arrived() {
@@ -435,7 +441,7 @@ extension ActionStep {
                 let awaited: Result<AttributeValue.Scalar?, AutomationError>? =
                     try await first.states(after, masked: masked, emptyAllowsNewline: true)
                     ? .success(first)
-                    : settling(after: receipt) { limit async throws(AutomationError) in
+                    : settling(after: delivered) { limit async throws(AutomationError) in
                         try await session.next(
                             { (change: InstanceEvent.Change) async -> Result<AttributeValue.Scalar?, AutomationError>? in
                                 switch await session.evidence(of: change, target: target) {
@@ -461,7 +467,7 @@ extension ActionStep {
                 case let value: throw .init(.readBack(value))
                 }
             case .position(let before):
-                let reached: [Double]? = try await settling(after: receipt) { limit async throws(AutomationError) in
+                let reached: [Double]? = try await settling(after: delivered) { limit async throws(AutomationError) in
                     try await Task.withTimeout(limit, clock: clock) { () async throws(AutomationError) -> [Double] in
                         let values = valued ?? session.notices(of: .valueChanged)
                         let position = { @Sendable () async throws(AutomationError) -> [Double] in
@@ -478,16 +484,24 @@ extension ActionStep {
         }
 
         private func settling<Value: Sendable>(
-            after receipt: Task<Result<Bool, AutomationError>, Never>, _ wait: @escaping @Sendable (Duration) async throws(AutomationError) -> Value?
+            after arrived: @escaping @Sendable () async -> Bool, _ wait: @escaping @Sendable (Duration) async throws(AutomationError) -> Value?
         ) async throws(AutomationError) -> Value? {
             let (clock, settle, limit) = (environment.clock, environment.policy.inputTiming.settle, session.policy.messagingTimeout)
             let start = clock.now
-            return try await Task.race({ () async throws(AutomationError) -> Value? in try await wait(limit + settle) }, until: { () async -> Result<Value?, AutomationError>? in
-                let deadline = await receipt.value[case: \.success] == true ? clock.now.advanced(by: settle) : start.advanced(by: limit)
-                return await Result(catching: { () async throws(AutomationError) in
-                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: deadline, tolerance: .zero) })
-                }).map { _ -> Value? in nil }
-            })
+            let changes = await session.messages()
+            return try await Task.race(
+                { () async throws(AutomationError) -> Value? in try await wait(limit + settle) },
+                until: { () async -> Result<Value?, AutomationError>? in
+                    switch await arrived() {
+                    case true:
+                        _ = await changes.debounce(for: settle, clock: clock).first { _ in true }
+                        return .success(nil)
+                    case false:
+                        return await Result(catching: { () async throws(AutomationError) in
+                            try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: start.advanced(by: limit), tolerance: .zero) })
+                        }).map { _ -> Value? in nil }
+                    }
+                })
         }
 
         private func drawn(_ shot: (ref: Int, first: CGImage, second: CGImage)) async throws(AutomationError) -> StepOutcome.Evidence? {

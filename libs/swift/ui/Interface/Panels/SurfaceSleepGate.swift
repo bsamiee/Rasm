@@ -29,26 +29,18 @@ struct SurfaceSleepState: Equatable, Sendable {
     private(set) var state: SurfaceSleepState {
         didSet {
             let updated = state.activity
-            switch updated == activity {
-            case true: break
-            case false:
-                activity = updated
-                broadcast.yield(updated)
-            }
+            updated == oldValue.activity ? () : broadcast.yield(updated)
         }
     }
 
-    private(set) var activity: RenderActivity
+    var activity: RenderActivity { state.activity }
     private(set) var lastPowerError: HostError?
 
     @ObservationIgnored private var broadcast = Broadcast<RenderActivity>()
     private var monitorTask: Task<Void, Never>?
     private var observation: WindowObservation?
 
-    init(initialState: SurfaceSleepState = .awake) {
-        state = initialState
-        activity = initialState.activity
-    }
+    init(initialState: SurfaceSleepState = .awake) { state = initialState }
 
     isolated deinit { performTeardown() }
 

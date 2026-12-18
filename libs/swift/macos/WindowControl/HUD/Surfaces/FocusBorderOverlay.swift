@@ -119,7 +119,6 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     private var target: (window: WindowSnapshot, connection: ServerConnection?, accent: PerceptualColor?)?
     private var appearanceObservers: [NotificationCenter.ObservationToken] = []
 
-
     init(
         configuration: FocusBorderConfiguration = FocusBorderConfiguration(), capabilities: Set<OverlayCapability> = OverlaySurface.capabilities,
         makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
