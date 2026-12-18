@@ -33,8 +33,7 @@ public closed record MeshForm : IOperation<Plane, Shapes<Mesh>> {
     // --- [FORMS]
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Plane frame) {
-        IO<Mesh> Make<T>(T shape, Func<T, bool> valid, Func<T, Mesh?> create)
-            => IO.lift(Fault.Unless(valid(shape), RhinoReason.OutOfRange, this)).Bind(_ => Calls.Of(() => create(shape)));
+        IO<Mesh> Make<T>(T shape, Func<T, bool> valid, Func<T, Mesh?> create) => IO.lift(Fault.Unless(valid(shape), RhinoReason.OutOfRange, this)).Bind(_ => Calls.Of(() => create(shape)));
 
         IO<Mesh> Sphere(Spherical sphere, Func<Sphere, IO<Mesh>> create) => IO.lift(() => sphere.Tiling.On(frame, sphere.Radius)).Bind(create);
 
@@ -149,8 +148,7 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
                 ? Fin.Succ(outline)
                 : Fault.Of(RhinoReason.Invalid, curve.ObjectType, index));
 
-        static Fin<Seq<Curve>> Closed(Seq<Curve> holes)
-            => Calls.Each(holes, static (hole, index) => hole.IsClosed ? Fin.Succ(hole) : Fault.Of(RhinoReason.Invalid, hole.ObjectType, index));
+        static Fin<Seq<Curve>> Closed(Seq<Curve> holes) => Calls.Each(holes, static (hole, index) => hole.IsClosed ? Fin.Succ(hole) : Fault.Of(RhinoReason.Invalid, hole.ObjectType, index));
 
         return Calls.OnGeometry(inputs, this switch {
             Polygon => IO.lift(Polylines).Bind(outlines => Each(outlines, Mesh.CreateFromClosedPolyline)),

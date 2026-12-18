@@ -1,4 +1,3 @@
-using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Planar;
 using Xunit;
@@ -26,26 +25,25 @@ public sealed class PlanarRegionTests {
 
     // --- [PLANAR_TOLERANCE]
 
-    [Fact]
-    public Task APointWithinThePlaneToleranceProjectsOntoThePlane()
-        => Gen.Bool.Select(Gen.Int[2, 10]).SampleAsync(static async (positive, factor) => {
-            (Point3d planar, PlanarSubject input) = Offset(positive, 1d / factor);
-            Fin<PlanarEnclosure> result = await RhinoHost.RunSafeAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input));
-            RhinoHost.PointsClose(planar, Assert.IsType<PlanarEnclosure.Single>(result.ThrowIfFail()).Location, ModelGrid.Model.Absolute);
-        }, iter: 12);
+    [Theory]
+    [InlineData(-1d)]
+    [InlineData(-0.5d)]
+    [InlineData(0.5d)]
+    [InlineData(1d)]
+    public async Task APointWithinThePlaneToleranceProjectsOntoThePlane(double factor) {
+        PlanarSubject input = new(Plane.WorldYZ) { Points = [new(factor * ModelGrid.Model.Absolute, 7, -3)] };
+        PlanarEnclosure enclosure = await RhinoHost.RunAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input));
+        Assert.Equal(new Point3d(0, 7, -3), Assert.IsType<PlanarEnclosure.Single>(enclosure).Location);
+    }
 
-    [Fact]
-    public Task APointBeyondThePlaneToleranceIdentifiesItsInput()
-        => Gen.Bool.Select(Gen.Int[2, 10]).SampleAsync(static async (positive, factor) => {
-            (_, PlanarSubject input) = Offset(positive, factor);
-            Fin<PlanarEnclosure> result = await RhinoHost.RunSafeAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input));
-            Assert.Equal(Some(1), Expect.FailedReason(result, RhinoReason.OutOfRange).Index);
-        }, iter: 12);
-
-    private static (Point3d Planar, PlanarSubject Input) Offset(bool positive, double tolerances) {
-        Plane plane = new(new Point3d(5, -7, 3), Vector3d.YAxis, Vector3d.ZAxis);
-        Point3d planar = plane.PointAt(7d, -3d);
-        double offset = (positive ? 1d : -1d) * ModelGrid.Model.Absolute * tolerances;
-        return (planar, new PlanarSubject(plane) { Points = [planar, planar + offset * plane.ZAxis] });
+    [Theory]
+    [InlineData(-1d)]
+    [InlineData(1d)]
+    public async Task APointBeyondThePlaneToleranceIdentifiesItsInput(double sign) {
+        double offset = sign * double.BitIncrement(ModelGrid.Model.Absolute);
+        PlanarSubject input = new(Plane.WorldYZ) { Points = [Point3d.Origin, new(offset, 7, -3)] };
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input), RhinoReason.OutOfRange);
+        Assert.Equal(Some(1), fault.Index);
+        Assert.Equal(offset, fault.Subject);
     }
 }

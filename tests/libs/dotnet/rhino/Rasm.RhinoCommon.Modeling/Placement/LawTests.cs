@@ -9,13 +9,14 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class LawTests {
+
     // --- [KEYS]
 
     [Fact]
     public void UnsortedMonotoneKeysInterpolateWithoutOvershootOrReversal()
         => Gen.Double[0.05d, 0.25d].Select(Gen.Double[0.65d, 0.95d], Gen.Int[2, 50], Gen.Int[51, 55], Gen.Bool)
             .Sample(static (early, late, low, high, increasing) => {
-                int sign = increasing ? 1 : -1;
+                double sign = increasing ? 1d : -1d;
                 Law law = Law.Through.Validated([(late, sign * high), (0d, 0d), (1d, sign * 100d), (early, sign * low)]).ThrowIfFail();
                 (double At, double Value)[] sorted = [(0d, 0d), (early, low), (late, high), (1d, 100d)];
 
@@ -38,10 +39,14 @@ public sealed class LawTests {
     [InlineData(double.PositiveInfinity, false)]
     [InlineData(double.NegativeInfinity, true)]
     [InlineData(double.NaN, true)]
-    public void ANonFiniteKeyReportsItsOriginalIndex(double invalid, bool ordinate) {
-        Seq<(double At, double Value)> keys = [(1d, 2d), ordinate ? (0.5d, invalid) : (invalid, 0.5d), (0d, 1d)];
+    [InlineData(RhinoMath.UnsetValue, false)]
+    [InlineData(RhinoMath.UnsetValue, true)]
+    public void AnInvalidKeyReportsItsOriginalIndex(double invalid, bool ordinate) {
+        Seq<(double At, double Value)> keys = [(1d, 2d), ordinate ? (0d, invalid) : (invalid, 0.5d), (0.5d, 1d)];
 
-        Assert.Equal(Some(1), Expect.FailedReason(Law.Through.Validated(keys), RhinoReason.OutOfRange).Index);
+        Fault<RhinoReason> fault = Expect.FailedReason(Law.Through.Validated(keys), RhinoReason.OutOfRange);
+        Assert.Equal(Some(1), fault.Index);
+        Assert.Equal(keys[1], Assert.IsType<(double, double)>(fault.Subject));
     }
 
     // --- [PLACEMENT]

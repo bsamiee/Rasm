@@ -25,19 +25,29 @@ public sealed class MeshEditTests {
 
     // --- [PATCHES]
 
-    [Fact]
-    public Task AFacePatchNamesTheInvalidVertexPick()
-        => Gen.OneOf((ComponentIndexType.MeshFace, 0, RhinoReason.Mismatched),
-                (ComponentIndexType.MeshTopologyEdge, 1, RhinoReason.Mismatched),
-                (ComponentIndexType.MeshVertex, -1, RhinoReason.OutOfRange),
-                (ComponentIndexType.MeshVertex, 4, RhinoReason.OutOfRange))
-            .SampleAsync(static async pick => {
-                using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
-                (ComponentIndexType kind, int index, RhinoReason reason) = pick;
-                FacePatch patch = new FacePatch.ThreeVertices(new(ComponentIndexType.MeshVertex, 0), new(kind, index), new(ComponentIndexType.MeshVertex, 3));
-                Fault<RhinoReason> fault = await Expect.FailReasonAsync(new MeshEdit.Patch(patch).Stepped(ModelGrid.Model).Run(sheet), reason);
-                Assert.Equal(Some(1), fault.Index);
-            }, iter: 24);
+    [Theory]
+    [InlineData(ComponentIndexType.MeshFace, 0)]
+    [InlineData(ComponentIndexType.MeshTopologyEdge, 1)]
+    [InlineData(ComponentIndexType.MeshVertex, -1)]
+    [InlineData(ComponentIndexType.MeshVertex, 4)]
+    public async Task AFacePatchNamesTheInvalidVertexPick(ComponentIndexType kind, int index) {
+        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
+        FacePatch patch = new FacePatch.ThreeVertices(new(ComponentIndexType.MeshVertex, 0), new(kind, index), new(ComponentIndexType.MeshVertex, 3));
+        RhinoReason reason = kind is ComponentIndexType.MeshVertex ? RhinoReason.OutOfRange : RhinoReason.Mismatched;
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(new MeshEdit.Patch(patch).Stepped(ModelGrid.Model).Run(sheet), reason);
+        Assert.Equal(Some(1), fault.Index);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DuplicatePicksPreserveTheInvalidDeletionIndex(bool ngon) {
+        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 2, 1);
+        Assert.Equal(1, sheet.Ngons.AddPlanarNgons(ModelGrid.Model.Absolute));
+        MeshEdit remove = ngon ? new MeshEdit.RemoveNgons { Ngons = [0, 0, 1] } : new MeshEdit.DeleteFaces([0, 0, 2]);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(remove.Stepped(ModelGrid.Model).Run(sheet), RhinoReason.OutOfRange);
+        Assert.Equal(Some(2), fault.Index);
+    }
 
     [Fact]
     public async Task ThreeVertexPatchClosesTheOneMissingTetrahedralFace() {
@@ -61,24 +71,29 @@ public sealed class MeshEditTests {
             using Mesh refined = await RhinoHost.RunAsync(new MeshEdit.Refine(new Refinement.Loop(LoopFormula.Loop), level) {
                 NakedEdges = CreaseEdges.NakedFixed,
             }.Run(ModelGrid.Model, input).Bind(static made => made.Only));
-            Polyline boundary = Assert.Single(refined.GetNakedEdges());
+            Polyline boundary = Assert.Single(Assert.IsType<Polyline[]>(refined.GetNakedEdges()));
             Assert.Equal(width + height + double.Hypot(width, height), boundary.Length, ModelGrid.Model.Absolute);
             Assert.All(corners, point => Assert.Contains(point, boundary));
             Assert.Equal(1 << (2 * level), refined.Faces.TriangleCount);
         }, iter: 16);
 
-    [Fact]
-    public async Task FixedLoopRefinementKeepsDoublePrecisionBoundaryVerticesExact() {
-        double offset = 1 << 24;
-        Point3d[] corners = [new(offset + 1d, 0, 0), new(offset + 5d, 0, 0), new(offset + 1d, 3, 0)];
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FixedRefinementKeepsDoublePrecisionCornersAndEdgeMidpointsExact(bool loop) {
+        const double X = (1 << 24) + 1d;
+        Point3d[] corners = [new(X, 0, 0), new(X + 4, 0, 0), new(X, 3, 0)];
         using Mesh input = WithFaces(corners, [new MeshFace(0, 1, 2)]);
         input.Vertices.UseDoublePrecisionVertices = true;
         Assert.All(corners, (corner, index) => Assert.True(input.Vertices.SetVertex(index, corner)));
-        Assert.All(corners, (corner, index) => Assert.Equal(corner, input.Vertices.Point3dAt(index)));
-        using Mesh refined = await RhinoHost.RunAsync(new MeshEdit.Refine(new Refinement.Loop(LoopFormula.Loop), 1) {
+        Assert.Equal(corners, input.Vertices.ToPoint3dArray());
+        Refinement scheme = loop ? new Refinement.Loop(LoopFormula.Loop) : new Refinement.CatmullClark();
+        using Mesh refined = await RhinoHost.RunAsync(new MeshEdit.Refine(scheme, 1) {
             NakedEdges = CreaseEdges.NakedFixed,
         }.Run(ModelGrid.Model, input).Bind(static made => made.Only));
-        Assert.All(corners, (corner, index) => Assert.Equal(corner, refined.Vertices.Point3dAt(index)));
+        Point3d[] boundary = [.. corners, new(X + 2, 0, 0), new(X + 2, 1.5, 0), new(X, 1.5, 0)];
+        bool[] naked = refined.GetNakedEdgePointStatus();
+        Assert.Equal(boundary.Order(), refined.Vertices.ToPoint3dArray().Where((_, index) => naked[index]).Order());
     }
 
     // --- [FACE_GEOMETRY]

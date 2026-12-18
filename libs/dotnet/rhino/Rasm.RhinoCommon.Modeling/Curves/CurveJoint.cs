@@ -10,8 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 public sealed record CurvePick(Curve Curve, double Parameter) {
     public bool Reversed { get; init; }
 
-    public CurveEnd Nearest
-        => Curve.GetLength(new Interval(Curve.Domain.T0, Parameter)) <= Curve.GetLength(new Interval(Parameter, Curve.Domain.T1)) ? CurveEnd.Start : CurveEnd.End;
+    public CurveEnd Nearest => Curve.GetLength(new Interval(Curve.Domain.T0, Parameter)) <= Curve.GetLength(new Interval(Parameter, Curve.Domain.T1)) ? CurveEnd.Start : CurveEnd.End;
 
     internal CurveEnd End => (Nearest is CurveEnd.Start) != Reversed ? CurveEnd.Start : CurveEnd.End;
 
@@ -93,12 +92,15 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
         return Calls.OnGeometry(picks.Map(static GeometryBase (pick) => pick.Curve),
             IO.lift(() => Calls.Each(picks, static (pick, index) =>
                 Fault.Unless(pick.Curve.Domain.IncludesParameter(pick.Parameter), RhinoReason.OutOfRange, pick.Parameter, index)))
-            .Bind<Seq<Curve>>(_ => this switch {
-                Blend { First: var first, Second: var second, Bulges.IsSome: true } when first != second => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (first, second))),
+            .Bind(_ => this switch {
+                Blend { First: var first, Second: var second, Bulges.IsSome: true }
+                    when first != second || first is not (BlendContinuity.Position or BlendContinuity.Tangency or BlendContinuity.Curvature) =>
+                    IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (first, second))),
+                Blend { First: BlendContinuity.Position, Bulges.IsSome: true } => Calls.Many<Curve>(() => [new LineCurve(subject.First.Point, subject.Second.Point)]),
                 Blend { First: var first, Second: var second, Bulges: var bulges } => bulges.Match(
                     Some: bulge =>
-                        (from ending in Scopes.Acquired(Picked(subject.First, subject.First.End is CurveEnd.Start))
-                         from starting in Scopes.Acquired(Picked(subject.Second, subject.Second.End is CurveEnd.End))
+                        (from ending in Picked(subject.First, CurveEnd.End)
+                         from starting in Picked(subject.Second, CurveEnd.Start)
                          from blend in Calls.Of(() => Curve.CreateBlendCurve(ending, starting, first, bulge.First, bulge.Second))
                          select Seq(blend)).Bracket(),
                     None: () => Calls.Many<Curve>(() => [Curve.CreateBlendCurve(
@@ -144,9 +146,10 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
             }).Map(static curves => new Shapes<Curve>(curves)));
     }
 
-    private static IO<Curve> Picked(CurvePick pick, bool reverse)
-        => Scopes.Transfer(Calls.Of(() => pick.Curve.Trim(pick.End is CurveEnd.Start
-                ? new Interval(pick.Parameter, pick.Curve.Domain.T1)
-                : new Interval(pick.Curve.Domain.T0, pick.Parameter))),
-            piece => when(reverse, Calls.Accepted(piece.Reverse)).As().Map(_ => piece));
+    private static IO<Curve> Picked(CurvePick pick, CurveEnd at)
+        => from end in IO.lift(() => pick.End)
+           let span = end is CurveEnd.Start ? new Interval(pick.Parameter, pick.Curve.Domain.T1) : new Interval(pick.Curve.Domain.T0, pick.Parameter)
+           from piece in Scopes.Acquired(Calls.Of(() => pick.Curve.Trim(span)))
+           from directed in when(end != at, Calls.Accepted(piece.Reverse)).As()
+           select piece;
 }

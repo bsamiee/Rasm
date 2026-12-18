@@ -56,7 +56,8 @@ public closed record Closest {
     [SupportedOSPlatform("macos")]
     private unsafe Fin<Option<ClosestPair>> Measured(Mesh first, Mesh second, bool threaded)
         => Native.Value<rhino_mesh_proximity>((first.ObjectType, second.ObjectType), pair => ModelingNative.rhino_closest_points_read(
-                (void*)Interop.NativeGeometryConstPointer(first), (void*)Interop.NativeGeometryConstPointer(second), Conversions.Unset(Within.Filter(double.IsFinite)), threaded, pair), first, second)
+                (void*)Interop.NativeGeometryConstPointer(first), (void*)Interop.NativeGeometryConstPointer(second),
+                Conversions.Unset(Within.Filter(double.IsFinite)), threaded, pair), first, second)
             .Found
             .Map(found => found.Map(pair => new ClosestPair(Located(first, pair.a), Located(second, pair.b), pair.a.point.DistanceTo(pair.b.point))));
 
@@ -78,7 +79,8 @@ public closed record Closest {
     private static Fin<Option<ClosestPoint>> Reached(GeometryBase subject, Point3d point, double reach)
         => subject switch {
             Curve curve => curve.ClosestPoint(point, out double t, reach) && curve.PointAt(t) is var at
-                ? Some(new ClosestPoint(at, curve is PolyCurve polycurve ? Some(new ComponentIndex(ComponentIndexType.PolycurveSegment, polycurve.SegmentIndex(t))) : None, [t], Some(curve.TangentAt(t))))
+                ? Some(new ClosestPoint(at, curve is PolyCurve polycurve ? Some(new ComponentIndex(ComponentIndexType.PolycurveSegment, polycurve.SegmentIndex(t))) : None,
+                    [t], Some(curve.TangentAt(t))))
                 : None,
             BrepFace face => face.ClosestPointOnFace(point, out double u, out double v, reach) && face.PointAt(u, v) is var at
                 ? Some(new ClosestPoint(at, Some(new ComponentIndex(ComponentIndexType.BrepFace, face.FaceIndex)), [u, v], Conversions.Present(face.NormalAt(u, v))))
@@ -102,7 +104,8 @@ public closed record Closest {
                 : None,
             Point held => Some(new ClosestPoint(held.Location, None, [], None)),
             PointCloud cloud => Conversions.Present(cloud.ClosestPoint(point)).Map(index => new ClosestPoint(
-                cloud.PointAt(index), Some(new ComponentIndex(ComponentIndexType.PointCloudPoint, index)), [], cloud.ContainsNormals ? Conversions.Present(cloud[index].Normal) : None)),
+                cloud.PointAt(index), Some(new ComponentIndex(ComponentIndexType.PointCloudPoint, index)), [],
+                cloud.ContainsNormals ? Conversions.Present(cloud[index].Normal) : None)),
             _ => Fault.Of(RhinoReason.Mismatched, subject.ObjectType),
         };
 
@@ -119,25 +122,20 @@ public closed record Closest {
 
 public closed record Interior {
     public sealed record Solid : Interior {
-        private Solid(Brep brep) => (Brep, Extent) = (brep, brep.GetBoundingBox(accurate: false));
+        private Solid(Brep brep) => Brep = brep;
 
         public Brep Brep { get; }
-
-        internal BoundingBox Extent { get; }
 
         [MethodShape]
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
 
-        public static IO<Solid> Validated(SubD subd, SubDToBrepOptions options)
-            => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).BracketFail();
+        public static IO<Solid> Validated(SubD subd, SubDToBrepOptions options) => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).BracketFail();
     }
 
     public sealed record Closed : Interior {
-        private Closed(Mesh mesh) => (Mesh, Extent) = (mesh, mesh.GetBoundingBox(accurate: false));
+        private Closed(Mesh mesh) => Mesh = mesh;
 
         public Mesh Mesh { get; }
-
-        internal BoundingBox Extent { get; }
 
         [MethodShape]
         public static Fin<Closed> Validated(Mesh mesh)
@@ -156,15 +154,18 @@ public closed record Interior {
 
         [MethodShape]
         public static Fin<Planar> Validated(Curve curve, Plane plane)
-            => (Fault.Unless(curve.IsClosed, RhinoReason.Invalid, curve.ObjectType), Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane)).Apply((_, _) => new Planar(curve, plane)).As();
+            => (Fault.Unless(curve.IsClosed, RhinoReason.Invalid, curve.ObjectType), Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane))
+                .Apply((_, _) => new Planar(curve, plane)).As();
     }
 
     // --- [OWNERSHIP]
 
     internal IO<Interior> Detached
         => this switch {
-            Solid { Brep: { IsDocumentControlled: true } brep } => Scopes.Acquired(Calls.Copied(brep)).Bind(static copy => IO.lift(Solid.Validated(copy).Map(static Interior (held) => held))),
-            Closed { Mesh: { IsDocumentControlled: true } mesh } => Scopes.Acquired(Calls.Copied(mesh)).Bind(static copy => IO.lift(Closed.Validated(copy).Map(static Interior (held) => held))),
+            Solid { Brep: { IsDocumentControlled: true } brep }
+                => Scopes.Acquired(Calls.Copied(brep)).Bind(static copy => IO.lift(Solid.Validated(copy).Map(static Interior (held) => held))),
+            Closed { Mesh: { IsDocumentControlled: true } mesh }
+                => Scopes.Acquired(Calls.Copied(mesh)).Bind(static copy => IO.lift(Closed.Validated(copy).Map(static Interior (held) => held))),
             Planar { Curve: { IsDocumentControlled: true } curve } planar
                 => Scopes.Acquired(Calls.Copied(curve)).Bind(copy => IO.lift(Planar.Validated(copy, planar.Plane).Map(static Interior (held) => held))),
             Solid or Closed or Planar => IO.pure(this),
@@ -173,25 +174,21 @@ public closed record Interior {
     // --- [SIDES]
 
     public Fin<PointContainment> Contains(Conditions conditions, Point3d point)
-        => this switch {
-            Solid solid when point.IsValid && solid.Extent.MinimumDistanceTo(point) > conditions.Tolerances.Absolute => PointContainment.Outside,
-            Closed closed when point.IsValid && closed.Extent.MinimumDistanceTo(point) > conditions.Tolerances.Absolute => PointContainment.Outside,
-            _ => Distance(conditions, point).Map(signed => double.Abs(signed) <= conditions.Tolerances.Absolute
-                ? PointContainment.Coincident
-                : signed < 0d ? PointContainment.Inside : PointContainment.Outside),
-        };
+        => Distance(conditions, point).Map(signed => double.Abs(signed) <= conditions.Tolerances.Absolute
+            ? PointContainment.Coincident
+            : signed < 0d ? PointContainment.Inside : PointContainment.Outside);
 
     public Fin<double> Distance(Conditions conditions, Point3d point)
         => this switch {
-            Solid solid => Spatial(conditions.Tolerances, point, solid.Brep, solid.Extent, solid.Brep.IsPointInside),
-            Closed closed => Spatial(conditions.Tolerances, point, closed.Mesh, closed.Extent, closed.Mesh.IsPointInside),
+            Solid solid => Spatial(conditions.Tolerances, point, solid.Brep, solid.Brep.IsPointInside),
+            Closed closed => Spatial(conditions.Tolerances, point, closed.Mesh, closed.Mesh.IsPointInside),
             Planar planar => Closest.Distance(planar.Curve, planar.Plane.ClosestPoint(point)).Bind(reach => Signed(reach, conditions.Tolerances, point, within =>
                 planar.Curve.Contains(point, planar.Plane, within))),
         };
 
-    private static Fin<double> Spatial(Tolerances tolerances, Point3d point, GeometryBase geometry, BoundingBox extent, Func<Point3d, double, bool, bool> inside)
+    private static Fin<double> Spatial(Tolerances tolerances, Point3d point, GeometryBase geometry, Func<Point3d, double, bool, bool> inside)
         => Closest.Distance(geometry, point).Bind(reach => Signed(reach, tolerances, point, within =>
-            extent.MinimumDistanceTo(point) <= within && inside(point, within, true) ? PointContainment.Inside : PointContainment.Outside));
+            inside(point, within, true) ? PointContainment.Inside : PointContainment.Outside));
 
     private static Fin<double> Signed(double reach, Tolerances tolerances, Point3d point, Func<double, PointContainment> side)
         => reach switch {

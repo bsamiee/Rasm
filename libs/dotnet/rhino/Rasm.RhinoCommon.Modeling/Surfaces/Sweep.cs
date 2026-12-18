@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Solids;
+using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
@@ -59,11 +60,11 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
         public bool Cap { get; init; }
 
         internal IO<Seq<Brep>> Swept(Tolerances tolerances, Curve profile)
-            => (Cap && this is not Revolved { Rail.IsNone: true }
+            => Scopes.Acquired(Cap && this is not Revolved { Rail.IsNone: true }
                 ? Scopes.Acquired(Open(tolerances, profile)).Bind(pieces => Scopes.Transfer(pieces.Map(brep =>
                     Calls.Maybe(() => brep.CapPlanarHoles(tolerances.Absolute))
                         .Bind(static capped => IO.lift(capped.ToFin(Fault.Of(RhinoReason.Declined, nameof(Brep.CapPlanarHoles)))))))).Bracket()
-                : Open(tolerances, profile)).Bind(static made => made.Traverse(BrepEdit.Outward).As());
+                : Open(tolerances, profile)).Bind(static made => made.MapM(BrepEdit.Outward)).BracketFail();
 
         private IO<Seq<Brep>> Open(Tolerances tolerances, Curve profile)
             => this switch {

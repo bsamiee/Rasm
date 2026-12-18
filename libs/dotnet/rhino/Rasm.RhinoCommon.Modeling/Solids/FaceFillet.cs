@@ -144,8 +144,7 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
            from end in Radius(edge, 1d, law.At(1d))
            select (Start: start, End: end);
 
-    private static Fin<double> Radius(int edge, double at, double radius)
-        => radius is > 0d and < double.PositiveInfinity ? radius : Fault.Of(RhinoReason.OutOfRange, (at, radius), edge);
+    private static Fin<double> Radius(int edge, double at, double radius) => radius is > 0d and < double.PositiveInfinity ? radius : Fault.Of(RhinoReason.OutOfRange, (at, radius), edge);
 }
 
 public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContact, FilletShapes> {
@@ -238,9 +237,9 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
 
     private IO<FilletShapes> ShapesOf(IList<Brep>? fillets, IList<Brep>? first, IList<Brep>? second, double[]? fit = null)
         => from groups in Scopes.Transfer(Seq(
-               Calls.Many<Brep>(() => fillets),
-               Calls.Many<Brep>(() => first ?? [], minimum: 0),
-               Calls.Many<Brep>(() => second ?? [], minimum: 0)))
+               Calls.Many(() => fillets),
+               Calls.Many(() => first ?? [], minimum: 0),
+               Calls.Many(() => second ?? [], minimum: 0)))
            let cuts = (First: groups[1], Second: groups[2])
            from trimmed in Split is FilletSurfaceSplitType.Nothing
                ? IO.lift(() => (cuts.First + cuts.Second).Iter(static piece => piece.Dispose())).Map(static _ => (First: Seq<Brep>(), Second: Seq<Brep>()))

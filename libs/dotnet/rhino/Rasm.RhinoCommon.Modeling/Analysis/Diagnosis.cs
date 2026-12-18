@@ -71,7 +71,13 @@ public static class Diagnosis {
             from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
             from family in geometry switch {
                 Mesh mesh => MeshManifold.Of(mesh).Bind(manifold => IO.lift(() => Meshed(mesh, manifold))),
-                Brep brep when validity.Valid => IO.lift(() => Breps(brep)),
+                Brep brep when validity.Valid =>
+                    from edges in IO.lift(() => brep.Edges.ToLookup(static edge => edge.Valence, static edge => new ComponentIndex(ComponentIndexType.BrepEdge, edge.EdgeIndex)))
+                    let defects = from row in Seq((Kind: DefectKind.NakedEdges, Valence: EdgeAdjacency.Naked),
+                                      (Kind: DefectKind.NonManifoldEdges, Valence: EdgeAdjacency.NonManifold))
+                                  let at = toSeq(edges[row.Valence]).Strict()
+                                  select (row.Kind, at.Count, At: at)
+                    select (Logs: Seq<string>(), Rows: defects.Add((DefectKind.InwardSolid, brep.SolidOrientation is BrepSolidOrientation.Inward ? 1 : 0, []))),
                 Curve curve => IO.lift(() => (Logs: Seq<string>(), Rows: Curves(conditions.Tolerances, curve))),
                 _ => IO.pure((Logs: Seq<string>(), Rows: Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)>())),
             }
@@ -110,19 +116,6 @@ public static class Diagnosis {
             (DefectKind.InvalidNgons, counts.InvalidNgonCount, counts.InvalidNgonCount > 0
                 ? Components(ComponentIndexType.MeshNgon, toSeq(Range(0, mesh.Ngons.Count)).Filter(ngon => mesh.Ngons.IsValid(ngon) is 0u)) : []),
             (DefectKind.InwardSolid, manifold is MeshManifold.Solid { Outward: false } ? 1 : 0, []),
-        ]);
-    }
-
-    private static (Seq<string> Logs, Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)> Rows) Breps(Brep brep) {
-        System.Linq.ILookup<EdgeAdjacency, ComponentIndex> edges = brep.Edges
-            .ToLookup(static edge => edge.Valence, static edge => new ComponentIndex(ComponentIndexType.BrepEdge, edge.EdgeIndex));
-        Seq<ComponentIndex> naked = toSeq(edges[EdgeAdjacency.Naked]).Strict();
-        Seq<ComponentIndex> nonManifold = toSeq(edges[EdgeAdjacency.NonManifold]).Strict();
-        _ = brep.IsValidTolerancesAndFlags(out string flags);
-        return (Conversions.Present(flags).ToSeq(), [
-            (DefectKind.NakedEdges, naked.Count, naked),
-            (DefectKind.NonManifoldEdges, nonManifold.Count, nonManifold),
-            (DefectKind.InwardSolid, brep.SolidOrientation is BrepSolidOrientation.Inward ? 1 : 0, []),
         ]);
     }
 

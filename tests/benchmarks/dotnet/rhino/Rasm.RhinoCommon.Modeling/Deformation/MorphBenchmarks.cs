@@ -33,7 +33,7 @@ public class MorphBenchmarks : IDisposable {
                 Point3d center = new(Length * (index + 0.5d) / Points, 0d, 0d);
                 return (index % 16 is 0 ? center : center + new Vector3d(0d, offset.Y, offset.Z), next);
             }).Items);
-            _flow = new Morph.Along(new Rail(_guide), new Rail(_rail), new Spacing.Count(Stations)).Points(ModelingFixtures.Tolerances, _points);
+            _flow = new Morph.Along(new Rail(_guide), new Rail(_rail), new Spacing.Count(Stations)).Points(ModelGrid.Model, _points);
             _expected = Digest();
         } catch {
             Dispose();
@@ -66,10 +66,11 @@ public class MorphBenchmarks : IDisposable {
     private ulong Digest() {
         Seq<Point3d> moved = Along();
         NurbsCurve rail = DigestValidator.Required(_rail);
-        DigestValidator.Require(nameof(Along), moved.Count == Points && moved.ForAll(static point => point.IsValid)
-            && Enumerable.Range(0, Points / 16).All(sample =>
-                moved[sample * 16].DistanceTo(rail.PointAtNormalizedLength(_points[sample * 16].X / Length)) <= ModelingFixtures.Tolerances.Absolute));
-        Point3d[] array = [.. moved];
-        return DigestValidator.RequireNonZeroDigest(nameof(Along), DigestValidator.HashSpan<Point3d>(array));
+        DigestValidator.Require(nameof(Along), moved.Count == Points && moved.Zip(_points).ForAll(pair => {
+            Point3d target = rail.PointAtNormalizedLength(pair.Second.X / Length);
+            double offset = double.Hypot(pair.Second.Y, pair.Second.Z);
+            return pair.First.IsValid && double.Abs(pair.First.DistanceTo(target) - offset) <= ModelGrid.Model.Absolute;
+        }));
+        return DigestValidator.RequireNonZeroDigest(nameof(Along), DigestValidator.HashSpan(moved.AsSpan()));
     }
 }

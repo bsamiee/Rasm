@@ -46,19 +46,18 @@ public sealed class SubDChainTests {
 
     // --- [LIMIT_CURVES]
 
-    [Fact]
-    public async Task AReversedEdgeRequestRunsTheLimitCurveTheOtherWay() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARequestedEdgeRunsBetweenItsLimitVerticesInSelectionOrder(bool reversed) {
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 2), new Interval(0, 1), 2, 1);
         using SubD cage = SubD.CreateFromMesh(mesh);
         Assert.NotNull(cage);
-        uint id = cage.Edges.First(static edge => edge.FaceCount is 1).Id;
-        (Option<NurbsCurve> ahead, Option<NurbsCurve> aheadLoft) = await RhinoHost.RunAsync(new SubDChain([(id, false)], Closed: false).Curves(cage));
-        (Option<NurbsCurve> back, Option<NurbsCurve> backLoft) = await RhinoHost.RunAsync(new SubDChain([(id, true)], Closed: false).Curves(cage));
-        (aheadLoft.ToSeq() + backLoft.ToSeq()).Iter(static loft => loft.Dispose());
-        using NurbsCurve forward = Assert.Single(ahead.ToSeq());
-        using NurbsCurve reversed = Assert.Single(back.ToSeq());
-        Assert.True(forward.PointAtStart.DistanceTo(forward.PointAtEnd) > ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(forward.PointAtStart, reversed.PointAtEnd, ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(forward.PointAtEnd, reversed.PointAtStart, ModelGrid.Model.Absolute);
+        SubDEdge edge = cage.Edges.First(static link => link.FaceCount is 1);
+        (Option<NurbsCurve> limit, Option<NurbsCurve> loft) = await RhinoHost.RunAsync(new SubDChain([(edge.Id, reversed)], Closed: false).Curves(cage));
+        loft.Iter(static curve => curve.Dispose());
+        using NurbsCurve curve = Assert.Single(limit.ToSeq());
+        RhinoHost.PointsClose((reversed ? edge.VertexTo : edge.VertexFrom).SurfacePoint(), curve.PointAtStart, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose((reversed ? edge.VertexFrom : edge.VertexTo).SurfacePoint(), curve.PointAtEnd, ModelGrid.Model.Absolute);
     }
 }

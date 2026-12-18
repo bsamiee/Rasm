@@ -44,6 +44,8 @@ public sealed class MeshCrossingTests {
     public async Task ARepeatedMeshCannotClashWithItselfOrDuplicateAnotherContact() {
         using Mesh first = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1);
         using Mesh crossing = Mesh.CreateFromBox(new BoundingBox(5, 4, 3, 15, 14, 13), 1, 1, 1);
+        Assert.NotNull(first);
+        Assert.NotNull(crossing);
         MeshClashes contact = new(0.1d) { MaximumEvents = 8 };
         MeshClash hit = Assert.Single(await RhinoHost.RunAsync(contact.Run(new Sets<Mesh>.Within([first, crossing, first]))));
         Assert.NotSame(hit.MeshA, hit.MeshB);

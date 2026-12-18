@@ -18,6 +18,10 @@ public sealed class FlatteningTests {
         using SquishParameters parameters = new() { SaveMapping = true };
         using FlatShapes pattern = await RhinoHost.RunAsync(new Flattening.Squished(parameters)
             .Run(ModelGrid.Model, new FlatteningSubject(sheet) { Marks = [mark] }));
+        (Mesh planar, Mesh original) = Assert.Single(pattern.Meshes.ToSeq());
+        Assert.True(planar.IsValidWithLog(out string log), log);
+        Assert.All(planar.Vertices.ToPoint3dArray(), static point => Assert.Equal(0d, point.Z, ModelGrid.Model.Absolute));
+        Assert.All(original.Vertices.ToPoint3dArray(), point => Assert.Equal(frame.OriginX, point.X, ModelGrid.Model.Absolute));
         Mesh flat = Assert.IsType<Mesh>(Assert.Single(pattern.Values));
         Point transferred = Assert.IsType<Point>(Assert.Single(pattern.Marks).Mark);
         using FlatShapes restored = await RhinoHost.RunAsync(new Flattening.Restored()

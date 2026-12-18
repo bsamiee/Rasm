@@ -91,7 +91,7 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
         => Calls.OnGeometry([.. boundary.Filter(static item => item is not null), .. this switch {
             Network network => network.Crossing.ToSeq().Bind(static cross => cross.V.Map(static GeometryBase (curve) => curve)),
             Fitted fitted => fitted.Start.ToSeq().Map(static GeometryBase (start) => start.Surface),
-            Variational patch => patch.Inner.Map(static GeometryBase (inner) => inner) + patch.Initial.ToSeq().Map(static GeometryBase (surface) => surface),
+            Variational patch => [.. patch.Inner, .. patch.Initial.ToSeq()],
             Planar or Edges or Blend => Seq<GeometryBase>(),
         }], this switch {
             Planar => IO.lift(() => Curves(boundary))

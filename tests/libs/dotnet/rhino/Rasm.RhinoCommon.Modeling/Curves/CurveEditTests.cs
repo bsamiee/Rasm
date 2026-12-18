@@ -24,6 +24,18 @@ public sealed class CurveEditTests {
         _ = await Expect.FailReasonAsync(new CurveEdit.RevisionCloud(angle) { Arcs = Some(12) }.Run(ModelGrid.Model, boundary), RhinoReason.OutOfRange);
     }
 
+    [Theory]
+    [InlineData(8, double.Pi / 2d)]
+    [InlineData(12, double.Pi)]
+    public async Task ACloudAtEitherAngleLimitHasTheLengthOfItsCircularArcs(int count, double angle) {
+        using ArcCurve circle = new(new Circle(Plane.WorldXY, 5d));
+        CurveEdit.RevisionCloud revision = new(angle) { Arcs = Some(count) };
+        using Curve cloud = await RhinoHost.RunAsync(revision.Run(ModelGrid.Model, circle).Bind(static made => made.Only));
+        double radius = 5d * double.Sin(double.Pi / count) / double.Sin(angle / 2d);
+        Assert.True(cloud.IsClosed);
+        Assert.Equal(count * radius * angle, cloud.GetLength(), ModelGrid.Model.Absolute);
+    }
+
     [Fact]
     public async Task ClosedRectangleChamfersAllFourCornersIncludingItsOriginalSeam() {
         using Curve rectangle = new PolylineCurve([Point3d.Origin, new Point3d(8d, 0d, 0d), new Point3d(8d, 5d, 0d), new Point3d(0d, 5d, 0d), Point3d.Origin]);
@@ -34,6 +46,13 @@ public sealed class CurveEditTests {
         Assert.True(chamfered.ClosestPoint(Point3d.Origin, out double nearest));
         Assert.Equal(2d / Math.Sqrt(5d), chamfered.PointAt(nearest).DistanceTo(Point3d.Origin), ModelGrid.Model.Absolute);
         Assert.Equal(26d, rectangle.GetLength(), ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public async Task SeparatedChamfersKeepTheRemainingHalfUnitBetweenCorners() {
+        using PolylineCurve path = new([Point3d.Origin, new(4, 0, 0), new(4, 2.5, 0), new(8, 2.5, 0)]);
+        using Curve cut = await RhinoHost.RunAsync(new CurveEdit.ChamferCorners(1d, 1d).Run(ModelGrid.Model, path).Bind(static made => made.Only));
+        Assert.Equal(6.5d + 2d * double.Sqrt(2d), cut.GetLength(), ModelGrid.Model.Absolute);
     }
 
     [Theory]
@@ -57,6 +76,7 @@ public sealed class CurveEditTests {
     [Fact]
     public async Task EvoluteRejectsACubicWithAnInteriorInflection() {
         using NurbsCurve cubic = NurbsCurve.Create(periodic: false, 3, [new Point3d(-3d, 0d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(1d, 0d, 0d), new Point3d(3d, 3d, 0d)]);
+        Assert.NotNull(cubic);
         _ = await Expect.FailReasonAsync(new CurveEdit.Evolute().Run(ModelGrid.Model, cubic), RhinoReason.Invalid);
     }
 

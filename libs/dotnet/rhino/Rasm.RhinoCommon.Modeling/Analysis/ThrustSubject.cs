@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.RhinoCommon.Modeling.Planar;
 using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
@@ -43,20 +44,18 @@ public closed record ThrustSubject {
 
     private IO<ThrustSection> Ringed(Conditions conditions, Ring ring)
         => Calls.OnGeometry([ring.Intrados, ring.Extrados],
+            from open in IO.lift(Fault.Unless(!ring.Intrados.IsClosed && !ring.Extrados.IsClosed, RhinoReason.Mismatched, nameof(Curve.IsClosed)))
             from frame in IO.lift(() => ring.Intrados.TryGetPlane(out Plane plane, conditions.Tolerances.Absolute) && ring.Extrados.IsInPlane(plane, conditions.Tolerances.Absolute)
                     && plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis, conditions.Tolerances.Angle)
                 ? Upright(ring.Intrados.PointAtStart, Vector3d.CrossProduct(plane.ZAxis, Vector3d.ZAxis))
                 : Fault.Of(RhinoReason.Mismatched, (ring.Intrados.ObjectType, ring.Extrados.ObjectType)))
-            let spacing = new Spacing.Lengths(toSeq(Generate.LinearSpaced(ring.Blocks + 1, 0d, 1d)))
-            let reversed = ring.Intrados.PointAtStart.DistanceTo(ring.Extrados.PointAtStart) > ring.Intrados.PointAtStart.DistanceTo(ring.Extrados.PointAtEnd)
-            from stations in IO.lift((spacing.On(conditions.Tolerances, ring.Intrados), spacing.On(conditions.Tolerances, ring.Extrados))
-                .Apply((inner, outer) => inner.Zip(reversed ? outer.Rev() : outer).Strict())
-                .As()
+            from stations in IO.lift(new Spacing.Lengths(toSeq(Generate.LinearSpaced(ring.Blocks + 1, 0d, 1d))).On(conditions.Tolerances, ring.Intrados)
                 .Bind(found => Fault.Unless(found.Count == ring.Blocks + 1, RhinoReason.Declined, ring.Blocks).Map(_ => found)))
-            let ends = stations.Map(station => (Inner: ring.Intrados.PointAt(station.First), Outer: ring.Extrados.PointAt(station.Second))).Strict()
-            from joints in Scopes.Acquired(Scopes.Transfer(ends.Map(end => Calls.Of(() => new LineCurve(end.Inner, end.Outer)))))
-            from regions in Calls.Each(stations.Zip(stations.Tail).Map((block, index) => Region(conditions, ring, block.First, block.Second, joints[index], joints[index + 1])))
-            from report in Scopes.Acquired(MassProperties.Area.Run(conditions, regions.Map(static region => new MassSubject(region))))
+            let feet = stations.Map(station => (Point: ring.Intrados.PointAt(station), Normal: Vector3d.CrossProduct(frame.ZAxis, ring.Intrados.TangentAt(station)))).Strict()
+            from ends in Calls.Each(feet.Map((foot, index) => RailOutlines.Crossing(conditions, ring.Extrados, new Line(foot.Point, foot.Normal), foot.Point, index)
+                .Map(outer => (Inner: foot.Point, Outer: outer.Point))))
+            from regions in Scopes.Acquired(new RailOutlines(ends.Map(static end => new Line(end.Inner, end.Outer))).Run(conditions, (ring.Intrados, ring.Extrados)))
+            from report in Scopes.Acquired(MassProperties.Area.Run(conditions, regions.Values.Map(static region => new MassSubject(region))))
             from section in IO.lift(Sectioned(conditions, frame,
                 ends.Map(end => new Joint(Planar(frame, end.Inner), Planar(frame, end.Outer))),
                 report.Parts.Map(static parts => (parts[0].Area, parts[0].Centroid))))
@@ -74,7 +73,9 @@ public closed record ThrustSubject {
             from last in Springing(conditions, outlines[^1], shared[^1], outlines.Count - 1)
             let ends = first.Cons(shared).Add(last).Map(end => new Joint(Planar(frame, end.First), Planar(frame, end.Second))).Strict()
             let chained = ends.Tail.Scan(ends[0], static (previous, end) =>
-                    System.Numerics.Complex.Abs(end.Intrados - previous.Intrados) <= System.Numerics.Complex.Abs(end.Extrados - previous.Intrados) ? end : new Joint(end.Extrados, end.Intrados))
+                    System.Numerics.Complex.Abs(end.Intrados - previous.Intrados) <= System.Numerics.Complex.Abs(end.Extrados - previous.Intrados)
+                        ? end
+                        : new Joint(end.Extrados, end.Intrados))
                 .Strict()
             from section in IO.lift(Sectioned(conditions, frame,
                 Reach(chained.Map(static joint => joint.Intrados)) <= Reach(chained.Map(static joint => joint.Extrados))
@@ -92,13 +93,6 @@ public closed record ThrustSubject {
            select new ThrustSection(frame, ring);
 
     // --- [SECTIONS]
-
-    private static IO<Curve> Region(Conditions conditions, Ring ring, (double Intrados, double Extrados) start, (double Intrados, double Extrados) end, Curve opening, Curve closing)
-        => from intrados in Scopes.Acquired(Calls.Of(() => ring.Intrados.Trim(start.Intrados, end.Intrados)))
-           from extrados in Scopes.Acquired(Calls.Of(() => ring.Extrados.Trim(double.Min(start.Extrados, end.Extrados), double.Max(start.Extrados, end.Extrados))))
-           from joined in Scopes.Acquired(Calls.Many(() => Curve.JoinCurves([intrados, closing, extrados, opening], conditions.Tolerances.Absolute)))
-           from region in IO.lift(joined is [{ IsClosed: true } only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Declined, (start, end, joined.Count)))
-           select region;
 
     private static IO<Curve> Outline(Conditions conditions, Plane frame, Brep block, int index)
         => from answer in IO.lift(() => (Accepted: Intersection.BrepPlane(block, frame, conditions.Tolerances.Absolute, out Curve[] curves, out _), Curves: curves))

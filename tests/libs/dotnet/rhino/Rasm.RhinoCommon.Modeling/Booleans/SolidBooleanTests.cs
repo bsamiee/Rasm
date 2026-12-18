@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Booleans;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
 
@@ -32,15 +31,27 @@ public sealed class SolidBooleanTests {
                     .Run(ModelGrid.Model, new Operands<Brep>(operands.Values.Take(count), operands.Values.Skip(count))));
             Assert.Equal(2, regions.Values.Count);
             Assert.Equal(2, regions.Sources.Count);
-            Assert.All(Seq(0, 1), side => {
-                double length = 3d * count + 1d;
-                Point3d center = placement.PointAt(100d * side + length / 2d, depth.Mid, planar ? 0d : 1d);
-                int index = Assert.Single(Enumerable.Range(0, 2), i => regions.Values[i].GetBoundingBox(accurate: true).Center.DistanceTo(center) <= ModelGrid.Model.Absolute);
-                Brep region = regions.Values[index];
-                Assert.Equal(length * depth.Length * (planar ? 1d : 2d), planar ? region.GetArea() : region.GetVolume(), ModelGrid.Model.Absolute);
-                Assert.Equal(Enumerable.Range(0, count).Select(step => 2 * step + side), regions.Sources[index].Order());
-            });
+            Assert.All(regions.Values.Map(static (brep, index) => (Brep: brep, Index: index, brep.GetBoundingBox(accurate: true).Center))
+                .OrderBy(row => (row.Center - placement.Origin) * placement.XAxis), (row, side) => {
+                    double length = 3d * count + 1d;
+                    Point3d center = placement.PointAt(100d * side + length / 2d, depth.Mid, planar ? 0d : 1d);
+                    RhinoHost.PointsClose(center, row.Center, ModelGrid.Model.Absolute);
+                    Assert.Equal(length * depth.Length * (planar ? 1d : 2d), planar ? row.Brep.GetArea() : row.Brep.GetVolume(), ModelGrid.Model.Absolute);
+                    Assert.Equal(Enumerable.Range(0, count).Select(step => 2 * step + side), regions.Sources[row.Index].Order());
+                });
         }, iter: 10);
+
+    [Fact]
+    public async Task ParallelStripsWithOverlappingBoundsKeepSeparateOwners() {
+        Plane plane = new(Point3d.Origin, new Vector3d(1, 1, 0), new Vector3d(-1, 1, 0));
+        using PlaneSurface lower = new(plane, new Interval(-10, 10), new Interval(0, 1));
+        using PlaneSurface upper = new(plane, new Interval(-10, 10), new Interval(2, 4));
+        using Brep narrow = lower.ToBrep();
+        using Brep wide = upper.ToBrep();
+        using Shapes<Brep> regions = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Union) { Planar = plane }
+            .Run(ModelGrid.Model, new Operands<Brep>([narrow, wide])));
+        Assert.Equal([Seq(0), Seq(1)], regions.Values.Index().OrderBy(static pair => pair.Item.GetArea()).Select(pair => regions.Sources[pair.Index]));
+    }
 
     [Fact]
     public Task ARefusedUnionLocatesBothEndsOfTheIntersectionOnTheNakedEdges()
@@ -80,7 +91,7 @@ public sealed class SolidBooleanTests {
         Assert.Equal(Seq(0), Assert.Single(result.Findings.OfType<Finding.Unused>()).Inputs);
         Assert.Equal(2, result.Values.Count);
         Assert.All(result.Values.OrderBy(static piece => piece.GetBoundingBox(accurate: true).Min.X), static (piece, at) => {
-            using VolumeMassProperties mass = VolumeMassProperties.Compute(piece) ?? throw NotNullException.ForNullValue();
+            using VolumeMassProperties? mass = VolumeMassProperties.Compute(piece);
             Assert.NotNull(mass);
             Assert.Equal(75d, mass.Volume, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(at is 0 ? -2.5d : 5.5d, 1.5d, 1.5d), mass.Centroid, ModelGrid.Model.Absolute);
@@ -102,11 +113,11 @@ public sealed class SolidBooleanTests {
             Assert.Equal(Seq(Seq(0), Seq(0), Seq(0)), split.Sources);
             Assert.Equal(3, split.Values.Count);
             Assert.All(split.Values.Take(2).OrderBy(static part => part.GetBoundingBox(accurate: true).Min.Y), (part, index) => {
-                using AreaMassProperties region = AreaMassProperties.Compute(part) ?? throw NotNullException.ForNullValue();
+                using AreaMassProperties? region = AreaMassProperties.Compute(part);
                 Assert.NotNull(region);
-                Assert.Equal(side * height, region.Area, ModelGrid.Model.Absolute);
+                Assert.Equal((double)side * height, region.Area, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(new Point3d(0, index is 0 ? side / 2d : width - side / 2d, height / 2d), region.Centroid, ModelGrid.Model.Absolute);
             });
-            Assert.Equal((width - 2 * side) * height, split.Values[2].GetArea(), ModelGrid.Model.Absolute);
+            Assert.Equal((width - 2d * side) * height, split.Values[2].GetArea(), ModelGrid.Model.Absolute);
         }, iter: 12);
 }

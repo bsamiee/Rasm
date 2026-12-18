@@ -55,8 +55,6 @@ public static class Operations {
     }
 
     extension(Error error) {
-        public Seq<Finding> Findings
-            => toSeq(error.AsIterable().Bind(static leaf =>
-                leaf is Fault<RhinoReason> { Subject: Seq<Finding> findings } ? findings.AsIterable() : Iterable<Finding>())).Strict();
+        public Seq<Finding> Findings => error.FoldM(static leaf => leaf is Fault<RhinoReason> { Subject: Seq<Finding> findings } ? findings : []).As().Strict();
     }
 }

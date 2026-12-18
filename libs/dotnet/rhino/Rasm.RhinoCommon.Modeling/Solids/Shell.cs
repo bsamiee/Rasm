@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
 
@@ -54,8 +55,8 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
                     Calls.Many(() => answered.Offsets),
                     Calls.Many(() => answered.Blends, minimum: 0),
                     Calls.Many(() => answered.Walls, minimum: 0))), static sets => IO.lift(() => sets.Flatten().Iter(static piece => piece.Dispose())))
-                from oriented in when(solid, IO.lift(() => parts[0].Filter(static piece => piece.SolidOrientation is BrepSolidOrientation.Inward).Iter(static piece => piece.Flip()))).As()
-                select new ShellShapes(parts[0]) { Blends = parts[1], Walls = parts[2] }).BracketFail(),
+                 from offsets in solid ? parts[0].MapM(BrepEdit.Outward) : IO.pure(parts[0])
+                 select new ShellShapes(offsets) { Blends = parts[1], Walls = parts[2] }).BracketFail(),
             Hollow { OpenFaces: var faces, Thickness: var thickness } => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
                 .Bind(held => Calls.Many(() => Brep.CreateShell(brep, held, thickness, conditions.Tolerances.Absolute)))
                 .Map(static made => new ShellShapes(made)),

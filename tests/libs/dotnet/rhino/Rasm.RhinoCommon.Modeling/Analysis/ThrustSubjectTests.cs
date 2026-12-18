@@ -33,6 +33,42 @@ public sealed class ThrustSubjectTests {
             });
         }, iter: 12);
 
+    [Fact]
+    public Task EachJointRunsAlongTheIntradosNormalToAnEccentricExtrados()
+        => Gen.Int[3, 8].SampleAsync(static async blocks => {
+            const double Centre = 11d / 12d;
+            const double Radius = 61d / 12d;
+            Plane frame = new(new Point3d(11, -2, 5), new Vector3d(3, 4, 0), Vector3d.ZAxis);
+            using ArcCurve inner = new(new Arc(frame, 3d, double.Pi));
+            using ArcCurve outer = new(new Arc(frame.PointAt(5d, 0d), frame.PointAt(0d, 6d), frame.PointAt(-5d, 0d)));
+
+            ThrustSection section = await RhinoHost.RunAsync(new ThrustSubject.Ring(inner, outer, blocks) { Density = 1d }.Run(ModelGrid.Model));
+
+            Assert.Equal(blocks + 1, section.Ring.Joints.Count);
+            Assert.All(section.Ring.Joints, (joint, index) => {
+                (double sin, double cos) = double.SinCos(index * double.Pi / blocks);
+                double reach = Centre * sin + double.Sqrt(Radius * Radius - Centre * Centre * cos * cos);
+                RhinoHost.PointsClose(frame.PointAt(3d * cos, 3d * sin), section.PointAt(joint.Intrados), ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(frame.PointAt(reach * cos, reach * sin), section.PointAt(joint.Extrados), ModelGrid.Model.Absolute);
+            });
+        }, iter: 12);
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AClosedRailHasNoSpringingAndIsRefused(bool closedInside, bool closedOutside) {
+        Plane frame = new(new Point3d(11, -2, 5), new Vector3d(3, 4, 0), Vector3d.ZAxis);
+        using ArcCurve inner = closedInside ? new(new Circle(frame, 3d)) : new(new Arc(frame, 3d, double.Pi));
+        using ArcCurve outer = closedOutside ? new(new Circle(frame, 5d)) : new(new Arc(frame, 5d, double.Pi));
+        Assert.True(outer.Reverse());
+
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(
+            new ThrustSubject.Ring(inner, outer, 6) { Density = 1d }.Run(ModelGrid.Model), RhinoReason.Mismatched);
+
+        Assert.Equal(nameof(Curve.IsClosed), Assert.IsType<string>(fault.Subject));
+    }
+
     // --- [SPRINGING]
 
     [Fact]

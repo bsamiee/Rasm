@@ -62,7 +62,7 @@ public closed record Spacing {
     private Fin<Seq<double>> Divided(Tolerances tolerances, Curve curve, Interval span) {
         bool trim = span != curve.Domain && this is not (Parameters or Lengths or Discontinuities or Kinks);
         using Curve? trimmed = trim ? curve.Trim(span) : null;
-        return Conversions.Required(trim ? trimmed : curve, subject: span).Bind<Seq<double>>(piece => this switch {
+        return Conversions.Required(trim ? trimmed : curve, subject: span).Bind(piece => this switch {
             Count { Stations: 1 } when !piece.IsClosed => Fault.Of(RhinoReason.OutOfRange, 1),
             Count count => Conversions.Required(piece.DivideByCount(piece.IsClosed ? count.Stations : count.Stations - 1, includeEnds: true)).Map(static divided => toSeq(divided)),
             Distance distance => Conversions.Required(piece.DivideByLength(distance.Step, includeEnds: true, distance.FromEnd)).Map(static divided => toSeq(divided)),
@@ -163,7 +163,9 @@ public closed record Spacing {
             _ => kind,
         };
         double cosAngle = Math.Cos(tolerances.Angle);
-        return toSeq(LanguageExt.List.unfold(domain.T0, t0 => t0 < domain.T1 ? next(read, t0, domain.T1, cosAngle, RhinoMath.SqrtEpsilon).Filter(t => t > t0 && t <= domain.T1).Map(static t => (t, t)) : None)).Strict();
+        return toSeq(LanguageExt.List.unfold(domain.T0, t0 => t0 < domain.T1
+            ? next(read, t0, domain.T1, cosAngle, RhinoMath.SqrtEpsilon).Filter(t => t > t0 && t <= domain.T1).Map(static t => (t, t))
+            : None)).Strict();
     }
 
     private static Seq<double> Scanned(Tolerances tolerances, Curve curve, Continuity kind, Interval span)
@@ -172,11 +174,12 @@ public closed record Spacing {
 
     private static Seq<double> Kinked(Tolerances tolerances, Curve curve, Interval span, Kinks kinks) {
         using CurveKinkDefinition definition = new(RhinoMath.ToDegrees(kinks.Angle), kinks.RadiusRatio.IfNone(0d), kinkAtTangentChange: true, kinkAtCurvatureChange: kinks.RadiusRatio.IsSome);
-        return Scanned(tolerances, curve, kinks.RadiusRatio.IsSome ? Continuity.C2_continuous : Continuity.C1_continuous, span).Filter(t => (Seam: curve.IsClosed && t >= curve.Domain.T1, Curvature: kinks.RadiusRatio.IsSome) switch {
-            (Seam: true, Curvature: var curvature) => definition.IsTangentKink(curve.TangentAt(t), curve.TangentAt(curve.Domain.T0))
-                || (curvature && definition.IsCurvatureKink(curve.CurvatureAt(t), curve.CurvatureAt(curve.Domain.T0))),
-            _ => definition.IsKink(curve, t),
-        }).Strict();
+        return Scanned(tolerances, curve, kinks.RadiusRatio.IsSome ? Continuity.C2_continuous : Continuity.C1_continuous, span)
+            .Filter(t => (Seam: curve.IsClosed && t >= curve.Domain.T1, Curvature: kinks.RadiusRatio.IsSome) switch {
+                (Seam: true, Curvature: var curvature) => definition.IsTangentKink(curve.TangentAt(t), curve.TangentAt(curve.Domain.T0))
+                    || (curvature && definition.IsCurvatureKink(curve.CurvatureAt(t), curve.CurvatureAt(curve.Domain.T0))),
+                _ => definition.IsKink(curve, t),
+            }).Strict();
     }
 
     // --- [LENGTHS]
@@ -232,6 +235,5 @@ internal sealed class ArcLengths {
         };
     }
 
-    private static int Below(ReadOnlySpan<double> anchors, double value)
-        => int.Clamp(anchors.BinarySearch(value) switch { >= 0 and var found => found, var next => ~next - 1 }, 0, anchors.Length - 2);
+    private static int Below(ReadOnlySpan<double> anchors, double value) => int.Clamp(anchors.BinarySearch(value) switch { >= 0 and var found => found, var next => ~next - 1 }, 0, anchors.Length - 2);
 }

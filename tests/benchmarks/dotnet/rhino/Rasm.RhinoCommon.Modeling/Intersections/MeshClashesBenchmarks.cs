@@ -36,7 +36,7 @@ public class MeshClashesBenchmarks {
                 DigestValidator.Require(nameof(Density), copy.Translate(new Vector3d(0.75d, 0.5d, 0.25d)));
                 return copy;
             }).Strict() : _meshes;
-            _clashes = new MeshClashes(ModelingFixtures.Tolerances.Absolute) { MaximumEvents = Meshes }
+            _clashes = new MeshClashes(ModelGrid.Model.Absolute) { MaximumEvents = Meshes }
                 .Run(new Sets<Mesh>.Within(_meshes));
             _expected = Digest();
         } catch {
@@ -64,16 +64,21 @@ public class MeshClashesBenchmarks {
 
     private ulong Digest() {
         Seq<MeshClash> found = Find();
-        int expectedCount = Density switch {
-            ClashDensity.Disjoint => 0,
+        int pairs = Density switch {
             ClashDensity.Paired => Meshes / 2,
+            ClashDensity.Disjoint => 0,
         };
-        DigestValidator.RequireEqual(nameof(Find), expectedCount, found.Count);
-        DigestValidator.Require(nameof(Find), found.ForAll(static clash => clash.ClashPoint.IsValid));
+        HashMap<Mesh, int> indices = toHashMap(_meshes.Map(static (mesh, index) => (mesh, index)));
+        DigestValidator.Require(nameof(Find), found.Count == pairs && found.ForAll(static clash => clash.ClashPoint.IsValid)
+            && found.Map(clash => {
+                int a = indices[clash.MeshA];
+                int b = indices[clash.MeshB];
+                return (int.Min(a, b), int.Max(a, b));
+            }).Order().SequenceEqual(Enumerable.Range(0, pairs).Select(index => (index, index + pairs))));
         return found.IsEmpty
             ? 0UL
             : DigestValidator.RequireNonZeroDigest(
                 nameof(Find),
-                DigestValidator.HashSpan<Point3d>([.. found.Select(static clash => clash.ClashPoint).OrderBy(static point => (point.X, point.Y, point.Z))]));
+                DigestValidator.HashSpan([.. found.Select(static clash => clash.ClashPoint).OrderBy(static point => (point.X, point.Y, point.Z))]));
     }
 }

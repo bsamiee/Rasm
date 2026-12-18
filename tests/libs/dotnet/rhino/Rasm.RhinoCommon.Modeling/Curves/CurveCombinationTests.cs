@@ -36,13 +36,19 @@ public sealed class CurveCombinationTests {
         Assert.Equal(new Point3d(7, 0, 0), middle.PointAtStart);
     }
 
-    [Fact]
-    public async Task TweeningAntiparallelLinesMatchesTheirDirectionsFirst() {
+    [Theory]
+    [InlineData(0, 10)]
+    [InlineData(10, 0)]
+    public async Task TweeningParallelLinesFollowsTheFirstWithoutReversingEitherInput(int start, int end) {
         using LineCurve lower = new(Point3d.Origin, new Point3d(10, 0, 0));
-        using LineCurve upper = new(new Point3d(10, 2, 0), new Point3d(0, 2, 0));
-        using Shapes<Curve> tweens = await RhinoHost.RunAsync(new CurveCombination.Tween(1).Run(ModelGrid.Model, [lower, upper]));
-        Curve middle = Assert.Single(tweens.Values);
-        Assert.Equal(10d, middle.GetLength(), ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(new Point3d(5, 1, 0), middle.PointAt(middle.Domain.Mid), ModelGrid.Model.Absolute);
+        using LineCurve upper = new(new Point3d(start, 2, 0), new Point3d(end, 2, 0));
+        await Assert.AllAsync<TweenMatch>([new TweenMatch.ControlPoints(), new TweenMatch.Refit(), new TweenMatch.Sampled(8)], async match => {
+            using Curve middle = await RhinoHost.RunAsync(new CurveCombination.Tween(1) { Match = match }.Run(ModelGrid.Model, [lower, upper]).Bind(static made => made.Only));
+            RhinoHost.PointsClose(new Point3d(0, 1, 0), middle.PointAtStart, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(new Point3d(10, 1, 0), middle.PointAtEnd, ModelGrid.Model.Absolute);
+            Assert.Equal(10d, middle.GetLength(), ModelGrid.Model.Absolute);
+        });
+        Assert.Equal(Point3d.Origin, lower.PointAtStart);
+        Assert.Equal(new Point3d(start, 2, 0), upper.PointAtStart);
     }
 }

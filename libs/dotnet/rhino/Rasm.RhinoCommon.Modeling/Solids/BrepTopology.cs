@@ -33,6 +33,12 @@ public closed record TopologyFace {
 
     public sealed record Planar(int Surface, IterableNE<(BrepLoopType Type, IterableNE<Curve> Boundary)> Loops) : TopologyFace;
 
+    internal Fin<Seq<(BrepTrim Trim, Option<IsoStatus> Iso)>> Added(Brep brep, Seq<int> surfaces, Seq<BrepVertex> vertices, Seq<BrepEdge> edges, int at)
+        => from surface in BrepTopology.Picked(surfaces, Surface, at)
+           from added in Conversions.Required(brep.Faces.Add(surface), at)
+           from trims in Attached(added, vertices, edges, at)
+           select trims;
+
     internal Fin<Seq<(BrepTrim Trim, Option<IsoStatus> Iso)>> Attached(BrepFace face, Seq<BrepVertex> vertices, Seq<BrepEdge> edges, int at)
         => this switch {
             Trimmed trimmed =>
@@ -60,8 +66,8 @@ public sealed record BrepTopology(
               from vertices in IO.lift(() => Calls.Each(Vertices, (vertex, at) =>
                   Fault.Unless(vertex.Tolerance.ForAll(static value => value is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, vertex.Tolerance, at)
                       .Bind(_ => Conversions.Required(brep.Vertices.Add(vertex.Point, Conversions.Unset(vertex.Tolerance)), at))))
-              from edges in IO.lift(() => Calls.Each(Edges, (edge, at) => Edged(brep, vertices, curves, edge, at)))
-              from faces in IO.lift(() => Calls.Each(Faces, (face, at) => Faced(brep, surfaces, vertices, edges, face, at)))
+              from edges in IO.lift(() => Calls.Each(Edges, (edge, at) => Edge(brep, vertices, curves, edge, at)))
+              from faces in IO.lift(() => Calls.Each(Faces, (face, at) => face.Added(brep, surfaces, vertices, edges, at)))
               from computed in IO.lift(brep.SetTrimIsoFlags)
               from assigned in IO.lift(() => faces.Flatten().Iter(static held => held.Iso.Iter(iso => held.Trim.IsoStatus = iso)))
               from flagged in IO.lift(() => brep.SetTolerancesBoxesAndFlags(
@@ -70,26 +76,18 @@ public sealed record BrepTopology(
               from valid in Calls.Of(() => brep)
               select valid).BracketFail());
 
-    private static Fin<BrepEdge> Edged(
+    private Fin<BrepEdge> Edge(
         Brep brep, Seq<BrepVertex> vertices, Seq<int> curves, (int Curve, int Start, int End, Option<Interval> Domain, Option<double> Tolerance) edge, int at)
         => from endpoints in (Picked(vertices, edge.Start, at), Picked(vertices, edge.End, at), Picked(curves, edge.Curve, at))
                .Apply(static (start, end, curve) => (Start: start, End: end, Curve: curve)).As()
-           from bounded in Fault.Unless(edge.Domain.ForAll(static domain => domain.IsIncreasing)
+           from bounded in Fault.Unless(edge.Domain.ForAll(domain => domain.IsIncreasing && Curves[edge.Curve].Domain.IncludesInterval(domain))
                && edge.Tolerance.ForAll(static value => value is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, edge, at)
-           let tolerance = Conversions.Unset(edge.Tolerance)
-           from added in Conversions.Required(edge.Domain.Match(
-               Some: domain => brep.Edges.Add(endpoints.Start, endpoints.End, endpoints.Curve, domain, tolerance),
-               None: () => brep.Edges.Add(endpoints.Start, endpoints.End, endpoints.Curve, tolerance)), at)
+           from added in Conversions.Required(brep.Edges.Add(
+               endpoints.Start, endpoints.End, endpoints.Curve, Conversions.Unset(edge.Domain), Conversions.Unset(edge.Tolerance)), at)
            select added;
 
-    private static Fin<Seq<(BrepTrim Trim, Option<IsoStatus> Iso)>> Faced(
-        Brep brep, Seq<int> surfaces, Seq<BrepVertex> vertices, Seq<BrepEdge> edges, TopologyFace face, int at)
-        => from surface in Picked(surfaces, face.Surface, at)
-           from added in Conversions.Required(brep.Faces.Add(surface), at)
-           from trims in face.Attached(added, vertices, edges, at)
-           select trims;
-
-    internal static Fin<T> Picked<T>(Seq<T> rows, int index, int at) => rows.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, (Type: typeof(T), Index: index, rows.Count), at));
+    internal static Fin<T> Picked<T>(Seq<T> rows, int index, int at)
+        => index >= 0 && index < rows.Count ? rows[index] : Fault.Of(RhinoReason.OutOfRange, (Type: typeof(T), Index: index, rows.Count), at);
 }
 
 public sealed record EdgeChainSample(

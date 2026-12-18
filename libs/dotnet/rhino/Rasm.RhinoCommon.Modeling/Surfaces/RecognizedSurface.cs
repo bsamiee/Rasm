@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
@@ -51,7 +52,10 @@ public closed record RecognizedSurface {
 [SmartEnum]
 public sealed partial class PointFit {
     public static readonly PointFit Planar = new(static points => Plane.FitPlaneToPoints(points, out Plane plane, out double deviation) switch {
-        PlaneFitResult.Success => (new RecognizedSurface.Planar(plane), deviation),
+        PlaneFitResult.Success when points is [var origin, _, _, ..]
+            && new Line(origin, points.MaxBy(origin.DistanceToSquared)) is { IsValid: true } axis
+            && points.Exists(point => axis.DistanceTo(point, limitToFiniteSegment: false) > RhinoMath.ZeroTolerance)
+            => (new RecognizedSurface.Planar(plane), deviation),
         var refused => Fault.Of(RhinoReason.Declined, (refused, points.Count)),
     });
     public static readonly PointFit Spherical = new(static points => Sphere.FitSphereToPoints(points) switch {

@@ -39,7 +39,7 @@ public class TopologyGraphBenchmarks : IDisposable {
                 TopologyMode.Primal => ((Divisions + 1) * (Divisions + 1), 2 * Divisions * (Divisions + 1), 2d * Extent * (Divisions + 1)),
                 TopologyMode.Dual => (Divisions * Divisions, 2 * Divisions * (Divisions - 1), 2d * Extent * (Divisions - 1)),
             };
-            _build = TopologyGraph.Of(ModelingFixtures.Tolerances, mesh, dual: Mode is TopologyMode.Dual);
+            _build = TopologyGraph.Of(ModelGrid.Model, mesh, dual: Mode is TopologyMode.Dual);
             _expected = Digest();
         } catch {
             Dispose();
@@ -76,12 +76,12 @@ public class TopologyGraphBenchmarks : IDisposable {
             && topology.Graph.EdgeCount == _expectedEdges
             && components.Count is 1
             && components[0].Count == _expectedVertices
-            && double.Abs(totalWeight - _expectedWeight) <= ModelingFixtures.Tolerances.Absolute);
+            && double.Abs(totalWeight - _expectedWeight) <= ModelGrid.Model.Absolute);
         ulong[] edges = [
             (ulong)topology.Graph.VertexCount,
             (ulong)topology.Graph.EdgeCount,
             .. topology.Graph.Edges.Select(static edge => ((ulong)(uint)edge.Source << 32) | (uint)edge.Target).Order(),
         ];
-        return DigestValidator.RequireNonZeroDigest(nameof(Build), DigestValidator.HashSpan<ulong>(edges));
+        return DigestValidator.RequireNonZeroDigest(nameof(Build), DigestValidator.HashSpan(edges));
     }
 }

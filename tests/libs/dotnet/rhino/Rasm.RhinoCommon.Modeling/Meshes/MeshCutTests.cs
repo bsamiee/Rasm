@@ -1,3 +1,5 @@
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
 
@@ -10,9 +12,16 @@ public sealed class MeshCutTests {
     // --- [EXTRACTION]
 
     [Fact]
+    public async Task RepeatedFacesDoNotRenumberAnInvalidExtractionPick() {
+        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(new MeshCut.ExtractFaces([0, 0, 1]).Run(ModelGrid.Model, sheet), RhinoReason.OutOfRange);
+        Assert.Equal(Some(2), fault.Index);
+    }
+
+    [Fact]
     public async Task TakingTheExtractedMeshReleasesOnlyTheRemainder() {
         using Mesh grid = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 6), new Interval(0, 4), 3, 1);
-        MeshPieces pieces = await RhinoHost.RunAsync(new MeshCut.ExtractFaces([1]).Run(ModelGrid.Model, grid));
+        MeshPieces pieces = await RhinoHost.RunAsync(new MeshCut.ExtractFaces([1, 1]).Run(ModelGrid.Model, grid));
         Mesh remainder = Assert.Single(pieces.Remaining.ToSeq());
         using Mesh taken = await RhinoHost.RunAsync(pieces.Only);
         Assert.True(remainder.Disposed);
@@ -22,6 +31,15 @@ public sealed class MeshCutTests {
     }
 
     // --- [PARTITIONS]
+
+    [Theory]
+    [InlineData((HostSetting)int.MaxValue, HostSetting.Kept)]
+    [InlineData(HostSetting.Kept, (HostSetting)int.MaxValue)]
+    public async Task UnknownSplitSettingsCannotSilentlyDisableAnOption(HostSetting coplanar, HostSetting ngons) {
+        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
+        MeshCut.BySelf cut = new() { Cutting = new MeshCutting { SplitAtCoplanar = coplanar, CreateNgons = ngons } };
+        _ = await Expect.FailReasonAsync(cut.Run(ModelGrid.Model, sheet), RhinoReason.Unsupported);
+    }
 
     [Fact]
     public async Task AConnectedMeshDoesNotBecomeItsOwnDisjointPartition() {
@@ -43,6 +61,7 @@ public sealed class MeshCutTests {
         Assert.Equal(48d, Math.Abs(prism.Volume()), 94d * ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new Point3d(4, 6, 4), prism.GetBoundingBox(accurate: true).Max, ModelGrid.Model.Absolute);
         Assert.Equal(4, result.Walls.Count);
+        Assert.Distinct(result.Walls);
         Assert.All(result.Walls, wall => Assert.Equal(2d, prism.Faces.GetFaceCenter(wall).Z, ModelGrid.Model.Absolute));
     }
 

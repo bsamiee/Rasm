@@ -17,20 +17,19 @@ public sealed class FaceFilletTests {
     [InlineData(true)]
     [InlineData(false)]
     public async Task AnEdgeFilletRefusesUnknownBlendOrRailModes(bool invalidBlend) {
-        using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep() ?? throw NotNullException.ForNullValue();
-        Assert.NotNull(box);
+        using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep() ?? throw NotNullException.ForNullValue();
         EdgeFillet fillet = new(Map<int, Law>((box.Edges[0].EdgeIndex, new Law.Constant(1d)))) {
             Blend = invalidBlend ? (BlendType)int.MaxValue : BlendType.Fillet,
             Rail = invalidBlend ? RailType.RollingBall : (RailType)int.MaxValue,
         };
-        _ = await Expect.FailReasonAsync(fillet.Run(ModelGrid.Model, box), RhinoReason.Unsupported);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(fillet.Run(ModelGrid.Model, box), RhinoReason.Unsupported);
+        Assert.Equal(invalidBlend ? fillet.Blend : fillet.Rail, fault.Subject);
     }
 
     [Fact]
     public Task ChamferingOneBoxEdgeRemovesATriangularPrism()
         => Gen.Int[10, 20].Select(Gen.Int[2, 4]).SampleAsync(static async (height, setback) => {
-            using Brep box = new Box(new BoundingBox(0, 0, 0, 30, 20, height)).ToBrep() ?? throw NotNullException.ForNullValue();
-            Assert.NotNull(box);
+            using Brep box = new BoundingBox(0, 0, 0, 30, 20, height).ToBrep() ?? throw NotNullException.ForNullValue();
             BrepEdge vertical = Assert.Single(box.Edges, static edge => edge.PointAtStart.X is 0d && edge.PointAtEnd.X is 0d
                 && edge.PointAtStart.Y is 0d && edge.PointAtEnd.Y is 0d);
             EdgeFillet chamfer = new(Map<int, Law>((vertical.EdgeIndex, new Law.Constant(setback)))) {
@@ -52,8 +51,7 @@ public sealed class FaceFilletTests {
     [InlineData(true)]
     [InlineData(false)]
     public async Task AChainedRoundFilletRefusesAnOptionItCannotApply(bool extend) {
-        using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep() ?? throw NotNullException.ForNullValue();
-        Assert.NotNull(box);
+        using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep() ?? throw NotNullException.ForNullValue();
         BrepFace first = box.Faces[0];
         BrepFace second = box.Faces[1];
         FilletContact.Faces contact = new(
@@ -63,6 +61,7 @@ public sealed class FaceFilletTests {
             SecondRadius = extend ? None : Some(2d),
         };
         FaceFillet fillet = new(new FilletSection.Rational()) { TangentChain = true };
-        _ = await Expect.FailReasonAsync(fillet.Run(ModelGrid.Model, contact), RhinoReason.Unsupported);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(fillet.Run(ModelGrid.Model, contact), RhinoReason.Unsupported);
+        Assert.Equal((contact, fillet.Section), Assert.IsType<(FilletContact.Faces, FilletSection)>(fault.Subject));
     }
 }

@@ -40,6 +40,7 @@ public sealed class SubDEditTests {
     public Task LocalSubdivisionAddsAFacePointOnlyAtTheRequestedPersistentId()
         => Gen.Int[2, 6].Select(ModelGrid.Fraction).SampleAsync(static async (bays, pick) => {
             using Mesh cage = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, bays, 3, 2), bays, 1, 1);
+            Assert.NotNull(cage);
             using SubD source = SubD.CreateFromMesh(cage) ?? throw NotNullException.ForNullValue();
             SubDFace[] faces = [.. source.Faces];
             SubDFace[] candidates = [.. faces.Where(static (face, ordinal) => face.Id != ordinal)];
@@ -110,15 +111,15 @@ public sealed class SubDEditTests {
         Assert.NotNull(source);
         Plane mirror = new(Point3d.Origin, direction * Vector3d.XAxis);
         SubDEdit.Symmetric reflection = new(new SubDSymmetry.Reflection(mirror));
-        Point3d[] front = [.. source.Vertices.Select(static vertex => vertex.ControlNetPoint).Where(point => mirror.DistanceTo(point) > ModelGrid.Model.Absolute)];
         using SubD reflected = await RhinoHost.RunAsync(RhinoHost.Bound(reflection.Run(ModelGrid.Model, source).Bind(static shapes => shapes.Only)));
+        int reach = direction > 0 ? 2 : 1;
+        Point3d[] expected = [.. from x in Enumerable.Range(-reach, 2 * reach + 1)
+                              from y in Enumerable.Range(0, 2)
+                              from z in Enumerable.Range(0, 2)
+                              select new Point3d(x, y, z)];
         Point3d[] actual = [.. reflected.Vertices.Select(static vertex => vertex.ControlNetPoint)];
-        Transform flip = Transform.Mirror(mirror);
-        Assert.All(front, point => {
-            Assert.Contains(point, actual);
-            Assert.Contains(flip * point, actual);
-        });
-        Assert.Equal(front.Length, actual.Count(point => mirror.DistanceTo(point) < -ModelGrid.Model.Absolute));
+        Assert.Equal(expected.Length, actual.Length);
+        Assert.All(expected, point => Assert.Contains(actual, found => point.DistanceTo(found) <= ModelGrid.Model.Absolute));
     }
 #endif
 
@@ -175,8 +176,7 @@ public sealed class SubDEditTests {
 
     private static SubD Caps(MeshFace top) {
         using Mesh mesh = new();
-        mesh.Vertices.AddVertices([new Point3d(0, 0, 0), new Point3d(5, 0, 0), new Point3d(5, 3, 0), new Point3d(0, 3, 0),
-            new Point3d(0, 0, 8), new Point3d(5, 0, 8), new Point3d(5, 3, 8), new Point3d(0, 3, 8)]);
+        mesh.Vertices.AddVertices(new BoundingBox(0, 0, 0, 5, 3, 8).GetCorners());
         mesh.Faces.AddFace(3, 2, 1, 0);
         mesh.Faces.AddFace(top);
         mesh.Vertices.CullUnused();

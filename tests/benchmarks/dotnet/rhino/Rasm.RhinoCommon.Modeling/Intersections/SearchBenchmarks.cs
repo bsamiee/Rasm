@@ -63,5 +63,5 @@ public class SearchBenchmarks {
     private static ulong Digest(Seq<Seq<int>> hits)
         => DigestValidator.RequireNonZeroDigest(
             nameof(Within),
-            DigestValidator.HashSpan<int>([.. hits.Map(static row => row.Count), .. hits.Bind(static row => toSeq(row.Order()))]));
+            DigestValidator.HashSpan([.. hits.Map(static row => row.Count), .. hits.Bind(static row => toSeq(row.Order()))]));
 }

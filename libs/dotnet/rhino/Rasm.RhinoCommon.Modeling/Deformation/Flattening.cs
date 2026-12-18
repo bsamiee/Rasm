@@ -23,8 +23,7 @@ public sealed record FlatShapes(params Seq<GeometryBase> Values) : Shapes<Geomet
             _ => None,
         }).Strict();
 
-    public override Seq<GeometryBase> Geometry
-        => [.. Values, .. Marks.Map(static mark => mark.Mark), .. Meshes.ToSeq().Bind(static meshes => Seq<GeometryBase>(meshes.Flat, meshes.Source))];
+    public override Seq<GeometryBase> Geometry => [.. Values, .. Marks.Map(static mark => mark.Mark), .. Meshes.ToSeq().Bind(static meshes => Seq<GeometryBase>(meshes.Flat, meshes.Source))];
 }
 
 public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
@@ -102,13 +101,16 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
                                 Surface surface => squisher.SquishSurface(parameters, surface, subject.Marks, marked),
                                 _ => null,
                             }))
-                            from flatMesh in Scopes.Acquired(Scopes.Transfer(squisher.Get2dMesh, static mesh =>
-                                IO.lift(() => mesh.Vertices.UseDoublePrecisionVertices = false).Map(_ => mesh)))
+                            from flatMesh in Scopes.Acquired(Calls.Of(() => {
+                                Mesh mesh = squisher.Get2dMesh();
+                                mesh?.Vertices.UseDoublePrecisionVertices = false;
+                                return mesh;
+                            }))
                             from sourceMesh in Scopes.Acquired(Calls.Of(squisher.Get3dMesh))
                             let flatLines = Conversions.Rows(squisher.GetLengthConstrained2dLines())
                             let sourceLines = Conversions.Rows(squisher.GetLengthConstrained3dLines())
                             from paired in IO.lift(Fault.Unless(flatLines.Count == sourceLines.Count, RhinoReason.Mismatched, (flatLines.Count, sourceLines.Count)))
-                            from marks in Calls.Many<GeometryBase>(() => marked, minimum: 0)
+                            from marks in Calls.Many(() => marked, minimum: 0)
                             select new FlatShapes(flat) {
                                 Marks = Kept(marks),
                                 Meshes = (flatMesh, sourceMesh),
@@ -123,7 +125,7 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
         => from source in IO.lift(() => Fault.Unless(subject.Source is Brep or Mesh && Squisher.Is2dPatternSquished(subject.Source),
                RhinoReason.Mismatched, subject.Source.ObjectType))
            from accepted in IO.lift(() => Marked(subject.Marks, static mark => mark is Curve or Point or TextDot))
-           from restored in Calls.Many<GeometryBase>(() => Squisher.SquishBack2dMarks(subject.Source, subject.Marks), minimum: 0)
+           from restored in Calls.Many(() => Squisher.SquishBack2dMarks(subject.Source, subject.Marks), minimum: 0)
            select new FlatShapes { Marks = Kept(restored) };
 
     private static Fin<Unit> Marked(Seq<GeometryBase> marks, Func<GeometryBase, bool> accepts)

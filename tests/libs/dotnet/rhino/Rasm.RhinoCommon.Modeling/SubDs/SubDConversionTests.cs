@@ -49,12 +49,11 @@ public sealed class SubDConversionTests {
     public Task EachLimitPatchKeepsThePersistentIdOfTheFaceInItsPlane()
         => Gen.Int[2, 16].SampleAsync(static async height => {
             using Mesh mesh = new();
-            mesh.Vertices.AddVertices([new Point3d(0, 0, 0), new Point3d(5, 0, 0), new Point3d(5, 3, 0), new Point3d(0, 3, 0),
-                new Point3d(0, 0, height), new Point3d(5, 0, height), new Point3d(5, 3, height), new Point3d(0, 3, height)]);
+            mesh.Vertices.AddVertices(new BoundingBox(0, 0, 0, 5, 3, height).GetCorners());
             mesh.Faces.AddFace(3, 2, 1, 0);
             mesh.Faces.AddFace(4, 5, 6, 7);
-            using SubD? builtCaps = SubD.CreateFromMesh(mesh);
-            SubD caps = Assert.IsType<SubD>(builtCaps);
+            using SubD caps = SubD.CreateFromMesh(mesh);
+            Assert.NotNull(caps);
             LimitPatches conversion = new(SubD.NurbsSurfaceType.Large);
             using LimitShapes patches = await RhinoHost.RunAsync(RhinoHost.Bound(conversion.Run(ModelGrid.Model, caps)));
             Assert.Equal(caps.Faces.Select(static face => face.Id).Order(), patches.At.Select(static address => address.Face).Order());

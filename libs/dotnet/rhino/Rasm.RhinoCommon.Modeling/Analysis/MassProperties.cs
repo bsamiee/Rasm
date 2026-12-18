@@ -24,8 +24,7 @@ public sealed record MassReport<T>(Seq<Seq<T>> Parts, Option<T> Total) : IDispos
 
 public sealed record MassProperties<T> where T : class, IDisposable {
     internal MassProperties(Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted,
-        Option<Func<T, Transform, bool>> moved)
-        => (_compute, _weighted, _moved) = (compute, weighted, moved);
+        Option<Func<T, Transform, bool>> moved) => (_compute, _weighted, _moved) = (compute, weighted, moved);
 
     private readonly Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> _compute;
     private readonly Func<IEnumerable<T>, IEnumerable<double>, T> _weighted;
@@ -51,35 +50,25 @@ public sealed record MassProperties<T> where T : class, IDisposable {
                 : IO.pure(Option<T>.None)
             select new MassReport<T>(parts, total)).BracketFail();
 
-    private IO<Seq<T>> Placed(Tolerances tolerances, MassSubject subject, int index) {
-        IO<GeometryBase> sourced = subject.Source switch {
+    private IO<Seq<T>> Placed(Tolerances tolerances, MassSubject subject, int index)
+        => (from source in subject.Source switch {
             BrepFace face => Scopes.Acquired(Calls.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
             Extrusion extrusion => Scopes.Acquired(Calls.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
             Surface surface => Scopes.Acquired(Calls.Of<GeometryBase>(surface.ToBrep)),
             SubD subd => subject.Limit.Match(Some: options => Scopes.Acquired(Calls.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
             var geometry => IO.pure(geometry),
-        };
-        Seq<(Transform Placement, bool Similar)> instances = subject.Placements
-            .Map(xform => (xform, _moved.IsSome && xform.SimilarityType is not TransformSimilarityType.NotSimilarity)).Strict();
-        return sourced.Bind(source => instances switch {
-            [] => _compute(this, tolerances, source, index).Map(static part => Seq(part)),
-            _ => _moved.Filter(_ => instances.Exists(static row => row.Similar))
+        }
+            let instances = subject.Placements.Map(static xform => (Placement: xform, Similar: xform.SimilarityType is not TransformSimilarityType.NotSimilarity)).Strict()
+            from original in _moved.Filter(_ => instances.Exists(static row => row.Similar))
                 .Traverse(move => Scopes.Acquired(_compute(this, tolerances, source, index)).Map(part => (Part: part, Move: move))).As()
-                .Bind(original => Scopes.Transfer(instances.Map(row => original.Filter(_ => row.Similar).Match(
-                    Some: value => Moved(value.Part, value.Move, row.Placement),
-                    None: () => Recomputed(tolerances, source, row.Placement, index))))),
-        }).Bracket();
-    }
-
-    private IO<T> Moved(T computed, Func<T, Transform, bool> move, Transform xform)
-        => (from copy in Scopes.Acquired(Calls.Of(() => _weighted([computed], [1d])))
-            from moved in IO.lift(() => Fault.Unless(xform.IsIdentity || move(copy, xform), RhinoReason.Declined, xform))
-            select copy).BracketFail();
-
-    private IO<T> Recomputed(Tolerances tolerances, GeometryBase source, Transform xform, int index)
-        => Scopes.Acquired(EditStage.Geometry<GeometryBase>().Apply(source, [Step.Transformed<GeometryBase>(xform)]))
-            .Bind(placed => _compute(this, tolerances, placed, index))
-            .Bracket();
+            from parts in instances.IsEmpty
+                ? _compute(this, tolerances, source, index).Map(static part => Seq(part))
+                : Scopes.Transfer(instances.Map(row => original.Filter(_ => row.Similar).Match(
+                    Some: held => Scopes.Transfer(Calls.Of(() => _weighted([held.Part], [1d])), copy =>
+                        IO.lift(() => Fault.Unless(row.Placement.IsIdentity || held.Move(copy, row.Placement), RhinoReason.Declined, row.Placement).Map(_ => copy))),
+                    None: () => Scopes.Acquired(EditStage.Geometry<GeometryBase>().Apply(source, [Step.Transformed<GeometryBase>(row.Placement)]))
+                        .Bind(placed => _compute(this, tolerances, placed, index)).Bracket())))
+            select parts).Bracket();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

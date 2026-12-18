@@ -53,8 +53,7 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
 
     // --- [REFLECTIONS]
 
-    private Seq<RayShootEvent> Shot(Ray3d ray, Seq<GeometryBase> shootable, int reflections)
-        => shootable.IsEmpty ? [] : toSeq(Intersection.RayShoot(shootable, ray, reflections, HonorTrims));
+    private Seq<RayShootEvent> Shot(Ray3d ray, Seq<GeometryBase> shootable, int reflections) => shootable.IsEmpty ? [] : toSeq(Intersection.RayShoot(shootable, ray, reflections, HonorTrims));
 
     private Fin<Seq<Seq<RayHit>>> TracedPaths(double tolerance, Seq<Ray3d> rays, Seq<(int Index, Mesh Mesh)> meshes, Seq<GeometryBase> shootable,
         Seq<(GeometryBase Geometry, int Index)> surfaces, CancellationToken token)
@@ -72,48 +71,44 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
         return meshes.TraverseM(mesh => token.IsCancellationRequested
                 ? Errors.Cancelled
                 : Conversions.Required(Intersection.MeshRays(mesh.Mesh, rays, Threaded), subject: mesh.Index)
-                    .Bind(values => Fault.Unless(values.Length == rays.Count, RhinoReason.Mismatched, (values.Length, rays.Count), mesh.Index)
-                        .Map(_ => (mesh.Index, mesh.Mesh, Values: values)))).As()
-            .Bind(parameters => Advanced(tolerance, shootable, surfaces, left, live, parameters));
+                    .Bind(values => Fault.Unless(values.Length == rays.Count, RhinoReason.Mismatched, (values.Length, rays.Count), mesh.Index).Map(_ => values))).As()
+            .Bind(parameters => Calls.Each(live, (row, at) => {
+                (Traced path, Ray3d ray) = row;
+                Option<(double Parameter, int Row)> nearest = parameters.Map((values, index) => (Parameter: values[at], Row: index))
+                    .Filter(static candidate => candidate.Parameter >= 0d)
+                    .Min<Seq, (double, int)>();
+                Option<Fin<RayHit>> hit = Shot(ray, shootable, 1).Head
+                    .Filter(shot => nearest.ForAll(mesh => ray.Position.DistanceTo(shot.Point) < mesh.Parameter * ray.Direction.Length))
+                    .Map(shot => SurfaceHit(shot, surfaces, path.Hits, ray.Position))
+                    || nearest.Map(candidate => {
+                        (int target, Mesh mesh) = meshes[candidate.Row];
+                        Point3d point = ray.PointAt(candidate.Parameter);
+                        return Conversions.Required(mesh.ClosestMeshPoint(point, 0d), target, point).Map(face => {
+                            Vector3d normal = face.GetTriangle(out int a, out int b, out int c)
+                                ? new Plane(mesh.Vertices.Point3dAt(a), mesh.Vertices.Point3dAt(b), mesh.Vertices.Point3dAt(c)).ZAxis
+                                : mesh.NormalAt(face);
+                            return new RayHit(target, new ComponentIndex(ComponentIndexType.MeshFace, face.FaceIndex), point,
+                                Conversions.Present(normal).Filter(static vector => !vector.IsZero), Distance(path.Hits, ray.Position, point));
+                        });
+                    });
+                return hit.Map(found => found.Map(held => path.Advanced(ray, held, tolerance, left))).IfNone(() => path with { Ray = None });
+            }));
     }
 
-    private Fin<Seq<Traced>> Advanced(double tolerance, Seq<GeometryBase> shootable, Seq<(GeometryBase Geometry, int Index)> surfaces,
-        int left, Seq<(Traced Path, Ray3d Ray)> live, Seq<(int Index, Mesh Mesh, double[] Values)> parameters)
-        => Calls.Each(live, (row, at) => {
-            (Traced path, Ray3d ray) = row;
-            Option<(int Index, Mesh Mesh, double Parameter)> nearest = toSeq(parameters
-                .Filter(mesh => mesh.Values[at] >= 0d)
-                .Map(mesh => (mesh.Index, mesh.Mesh, Parameter: mesh.Values[at]))
-                .OrderBy(static mesh => mesh.Parameter)).Head;
-            Option<Fin<RayHit>> hit = Shot(ray, shootable, 1).Head
-                .Filter(shot => nearest.ForAll(mesh => ray.Position.DistanceTo(shot.Point) < mesh.Parameter * ray.Direction.Length))
-                .Map(shot => SurfaceHit(shot, surfaces, path.Hits, ray.Position))
-                | nearest.Map(mesh => MeshHit(mesh.Index, mesh.Mesh, ray.PointAt(mesh.Parameter), path.Hits, ray.Position));
-            return hit.Map(found => found.Map(held => path.Advanced(ray, held, tolerance, left))).IfNone(() => path with { Ray = None });
-        });
-
-    private static Fin<RayHit> MeshHit(int target, Mesh mesh, Point3d point, Seq<RayHit> hits, Point3d origin)
-        => Conversions.Required(mesh.ClosestMeshPoint(point, 0d), target, point).Map(hit => {
-            Vector3d normal = hit.GetTriangle(out int a, out int b, out int c)
-                ? new Plane(mesh.Vertices.Point3dAt(a), mesh.Vertices.Point3dAt(b), mesh.Vertices.Point3dAt(c)).ZAxis
-                : mesh.NormalAt(hit);
-            return new RayHit(target, new ComponentIndex(ComponentIndexType.MeshFace, hit.FaceIndex), point,
-                Conversions.Present(normal).Filter(static vector => !vector.IsZero), Distance(hits, origin, point));
-        });
-
     private static Fin<RayHit> SurfaceHit(RayShootEvent shot, Seq<(GeometryBase Geometry, int Index)> surfaces, Seq<RayHit> hits, Point3d origin)
-        => from target in Conversions.Required(surfaces.At(shot.GeometryIndex), subject: shot.GeometryIndex)
-           from surface in target.Geometry switch {
-               Brep brep => Conversions.Within(shot.BrepFaceIndex, brep.Faces.Count).Map(Surface (_) => brep.Faces[shot.BrepFaceIndex]),
-               Surface held => held,
-               _ => Fault.Of(RhinoReason.Mismatched, target.Geometry.ObjectType, target.Index),
-           }
-           select new RayHit(target.Index, Conversions.Present(surface.ComponentIndex()), shot.Point, Normal(surface, shot.Point), Distance(hits, origin, shot.Point));
-
-    private static Option<Vector3d> Normal(Surface surface, Point3d point)
-        => surface.ClosestPoint(point, out double u, out double v)
-            ? Conversions.Present(surface.NormalAt(u, v) * (surface is BrepFace { OrientationIsReversed: true } ? -1d : 1d))
-            : None;
+        => Conversions.Required(surfaces.At(shot.GeometryIndex), subject: shot.GeometryIndex).Bind(target => {
+            Fin<Surface> face = target.Geometry switch {
+                Brep brep => Conversions.Within(shot.BrepFaceIndex, brep.Faces.Count).Map(Surface (_) => brep.Faces[shot.BrepFaceIndex]),
+                Surface held => held,
+                _ => Fault.Of(RhinoReason.Mismatched, target.Geometry.ObjectType, target.Index),
+            };
+            return face.Map(surface => new RayHit(target.Index, Conversions.Present(surface.ComponentIndex()), shot.Point,
+                (surface.ClosestPoint(shot.Point, out double u, out double v), surface) switch {
+                    (false, _) => None,
+                    (true, BrepFace { OrientationIsReversed: true }) => Conversions.Present(-surface.NormalAt(u, v)),
+                    _ => Conversions.Present(surface.NormalAt(u, v)),
+                }, Distance(hits, origin, shot.Point)));
+        });
 
     private static double Distance(Seq<RayHit> hits, Point3d origin, Point3d point)
         => hits.Last.Match(Some: previous => previous.Distance + previous.Point.DistanceTo(point), None: () => origin.DistanceTo(point));
@@ -135,7 +130,7 @@ public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
 
         internal Fin<Transform> Xform
             => Along.Map(along => Transform.ProjectAlong(Plane, along)).IfNone(() => Transform.PlanarProjection(Plane)) switch {
-                var xform when xform.IsValid && !xform.IsIdentity => xform,
+                { IsValid: true, IsIdentity: false } xform => xform,
                 _ => Fault.Of(RhinoReason.Invalid, (Plane, Along)),
             };
     }
@@ -194,22 +189,16 @@ public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
 
     public IO<Seq<(Point3d Point, int Source)>> Points(Conditions conditions, Seq<Point3d> points)
         => Calls.OnGeometry(Guides, IO.lift(() => Directed.Bind(_ => this switch {
-            OnMeshes held => points.IsEmpty
-                ? Seq<(Point3d Point, int Source)>()
-                : Indexed(points.Count, Intersection.ProjectPointsToMeshesEx(held.Meshes, points, held.Direction, conditions.Tolerances.Absolute, out int[] sources), sources),
-            OnBreps held => points.IsEmpty
-                ? Seq<(Point3d Point, int Source)>()
-                : Indexed(points.Count, Intersection.ProjectPointsToBrepsEx(held.Breps, points, held.Direction, conditions.Tolerances.Absolute, out int[] sources), sources),
-            OnPlane held => held.Xform.Bind(xform => Calls.Each(points, (point, source) => Placed(xform, point, source))),
-            PulledToFace held => points.IsEmpty ? Seq<(Point3d Point, int Source)>() : Paired(points, held.Face.PullPointsToFace(points, conditions.Tolerances.Absolute)),
-            PulledToMesh held => points.IsEmpty ? Seq<(Point3d Point, int Source)>() : Paired(points, held.Mesh.PullPointsToMesh(points)),
+            OnPlane held => held.Xform.Bind(xform => Calls.Each(points, (point, source) => Conversions.Present(point).Map(valid => xform * valid).Bind(Conversions.Present)
+                .Match<Fin<(Point3d Point, int Source)>>(projected => (projected, source), () => Fault.Of(RhinoReason.Invalid, point, source)))),
+            OnMeshes or OnBreps or PulledToFace or PulledToMesh when points.IsEmpty => Seq<(Point3d Point, int Source)>(),
+            OnMeshes held => Indexed(points.Count,
+                Intersection.ProjectPointsToMeshesEx(held.Meshes, points, held.Direction, conditions.Tolerances.Absolute, out int[] sources), sources),
+            OnBreps held => Indexed(points.Count,
+                Intersection.ProjectPointsToBrepsEx(held.Breps, points, held.Direction, conditions.Tolerances.Absolute, out int[] sources), sources),
+            PulledToFace held => Paired(points, held.Face.PullPointsToFace(points, conditions.Tolerances.Absolute)),
+            PulledToMesh held => Paired(points, held.Mesh.PullPointsToMesh(points)),
         })));
-
-    private static Fin<(Point3d Point, int Source)> Placed(Transform xform, Point3d point, int source)
-        => (point, xform * point) switch {
-            ( { IsValid: true }, { IsValid: true } projected) => (Point: projected, Source: source),
-            _ => Fault.Of(RhinoReason.Invalid, point, source),
-        };
 
     private static Fin<Seq<(Point3d Point, int Source)>> Indexed(int count, Point3d[]? projected, int[]? sources)
         => from found in Conversions.Required(projected)

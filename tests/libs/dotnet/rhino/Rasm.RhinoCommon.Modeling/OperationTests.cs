@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
@@ -15,6 +16,8 @@ public sealed class OperationTests : IProgress<double> {
 
     private readonly ConcurrentQueue<double> _reports = new();
 
+    private Conditions Reporting => new(ModelGrid.Model) { Progress = Some<IProgress<double>>(this) };
+
     void IProgress<double>.Report(double value) => _reports.Enqueue(value);
 
     [Fact]
@@ -22,9 +25,8 @@ public sealed class OperationTests : IProgress<double> {
         using PolylineCurve touching = new([Point3d.Origin, new(4, 0, 0), new(4, 2, 0), new(8, 2, 0)]);
         using PolylineCurve first = new([Point3d.Origin, new(4, 0, 0), new(4, 3, 0), new(8, 3, 0)]);
         using PolylineCurve last = new([Point3d.Origin, new(4, 0, 0), new(4, 7, 0), new(8, 7, 0)]);
-        Conditions conditions = new(ModelGrid.Model) { Progress = Some<IProgress<double>>(this) };
         using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(
-            Operations.Each(new CurveEdit.ChamferCorners(1d, 1d), conditions, [touching, first, touching, last]));
+            Operations.Each(new CurveEdit.ChamferCorners(1d, 1d), Reporting, [touching, first, touching, last]));
         Assert.Equal(Seq(0, 2), batch.Refused.Map(static row => row.Source));
         Assert.All(batch.Refused, static row => Assert.Equal(Some(RhinoReason.OutOfRange), row.Error.Single<Fault<RhinoReason>>().Reason));
         Assert.Equal(Seq(1, 3), batch.Made.Map(static row => row.Source));
@@ -41,11 +43,10 @@ public sealed class OperationTests : IProgress<double> {
         using LineCurve first = new(Point3d.Origin, new Point3d(2, 0, 0));
         using LineCurve second = new(new Point3d(7, 0, 0), new Point3d(9, 0, 0));
         Morph.Function move = new(point => {
-            Optional(point.X >= 7d ? stop : null).Iter(static source => source.Cancel());
+            Conversions.Present(point.X is >= 7d, stop).Iter(static source => source.Cancel());
             return point + Vector3d.ZAxis;
         });
-        Conditions conditions = new(ModelGrid.Model) { Progress = Some<IProgress<double>>(this) };
-        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Operations.Each(new Deformed<Curve>(move), conditions, [first, second]).RunAsync(stop.Token).AsTask());
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Operations.Each(new Deformed<Curve>(move), Reporting, [first, second]).RunAsync(stop.Token).AsTask());
         Assert.True(stop.IsCancellationRequested);
         Assert.Equal(0.5d, Assert.Single(_reports));
         Assert.Equal(Point3d.Origin, first.PointAtStart);

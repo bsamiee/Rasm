@@ -2,7 +2,6 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 
@@ -22,7 +21,11 @@ public sealed class MeshFieldTests {
                 shells.Append(box);
             });
             shells.Unweld(0.5d, modifyNormals: true);
+            int samples = shells.Vertices.Count;
+            Assert.True(samples > shells.TopologyVertices.Count);
             MeshField curvature = await RhinoHost.RunAsync(RhinoHost.Bound(MeshField.Of(shells, MeshFieldKind.Gaussian)));
+            Assert.Equal(samples, curvature.Values.Count);
+            Assert.Equal(samples, shells.Vertices.Count);
             Assert.Equal(4d * double.Pi * count, Assert.Single(curvature.TotalAngleDefect.ToSeq()), ModelGrid.Model.Angle);
         }, iter: 12);
 #endif
@@ -47,7 +50,7 @@ public sealed class MeshFieldTests {
     [Fact]
     public Task HeightLevelsOfAFoldedMeshAreItsHorizontalPlaneSections()
         => Gen.Int[1, 4].Select(Gen.Int[0, 7], Gen.Bool, Gen.Bool).SampleAsync(static async (divisions, eighth, welded, topology) => {
-            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 12, 6, 8), divisions, divisions, divisions) ?? throw NotNullException.ForNullValue();
+            using Mesh? mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 12, 6, 8), divisions, divisions, divisions);
             Assert.NotNull(mesh);
             mesh.Unweld(0.5d, modifyNormals: true);
             mesh.Vertices.CombineIdentical(ignoreNormals: welded, ignoreAdditional: welded);

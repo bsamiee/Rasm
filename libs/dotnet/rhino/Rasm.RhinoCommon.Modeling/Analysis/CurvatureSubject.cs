@@ -49,8 +49,7 @@ public closed record CurvatureSubject {
         }).Strict();
 
     private static Fin<Seq<Option<SurfaceCurvature>>> Approximated(Mesh mesh) {
-        Fin<Seq<double>> Values(CurvatureStyle style)
-            => mesh.ComputeCurvatureApproximation((int)style, out double[] values) ? toSeq(values) : Fault.Of(RhinoReason.Declined, style);
+        Fin<Seq<double>> Values(CurvatureStyle style) => mesh.ComputeCurvatureApproximation((int)style, out double[] values) ? toSeq(values) : Fault.Of(RhinoReason.Declined, style);
 
         return from gaussian in Values(CurvatureStyle.GaussianCurvature)
                from mean in Values(CurvatureStyle.MeanCurvature)

@@ -60,8 +60,7 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
         => Calls.Each(edges, (id, index) => Resolved(subd, id, index))
             .Map(links => toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(subd, links)).Map(static chain => toSeq(chain)).Strict());
 
-    internal static Seq<SubDEdge> Bounding(Seq<SubDEdge> naked)
-        => naked[0].RelativeFaceLeft is null ? naked : naked.Rev().Map(static link => (SubDEdge)link.ReverseComponentDirection()).Strict();
+    internal static Seq<SubDEdge> Bounding(Seq<SubDEdge> naked) => naked[0].RelativeFaceLeft is null ? naked : naked.Rev().Map(static link => (SubDEdge)link.ReverseComponentDirection()).Strict();
 
     internal Fin<Seq<SubDEdge>> On(SubD subd)
         => from present in Fault.Unless(!Edges.IsEmpty, RhinoReason.Missing, ComponentIndexType.SubdEdge)

@@ -71,15 +71,11 @@ public static class CurvePoints {
                from supported in Fault.Unless(order >= 0, RhinoReason.OutOfRange, order)
                from direction in Conversions.Known(side)
                let domain = curve.Domain
-               from station in (direction switch {
-                   CurveEvaluationSide.Below when t > domain.T0 => Some(new Interval(domain.T0, t)),
-                   CurveEvaluationSide.Above when t < domain.T1 => Some(new Interval(t, domain.T1)),
-                   _ => Option<Interval>.None,
-               }).Match(
-                   Some: span => Conversions.Required(curve.Trim(span)).Bind(piece => {
+               from station in direction is not CurveEvaluationSide.Default && domain.IncludesParameter(t, strict: true)
+                   ? Conversions.Required(curve.Trim(direction is CurveEvaluationSide.Below ? new Interval(domain.T0, t) : new Interval(t, domain.T1))).Bind(piece => {
                        using (piece) return Evaluated(piece, t, order, direction);
-                   }),
-                   None: () => Evaluated(curve, t, order, direction))
+                   })
+                   : Evaluated(curve, t, order, direction)
                select station;
     }
 

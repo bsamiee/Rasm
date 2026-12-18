@@ -32,8 +32,7 @@ public sealed partial class HermiteGrid {
             _ => Fault.Of(RhinoReason.OutOfRange, (U: u.Count, V: v.Count, Stations: stations.Count)),
         };
 
-    private static bool Rising(Seq<double> values)
-        => values.Count >= 2 && values.ForAll(RhinoMath.IsValidDouble) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
+    private static bool Rising(Seq<double> values) => values.Count >= 2 && values.ForAll(RhinoMath.IsValidDouble) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
 }
 
 public readonly union Coverage(BoundingBox, Seq<Point3d>);

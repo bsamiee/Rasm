@@ -13,6 +13,7 @@ public class MeshFieldBenchmarks {
 
     private Mesh? _site;
     private IO<Seq<(double Level, Seq<Curve> Curves)>>? _contours;
+    private Seq<double> _levels;
     private Seq<(double Level, Seq<Curve> Curves)> _cuts;
 
     [Params(128, 256, 512)]
@@ -28,8 +29,8 @@ public class MeshFieldBenchmarks {
         try {
             Seq<double> elevations = toSeq(site.Vertices.Select(static point => point.X + Slope * double.Abs(point.Y - Extent / 2d))).Strict();
             MeshField field = MeshField.Validated(site, MeshVertexSpace.Vertex, elevations).ThrowIfFail();
-            Seq<double> levels = toSeq(Range(0, Contours)).Map(index => Extent * (0.25d + (index + 1d / 3d) / (2 * Contours))).Strict();
-            _contours = field.Levels(ModelingFixtures.Tolerances, site, levels);
+            _levels = toSeq(Range(0, Contours)).Map(index => Extent * (0.25d + (index + 1d / 3d) / (2 * Contours))).Strict();
+            _contours = field.Levels(ModelGrid.Model, site, _levels);
             Seq<(double Level, Seq<Curve> Curves)> probe = RhinoBenchHost.Run(_contours);
             ValidateAndDispose(probe);
         } catch {
@@ -56,11 +57,12 @@ public class MeshFieldBenchmarks {
     private void ValidateAndDispose(Seq<(double Level, Seq<Curve> Curves)> cuts) {
         try {
             double length = double.Hypot(Extent, Extent * Slope);
-            double tolerance = ModelingFixtures.Tolerances.Absolute;
-            DigestValidator.Require(nameof(Levels), cuts.Count == Contours && cuts.ForAll(row =>
+            double tolerance = ModelGrid.Model.Absolute;
+            DigestValidator.Require(nameof(Levels), cuts.Map(static row => row.Level).SequenceEqual(_levels) && cuts.ForAll(row =>
                 row.Curves is [var contour]
                 && double.Abs(contour.GetLength() - length) <= tolerance
-                && double.Min(contour.PointAtStart.Y, contour.PointAtEnd.Y) <= tolerance
+                && contour.TryGetPolyline(out Polyline points) && points.All(point => double.Abs(point.X + Slope * double.Abs(point.Y - Extent / 2d) - row.Level) <= tolerance)
+                && double.Abs(double.Min(contour.PointAtStart.Y, contour.PointAtEnd.Y)) <= tolerance
                 && double.Abs(double.Max(contour.PointAtStart.Y, contour.PointAtEnd.Y) - Extent) <= tolerance));
         } finally {
             cuts.Iter(static row => row.Curves.Iter(static curve => curve.Dispose()));

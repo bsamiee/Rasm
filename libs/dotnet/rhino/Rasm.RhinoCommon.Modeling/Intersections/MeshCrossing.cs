@@ -34,8 +34,7 @@ public sealed record MeshCrossingShapes(params Seq<PolylineCurve> Values) : Shap
 
     public Option<Mesh> OverlapMesh { get; init; }
 
-    public override Seq<GeometryBase> Geometry
-        => (base.Geometry + Overlaps.Map(static GeometryBase (overlap) => overlap) + OverlapMesh.ToSeq().Map(static GeometryBase (mesh) => mesh)).Strict();
+    public override Seq<GeometryBase> Geometry => (base.Geometry + Overlaps.Map(static GeometryBase (overlap) => overlap) + OverlapMesh.ToSeq().Map(static GeometryBase (mesh) => mesh)).Strict();
 }
 
 public sealed record MeshCrossing : IOperation<MeshCrossingSubject, MeshCrossingShapes> {

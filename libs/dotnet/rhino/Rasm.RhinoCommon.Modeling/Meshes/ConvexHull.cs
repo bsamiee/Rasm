@@ -27,8 +27,7 @@ public sealed partial class PointGroup {
 
     public Seq<Transform> Elements { get; }
 
-    public Seq<Point3d> Orbit(Tolerances tolerances, Seq<Point3d> seeds)
-        => Conversions.Rows(Point3d.CullDuplicates(from map in Elements from seed in seeds select map * seed, tolerances.Absolute));
+    public Seq<Point3d> Orbit(Tolerances tolerances, Seq<Point3d> seeds) => Conversions.Rows(Point3d.CullDuplicates(from map in Elements from seed in seeds select map * seed, tolerances.Absolute));
 
     private static Seq<Transform> Rotations(Seq<Seq<double>> seeds, Seq<Seq<int>> orders)
         => (from seed in seeds
@@ -81,8 +80,7 @@ public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Face
             .Map(foot => centre + new Vector3d(foot) / Point3d.Origin.DistanceToSquared(foot)).Strict());
     }
 
-    public IO<HullMesh> Polar(Conditions conditions, ConvexHull hull, Point3d centre)
-        => IO.lift(() => Poles(conditions.Tolerances, centre)).Bind(poles => hull.Run(conditions, poles));
+    public IO<HullMesh> Polar(Conditions conditions, ConvexHull hull, Point3d centre) => IO.lift(() => Poles(conditions.Tolerances, centre)).Bind(poles => hull.Run(conditions, poles));
 
     // --- [CONSTRUCTION]
 
@@ -108,6 +106,5 @@ public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Face
             RhinoReason.Declined, facet, index);
     }
 
-    private static Point3d Middle(Seq<Point3d> points)
-        => points.IsEmpty ? Point3d.Unset : points[0] + points.Tail.Fold(Vector3d.Zero, (sum, point) => sum + (point - points[0])) / points.Count;
+    private static Point3d Middle(Seq<Point3d> points) => points.IsEmpty ? Point3d.Unset : points[0] + points.Tail.Fold(Vector3d.Zero, (sum, point) => sum + (point - points[0])) / points.Count;
 }

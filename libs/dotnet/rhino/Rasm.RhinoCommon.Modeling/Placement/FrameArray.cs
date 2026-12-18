@@ -39,7 +39,7 @@ public closed record FrameArray {
                 from stations in Indexed(offsets.Map(offset => grid.Start with { Origin = grid.Start.Origin + offset }).Strict())
                 select stations,
             Polar polar =>
-                from finite in Fault.Unless(polar.Count > 0 && double.IsFinite(polar.Sweep), RhinoReason.OutOfRange, polar)
+                from validSweep in Fault.Unless(polar.Count > 0 && RhinoMath.IsValidDouble(polar.Sweep), RhinoReason.OutOfRange, polar)
                 from valid in Fault.Unless(polar.Axis.IsValid && polar.Start.IsValid, RhinoReason.Invalid, polar)
                 let divisions = double.Abs(polar.Sweep) >= double.Tau - RhinoMath.ZeroTolerance ? polar.Count : polar.Count - 1
                 let turn = divisions > 0 ? polar.Sweep / divisions : 0d

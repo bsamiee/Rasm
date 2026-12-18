@@ -108,8 +108,7 @@ public closed record CurveCrossing {
             };
         });
 
-    private static Option<CurveEventOther> Across(IntersectionEvent found)
-        => new CurveEventOther.OnCurve(found.IsOverlap ? found.OverlapB : new Interval(found.ParameterB, found.ParameterB));
+    private static Option<CurveEventOther> Across(IntersectionEvent found) => new CurveEventOther.OnCurve(found.IsOverlap ? found.OverlapB : new Interval(found.ParameterB, found.ParameterB));
 
     private static Option<CurveEventOther> OnSurface(IntersectionEvent found) => found.IsOverlap ? Overlap(found) : Touch(found);
 

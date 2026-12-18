@@ -1,5 +1,6 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Xunit;
 using Xunit.Sdk;
@@ -16,7 +17,6 @@ public sealed class ProjectionTests {
     public async Task ProjectingNoPointsReturnsNoHitsForEveryTarget() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
         using Brep brep = surface.ToBrep() ?? throw NotNullException.ForNullValue();
-        Assert.NotNull(brep);
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         Projection[] targets = [
             new Projection.OnMeshes([mesh], -Vector3d.ZAxis),
@@ -33,14 +33,15 @@ public sealed class ProjectionTests {
     [InlineData(true, 0d)]
     [InlineData(false, double.NaN)]
     [InlineData(true, double.NaN)]
-    public async Task AProjectionRayRequiresAFiniteNonzeroDirectionEvenWithoutInputPoints(bool ontoMesh, double z) {
+    public async Task InvalidDirectionsCannotPassAsEmptyPointOrCurveProjections(bool ontoMesh, double z) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
         using Brep brep = surface.ToBrep();
-        Assert.NotNull(brep);
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
+        using LineCurve line = new(new Point3d(2, 3, 1), new Point3d(6, 7, 1));
         Vector3d direction = new(0d, 0d, z);
         Projection target = ontoMesh ? new Projection.OnMeshes([mesh], direction) : new Projection.OnBreps([brep], direction);
         _ = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, []), RhinoReason.Invalid);
+        _ = await Expect.FailReasonAsync(Scopes.Acquired(target.Run(ModelGrid.Model, [line])).Map(unit).Bracket(), RhinoReason.Invalid);
     }
 
     [Fact]
@@ -59,7 +60,8 @@ public sealed class ProjectionTests {
     public async Task APlaneProjectionCannotReturnAnInvalidPoint(double height) {
         Projection target = new Projection.OnPlane(Plane.WorldXY) { Along = Some(new Vector3d(2d, 0d, -1d)) };
         Seq<Point3d> points = [new(1d, 2d, 3d), new(0d, 1d, height)];
-        _ = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, points), RhinoReason.Invalid);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, points), RhinoReason.Invalid);
+        Assert.Equal(Some(1), fault.Index);
     }
 
     [Fact]
@@ -86,7 +88,6 @@ public sealed class ProjectionTests {
     public async Task ProjectedPointsRetainSourceIndicesWhenAProjectionMisses(bool ontoMesh) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
         using Brep brep = surface.ToBrep();
-        Assert.NotNull(brep);
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         Projection target = ontoMesh ? new Projection.OnMeshes([mesh], -Vector3d.ZAxis) : new Projection.OnBreps([brep], -Vector3d.ZAxis);
         Seq<(Point3d Point, int Source)> hits = await RhinoHost.RunAsync(target.Points(ModelGrid.Model, [new Point3d(2, 3, 9), new Point3d(20, 14, 9), new Point3d(6, 7, 18)]));
@@ -101,44 +102,24 @@ public sealed class ProjectionTests {
             });
     }
 
-    // --- [CURVES]
-
-    [Theory]
-    [InlineData(false, 0d)]
-    [InlineData(true, 0d)]
-    [InlineData(false, double.NaN)]
-    [InlineData(true, double.NaN)]
-    public async Task AnInvalidCurveProjectionDirectionCannotBeReportedAsAMiss(bool ontoMesh, double z) {
-        using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
-        using Brep brep = surface.ToBrep();
-        Assert.NotNull(brep);
-        using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
-        using LineCurve line = new(new Point3d(2d, 3d, 1d), new Point3d(6d, 7d, 1d));
-        Vector3d direction = new(0d, 0d, z);
-        Projection target = ontoMesh ? new Projection.OnMeshes([mesh], direction) : new Projection.OnBreps([brep], direction);
-        IO<Unit> projected = target.Run(ModelGrid.Model, [line]).Map(static curves => {
-            using ProjectedCurves held = curves;
-            return unit;
-        });
-        _ = await Expect.FailReasonAsync(projected, RhinoReason.Invalid);
-    }
-
     // --- [REFLECTIONS]
 
     [Fact]
     public async Task RayReflectsOffAMeshFaceOntoASurfaceAtTheNearestHit() {
         using Mesh floor = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(-50, 50), new Interval(-50, 50), 1, 1);
+        using Mesh lower = Mesh.CreateFromPlane(new Plane(new Point3d(0, 0, -1), Vector3d.ZAxis), new Interval(-50, 50), new Interval(-50, 50), 1, 1);
+        using Mesh upper = Mesh.CreateFromPlane(new Plane(new Point3d(0, 0, 5.25), Vector3d.ZAxis), new Interval(-4, 4), new Interval(-4, 4), 1, 1);
         using PlaneSurface ceiling = new(new Plane(new Point3d(0, 0, 5), Vector3d.ZAxis), new Interval(-50, 50), new Interval(-50, 50));
         Ray3d falling = new(new Point3d(0, 0, 4), new Vector3d(1, 0, -1));
         Ray3d miss = new(new Point3d(64, 0, 4), Vector3d.ZAxis);
         Ray3d rising = new(new Point3d(0, 0, 4), new Vector3d(-1, 0, 1));
         RayCast cast = new(IterableNE.create(falling, miss, rising)) { Reflections = 2 };
-        Seq<Seq<RayHit>> paths = await RhinoHost.RunAsync(cast.Run(ModelGrid.Model, [floor, ceiling]));
+        Seq<Seq<RayHit>> paths = await RhinoHost.RunAsync(cast.Run(ModelGrid.Model, [lower, ceiling, floor, upper, floor]));
         Assert.Equal(3, paths.Count);
         Assert.Empty(paths[1]);
         Assert.Collection(paths[0],
             static first => {
-                Assert.Equal(0, first.Target);
+                Assert.Equal(2, first.Target);
                 ComponentIndex face = Assert.Single(first.Component.ToSeq());
                 Assert.Equal((ComponentIndexType.MeshFace, 0), (face.ComponentIndexType, face.Index));
                 RhinoHost.PointsClose(new Point3d(4, 0, 0), first.Point, ModelGrid.Model.Absolute);

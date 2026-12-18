@@ -107,8 +107,7 @@ public closed record AnalyticCrossing {
 
     private readonly union Operand(Line, Plane, Circle, Sphere, Cylinder, Arc, Box, BoundingBox);
 
-    private static Fin<Seq<CrossingShape>> Cross(Operand first, Operand second, Func<Seq<CrossingShape>> intersect)
-        => (Valid(first), Valid(second)).Apply((_, _) => intersect()).As();
+    private static Fin<Seq<CrossingShape>> Cross(Operand first, Operand second, Func<Seq<CrossingShape>> intersect) => (Valid(first), Valid(second)).Apply((_, _) => intersect()).As();
 
     private static Fin<Unit> Valid(Operand operand)
         => operand switch {
@@ -122,8 +121,7 @@ public closed record AnalyticCrossing {
             BoundingBox bounds => Fault.Unless(bounds.IsValid, RhinoReason.Invalid, bounds),
         };
 
-    private static Seq<CrossingShape> Chord(Line line, bool found, Interval span)
-        => found ? [new CrossingShape.Linear(new Line(line.PointAt(span.T0), line.PointAt(span.T1)))] : [];
+    private static Seq<CrossingShape> Chord(Line line, bool found, Interval span) => found ? [new CrossingShape.Linear(new Line(line.PointAt(span.T0), line.PointAt(span.T1)))] : [];
 
     private static Seq<CrossingShape> Points(params Seq<Point3d> at) => at.Map(static point => (CrossingShape)new CrossingShape.Point(point, [])).Strict();
 

@@ -112,9 +112,8 @@ public closed record BrepCut : IOperation<Brep, BrepPieces> {
                 select new BrepPieces(parts[0]) { CutAway = parts[1] },
             IntoPieces { By: BrepPartition.Disjoint } => TopologyGraph.Of(conditions, brep, dual: true).Bind(graph => graph.Components switch {
                 [_] => IO.pure(new BrepPieces()),
-                var components => Scopes.Transfer(components.Map(faces => Calls.Of(() => brep.DuplicateSubBrep(faces)))).Bind(parts =>
-                    IO.lift(() => parts.Filter(static piece => piece.SolidOrientation is BrepSolidOrientation.Inward).Iter(static piece => piece.Flip()))
-                        .Map(_ => new BrepPieces(parts) { Sources = components })),
+                var components => Scopes.Transfer(components.Map(faces => Scopes.Transfer(Calls.Of(() => brep.DuplicateSubBrep(faces)), BrepEdit.Outward)))
+                    .Map(parts => new BrepPieces(parts) { Sources = components }),
             }),
             IntoPieces { By: BrepPartition.Tangent { Angle: var angle, Meshes: var meshes } } =>
                 Calls.Many(() => brep.GetTangentConnectedComponents(angle.IfNone(conditions.Tolerances.Angle), includeMeshes: meshes), minimum: 0)

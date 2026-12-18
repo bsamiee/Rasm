@@ -1,7 +1,9 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Modeling.Surfaces;
+using Rhino;
 using Xunit;
 using Xunit.Sdk;
 
@@ -25,13 +27,26 @@ public sealed class LoftTests {
             Assert.Equal((bottom + top) * slant / 2d, loft.GetArea(), perimeter * ModelGrid.Model.Absolute);
         }, iter: 20);
 
+    [Fact]
+    public Task ARefitSolidLoftStartedAwayFromRhinosThreadEnclosesItsFrustum()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (bottom, top, height) => {
+            Assert.False(RhinoApp.IsOnMainThread);
+            using ArcCurve lower = new(new Circle(Plane.WorldXY, bottom));
+            using ArcCurve upper = new(new Circle(new Plane(new Point3d(0, 0, height), Vector3d.ZAxis), top));
+            Loft.Sections loft = new() { Type = LoftType.Straight, Solid = true, Fit = new CurveRebuild.Refit(ModelGrid.Model.Absolute) };
+            using Shapes<Brep> made = await RhinoHost.RunAsync(loft.Run(ModelGrid.Model, [lower, upper]));
+            Brep solid = Assert.Single(made.Values);
+            Assert.True(solid.IsSolid);
+            double surface = double.Pi * ((bottom + top) * double.Hypot(height, top - bottom) + bottom * bottom + top * top);
+            Assert.Equal(double.Pi * height * (bottom * bottom + bottom * top + top * top) / 3d, double.Abs(solid.GetVolume()), surface * ModelGrid.Model.Absolute);
+        }, iter: 8);
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task EitherLoftEndRefusesAnUnknownTangencyDirection(bool atStart) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
         using Brep face = surface.ToBrep() ?? throw NotNullException.ForNullValue();
-        Assert.NotNull(face);
         BrepTrim trim = face.Trims[0];
         BrepEdge edge = Assert.IsType<BrepEdge>(trim.Edge);
         using LineCurve other = new(edge.PointAtStart + 3d * Vector3d.ZAxis, edge.PointAtEnd + 3d * Vector3d.ZAxis);

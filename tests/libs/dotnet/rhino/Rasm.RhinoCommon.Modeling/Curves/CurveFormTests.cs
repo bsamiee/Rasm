@@ -52,7 +52,6 @@ public sealed class CurveFormTests {
             using Curve path = await RhinoHost.RunAsync(new CurveForm.Analytic(wave).Run(ModelGrid.Model, frame).Bind(static shapes => shapes.Only));
             Assert.True(path.IsClosed);
             using NurbsCurve ellipse = new Ellipse(frame, major, minor).ToNurbsCurve() ?? throw NotNullException.ForNullValue();
-            Assert.NotNull(ellipse);
             Assert.Equal(ellipse.GetLength(), path.GetLength(), double.Tau * ModelGrid.Model.Absolute);
         }, iter: 12);
 

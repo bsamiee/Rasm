@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Planar;
 using Rhino;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Planar;
 
@@ -46,7 +45,7 @@ public sealed class PlanarBoundaryTests {
             Point3d north = plane.PointAt(0, height);
             PlanarSubject scan = new(plane) { Points = [plane.PointAt(width / 4d, height / 3d), east, origin, north] };
             Triangle3d triangle = Assert.IsType<PlanarEnclosure.Triangle>(await RhinoHost.RunAsync(PlanarEnclosure.LeastTriangle(ModelGrid.Model, scan))).Bounds;
-            Assert.Equal(width * height / 2d, triangle.Area, 2d * (width + height) * ModelGrid.Model.Absolute);
+            Assert.Equal((double)width * height / 2d, triangle.Area, 2d * (width + height) * ModelGrid.Model.Absolute);
             Assert.All(Seq(origin, east, north), point => Assert.Contains(Seq(triangle.A, triangle.B, triangle.C),
                 vertex => vertex.DistanceTo(point) <= ModelGrid.Model.Absolute));
         });
@@ -72,11 +71,11 @@ public sealed class PlanarBoundaryTests {
 
     [Fact]
     public async Task SiteOutsideTheClippingFrameIsRejectedAtItsIndex() {
-        Fault<RhinoReason> fault = (await RhinoHost.RunSafeAsync(new PlanarBoundary.Cells(new Interval(0d, 10d), new Interval(0d, 6d))
-                .Run(ModelGrid.Model, new PlanarSubject(Plane.WorldXY) { Points = [new(2, 3, 0), new(10d + ModelGrid.Model.Absolute, 3, 0)] })))
-            .RequireFailure()
-            .Single<Fault<RhinoReason>>();
+        PlanarSubject sites = new(Plane.WorldXY) { Points = [new(2, 3, 0), new(10d + ModelGrid.Model.Absolute, 3, 0)] };
+        PlanarBoundary.Cells cells = new(new Interval(0, 10), new Interval(0, 6));
+        Fault<RhinoReason> fault = (await cells.Run(ModelGrid.Model, sites).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
+        Assert.Equal(sites.Points[1], fault.Subject);
     }
 
     [Fact]
@@ -89,7 +88,7 @@ public sealed class PlanarBoundaryTests {
             Assert.Equal(sites.Points.Count, diagram.Values.Count);
             double middle = (left + right) / 2d;
             Assert.All(diagram.Values, (cell, index) => {
-                using AreaMassProperties mass = AreaMassProperties.Compute(cell) ?? throw NotNullException.ForNullValue();
+                using AreaMassProperties? mass = AreaMassProperties.Compute(cell);
                 Assert.NotNull(mass);
                 Interval span = sites.Points[index] == west ? new Interval(0, middle) : new Interval(middle, 10);
                 Assert.Equal(6d * span.Length, mass.Area, 2d * (6d + span.Length) * ModelGrid.Model.Absolute);
@@ -100,24 +99,38 @@ public sealed class PlanarBoundaryTests {
     // --- [CONCAVE_BOUNDARIES]
 
     [Theory]
+    [InlineData(0d, 14d)]
+    [InlineData(1d, 24d)]
+    public async Task TheRatioEndpointsEitherIndentTheHypotenuseOrKeepTheWholeTriangle(double ratio, double area) {
+        PlanarSubject scan = new(Plane.WorldXY) { Points = [Point3d.Origin, new(8, 0, 0), new(0, 6, 0), new(2, 2, 0)] };
+        PlanarBoundary.Concave boundary = new(new ConcaveCriterion.EdgeLengthRatio(ratio));
+        using Shapes<Curve> hull = await RhinoHost.RunAsync(boundary.Run(ModelGrid.Model, scan));
+        using AreaMassProperties? region = AreaMassProperties.Compute(Assert.Single(hull.Values));
+        Assert.NotNull(region);
+        Assert.Equal(area, region.Area, ModelGrid.Model.Absolute);
+    }
+
+    [Theory]
     [InlineData(-double.Epsilon)]
     [InlineData(1.0000000000000002)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public async Task ConcaveRatioOutsideUnitIntervalIsOutOfRange(double ratio)
-        => Assert.Equal(RhinoReason.OutOfRange, (await RhinoHost.RunSafeAsync(new PlanarBoundary.Concave(new ConcaveCriterion.EdgeLengthRatio(ratio))
-                .Run(ModelGrid.Model, new PlanarSubject(Plane.WorldXY) { Points = [new(1, 1, 0), new(8, 1, 0), new(8, 5, 0), new(1, 5, 0)] })))
-            .RequireFailure()
-            .Single<Fault<RhinoReason>>()
-            .Reason);
+    public async Task ConcaveRatioOutsideUnitIntervalIsOutOfRange(double ratio) {
+        PlanarSubject scan = new(Plane.WorldXY) { Points = [new(1, 1, 0), new(8, 1, 0), new(8, 5, 0), new(1, 5, 0)] };
+        PlanarBoundary.Concave boundary = new(new ConcaveCriterion.EdgeLengthRatio(ratio));
+        Fault<RhinoReason> fault = (await boundary.Run(ModelGrid.Model, scan).RequireFailureAsync()).Single<Fault<RhinoReason>>();
+        Assert.Equal(Some(RhinoReason.OutOfRange), fault.Reason);
+        Assert.Equal(boundary.Criterion, fault.Subject);
+    }
 
     // --- [INSCRIBED_CIRCLES]
 
     [Fact]
     public async Task InscribedCircleAvoidsTheHoleAndTouchesBothBoundaries() {
         Plane plane = new(new Point3d(12, -7, 4), Vector3d.ZAxis, Vector3d.XAxis);
-        using PolylineCurve shell = Square(plane, 5d);
-        using PolylineCurve hole = Square(plane, 1d);
+        PolylineCurve Square(double halfSide) => new(new Rectangle3d(plane, new Interval(-halfSide, halfSide), new Interval(-halfSide, halfSide)).ToPolyline());
+        using PolylineCurve shell = Square(5d);
+        using PolylineCurve hole = Square(1d);
         PlanarRegion region = PlanarRegion.Validated(shell, [hole]).ThrowIfFail();
         (Circle circle, Seq<Point3d> touching) = await RhinoHost.RunAsync(new FittedCircle.Inscribed().Run(ModelGrid.Model, new PlanarSubject(plane) { Regions = [region] }));
         Point3d radiusPoint = Assert.Single(touching);
@@ -132,7 +145,4 @@ public sealed class PlanarBoundaryTests {
         Assert.Equal(radius, hole.PointAt(inner).DistanceTo(circle.Center), 2d * ModelGrid.Model.Absolute);
         Assert.Equal(0d, plane.DistanceTo(circle.Center), ModelGrid.Model.Absolute);
     }
-
-    private static PolylineCurve Square(Plane plane, double halfSide)
-        => new(new Rectangle3d(plane, new Interval(-halfSide, halfSide), new Interval(-halfSide, halfSide)).ToPolyline());
 }

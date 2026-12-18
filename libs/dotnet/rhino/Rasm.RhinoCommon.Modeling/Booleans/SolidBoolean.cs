@@ -33,8 +33,7 @@ public sealed record Operands<T>(Seq<T> First, Seq<T> Second = default) where T 
     internal Seq<T> All => First + Second;
     internal Seq<GeometryBase> Held => [.. First, .. Second];
 
-    internal IO<Shapes<T>> PerFirst(Func<T, IO<Seq<T>>> step)
-        => Scopes.Transfer(First.Map(step)).Map(static groups => Shapes<T>.Sourced(groups, static pieces => new Shapes<T>(pieces)));
+    internal IO<Shapes<T>> PerFirst(Func<T, IO<Seq<T>>> step) => Scopes.Transfer(First.Map(step)).Map(static groups => Shapes<T>.Sourced(groups, static pieces => new Shapes<T>(pieces)));
 
     internal IO<Shapes<T>> Meet(IO<Seq<T>> union, Func<T, T, IO<Seq<T>>> binary)
         => (Second.Count > 1 ? Scopes.Acquired(union) : IO.pure(Second))
@@ -90,7 +89,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
             .Map(static (region, index) => (Index: index, Brep: region, Bounds: region.GetBoundingBox(accurate: true))).Strict();
         return from owners in Calls.Each(inputs, (operand, input) => Calls.Each(toSeq(operand.Faces), (face, _) =>
                    face.InteriorPoint().Bind(point => candidates.Find(row =>
-                           row.Bounds.ClosestPoint(point).DistanceTo(point) <= tolerance && row.Brep.ClosestPoint(point, out _, out _, out _, out _, tolerance, out _))
+                           row.Bounds.MinimumDistanceTo(point) <= tolerance && row.Brep.ClosestPoint(point, out Point3d _, out ComponentIndex _, out double _, out double _, tolerance, out Vector3d _))
                        .Map(row => (Region: row.Index, Input: input))
                        .ToFin(Fault.Of(RhinoReason.Missing, point, input)))))
                let byRegion = owners.Flatten().Distinct().ToLookup(static entry => entry.Region, static entry => entry.Input)

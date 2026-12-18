@@ -72,6 +72,5 @@ public sealed record Rail(Curve Path) {
 
     public static Fin<Rail> Along(BrepEdge edge) => Conversions.Required(toSeq(edge.TrimIndices()).Head, subject: edge.ComponentIndex()).Bind(trim => Along(edge.Brep.Trims[trim]));
 
-    public static Fin<Rail> Along(BrepTrim trim)
-        => Conversions.Required(trim.Edge, subject: trim.ComponentIndex()).Map(edge => new Rail(edge) { Alignment = new Alignment.Surface(trim) });
+    public static Fin<Rail> Along(BrepTrim trim) => Conversions.Required(trim.Edge, subject: trim.ComponentIndex()).Map(edge => new Rail(edge) { Alignment = new Alignment.Surface(trim) });
 }

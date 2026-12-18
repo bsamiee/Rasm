@@ -191,7 +191,8 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                 };
                 fixed (rhino_loft_section* first = rows.AsSpan())
                     return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer());
-            }, [.. sections, .. toSeq(lofted.Held.Values).Choose(static row => row.Along).Map(static trim => trim.Brep), .. (start.ToSeq() + end.ToSeq()).Map(static trim => trim.Brep)]))
+            }, [.. sections, .. toSeq(lofted.Held.Values).Choose(static row => row.Along).Map(static trim => trim.Brep),
+                .. (start.ToSeq() + end.ToSeq()).Map(static trim => trim.Brep)]))
             from breps in Scopes.Acquired(Calls.Many(array.ToNonConstArray))
                 .Bind(pieces => IO.lift(Calls.Each(pieces, static (piece, index) => piece switch {
                     Brep brep => Fin.Succ(brep),

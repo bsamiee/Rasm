@@ -51,7 +51,7 @@ public closed record RecognizedCurve {
             Arcuate arc => () => new ArcCurve(arc.Value),
             Elliptic ellipse => () => NurbsCurve.CreateFromEllipse(ellipse.Value),
             Parabolic parabola => () => NurbsCurve.CreateParabolaFromFocus(parabola.Focus, parabola.Start, parabola.End),
-            Hyperbolic or RecognizedCurve.Planar => null,
+            Hyperbolic or Planar => null,
         };
         return Optional(create).Map(static make => Calls.Of(make));
     }
@@ -76,7 +76,8 @@ public closed record CurveSymmetry {
 public sealed record CurveComparison(
     (double Distance, double OnFirst, double OnSecond) Maximum, (double Distance, double OnFirst, double OnSecond) Minimum, bool SameDirection) {
     public static Fin<CurveComparison> Of(Tolerances tolerances, Curve first, Curve second)
-        => Curve.GetDistancesBetweenCurves(first, second, tolerances.Absolute, out double maximum, out double maximumFirst, out double maximumSecond, out double minimum, out double minimumFirst, out double minimumSecond)
+        => Curve.GetDistancesBetweenCurves(first, second, tolerances.Absolute,
+                out double maximum, out double maximumFirst, out double maximumSecond, out double minimum, out double minimumFirst, out double minimumSecond)
             ? new CurveComparison((maximum, maximumFirst, maximumSecond), (minimum, minimumFirst, minimumSecond), Curve.DoDirectionsMatch(first, second))
             : Fault.Of(RhinoReason.Declined, tolerances.Absolute);
 

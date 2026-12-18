@@ -9,12 +9,6 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum HostSetting {
-    Kept,
-    Enabled,
-    Disabled,
-}
-
 public sealed record MeshCutting {
     public HostSetting SplitAtCoplanar { get; init; }
 
@@ -26,12 +20,14 @@ public sealed record MeshCutting {
         => from log in use(static () => new TextLog())
            from token in cancelToken
            let options = fresh()
+           from chosen in IO.lift(() => (
+                   SplitAtCoplanar.Apply(unit, enabled => ignore(options.SplitAtCoplanar = enabled)),
+                   CreateNgons.Apply(unit, enabled => ignore(options.CreateNgons = enabled)))
+               .Apply(static (_, _) => unit).As())
            from configured in IO.lift(() => {
                options.Tolerance = conditions.Tolerances.MeshIntersection;
                options.CancellationToken = token;
                options.TextLog = log;
-               options.SplitAtCoplanar = SplitAtCoplanar is HostSetting.Kept ? options.SplitAtCoplanar : SplitAtCoplanar is HostSetting.Enabled;
-               options.CreateNgons = CreateNgons is HostSetting.Kept ? options.CreateNgons : CreateNgons is HostSetting.Enabled;
                options.CompleteOpenCuts = CompleteOpenCuts;
                options.RequestOpenCutEnds = true;
                conditions.Progress.Iter(reporter => options.ProgressReporter = reporter);
@@ -99,8 +95,7 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
                 ? IO.lift(pieces.Dispose).Map(static _ => new MeshPieces())
                 : IO.pure(pieces));
 
-        IO<MeshPieces> Extract(Func<Mesh, IO<Option<Mesh>>> take)
-            => Scopes.Transfer(Calls.Copied(mesh), copy => take(copy).Map(taken => new MeshPieces(taken.ToSeq()) { Remaining = copy }));
+        IO<MeshPieces> Extract(Func<Mesh, IO<Option<Mesh>>> take) => Scopes.Transfer(Calls.Copied(mesh), copy => take(copy).Map(taken => new MeshPieces(taken.ToSeq()) { Remaining = copy }));
 
         return Calls.OnGeometry([mesh], this switch {
             ByMeshes cut => Calls.OnGeometry(cut.Cutters.Map(static GeometryBase (cutter) => cutter), Split(cut.Cutting, options => mesh.Split(cut.Cutters, options))),
@@ -118,8 +113,8 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
             Batched batch => Pieces(() => Mesh.SplitMesh(mesh, batch.Maximum, batch.Sum, batch.Triangles)),
             ExtractNonManifoldEdges edges => Extract(copy => Calls.Maybe(() => copy.ExtractNonManifoldEdges(edges.HangingOnly))),
             ExtractDuplicateFaces => Extract(static copy => Calls.Maybe(copy.Faces.ExtractDuplicateFaces)),
-            ExtractFaces faces => Extract(copy => IO.lift(() => copy.Within(ComponentIndexType.MeshFace, toSeq(faces.Indices.Distinct())))
-                .Bind(held => Calls.Maybe(() => copy.Faces.ExtractFaces(held)))),
+            ExtractFaces faces => Extract(copy => IO.lift(() => copy.Within(ComponentIndexType.MeshFace, faces.Indices))
+                .Bind(held => Calls.Maybe(() => copy.Faces.ExtractFaces(held.Distinct())))),
         });
     }
 }

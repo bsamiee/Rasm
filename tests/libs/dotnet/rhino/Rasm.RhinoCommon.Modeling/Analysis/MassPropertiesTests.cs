@@ -46,14 +46,14 @@ public sealed class MassPropertiesTests {
             Assert.NotNull(box);
             Transform shift = Transform.Translation(offset);
             using MassReport<VolumeMassProperties> report = await RhinoHost.RunAsync(MassProperties.Volume.Run(ModelGrid.Model, [
-                new MassSubject(box) { Density = density, Placements = [shift, shift * Transform.Translation(6, 0, 0)] },
+                new MassSubject(box) { Density = density, Placements = [shift, shift * Transform.Translation(6, 0, 0) * Transform.Scale(Plane.WorldXY, 1, 1, scale)] },
                 new MassSubject(box) { Density = 0d, Placements = [Transform.Translation(0, 0, 1000)] },
-                new MassSubject(box) { Density = weight, Placements = [shift * Transform.Translation(0, 8, 0) * Transform.Scale(Plane.WorldXY, 1, 1, scale)] },
+                new MassSubject(box) { Density = weight, Placements = [shift * Transform.Translation(0, 8, 0)] },
             ]));
             VolumeMassProperties total = Assert.Single(report.Total.ToSeq());
-            double combined = 2d * density + weight * scale;
+            double combined = (1d + scale) * density + weight;
             Assert.Equal(48d * combined, total.Volume, combined * 88d * ModelGrid.Model.Absolute);
-            Point3d center = new Point3d(6d * density / combined, 8d * weight * scale / combined, 0) + offset;
+            Point3d center = new Point3d(6d * density * scale / combined, 8d * weight / combined, 0) + offset;
             RhinoHost.PointsClose(center, total.Centroid, ModelGrid.Model.Absolute);
         }, iter: 16);
 
@@ -82,7 +82,6 @@ public sealed class MassPropertiesTests {
     [Fact]
     public async Task ASolidRemainsAvailableWhenALaterPartCannotSupplyVolume() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 2, 3, 5)).ToBrep() ?? throw NotNullException.ForNullValue();
-        Assert.NotNull(box);
         using ArcCurve rim = new(new Circle(3d));
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(
             MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box), new MassSubject(rim)]), RhinoReason.Mismatched);

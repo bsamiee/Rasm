@@ -55,7 +55,8 @@ public sealed record Duplicates(Plane Plane) {
                 RhinoReason.Mismatched, (indices.Length, answer.Entire.Length, answer.Removed.Length, replacements.Count)))
             select replacements.Map((replacement, at) => (indices[at], answer.Entire[at], Conversions.Rows(answer.Removed[at]), replacement)).Strict()).BracketFail();
 
-    private unsafe Fin<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Read(Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {
+    private unsafe Fin<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Read(
+        Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {
         using SimpleArrayGeometryPointer geometries = new(objects);
         using SimpleArrayGeometryPointer locked = new(Locked);
         return Native.Cancelable(cancellation => Native.Rows<rhino_overlap_fate, (int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>(
@@ -109,30 +110,27 @@ public static class Search {
 
     public static IO<Seq<Seq<int>>> Neighbors(SearchPoints points, Seq<Point3d> queries, Proximity proximity)
         => Calls.OnGeometry(points switch { PointCloud cloud => [cloud], Seq<Point3d> => [] },
-            cancelToken.Bind(token => IO.lift(Fin<Seq<Seq<int>>> () => {
-                int available = points switch { PointCloud cloud => cloud.Count, Seq<Point3d> held => held.Count };
-                return proximity switch {
-                    Proximity.Nearest nearest when nearest.Count < 1 || nearest.Count > available => Fault.Of(RhinoReason.OutOfRange, (nearest.Count, available)),
-                    Proximity.Radius radius when radius.Distance is not (>= 0d and < double.PositiveInfinity) => Fault.Of(RhinoReason.OutOfRange, radius.Distance),
-                    _ when available is 0 || queries.IsEmpty => queries.Map(static _ => Seq<int>()).Strict(),
-                    _ => Queried(points, queries, proximity, token),
-                };
-            })));
+            IO.lift(Fin<Seq<Seq<int>>> (EnvIO environment) => {
+                Fin<Seq<Seq<int>>> Rows(IEnumerable<int[]> found) {
+                    using IDisposable? tree = found as IDisposable;
+                    Seq<Seq<int>> rows = toSeq(found.Select(static row => toSeq(row))).Strict();
+                    return environment.Token.IsCancellationRequested ? Errors.Cancelled
+                        : rows.Count == queries.Count ? rows
+                        : Fault.Of(RhinoReason.Mismatched, (queries.Count, rows.Count));
+                }
 
-    private static Fin<Seq<Seq<int>>> Queried(SearchPoints points, Seq<Point3d> queries, Proximity proximity, CancellationToken token) {
-        IEnumerable<Point3d> needles = Enumerable.TakeWhile(queries, _ => !token.IsCancellationRequested);
-        IEnumerable<int[]> found = (points, proximity) switch {
-            (Seq<Point3d> held, Proximity.Nearest nearest) => RTree.Point3dKNeighbors(held, needles, nearest.Count),
-            (Seq<Point3d> held, Proximity.Radius radius) => RTree.Point3dClosestPoints(held, needles, radius.Distance),
-            (PointCloud cloud, Proximity.Nearest nearest) => RTree.PointCloudKNeighbors(cloud, needles, nearest.Count),
-            (PointCloud cloud, Proximity.Radius radius) => RTree.PointCloudClosestPoints(cloud, needles, radius.Distance),
-        };
-        using IDisposable? tree = found as IDisposable;
-        Seq<Seq<int>> rows = toSeq(found.Select(static row => toSeq(row))).Strict();
-        return token.IsCancellationRequested ? Errors.Cancelled
-            : rows.Count == queries.Count ? rows
-            : Fault.Of(RhinoReason.Mismatched, (queries.Count, rows.Count));
-    }
+                int available = points switch { PointCloud cloud => cloud.Count, Seq<Point3d> held => held.Count };
+                IEnumerable<Point3d> needles = Enumerable.TakeWhile(queries, _ => !environment.Token.IsCancellationRequested);
+                return (points, proximity) switch {
+                    (_, Proximity.Nearest nearest) when nearest.Count < 1 || nearest.Count > available => Fault.Of(RhinoReason.OutOfRange, (nearest.Count, available)),
+                    (_, Proximity.Radius radius) when radius.Distance is not (>= 0d and < double.PositiveInfinity) => Fault.Of(RhinoReason.OutOfRange, radius.Distance),
+                    _ when available is 0 || queries.IsEmpty => Rows(needles.Select(static _ => System.Array.Empty<int>())),
+                    (Seq<Point3d> held, Proximity.Nearest nearest) => Rows(RTree.Point3dKNeighbors(held, needles, nearest.Count)),
+                    (Seq<Point3d> held, Proximity.Radius radius) => Rows(RTree.Point3dClosestPoints(held, needles, radius.Distance)),
+                    (PointCloud cloud, Proximity.Nearest nearest) => Rows(RTree.PointCloudKNeighbors(cloud, needles, nearest.Count)),
+                    (PointCloud cloud, Proximity.Radius radius) => Rows(RTree.PointCloudClosestPoints(cloud, needles, radius.Distance)),
+                };
+            }));
 
     // --- [PLANTING]
 

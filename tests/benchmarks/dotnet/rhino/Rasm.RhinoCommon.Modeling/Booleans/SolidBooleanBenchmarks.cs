@@ -43,7 +43,7 @@ public class SolidBooleanBenchmarks {
         }).Strict();
         _volume = (Openings * Bay * Height - widths.Sum() * 1.8d) * Thickness;
         _difference = new SolidBoolean(SetOperation.Difference) { Prepare = Preparation is BooleanPreparation.Prepared }
-            .Run(ModelingFixtures.Tolerances, new Operands<Brep>([_wall], _voids));
+            .Run(ModelGrid.Model, new Operands<Brep>([_wall], _voids));
         try {
             using Shapes<Brep> probe = RhinoBenchHost.Run(_difference);
             _expectedFaces = Validate(probe, expectedFaces: None);
@@ -76,8 +76,8 @@ public class SolidBooleanBenchmarks {
             && wall.Faces.Count >= 6 + Openings * 4
             && expectedFaces.ForAll(expected => wall.Faces.Count == expected));
         BoundingBox actual = cut.Values[0].GetBoundingBox(accurate: true);
-        DigestValidator.Require(nameof(Difference), actual.Min.DistanceTo(_wallBounds.Min) <= ModelingFixtures.Tolerances.Absolute
-            && actual.Max.DistanceTo(_wallBounds.Max) <= ModelingFixtures.Tolerances.Absolute);
+        DigestValidator.Require(nameof(Difference), actual.Min.DistanceTo(_wallBounds.Min) <= ModelGrid.Model.Absolute
+            && actual.Max.DistanceTo(_wallBounds.Max) <= ModelGrid.Model.Absolute);
         return cut.Values[0].Faces.Count;
     }
 }

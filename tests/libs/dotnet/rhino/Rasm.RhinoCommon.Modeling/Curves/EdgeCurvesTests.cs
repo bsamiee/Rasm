@@ -29,8 +29,8 @@ public sealed class EdgeCurvesTests {
     [Fact]
     public async Task SubDEdgesFollowTheLimitSurfaceUnderTheirOriginalIdsBeforeRedraw() {
         using Mesh cage = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 2, 2, 1);
-        using SubD? builtSource = SubD.CreateFromMesh(cage);
-        SubD source = Assert.IsType<SubD>(builtSource, exactMatch: false);
+        using SubD source = SubD.CreateFromMesh(cage);
+        Assert.NotNull(source);
         source.ClearEvaluationCache();
         using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves(new EdgeFilter.All()).Run(ModelGrid.Model, source));
         _ = source.UpdateSurfaceMeshCache(lazyUpdate: false);

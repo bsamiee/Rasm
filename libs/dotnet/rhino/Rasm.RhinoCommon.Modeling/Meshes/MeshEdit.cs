@@ -175,33 +175,41 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             => from valid in IO.lift(Fault.Unless(Level >= 0, RhinoReason.OutOfRange, Level))
                from mode in IO.lift(Conversions.Known(NakedEdges))
                from token in cancelToken
-               let settings = new RefinementSettings { Level = Level, NakedEdgeMode = mode, ContinueRequest = token }
                from made in Scheme switch {
-                   Refinement.CatmullClark => Calls.Of(() => Mesh.CreateRefinedCatmullClarkMesh(mesh, settings)),
-                   Refinement.Loop loop => IO.lift(Conversions.Known(loop.Formula)).Bind(formula =>
-                       mode is CreaseEdges.NakedFixed && Level > 0
-                           ? Fixed(mesh, formula, token)
-                           : Calls.Of(() => Mesh.CreateRefinedLoopMesh(mesh, formula, settings))),
+                   Refinement.CatmullClark => Applied(mesh, mode, Mesh.CreateRefinedCatmullClarkMesh, token),
+                   Refinement.Loop loop => IO.lift(Conversions.Known(loop.Formula))
+                       .Bind(formula => Applied(mesh, mode, (prior, pass) => Mesh.CreateRefinedLoopMesh(prior, formula, pass), token)),
                }
                select made;
 
-        private IO<Mesh> Fixed(Mesh mesh, LoopFormula formula, CancellationToken token) {
-            RefinementSettings pass = new() { ContinueRequest = token, Level = 1, NakedEdgeMode = CreaseEdges.NakedSmooth };
-            return toSeq(Enumerable.Range(1, Level)).FoldM(mesh, (prior, level) => {
-                IO<Mesh> next = Scopes.Transfer(Calls.Of(() => Mesh.CreateRefinedLoopMesh(prior, formula, pass)), made => IO.lift(() => {
-                    bool[] naked = prior.GetNakedEdgePointStatus();
-                    bool textured = made.TextureCoordinates.Count > 0;
-                    Point3d[] exact = prior.Vertices.ToPoint3dArray();
-                    made.Vertices.UseDoublePrecisionVertices |= prior.Vertices.UseDoublePrecisionVertices;
-                    bool restored = prior.Vertices.ToPoint3fArray().Index().DistinctBy(static point => point.Item).Index()
-                        .Where(pair => naked[pair.Item.Index])
-                        .All(pair => made.Vertices.SetVertex(pair.Index, exact[pair.Item.Index])
-                            && (!textured || made.TextureCoordinates.SetTextureCoordinate(pair.Index, prior.TextureCoordinates[pair.Item.Index])));
-                    return Fault.Unless(restored, RhinoReason.Declined, level).Map(_ => fun(made.RebuildNormals)().Return(made));
-                }));
-                return level == Level ? next : Scopes.Acquired(next);
-            }).Bracket();
+        private IO<Mesh> Applied(Mesh mesh, CreaseEdges mode, Func<Mesh, RefinementSettings, Mesh> refine, CancellationToken token) {
+            bool loop = Scheme is Refinement.Loop;
+            bool precise = mesh.Vertices.UseDoublePrecisionVertices;
+            bool restore = mode is CreaseEdges.NakedFixed && Level > 0 && (loop || precise);
+            RefinementSettings settings = new() { Level = restore ? 1 : Level, NakedEdgeMode = restore && loop ? CreaseEdges.NakedSmooth : mode, ContinueRequest = token };
+            return restore
+                ? toSeq(Enumerable.Range(1, Level)).FoldM(mesh, (prior, level) => {
+                    IO<Mesh> next = Scopes.Transfer(Calls.Of(() => refine(prior, settings)), made => Restored(prior, made, level, precise));
+                    return level == Level ? next : Scopes.Acquired(next);
+                }).Bracket()
+                : Calls.Of(() => refine(mesh, settings));
         }
+
+        private IO<Mesh> Restored(Mesh prior, Mesh made, int level, bool precise)
+            => from naked in IO.lift(made.GetNakedEdgePointStatus)
+               let corners = toHashMap(Scheme is Refinement.Loop
+                   ? Enumerable.Range(0, prior.Vertices.Count).DistinctBy(index => prior.Vertices[index]).Index()
+                   : Enumerable.Range(0, prior.Vertices.Count).Select(source => (Index: made.Vertices.Count - prior.Vertices.Count + source, Item: source)))
+               let textured = made.TextureCoordinates.Count > 0
+               from widened in IO.lift(() => made.Vertices.UseDoublePrecisionVertices |= precise)
+               from restored in IO.lift(Fault.Unless(
+                   corners.Filter((index, _) => naked[index]).ForAll((index, source) => made.Vertices.SetVertex(index, prior.Vertices.Point3dAt(source))
+                       && (!textured || made.TextureCoordinates.SetTextureCoordinate(index, prior.TextureCoordinates[source])))
+                   && (!precise || naked.Index().Where(pair => pair.Item && !corners.ContainsKey(pair.Index))
+                       .Select(pair => (pair.Index, Ends: made.Vertices.GetConnectedVertices(pair.Index).Where(corners.ContainsKey).Select(end => prior.Vertices.Point3dAt(corners[end])).ToArray()))
+                       .ToArray().All(edge => edge.Ends is [var a, var b] && made.Vertices.SetVertex(edge.Index, (a + b) / 2d))), RhinoReason.Declined, level))
+               from rebuilt in IO.lift(made.RebuildNormals)
+               select made;
     }
 
     public sealed record Reduce(int Faces) : MeshEdit {
@@ -327,8 +335,10 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             }),
             CullDegenerate => Counted(static mesh => mesh.Faces.CullDegenerateFaces()),
             CullDuplicates => Step.Write<Mesh>(static mesh => IO.lift(() => Optional(mesh.Faces.ExtractDuplicateFaces()).Iter(static extracted => extracted.Dispose()))),
-            DeleteFaces delete
-                => Step.At<Mesh>(ComponentIndexType.MeshFace, toSeq(delete.Faces.Distinct()), (mesh, held) => mesh.Faces.DeleteFaces(held, delete.Compact) == held.Count),
+            DeleteFaces delete => Step.At<Mesh>(ComponentIndexType.MeshFace, delete.Faces, (mesh, held) => {
+                int[] faces = [.. held.Distinct()];
+                return mesh.Faces.DeleteFaces(faces, delete.Compact) == faces.Length;
+            }),
             KeepFaces keep => Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(ComponentIndexType.MeshFace, keep.Faces))
                 .Bind(held => Calls.Of(() => Mesh.CreateFromFilteredFaceList(mesh, Mask(mesh.Faces.Count, held))))),
             MergeFaces merge => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [merge.Edge], static (mesh, held) => held.ForAll(mesh.Faces.MergeAdjacentFaces)),
@@ -340,8 +350,8 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             AddNgons ngons => Counted(mesh =>
                 mesh.Ngons.AddPlanarNgons(conditions.Tolerances.Absolute, ngons.MinimumSides, ngons.MinimumFaces, ngons.AllowHoles)),
             RemoveNgons { InvalidOnly: false, Ngons.IsEmpty: true } => Counted(static mesh => mesh.Ngons.RemoveAllNgons()),
-            RemoveNgons remove => Step.At<Mesh>(ComponentIndexType.MeshNgon, toSeq(remove.Ngons.Distinct()), (mesh, held) => {
-                Seq<int> candidates = held.IsEmpty ? toSeq(Enumerable.Range(0, mesh.Ngons.Count)) : held;
+            RemoveNgons remove => Step.At<Mesh>(ComponentIndexType.MeshNgon, remove.Ngons, (mesh, held) => {
+                Seq<int> candidates = held.IsEmpty ? toSeq(Enumerable.Range(0, mesh.Ngons.Count)) : toSeq(held.Distinct());
                 Seq<int> selected = remove.InvalidOnly ? candidates.Filter(index => mesh.Ngons.IsValid(index) is 0u).Strict() : candidates;
                 return mesh.Ngons.RemoveNgons(selected) == selected.Count;
             }),

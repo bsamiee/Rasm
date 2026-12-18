@@ -23,6 +23,7 @@ public sealed class CurveCrossingTests {
     public Task BoxCrossingKeepsEachPointPairedWithItsCurveParameter()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
             using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
+            Assert.NotNull(box);
             using LineCurve through = new(new Point3d(-x, y / 3d, z / 4d), new Point3d(2d * x, y / 3d, z / 4d)) { Domain = new Interval(-7, 5) };
             CurveEvents crossed = await RhinoHost.RunAsync(new CurveCrossing.WithBrep(box).Run(ModelGrid.Model, through));
             Seq<(double Parameter, Point3d Point)> hits = crossed.Events
@@ -45,6 +46,7 @@ public sealed class CurveCrossingTests {
         using LineCurve second = new(new Line(new Point3d(2, 0, 0), new Point3d(8, 0, 0)), -9d, -3d);
         CurveEvents events = await RhinoHost.RunAsync(new CurveCrossing.WithCurve(second).Run(ModelGrid.Model, first));
         Point3d query = new(5, 1, 0);
+        _ = Expect.FailedReason(events.Nearest(query, Some(new Interval(7, 10))), RhinoReason.Missing);
         CurveEvent.Overlap span = Assert.IsType<CurveEvent.Overlap>(events.Nearest(query, Some(new Interval(16, 18))).ThrowIfFail());
         CurveEventOther.OnCurve other = Assert.IsType<CurveEventOther.OnCurve>(Assert.Single(span.Other.ToSeq()));
         Assert.Equal(11d, span.Domain.T0, ModelGrid.Model.Absolute);

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Xunit;
 
@@ -69,12 +70,15 @@ public sealed class SearchTests {
                 });
             });
 
-    [Fact]
-    public async Task AnEmptyRadiusResultKeepsItsPlaceBetweenTwoSuccessfulQueries() {
-        using PointCloud scan = new([new Point3d(7, 0, 0), new Point3d(1, 0, 0)]);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RadiusQueriesKeepEveryMissEvenWhenTheWholeIndexIsEmpty(bool empty) {
+        using PointCloud scan = empty ? new() : new([new Point3d(7, 0, 0), new Point3d(1, 0, 0)]);
         Seq<Point3d> queries = [Point3d.Origin, new Point3d(4, 0, 0), new Point3d(8, 0, 0)];
         Seq<Seq<int>> rows = await RhinoHost.RunAsync(Search.Neighbors(scan, queries, new Proximity.Radius(2d)));
-        Assert.Equal(Seq(Seq(1), Seq<int>(), Seq(0)), rows);
+        Seq<Seq<int>> expected = empty ? [[], [], []] : [[1], [], [0]];
+        Assert.Equal(expected, rows);
     }
 
     [Theory]
@@ -84,16 +88,21 @@ public sealed class SearchTests {
     public async Task AnEmptyIndexCannotHideAnInvalidRadius(double radius)
         => await Expect.FailReasonAsync(Search.Neighbors(Seq<Point3d>(), [Point3d.Origin], new Proximity.Radius(radius)), RhinoReason.OutOfRange);
 
-    [Fact]
-    public async Task CancellationBetweenQueriesCannotReturnAPartialNeighborTable() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancellationStopsReadingQueriesEvenWhenTheIndexIsEmpty(bool empty) {
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        Seq<Point3d> points = empty ? [] : [Point3d.Origin];
+        Proximity proximity = empty ? new Proximity.Radius(1d) : new Proximity.Nearest(1);
         ConcurrentQueue<int> read = new();
-        Seq<Point3d> queries = toSeq(Enumerable.Range(0, 3).Select(index => {
+        Seq<Point3d> queries = Seq(0, 1, 2).Map(index => {
             read.Enqueue(index);
-            Optional(index is 1 ? stop : null).Iter(static source => source.Cancel());
+            Conversions.Present(index is 1, stop).Iter(static source => source.Cancel());
             return new Point3d(index, 0, 0);
-        }));
-        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Search.Neighbors(Seq(Point3d.Origin), queries, new Proximity.Nearest(1)).RunAsync(stop.Token).AsTask());
+        });
+        using EnvIO scope = EnvIO.New(token: stop.Token);
+        Assert.True((await Search.Neighbors(points, queries, proximity).RunSafeAsync(scope)).RequireFailure().Is(Errors.Cancelled));
         Assert.Equal([0, 1], read);
     }
 }

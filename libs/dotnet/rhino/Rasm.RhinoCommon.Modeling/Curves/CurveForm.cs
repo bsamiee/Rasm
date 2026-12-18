@@ -71,13 +71,13 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
     // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Plane frame)
-        => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind<Seq<Curve>>(_ => this switch {
+        => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => this switch {
             Circular { Radius: var radius } => Calls.Many<Curve>(() => [NurbsCurve.CreateFromCircle(new Circle(frame, radius))]),
             Elliptic { First: var first, Second: var second, Angles: var angles } => angles.Match(
                 Some: sweep =>
-                    (from arc in Scopes.Acquired(Calls.Of<Curve>(() => NurbsCurve.CreateFromArc(new Arc(new Circle(frame, 1d), sweep))))
+                    (from arc in Scopes.Acquired(Calls.Of(() => NurbsCurve.CreateFromArc(new Arc(new Circle(frame, 1d), sweep))))
                      from scaled in Calls.Accepted(() => arc.Transform(Transform.Scale(frame, first, second, 1d)))
-                     select Seq(arc)).BracketFail(),
+                     select Seq<Curve>(arc)).BracketFail(),
                 None: () => Calls.Many<Curve>(() => [NurbsCurve.CreateFromEllipse(new Ellipse(frame, first, second))])),
             Rectangle { Width: var width, Height: var height, Corner: RectangleCorner.Sharp } =>
                 Calls.Many<Curve>(() => [new PolylineCurve(new Rectangle3d(frame, width, height).ToPolyline())]),

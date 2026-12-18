@@ -37,8 +37,7 @@ public sealed record EdgePick(BrepEdge Edge) {
             from section in Calls.Of(() => Brep.CreateBlendShape(faces.First, Edge, at, Reversed, Continuity, faces.Second, other.Edge, otherAt, other.Reversed, other.Continuity))
             select section);
 
-    internal static Fin<(BrepFace First, BrepFace Second)> Sides(EdgePick first, EdgePick second)
-        => (first.Side, second.Side).Apply(static (one, two) => (First: one, Second: two)).As();
+    internal static Fin<(BrepFace First, BrepFace Second)> Sides(EdgePick first, EdgePick second) => (first.Side, second.Side).Apply(static (one, two) => (First: one, Second: two)).As();
 }
 
 public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), Shapes<Brep>> {
@@ -133,7 +132,8 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
                         .Bind(_ => EdgePick.Sides(subject.First, subject.Second)))
                     .Bind(faces => Joined(() => picks.Match<(bool, Seq<Brep?>)>(
                         Some: held => (
-                            Brep.ExtendBrepFacesToConnect(faces.First, held.First, faces.Second, held.Second, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, out Brep first, out Brep second),
+                            Brep.ExtendBrepFacesToConnect(faces.First, held.First, faces.Second, held.Second, conditions.Tolerances.Absolute, conditions.Tolerances.Angle,
+                                out Brep first, out Brep second),
                             [first, second]),
                         None: () => (
                             Brep.ExtendBrepFacesToConnect(
@@ -149,6 +149,6 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
         => (from result in IO.lift(host)
             from released in Scopes.Released(() => result.Pieces.Iter(static piece => piece?.Dispose()))
             from accepted in IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, this))
-            from pieces in Calls.Many<Brep>(() => result.Pieces)
+            from pieces in Calls.Many(() => result.Pieces)
             select pieces).BracketFail();
 }

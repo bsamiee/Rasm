@@ -1,6 +1,7 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Deformation;
+using Rhino;
 using Rhino.FileIO;
 using Xunit;
 
@@ -10,14 +11,20 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 
 public sealed class DeformedTests(Fixtures fixtures) {
 
+    [Fact]
+    public async Task AnUnsetSmoothingFactorIsRefusedBeforeEditingTheCurve() {
+        using PolylineCurve corner = new([Point3d.Origin, new(3, 0, 0), new(3, 2, 0)]);
+        _ = await Expect.FailReasonAsync(new Smoothing(RhinoMath.UnsetValue).Curves.Run(corner), RhinoReason.OutOfRange);
+    }
+
     // --- [CALLBACKS]
 
     [Fact]
     public async Task ConcurrentUsesOfOneMorphKeepTheCallbackFailureWithItsOwnCurve() {
         using NurbsCurve left = NurbsCurve.Create(periodic: false, 3, [new(-4, 1, 0), new(-3, 2, 1), new(-2, 1, 1), new(-1, 0, 0)]);
         Assert.NotNull(left);
-        using NurbsCurve? builtRight = NurbsCurve.Create(periodic: false, 3, [new(1, 0, 0), new(2, 1, 1), new(3, 2, 1), new(4, 1, 0)]);
-        NurbsCurve right = Assert.IsType<NurbsCurve>(builtRight, exactMatch: false);
+        using NurbsCurve right = NurbsCurve.Create(periodic: false, 3, [new(1, 0, 0), new(2, 1, 1), new(3, 2, 1), new(4, 1, 0)]);
+        Assert.NotNull(right);
         Deformed<NurbsCurve> deform = new(new Morph.Function(static point =>
             point.X < 0d ? throw new FormatException() : point + 5d * Vector3d.YAxis) { PreserveStructure = true });
         Fin<Shapes<NurbsCurve>>[] results = await Fixtures.TogetherAsync(
@@ -70,9 +77,9 @@ public sealed class DeformedTests(Fixtures fixtures) {
         File3dmObject column = Assert.Single(reopened.Objects);
         Assert.Equal(original, changed);
         Assert.Equal(original, column.Attributes.ObjectId);
-        Assert.Equal([group], column.Attributes.GetGroupList());
+        Assert.Equal([group], Assert.IsType<int[]>(column.Attributes.GetGroupList()));
         Brep solid = Assert.IsType<Brep>(column.Geometry);
-        Assert.Equal(section, Guid.Parse(solid.GetUserString(nameof(section))));
+        Assert.Equal(section, Guid.Parse(Assert.IsType<string>(solid.GetUserString(nameof(section)))));
         using VolumeMassProperties mass = Assert.IsType<VolumeMassProperties>(VolumeMassProperties.Compute(solid));
         RhinoHost.PointsClose(new Point3d(7, 0, 3), mass.Centroid, ModelGrid.Model.Absolute);
         Assert.Equal(double.Pi * 24d, mass.Volume, solid.GetArea() * ModelGrid.Model.Absolute);

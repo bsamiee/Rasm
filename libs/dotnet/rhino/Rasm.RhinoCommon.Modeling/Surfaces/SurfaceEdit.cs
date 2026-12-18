@@ -172,8 +172,7 @@ public closed record SurfaceEdit : GeometryEdit<Surface> {
     private static unsafe Fin<Surface> Fitted(Surface surface, rhino_fit_kind kind, double tolerance)
         => Native.Geometry<Surface>(kind, made => ModelingNative.rhino_fit_create((void*)Interop.NativeGeometryConstPointer(surface), kind, tolerance, (void**)made), surface);
 
-    private static Step<Surface> Converted(Func<NurbsSurface, IO<Unit>> change)
-        => Step.Then<Surface>(surface => surface.Nurbs.Bind(nurbs => change(nurbs).Map(Surface (_) => nurbs)).BracketFail());
+    private static Step<Surface> Converted(Func<NurbsSurface, IO<Unit>> change) => Step.Then<Surface>(surface => surface.Nurbs.Bind(nurbs => change(nurbs).Map(Surface (_) => nurbs)).BracketFail());
 }
 
 public sealed record DividedSurface(params Seq<Surface> Values) : Shapes<Surface>(Values) {

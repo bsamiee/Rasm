@@ -39,7 +39,7 @@ public class ImplicitMeshBenchmarks {
                 + DScalar3<double>.Sin(point.Z) * DScalar3<double>.Cos(point.X)),
         };
         Point3d corner = new(Span / 2d, Span / 2d, Span / 2d);
-        _extract = new ImplicitMesh(Resolution) { Within = Some(new BoundingBox(-corner, corner)) }.Run(ModelingFixtures.Tolerances, field);
+        _extract = new ImplicitMesh(Resolution) { Within = Some(new BoundingBox(-corner, corner)) }.Run(ModelGrid.Model, field);
         using Shapes<Mesh> probe = RhinoBenchHost.Run(_extract);
         _expectedCounts = Validate(probe);
     }

@@ -25,19 +25,13 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
     public bool ResolveSelfIntersections { get; init; }
 
     public IO<MeshBooleanShapes> Run(Conditions conditions, Operands<Mesh> meshes)
-        => Calls.OnGeometry(meshes.Held,
-            IO.lift(() => (
-                    Options: Cutting.SplitAtCoplanar is not HostSetting.Kept || Cutting.CreateNgons is not HostSetting.Kept,
-                    Cutting.CompleteOpenCuts,
-                    Split: Operation == SetOperation.Split))
-                .Bind(state => state switch {
-                    (true, _, true) when !ResolveSelfIntersections => Split(conditions, meshes),
-                    (true, _, _) => IO.fail<MeshBooleanShapes>(Fault.Of(RhinoReason.Unsupported, (Operation, Cutting, ResolveSelfIntersections))),
-                    (false, false, _) => Managed(conditions, meshes),
-                    (false, true, _) when Native.Available => Completed(conditions, meshes),
-                    (false, true, true) when !ResolveSelfIntersections => Split(conditions, meshes),
-                    (false, true, _) => IO.fail<MeshBooleanShapes>(Fault.Of(RhinoReason.Unavailable, (Operation, Cutting, ResolveSelfIntersections))),
-                }));
+        => Calls.OnGeometry(meshes.Held, unitIO.Bind(_ => (
+            Cutting.SplitAtCoplanar is HostSetting.Kept && Cutting.CreateNgons is HostSetting.Kept, Cutting.CompleteOpenCuts) switch {
+                (true, false) => Managed(conditions, meshes),
+                (true, true) when Native.Available => Completed(conditions, meshes),
+                _ when Operation == SetOperation.Split && !ResolveSelfIntersections => Split(conditions, meshes),
+                (var defaults, _) => IO.fail<MeshBooleanShapes>(Fault.Of(defaults ? RhinoReason.Unavailable : RhinoReason.Unsupported, this)),
+            }));
 
     private IO<MeshBooleanShapes> Managed(Conditions conditions, Operands<Mesh> meshes)
         => (from options in Cutting.Options(conditions, () => new MeshBooleanOptions { RequestReport = true, ResolveSelfIntersections = ResolveSelfIntersections })

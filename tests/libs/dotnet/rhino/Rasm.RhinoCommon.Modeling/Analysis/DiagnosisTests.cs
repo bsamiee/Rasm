@@ -1,7 +1,6 @@
 using CsCheck;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
 
@@ -41,9 +40,10 @@ public sealed class DiagnosisTests {
 
     [Fact]
     public async Task AnInvalidBrepReportsItsValidityLogAloneAndNoEdgeOrOrientationDefect() {
-        using NurbsSurface unset = NurbsSurface.Create(3, false, 2, 2, 2, 2);
-        using Brep broken = new();
-        _ = broken.Faces.Add(broken.AddSurface(unset));
+        using PlaneSurface sheet = new(Plane.WorldXY, new Interval(0, 6), new Interval(0, 4));
+        using Brep broken = sheet.ToBrep();
+        Assert.NotNull(broken);
+        _ = broken.Faces.Add(0);
         Assert.False(broken.IsValidTopology(out _));
         Assert.False(broken.IsValidWithLog(out string log));
         Diagnosis<Brep> diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, broken));
@@ -57,7 +57,7 @@ public sealed class DiagnosisTests {
     public async Task OnlyThePerimeterEdgesOfAJoinedSheetAreNaked() {
         using Brep left = Brep.CreateFromCornerPoints(new Point3d(0, 0, 0), new Point3d(3, 0, 0), new Point3d(3, 2, 0), new Point3d(0, 2, 0), ModelGrid.Model.Absolute);
         using Brep right = Brep.CreateFromCornerPoints(new Point3d(3, 0, 0), new Point3d(7, 0, 0), new Point3d(7, 2, 0), new Point3d(3, 2, 0), ModelGrid.Model.Absolute);
-        using Brep sheet = Assert.Single(Brep.JoinBreps([left, right], ModelGrid.Model.Absolute));
+        using Brep sheet = Assert.Single(Assert.IsType<Brep[]>(Brep.JoinBreps([left, right], ModelGrid.Model.Absolute)));
         Defect<Brep> naked = Assert.Single((await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, sheet))).Defects);
         int[] outer = [.. sheet.Edges.Where(static edge => Math.Abs(edge.PointAt(edge.Domain.Mid).X - 3) > ModelGrid.Model.Absolute).Select(static edge => edge.EdgeIndex)];
         Assert.Equal((DefectKind.NakedEdges, 6), (naked.Kind, naked.Count));
@@ -70,7 +70,8 @@ public sealed class DiagnosisTests {
     [Fact]
     public Task RemovingUnusedVerticesPreservesEveryVertexUsedByTheFaces()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Point.Array[1, 12]).SampleAsync(static async (x, y, z, strays) => {
-            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1) ?? throw NotNullException.ForNullValue();
+            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1);
+            Assert.NotNull(mesh);
             mesh.TextureCoordinates.Clear();
             mesh.VertexColors.Clear();
             Point3d[] used = [.. mesh.Vertices.ToPoint3dArray()];

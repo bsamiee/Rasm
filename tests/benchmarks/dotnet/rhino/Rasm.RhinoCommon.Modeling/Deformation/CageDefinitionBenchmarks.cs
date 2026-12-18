@@ -3,6 +3,7 @@ using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Deformation;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Deformation;
 
@@ -13,7 +14,6 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Deformation;
 public class CageDefinitionBenchmarks {
     private EnvIO? _scope;
     private IO<CageDefinition>? _refine;
-    private double _knot;
     private ulong _expected;
 
     [Params(4, 8, 16, 32)]
@@ -29,9 +29,25 @@ public class CageDefinitionBenchmarks {
         (CageDefinition cage, _scope) = RhinoBenchHost.OpenSession(
             RhinoBenchHost.Native >> new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket());
         try {
-            _knot = (cage.R.Knots[direction.Order - 2] + cage.R.Knots[direction.Order - 1]) / 2d;
-            _refine = cage.Refine(CageAxis.R, _knot).OnMainThread;
-            _expected = Digest();
+            int degree = direction.Order - 1;
+            Seq<double> knots = cage.R.Knots;
+            double knot = (knots[degree - 1] + knots[degree]) / 2d;
+            _refine = cage.Refine(CageAxis.R, knot).OnMainThread;
+            CageDefinition refined = Refine();
+            int layer = cage.S.PointCount * cage.T.PointCount;
+            DigestValidator.Require(nameof(Refine), refined.R.PointCount == PointsPerAxis + 1 && refined.R.Order == direction.Order
+                && refined.S == cage.S && refined.T == cage.T && refined.R.Knots.SequenceEqual(knots.Append(knot).Order())
+                && refined.Points.Count == cage.Points.Count + layer && refined.Points.Index().All(entry => {
+                    int r = entry.Index / layer;
+                    Point3d point = entry.Item.Location;
+                    return entry.Item.Weight is 1d && r switch {
+                        0 => point == cage.Points[entry.Index].Location,
+                        _ when r > degree => point == cage.Points[entry.Index - layer].Location,
+                        _ => point.DistanceTo(new Line(cage.Points[entry.Index - layer].Location, cage.Points[entry.Index].Location)
+                            .PointAt((knot - knots[r - 1]) / (knots[r + degree - 1] - knots[r - 1]))) <= RhinoMath.ZeroTolerance,
+                    };
+                }));
+            _expected = DigestValidator.HashSpan(refined.Points.AsSpan());
         } catch {
             _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
             throw;
@@ -44,17 +60,9 @@ public class CageDefinitionBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(Refine), _expected, Digest());
+            DigestValidator.RequireEqual(nameof(Refine), _expected, DigestValidator.HashSpan(Refine().Points.AsSpan()));
         } finally {
             _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
         }
-    }
-
-    private ulong Digest() {
-        CageDefinition refined = Refine();
-        DigestValidator.Require(nameof(Refine), refined.R.PointCount == PointsPerAxis + 1 && refined.R.Knots.Exists(knot => knot == _knot)
-            && refined.Points.Count == (PointsPerAxis + 1) * PointsPerAxis * PointsPerAxis);
-        Point3d[] locations = [.. refined.Points.Map(static point => point.Location)];
-        return DigestValidator.RequireNonZeroDigest(nameof(Refine), DigestValidator.HashSpan<Point3d>(locations));
     }
 }

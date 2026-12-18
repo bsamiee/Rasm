@@ -9,30 +9,27 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 public sealed class BrepCutTests {
     [Fact]
     public async Task DisjointPiecesReturnEachSolidWithItsOwnOriginalFacesAndVolume() {
-        using Brep joined = new Box(new BoundingBox(0, 0, 0, 2, 3, 4)).ToBrep() ?? throw NotNullException.ForNullValue();
-        Assert.NotNull(joined);
-        using Brep right = new Box(new BoundingBox(10, 0, 0, 13, 4, 5)).ToBrep();
+        using Brep joined = new BoundingBox(0, 0, 0, 2, 3, 4).ToBrep() ?? throw NotNullException.ForNullValue();
+        using Brep right = new BoundingBox(10, 0, 0, 13, 4, 5).ToBrep() ?? throw NotNullException.ForNullValue();
+        right.Flip();
+        Assert.Equal(BrepSolidOrientation.Inward, right.SolidOrientation);
         joined.Append(right);
         using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.IntoPieces(new BrepPartition.Disjoint()).Run(ModelGrid.Model, joined));
         Assert.Equal(2, pieces.Values.Count);
         Assert.Equal(2, pieces.Sources.Count);
-        Assert.All(
-            pieces.Values.Zip(pieces.Sources, static (piece, faces) => (Piece: piece, Faces: faces))
-                .OrderBy(static entry => entry.Piece.GetBoundingBox(accurate: true).Min.X)
-                .Index(),
-            static entry => {
-                Assert.True(entry.Item.Piece.IsValidWithLog(out string pieceLog), pieceLog);
-                Assert.True(entry.Item.Piece.IsSolid);
-                Assert.Equal(entry.Index is 0 ? 24d : 60d, entry.Item.Piece.GetVolume(), entry.Item.Piece.GetArea() * ModelGrid.Model.Absolute);
-                Assert.Equal(Enumerable.Range(6 * entry.Index, 6), entry.Item.Faces.Order());
+        Assert.All(pieces.Values.Zip(pieces.Sources, static (piece, faces) => (Piece: piece, Faces: faces))
+            .OrderBy(static entry => entry.Piece.GetBoundingBox(accurate: true).Min.X), static (entry, index) => {
+                Assert.True(entry.Piece.IsValidWithLog(out string pieceLog), pieceLog);
+                Assert.Equal(BrepSolidOrientation.Outward, entry.Piece.SolidOrientation);
+                Assert.Equal(index is 0 ? 24d : 60d, entry.Piece.GetVolume(), entry.Piece.GetArea() * ModelGrid.Model.Absolute);
+                Assert.Equal(Enumerable.Range(6 * index, 6), entry.Faces.Order());
             });
         Assert.Equal(12, joined.Faces.Count);
     }
 
     [Fact]
     public async Task WireCutThroughAnInteriorRectanglePartitionsTheSolidIntoAnalyticVolumes() {
-        using Brep source = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep() ?? throw NotNullException.ForNullValue();
-        Assert.NotNull(source);
+        using Brep source = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep() ?? throw NotNullException.ForNullValue();
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, new Interval(2, 5), new Interval(1, 3)).ToPolyline());
         using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.ByWire(new WireCutter.Closed(IterableNE.create<Curve>(boundary)), Vector3d.ZAxis) { SplitKinkyFaces = true }
             .Run(ModelGrid.Model, source));

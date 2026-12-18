@@ -344,6 +344,5 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                 select (Curve)traced),
         };
 
-    private static Seq<double> Joined(Interval domain, Seq<double> interior)
-        => domain.T0.Cons(toSeq(interior.Filter(t => t > domain.T0 && t < domain.T1).Distinct().Order())).Add(domain.T1).Strict();
+    private static Seq<double> Joined(Interval domain, Seq<double> interior) => domain.T0.Cons(toSeq(interior.Filter(t => t > domain.T0 && t < domain.T1).Distinct().Order())).Add(domain.T1).Strict();
 }

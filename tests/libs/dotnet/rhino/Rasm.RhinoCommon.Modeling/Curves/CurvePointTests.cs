@@ -38,8 +38,8 @@ public sealed class CurvePointTests {
         CurveAddress.Along kink = new(CurveMeasure.Parameter, 1d);
         CurvePoint below = corner.At(kink, side: CurveEvaluationSide.Below).ThrowIfFail();
         CurvePoint above = corner.At(kink, side: CurveEvaluationSide.Above).ThrowIfFail();
-        Assert.True(below.Tangent.EpsilonEquals(Vector3d.XAxis, RhinoMath.SqrtEpsilon), $"{below.Tangent}");
-        Assert.True(above.Tangent.EpsilonEquals(Vector3d.YAxis, RhinoMath.SqrtEpsilon), $"{above.Tangent}");
+        Assert.Equal((Vector3d.XAxis, Vector3d.XAxis), (below.Tangent, below.Derivatives[0]));
+        Assert.Equal((Vector3d.YAxis, Vector3d.YAxis), (above.Tangent, above.Derivatives[0]));
     }
 
     [Fact]
@@ -61,8 +61,8 @@ public sealed class CurvePointTests {
         using PolyCurve curve = new();
         Assert.True(curve.Append(new Line(Point3d.Origin, new Point3d(3d, 0d, 0d))));
         Assert.True(curve.Append(new Line(new Point3d(3d, 0d, 0d), new Point3d(3d, 6d, 0d))));
-        using Curve? held = curve.SegmentCurve(1);
-        Curve segment = Assert.IsType<Curve>(held, exactMatch: false);
+        using Curve segment = curve.SegmentCurve(1);
+        Assert.NotNull(segment);
         CurveAddress at = new CurveAddress.OnSegment(1, segment.Domain.ParameterAt(0.25));
         Assert.Equal(4.5, curve.LengthAt(at).ThrowIfFail(), ModelGrid.Model.Absolute);
     }

@@ -38,7 +38,12 @@ public sealed class SurfacePatchTests {
     public async Task AVariationalPatchPassesThroughItsInteriorCurve() {
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, 6, 4).ToPolyline());
         using ArcCurve ridge = new(new Arc(new Point3d(1, 2, 0), new Point3d(3, 2, 1), new Point3d(5, 2, 0)));
-        using Shapes<Brep> made = await RhinoHost.RunAsync(new SurfacePatch.Variational { Inner = [ridge] }.Run(ModelGrid.Model, [boundary]));
+        SurfacePatch.Variational patch = new() { Inner = [ridge], InternalTolerance = Some(ModelGrid.Model.Absolute) };
+        using Shapes<Brep> made = await RhinoHost.RunAsync(patch.Run(ModelGrid.Model, [boundary]));
+        Point3d peak = new(3, 2, 1);
+        Point3d closest = Assert.Single(made.Values).ClosestPoint(peak);
+        Assert.True(closest.IsValid);
+        RhinoHost.PointsClose(peak, closest, ModelGrid.Model.Absolute);
         Finding.Smoothness smoothness = Assert.Single(made.Findings.OfType<Finding.Smoothness>());
         Assert.True(smoothness.Result.G0Int);
     }

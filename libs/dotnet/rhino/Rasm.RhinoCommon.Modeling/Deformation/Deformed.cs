@@ -60,8 +60,10 @@ public sealed record Smoothing(double Factor) {
             select unit);
 
     private Fin<Unit> Validated
-        => Conversions.Known(CoordinateSystem).Bind(system => Fault.Unless(double.IsFinite(Factor), RhinoReason.OutOfRange, Factor)
-            .Bind(_ => Fault.Unless(system is not SmoothingCoordinateSystem.CPlane || Plane.IsValid, RhinoReason.Invalid, Plane)));
+        => from system in Conversions.Known(CoordinateSystem)
+           from factor in Fault.Unless(RhinoMath.IsValidDouble(Factor), RhinoReason.OutOfRange, Factor)
+           from frame in Fault.Unless(system is not SmoothingCoordinateSystem.CPlane || Plane.IsValid, RhinoReason.Invalid, Plane)
+           select unit;
 
     private Step<T> Smoothed<T>(Func<T, T?> smooth) where T : GeometryBase => Step.Then<T>(copy => IO.lift(Validated).Bind(_ => Calls.Of(() => smooth(copy))));
 }
@@ -87,9 +89,9 @@ public static class DeformedObjects {
 
     private static IO<Transform> Moved(Conditions conditions, RhinoObject subject, Morph morph)
         => from frame in IO.lift(() => subject.ObjectFrame(RhinoObject.ObjectFrameFlags.ReturnUnset) switch {
-               { IsValid: true } held => held,
-               _ => new Plane(subject.Geometry.GetBoundingBox(accurate: false).Center, Vector3d.ZAxis),
-           })
+            { IsValid: true } held => held,
+            _ => new Plane(subject.Geometry.GetBoundingBox(accurate: false).Center, Vector3d.ZAxis),
+        })
            from moved in morph.Planes(conditions, [frame])
            from target in IO.lift(moved.Head.Filter(static plane => plane.IsValid).ToFin(Fault.Of(RhinoReason.Invalid, subject.Id)))
            select Transform.PlaneToPlane(frame, target);

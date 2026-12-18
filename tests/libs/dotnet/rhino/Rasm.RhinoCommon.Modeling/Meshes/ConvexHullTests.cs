@@ -55,8 +55,10 @@ public sealed class ConvexHullTests {
     public void ReplacingTheHullMeshReplacesTheGeometryTheHullReleases() {
         using Mesh original = new();
         using Mesh replacement = new();
-        HullMesh swapped = new HullMesh(original, [], []) with { Mesh = replacement };
-        Assert.Same(replacement, Assert.Single(swapped.Geometry));
+        using HullMesh hull = new(original, [], []);
+        (hull with { Mesh = replacement }).Dispose();
+        Assert.True(replacement.Disposed);
+        Assert.False(original.Disposed);
     }
 
     [Theory]
@@ -99,11 +101,6 @@ public sealed class ConvexHullTests {
 
     private static Task<HullMesh> CubeHullAsync(double radius, Point3d centre)
         => RhinoHost.RunAsync(HullMesh.Validated(
-            Seq(
-                new Point3d(-radius, -radius, -radius), new Point3d(radius, -radius, -radius),
-                new Point3d(radius, radius, -radius), new Point3d(-radius, radius, -radius),
-                new Point3d(-radius, -radius, radius), new Point3d(radius, -radius, radius),
-                new Point3d(radius, radius, radius), new Point3d(-radius, radius, radius)
-            ).Map(point => point + new Vector3d(centre)),
+            toSeq(new BoundingBox(centre - new Vector3d(radius, radius, radius), centre + new Vector3d(radius, radius, radius)).GetCorners()),
             [Seq(0, 3, 7, 4), Seq(1, 5, 6, 2), Seq(0, 4, 5, 1), Seq(3, 2, 6, 7), Seq(0, 1, 2, 3), Seq(4, 7, 6, 5)]));
 }

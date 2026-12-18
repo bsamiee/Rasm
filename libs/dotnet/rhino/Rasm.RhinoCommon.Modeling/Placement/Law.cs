@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using MathNet.Numerics.Interpolation;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
@@ -23,9 +24,9 @@ public closed record Law {
 
         [MethodShape]
         public static Fin<Through> Validated(Seq<(double At, double Value)> keys)
-            => from finite in Calls.Each(keys, static (key, index) =>
-                   Fault.Unless(double.IsFinite(key.At) && double.IsFinite(key.Value), RhinoReason.OutOfRange, key, index).Map(_ => key))
-               let sorted = toSeq(finite.DistinctBy(static key => key.At).OrderBy(static key => key.At)).Strict()
+            => from valid in Calls.Each(keys, static (key, index) =>
+                   Fault.Unless(RhinoMath.IsValidDouble(key.At) && RhinoMath.IsValidDouble(key.Value), RhinoReason.OutOfRange, key, index).Map(_ => key))
+               let sorted = toSeq(valid.DistinctBy(static key => key.At).OrderBy(static key => key.At)).Strict()
                from paired in Fault.Unless(sorted.Count >= 2, RhinoReason.OutOfRange, sorted.Count)
                let x = sorted.Map(static key => key.At).ToArray()
                let y = sorted.Map(static key => key.Value).ToArray()

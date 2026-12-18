@@ -78,7 +78,7 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
                  select joined with { Sources = joined.Sources.Map(inputs => inputs.Filter(index => index < curves.Count).Strict()).Strict() }).Bracket(),
             (Tween { Count: var count, Match: var match }, [var first, var second]) =>
                 (from same in IO.lift(() => Curve.DoDirectionsMatch(first, second))
-                 from aligned in Scopes.Acquired(Directed(second, !same))
+                 from aligned in same ? IO.pure(second) : Scopes.Acquired(Directed(second, reverse: true))
                  from tweens in Calls.Many(() => match switch {
                      TweenMatch.ControlPoints => Curve.CreateTweenCurves(first, aligned, count, conditions.Tolerances.Absolute),
                      TweenMatch.Refit => Curve.CreateTweenCurvesWithMatching(first, aligned, count, conditions.Tolerances.Absolute),
@@ -103,8 +103,7 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
                 .Map(static made => new Shapes<Curve>(made)),
         });
 
-    private static IO<Curve> Directed(Curve curve, bool reverse)
-        => Scopes.Transfer(Calls.Of(curve.DuplicateCurve), copy => when(reverse, Calls.Accepted(copy.Reverse)).As().Map(_ => copy));
+    private static IO<Curve> Directed(Curve curve, bool reverse) => Scopes.Transfer(Calls.Of(curve.DuplicateCurve), copy => when(reverse, Calls.Accepted(copy.Reverse)).As().Map(_ => copy));
 }
 
 public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {

@@ -9,6 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class DecompositionTests {
+
     // --- [AFFINE_TRANSFORMS]
 
     [Fact]
@@ -19,6 +20,23 @@ public sealed class DecompositionTests {
 
             RhinoHost.PointsClose(new Point3d(point.X + shear * point.Y, point.Y, point.Z) + offset, rebuilt * point, ModelGrid.Model.Absolute);
         });
+
+    [Theory]
+    [InlineData(2d)]
+    [InlineData(-2d)]
+    public void AUniformScaleKeepsItsSignAndLeavesTheTranslationUnscaled(double scale) {
+        Transform input = new(scale) { M03 = 5d, M13 = -3d };
+        Decomposition.Similarity parts = Assert.IsType<Decomposition.Similarity>(Decomposition.Of(input, RhinoMath.ZeroTolerance).ThrowIfFail());
+        Assert.Equal(scale, parts.Dilation, RhinoMath.ZeroTolerance);
+        RhinoHost.PointsClose(new Point3d(5d + scale, -3d + 2d * scale, 3d * scale), parts.Composed * new Point3d(1, 2, 3), RhinoMath.ZeroTolerance);
+    }
+
+    [Theory]
+    [InlineData(-double.Epsilon)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void EvenAnIdentityTransformRequiresAValidTolerance(double tolerance)
+        => Assert.Equal(tolerance, Assert.IsType<double>(Expect.FailedReason(Decomposition.Of(Transform.Identity, tolerance), RhinoReason.OutOfRange).Subject));
 
     [Fact]
     public void PerspectiveCannotBeInterpretedAsAnAffineTransform()
@@ -84,10 +102,12 @@ public sealed class DecompositionTests {
     }
 
     [Fact]
-    public void ACollapsedAxisCannotBeInterpolated() {
-        Decomposition flat = new Decomposition.Singular(Vector3d.Zero, Transform.Scale(Plane.WorldXY, 2d, 0d, 4d));
+    public void ACollapsedAxisCanBeRecomposedButCannotBeInterpolated() {
+        Transform input = new(2d) { M11 = 0d, M22 = 4d, M13 = 5d };
+        Decomposition.Singular flat = Assert.IsType<Decomposition.Singular>(Decomposition.Of(input, 0d).ThrowIfFail());
         Decomposition full = new Decomposition.Rigid(Vector3d.Zero, Transform.Identity);
 
+        Assert.Equal(new Point3d(4, 5, 16), flat.Composed * new Point3d(2, 3, 4));
         _ = Expect.FailedReason(flat.Toward(full), RhinoReason.Unsupported);
     }
 }

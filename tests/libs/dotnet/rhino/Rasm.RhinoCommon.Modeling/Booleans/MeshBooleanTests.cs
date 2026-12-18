@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Booleans;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
@@ -8,10 +9,18 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeshBooleanTests {
-    [Fact]
-    public async Task MeshUnionRefusesSplitOnlyCoplanarSettings() {
+    [Theory]
+    [InlineData(HostSetting.Enabled, HostSetting.Kept, false)]
+    [InlineData(HostSetting.Kept, HostSetting.Disabled, false)]
+    [InlineData(HostSetting.Disabled, HostSetting.Kept, true)]
+    [InlineData(HostSetting.Kept, HostSetting.Enabled, true)]
+    public async Task BooleansRefuseOverridesThatRequireTheSplitKernel(HostSetting coplanar, HostSetting ngons, bool split) {
         using Mesh solid = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
-        MeshBoolean union = new(SetOperation.Union) { Cutting = new MeshCutting { SplitAtCoplanar = HostSetting.Enabled } };
-        _ = await Expect.FailReasonAsync(union.Run(ModelGrid.Model, new Operands<Mesh>([solid])), RhinoReason.Unsupported);
+        using Mesh cutter = Mesh.CreateFromBox(new BoundingBox(1, -1, -1, 3, 4, 3), 1, 1, 1);
+        MeshBoolean operation = new(split ? SetOperation.Split : SetOperation.Union) {
+            Cutting = new MeshCutting { SplitAtCoplanar = coplanar, CreateNgons = ngons },
+            ResolveSelfIntersections = split,
+        };
+        _ = await Expect.FailReasonAsync(operation.Run(ModelGrid.Model, new Operands<Mesh>([solid], [cutter])), RhinoReason.Unsupported);
     }
 }

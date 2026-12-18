@@ -41,6 +41,12 @@ public sealed class FrameArrayTests {
     // --- [POLAR]
 
     [Fact]
+    public void AnUnsetSweepCannotPlaceCopies() {
+        FrameArray.Polar array = new(Plane.WorldXY, new Line(Point3d.Origin, Vector3d.ZAxis), 3, RhinoMath.UnsetValue);
+        Assert.Equal(array, Expect.FailedReason(array.Stations(ModelGrid.Model), RhinoReason.OutOfRange).Subject);
+    }
+
+    [Fact]
     public void APartialSweepIncludesItsEndAndAFullTurnDoesNotDuplicateItsSeam()
         => Gen.Int[3, 12].Select(Gen.OneOf(Gen.Double[-0.9d, -0.2d], Gen.Double[0.2d, 0.9d], Gen.Const(-1d), Gen.Const(1d)))
             .Sample(static (count, turns) => {
@@ -83,7 +89,7 @@ public sealed class FrameArrayTests {
                 ? new Morph.Along(rail, rail, spacing) { Placement = placement }.Points(ModelGrid.Model, [mark.Location]).Map(unit)
                 : Scopes.Acquired(new Arrayed(new FrameArray.Along(rail, spacing), Plane.WorldXY) { Placement = placement }
                     .Run(ModelGrid.Model, mark)).Map(unit).Bracket()
-            from started in Session.Detached(work)
+            from started in Session.Detached(IO.lift(static () => Assert.False(RhinoApp.IsOnMainThread)) >> work)
             from finished in IO.liftAsync(() => started)
             select finished));
         _ = result.ThrowIfFail();
@@ -92,21 +98,27 @@ public sealed class FrameArrayTests {
     }
 
     [Fact]
-    public void AClosedRailDistributesFrameTwistThroughItsSeam()
-        => ModelGrid.Rigid.Select(Gen.Int[1, 4], Gen.Int[1, 3]).Sample(static (place, rise, waves) => {
-            using Curve path = Assert.IsType<Curve>(Curve.CreateInterpolatedCurve(Enumerable.Range(0, 25).Select(step => {
-                double angle = step % 24 * double.Tau / 24d;
+    public void ASaddleRailDistributesItsFrameTwistThroughItsSeam()
+        => ModelGrid.Rigid.Select(Gen.Int[1, 4]).Sample(static (place, rise) => {
+            const int Samples = 24;
+            using Curve path = Curve.CreateInterpolatedCurve(Enumerable.Range(0, Samples).Select(step => {
+                double angle = step * double.Tau / Samples;
                 (double sin, double cos) = double.SinCos(angle);
-                return place * new Point3d(20d * cos, 12d * sin, rise * double.Sin(waves * angle));
-            }), 3, CurveKnotStyle.ChordPeriodic), exactMatch: false);
-            Seq<Plane> frames = new FrameArray.Along(new Rail(path), new Spacing.Count(96)).Stations(ModelGrid.Model).ThrowIfFail()
-                .Map(static station => station.Frame).Strict();
+                return place * new Point3d(20d * cos, 12d * sin, rise * double.Sin(2d * angle));
+            }), 3, CurveKnotStyle.ChordPeriodic);
+            Assert.NotNull(path);
+            Assert.True(path.IsClosed);
+            Spacing.Count spacing = new(96);
+            Seq<Station> stations = new FrameArray.Along(new Rail(path), spacing).Stations(ModelGrid.Model).ThrowIfFail();
 
-            Assert.Equal(96, frames.Count);
-            Assert.All(frames.AsEnumerable().Zip(frames.Tail.Add(frames[0])), static pair => {
-                Vector3d carried = Transform.Rotation(pair.First.ZAxis, pair.Second.ZAxis, Point3d.Origin) * pair.First.XAxis;
-                double twist = Vector3d.VectorAngle(carried, pair.Second.XAxis);
-                Assert.InRange(twist, 0d, double.Tau / 96d);
+            Assert.Equal(spacing.Stations, stations.Count);
+            Assert.All(stations, (station, index) => {
+                Plane frame = station.Frame;
+                Plane next = stations[(index + 1) % stations.Count].Frame;
+                RhinoHost.PointsClose(path.PointAt(station.Parameter), frame.Origin, ModelGrid.Model.Absolute);
+                Assert.Equal(1d, path.TangentAt(station.Parameter) * frame.ZAxis, RhinoMath.SqrtEpsilon);
+                Vector3d carried = Transform.Rotation(frame.ZAxis, next.ZAxis, Point3d.Origin) * frame.XAxis;
+                Assert.InRange(Vector3d.VectorAngle(carried, next.XAxis), 0d, double.Tau / stations.Count);
             });
         }, iter: 24);
 }

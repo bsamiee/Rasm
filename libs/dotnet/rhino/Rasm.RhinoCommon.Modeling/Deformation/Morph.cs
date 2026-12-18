@@ -337,7 +337,7 @@ public closed record Morph {
 
         public override Point3d MorphPoint(Point3d point)
             => Volatile.Read(ref _failure) is null
-                ? Try.lift<Point3d>(() => _map(point)).Run().IfFail(error => {
+                ? Try.lift(() => _map(point)).Run().IfFail(error => {
                     _ = Interlocked.CompareExchange(ref _failure, error, comparand: null);
                     return point;
                 })
