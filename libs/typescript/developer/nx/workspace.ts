@@ -1,5 +1,5 @@
 import { createRequire, findPackageJSON } from 'node:module';
-import { basename, dirname, isAbsolute, join, posix, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
@@ -30,6 +30,7 @@ const findManifest = (specifier: string, base?: string | URL) =>
         Option.filter((f) => basename(f) === 'package.json'),
         Option.getOrUndefined,
     );
+const isContained = (rel: string): boolean => win32.parse(rel).root === '' && isContainedRelativePath(rel);
 const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/$/v, '') || '.';
 const ancestors = (at: string): readonly string[] => Array.unfold(isAbsolute(at) ? at : normalizeRoot(at), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
 const decode = <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
@@ -49,8 +50,8 @@ const NxWorkspace = {
     MANIFESTS: ['package.json', 'pnpm-workspace.yaml', 'lerna.json'] as const,
     library: readPackageManifest(import.meta.url),
     findManifest,
-    isContained: isContainedRelativePath,
-    isWorkspacePath: (rel: string): boolean => isContainedRelativePath(rel) && !normalizePath(rel).split('/').includes('node_modules'),
+    isContained,
+    isWorkspacePath: (rel: string): boolean => isContained(rel) && !normalizePath(rel).split('/').includes('node_modules'),
     normalizeRoot,
     ancestors,
     relativize: (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.',

@@ -433,20 +433,23 @@ const Plugin = Object.assign(
         const createDependencies: CreateDependencies<Encoded & TargetNames> | undefined =
             dependencies === undefined
                 ? undefined
-                : (raw, context: CreateDependenciesContext) => {
-                      if (isPluginDisabled(pluginName)) return Promise.resolve(Array.empty<RawProjectGraphDependency>());
-                      const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
-                      const findNode = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
-                      const mapped = (inferredEdges.get(dependencyKey(context.workspaceRoot, raw)) ?? []).flatMap((e) =>
-                          Option.all({ source: findNode(e.source), target: findNode(e.target) }).pipe(
-                              Option.map(({ source, target }): RawProjectGraphDependency =>
-                                  e.type === DependencyType.static && e.sourceFile !== undefined && context.fileMap.projectFileMap[source]?.some(({ file }) => file === e.sourceFile) !== true ? { source, target, type: DependencyType.implicit } : { ...e, source, target },
-                              ),
-                              Option.toArray,
-                          ),
-                      );
-                      return dependencies === true ? Promise.resolve(mapped) : Effect.runPromise(toEffect(dependencies(context))).then((extra) => [...mapped, ...extra]);
-                  };
+                : (raw, context: CreateDependenciesContext) =>
+                      UndefinedOr.match(isPluginDisabled(pluginName) ? undefined : context, {
+                          onUndefined: () => Promise.resolve(Array.empty<RawProjectGraphDependency>()),
+                          onDefined: (active) => {
+                              const names = createProjectRootMappingsFromProjectConfigurations(active.projects);
+                              const findNode = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in active.projects || id in (active.externalNodes ?? {})));
+                              const mapped = (inferredEdges.get(dependencyKey(active.workspaceRoot, raw)) ?? []).flatMap((e) =>
+                                  Option.all({ source: findNode(e.source), target: findNode(e.target) }).pipe(
+                                      Option.map(({ source, target }): RawProjectGraphDependency =>
+                                          e.type === DependencyType.static && e.sourceFile !== undefined && active.fileMap.projectFileMap[source]?.some(({ file }) => file === e.sourceFile) !== true ? { source, target, type: DependencyType.implicit } : { ...e, source, target },
+                                      ),
+                                      Option.toArray,
+                                  ),
+                              );
+                              return dependencies === true ? Promise.resolve(mapped) : Effect.runPromise(toEffect(dependencies(active))).then((extra) => [...mapped, ...extra]);
+                          },
+                      });
 
         const hook =
             <Context>(run: (options: Options, context: Context & Pick<PluginContext<Options>, 'targetName'>) => MaybeAsync<void>) =>
@@ -465,11 +468,10 @@ const Plugin = Object.assign(
                     const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);
                     const manifest = NxWorkspace.findManifest(url);
                     const portable = (at: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, at), NxWorkspace.isWorkspacePath), () => at);
-                    const resolveAt = (at: string) => (isAbsolute(at) ? at : join(workspaceRoot, at));
                     const manifestPortable = UndefinedOr.map(manifest, portable);
                     const manifestHash = manifest === undefined ? '' : (hashFileMemo(manifest) ?? '');
                     return decodeDigestCache(digestCache.get(DIGEST_CACHE_KEY)).pipe(
-                        Option.filter((e) => e.manifest === manifestPortable && e.manifestHash === manifestHash && e.files.every((f, i) => hashFileMemo(resolveAt(f)) === e.hashes[i])),
+                        Option.filter((e) => e.manifest === manifestPortable && e.manifestHash === manifestHash && e.files.every((f, i) => hashFileMemo(isAbsolute(f) ? f : join(workspaceRoot, f)) === e.hashes[i])),
                         Option.match({
                             onSome: Struct.get('code'),
                             onNone: () => {
@@ -578,34 +580,30 @@ const Plugin = Object.assign(
                         const targetClosures = [...Array.fromNullishOr(quoted.executor), ...stepExecs].map((executor) =>
                             executor.startsWith('nx:')
                                 ? { modules: Array.empty<string>(), packages: Array.empty<string>() }
-                                : Option.fromUndefinedOr(closures.get(executor)).pipe(
-                                      Option.getOrElse(() => {
-                                          const [provider, execName] = parseExecutor(executor);
-                                          const realRoot = realpathMemo(workspaceRoot);
-                                          const realManifest = UndefinedOr.map(NxWorkspace.findManifest(provider, join(workspaceRoot, 'package.json')), realpathMemo);
-                                          const pkgJson = UndefinedOr.map(realManifest, (m) => readJsonFile<PackageJson>(m));
-                                          const owned = realManifest !== undefined && Predicate.and(NxWorkspace.isWorkspacePath, isProject)(NxWorkspace.relativize(realRoot, dirname(realManifest)));
-                                          const execsFile = owned && pkgJson?.executors !== undefined ? join(dirname(realManifest), pkgJson.executors) : undefined;
-                                          const execDef = execsFile === undefined ? undefined : readJsonFile<ExecutorsJson>(execsFile).executors?.[execName];
-                                          const folder = execsFile !== undefined && execDef !== undefined && !Predicate.isString(execDef) ? dirname(join(dirname(execsFile), execDef.schema)) : undefined;
-                                          const built = UndefinedOr.match(folder, {
-                                              onUndefined: () => ({
-                                                  modules: Array.empty<string>(),
-                                                  packages: !owned && realManifest !== undefined && realManifest.split(sep).includes('node_modules') && typeof pkgJson?.version === 'string' && pkgJson.version.length > 0 ? [provider] : Array.empty<string>(),
-                                              }),
-                                              onDefined: (at) => {
-                                                  const dirFiles = readdirSync(at, { recursive: true, withFileTypes: true })
-                                                      .filter((e) => e.isFile())
-                                                      .map((e) => join(e.parentPath, e.name));
-                                                  const closure = imports({ workspaceRoot, files: dirFiles, follow: true }).files;
-                                                  const modules = Array.dedupe([join(at, '**/*'), ...closure.filter((f) => !NxWorkspace.isContained(relative(at, f)))].map((f) => NxWorkspace.relativize(workspaceRoot, f)));
-                                                  return { modules, packages: Array.empty<string>() };
-                                              },
-                                          });
-                                          closures.set(executor, built);
-                                          return built;
-                                      }),
-                                  ),
+                                : closures.getOrInsertComputed(executor, () => {
+                                      const [provider, execName] = parseExecutor(executor);
+                                      const realRoot = realpathMemo(workspaceRoot);
+                                      const realManifest = UndefinedOr.map(NxWorkspace.findManifest(provider, join(workspaceRoot, 'package.json')), realpathMemo);
+                                      const pkgJson = UndefinedOr.map(realManifest, (m) => readJsonFile<PackageJson>(m));
+                                      const owned = realManifest !== undefined && Predicate.and(NxWorkspace.isWorkspacePath, isProject)(NxWorkspace.relativize(realRoot, dirname(realManifest)));
+                                      const execsFile = owned && pkgJson?.executors !== undefined ? join(dirname(realManifest), pkgJson.executors) : undefined;
+                                      const execDef = execsFile === undefined ? undefined : readJsonFile<ExecutorsJson>(execsFile).executors?.[execName];
+                                      const folder = execsFile !== undefined && execDef !== undefined && !Predicate.isString(execDef) ? dirname(join(dirname(execsFile), execDef.schema)) : undefined;
+                                      return UndefinedOr.match(folder, {
+                                          onUndefined: () => ({
+                                              modules: Array.empty<string>(),
+                                              packages: !owned && realManifest !== undefined && realManifest.split(sep).includes('node_modules') && typeof pkgJson?.version === 'string' && pkgJson.version.length > 0 ? [provider] : Array.empty<string>(),
+                                          }),
+                                          onDefined: (at) => {
+                                              const dirFiles = readdirSync(at, { recursive: true, withFileTypes: true })
+                                                  .filter((e) => e.isFile())
+                                                  .map((e) => join(e.parentPath, e.name));
+                                              const closure = imports({ workspaceRoot, files: dirFiles, follow: true }).files;
+                                              const modules = Array.dedupe([join(at, '**/*'), ...closure.filter((f) => !NxWorkspace.isContained(relative(at, f)))].map((f) => NxWorkspace.relativize(workspaceRoot, f)));
+                                              return { modules, packages: Array.empty<string>() };
+                                          },
+                                      });
+                                  }),
                         );
                         const ownModules = Array.dedupe(targetClosures.flatMap(Struct.get('modules')));
                         const moduleInputs = ownModules.map((at) => posix.join('{workspaceRoot}', at));
@@ -680,9 +678,13 @@ const Plugin = Object.assign(
             spec.glob,
             (files, raw, context) => {
                 inferredEdges.delete(dependencyKey(context.workspaceRoot, raw));
-                if (isPluginDisabled(pluginName) || !Array.isReadonlyArrayNonEmpty(files)) return Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>());
-                const graph = graphs.getOrInsertComputed(context.nxJsonConfiguration, () => new Map()).getOrInsertComputed(context.workspaceRoot, createGraphMemory);
-                return activeGraph.run(graph, () => Effect.runPromise(runNodes(files, raw, context)));
+                return Array.match(isPluginDisabled(pluginName) ? [] : files, {
+                    onEmpty: () => Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>()),
+                    onNonEmpty: (matched) => {
+                        const graph = graphs.getOrInsertComputed(context.nxJsonConfiguration, () => new Map()).getOrInsertComputed(context.workspaceRoot, createGraphMemory);
+                        return activeGraph.run(graph, () => Effect.runPromise(runNodes(matched, raw, context)));
+                    },
+                });
             },
         ];
         return { name: pluginName, createNodes, ...(createDependencies !== undefined && { createDependencies }), ...(preTasksExecution !== undefined && { preTasksExecution }), ...(postTasksExecution !== undefined && { postTasksExecution }) };

@@ -20,6 +20,7 @@ describe('NxWorkspace.isContained', () => {
         { path: String.raw`..\a`, contained: false },
         { path: '/abs', contained: false },
         { path: String.raw`C:\abs`, contained: false },
+        { path: 'C:relative', contained: false },
         { path: String.raw`\\server\share`, contained: false },
         { path: 'a/../../escape', contained: false },
     ])('reads $path as inside the workspace ($contained)', ({ path, contained }) => {
