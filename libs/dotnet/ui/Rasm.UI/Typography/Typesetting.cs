@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -186,21 +185,26 @@ internal static class Typesetting {
                 (face, segments) => (Text: text[segments[0].Start..segments[^1].End], Style: face.Map(fallback => style with { Fallback = fallback }).IfNone(style)))).Strict();
     }
 
-    private static bool Covered(Font font, Rune rune) => Rune.IsControl(rune) || font.TryGetGlyph(rune.Value, out uint _);
+    private static bool Covered(Font font, Rune rune)
+        => font.TryGetGlyph(rune.Value, out uint _) || Rune.IsControl(rune) || UChar.HasBinaryProperty(rune.Value, UProperty.Default_Ignorable_Code_Point);
 
     private static Option<SKTypeface> Fallback(Shaping shaping, string grapheme, TextStyle style, Font primary, CultureInfo culture) {
         Seq<Rune> runes = toSeq(grapheme.EnumerateRunes()).Strict();
         Seq<int> points = runes.Map(static rune => rune.Value).Strict();
-        return ((points.Exists(static point => point is TextPresentation) ? None : Presenting(points)).Map(static point => (Tag: EmojiScript, Point: point))
-                || (runes.ForAll(rune => Covered(primary, rune)) ? None : points.Head.Map(point => (Tag: style.Language.IfNone(culture).Name, Point: point))))
-            .Bind(held => shaping.Covering(style, held.Tag, held.Point));
+        return (points.Exists(static point => point is TextPresentation) ? None : Presenting(points))
+            .Bind(point => shaping.Covering(style, EmojiScript, point))
+            || (from rune in runes.Filter(point => !Covered(primary, point))
+                from face in shaping.Covering(style, style.Language.IfNone(culture).IetfLanguageTag, rune.Value).ToSeq()
+                let font = shaping.HarfBuzzFont(face)
+                where runes.ForAll(point => Covered(font, point))
+                select face).Head;
     }
 
     private static Option<int> Presenting(Seq<int> points) {
         Seq<(int Point, EmojiProperties Properties)> info = points.Map(static point => (Point: point, Properties: UnicodeInfo.GetCharInfo(point).EmojiProperties)).Strict();
         return info.Find(static held => held.Properties.HasFlag(EmojiProperties.EmojiPresentation)
             && !held.Properties.HasFlag(EmojiProperties.EmojiComponent)).Map(static held => held.Point)
-            || points.Find(static point => point is EmojiPresentation)
+            || points.Zip(points.Tail).Find(static pair => pair.Second is EmojiPresentation).Map(static pair => pair.First)
             || info.Find(static held => held.Properties.HasFlag(EmojiProperties.EmojiModifier)).Map(static held => held.Point)
             || info.Find(static held => held.Properties.HasFlag(EmojiProperties.EmojiPresentation)).Map(static held => held.Point);
     }
@@ -292,11 +296,14 @@ internal static class Typesetting {
     // --- [OUTLINES]
 
     internal static SKRect Bounds(Paragraph paragraph, Seq<Typeset.Line> lines)
-        => GlyphRuns(paragraph, lines).Select(static held => MemoryMarshal.ToEnumerable(held.Run.Positions).Aggregate(
-                (Least: new Vector2(float.PositiveInfinity), Most: new Vector2(float.NegativeInfinity)),
-                static (reach, at) => (Vector2.Min(reach.Least, at), Vector2.Max(reach.Most, at)),
-                reach => new SKRect(held.Origin.X + reach.Least.X + held.Run.Metrics.XMin, held.Origin.Y + reach.Least.Y + held.Run.Metrics.Top,
-                    held.Origin.X + reach.Most.X + held.Run.Metrics.XMax, held.Origin.Y + reach.Most.Y + held.Run.Metrics.Bottom)))
+        => GlyphRuns(paragraph, lines).AsEnumerable().SelectMany(static held => {
+                using SKFont font = new(held.Run.Typeface, held.Run.FontSize);
+                SKRect[] bounds = new SKRect[held.Run.Glyphs.Length];
+                font.GetGlyphWidths(held.Run.Glyphs.Span, [], bounds);
+                return bounds.Zip(MemoryMarshal.ToEnumerable(held.Run.Positions))
+                    .Where(static glyph => !glyph.First.IsEmpty)
+                    .Select(glyph => SKRect.Create(glyph.First.Location + glyph.Second + held.Origin, glyph.First.Size));
+            })
             .DefaultIfEmpty(SKRect.Empty)
             .Aggregate(SKRect.Union);
 
