@@ -209,7 +209,8 @@ typedef struct shader_ground_cover {
     simd_float4x4 clip;
     simd_float4 bounds;
     simd_float4 viewer;
-    simd_float4 wind;
+    simd_float3 wind;
+    simd_float2 gust_origin;
     simd_uint2 patches;
     uint32_t blades;
     uint32_t species;
@@ -218,6 +219,9 @@ typedef struct shader_ground_cover {
     float clump;
     float sway;
     float thinning;
+    float gust_wavelength;
+    float gust_phase;
+    float terrain_alignment;
 } shader_ground_cover;
 
 typedef struct shader_weather {
@@ -270,6 +274,6 @@ static_assert(sizeof(shader_sky_camera) == 32U && alignof(shader_sky_camera) == 
 static_assert(sizeof(shader_sky_air) == 32U && alignof(shader_sky_air) == 16U);
 static_assert(sizeof(shader_clear_sky) == 64U && alignof(shader_clear_sky) == 16U);
 static_assert(sizeof(shader_clouds) == 128U && alignof(shader_clouds) == 16U);
-static_assert(sizeof(shader_ground_cover) == 208U && alignof(shader_ground_cover) == 16U);
+static_assert(sizeof(shader_ground_cover) == 224U && alignof(shader_ground_cover) == 16U);
 static_assert(sizeof(shader_weather) == 352U && alignof(shader_weather) == 16U);
 static_assert(sizeof(shader_snow_cover) == 128U && alignof(shader_snow_cover) == 16U);

@@ -7,6 +7,19 @@ public import simd
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public struct GroundCover: Sendable {
+    public struct Gusts: Equatable, Sendable {
+        public var wavelength: Float?
+        public var advection: SIMD2<Float>?
+        public var evolution: Float
+
+        /// Wavelength and horizontal advection use the terrain's world units. Evolution moves through the noise field per second.
+        public init(wavelength: Float? = nil, advection: SIMD2<Float>? = nil, evolution: Float = 0) {
+            self.wavelength = wavelength
+            self.advection = advection
+            self.evolution = evolution
+        }
+    }
+
     public struct Species: Equatable, Sendable {
         public let height: ClosedRange<Float>
         public let halfWidth: Float
@@ -71,7 +84,7 @@ public struct GroundCover: Sendable {
     public func encode(
         terrain: any MTLTexture, density: any MTLTexture, destination: any MTLTexture, depth: any MTLTexture, species: [Species], patches: SIMD2<UInt32>, worldBoundsXZ: SIMD4<Float>,
         clipFromWorld: simd_float4x4, camera: SIMD3<Float>, lodDistance: Float, wind: SIMD3<Float>, time: Float, into graph: inout PassGraph, bladesPerPatch: Int = 32, seed: UInt32 = 0,
-        cover: Coverage = .whole, clumpSize: Float = 0.4, swayFloor: Float = 0.4, farThinning: Float = 0.875
+        cover: Coverage = .whole, clumpSize: Float = 0.4, swayFloor: Float = 0.4, farThinning: Float = 0.875, gusts: Gusts = Gusts(), terrainAlignment: Float = 0
     ) throws(RenderingError) {
         let targets: [any MTLTexture] = [destination, depth]
         let inputs: [any MTLTexture] = [terrain, density]
@@ -98,15 +111,21 @@ public struct GroundCover: Sendable {
                 item.height.lowerBound.isFinite && item.height.upperBound.isFinite && item.height.lowerBound > 0 && item.halfWidth.isFinite && item.halfWidth > 0 && item.flexibility.isFinite
             }
         let scalar = [worldBoundsXZ.x, worldBoundsXZ.y, worldBoundsXZ.z, worldBoundsXZ.w, camera.x, camera.y, camera.z, lodDistance, wind.x, wind.y, wind.z, time, clumpSize, swayFloor, farThinning]
+        let wavelength = gusts.wavelength ?? max(clumpSize, species.lazy.map(\.height.upperBound).max() ?? 0)
+        let advection = gusts.advection ?? SIMD2(wind.x, wind.z)
+        let origin = advection * time
+        let phase = gusts.evolution * time
         try RenderingError.require(
             validSpecies && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(UInt32.max / 32) && 1...32 ~= bladesPerPatch && scalar.allSatisfy(\.isFinite)
-                && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0 && clumpSize >= 0 && 0...1 ~= swayFloor && 0...1 ~= farThinning && cover.picture == nil, .parameters)
+                && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0 && clumpSize >= 0 && 0...1 ~= swayFloor && 0...1 ~= farThinning && cover.picture == nil
+                && wavelength.isFinite && wavelength > 0 && origin.x.isFinite && origin.y.isFinite && phase.isFinite && 0...1 ~= terrainAlignment, .parameters)
         let traits = species.map { item in SIMD4(item.height.lowerBound, item.height.upperBound, item.halfWidth, item.flexibility) }
         let colors = species.map { item in SIMD4(item.color.x, item.color.y, item.color.z, 1) }
         let columns = (1...Int(Double(bladesPerPatch).squareRoot())).last { bladesPerPatch.isMultiple(of: $0) } ?? 1
         let record = GroundCoverRecord(
-            cover: cover.record(at: Double(time)), clip: clipFromWorld, bounds: worldBoundsXZ, viewer: SIMD4(camera, lodDistance), wind: SIMD4(wind, time), patches: patches,
-            blades: UInt32(bladesPerPatch), species: UInt32(species.count), columns: UInt32(columns), seed: seed, clump: clumpSize, sway: swayFloor, thinning: farThinning)
+            cover: cover.record(at: Double(time)), clip: clipFromWorld, bounds: worldBoundsXZ, viewer: SIMD4(camera, lodDistance), wind: wind, gust_origin: origin, patches: patches,
+            blades: UInt32(bladesPerPatch), species: UInt32(species.count), columns: UInt32(columns), seed: seed, clump: clumpSize, sway: swayFloor, thinning: farThinning,
+            gust_wavelength: wavelength, gust_phase: phase, terrain_alignment: terrainAlignment)
         let frame = try graph.scratch.allocate(record).binding
         let growth = try graph.scratch.allocate(traits.span).binding
         let palette = try graph.scratch.allocate(colors.span).binding

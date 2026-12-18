@@ -77,7 +77,8 @@ struct Cover_vertex {
     const Scattered plant = lane < cover.blades ? place() : Scattered{};
     const float2 uv = plant.site / float2(extent);
     const float2 plane = cover.bounds.xy + uv * cover.bounds.zw;
-    const float3 root(plane.x, terrain.sample(linear, uv, metal::level(0.0F)).r, plane.y);
+    const auto elevation = [&](const float2 at) { return terrain.sample(linear, at, metal::level(0.0F)).r; };
+    const float3 root(plane.x, elevation(uv), plane.y);
     const float lod = metal::smoothstep(0.25F * cover.viewer.w, cover.viewer.w, metal::distance(root, cover.viewer.xyz));
     const uint kind = metal::min(uint(plant.draw.w * float(cover.species)), cover.species - 1U);
     const auto present = [&] {
@@ -93,17 +94,30 @@ struct Cover_vertex {
         const float4 bounds = species[kind];
         const float height = metal::mix(bounds.x, bounds.y, plant.draw.z);
         const float2 facing = bearing(math_tau * plant.draw.y);
-        const float2 across = facing * (bounds.z * metal::mix(1.0F, 2.2F, lod));
-        const float2 lean_dir = float2(-facing.y, facing.x);
-        const float2 air = (plane - cover.wind.xz * cover.wind.w) / metal::max(height, cover.clump);
+        constexpr float3 up(0.0F, 1.0F, 0.0F);
+        const auto planted = [&] {
+            const float2 texel = 1.0F / float2(terrain.get_width(), terrain.get_height());
+            const float2 low = metal::clamp(uv - texel, 0.5F * texel, 1.0F - 0.5F * texel);
+            const float2 high = metal::clamp(uv + texel, 0.5F * texel, 1.0F - 0.5F * texel);
+            const float2 rise(elevation(float2(high.x, uv.y)) - elevation(float2(low.x, uv.y)), elevation(float2(uv.x, high.y)) - elevation(float2(uv.x, low.y)));
+            const float2 slope = safe_div(rise, (high - low) * cover.bounds.zw);
+            const float3 normal = safe_normalize(float3(-slope.x, 1.0F, -slope.y));
+            return safe_normalize(metal::mix(up, normal, cover.terrain_alignment));
+        };
+        const float3 axis = cover.terrain_alignment > 0.0F ? planted() : up;
+        const float3 heading(facing.x, 0.0F, facing.y);
+        const float3 across = safe_normalize(heading - metal::dot(heading, axis) * axis);
+        const float3 lean = metal::cross(across, axis);
+        const float3 air((plane - cover.gust_origin) / cover.gust_wavelength, cover.gust_phase);
         const float gust = 0.5F + 0.5F * gradient_noise(air, branch(cover.seed, 2U));
         const float sway = metal::mix(cover.sway, 1.0F, gust);
-        const float3 bend = height * (sway * bounds.w * cover.wind.xyz + float3(lean_dir.x, 0.0F, lean_dir.y) * (0.26F * (0.4F + 0.6F * plant.draw.x)));
+        const float3 wind = cover.wind - metal::dot(cover.wind, axis) * axis;
+        const float3 bend = height * (sway * bounds.w * wind + lean * (0.26F * (0.4F + 0.6F * plant.draw.x)));
         const float droop = metal::min(height * 0.28F, 0.32F * metal::length(bend.xz));
         const float4 base = cover.clip * float4(root, 1.0F);
-        const float4 breadth = cover.clip * float4(across.x, 0.0F, across.y, 0.0F);
+        const float4 breadth = cover.clip * float4(across * (bounds.z * metal::mix(1.0F, 2.2F, lod)), 0.0F);
         const auto spine = [&](const float t) {
-            const float3 offset = float3(0.0F, height * t - droop * t * t * t, 0.0F) + bend * (t * t);
+            const float3 offset = axis * (height * t) + (bend - up * (droop * t)) * (t * t);
             return base + cover.clip * float4(offset, 0.0F);
         };
         const float hue_shift = 0.84F + 0.32F * plant.draw.x;
