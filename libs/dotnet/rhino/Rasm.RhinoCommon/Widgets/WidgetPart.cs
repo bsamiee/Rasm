@@ -20,7 +20,9 @@ public closed record PartFrame {
 public closed record PartInput {
     public sealed record Passive : PartInput;
 
-    public sealed record Press(StateEdit Run) : PartInput;
+    public sealed record Press(StateEdit Run) : PartInput {
+        public Option<Key> Key { get; init; }
+    }
 
     public sealed record Choose(Bound Of, double Value) : PartInput;
 
@@ -106,5 +108,6 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => unitIO,
         };
 
-    internal Option<Key> Keyed => (Input.Held || Step).Map(static bound => bound.Key);
+    internal Option<Key> Keyed
+        => (Input is PartInput.Press press ? press.Key : None) || (Input.Held || Step).Map(static bound => bound.Key);
 }

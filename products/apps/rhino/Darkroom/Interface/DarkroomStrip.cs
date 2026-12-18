@@ -18,7 +18,6 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
@@ -92,6 +91,7 @@ internal static class DarkroomStrip {
     // --- [MEMBERS]
 
     private static readonly Key s_stop = Key.Slot.Handle;
+    private static readonly Key s_bands = new Key.Named(nameof(TestStrip));
     private static readonly Notation s_stopLabels = new Notation.Number(0) { Signed = true };
     private static readonly StyleRole s_lightTrace = new(StyleRole.Series);
     private static readonly StyleRole s_grayLine = new(StyleRole.Series);
@@ -568,11 +568,10 @@ internal static class DarkroomStrip {
 
     // --- [BANDS]
 
-    public static Seq<Row<DarkroomState>> BandWords(DarkroomState room, TestStrip strip, Option<Spot> spot = default) {
+    public static Seq<Row<DarkroomState>> BandWords(DarkroomState room, TestStrip strip, Option<Key> hover) {
         CultureInfo culture = LocalText.Culture;
         Seq<TestBand> bands = strip.Bands(room);
-        Option<int> under = Hovered(room, bands, spot);
-        Option<TestBand> hovered = under.Bind(index => bands.Find(band => band.Index == index));
+        Option<TestBand> hovered = Hovered(strip, bands, hover);
         (string title, Option<string> hint, Option<Scale> limits) = strip.Source switch {
             StripSource.Looks => (DarkroomWords.Write(culture, "Strip.Looks"), DarkroomWords.Write(culture, "Strip.LooksHint"), None),
             StripSource.Family family => (family.Kind.Caption, DarkroomWords.Write(culture, "Strip.FamilyHint"), None),
@@ -597,7 +596,7 @@ internal static class DarkroomStrip {
     public static Widget Banded(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip strip) {
         DarkroomState state = room.Value;
         Seq<TestBand> bands = strip.Bands(state);
-        Option<int> hover = Hovered(state, bands, room.Session.Bind(static session => session.Spot));
+        Option<int> hover = Hovered(strip, bands, room.Hovered).Map(static band => band.Index);
         float widened = bands.Count < 5 ? 0.45f : 0.34f;
         Seq<float> widths = bands.Map(band => (strip.Filling, hover) switch {
             ( { IsSome: true } filling, _) => filling.Exists(run => run.Index == band.Index) ? 1f : 0f,
@@ -614,17 +613,18 @@ internal static class DarkroomStrip {
         Rectangle3d sheet = frame.Camera.Sheet;
         UnitRect crop = new(new UnitPoint(Fraction.Clamped(left), Fraction.MinValue), new UnitPoint(Fraction.Clamped(right), Fraction.MaxValue));
         StateEdit click = new((_, _) => Pick(room, strip, band));
+        Key key = BandKey(band);
         Widget picture = band.Chain.Match(
             Some: stack => (Widget)new WidgetPart(new CameraPicture(frame.Camera, (typeof(DarkroomStrip), band.Index), (frame, state.Picture.Revision, stack),
                 RenderPicture.Shown(PictureCache.Of(room.Document), state, frame, new PictureKind.Graded(stack))) {
                 Clip = Some(crop),
                 Transition = Some((DarkroomPlugIn.Clock, s_bandMotion)),
             }) {
-                Input = strip.Filling.IsSome ? new PartInput.Passive() : new PartInput.Press(click),
+                Input = strip.Filling.IsSome ? new PartInput.Passive() : new PartInput.Press(click) { Key = key },
                 Tooltip = band.Label,
             },
             None: () => strip.Filling.IsSome || right <= left ? Widget.Empty : DarkroomModel.Surface(
-                new Rectangle3d(sheet.Plane, new Rhino.Geometry.Interval(sheet.X.ParameterAt(left), sheet.X.ParameterAt(right)), sheet.Y), click));
+                new Rectangle3d(sheet.Plane, new Rhino.Geometry.Interval(sheet.X.ParameterAt(left), sheet.X.ParameterAt(right)), sheet.Y), click, key));
         Point3d middle = sheet.PointAt((left + right) / 2d, 0d);
         double width = sheet.Width * (right - left);
         WidgetPart edge = WidgetPart.Anchored(middle);
@@ -643,11 +643,10 @@ internal static class DarkroomStrip {
         return picture + edge + dimension + label;
     }
 
-    private static Option<int> Hovered(DarkroomState room, Seq<TestBand> bands, Option<Spot> spot)
-        => spot.Bind(room.Picture.Projected)
-            .Filter(_ => !bands.IsEmpty)
-            .Bind(at => bands.At(int.Min(bands.Count - 1, (int)((float)at.X * bands.Count))))
-            .Map(static band => band.Index);
+    private static Key BandKey(TestBand band) => new Key.Ordinal((uint)band.Index).Under(s_bands);
+
+    private static Option<TestBand> Hovered(TestStrip strip, Seq<TestBand> bands, Option<Key> hover)
+        => hover.Filter(_ => strip.Filling.IsNone).Bind(key => bands.Find(band => BandKey(band) == key));
 
     private static IO<Unit> Pick(WidgetState<DarkroomState> room, TestStrip strip, TestBand band) {
         RhinoDoc doc = room.Document;

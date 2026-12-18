@@ -309,7 +309,7 @@ internal static class DarkroomPanes {
             ],
             (false, false) => room.View.Tool.Filter(_ => session.Tool == DarkroomInterface.Picture && room.Picture.Active.IsNone).Bind(tool => tool switch {
                 PictureTool.Changes => Some(Changes(room, culture)),
-                PictureTool.Strip strip => Some(DarkroomStrip.BandWords(room, strip.Bands, session.Spot)),
+                PictureTool.Strip strip => Some(DarkroomStrip.BandWords(room, strip.Bands, state.Hovered)),
                 PictureTool.Part or PictureTool.Vary => Some(PicturePart.Words(room)),
                 PictureTool.HuePick pick => Some(Seq<Row<DarkroomState>>(Said(DarkroomWords.Write(culture, "Picture.PickHue"),
                     room.Stack.Find(pick.Effect).Map(static effect => effect.Kind.Name)), Done(culture))),

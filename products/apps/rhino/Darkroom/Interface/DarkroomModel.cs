@@ -105,9 +105,9 @@ internal static class DarkroomModel {
                 };
             })));
 
-    internal static Widget Surface(Rectangle3d sheet, StateEdit click)
+    internal static Widget Surface(Rectangle3d sheet, StateEdit click, Option<Key> key = default)
         => new WidgetPart(new Primitive.Path(toSeq(sheet.ToPolyline()).Take(4).Map(static corner => (ScalarPoint)corner)) { Closed = true }) {
-            Input = new PartInput.Press(click),
+            Input = new PartInput.Press(click) { Key = key },
             Style = new WidgetStyle { Fill = Some(s_clear), Stroke = Some(s_clear) },
         };
 
