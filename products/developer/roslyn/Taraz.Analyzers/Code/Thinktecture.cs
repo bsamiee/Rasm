@@ -334,6 +334,7 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
 
     private sealed record Probe(IParameterSymbol Error, IParameterSymbol Input, double Infinity, Infinities Infinities) {
         private ImmutableDictionary<ISymbol, bool> Known { get; init; } = ImmutableDictionary.Create<ISymbol, bool>(SymbolEqualityComparer.Default);
+        private ImmutableDictionary<ISymbol, double> Values { get; init; } = ImmutableDictionary.Create<ISymbol, double>(SymbolEqualityComparer.Default).Add(Input, Infinity);
 
         internal bool Accepts(IOperation body, ImmutableArray<ISymbol> switches, CancellationToken token) {
             token.ThrowIfCancellationRequested();
@@ -364,14 +365,14 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
                 var read when Variable(read) is { } variable && Known.TryGetValue(variable, out bool set) => set,
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var test } => !Condition(test),
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.And, OperatorMethod: null } both
-                    => Condition(both.LeftOperand) & Condition(both.RightOperand),
+                    => Joined([.. Conjuncts(both)]),
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalOr or BinaryOperatorKind.Or, OperatorMethod: null } either
                     => Condition(either.LeftOperand) | Condition(either.RightOperand),
                 IBinaryOperation binary => Numeric.Compare(binary.OperatorKind, Number(binary.LeftOperand), Number(binary.RightOperand)),
                 IIsPatternOperation { Value: var value, Pattern: var pattern } => Numeric.Pattern(pattern, Number(value), Constant),
-                IInvocationOperation { Arguments: [{ Value: var value }], TargetMethod: var method } when Refers(value, Input)
+                IInvocationOperation { Arguments: [{ Value: var value }], TargetMethod: var method } when Held(value) is { } held
                     && Infinities.Tests.FirstOrDefault(row => Fulfills(method, contract => Same(contract, row.Test))) is { Holds: { } holds }
-                    => holds(Infinity),
+                    => holds(held),
                 _ => null,
             };
 
@@ -391,7 +392,38 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
                     ? (held.Matches.Concat(Assigned(arm.Value)), match is null)
                     : held).Matches;
 
-        private double? Number(IOperation operation) => Refers(operation, Input) ? Infinity : Constant(operation);
+        private double? Number(IOperation operation) => Held(operation) ?? Constant(operation);
+
+        private double? Held(IOperation operation)
+            => Stripped(operation) is IParameterReferenceOperation { Parameter: var parameter } && Values.TryGetValue(parameter, out double value) ? value : null;
+
+        private static IEnumerable<IOperation> Conjuncts(IOperation operation)
+            => Stripped(operation) is IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.And, OperatorMethod: null } both
+                ? Conjuncts(both.LeftOperand).Concat(Conjuncts(both.RightOperand))
+                : [operation];
+
+        private bool? Joined(ImmutableArray<IOperation> conjuncts)
+            => conjuncts.Select(Forced).OfType<(IParameterSymbol Parameter, double Value)>().ToImmutableArray() switch {
+                [] => conjuncts.Aggregate((bool?)true, (all, conjunct) => all & Condition(conjunct)),
+                var forced => (this with { Values = Values.SetItems(forced.Select(static pair => new KeyValuePair<ISymbol, double>(pair.Parameter, pair.Value))) })
+                    .Joined(conjuncts),
+            };
+
+        private (IParameterSymbol Parameter, double Value)? Forced(IOperation operation)
+            => Stripped(operation) is IBinaryOperation { OperatorMethod: null } binary
+                && (Stripped(binary.LeftOperand), Stripped(binary.RightOperand)) is var (left, right)
+                ? (binary.OperatorKind, Number(left), Number(right), left, right) switch {
+                    (BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.Equals, double.PositiveInfinity, null, _, IParameterReferenceOperation { Parameter: var held })
+                        => (held, double.PositiveInfinity),
+                    (BinaryOperatorKind.GreaterThanOrEqual or BinaryOperatorKind.Equals, double.NegativeInfinity, null, _, IParameterReferenceOperation { Parameter: var held })
+                        => (held, double.NegativeInfinity),
+                    (BinaryOperatorKind.GreaterThanOrEqual or BinaryOperatorKind.Equals, null, double.PositiveInfinity, IParameterReferenceOperation { Parameter: var held }, _)
+                        => (held, double.PositiveInfinity),
+                    (BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.Equals, null, double.NegativeInfinity, IParameterReferenceOperation { Parameter: var held }, _)
+                        => (held, double.NegativeInfinity),
+                    _ => null,
+                }
+                : null;
     }
 }
 
