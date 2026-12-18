@@ -167,8 +167,8 @@ let exported: [(target: Target, suite: [String]?)] = [
                 "ServiceLifecycle", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         [
-            "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Privacy", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
-            "CasePaths", "CasePathsCore", "Clocks", "Tagged"
+            "Color", "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Privacy", "Rendering", "Trackpad", "WindowServer",
+            "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks", "Tagged"
         ]
     ),
     (

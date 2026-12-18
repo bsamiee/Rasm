@@ -1,4 +1,5 @@
 internal import AsyncAlgorithms
+internal import Color
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
