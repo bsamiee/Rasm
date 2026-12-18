@@ -94,7 +94,13 @@ public static class EffectList {
                .IfNone(() => definition.Default))
            select state;
 
-    public static HostEvent<Unit> Changed(RhinoDoc doc) => DocumentEvents.PropertiesChanged.In(doc).Signal();
+    private static HostEvent<uint> Changes
+        => DocumentEvents.PropertiesChanged.Choose(static args => Optional(args.Document)
+               .Filter(static document => !document.UndoActive && !document.RedoActive).Bind(Conversions.Serial))
+           + DocumentEvents.UndoRedone.Choose(static args => Conversions.Present(args.IsEndUndo || args.IsEndRedo, args.DocumentSerialNumber));
+
+    public static HostEvent<Unit> Changed(RhinoDoc doc)
+        => Changes.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).PerTurn().Signal();
 
     // --- [EDITS]
 
@@ -172,7 +178,9 @@ public static class EffectList {
     private static readonly AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)> s_running =
         AtomHashMap<int, (PostEffect Effect, Func<string, EffectStanding> Standing)>();
 
-    internal static IO<Unit> Following => DocumentEvents.PropertiesChanged.Choose(static args => Optional(args.Document)).Within(Synced, Delivery.Started).Scoped();
+    internal static IO<Unit> Following
+        => Changes.PerTurn().Within(serials => serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
+            .MapM(Synced).Map(unit)).Scoped();
 
     internal static Unit Held(PostEffect effect, Func<string, EffectStanding> standing) => s_running.AddOrUpdate(effect.SerialNumber, (effect, standing));
 
