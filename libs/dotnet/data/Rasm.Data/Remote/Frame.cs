@@ -137,6 +137,7 @@ internal sealed record Refusal(DataReason Reason, string Subject, Option<int> In
 
     internal static Option<DataReason> Transport(Exception thrown)
         => thrown switch {
+            OperationCanceledException { InnerException: TimeoutException } => Some(DataReason.Unavailable),
             OperationCanceledException => None,
             MessagePackSerializationException { InnerException: { } inner } => Transport(inner) || Some(DataReason.Unreadable),
             HttpRequestException { HttpRequestError: HttpRequestError.UserAuthenticationError } => Some(DataReason.AccessDenied),

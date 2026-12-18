@@ -22,15 +22,19 @@ internal sealed record Sidecar(SidecarEntry Current, Option<SidecarEntry> Prior)
 
     internal IO<Option<SidecarEntry>> Match(FilePath path, long bytes, long written) {
         Seq<SidecarEntry> matches = Current.Cons(Prior.ToSeq()).Filter(entry => entry.ByteCount == bytes && entry.Written == written);
-        return matches.Count switch {
-            0 or 1 => IO.pure(matches.Head),
-            _ => from actual in FilePublication.Identity(path)
-                 let identified = matches.Find(entry => actual.IsSome && entry.FileId == actual)
-                 from held in identified.IsSome
-                     ? IO.pure(identified)
-                     : FolderInterpreter.Hashed(path, Current.Digest.Kind).Map(hash => matches.Find(entry => entry.Digest == hash.Digest) || matches.Head)
-                 select held,
-        };
+        return matches.IsEmpty
+            ? IO.pure(Option<SidecarEntry>.None)
+            : from actual in FilePublication.Identity(path, follow: true)
+              from held in matches.Find(entry => actual.IsSome && entry.FileId == actual)
+                  .Map(IO.pure)
+                  .IfNone(() => matches.Map(static entry => entry.Digest.Kind).Distinct().FoldM(
+                      Option<SidecarEntry>.None,
+                      (found, kind) => found.IsSome
+                          ? IO.pure(found)
+                          : FolderInterpreter.Hashed(path, kind)
+                              .Map(hash => matches.Find(entry => entry.ByteCount == hash.ByteCount && entry.Digest == hash.Digest)))
+                  .As())
+              select held;
     }
 }
 
@@ -159,17 +163,20 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         }
            from input in SourceOf(source, headers)
            select FilePublication.Answered(destination.Folder,
-               input.Headers.Bind(kept => Digested(destination.Folder, destination.Kind, input.Encode,
-                   staged => StoreBlob(destination.Target, staged, when, kept)))).Map(IO.pure);
+               input.Bind(held => Digested(destination.Folder, destination.Kind, held.Encode,
+                   staged => StoreBlob(destination.Target, staged, when, held.Headers)))).Map(IO.pure);
 
-    private Fin<(Func<Stream, IO<Unit>> Encode, IO<BlobHeaders> Headers)> SourceOf(BlobSource source, BlobHeaders headers)
+    private Fin<IO<(Func<Stream, IO<Unit>> Encode, BlobHeaders Headers)>> SourceOf(BlobSource source, BlobHeaders headers)
         => source switch {
-            BlobSource.Bytes { Data: var data } => (Encode: FilePublication.Writing(data), Headers: IO.pure(headers)),
-            BlobSource.Writer { Encode: var encode } => (Encode: encode, Headers: IO.pure(headers)),
-            BlobSource.File { Path: var path } => (Encode: Copied(path), Headers: IO.pure(headers)),
-            BlobSource.Stored { Key: var key } => _address.Resolved<FilePath>(key).Map(path => (
-                Encode: Copied(path),
-                Headers: Entry(path).Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, key)))).Map(held => headers.Over(held.Headers)))),
+            BlobSource.Bytes { Data: var data } => IO.pure((Encode: FilePublication.Writing(data), Headers: headers)),
+            BlobSource.Writer { Encode: var encode } => IO.pure((Encode: encode, Headers: headers)),
+            BlobSource.File { Path: var path } => IO.pure((Encode: Copied(path.Opened()), Headers: headers)),
+            BlobSource.Stored { Key: var key } => _address.Resolved<FilePath>(key).Map(path =>
+                from found in Entry(path)
+                from pinned in IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, key)))
+                let verified = use(Pinned(path, pinned, offset: 0)
+                    .Map(opened => new DigestStream(opened, pinned.Digest.Kind, expected: pinned.Digest)))
+                select (Encode: Copied(verified), Headers: headers.Over(pinned.Headers))),
         };
 
     private IO<WriteOutcome<FileReceipt>> StoreBlob(Either<(string Key, FilePath Path), (string Prefix, FolderPath Folder)> target,
@@ -276,7 +283,8 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     // --- [WRITES]
 
-    private static Func<Stream, IO<Unit>> Copied(FilePath path) => stream => path.Opened().Bind(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit())).Bracket();
+    private static Func<Stream, IO<Unit>> Copied<T>(IO<T> opened) where T : Stream
+        => stream => opened.Bind(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit())).Bracket();
 
     private static IO<T> Locked<T>(FolderPath folder, IO<T> body)
         => Serialized(folder.To(),

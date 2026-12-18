@@ -184,11 +184,24 @@ public static partial class FilePublication {
     private static IO<(IO<Unit> Undo, IO<Unit> Clear)> Created(FilePath staged, FilePath target)
         => OperatingSystem.IsWindows()
             ? IO.lift(() => File.Move(staged, target)).Map(_ => (Undo: Answered(target, IO.lift(() => File.Move(target, staged))), Clear: IO.pure(unit)))
-            : IO.lift(Fin<Unit> () => Retried(() => Native.Link(staged, target)) switch {
-                (not -1, _) => unit,
-                (_, var code) => Refusal(code, (Staged: staged, Target: target)),
-            })
+            : Linked(staged, target)
                 .Map(_ => (Undo: Answered(target, IO.lift(() => File.Delete(target))), Clear: Answered(staged, IO.lift(() => File.Delete(staged)))));
+
+    private static IO<Unit> Linked(FilePath staged, FilePath target)
+#if NET11_0_OR_GREATER
+        => IO.lift(() => File.CreateHardLink(target, staged))
+            .Map(static _ => unit)
+            .MapFail(error => error.Exception.Map<Error>(thrown => thrown switch {
+                UnauthorizedAccessException { InnerException: IOException { HResult: Native.PermDenied } } => Refusal(Native.PermDenied, target),
+                IOException { HResult: Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.LinuxOpNotSupported } failure => Refusal(failure.HResult, target),
+                _ => error,
+            }).IfNone(error));
+#else
+        => IO.lift(Fin<Unit> () => Retried(() => Native.Link(staged, target)) switch {
+            (not -1, _) => unit,
+            (_, var code) => Refusal(code, (Staged: staged, Target: target)),
+        });
+#endif
 
     private static IO<(IO<Unit> Undo, IO<Unit> Clear)> Replaced(FilePath staged, FilePath target, FilePath backup)
         => IO.lift(() => File.Replace(staged, target, backup))
@@ -338,8 +351,10 @@ public static partial class FilePublication {
         [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
         internal static partial int Fsync(SafeFileHandle handle);
 
+#if !NET11_0_OR_GREATER
         [LibraryImport("libc", EntryPoint = "link", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         internal static partial int Link(string source, string target);
+#endif
 
         [LibraryImport("libc", EntryPoint = "pathconf", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         internal static partial nint PathConf(string path, int name);
