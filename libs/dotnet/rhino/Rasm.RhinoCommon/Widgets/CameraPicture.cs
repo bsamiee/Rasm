@@ -28,8 +28,13 @@ namespace Rasm.RhinoCommon.Widgets;
 
 public sealed record CameraFrame(TextureLease Texture) : IDisposable {
     public Option<ToneField.Grid> Tones { get; init; }
+    public Option<SKColorSpace> ColorSpace { get; init; }
 
     public void Dispose() => Texture.Dispose();
+}
+
+internal sealed record CameraSample(Option<ToneField.Grid> Tones) {
+    internal Option<(TextureLease Texture, SKColorSpace ColorSpace, SKRect Frame)> Surface { get; init; }
 }
 
 public closed record PictureProjection {
@@ -94,20 +99,20 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
     // --- [SHOWING]
 
-    internal static IO<Atom<HashMap<uint, ToneField.Grid>>> Shown(Atom<Seq<CameraPicture>> pictures, RhinoDoc document)
+    internal static IO<Atom<HashMap<uint, CameraSample>>> Shown(Atom<Seq<CameraPicture>> pictures, RhinoDoc document)
         => OperatingSystem.IsMacOS()
             ? from scope in IO.env
               from tolerances in Tolerances.Read(document)
-              from tones in Scopes.Acquired(atomIO(HashMap<uint, ToneField.Grid>()), static held => held.SwapIO(static _ => []).Map(unit))
-              from enabled in new Display(pictures, document, tones, tolerances, scope).Enabled
-              select tones
+              from samples in Scopes.Acquired(atomIO(HashMap<uint, CameraSample>()), static held => held.SwapIO(static _ => []).Map(unit))
+              from enabled in new Display(pictures, document, samples, tolerances, scope).Enabled
+              select samples
             : pictures.ValueIO.Bind(static held => held.IsEmpty
-                ? atomIO(HashMap<uint, ToneField.Grid>())
-                : IO.fail<Atom<HashMap<uint, ToneField.Grid>>>(Fault.Of(RhinoReason.Unavailable, typeof(CameraPicture))));
+                ? atomIO(HashMap<uint, CameraSample>())
+                : IO.fail<Atom<HashMap<uint, CameraSample>>>(Fault.Of(RhinoReason.Unavailable, typeof(CameraPicture))));
 
     [SupportedOSPlatform("macos")]
     private sealed class Display(
-        Atom<Seq<CameraPicture>> pictures, RhinoDoc document, Atom<HashMap<uint, ToneField.Grid>> tones, Tolerances tolerances, EnvIO scope) {
+        Atom<Seq<CameraPicture>> pictures, RhinoDoc document, Atom<HashMap<uint, CameraSample>> samples, Tolerances tolerances, EnvIO scope) {
         private readonly Ref<HashMap<(uint View, object Id), Owned<(object Content, Size Size, Func<IMTLCommandQueue, IO<(CameraFrame Frame, Option<TextureLease> Depth)>> Read)>>> _shown =
             Ref(HashMap<(uint, object), Owned<(object, Size, Func<IMTLCommandQueue, IO<(CameraFrame, Option<TextureLease>)>>)>>());
         private readonly Ref<HashMap<(uint View, object Id), Owned<(object Content, Size Size, PictureProjection Projection)>>> _running =
@@ -129,8 +134,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                    .MapM(key => Scopes.Clear(_running, key) >> Scopes.Clear(_shown, key))
                from eased in _clips.SwapIO(held => held.Filter((key, _) => !removed(key)))
                let alive = toHashSet(toSeq(_shown.Value.Keys).Map(static key => key.View))
-               from pruned in _grids.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View)))
-               from trimmed in tones.SwapIO(held => held.Filter((key, _) => alive.Contains(key)))
+               from pruned in _sampled.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View)))
+               from trimmed in samples.SwapIO(held => held.Filter((key, _) => alive.Contains(key)))
                select unit;
 
         private void Draw(DrawEventArgs args, FrameStage stage)
@@ -164,23 +169,24 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                                   .Bind(retained => use(() => new ViewportPresenter(retained)))).Scoped(Some(scope)).Bind(held => _presenters.SwapIO(cache => cache.TryAdd(handle, held.Value))
                                       .Bind(cache => ReferenceEquals(cache[handle], held.Value) ? IO.pure(held.Value) : held.Release.Map(_ => cache[handle]))))
                           let pass = new Pass(frame, encoder, queue, presenter)
-                          from grids in active.MapM(picture => Placed(args, view, picture, pass, frame.RequiresCompleteDraw || FrameStage.Completes(args.Display)))
+                          from shown in active.MapM(picture => Placed(args, view, picture, pass, frame.RequiresCompleteDraw || FrameStage.Completes(args.Display),
+                              single: active.Count is 1))
                           select view is null || FrameStage.Completes(args.Display)
                               ? unit
-                              : Publish(view.RuntimeSerialNumber, stage, grids.Choose(static grid => grid).Last)).IfFail(unitIO);
+                              : Publish(view.RuntimeSerialNumber, stage, shown.Somes().Last)).IfFail(unitIO);
 
-        private readonly Atom<HashMap<(uint View, FrameStage Stage), ToneField.Grid>> _grids = Atom(HashMap<(uint, FrameStage), ToneField.Grid>());
+        private readonly Atom<HashMap<(uint View, FrameStage Stage), CameraSample>> _sampled = Atom(HashMap<(uint, FrameStage), CameraSample>());
 
-        private Unit Publish(uint serial, FrameStage stage, Option<ToneField.Grid> grid) {
-            HashMap<(uint View, FrameStage Stage), ToneField.Grid> current = _grids.Swap(held => grid.Match(
+        private Unit Publish(uint serial, FrameStage stage, Option<CameraSample> sample) {
+            HashMap<(uint View, FrameStage Stage), CameraSample> current = _sampled.Swap(held => sample.Match(
                 Some: value => held.AddOrUpdate((serial, stage), value),
                 None: () => held.Remove((serial, stage))));
-            Option<ToneField.Grid> top = current.Find((serial, FrameStage.Overlay)) | current.Find((serial, FrameStage.AfterObjects));
-            return tones.Value.Find(serial) == top ? unit : ignore(tones.Swap(held => top.Match(
+            Option<CameraSample> top = current.Find((serial, FrameStage.Overlay)) | current.Find((serial, FrameStage.AfterObjects));
+            return samples.Value.Find(serial) == top ? unit : ignore(samples.Swap(held => top.Match(
                 Some: value => held.AddOrUpdate(serial, value), None: () => held.Remove(serial))));
         }
 
-        private IO<Option<ToneField.Grid>> Placed(DrawEventArgs args, RhinoView? view, CameraPicture picture, Pass pass, bool complete)
+        private IO<Option<CameraSample>> Placed(DrawEventArgs args, RhinoView? view, CameraPicture picture, Pass pass, bool complete, bool single)
             => from live in IO.lift(() => Optional(view).Filter(_ => !FrameStage.Completes(args.Display))
                    .Map(shown => (View: shown, Key: (View: shown.RuntimeSerialNumber, Id: picture.Identity))))
                from drawn in live.Match(Some: held => Eased(held.Key, picture, held.View), None: () => IO.pure(picture))
@@ -189,7 +195,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                let sheet = screen ? SKRect.Create(port.Width, port.Height).AspectFit(new SKSize(picture.Camera.Pixels.Width, picture.Camera.Pixels.Height))
                    : Bounds(args.Viewport, toSeq(picture.Camera.Sheet.ToPolyline()))
                let bounds = screen ? sheet : Bounds(args.Viewport, drawn.Outline)
-               from tone in (bounds, port) switch {
+               from sampled in (bounds, port) switch {
                    ( { Width: > 0, Height: > 0 }, { Width: > 0, Height: > 0 }) =>
                        from pixels in IO.lift(() => args.Display.FrameSize)
                        let x = (float)pixels.Width / port.Width
@@ -199,17 +205,25 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                        from loaded in live.Match(
                            Some: held => Started(held.Key, picture, size, held.View, complete).Map(_ => _shown.Value.Find(held.Key).Map(static owned => owned.Value)),
                            None: () => picture.Loaded(size).Map(Some))
-                       from grid in loaded.Traverse(row => Sampled(args, drawn, (pixels, area, bounds), pass, row.Read)).As()
-                       select grid.Flatten(),
-                   _ => IO.pure(Option<ToneField.Grid>.None),
+                       let surface = single && drawn is { Projection: PictureProjection.Matched, Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true }
+                           ? Some(SKRect.Create(sheet.Left / port.Width, sheet.Top / port.Height, sheet.Width / port.Width, sheet.Height / port.Height))
+                           : None
+                       from visible in loaded.Traverse(row => Sampled(args, drawn, (pixels, area, bounds, surface), pass, row.Read)).As()
+                       select visible.Filter(static held => held.Tones.IsSome || held.Surface.IsSome),
+                   _ => IO.pure(Option<CameraSample>.None),
                }
-               select tone;
+               select sampled;
 
-        private static IO<Option<ToneField.Grid>> Sampled(DrawEventArgs args, CameraPicture drawn, (Size Pixels, RectangleF Area, SKRect Bounds) placed, Pass pass,
+        private static IO<CameraSample> Sampled(DrawEventArgs args, CameraPicture drawn,
+            (Size Pixels, RectangleF Area, SKRect Bounds, Option<SKRect> Surface) placed, Pass pass,
             Func<IMTLCommandQueue, IO<(CameraFrame Frame, Option<TextureLease> Depth)>> read)
             => from sample in read(pass.Queue)
                from painted in IO.lift(drawn.Presented(args.Viewport, placed.Pixels, placed.Area, pass, sample.Frame.Texture.Texture, sample.Depth.Map(static held => held.Texture)))
-               select sample.Frame.Tones.Map(field => field with { Bounds = placed.Bounds });
+               select new CameraSample(sample.Frame.Tones.Map(field => field with { Bounds = placed.Bounds })) {
+                   Surface = from frame in placed.Surface
+                             from colors in sample.Frame.ColorSpace
+                             select (sample.Frame.Texture, colors, frame),
+               };
 
         private IO<CameraPicture> Eased((uint View, object Id) key, CameraPicture picture, RhinoView view)
             => picture.Transition.Match(

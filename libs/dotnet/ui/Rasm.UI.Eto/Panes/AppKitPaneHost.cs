@@ -48,6 +48,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     private readonly NSObject _monitored;
     private readonly NSObject _resigned;
     private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
+    private Func<Key, SKRect, GraphiteDevice, Option<(SKImage Image, SKRect Frame)>> _underlay = static (_, _, _) => None;
     private HashMap<Key, (AppKitPaneView View, PanePlane Plane, int Order, Option<Key> Region)> _panes;
     private HashMap<(PaintDevice Device, bool Extended), Painter> _painters;
     private HashMap<Key, (NSPanel Panel, AppKitHostView View)> _floated;
@@ -130,6 +131,13 @@ public sealed class AppKitPaneHost : IPaneHost {
         => IO.lift(() => {
             _origin = origin;
             return Regrouped(views);
+        });
+
+    public IO<Unit> Backdrops(Func<Key, SKRect, GraphiteDevice, Option<(SKImage Image, SKRect Frame)>> underlay)
+        => IO.lift(() => {
+            _underlay = underlay;
+            _panes.Iter(static (_, pane) => pane.View.RedrawBackdrop());
+            return Presented();
         });
 
     internal Unit Staged()
@@ -344,7 +352,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 return Laid(painted.Pane, pane);
             }),
             PaneChange.Backed backed => Changed(backed.Pane, pane => {
-                pane.Backed(backed.Shapes, _overlays.Filter(overlay => pane.IsDescendantOf(overlay.View)).Bind(static overlay => toSeq(overlay.Views.Values)));
+                pane.Backed(backed.Shapes);
                 Stacked();
                 return Laid(backed.Pane, pane);
             }),
@@ -466,16 +474,17 @@ public sealed class AppKitPaneHost : IPaneHost {
     // --- [DRAWING]
 
     private Fin<Unit> Presented() {
-        Seq<AppKitPaneView> stale = toSeq(_panes.Values).Map(static held => held.View).Filter(static pane => pane.Stale).Strict();
+        Seq<(AppKitPaneView View, PanePlane Plane, int Order, Option<Key> Region)> stale = toSeq(_panes.Values).Filter(static held => held.View.Stale).Strict();
         return stale.IsEmpty switch {
             true => unit,
             false => GraphiteDevice.Shared.Bind(device => {
                 PaintDevice.Graphite graphite = new(device.Recorder);
                 Seq<(AppKitPaneView Pane, ICAMetalDrawable Drawable, SKColorType Color, SKColorSpace? Space, Action<SKCanvas> Paint)> frames = stale
-                    .Choose(pane => pane.Framed(device.Device, extended => Painting(graphite, extended))).Strict();
+                    .Choose(pane => pane.View.Framed(device.Device, extended => Painting(graphite, extended),
+                        frame => pane.Region.Bind(key => _underlay(key, frame, device)))).Strict();
                 return frames.IsEmpty ? unit : (from drawn in device.Draw(frames.Map(static frame => (frame.Drawable.Texture, frame.Color, frame.Space, frame.Paint)))
-                        from buffer in Optional(device.Queue.CommandBuffer()).ToFin(Fault.Of(UIReason.Refused, nameof(IMTLCommandQueue.CommandBuffer)))
-                        select Shown(device, buffer, frames.Map(static frame => (frame.Pane, frame.Drawable))))
+                                                from buffer in Optional(device.Queue.CommandBuffer()).ToFin(Fault.Of(UIReason.Refused, nameof(IMTLCommandQueue.CommandBuffer)))
+                                                select Shown(device, buffer, frames.Map(static frame => (frame.Pane, frame.Drawable))))
                     .MapFail(error => frames.Iter(static frame => frame.Drawable.Dispose()).Return(error));
             }),
         };

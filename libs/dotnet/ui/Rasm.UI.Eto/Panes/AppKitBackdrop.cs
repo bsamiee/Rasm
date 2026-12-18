@@ -1,9 +1,6 @@
 using System.Runtime.Versioning;
 using AppKit;
-using CoreAnimation;
 using CoreGraphics;
-using Foundation;
-using ObjCRuntime;
 using Rasm.UI.Hosting;
 using Rasm.UI.Styling;
 using SkiaSharp;
@@ -28,20 +25,15 @@ internal sealed class AppKitBackdrop : IDisposable {
 
     internal float Spacing { get; }
 
-    internal static Option<AppKitBackdrop> Made(Seq<BackdropShape> shapes, Seq<NSView> sources) {
-        bool metal = shapes.Exists(static shape => shape.Backdrop is Backdrop.Blur) && sources.Exists(ContainsMetal);
-        return shapes.Choose(shape => (shape.Backdrop switch {
+    internal static Option<AppKitBackdrop> Made(Seq<BackdropShape> shapes)
+        => shapes.Choose(static shape => (shape.Backdrop switch {
             Backdrop.Solid => Option<NSView>.None,
-            Backdrop.Blur blur => Some((metal ? Option<NSView>.None : Try.lift(() => Blurred(shape, blur)).Run().ToOption().Bind(static view => view))
-                .IfNone(() => Glassed(shape, GlassStyle.Regular))),
+            Backdrop.Blur => Some<NSView>(Glassed(shape, GlassStyle.Regular)),
             Backdrop.Glass glass => Some<NSView>(Glassed(shape, glass.Style)),
         }).Map(view => (view, shape))).Strict() switch {
             { IsEmpty: true } => None,
             var views => new AppKitBackdrop(views),
         };
-
-        static bool ContainsMetal(NSView view) => view is not AppKitHostView && (view.Layer is CAMetalLayer || view.Subviews.Any(ContainsMetal));
-    }
 
     internal Unit Laid(NSView pane, float opacity)
         => _views.Iter(held => Optional(held.View.Superview).Iter(seat => {
@@ -49,45 +41,6 @@ internal sealed class AppKitBackdrop : IDisposable {
             held.View.Frame = seat.ConvertRectFromView(new CGRect(frame.Left, frame.Top, frame.Width, frame.Height), pane);
             held.View.AlphaValue = opacity;
         }));
-
-    // --- [BLUR]
-
-    private static Option<NSView> Blurred(BackdropShape shape, Backdrop.Blur blur)
-        => from kind in Optional(Runtime.GetNSObject(Class.GetHandle("CABackdropLayer")))
-           from filters in Optional(Runtime.GetNSObject(Class.GetHandle("CAFilter")))
-           where filters.RespondsToSelector(s_filter)
-           from gaussian in Filtered(filters, "gaussianBlur", "inputRadius", shape.Radius)
-           from saturation in Filtered(filters, "colorSaturate", "inputAmount", blur.Saturation)
-           from layer in Optional(kind.PerformSelector(new Selector("layer")) as CALayer)
-           select Hosted(layer, shape, [gaussian, saturation]);
-
-    private static readonly Selector s_filter = new("filterWithType:");
-
-    private static Option<NSObject> Filtered(NSObject filters, string type, string input, double amount) {
-        using NSString kind = new(type);
-        using NSString key = new(input);
-        NSNumber value = NSNumber.FromDouble(amount);
-        return Optional(filters.PerformSelector(s_filter, kind)).Map(filter => {
-            filter.SetValueForKey(value, key);
-            return filter;
-        });
-    }
-
-    private static NSView Hosted(CALayer layer, BackdropShape shape, Seq<NSObject> filters) {
-        using NSString key = new("filters");
-        using NSArray values = NSArray.FromNSObjects([.. filters]);
-        layer.SetValueForKey(values, key);
-        (layer.CornerRadius, layer.CornerCurve, layer.MasksToBounds) =
-            (shape.Corners.Largest, shape.Curve.Map(circular: CACornerCurve.Circular, continuous: CACornerCurve.Continuous), true);
-        layer.MaskedCorners = Seq(
-                (Radius: shape.Corners.TopLeft, Corner: CACornerMask.MinXMaxYCorner),
-                (Radius: shape.Corners.TopRight, Corner: CACornerMask.MaxXMaxYCorner),
-                (Radius: shape.Corners.BottomRight, Corner: CACornerMask.MaxXMinYCorner),
-                (Radius: shape.Corners.BottomLeft, Corner: CACornerMask.MinXMinYCorner))
-            .Filter(static row => row.Radius > 0f)
-            .Fold(default(CACornerMask), static (held, row) => held | row.Corner);
-        return new NSView { Layer = layer, WantsLayer = true };
-    }
 
     // --- [GLASS]
 

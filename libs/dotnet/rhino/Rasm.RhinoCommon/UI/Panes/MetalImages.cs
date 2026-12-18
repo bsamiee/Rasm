@@ -25,6 +25,9 @@ public static class MetalImages {
            })
            select (ImageSource)new ImageSource.Backed(info, device => Opened(owner, info, device), owner.Dispose);
 
+    internal static Option<SKImage> Backdrop(TextureLease lease, SKColorSpace colorSpace, GraphiteDevice device)
+        => Described(lease, colorSpace).Bind(info => Opened(lease, info, new PaintDevice.Graphite(device.Recorder))).ToOption();
+
     private static Fin<SKImageInfo> Described(TextureLease lease, SKColorSpace? space) {
         IMTLTexture texture = lease.Texture;
         TextureShape shape = lease.Shape;

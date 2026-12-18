@@ -39,7 +39,7 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
         => IO.lift(() => {
             using SKDocument document = SKDocument.CreatePdf(stream, metadata with { RasterDpi = SKDocument.DefaultRasterDpi * scale });
             SKCanvas page = document.BeginPage(Size.Width, Size.Height);
-            Fin<Unit> painted = Composed(Format(s_document, scale), (cache, pane) => Placed(page, cache, pane, scale));
+            Fin<Unit> painted = Composed(Format(s_document, scale), (cache, pane) => Placed(page, cache, pane));
             document.EndPage();
             painted.Match(Succ: _ => document.Close(), Fail: _ => document.Abort());
             return painted;
@@ -52,7 +52,7 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
             SKImageInfo info = Format(s_document, scale);
             return Composed(info, (cache, pane) => cache.Opacity(pane.Opacity, None).IsSome || cache.Isolation(pane.Painting).IsSome
                 ? (this with { Panes = [pane] }).Imaged(info, scale).Map(flat => flat.Using(held => fun(() => canvas.DrawImage(held, bounds, s_sampling))()))
-                : Placed(canvas, cache, pane, scale));
+                : Placed(canvas, cache, pane));
         });
 
     // --- [DRAWING]
@@ -65,7 +65,7 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
     private Fin<Unit> Scaled(SKCanvas canvas, float scale, SKImageInfo info, Option<SKPath> clip = default) {
         canvas.Scale(scale);
         clip.Iter(path => canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true));
-        return Composed(info, (cache, pane) => Placed(canvas, cache, pane, scale));
+        return Composed(info, (cache, pane) => Placed(canvas, cache, pane));
     }
 
     private Fin<Unit> Composed(SKImageInfo info, Func<PaintCache, (Painting Painting, SKRect Frame, float Opacity), Fin<Unit>> place) {
@@ -73,11 +73,11 @@ public sealed record Composition(SKSize Size, params Seq<(Painting Painting, SKR
         return Panes.Traverse(pane => place(cache, pane)).As().Map(static _ => unit);
     }
 
-    private Fin<Unit> Placed(SKCanvas canvas, PaintCache cache, (Painting Painting, SKRect Frame, float Opacity) pane, float scale) {
+    private Fin<Unit> Placed(SKCanvas canvas, PaintCache cache, (Painting Painting, SKRect Frame, float Opacity) pane) {
         using SKAutoCanvasRestore placed = new(canvas);
         canvas.Translate(pane.Frame.Location);
         cache.Opacity(pane.Opacity, None).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = cache.Precision }));
         cache.Isolation(pane.Painting).Iter(layer => canvas.SaveLayer(in layer));
-        return Painter.Painted(canvas, cache, pane.Painting, Some((this, pane.Frame, scale)));
+        return Painter.Painted(canvas, cache, pane.Painting, Some((Behind, SKRect.Create(SKPoint.Empty - pane.Frame.Location, Size))));
     }
 }

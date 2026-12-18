@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Eto;
@@ -45,15 +46,15 @@ internal sealed partial class ViewportArea : IDisposable {
     private readonly PaneHost _host;
     private readonly Func<RhinoView, bool> _viewports;
     private readonly IO<HashMap<Key, Point3d>> _targets;
-    private readonly Atom<HashMap<uint, ToneField.Grid>> _tones;
+    private readonly Atom<HashMap<uint, CameraSample>> _pictures;
     private readonly Func<HostSignal, IO<bool>> _sent;
     private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Unit>>> _windows = Ref(Option<Owned<Unit>>.None);
     private readonly Atom<Held> _held = Atom(new Held());
 
     private ViewportArea(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
-        Atom<HashMap<uint, ToneField.Grid>> tones, Func<HostSignal, IO<bool>> sent) {
-        (_doc, _host, _viewports, _targets, _tones, _sent) = (doc, host, viewports, targets, tones, sent);
+        Atom<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent) {
+        (_doc, _host, _viewports, _targets, _pictures, _sent) = (doc, host, viewports, targets, pictures, sent);
         Frames = new FramedPanes(doc, viewports, sent, Target);
     }
 
@@ -62,8 +63,8 @@ internal sealed partial class ViewportArea : IDisposable {
     // --- [LIFETIME]
 
     internal static IO<ViewportArea> Open(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
-        Atom<HashMap<uint, ToneField.Grid>> tones, Func<HostSignal, IO<bool>> sent)
-        => Scopes.Transfer(() => new ViewportArea(doc, host, viewports, targets, tones, sent),
+        Atom<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent)
+        => Scopes.Transfer(() => new ViewportArea(doc, host, viewports, targets, pictures, sent),
             area => (area.Watches >> area.Covered).Scoped(Some(area._watched)).Map(_ => area));
 
     public void Dispose() {
@@ -77,11 +78,11 @@ internal sealed partial class ViewportArea : IDisposable {
         => from held in _held.ValueIO
            from active in IO.lift(() => Optional(_doc.Views.ActiveView).Bind(Of))
            from targets in _targets
-           from tones in _tones.ValueIO
+           from pictures in _pictures.ValueIO
            let axes = AxesSide
            let regions = toSeq(measured.Regions.OrderByDescending(region => active == Some(region.Key))).Map(region => region with {
                Occupied = region.Occupied + Occupied(held, region, axes),
-               Beneath = Some(Beneath(held, tones, region)),
+               Beneath = Some(Beneath(held, pictures, region)),
            }).Strict()
            let indexed = toHashMap(regions.Map(static region => (region.Key, region)))
            let projected = active.Bind(key => held.Views.Find(key).Bind(seat => indexed.Find(key)
@@ -89,13 +90,25 @@ internal sealed partial class ViewportArea : IDisposable {
            from kept in _held.SwapIO(prior => prior with { Regions = indexed, Targets = projected })
            select measured with { Regions = regions, Moving = held.Moving, Targets = projected.Map(static target => target.Screen) };
 
-    private static ToneField Beneath(Held held, HashMap<uint, ToneField.Grid> tones, StageRegion region) {
+    private static ToneField Beneath(Held held, HashMap<uint, CameraSample> pictures, StageRegion region) {
         (float Darkest, float Lightest) shades = held.Beneath.Find(region.Key).IfNone((0f, 1f));
-        return held.Views.Find(region.Key).Bind(seat => tones.Find(seat.View.RuntimeSerialNumber))
+        return held.Views.Find(region.Key).Bind(seat => pictures.Find(seat.View.RuntimeSerialNumber)).Bind(static sample => sample.Tones)
             .Match<ToneField>(
                 Some: grid => grid with { Bounds = SKRect.Create(grid.Bounds.Location + region.Frame.Location, grid.Bounds.Size), Outside = Some(shades) },
                 None: () => new ToneField.Uniform(shades.Darkest, shades.Lightest));
     }
+
+    [SupportedOSPlatform("macos")]
+    private Option<(SKImage Image, SKRect Frame)> Backdrop(Key region, SKRect pane, GraphiteDevice device)
+        => from seat in _held.Value.Views.Find(region)
+           from view in Region(region)
+           from sample in _pictures.Value.Find(seat.View.RuntimeSerialNumber)
+           from surface in sample.Surface
+           let frame = SKRect.Create(view.Frame.Left + surface.Frame.Left * view.Frame.Width, view.Frame.Top + surface.Frame.Top * view.Frame.Height,
+               surface.Frame.Width * view.Frame.Width, surface.Frame.Height * view.Frame.Height)
+           where frame.Contains(pane)
+           from image in MetalImages.Backdrop(surface.Texture, surface.ColorSpace, device)
+           select (image, frame);
 
     internal Option<StageRegion> Region(Key key) => _held.Value.Regions.Find(key);
 
@@ -196,7 +209,10 @@ internal sealed partial class ViewportArea : IDisposable {
                    + DocumentEvents.Activated.In(_doc).Signal()
                    + Viewports.Framed(_doc).Signal())
                .PerTurn().Within(_ => Covered)
-           from updated in HostEvent.Of(_tones).Signal().PerTurn().Within(_ => Restaged)
+           from updated in HostEvent.Of(_pictures).Signal().PerTurn().Within(_ => Restaged >> (_host switch {
+               PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => appKit.Host.Backdrops(Backdrop),
+               PaneHost.AppKit or PaneHost.Raster => unitIO,
+           }))
            from shaded in (RhinoAppearance.Changed + HostEvent.Of<DisplayModeChangedEventArgs>(
                    static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of)).Signal())

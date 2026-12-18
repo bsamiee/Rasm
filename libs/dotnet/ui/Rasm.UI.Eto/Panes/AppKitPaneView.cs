@@ -130,11 +130,13 @@ internal sealed class AppKitPaneView : NSView {
         (_painting, Stale) = (painting, true);
     }
 
-    internal Unit Backed(Seq<BackdropShape> shapes, Seq<NSView> sources) {
+    internal Unit Backed(Seq<BackdropShape> shapes) {
         _backdrop.Iter(static held => held.Dispose());
-        _backdrop = AppKitBackdrop.Made(shapes, sources);
+        _backdrop = AppKitBackdrop.Made(shapes);
         return unit;
     }
+
+    internal void RedrawBackdrop() => Stale |= _backdrop.IsSome;
 
     internal Unit Touched(Seq<TouchShape> shapes) => ignore(_touches = shapes);
 
@@ -188,7 +190,7 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     internal Option<(AppKitPaneView Pane, ICAMetalDrawable Drawable, SKColorType Color, SKColorSpace? Space, Action<SKCanvas> Paint)> Framed(IMTLDevice device,
-        Func<bool, Painter> painter) {
+        Func<bool, Painter> painter, Func<SKRect, Option<(SKImage Image, SKRect Frame)>> underlay) {
         _metal.Device = device;
         return _painting.Bind(painting => Optional(_metal.NextDrawable()).Map(drawable => {
             float scale = (float)_metal.ContentsScale;
@@ -197,7 +199,10 @@ internal sealed class AppKitPaneView : NSView {
             Action<SKCanvas> paint = canvas => {
                 canvas.Scale(scale);
                 canvas.Translate(-(float)origin.X, -(float)origin.Y);
-                painter(painting.Extended).Draw(canvas, painting, []).Run();
+                Option<(SKImage Image, SKRect Frame)> backdrop = _backdrop.Bind(_ => underlay(_frame))
+                    .Map(held => (held.Image, SKRect.Create(held.Frame.Location - _frame.Location, held.Frame.Size)));
+                using SKImage? image = backdrop.Map(static held => held.Image).ValueUnsafe();
+                painter(painting.Extended).Draw(canvas, painting, [], backdrop).Run();
             };
             return (this, drawable, color, space, paint);
         }));

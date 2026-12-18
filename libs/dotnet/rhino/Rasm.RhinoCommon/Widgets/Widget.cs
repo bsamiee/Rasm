@@ -104,7 +104,7 @@ public closed record WidgetSource<TState> where TState : notnull {
 }
 
 public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
-    internal Atom<HashMap<uint, ToneField.Grid>> Tones { get; init; } = Atom(HashMap<uint, ToneField.Grid>());
+    internal Atom<HashMap<uint, CameraSample>> Pictures { get; init; } = Atom(HashMap<uint, CameraSample>());
     internal rhino_handle Handle { get; init; }
     public IO<HashMap<Key, Point3d>> Targets { get; init; } = IO.pure(HashMap<Key, Point3d>());
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;
@@ -205,7 +205,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    WidgetHost.Overlay or WidgetHost.Drawn => OverlayHost<TState>.Open(source, document, defined, needs),
                }
            from wired in refresh.SwapIO(_ => hosted.Refreshed)
-           from tones in CameraPicture.Shown(pictures, document)
+           from sampled in CameraPicture.Shown(pictures, document)
            from watched in (HostEvent.Of(store.Changed).Signal()
                    + HostEvent.Of(transient).Signal()
                    + HostEvent.Of(motion).Signal()
@@ -229,7 +229,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    : unitIO)
                : unitIO
            from pressed in Answered(document, source.Source, store)
-           select hosted.Shown with { Tones = tones, Defined = defined.Map(static held => held.Widget), Together = store.Together };
+           select hosted.Shown with { Pictures = sampled, Defined = defined.Map(static held => held.Widget), Together = store.Together };
 
     private IO<(Widget Widget, WidgetState<TState> State)> Defined(
         WidgetSource<TState>.State source,

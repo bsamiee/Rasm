@@ -71,13 +71,12 @@ internal static class Backdrops {
 
     // --- [BACKDROPS]
 
-    internal static Unit Drawn(SKCanvas canvas, PaintPass pass, Composition composition, SKRect pane, float scale)
+    internal static Unit Drawn(SKCanvas canvas, PaintPass pass, Option<SKImage> image, SKRect frame, float scale)
         => toSeq(SuperEnumerable.TraverseDepthFirst((Node: pass.Painting.Root, Origin: SKPoint.Empty), held =>
                 held.Node.Children.Map(child => (Node: child, Origin: held.Origin + held.Node.Frame.Location + pass.Painting.Shifts.Find(child.Path).IfNone(SKPoint.Empty)))))
             .Filter(held => pass.Painting.Backed.Contains(held.Node.Path))
             .Choose(static held => held.Node.Style.Backdrop.Map(backdrop => (held.Node, Backdrop: backdrop, At: held.Origin + held.Node.Frame.Location)))
-            .Iter(held => Backdropped(canvas, pass, held.Node, held.Backdrop, held.At,
-                SKRect.Create(new SKPoint(-pane.Left - held.At.X, -pane.Top - held.At.Y), composition.Size), composition.Behind, scale));
+            .Iter(held => Backdropped(canvas, pass, held.Node, held.Backdrop, held.At, SKRect.Create(frame.Location - held.At, frame.Size), image, scale));
 
     private static Unit Backdropped(SKCanvas canvas, PaintPass pass, LayoutNode node, Backdrop backdrop, SKPoint at, SKRect under, Option<SKImage> behind, float scale) {
         using SKAutoCanvasRestore placed = new(canvas);

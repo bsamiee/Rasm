@@ -179,28 +179,31 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     private readonly PaintCache _cache = new(device, target, properties);
 
-    public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage) => IO.lift(() => Damaged(canvas, painting, damage));
+    public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage) => Draw(canvas, painting, damage, None);
+
+    public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop)
+        => IO.lift(() => Damaged(canvas, painting, damage, backdrop.Map(static held => (Some(held.Image), held.Frame))));
 
     public void Dispose() => _cache.Dispose();
 
     // --- [PANES]
 
-    internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, Painting painting, Option<(Composition Composition, SKRect Frame, float Scale)> capture = default)
+    internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, Painting painting, Option<(Option<SKImage> Image, SKRect Frame)> backdrop = default)
         => cache.Retain(painting, canvas.TotalMatrix.MapRadius(1f))
-            .Map(_ => Drawn(canvas, new PaintPass(cache, painting) { Capturing = capture.IsSome }, capture));
+            .Map(_ => Drawn(canvas, new PaintPass(cache, painting) { Capturing = backdrop.IsSome }, backdrop));
 
-    private Fin<Unit> Damaged(SKCanvas canvas, Painting painting, Seq<SKRect> damage) {
+    private Fin<Unit> Damaged(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(Option<SKImage> Image, SKRect Frame)> backdrop) {
         using SKAutoCanvasRestore restore = new(canvas);
         using SKPath area = Outline.Built(builder => (damage.IsEmpty ? [painting.Bounds] : damage).Iter(rect => builder.AddRect(rect)));
         canvas.ClipPath(area);
         canvas.Clear(SKColors.Transparent);
-        return Painted(canvas, _cache, painting);
+        return Painted(canvas, _cache, painting, backdrop);
     }
 
-    private static Unit Drawn(SKCanvas canvas, PaintPass pass, Option<(Composition Composition, SKRect Frame, float Scale)> capture) {
+    private static Unit Drawn(SKCanvas canvas, PaintPass pass, Option<(Option<SKImage> Image, SKRect Frame)> backdrop) {
         pass.Cache.Framed(pass);
         Grounded(canvas, pass, pass.Painting.Root);
-        capture.Iter(held => Backdrops.Drawn(canvas, pass, held.Composition, held.Frame, held.Scale));
+        backdrop.Iter(held => Backdrops.Drawn(canvas, pass, held.Image, held.Frame, canvas.TotalMatrix.MapRadius(1f)));
         DrawNode(canvas, pass, pass.Painting.Root, pass.Context(canvas.TotalMatrix), SKPoint.Empty);
         pass.Painting.Overlays.Values.ToSeq().Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
         pass.Painting.Leaving.Iter(left => Placed(canvas, left.Place, left.Place.Clip, () => {
@@ -410,7 +413,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 internal static class Fills {
     extension(LayoutNode parent) {
         internal Seq<LayoutNode> PaintOrder
-            => parent.Style.Cascaded.Order.Filter(_ => parent.View.Style.Role.IsSome).Map(static order => order == StackingOrder.Reverse).IfNone(() =>
+            => parent.Style.Cascaded.Order.Filter(_ => parent.View.Style.Role.IsSome).Map(static order => order is StackingOrder.Reverse).IfNone(() =>
                 (parent.View is View.List list && list.Rows.Is(StyleRole.Sheet))
                 || (parent.Children.Count > 1 && parent.Children.ForAll(static child => child.View.Style.Role.Exists(static role => role.Is(StyleRole.Sheet)))))
                 ? parent.Children.Rev() : parent.Children;

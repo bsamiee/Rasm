@@ -64,7 +64,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
                    Session = view,
                    Controls = controls,
                })
-           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, model.Tones,
+           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, model.Pictures,
                signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(value: false)))))
            from host in use(() => new ViewportPaneHost(control.Host, doc, area) { PointerDepth = declared.PointerDepth })
            from appearance in host.Appearance
