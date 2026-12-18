@@ -4,6 +4,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -11,7 +12,6 @@
 namespace {
 
 constexpr constant float2 r2_step = float2(0.754877666F, 0.569840291F);
-constexpr constant float depth_sky_limit = 1e9F;
 
 inline auto light_stops(const float3 color, const float3 luminance) -> float { return metal::log2(metal::max(metal::dot(color, luminance), 1e-6F)); }
 
@@ -38,15 +38,11 @@ inline auto local_gradient(const metal::texture2d<float, metal::access::read> fr
 }
 
 inline auto reduce_float4(threadgroup float4* const scratch, const uint index, const float4 value) -> float4 {
-    scratch[index] = value;
+    const float4 group = metal::simd_sum(value);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto folded = [&](const auto& self, const uint stride) -> uint {
-        each(0U, uint(index < stride), 1U, [&](const uint) { scratch[index] += scratch[index + stride]; });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return stride > 1U ? self(self, stride >> 1U) : 0U;
-    };
-    static_cast<void>(folded(folded, 128U));
-    return scratch[0];
+    each(0U, uint(metal::simd_is_first()), 1U, [&](const uint) { scratch[index / 32U] = group; });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    return metal::simd_sum(index % 32U < 8U ? scratch[index % 32U] : float4(0.0F));
 }
 
 inline auto quantile_from_hist(const threadgroup uint* const cumulative, const uint bins, const float share) -> float {
@@ -90,13 +86,11 @@ inline auto ray_clear(const metal::texture2d<float, metal::access::read> frame, 
     const float low = metal::min(luma_p, luma_q) - 0.08F;
     const float high = metal::max(luma_p, luma_q) + 0.08F;
     const uint spans = radius >= 4 ? uint((radius + 1) / 2) : 1U;
-    bool clear = true;
-    each(1U, spans, 1U, [&](const uint step) {
-        const int2 at = center + ((target - center) * int(step)) / int(spans);
-        const float y = rec709_luma(soft_hdr(frame.read(uint2(at)).rgb));
-        clear = clear && y >= low && y <= high;
-    });
-    return clear;
+    const auto clear = [&](const auto& self, const uint step) -> bool {
+        const float y = rec709_luma(soft_hdr(frame.read(uint2(center + ((target - center) * int(step)) / int(spans))).rgb));
+        return step >= spans || (y >= low && y <= high && self(self, step + 1U));
+    };
+    return clear(clear, 1U);
 }
 
 inline auto hexcone_hue(const float3 rgb) -> float {
@@ -130,13 +124,10 @@ inline auto smooth_bound_unit(const float value, const float bound, const float 
 }
 
 inline auto smooth_hue_window(const float hue, const float low, const float high, const float softness) -> float {
+    const float half_width = 0.5F * metal::select(metal::fract(high - low), 1.0F, high - low >= 1.0F);
+    const float offset = hue - low - half_width;
+    const float outside = metal::abs(offset - metal::rint(offset)) - half_width;
     const float span = 0.125F * softness;
-    const float width = metal::fract(high - low);
-    const float center = metal::fract(low + 0.5F * width);
-    const float half_width = 0.5F * width;
-    const float offset = hue - center;
-    const float distance = metal::abs(offset - metal::rint(offset));
-    const float outside = distance - half_width;
     return span > 0.0F ? 1.0F - smootherstep(0.0F, span, outside) : float(outside <= 0.0F);
 }
 
@@ -153,157 +144,112 @@ inline auto smooth_span(const float low, const float high, const float value) ->
 [[kernel, max_total_threads_per_threadgroup(256)]] void sky_profile(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> frame [[texture(1)]],
     constant Sky_profile& settings [[buffer(0)]],
-    const uint2 tile [[threadgroup_position_in_grid]],
     const uint index [[thread_index_in_threadgroup]]) {
     constexpr uint bins = 64U;
-    constexpr uint top_per_thread = 4U;
-    constexpr uint frame_per_thread = 4U;
-    constexpr uint bot_per_thread = 2U;
     threadgroup metal::atomic_uint frame_hist[bins];
     threadgroup metal::atomic_uint bot_hist[bins];
     threadgroup uint frame_cdf[bins];
     threadgroup uint bot_cdf[bins];
-    threadgroup float4 scratch[256];
-    each(0U, uint(tile.x == 0U && tile.y == 0U), 1U, [&](const uint) {
-        const uint2 extent = texture_extent(frame);
-        const uint2 limit = extent - 1U;
-        const float2 size = float2(extent);
-        const float band = metal::clamp(settings.band, 0.04F, 0.45F);
-        const uint grad_step = metal::max(extent.y / 400U, 1U);
-        each(index, bins, 256U, [&](const uint bin) {
-            metal::atomic_store_explicit(&frame_hist[bin], 0U, metal::memory_order_relaxed);
-            metal::atomic_store_explicit(&bot_hist[bin], 0U, metal::memory_order_relaxed);
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each(0U, frame_per_thread, 1U, [&](const uint s) {
-            const uint sample_id = index * frame_per_thread + s;
-            const float2 uv = metal::fract(0.5F + float(sample_id) * r2_step);
-            const uint2 at = metal::min(uint2(uv * size), limit);
-            const float4 texel = frame.read(at);
-            const float l = metal::saturate(sky_lab(texel.rgb).x);
-            const uint bin = metal::min(uint(l * float(bins - 1U) + 0.5F), bins - 1U);
-            static_cast<void>(texel.a > 0.0F && present(texel) ? metal::atomic_fetch_add_explicit(&frame_hist[bin], 1U, metal::memory_order_relaxed) : 0U);
-        });
-        each(0U, bot_per_thread, 1U, [&](const uint s) {
-            const uint sample_id = index * bot_per_thread + s;
-            const float2 uv = metal::fract(0.5F + float(sample_id + 1024U) * r2_step);
-            const float2 mapped = float2(uv.x, 0.55F + 0.45F * uv.y);
-            const uint2 at = metal::min(uint2(mapped * size), limit);
-            const float4 texel = frame.read(at);
-            const float l = metal::saturate(sky_lab(texel.rgb).x);
-            const uint bin = metal::min(uint(l * float(bins - 1U) + 0.5F), bins - 1U);
-            static_cast<void>(texel.a > 0.0F && present(texel) ? metal::atomic_fetch_add_explicit(&bot_hist[bin], 1U, metal::memory_order_relaxed) : 0U);
-        });
-        float3 top_labs[top_per_thread];
-        float top_grads[top_per_thread];
-        bool top_ok[top_per_thread];
-        each(0U, top_per_thread, 1U, [&](const uint s) {
-            const uint sample_id = index * top_per_thread + s;
-            const float2 uv = metal::fract(0.5F + float(sample_id) * r2_step);
-            const uint2 at = metal::min(uint2(float2(uv.x, uv.y * band) * size), limit);
-            const float4 texel = frame.read(at);
-            const float3 lab = sky_lab(texel.rgb);
-            const float grad = local_gradient(frame, at, extent, grad_step);
-            top_labs[s] = lab;
-            top_grads[s] = grad;
-            top_ok[s] = texel.a > 0.0F && present(texel) && grad < 0.085F && !is_green_foliage(texel.rgb, lab);
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each(0U, uint(index == 0U), 1U, [&](const uint) {
-            const auto accumulate = [&](const auto& self, const uint bin, const uint2 prior) -> uint2 {
-                const uint2 next = prior + uint2(metal::atomic_load_explicit(&frame_hist[bin], metal::memory_order_relaxed), metal::atomic_load_explicit(&bot_hist[bin], metal::memory_order_relaxed));
-                frame_cdf[bin] = next.x;
-                bot_cdf[bin] = next.y;
-                return bin + 1U < bins ? self(self, bin + 1U, next) : next;
-            };
-            static_cast<void>(accumulate(accumulate, 0U, uint2(0U)));
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const float frame_p95 = quantile_from_hist(frame_cdf, bins, 0.95F);
-        const float bot_p90 = quantile_from_hist(bot_cdf, bins, 0.90F);
-        bool day_hit[top_per_thread];
-        bool night_hit[top_per_thread];
-        float4 day_local(0.0F);
-        float4 night_local(0.0F);
-        each(0U, top_per_thread, 1U, [&](const uint s) {
-            const float3 lab = top_labs[s];
-            const float grad = top_grads[s];
-            const float chroma = metal::length(lab.yz);
-            const bool cool_day = lab.x >= 0.28F && lab.z <= -0.014F;
-            const bool bright_overcast = lab.x >= metal::max(0.84F, frame_p95 - 0.035F) && lab.z <= 0.006F && lab.y <= 0.012F && (lab.x - bot_p90) >= 0.035F;
-            const bool warm_sunset = chroma >= 0.045F && lab.y >= -0.015F && lab.z >= -0.015F && lab.x >= 0.32F && grad < 0.055F;
-            const bool cool_night = lab.x <= 0.30F && lab.z <= -0.002F && lab.y <= 0.025F && grad < 0.045F;
-            const bool dark_night = lab.x <= 0.14F && lab.z <= 0.003F && metal::abs(lab.y) <= 0.015F && grad < 0.035F;
-            day_hit[s] = top_ok[s] && (cool_day || bright_overcast || warm_sunset);
-            night_hit[s] = top_ok[s] && !day_hit[s] && (cool_night || dark_night);
-            day_local += day_hit[s] ? float4(lab, 1.0F) : float4(0.0F);
-            night_local += night_hit[s] ? float4(lab, 1.0F) : float4(0.0F);
-        });
-        const float4 day_sum = reduce_float4(scratch, index, day_local);
-        const float4 night_sum = reduce_float4(scratch, index, night_local);
-        const bool is_night = night_sum.w > day_sum.w && night_sum.w >= 40.0F;
-        const float4 chosen_sum = is_night ? night_sum : day_sum;
-        const float total = metal::max(chosen_sum.w, 1.0F);
-        const float3 mean_all = chosen_sum.xyz / total;
-        const float share = chosen_sum.w / float(256U * top_per_thread);
-        const float presence = smootherstep(0.05F, 0.20F, share);
-        float4 var_local(0.0F);
-        each(0U, top_per_thread, 1U, [&](const uint s) {
-            const bool kept = is_night ? night_hit[s] : day_hit[s];
-            const float3 d = top_labs[s] - mean_all;
-            var_local += kept ? float4(d * d, 1.0F) : float4(0.0F);
-        });
-        const float4 var_sum = reduce_float4(scratch, index, var_local);
-        const float3 std_all = metal::clamp(metal::sqrt(var_sum.xyz / total), float3(0.024F, 0.012F, 0.014F), float3(0.14F, 0.055F, 0.065F));
-        float3 c0 = mean_all - float3(0.5F * std_all.x, 0.0F, 0.6F * std_all.z);
-        float3 c1 = mean_all + float3(0.5F * std_all.x, 0.0F, 0.6F * std_all.z);
-        float4 s0_sum(0.0F);
-        float4 s1_sum(0.0F);
-        each(0U, 3U, 1U, [&](const uint) {
-            float4 a0(0.0F);
-            float4 a1(0.0F);
-            each(0U, top_per_thread, 1U, [&](const uint s) {
-                const bool kept = is_night ? night_hit[s] : day_hit[s];
-                const float3 lab = top_labs[s];
-                const float3 d0 = (lab - c0) * float3(1.0F, 2.0F, 2.0F);
-                const float3 d1 = (lab - c1) * float3(1.0F, 2.0F, 2.0F);
-                const bool first = metal::length_squared(d0) <= metal::length_squared(d1);
-                a0 += kept && first ? float4(lab, 1.0F) : float4(0.0F);
-                a1 += kept && !first ? float4(lab, 1.0F) : float4(0.0F);
-            });
-            s0_sum = reduce_float4(scratch, index, a0);
-            s1_sum = reduce_float4(scratch, index, a1);
-            c0 = s0_sum.w > 0.0F ? s0_sum.xyz / s0_sum.w : mean_all;
-            c1 = s1_sum.w > 0.0F ? s1_sum.xyz / s1_sum.w : mean_all;
-        });
-        float4 v0_local(0.0F);
-        float4 v1_local(0.0F);
-        each(0U, top_per_thread, 1U, [&](const uint s) {
-            const bool kept = is_night ? night_hit[s] : day_hit[s];
-            const float3 lab = top_labs[s];
-            const float3 d0 = (lab - c0) * float3(1.0F, 2.0F, 2.0F);
-            const float3 d1 = (lab - c1) * float3(1.0F, 2.0F, 2.0F);
-            const bool first = metal::length_squared(d0) <= metal::length_squared(d1);
-            const float3 r0 = lab - c0;
-            const float3 r1 = lab - c1;
-            v0_local += kept && first ? float4(r0 * r0, 1.0F) : float4(0.0F);
-            v1_local += kept && !first ? float4(r1 * r1, 1.0F) : float4(0.0F);
-        });
-        const float4 v0_sum = reduce_float4(scratch, index, v0_local);
-        const float4 v1_sum = reduce_float4(scratch, index, v1_local);
-        const float separation = metal::length((c1 - c0) * float3(1.0F, 2.0F, 2.0F));
-        const float min_cluster = metal::min(s0_sum.w, s1_sum.w) / total;
-        const bool bimodal = !is_night && separation > 0.095F && min_cluster >= 0.10F;
-        const float3 p0 = bimodal ? c0 : mean_all;
-        const float3 p1 = bimodal ? c1 : mean_all;
-        const float3 p0_std = bimodal ? metal::clamp(metal::sqrt(v0_sum.xyz / metal::max(v0_sum.w, 1.0F)), float3(0.024F, 0.012F, 0.014F), float3(0.11F, 0.045F, 0.055F)) : std_all;
-        const float3 p1_std = bimodal ? metal::clamp(metal::sqrt(v1_sum.xyz / metal::max(v1_sum.w, 1.0F)), float3(0.024F, 0.012F, 0.014F), float3(0.11F, 0.045F, 0.055F)) : std_all;
-        each(0U, uint(index == 0U), 1U, [&](const uint) {
-            output.write(float4(p0, p0_std.x), uint2(0U, 0U));
-            output.write(float4(p0_std.y, p0_std.z, presence, float(is_night)), uint2(1U, 0U));
-            output.write(float4(p1, p1_std.x), uint2(2U, 0U));
-            output.write(float4(p1_std.y, p1_std.z, float(bimodal), frame_p95), uint2(3U, 0U));
-        });
+    threadgroup float4 scratch[8];
+    const uint2 extent = texture_extent(frame);
+    const uint2 limit = extent - 1U;
+    const float2 size = float2(extent);
+    const float band = metal::clamp(settings.band, 0.04F, 0.45F);
+    const uint grad_step = metal::max(extent.y / 400U, 1U);
+    const auto counted = [&](threadgroup metal::atomic_uint* const hist, const float2 uv) __attribute__((always_inline)) {
+        const float4 texel = frame.read(metal::min(uint2(uv * size), limit));
+        const uint bin = metal::min(uint(metal::saturate(sky_lab(texel.rgb).x) * float(bins - 1U) + 0.5F), bins - 1U);
+        static_cast<void>(texel.a > 0.0F && present(texel) ? metal::atomic_fetch_add_explicit(&hist[bin], 1U, metal::memory_order_relaxed) : 0U);
+    };
+    const auto top = [&](const uint s) __attribute__((always_inline)) {
+        const float2 uv = metal::fract(0.5F + float(index * 4U + s) * r2_step);
+        const uint2 at = metal::min(uint2(float2(uv.x, uv.y * band) * size), limit);
+        const float4 texel = frame.read(at);
+        const float3 lab = sky_lab(texel.rgb);
+        const float grad = local_gradient(frame, at, extent, grad_step);
+        return float4(lab, texel.a > 0.0F && present(texel) && grad < 0.085F && !is_green_foliage(texel.rgb, lab) ? grad : NAN);
+    };
+    each(index, bins, 256U, [&](const uint bin) {
+        metal::atomic_store_explicit(&frame_hist[bin], 0U, metal::memory_order_relaxed);
+        metal::atomic_store_explicit(&bot_hist[bin], 0U, metal::memory_order_relaxed);
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(0U, 4U, 1U, [&](const uint s) { counted(frame_hist, metal::fract(0.5F + float(index * 4U + s) * r2_step)); });
+    each(0U, 2U, 1U, [&](const uint s) {
+        const float2 uv = metal::fract(0.5F + float(index * 2U + s + 1024U) * r2_step);
+        counted(bot_hist, float2(uv.x, 0.55F + 0.45F * uv.y));
+    });
+    const float4 tops[4] = {top(0U), top(1U), top(2U), top(3U)};
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(0U, uint(index == 0U), 1U, [&](const uint) {
+        const auto accumulate = [&](const auto& self, const uint bin, const uint2 prior) -> uint2 {
+            const uint2 next = prior + uint2(metal::atomic_load_explicit(&frame_hist[bin], metal::memory_order_relaxed), metal::atomic_load_explicit(&bot_hist[bin], metal::memory_order_relaxed));
+            frame_cdf[bin] = next.x;
+            bot_cdf[bin] = next.y;
+            return bin + 1U < bins ? self(self, bin + 1U, next) : next;
+        };
+        static_cast<void>(accumulate(accumulate, 0U, uint2(0U)));
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const float frame_p95 = quantile_from_hist(frame_cdf, bins, 0.95F);
+    const float bot_p90 = quantile_from_hist(bot_cdf, bins, 0.90F);
+    const auto daylit = [&](const float4 sample) __attribute__((always_inline)) {
+        const float3 lab = sample.xyz;
+        const bool cool_day = lab.x >= 0.28F && lab.z <= -0.014F;
+        const bool bright_overcast = lab.x >= metal::max(0.84F, frame_p95 - 0.035F) && lab.z <= 0.006F && lab.y <= 0.012F && (lab.x - bot_p90) >= 0.035F;
+        const bool warm_sunset = metal::length(lab.yz) >= 0.045F && lab.y >= -0.015F && lab.z >= -0.015F && lab.x >= 0.32F && sample.w < 0.055F;
+        return metal::isfinite(sample.w) && (cool_day || bright_overcast || warm_sunset);
+    };
+    const auto nightlit = [&](const float4 sample) __attribute__((always_inline)) {
+        const float3 lab = sample.xyz;
+        const bool cool_night = lab.x <= 0.30F && lab.z <= -0.002F && lab.y <= 0.025F && sample.w < 0.045F;
+        const bool dark_night = lab.x <= 0.14F && lab.z <= 0.003F && metal::abs(lab.y) <= 0.015F && sample.w < 0.035F;
+        return !daylit(sample) && (cool_night || dark_night);
+    };
+    const auto summed = [&](const auto term) __attribute__((always_inline)) { return reduce_float4(scratch, index, term(tops[0]) + term(tops[1]) + term(tops[2]) + term(tops[3])); };
+    const float4 day_sum = summed([&](const float4 sample) { return daylit(sample) ? float4(sample.xyz, 1.0F) : float4(0.0F); });
+    const float4 night_sum = summed([&](const float4 sample) { return nightlit(sample) ? float4(sample.xyz, 1.0F) : float4(0.0F); });
+    const bool is_night = night_sum.w > day_sum.w && night_sum.w >= 40.0F;
+    const auto kept = [&](const float4 sample) __attribute__((always_inline)) { return is_night ? nightlit(sample) : daylit(sample); };
+    const float4 chosen_sum = is_night ? night_sum : day_sum;
+    const float total = metal::max(chosen_sum.w, 1.0F);
+    const float3 mean_all = chosen_sum.xyz / total;
+    const float presence = smootherstep(0.05F, 0.20F, chosen_sum.w / 1024.0F);
+    const float4 var_sum = summed([&](const float4 sample) {
+        const float3 d = sample.xyz - mean_all;
+        return kept(sample) ? float4(d * d, 1.0F) : float4(0.0F);
+    });
+    const float3 std_all = metal::clamp(metal::sqrt(var_sum.xyz / total), float3(0.024F, 0.012F, 0.014F), float3(0.14F, 0.055F, 0.065F));
+    const float3 scale = float3(1.0F, 2.0F, 2.0F);
+    const auto nearer = [&](const float3 lab, const float3 c0, const float3 c1)
+                            __attribute__((always_inline)) { return metal::length_squared((lab - c0) * scale) <= metal::length_squared((lab - c1) * scale); };
+    const auto spread = [&](const float4 moment) { return metal::clamp(metal::sqrt(moment.xyz / metal::max(moment.w, 1.0F)), float3(0.024F, 0.012F, 0.014F), float3(0.11F, 0.045F, 0.055F)); };
+    const auto moments = [&](const float3 c0, const float3 c1) __attribute__((always_inline)) {
+        return metal::float2x4(summed([&](const float4 sample) { return kept(sample) && nearer(sample.xyz, c0, c1) ? float4(sample.xyz, 1.0F) : float4(0.0F); }),
+            summed([&](const float4 sample) { return kept(sample) && !nearer(sample.xyz, c0, c1) ? float4(sample.xyz, 1.0F) : float4(0.0F); }));
+    };
+    const auto center = [&](const float4 moment) __attribute__((always_inline)) { return moment.w > 0.0F ? moment.xyz / moment.w : mean_all; };
+    const metal::float2x4 first = moments(mean_all - float3(0.5F * std_all.x, 0.0F, 0.6F * std_all.z), mean_all + float3(0.5F * std_all.x, 0.0F, 0.6F * std_all.z));
+    const metal::float2x4 second = moments(center(first[0]), center(first[1]));
+    const metal::float2x4 third = moments(center(second[0]), center(second[1]));
+    const float3 c0 = center(third[0]);
+    const float3 c1 = center(third[1]);
+    const float4 v0 = summed([&](const float4 sample) {
+        const float3 r = sample.xyz - c0;
+        return kept(sample) && nearer(sample.xyz, c0, c1) ? float4(r * r, 1.0F) : float4(0.0F);
+    });
+    const float4 v1 = summed([&](const float4 sample) {
+        const float3 r = sample.xyz - c1;
+        return kept(sample) && !nearer(sample.xyz, c0, c1) ? float4(r * r, 1.0F) : float4(0.0F);
+    });
+    const bool bimodal = !is_night && metal::length((c1 - c0) * scale) > 0.095F && metal::min(third[0].w, third[1].w) / total >= 0.10F;
+    const float3 p0_std = bimodal ? spread(v0) : std_all;
+    const float3 p1_std = bimodal ? spread(v1) : std_all;
+    each(0U, uint(index == 0U), 1U, [&](const uint) {
+        output.write(float4(bimodal ? c0 : mean_all, p0_std.x), uint2(0U, 0U));
+        output.write(float4(p0_std.y, p0_std.z, presence, float(is_night)), uint2(1U, 0U));
+        output.write(float4(bimodal ? c1 : mean_all, p1_std.x), uint2(2U, 0U));
+        output.write(float4(p1_std.y, p1_std.z, float(bimodal), frame_p95), uint2(3U, 0U));
     });
 }
 
@@ -341,21 +287,14 @@ inline auto smooth_span(const float low, const float high, const float value) ->
     const uint2 position = grid_position(within, origin);
     const int2 limit = int2(texture_extent(key)) - 1;
     const int2 base = int2(position * 4U) - 1;
-    float sum_all = 0.0F;
-    float sum_sky = 0.0F;
-    float count_sky = 0.0F;
-    each(0U, 36U, 1U, [&](const uint tap) {
-        const int2 at = metal::clamp(base + int2(int(tap % 6U), int(tap / 6U)), int2(0), limit);
-        const float value = key.read(uint2(at)).r;
-        sum_all += value;
-        const bool high = value > 0.45F;
-        sum_sky += high ? value : 0.0F;
-        count_sky += float(high);
-    });
-    const float fraction = count_sky / 36.0F;
-    const float sky_mean = count_sky > 0.0F ? sum_sky / count_sky : 0.0F;
-    const float bridged = smootherstep(0.28F, 0.62F, fraction) * sky_mean;
-    output.write(float4(bridged, sum_all / 36.0F, 0.0F, 1.0F), position);
+    const auto gathered = [&](const auto& self, const uint tap, const float3 held) -> float3 {
+        const float value = key.read(uint2(metal::clamp(base + int2(int(tap % 6U), int(tap / 6U)), int2(0), limit))).r;
+        const float high = float(value > 0.45F);
+        const float3 next = held + float3(value, high * value, high);
+        return tap < 35U ? self(self, tap + 1U, next) : next;
+    };
+    const auto [total, sky, count] = gathered(gathered, 0U, float3(0.0F));
+    output.write(float4(smootherstep(0.28F, 0.62F, count / 36.0F) * (count > 0.0F ? sky / count : 0.0F), total / 36.0F, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void sky_sweep(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -417,37 +356,47 @@ inline auto smooth_span(const float low, const float high, const float value) ->
     };
     const auto coverage = [&] {
         const float deep_blue_p = key_val.b;
-        const float2 texel_c = 1.0F / float2(coarse_extent);
         const float2 pocket_offsets[8] = {
-            float2(0.0F, -8.0F), float2(0.0F, -18.0F), float2(0.0F, -32.0F), float2(0.0F, -52.0F), float2(-12.0F, -14.0F), float2(12.0F, -14.0F), float2(-22.0F, -28.0F), float2(22.0F, -28.0F)
+            float2(0.0F, -0.04F), float2(0.0F, -0.09F), float2(0.0F, -0.16F), float2(0.0F, -0.25F), float2(0.0F, -0.38F), float2(0.0F, -0.55F), float2(-0.06F, -0.12F), float2(0.06F, -0.12F)
         };
-        float above_reach = connected_here;
-        each(0U, 8U, 1U, [&](const uint tap) { above_reach = metal::max(above_reach, reached.sample(linear, uv + pocket_offsets[tap] * texel_c).r); });
-        const float canopy_gate = 1.0F - smootherstep(0.75F, 0.95F, uv.y);
-        const float above_gate = smootherstep(0.45F, 0.80F, above_reach) * canopy_gate;
+        const auto above = [&](const auto& self, const uint tap, const float held) -> float {
+            const float next = metal::max(held, reached.sample(linear, uv + pocket_offsets[tap]).r);
+            return tap < 7U ? self(self, tap + 1U, next) : next;
+        };
+        const float above_reach = above(above, 0U, connected_here);
+        const float above_gate = smootherstep(0.45F, 0.80F, above_reach);
         const float pocket = deep_blue_p * smootherstep(0.72F, 0.90F, like_p) * above_gate;
-        float local_reach = connected_here;
         const int2 coarse_steps[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
-        each(0U, 4U, 1U, [&](const uint tap) {
+        const auto local = [&](const auto& self, const uint tap, const float held) -> float {
             const int2 nc = metal::clamp(coarse_at + coarse_steps[tap], int2(0), coarse_limit);
             const int2 np = metal::clamp(nc * 4 + 2, int2(0), limit);
-            const float luma_n = rec709_luma(soft_hdr(frame.read(uint2(np)).rgb));
-            const bool clear = ray_clear(frame, center, np, luma_p, luma_n, 4);
-            local_reach = clear ? metal::max(local_reach, reached.read(uint2(nc)).r) : local_reach;
-        });
+            const bool clear = ray_clear(frame, center, np, luma_p, rec709_luma(soft_hdr(frame.read(uint2(np)).rgb)), 4);
+            const float next = clear ? metal::max(held, reached.read(uint2(nc)).r) : held;
+            return tap < 3U ? self(self, tap + 1U, next) : next;
+        };
+        const float local_reach = local(local, 0U, connected_here);
         const int2 ring_dirs[8] = {int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(1, 1), int2(-1, 1), int2(1, -1), int2(-1, -1)};
         const int ring_radii[5] = {1, 2, 5, 10, 16};
         const float ring_weights[5] = {1.4F, 1.0F, 0.50F, 0.20F, 0.07F};
-        float3 sky_sum(0.0F);
-        float3 fg_sum(0.0F);
-        float sky_weight = 0.0F;
-        float fg_weight = 0.0F;
-        each(0U, 5U, 1U, [&](const uint ring) {
-            const bool settled = sky_weight >= 0.18F && fg_weight >= 0.12F;
-            const int r = ring_radii[ring];
-            const float rw = ring_weights[ring];
-            each(0U, ring > 1U && settled ? 0U : 8U, 1U, [&](const uint dir) {
-                const int2 step = ring_dirs[dir];
+        const auto blended = [&](const float4 sky, const float4 ground) -> float {
+            const float gate = smootherstep(0.18F, 0.52F, metal::max(metal::max(local_reach, pocket), smootherstep(0.02F, 0.18F, sky.w)));
+            const float3 sky_col = sky.w > 1e-4F ? sky.xyz / sky.w : color_p;
+            const float3 fg_col = ground.w > 1e-4F ? ground.xyz / ground.w : float3(0.0F);
+            const float3 span = sky_col - fg_col;
+            const float span_sq = metal::dot(span, span);
+            const float proj = metal::saturate(safe_div(metal::dot(color_p - fg_col, span), span_sq));
+            const float perp = safe_div(metal::length((color_p - fg_col) - proj * span), metal::sqrt(metal::max(span_sq, 1e-8F)));
+            const float on_line = 1.0F - smootherstep(0.28F, 0.68F, perp);
+            const float has_both = smootherstep(0.01F, 0.12F, sky.w) * smootherstep(0.01F, 0.12F, ground.w) * smootherstep(0.0004F, 0.0025F, span_sq);
+            return metal::saturate(metal::mix(like_p, proj, has_both * on_line) * gate);
+        };
+        const auto gathered = [&](const auto& self, const uint tap, const float4 sky, const float4 ground) -> float {
+            const uint ring = tap / 8U;
+            const bool settled = tap % 8U == 0U && ring > 1U && sky.w >= 0.18F && ground.w >= 0.12F;
+            const auto sampled = [&]() -> metal::float2x4 {
+                const int r = ring_radii[ring];
+                const float rw = ring_weights[ring];
+                const int2 step = ring_dirs[tap % 8U];
                 const int diag_r = (step.x != 0 && step.y != 0) ? metal::max((r * 7) / 10, 1) : r;
                 const int2 q = metal::clamp(center + step * diag_r, int2(0), limit);
                 const float3 color_q = soft_hdr(frame.read(uint2(q)).rgb);
@@ -460,24 +409,15 @@ inline auto smooth_span(const float low, const float high, const float value) ->
                 const float sw = visible ? rw * smootherstep(0.75F, 0.94F, k_q) * smootherstep(0.35F, 0.70F, reach_q) : 0.0F;
                 const float fg_sim = metal::exp(-metal::length_squared(color_p - color_q) * 5.0F);
                 const float fw = visible ? rw * (1.0F - smootherstep(0.02F, 0.18F, k_q)) * (0.20F + 0.80F * fg_sim) : 0.0F;
-                sky_sum += color_q * sw;
-                sky_weight += sw;
-                fg_sum += color_q * fw;
-                fg_weight += fw;
-            });
-        });
-        const float connected = metal::max(metal::max(local_reach, pocket), smootherstep(0.02F, 0.18F, sky_weight));
-        const float gate = smootherstep(0.18F, 0.52F, connected);
-        const float3 sky_col = sky_weight > 1e-4F ? sky_sum / sky_weight : color_p;
-        const float3 fg_col = fg_weight > 1e-4F ? fg_sum / fg_weight : float3(0.0F);
-        const float3 span = sky_col - fg_col;
-        const float span_sq = metal::dot(span, span);
-        const float proj = metal::saturate(safe_div(metal::dot(color_p - fg_col, span), span_sq));
-        const float perp = safe_div(metal::length((color_p - fg_col) - proj * span), metal::sqrt(metal::max(span_sq, 1e-8F)));
-        const float on_line = 1.0F - smootherstep(0.28F, 0.68F, perp);
-        const float has_both = smootherstep(0.01F, 0.12F, sky_weight) * smootherstep(0.01F, 0.12F, fg_weight) * smootherstep(0.0004F, 0.0025F, span_sq);
-        return metal::saturate(metal::mix(like_p, proj, has_both * on_line) * gate);
+                return metal::float2x4(sky + float4(color_q * sw, sw), ground + float4(color_q * fw, fw));
+            };
+            const uint next = settled ? (ring + 1U) * 8U : tap + 1U;
+            const metal::float2x4 sums = settled ? metal::float2x4(sky, ground) : sampled();
+            return next < 40U ? self(self, next, sums[0], sums[1]) : blended(sums[0], sums[1]);
+        };
+        return gathered(gathered, 0U, float4(0.0F), float4(0.0F));
     };
+
     const bool solid = like_p == 0.0F || (like_p == 1.0F && connected_here >= 0.8F);
     const float alpha = solid && !boundary() ? like_p : coverage();
     output.write(float4(alpha, rgb_to_oklab(color_p)), position);
@@ -494,27 +434,24 @@ inline auto smooth_span(const float low, const float high, const float value) ->
     const int2 center = int2(site + 0.5F);
     const float4 sample = matte.read(uint2(center));
     const float alpha = sample.r;
-    const auto neighbor = [&](const uint tap) {
+    const auto neighbor = [&](const uint tap) __attribute__((always_inline)) {
         const int2 offset = int2(int(tap % 3U) - 1, int(tap / 3U) - 1);
         return uint2(metal::clamp(center + offset, int2(0), limit));
     };
     const auto boundary = [&](const auto& self, const uint tap) -> bool { return matte.read(neighbor(tap)).r != alpha || (tap < 8U && self(self, tap + 1U)); };
     const auto bilateral = [&] {
         const float3 lab_p = metal::all(texture_extent(frame) == texture_extent(matte)) ? sample.gba : sky_lab(frame.read(position).rgb);
-        float sum = 0.0F;
-        float total = 0.0F;
-        each(0U, 9U, 1U, [&](const uint tap) {
+        const auto weighed = [&](const auto& self, const uint tap, const float2 held) -> float2 {
             const int2 offset = int2(int(tap % 3U) - 1, int(tap / 3U) - 1);
-            const uint2 q = neighbor(tap);
-            const float4 value = matte.read(q);
+            const float4 value = matte.read(neighbor(tap));
             const float3 delta = value.gba - lab_p;
             const float color_sq = delta.x * delta.x + 6.0F * (delta.y * delta.y + delta.z * delta.z);
-            const float spatial = 1.0F / (1.0F + 0.5F * metal::distance_squared(site, float2(center + offset)));
-            const float weight = spatial * metal::exp(-color_sq / 0.00045F);
-            sum += value.r * weight;
-            total += weight;
-        });
-        return total > 0.0F ? metal::saturate(sum / total) : alpha;
+            const float weight = metal::exp(-color_sq / 0.00045F) / (1.0F + 0.5F * metal::distance_squared(site, float2(center + offset)));
+            const float2 next = held + float2(value.r * weight, weight);
+            return tap < 8U ? self(self, tap + 1U, next) : next;
+        };
+        const float2 sums = weighed(weighed, 0U, float2(0.0F));
+        return sums.y > 0.0F ? metal::saturate(sums.x / sums.y) : alpha;
     };
     output.write(float4(float3(boundary(boundary, 0U) ? bilateral() : alpha), 1.0F), position);
 }
@@ -598,17 +535,13 @@ inline auto smooth_span(const float low, const float high, const float value) ->
             return metal::isnan(meters) ? 0.0F : smooth_span(key.low, key.high, meters);
         }
         case geometry_key_code_elevation: {
-            const float3 d = depth.read(position).rgb;
-            const float meters = (d.x + d.y + d.z) / 3.0F;
+            const float3 meters = depth.read(position).rgb;
             const float height = metal::dot(sample, float3(key.axis));
-            const bool surface = metal::isfinite(meters) && meters > 0.0F && meters < depth_sky_limit && metal::isfinite(height);
-            return surface ? smooth_span(key.low, key.high, height) : 0.0F;
+            return surface_depth((meters.x + meters.y + meters.z) / 3.0F) && metal::isfinite(height) ? smooth_span(key.low, key.high, height) : 0.0F;
         }
         case geometry_key_code_facing: {
-            const float len_sq = metal::length_squared(sample);
-            const bool valid = metal::all(metal::isfinite(sample)) && len_sq > 1e-6F;
-            const float alignment = valid ? metal::dot(sample * metal::rsqrt(len_sq), float3(key.axis)) : -2.0F;
-            return valid ? smooth_span(key.low, key.high, alignment) : 0.0F;
+            const float squared_length = metal::length_squared(sample);
+            return metal::all(metal::isfinite(sample)) && squared_length > 1e-6F ? smooth_span(key.low, key.high, metal::dot(sample * metal::rsqrt(squared_length), float3(key.axis))) : 0.0F;
         }
         }
     };

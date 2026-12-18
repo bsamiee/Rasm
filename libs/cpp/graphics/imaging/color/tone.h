@@ -210,7 +210,7 @@ inline auto tone_curve_hable_applied(const float3 color, const Tone_curve_hable_
                - parameters.e / parameters.f;
     };
     const float normalizer = raw(white_level(parameters.statistic, parameters.white));
-    return tone_curve_graded(color, raw(color) * (1.0F / (normalizer != 0.0F ? normalizer : 1.0F)), parameters.tone_curve);
+    return tone_curve_graded(color, raw(metal::max(color, 0.0F)) * (1.0F / (normalizer != 0.0F ? normalizer : 1.0F)), parameters.tone_curve);
 }
 
 inline auto eetf_applied(const float3 color, const Eetf_parameters parameters) -> float3 {

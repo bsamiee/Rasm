@@ -49,7 +49,7 @@ inline auto ggx_lobe(const float3 normal, const float3 view, const float3 base, 
 }
 
 inline auto relight_shadowed(const metal::texture2d<float> depth,
-    const metal_camera_parameters camera,
+    constant metal_camera_parameters& camera,
     const float3 point,
     const float2 pixel,
     const float3 direction,
@@ -57,10 +57,10 @@ inline auto relight_shadowed(const metal::texture2d<float> depth,
     const float shadow_bias,
     const float limit) -> bool {
     const uint2 size = texture_extent(depth);
-    const auto blocked = [&](const uint step) {
+    const auto blocked = [&](const uint step) __attribute__((always_inline)) {
         const float fraction = float(step) / 8.0F;
         const Projected projected = camera_pixel(camera, float4(point + direction * (trail * fraction * fraction), 1.0F));
-        const auto behind = [&]() {
+        const auto behind = [&]() __attribute__((always_inline)) {
             const float sampled = depth_sample(depth, projected.point);
             const float separation = projected.depth - sampled;
             return surface_depth(sampled) && separation > shadow_bias && separation < limit;
@@ -133,12 +133,7 @@ inline auto tile_position(const uint2 id, const uint at, const uint side) -> uin
                 const float rim = metal::mix(1.0F, (1.0F - view_dot) * (1.0F - view_dot), shape.y);
                 return metal::any(lobe > 0.0F) && !relight_shadowed(depth, record.camera, point, at, light_dir, trail, shadow_bias, limit) ? reach * rim * emission.xyz * lobe : float3(0.0F);
             };
-            const auto gathered = [&](const auto& self, const uint index, const float3 sum) -> float3 {
-                if (index == record.lights) {
-                    return sum;
-                }
-                [[clang::musttail]] return self(self, index + 1U, sum + contribute(index));
-            };
+            const auto gathered = [&](const auto& self, const uint index, const float3 sum) -> float3 { return index < record.lights ? self(self, index + 1U, sum + contribute(index)) : sum; };
             const float edge = 1.0F - metal::smoothstep(0.65F * limit, limit, metal::max(nearest.x, nearest.y));
             return float4(original.rgb + edge * original.a * gathered(gathered, 0U, float3(0.0F)), original.a);
         };

@@ -17,7 +17,7 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
         const float2 a = curve[2] - curve[1] + b;
         const float2 c = curve[0] - pos;
         const auto roots = [&] {
-            const float disc = metal::fma(-a.y, c.y, b.y * b.y);
+            const float disc = metal::max(metal::fma(-a.y, c.y, b.y * b.y), 0.0F);
             const float q = b.y + metal::copysign(metal::precise::sqrt(disc), b.y);
             const float2 pair = float2(disc == 0.0F ? q / a.y : c.y / q, q / a.y);
             return metal::copysign(1.0F, b.y) < 0.0F ? pair.yx : pair;
@@ -44,7 +44,7 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
         const float p = metal::fma(-kx, kx, ky);
         const float q = metal::fma(-kx, ky + 2.0F * p, kz);
         const float h = metal::fma(4.0F * p, p * p, q * q);
-        const auto gap = [=](const float root) {
+        const auto gap = [=](const float root) __attribute__((always_inline)) {
             const float t = metal::saturate(root - kx);
             const float2 half_slope = a + b * t;
             const float2 point = metal::fma(a + half_slope, float2(t), d);
@@ -53,12 +53,12 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
             const float refined = metal::saturate(t - step);
             return metal::min(metal::length_squared(point), metal::length_squared(d + (a * 2.0F + b * refined) * refined));
         };
-        const auto single = [=] {
+        const auto single = [=]() __attribute__((always_inline)) {
             const float cube = -0.5F * (q + metal::copysign(metal::precise::sqrt(h), q));
             const float root = metal::copysign(metal::precise::powr(metal::abs(cube), 1.0F / 3.0F), cube);
             return gap(root == 0.0F ? 0.0F : root - p / root);
         };
-        const auto triple = [=] {
+        const auto triple = [=]() __attribute__((always_inline)) {
             const float z = metal::precise::sqrt(-p);
             const float angle = metal::acos(metal::clamp(q / (p * z * 2.0F), -1.0F, 1.0F)) / 3.0F;
             const float2 turn = bearing(angle);

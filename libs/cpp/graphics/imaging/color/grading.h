@@ -207,7 +207,7 @@ template <typename Lanes>
     const bool3 settled = identity || tailing;
     const auto solved = [&]() __attribute__((always_inline)) {
         const float3 at = metal::select((t - header[1]) * header[2] + header[1], t, forward);
-        const auto knot = [&](const uint3 index) {
+        const auto knot = [&](const uint3 index) __attribute__((always_inline)) {
             const metal::float4x3 raw = lanes(3U + index);
             return metal::float3x3(metal::select(raw[1], raw[0], forward), metal::select(raw[0], raw[1], forward), raw[2]);
         };
@@ -289,10 +289,7 @@ inline auto hue_weight(const float3 hsy, const Hue_weight_parameters parameters)
     const float3 offset = float3(hsy.x, hsy.y, styled<log_curve_forward>(parameters.style, float3(hsy.z)).x) - float3(parameters.center);
     const float3 outside = metal::abs(offset - float3(metal::rint(offset.x), 0.0F, 0.0F)) - 0.5F * float3(parameters.width);
     const float3 soft = float3(parameters.softness);
-    const float3 inside = float3(
-        soft.x > 0.0F ? 1.0F - smootherstep(0.0F, soft.x, outside.x) : float(outside.x <= 0.0F),
-        soft.y > 0.0F ? 1.0F - smootherstep(0.0F, soft.y, outside.y) : float(outside.y <= 0.0F),
-        soft.z > 0.0F ? 1.0F - smootherstep(0.0F, soft.z, outside.z) : float(outside.z <= 0.0F));
+    const float3 inside = metal::select(float3(outside <= 0.0F), 1.0F - smootherstep(metal::saturate(outside / soft)), soft > 0.0F);
     return inside.x * inside.y * inside.z;
 }
 

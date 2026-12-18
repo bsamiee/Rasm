@@ -37,7 +37,7 @@ inline auto glass_cell(const Surface_parameters surface, const uint2 position, c
     const float2 slopes(scatter.growth, scatter.rise);
     const float2 limits = metal::max(float2(scatter.size.value, scatter.gain.value), 0.0F) * metal::max(float2(scatter.size.least, scatter.gain.least), 1.0F);
     const auto read = varied_across(extent);
-    const auto beaded = [&](const float4 held, const Scattered drop, const float2 offset) __attribute__((always_inline)) {
+    const auto beaded = [&](const float4 held, const Scattered drop, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) {
         const float radius = drop.size * (1.0F - parameters.variation * drop.draw.w);
         const float2 local = spin * offset / metal::max(radius, pixel);
         const float width = metal::clamp(parameters.softness, metal::min(1.0F, pixel / drop.size), 1.0F);
@@ -51,7 +51,7 @@ inline auto glass_cell(const Surface_parameters surface, const uint2 position, c
         const float2 shift = -(1.0F + parameters.lens) * side * offset * (1.0F + dome) * bead;
         return alpha > held.w ? float4(shift, trail * (1.0F - bead), alpha) : held;
     };
-    const auto leveled = [&](const auto& self, const float4 held, const int level) __attribute__((always_inline)) -> float4 {
+    const auto planned = [&](const int level) __attribute__((always_inline)) {
         const Scatter_lattice lattice = scatter_lattice(scatter, level);
         const float2 most = limits * metal::fast::exp2(slopes * lattice.depth + metal::max(slopes, 0.0F));
         const float max_size = metal::max(most.x, pixel);
@@ -62,57 +62,23 @@ inline auto glass_cell(const Surface_parameters surface, const uint2 position, c
         const float2 spread = half_box / lattice.cell + 0.5F * jitter;
         const int2 first = int2(metal::ceil(point - spread));
         const int2 last = int2(metal::floor(point + spread));
-        const float perp_limit = max_size + half_cell * (metal::abs(row0.x) + metal::abs(row0.y));
         const bool x_major = metal::abs(row1.x) >= metal::abs(row1.y);
         const float dm = x_major ? row1.x : row1.y;
         const float dn = x_major ? row1.y : row1.x;
-        const float slope = metal::abs(dm) > 1e-6F ? dn / dm : 0.0F;
-        const float n_half = metal::abs(dm) > 1e-6F ? perp_limit / (metal::abs(dm) * lattice.cell) + 1e-4F : 0.0F;
-        const bool cull_oriented = length > 1.0F && metal::abs(dm) > 1e-6F;
-        const float om = x_major ? lattice.origin.x : lattice.origin.y;
-        const float on = x_major ? lattice.origin.y : lattice.origin.x;
-        const float am = x_major ? at.x : at.y;
-        const float an = x_major ? at.y : at.x;
-        const int m_first = x_major ? first.x : first.y;
-        const int m_last = x_major ? last.x : last.y;
-        const int n_first = x_major ? first.y : first.x;
-        const int n_last = x_major ? last.y : last.x;
-        const auto near_site = [&](const float2 site) __attribute__((always_inline)) {
-            const float2 local = spin * (at - site);
-            return metal::abs(local.x) <= max_size && local.y <= max_size && local.y >= -length * max_size;
-        };
-        const auto band = [&](const int m) __attribute__((always_inline)) -> int2 {
-            const float cm = om + lattice.cell * (float(m) + 0.5F);
-            const float n_mid = (an + (cm - am) * slope - on) / lattice.cell - 0.5F;
-            return cull_oriented ? int2(metal::max(n_first, int(metal::ceil(n_mid - n_half))), metal::min(n_last, int(metal::floor(n_mid + n_half)))) : int2(n_first, n_last);
-        };
-        const auto visit = [&](const float4 sum, const int2 cell) __attribute__((always_inline)) -> float4 {
-            const Scattered drop = scatter_element_when(scatter, lattice, cell, pixel, read, near_site);
-            return drop.share > 0.0F ? beaded(sum, drop, at - drop.site) : sum;
-        };
-        const auto walk = [&](const auto& again, const float4 sum, const int m, const int n, const int n_hi) __attribute__((always_inline)) -> float4 {
-            const int2 cell = x_major ? int2(m, n) : int2(n, m);
-            const float4 next = n <= n_hi ? visit(sum, cell) : sum;
-            if (m == m_last && n >= n_hi) {
-                return next;
-            }
-            const bool advance_m = n >= n_hi;
-            const int next_m = advance_m ? m + 1 : m;
-            const int2 next_band = advance_m ? band(next_m) : int2(n + 1, n_hi);
-            [[clang::musttail]] return again(again, next, next_m, next_band.x, next_band.y);
-        };
-        const auto run = [&]() __attribute__((always_inline)) {
-            const int2 start_band = band(m_first);
-            return walk(walk, held, m_first, start_band.x, start_band.y);
-        };
-        const float4 painted = metal::all(first <= last) ? run() : held;
-        if (level + 1 == int(scatter.levels)) {
-            return painted;
-        }
-        [[clang::musttail]] return self(self, painted, level + 1);
+        const bool steered = metal::abs(dm) > 1e-6F;
+        const float across = steered ? (max_size + half_cell * (metal::abs(row0.x) + metal::abs(row0.y))) / (metal::abs(dm) * lattice.cell) + 1e-4F : 0.0F;
+        const float4 axes = x_major ? float4(lattice.origin, at) : float4(lattice.origin.yx, at.yx);
+        const int4 cells = x_major ? int4(first.x, last.x, first.y, last.y) : int4(first.y, last.y, first.x, last.x);
+        return Scatter_band{axes, cells, lattice, steered ? dn / dm : 0.0F, across, max_size, x_major, length > 1.0F && steered};
     };
-    const int start = scatter.flying != 0U && metal::fract(scatter.zoom) > 0.0F ? -1 : 0;
-    output.write(scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F ? float4(0.0F) : leveled(leveled, float4(0.0F), start), position);
+    const auto near = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
+        const float2 local = spin * (at - site);
+        return metal::abs(local.x) <= plan.reach && local.y <= plan.reach && local.y >= -length * plan.reach;
+    };
+    output.write(scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F
+                     ? float4(0.0F)
+                     : scatter_swept(scatter, at, pixel, read, float4(0.0F), planned, near, beaded, scatter_start(scatter), int(scatter.levels) - 1),
+        position);
 }
 
 [[kernel]] void surface_blocks(

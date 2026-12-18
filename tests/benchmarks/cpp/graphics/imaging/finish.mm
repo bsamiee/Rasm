@@ -2,6 +2,7 @@
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -72,6 +73,7 @@ auto wavefront_of(const Compute_harness& harness, Extent extent, std::string ent
         {.entry = std::move(entry),
             .buffers = {{.index = 0, .buffer = settings}},
             .textures = std::move(reads),
+            .threadgroup_memory = {{.index = 0, .length = std::min<NSUInteger>(dither_tile_rows, weights.height) * dither_tile_span * sizeof(std::array<float, 3>)}},
             .threadgroup = MTLSizeMake(32U, 1U, 1U),
             .indirect_resources = {weights},
             .threadgroups = MTLSizeMake(tiles_x, tiles_y, 1U)});
@@ -179,11 +181,7 @@ auto scaled(std::size_t factor) {
         .opacity = 0.22F,
         .gate = 0.0F
     };
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        return harness.upload(std::views::single(marks)).and_then([&](id<MTLBuffer> record) {
-            return filter_of(harness, extent, {.entry = "damage_marks", .buffers = {{.index = 0, .buffer = record}}});
-        });
-    });
+    run_workload(state, context, [&](const Compute_harness& harness) { return stitched_of(harness, extent, std::array{step("damage_marks", marks)}); });
 }
 
 [[gnu::aligned(128)]] auto jpeg_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {

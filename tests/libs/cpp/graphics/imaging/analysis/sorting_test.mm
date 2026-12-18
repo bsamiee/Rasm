@@ -2,16 +2,16 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <ranges>
 #include <vector>
 
@@ -82,6 +82,46 @@ TEST_CASE("Luminance sorting recovers straight light but excludes hidden colors"
             .textures = {{.index = 1, .texture = image.plane(std::views::single(input), 1)}}});
     CAPTURE(alpha);
     CHECK(actual.front() == (alpha > 0 ? std::array{0.5F, 1.0F, 0.0F, 0.0F} : std::array<float, 4>{}));
+}
+
+TEST_CASE("Row sorting orders each span by seam phase then key, holds gaps, and sorts whole rows by a signed channel", "[gpu][analysis]") {
+    @autoreleasepool {
+        const auto [channel, order] =
+            GENERATE(table<int, std::array<float, 11>>({{0, {0, 2, 1, 3, 4, 5, 7, 6, 8, 9, 10}}, {1, {8, 6, 1, 4, 5, 0, 9, 10, 3, 7, 2}}, {-1, {2, 7, 3, 9, 10, 0, 4, 5, 1, 6, 8}}}));
+        CAPTURE(channel);
+        constexpr std::array<std::array<float, 4>, 11> keys{
+            {{0.5F, 1, 0, 0}, {0.2F, 1, 1, 0}, {0.9F, 1, 0, 0}, {0.7F, 0, 0, 0}, {0.3F, 1, 0, 0}, {0.3F, 1, 0, 0}, {0.1F, 1, 1, 0}, {0.8F, 1, 0, 0}, {-0.4F, 0, 0, 0}, {0.6F, 1, 0, 0}, {0.6F, 1, 0, 0}}
+        };
+        constexpr NSUInteger network = 16;
+        const Image image{.extent = MTLSizeMake(keys.size(), 1, 1)};
+        const auto columns =
+            std::views::indices(keys.size()) | std::views::transform([](std::size_t column) { return std::array{static_cast<float>(column), 0.0F, 0.0F, 1.0F}; }) | std::ranges::to<std::vector>();
+        const auto target = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
+        const auto device = image.gpu.device();
+        NSError* error = nil;
+        const auto library = [device newLibraryWithURL:[NSURL fileURLWithPath:test::metal::ns_string(TEST_METALLIB)] error:&error];
+        REQUIRE(library != nil);
+        const auto function = checked(test::metal::present([library newFunctionWithName:@"sort_rows"], test::metal::Compute_failure::function, "Row sort function"));
+        const auto made = [device newComputePipelineStateWithFunction:function error:&error];
+        const auto pipeline = checked(test::metal::present(made, test::metal::Compute_failure::pipeline, "Row sort pipeline", error));
+        const auto queue = [device newCommandQueue];
+        const auto command = [queue commandBuffer];
+        const auto encoder = [command computeCommandEncoder];
+        REQUIRE(encoder != nil);
+        [encoder setComputePipelineState:pipeline];
+        [encoder setTexture:target atIndex:0];
+        [encoder setTexture:image.plane(columns, keys.size()) atIndex:1];
+        [encoder setTexture:image.plane(keys, keys.size()) atIndex:2];
+        [encoder setBytes:&channel length:sizeof(channel) atIndex:0];
+        [encoder setThreadgroupMemoryLength:network * 2 * sizeof(std::uint32_t) atIndex:0];
+        [encoder dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(network / 2, 1, 1)];
+        [encoder endEncoding];
+        [command commit];
+        [command waitUntilCompleted];
+        REQUIRE(command.status == MTLCommandBufferStatusCompleted);
+        const auto sorted = checked(image.gpu.read_texture<std::array<float, 4>>(target)) | std::views::transform([](const auto& texel) { return texel[0]; });
+        CHECK_THAT(sorted, Catch::Matchers::RangeEquals(order));
+    }
 }
 
 }

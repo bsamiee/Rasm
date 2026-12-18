@@ -116,7 +116,7 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     const uint pixels = span.x * span.y;
     const uint stride = size.x * size.y;
     const bool exact = parameters.low == 0.0F && parameters.high == 1.0F;
-    const auto luminance = [&](const uint offset) {
+    const auto luminance = [&](const uint offset) __attribute__((always_inline)) {
         const uint2 at = start + uint2(offset % span.x, offset / span.x);
         const float4 color = unpremultiply_translucent(source.read(at));
         const float y = metal::dot(color.rgb, float3(parameters.luminance));
@@ -148,7 +148,7 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     };
     exact ? extremes() : histogram();
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto count = [&](const uint bin) { return metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed); };
+    const auto count = [&](const uint bin) __attribute__((always_inline)) { return metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed); };
     const uint width = metal::min(stride, lanes);
     const auto prefix = [&](const auto& self, const uint start_bin, const uint prior) -> uint {
         const uint bin = start_bin + index;

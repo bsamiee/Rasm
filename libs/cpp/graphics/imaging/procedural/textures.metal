@@ -19,6 +19,7 @@
     const uint count = parameters.colors;
     const auto color = [&](const float level) { return ramp_sample(colors, 0U, count, 0.0F, level); };
     const auto glow = [&](const float4 ink) { return colors.get_width() > count ? ramp_sample(colors, count, colors.get_width() - count, 0.0F, ink.a).rgb : ink.rgb; };
-    const auto read = [within = transform(parameters.within)](const metal_varying_parameters number, const float2 site) { return varied(number, within * float3(site, 1.0F)); };
+    const auto read = [within = transform(parameters.within)](const metal_varying_parameters number, const float2 site)
+                          __attribute__((always_inline)) { return varied(number, within * float3(site, 1.0F)); };
     output.write(noise_light(parameters, float2(position), float2(texture_extent(output)), color, glow, read), position);
 }

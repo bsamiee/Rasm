@@ -12,7 +12,7 @@
 namespace {
 
 inline auto axes(const metal::texture2d<float, metal::access::read> spectrum) {
-    return [grid = float(spectrum.get_height()), middle = float(spectrum.get_height() / 2U)](const float scale, const int offset) -> float3 {
+    return [grid = float(spectrum.get_height()), middle = float(spectrum.get_height() / 2U)](const float scale, const int offset) __attribute__((always_inline)) -> float3 {
 #pragma METAL fp math_mode(safe)
         const float reach = offset == 0 ? 0.0F : scale * float(offset);
         const float window = reach / grid;

@@ -50,6 +50,11 @@ constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcep
     return found == nullptr ? std::nullopt : std::optional<Value&>{*found};
 }
 
+template <typename Value, typename Error>
+constexpr auto refusal(const std::expected<Value, Error>& outcome [[clang::lifetimebound]]) noexcept -> std::optional<const Error&> {
+    return outcome ? std::nullopt : std::optional<const Error&>{outcome.error()};
+}
+
 template <std::invocable Operation>
 auto contain(Operation&& operation) noexcept -> std::invoke_result_t<Operation&> {
     const auto fail = [](std::string_view text) static noexcept -> std::unexpected<Failure> {
@@ -80,9 +85,9 @@ auto boundary(std::optional<const metal_error* _Nullable&> output, Operation&& o
         const auto publish = [&failure](const metal_error* _Nullable& slot) noexcept -> metal_status {
             auto owned =
                 failure.status == metal_status_out_of_memory ? std::unique_ptr<metal_error>{} : std::unique_ptr<metal_error>{new(std::nothrow) metal_error{.message = std::move(failure.message)}};
-            const bool delivered = failure.status == metal_status_out_of_memory || owned != nullptr;
+            const metal_status delivered = owned ? failure.status : metal_status_out_of_memory;
             slot = owned ? owned.release() : &out_of_memory_error;
-            return delivered ? failure.status : metal_status_out_of_memory;
+            return delivered;
         };
         return output.transform(publish).value_or(failure.status);
     });

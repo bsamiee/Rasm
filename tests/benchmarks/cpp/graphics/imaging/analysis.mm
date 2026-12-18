@@ -10,7 +10,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -21,7 +20,6 @@
 #include "surfaces.hpp"
 
 extern "C" {
-#include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/analysis/statistics.h"
 #include "graphics/shading/primitives.h"
 }
@@ -42,7 +40,7 @@ constexpr std::int32_t bins_per_stop = 32;
 constexpr std::size_t histogram_planes = 4U;
 constexpr Extent tile_grid{.width = 16U, .height = 16U};
 constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
-constexpr std::array<std::int64_t, 2> minimum_sides{4, 8};
+constexpr std::uint32_t minimum_side = 8U;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -93,41 +91,6 @@ struct Tile_tones_row {
     });
 }
 
-[[gnu::aligned(128)]] auto row_sort_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
-    const Extent extent = extent_of(state);
-    const Extent padded{.width = std::bit_ceil(extent.width), .height = extent.height};
-    const auto network = sort_network_of(extent.width);
-    run_workload(state, context, [&](const Compute_harness& harness) {
-        const Spans_parameters parameters{
-            .axis = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .style = default_style(), .luminance = rec709_luminance, .low = 0.2F, .high = 0.8F, .descending = 0U, .jitter = 0.0F, .seed = {}
-        };
-        return lift(
-            [&](id<MTLBuffer> settings, id<MTLBuffer> stages, id<MTLTexture> keys, id<MTLTexture> even, id<MTLTexture> odd, id<MTLTexture> first, id<MTLTexture> second) {
-                const std::array pair{even, odd};
-                const auto frame = [&](id<MTLTexture> source) {
-                    const Dispatch spans{
-                        .entry = "spans", .grid = extent.size(), .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 0, .texture = keys}, {.index = 1, .texture = source}}
-                    };
-                    return std::views::concat(std::views::single(spans), row_sort_passes(padded, stages, network.size(), keys, pair)) | std::ranges::to<std::vector<Step>>();
-                };
-                return Gpu_workload{
-                    .frames = {frame(first), frame(second)},
-                    .output = network.empty() ? keys : pair[(network.size() - 1U) % 2U],
-                    .pixels = extent.pixels(),
-                    .bytes = ((extent.pixels() * 2U) + (padded.pixels() * 3U * network.size())) * texel_bytes,
-                    .complexity = extent.pixels()
-                };
-            },
-            harness.upload(std::views::single(parameters)),
-            harness.upload(network),
-            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-            plane_of(harness, padded, MTLPixelFormatRGBA32Float),
-            plane_of(harness, padded, MTLPixelFormatRGBA32Float),
-            image_of(harness, extent, 0U),
-            image_of(harness, extent, 1U));
-    });
-}
-
 [[gnu::aligned(128)]] auto texture_digest_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
@@ -159,8 +122,7 @@ struct Tile_tones_row {
 
 [[gnu::aligned(128)]] auto minimum_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
-    const auto side = static_cast<std::uint32_t>(state.range(2));
-    const auto per_level = static_cast<std::uint32_t>(std::countr_zero(side));
+    const auto per_level = static_cast<std::uint32_t>(std::countr_zero(minimum_side));
     const auto depth = (static_cast<std::uint32_t>(std::bit_width(std::max(extent.width, extent.height) - 1U)) + per_level - 1U) / per_level;
     const auto levels = std::views::iota(1U, depth + 1U) | std::views::transform([&](std::uint32_t level) { return reduced(extent, std::size_t{per_level} * level); }) | std::ranges::to<std::vector>();
     const std::size_t reduced_pixels = std::ranges::fold_left(levels | std::views::transform(&Extent::pixels), extent.pixels(), std::plus{});
@@ -185,7 +147,7 @@ struct Tile_tones_row {
                     .complexity = extent.pixels()
                 };
             },
-            harness.upload(std::views::single(side / 2U)),
+            harness.upload(std::views::single(minimum_side / 2U)),
             r32_plane_of(harness, extent, 0U, 1.0F),
             r32_plane_of(harness, extent, 1U, 1.25F),
             test::metal::collected(levels | std::views::transform([&](Extent level) { return plane_of(harness, level, MTLPixelFormatR32Float); })));
@@ -230,10 +192,9 @@ auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::
         Tile_tones_row{.name = "imaging/analysis/tile_tones/exact", .low = 0.0F, .high = 1.0F}, Tile_tones_row{.name = "imaging/analysis/tile_tones/quantile", .low = 0.05F, .high = 0.95F}
     };
     std::ranges::for_each(histogram_rows, [&](const Histogram_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, histogram_case, context, row.content), resolutions); });
-    sized(*benchmark::RegisterBenchmark("imaging/analysis/row_sort", row_sort_case, context), resolutions);
     sized(*benchmark::RegisterBenchmark("imaging/analysis/texture_digest", texture_digest_case, context), resolutions);
     sized(*benchmark::RegisterBenchmark("imaging/analysis/palette_labels", palette_labels_case, context), resolutions, Parameter{.name = "clusters", .values = cluster_counts});
-    sized(*benchmark::RegisterBenchmark("imaging/analysis/minimum", minimum_case, context), resolutions, Parameter{.name = "side", .values = minimum_sides});
+    sized(*benchmark::RegisterBenchmark("imaging/analysis/minimum", minimum_case, context), resolutions);
     std::ranges::for_each(tile_rows, [&](const Tile_tones_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, tile_tones_case, context, row), resolutions); });
 }
 

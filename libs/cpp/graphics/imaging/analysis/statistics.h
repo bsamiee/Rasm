@@ -4,7 +4,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Reduction { reduction_mean, reduction_minimum, reduction_maximum } Reduction;
+typedef enum Reduction : uint32_t { reduction_mean, reduction_minimum, reduction_maximum } Reduction;
 
 typedef enum Chromatic_weight_code : uint32_t { chromatic_weight_code_uniform, chromatic_weight_code_powered, chromatic_weight_code_linear_luma } Chromatic_weight_code;
 

@@ -52,9 +52,8 @@ auto stripe(const uint2 position, const float pitch) -> bool { return pitch > 0.
     const bool inside = center >= 0.5F;
     const auto crosses = [&] {
         const float2 reach = parameters.line_width / float2(extent);
-        const auto boundary = [&](const float2 direction) { return (coverage_read(parameters.mask, uv + direction * reach) >= 0.5F) != inside; };
-        return center == 0.5F || boundary(float2(-1, 0)) || boundary(float2(1, 0)) || boundary(float2(0, -1)) || boundary(float2(0, 1)) || boundary(float2(-1, -1)) || boundary(float2(1, -1))
-               || boundary(float2(-1, 1)) || boundary(float2(1, 1));
+        const auto boundary = [&](const auto... direction) { return (... || ((coverage_read(parameters.mask, uv + direction * reach) >= 0.5F) != inside)); };
+        return center == 0.5F || boundary(float2(-1.0F, 0.0F), float2(1.0F, 0.0F), float2(0.0F, -1.0F), float2(0.0F, 1.0F), float2(-1.0F), float2(1.0F, -1.0F), float2(-1.0F, 1.0F), float2(1.0F));
     };
     const float4 base = inside ? color : dimmed(color, parameters);
     const bool hatched = inside && parameters.hatch_opacity > 0.0F && stripe(position, parameters.hatch_pitch);

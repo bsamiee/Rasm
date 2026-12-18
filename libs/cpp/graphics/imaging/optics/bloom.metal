@@ -54,7 +54,7 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     const float2 center = extent / 2.0F;
     const float2 offset = pixel_offset(position, extent);
     const auto copied = [&](const int copy) {
-        const float place = float(copy) / float(parameters.count - 1);
+        const float place = float(copy) / float(metal::max(parameters.count - 1, 1));
         const float scale = metal::mix(parameters.first, parameters.last, place);
         const float2 delta = scale == 0.0F ? float2(0.0F) : offset / scale;
         const auto source = [&](const float shift) __attribute__((always_inline)) {
@@ -67,9 +67,9 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
         return tint * color * fade;
     };
     const auto sum = [&](const auto& self, const int copy, const float3 held) -> float3 {
-        return copy < parameters.count ? self(self, copy + 1, held + copied(copy)) : held / float(parameters.count);
+        return copy < parameters.count ? self(self, copy + 1, held + copied(copy)) : held / float(metal::max(parameters.count, 1));
     };
-    output.write(parameters.count > 1 ? float4(sum(sum, 0, float3(0.0F)), 0.0F) : float4(0.0F), position);
+    output.write(float4(sum(sum, 0, float3(0.0F)), 0.0F), position);
 }
 
 [[kernel]] void spread_veiling(

@@ -35,7 +35,7 @@ constexpr constant uint tone_max_slices = 128U;
     const uint waves [[simdgroups_per_threadgroup]]) {
     threadgroup metal::atomic_float bins[8][tone_max_slices * 2U];
     threadgroup float2 totals[tone_max_slices];
-    threadgroup metal::atomic_float* sums = bins[wave];
+    threadgroup metal::atomic_float* const sums = bins[wave];
     const uint slices = metal::min(uint(parameters.slices), tone_max_slices);
     const uint pairs = slices / 2U;
     const uint lane = local.y * group.x + local.x;

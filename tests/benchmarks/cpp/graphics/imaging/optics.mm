@@ -243,7 +243,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
     case Warp_kind::planar:
         return record_bytes(Planar_map_parameters{
             .map = map_of(coordinate_map_code_planar),
-            .homography = {.rows = {{0.98F, 0.02F, 0.0F, 4.0F * phase}, {-0.02F, 0.98F, 0.0F, 3.0F * phase}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}
+            .homography = {.rows = {{0.98F, -0.02F, 0.0F, 0.0F}, {0.02F, 0.98F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {4.0F * phase, 3.0F * phase, 0.0F, 1.0F}}}
         });
     case Warp_kind::turbulence:
         return record_bytes(Displacement_map_parameters{.map = map_of(coordinate_map_code_displacement), .center = {0.5F, 0.5F}, .field = displacement_code_turbulence},
@@ -627,9 +627,11 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 id<MTLBuffer> gradients,
                 id<MTLBuffer> blur,
                 id<MTLBuffer> settings,
+                id<MTLBuffer> brush,
                 id<MTLTexture> tensor,
                 id<MTLTexture> row,
                 id<MTLTexture> smooth,
+                id<MTLTexture> paint,
                 id<MTLTexture> output,
                 id<MTLTexture> first,
                 id<MTLTexture> second) {
@@ -638,14 +640,15 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                         swept("convolution_tensor_tiled", scharr, {gradient_window, origin, gradients}, extent, tensor, source),
                         swept(convolution_entry(across), across, {across_window, origin, blur}, extent, row, tensor),
                         swept(convolution_entry(down), down, {down_window, origin, blur}, extent, smooth, row),
-                        kernel({.entry = "kuwahara_sectors"}, extent, output, {source, smooth}, {settings, origin})
+                        kernel({.entry = "kuwahara_sectors"}, extent, paint, {source, smooth}, {settings, origin}),
+                        kernel({.entry = "brush_resolve"}, extent, output, {source, paint, smooth}, {brush, origin})
                     };
                 };
                 return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = output,
                     .pixels = extent.pixels(),
-                    .bytes = extent.pixels() * texel_bytes * 9U,
+                    .bytes = extent.pixels() * texel_bytes * 12U,
                     .complexity = extent.pixels() * static_cast<std::size_t>(std::pow((2.0F * radius) + 1.0F, 2.0F))
                 };
             },
@@ -656,6 +659,8 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             harness.upload(scharr_gradients),
             harness.upload(gaussian_of(reach, sector_uniformity)),
             harness.upload(std::views::single(Kuwahara_sectors_parameters{.radius = uniform_varying(radius), .sharpness = 8.0F, .eccentricity = 1.0F, .finish = {}})),
+            harness.upload(std::views::single(Brush_resolve_parameters{.finish = {}, .impasto = 1.0F, .length = 2.0F * radius, .bristle = std::max(1.0F, radius / 4.0F)})),
+            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),

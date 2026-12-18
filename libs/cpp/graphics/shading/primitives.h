@@ -11,6 +11,10 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
+
 #ifdef __METAL_VERSION__
 typedef metal::texture2d<float, metal::access::read> metal_table_texture;
 #else
@@ -139,6 +143,10 @@ static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 
 static_assert(sizeof(metal_grid_origin) == 8U && alignof(metal_grid_origin) == 4U);
 static_assert(sizeof(metal_step_window) == 8U && alignof(metal_step_window) == 4U);
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
+#endif
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
@@ -164,11 +172,7 @@ static inline auto safe_normalize(const T vector) -> T {
     return len_sq > FLT_MIN ? vector * metal::rsqrt(len_sq) : T(0);
 }
 
-static inline auto bearing(const float angle) -> float2 {
-    float cosine;
-    const float sine = metal::sincos(angle, cosine);
-    return float2(cosine, sine);
-}
+static inline auto bearing(const float angle) -> float2 { return float2(metal::cos(angle), metal::sin(angle)); }
 
 static inline auto rotation(const float2 turn) -> metal::float2x2 { return metal::float2x2(turn, float2(-turn.y, turn.x)); }
 
@@ -226,10 +230,9 @@ static inline auto table_size(const metal_table_texture table) -> uint { return 
 static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
 
 template <typename Body>
-[[gnu::always_inline]] static inline void each(const uint first, const uint limit, const uint stride, const Body body) {
-    for (uint index = first; index < limit; index += stride) {
-        body(index);
-    }
+[[gnu::always_inline]] static inline auto each(const uint first, const uint limit, const uint stride, const Body body) -> uint {
+    const auto visit = [&](const auto& self, const uint index) -> uint { return index < limit ? (body(index), self(self, index + stride)) : index; };
+    return visit(visit, first);
 }
 
 template <typename Predicate>

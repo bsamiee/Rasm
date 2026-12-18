@@ -15,11 +15,7 @@
 
 [[stitchable]] auto difference(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const Difference_parameters parameters = parameters_of<Difference_parameters>(step);
-    const auto scaled = [&] {
-        const float quantile = parameters.reach.read(uint2(1U, 0U)).x;
-        const float gain = metal::rint(parameters.gain / metal::max(quantile, 1.0F / 255.0F));
-        return metal::clamp(gain, parameters.low, parameters.high);
-    };
+    const auto scaled = [&] { return metal::clamp(metal::rint(parameters.gain / metal::max(parameters.reach.read(uint2(1U, 0U)).x, parameters.floor)), parameters.low, parameters.high); };
     const float gain = parameters.scaled != 0U ? scaled() : parameters.gain;
     const float3 delta = unpremultiply_translucent(color).rgb - unpremultiply_translucent(parameters.reference.read(position)).rgb;
     const float3 magnitude = metal::abs(delta);

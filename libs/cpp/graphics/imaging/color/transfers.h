@@ -146,12 +146,12 @@ inline auto transfer_gamma_applied(const float3 color, const Transfer_gamma_para
 }
 
 inline auto pq_encoded(const float3 light, const Dynamic_range_parameters range) -> float3 {
-    const float3 response = metal::fast::powr(metal::max(light * (range.white / st2084_peak), 0.0F), st2084_m1);
+    const float3 response = metal::fast::powr(metal::saturate(light * (range.white / st2084_peak)), st2084_m1);
     return metal::fast::powr((st2084_c1 + st2084_c2 * response) / (1.0F + st2084_c3 * response), st2084_m2);
 }
 
 inline auto pq_decoded(const float3 code, const Dynamic_range_parameters range) -> float3 {
-    const float3 response = metal::fast::powr(metal::max(code, 0.0F), 1.0F / st2084_m2);
+    const float3 response = metal::fast::powr(metal::saturate(code), 1.0F / st2084_m2);
     return metal::fast::powr(metal::max(response - st2084_c1, 0.0F) / (st2084_c2 - st2084_c3 * response), 1.0F / st2084_m1) * (st2084_peak / range.white);
 }
 
@@ -164,7 +164,10 @@ inline auto hlg_oetf(const float3 light) -> float3 {
     return metal::select(hlg_a * metal::fast::log(12.0F * metal::max(bounded, 1.0F / 12.0F) - hlg_b) + hlg_c, metal::fast::sqrt(3.0F * bounded), bounded <= 1.0F / 12.0F);
 }
 
-inline auto hlg_inverse_oetf(const float3 code) -> float3 { return metal::select((metal::fast::exp((code - hlg_c) / hlg_a) + hlg_b) / 12.0F, code * code / 3.0F, code <= 0.5F); }
+inline auto hlg_inverse_oetf(const float3 code) -> float3 {
+    const float3 bounded = metal::max(code, 0.0F);
+    return metal::select((metal::fast::exp((bounded - hlg_c) / hlg_a) + hlg_b) / 12.0F, bounded * bounded / 3.0F, bounded <= 0.5F);
+}
 
 inline auto transfer_hlg_applied(const float3 color, const Transfer_hlg_parameters parameters) -> float3 {
     constexpr float black = 1e-4F;

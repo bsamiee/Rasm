@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -92,8 +91,6 @@ struct metal_denoiser {
     struct Lane {
         oidn::FilterRef filter{};
         std::optional<Filter_shape> committed{};
-        bool used{};
-        bool pending{};
     };
 
     id<MTLDevice> metal_device;
@@ -104,11 +101,6 @@ struct metal_denoiser {
     Lane lightmap{};
     Lane albedo{};
     Lane normal{};
-
-    explicit metal_denoiser(id<MTLDevice> metal_device_in, oidn::DeviceRef device_in)
-        : metal_device(metal_device_in), device(std::move(device_in)) {}
-
-    auto lanes() noexcept -> std::array<std::reference_wrapper<Lane>, 4> { return {std::ref(beauty), std::ref(lightmap), std::ref(albedo), std::ref(normal)}; }
 
     auto lane_for(metal_denoise_kind kind) noexcept -> Lane& {
         switch (kind) {
@@ -197,16 +189,6 @@ auto checked(oidn::DeviceRef& device) -> std::expected<void, Failure> {
     }();
     return status == metal_status_done ? std::expected<void, Failure>{}
                                        : std::unexpected{Failure{.status = status, .message = std::string{message != nullptr && *message != '\0' ? message : "Open Image Denoise failed"}}};
-}
-
-auto failure_of(const std::expected<void, Failure>& result [[clang::lifetimebound]]) noexcept -> std::optional<const Failure&> {
-    return result ? std::nullopt : std::optional<const Failure&>{result.error()};
-}
-
-auto log_failure(const std::expected<void, Failure>& result) noexcept -> void {
-    std::ranges::for_each(failure_of(result), [](const Failure& failure) static noexcept {
-        os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser (%u): %{public}s", std::to_underlying(failure.status), failure.message.c_str());
-    });
 }
 
 constexpr auto format_of(metal_pixel_format format) noexcept -> std::optional<oidn::Format> {
@@ -302,19 +284,13 @@ auto settings_for(metal_denoise_kind kind, const Filter_shape& shape, float inpu
     std::unreachable();
 }
 
-auto wait(metal_denoiser& denoiser) -> std::expected<void, Failure> {
+auto settle(metal_denoiser& denoiser) -> metal_denoiser& {
     denoiser.device.sync();
-    std::ranges::for_each(denoiser.lanes(), [](metal_denoiser::Lane& lane) static noexcept { lane.pending = false; });
-    return checked(denoiser.device);
+    denoiser.deferred = std::move(denoiser.deferred).and_then([drained = checked(denoiser.device)] { return drained; });
+    return denoiser;
 }
 
-auto synchronize(metal_denoiser& denoiser) -> std::expected<void, Failure> {
-    auto completed = wait(denoiser);
-    const auto all = denoiser.lanes();
-    std::ranges::for_each(all | std::views::filter([](const metal_denoiser::Lane& lane) static noexcept { return !lane.used; }), [](metal_denoiser::Lane& lane) static { lane = {}; });
-    std::ranges::for_each(all, [](metal_denoiser::Lane& lane) static noexcept { lane.used = false; });
-    return std::exchange(denoiser.deferred, {}).and_then([&] { return std::move(completed); });
-}
+auto synchronize(metal_denoiser& denoiser) -> std::expected<void, Failure> { return std::exchange(settle(denoiser).deferred, {}); }
 
 auto execute(metal_denoiser& denoiser, const metal_denoise_request& request, const Kind_spec& spec, const Filter_shape& shape) -> std::expected<void, Failure> {
     const std::array images{request.image_buffer, request.output_buffer != nullptr ? request.output_buffer : request.image_buffer, request.albedo_buffer, request.normal_buffer};
@@ -326,51 +302,39 @@ auto execute(metal_denoiser& denoiser, const metal_denoise_request& request, con
     auto distinct = slots | std::views::filter([&](std::size_t index) { return channels[index] != nullptr && sources[index] == index; });
     const auto same_device = [&](std::size_t index) { return [((__bridge id<MTLBuffer>)channels[index]).device isEqual:denoiser.metal_device]; };
     const auto fits = [&](std::size_t index) { return ((__bridge id<MTLBuffer>)channels[index]).length / stride / shape.height >= shape.width; };
-    const auto validated = [&] -> std::expected<void, Failure> {
-        return !std::ranges::all_of(distinct, same_device) ? invalid(Refusal::buffer_wrong_device)
-               : !std::ranges::all_of(distinct, fits)      ? invalid(Refusal::buffer_too_small)
-                                                           : checked(denoiser.device);
-    };
     const auto run = [&] -> std::expected<void, Failure> {
         auto& lane = denoiser.lane_for(request.kind);
         const bool changed = std::exchange(lane.committed, std::nullopt) != shape;
-        auto previous = changed && lane.pending ? wait(denoiser) : std::expected<void, Failure>{};
-        denoiser.deferred = std::move(denoiser.deferred).and_then([&] { return std::move(previous); });
-        const auto open_filter = [&] -> oidn::FilterRef& {
-            lane.filter = denoiser.device.newFilter(spec.filter_name);
-            return lane.filter;
-        };
-        oidn::FilterRef& filter = lane.filter ? lane.filter : open_filter();
+        auto& settled = changed ? settle(denoiser) : denoiser;
+        oidn::FilterRef& filter = lane.filter ? lane.filter : (lane.filter = settled.device.newFilter(spec.filter_name));
         const auto bind = [&] -> std::expected<void, Failure> {
             const std::array names{spec.primary_image, "output", "albedo", "normal"};
             std::array<oidn::BufferRef, images.size()> buffers{};
-            std::ranges::for_each(distinct, [&](std::size_t index) { buffers[index] = denoiser.device.newBuffer((__bridge id<MTLBuffer>)channels[index]); });
-            return checked(denoiser.device).and_then([&] {
+            std::ranges::for_each(distinct, [&](std::size_t index) { buffers[index] = settled.device.newBuffer((__bridge id<MTLBuffer>)channels[index]); });
+            return checked(settled.device).and_then([&] {
                 std::ranges::for_each(slots, [&](std::size_t index) {
                     channels[index] != nullptr ? filter.setImage(names[index], buffers[sources[index]], shape.format, shape.width, shape.height, 0U, stride) : filter.unsetImage(names[index]);
                 });
-                return checked(denoiser.device);
+                return checked(settled.device);
             });
         };
         const auto commit = [&] -> std::expected<void, Failure> {
             const auto settings = settings_for(request.kind, shape, request.input_scale, changed);
             std::ranges::for_each(settings | std::views::join, [&](const Filter_setting& setting) { setting.value.visit([&](const auto value) { filter.set(setting.name, value); }); });
             filter.commit();
-            return checked(denoiser.device);
+            return checked(settled.device);
         };
         const auto submit = [&] -> std::expected<void, Failure> {
             lane.committed = shape;
-            lane.used = true;
-            lane.pending = true;
             filter.executeAsync();
-            return checked(denoiser.device).or_else([&](Failure failure) -> std::expected<void, Failure> {
-                log_failure(wait(denoiser));
+            return checked(settled.device).or_else([&](Failure failure) -> std::expected<void, Failure> {
+                settle(settled);
                 return std::unexpected{std::move(failure)};
             });
         };
-        return checked(denoiser.device).and_then(bind).and_then(commit).and_then(submit);
+        return bind().and_then(commit).and_then(submit);
     };
-    return validated().and_then(run);
+    return !std::ranges::all_of(distinct, same_device) ? invalid(Refusal::buffer_wrong_device) : !std::ranges::all_of(distinct, fits) ? invalid(Refusal::buffer_too_small) : run();
 }
 
 }
@@ -413,10 +377,13 @@ extern "C" metal_status metal_denoiser_create(
 }
 
 extern "C" void metal_denoiser_destroy(metal_denoiser* _Nullable denoiser) noexcept {
-    log_failure(graphics::denoising::contain([denoiser] {
+    const auto drained = graphics::denoising::contain([denoiser] {
         const std::unique_ptr<metal_denoiser> owned{denoiser};
         return owned ? synchronize(*owned) : std::expected<void, Failure>{};
-    }));
+    });
+    std::ranges::for_each(graphics::denoising::refusal(drained), [](const Failure& failure) static noexcept {
+        os_log_error(OS_LOG_DEFAULT, "Unable to synchronize the native denoiser (%u): %{public}s", std::to_underlying(failure.status), failure.message.c_str());
+    });
 }
 
 extern "C" metal_status metal_denoiser_execute(metal_denoiser* _Nullable denoiser, const metal_denoise_request* _Nullable request, const metal_error* _Nullable* _Nullable error) noexcept {

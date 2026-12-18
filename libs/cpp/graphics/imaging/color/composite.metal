@@ -1,4 +1,5 @@
 #include "graphics/imaging/color/composite.h"
+#include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"

@@ -49,9 +49,7 @@ TEST_CASE("ST 2084 maps absolute luminance to the same PQ signal at every refere
     };
     const Image image{.extent = MTLSizeMake(nits.size(), 1, 1)};
     const Transfer_pq_parameters settings{.transfer = {.inverted = inverted}, .range = {.white = white, .peak = 10000}};
-    const auto input = nits | std::views::transform([&](double level) {
-        return gray(inverted == 0 ? level / double(white) : level < 0 ? -0.1 : signal(level));
-    }) | std::ranges::to<std::vector>();
+    const auto input = nits | std::views::transform([&](double level) { return gray(inverted == 0 ? level / double(white) : level < 0 ? -0.1 : signal(level)); }) | std::ranges::to<std::vector>();
     const auto result = image.color_program("transfer_pq", settings, input);
     std::ranges::for_each(std::views::zip(nits, result), [&](const auto& sample) {
         const auto [level, actual] = sample;
@@ -59,6 +57,18 @@ TEST_CASE("ST 2084 maps absolute luminance to the same PQ signal at every refere
         const auto expected = inverted == 0 ? signal(level) : std::max(level, 0.0) / double(white);
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(gray(expected), test::Tolerance{1e-9, 2e-4}));
     });
+}
+
+TEST_CASE("ST 2084 holds light and signal past its range at the 10000-nit peak", "[gpu][color]") {
+    const auto white = GENERATE(100.0F, 203.0F);
+    const auto inverted = GENERATE(0U, 1U);
+    const std::array beyond{inverted == 0 ? 20000.0 / double(white) : 2.5, std::numeric_limits<double>::infinity()};
+    const Image image{.extent = MTLSizeMake(beyond.size(), 1, 1)};
+    const Transfer_pq_parameters settings{.transfer = {.inverted = inverted}, .range = {.white = white, .peak = 10000}};
+    const auto actual = image.color_program("transfer_pq", settings, beyond | std::views::transform(gray) | std::ranges::to<std::vector>());
+    CAPTURE(white, inverted);
+    CHECK_THAT(actual | std::views::join,
+        Catch::Matchers::RangeEquals(std::views::repeat(gray(inverted == 0 ? 1.0 : 10000.0 / double(white)), beyond.size()) | std::views::join, test::Tolerance{1e-9, 2e-4}));
 }
 
 TEST_CASE("The BT.2100 HLG display gain follows scene luminance on both sides of the join", "[gpu][color]") {
@@ -80,6 +90,15 @@ TEST_CASE("The BT.2100 HLG display gain follows scene luminance on both sides of
     CAPTURE(peak, inverted);
     const auto expected = inverted == 0 ? std::span{signals}.subspan(0) : std::span{display};
     CHECK_THAT(actual | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{2e-6, 2e-5}));
+}
+
+TEST_CASE("HLG signals below zero decode to black as negative light encodes to zero", "[gpu][color]") {
+    const Image image{.extent = MTLSizeMake(1, 1, 1)};
+    const Transfer_hlg_parameters settings{.transfer = {.inverted = 1}, .range = {.white = 200, .peak = 1000}, .luminance = {.x = 0.2627F, .y = 0.6780F, .z = 0.0593F}};
+    const auto actual = image.color_program("transfer_hlg", settings, std::views::single(std::array{-0.25F, 0.5F, 0.5F, 1.0F})).front();
+    const double scene = hlg_scene(0.5);
+    const double level = scene * std::pow((0.6780 + 0.0593) * scene, 0.2) * 1000 / 200;
+    CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::array{0.0, level, level, 1.0}, test::Tolerance{2e-6, 2e-5}));
 }
 
 TEST_CASE("ACEScc joins the linear toe to the exposure scale and caps decoded light at half precision", "[gpu][color]") {
@@ -105,10 +124,10 @@ TEST_CASE("An absent ACEScc channel stays absent without poisoning the other cha
     const Image image{.extent = MTLSizeMake(1, 1, 1)};
     const std::array signal{0.5F, std::numeric_limits<float>::quiet_NaN(), 0.25F, 1.0F};
     const auto actual = image.color_program("transfer_aces_cc", Transfer_parameters{.inverted = inverted}, std::views::single(signal)).front();
+    const auto expected = inverted == 0 ? std::array{(std::log2(0.5) + 9.72) / 17.52, (std::log2(0.25) + 9.72) / 17.52} : std::array{std::exp2(0.5 * 17.52 - 9.72), std::exp2(0.25 * 17.52 - 9.72)};
     CAPTURE(inverted);
     CHECK(std::isnan(actual[1]));
-    CHECK(std::isfinite(actual[0]));
-    CHECK(std::isfinite(actual[2]));
+    CHECK_THAT((std::array{actual[0], actual[2]}), Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-7, 2e-5}));
 }
 
 TEST_CASE("Camera log joins the linear segment at the declared slope and exposure", "[gpu][color]") {
@@ -116,15 +135,14 @@ TEST_CASE("Camera log joins the linear segment at the declared slope and exposur
     constexpr std::array lights{-0.5, 0.0, 0.4999, 0.5, 0.5001, 1.5};
     const auto signal = [](double x) { return x <= 0.5 ? 0.375 + 0.75 * x : 0.75 + 0.5 * std::log2(x + 0.5); };
     const Log_parameters settings{
-        .curve = {
-            .log2_slope = uniform(0.5F),
-            .log_side_offset = uniform(0.25F),
-            .lin_side_slope = uniform(2.0F),
-            .lin_side_offset = uniform(1.0F),
-            .has_camera = 1,
-            .lin_side_break = uniform(0.5F),
-            .linear_slope = uniform(0.75F)
-        },
+        .curve =
+            {.log2_slope = uniform(0.5F),
+                .log_side_offset = uniform(0.25F),
+                .lin_side_slope = uniform(2.0F),
+                .lin_side_offset = uniform(1.0F),
+                .has_camera = 1,
+                .lin_side_break = uniform(0.5F),
+                .linear_slope = uniform(0.75F)},
         .inverted = inverted
     };
     const Image image{.extent = MTLSizeMake(lights.size(), 1, 1)};

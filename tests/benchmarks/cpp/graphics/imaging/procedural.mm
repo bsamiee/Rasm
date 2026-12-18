@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -223,10 +224,37 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
 
 [[gnu::aligned(128)]] auto mosaic_sites_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
+    const Mosaic_sites settings{.pitch = 24.0F, .cells = voronoi_sites, .seed = default_seed(0U), .finish = {}};
+    const auto fine_cells = [size = settings.pitch / 4.0F](
+                                std::uint32_t pixels) { return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / size), 1.0F, static_cast<float>(pixels))); };
+    const auto site_cells = [&settings](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::ceil(static_cast<float>(pixels) / settings.pitch)) + 4U; };
+    const Extent fine{.width = fine_cells(extent.width), .height = fine_cells(extent.height)};
+    const Extent sites{.width = site_cells(extent.width), .height = site_cells(extent.height)};
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return harness.upload(std::views::single(Mosaic_sites{.pitch = 24.0F, .cells = voronoi_sites, .seed = default_seed(0U), .finish = {}})).and_then([&](id<MTLBuffer> record) {
-            return filter_of(harness, extent, {.entry = "mosaic_sites", .buffers = {{.index = 0, .buffer = record}}});
-        });
+        return lift(
+            [&](id<MTLBuffer> record, id<MTLTexture> grout, id<MTLTexture> means, id<MTLTexture> site_means, id<MTLTexture> output, id<MTLTexture> first, id<MTLTexture> second) {
+                const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
+                    return {
+                        kernel({.entry = "cell_means"}, fine, means, {source}),
+                        kernel({.entry = "mosaic_site_means"}, sites, site_means, {source, means}, {record}),
+                        kernel({.entry = "mosaic_sites"}, extent, output, {source, site_means, grout}, {record})
+                    };
+                };
+                return Gpu_workload{
+                    .frames = {frame(first), frame(second)},
+                    .output = output,
+                    .pixels = extent.pixels(),
+                    .bytes = ((extent.pixels() * 3U) + (fine.pixels() * 2U) + (sites.pixels() * 2U)) * texel_bytes,
+                    .complexity = extent.pixels()
+                };
+            },
+            harness.upload(std::views::single(settings)),
+            texels_of(harness, MTLSizeMake(1U, 1U, 1U), std::to_array({std::array{0.0F, 0.0F, 0.0F, 1.0F}})),
+            plane_of(harness, fine, MTLPixelFormatRGBA32Float),
+            plane_of(harness, sites, MTLPixelFormatRGBA32Float),
+            plane_of(harness, extent, MTLPixelFormatRGBA32Float),
+            image_of(harness, extent, 0U),
+            image_of(harness, extent, 1U));
     });
 }
 
@@ -349,6 +377,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
     const auto samples = static_cast<std::uint32_t>(state.range(2));
     constexpr std::uint32_t band = 64U;
     const Extent candidates{.width = lattice_candidates, .height = 1U + ((extent.height - 1U) / band)};
+    const Extent field_extent{.width = lattice_candidates, .height = 5U * candidates.height};
     const Extent sorted{.width = std::bit_ceil(lattice_candidates), .height = candidates.height};
     const auto stages = sort_network_of(lattice_candidates);
     const auto lattice_entries = lattices | std::views::transform(&Lattice::entries) | std::views::join | std::ranges::to<std::vector>();
@@ -420,17 +449,21 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                 id<MTLTexture> colors,
                 id<MTLTexture> shutter,
                 id<MTLTexture> quadrature,
+                id<MTLTexture> field,
                 id<MTLTexture> motes,
                 id<MTLTexture> even,
                 id<MTLTexture> odd,
                 id<MTLTexture> output) {
                 const std::array pair{even, odd};
                 const auto frame = [&](id<MTLBuffer> dust, id<MTLBuffer> record) {
-                    const Dispatch field{
+                    const Dispatch placed{
                         .entry = "dust_field",
                         .grid = candidates.size(),
                         .buffers = {{.index = 0, .buffer = dust}, {.index = 1, .buffer = origin}},
-                        .textures = {{.index = 0, .texture = motes}, {.index = 1, .texture = lattice}}
+                        .textures = {{.index = 0, .texture = field}, {.index = 1, .texture = lattice}}
+                    };
+                    const Dispatch bounds{
+                        .entry = "dust_order", .grid = candidates.size(), .buffers = {{.index = 1, .buffer = origin}}, .textures = {{.index = 0, .texture = motes}, {.index = 1, .texture = field}}
                     };
                     const Dispatch drawn{
                         .entry = "particle_layer",
@@ -440,12 +473,12 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                             {.index = 0, .texture = output},
                             {.index = 1, .texture = pair[(stages.size() - 1U) % 2U]},
                             {.index = 2, .texture = colors},
-                            {.index = 3, .texture = lattice},
+                            {.index = 3, .texture = field},
                             {.index = 4, .texture = shutter},
                             {.index = 5, .texture = quadrature}
                         }
                     };
-                    return std::views::concat(std::views::single(field), row_sort_passes(sorted, network, stages.size(), motes, pair), std::views::single(drawn))
+                    return std::views::concat(std::views::single(placed), std::views::single(bounds), row_sort_passes(sorted, network, stages.size(), motes, pair), std::views::single(drawn))
                            | std::ranges::to<std::vector<Step>>();
                 };
                 return Gpu_workload{
@@ -466,6 +499,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             ramp_of(harness, 24U, 0U),
             shutter_of(harness, samples),
             quadrature_rule_of(harness),
+            plane_of(harness, field_extent, MTLPixelFormatRGBA32Float),
             plane_of(harness, candidates, MTLPixelFormatRGBA32Float),
             plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
             plane_of(harness, sorted, MTLPixelFormatRGBA32Float),

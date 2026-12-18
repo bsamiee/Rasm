@@ -86,7 +86,8 @@ TEST_CASE("Quadratic winding agrees with independent polyline crossings includin
     const std::array limits{
         std::array{std::array<float, 2>{1, 0}, std::array<float, 2>{2, 0}, std::array<float, 2>{3, 0}, std::array<float, 2>{0, 0}},
         std::array{std::array<float, 2>{1, 0}, std::array<float, 2>{1, 0}, std::array<float, 2>{1, 0}, std::array<float, 2>{0, 0}},
-        std::array{std::array<float, 2>{1, 1}, std::array<float, 2>{2, -1}, std::array<float, 2>{3, 1}, std::array<float, 2>{0, 0}}
+        std::array{std::array<float, 2>{1, 1}, std::array<float, 2>{2, -1}, std::array<float, 2>{3, 1}, std::array<float, 2>{0, 0}},
+        std::array{std::array<float, 2>{-1, 0.3F}, std::array<float, 2>{0, 0}, std::array<float, 2>{1, 0}, std::array<float, 2>{0, 0}}
     };
     constexpr std::array starts{0.25F, 2.0F};
     const auto steep =

@@ -45,19 +45,14 @@
     const uint levels = 32U - metal::clz(metal::max(1U, width - 1U));
     const uint size = 1U << levels;
     const uint mask = size - 1U;
-    const auto load = [&](const uint x) {
-        const float4 value = keys.read(uint2(x, group.y));
-        const auto keyed = [&] {
-            const float key = value[metal::abs(channel) - 1];
-            return float4(channel < 0 ? -key : key, 1.0F, 0.0F, 0.0F);
-        };
-        return channel == 0 ? value : keyed();
-    };
+    const uint carried = (4U << levels) - 1U;
     each(lane, size, threads, [&](const uint x) {
-        const float4 key = x < width ? load(x) : float4(0.0F);
-        const bool start = x >= width || (channel == 0 && (x == 0U || key.y == 0.0F || load(x - 1U).y == 0.0F));
+        const float4 value = x < width ? keys.read(uint2(x, group.y)) : float4(0.0F);
+        const float4 key = x >= width || channel == 0 ? value : float4(metal::sign(float(channel)) * value[metal::abs(channel) - 1], 1.0F, 0.0F, 0.0F);
+        const bool member = key.y != 0.0F;
         const uint bits = key.x == 0.0F ? 0U : as_type<uint>(key.x);
-        row[x] = uint2(start ? x : 0U, bits ^ (key.x < 0.0F ? ~0U : 1U << 31U));
+        const uint order = (metal::select(2U * x + 1U, 0U, member) << (levels + 2U)) | (uint(member) << (levels + 1U)) | (uint(key.z != 0.0F) << levels) | x;
+        row[x] = uint2(order, bits ^ (key.x < 0.0F ? ~0U : 1U << 31U));
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(0U, channel == 0 ? levels : 0U, 1U, [&](const uint level) {
@@ -65,15 +60,10 @@
         each(lane, size / 2U, threads, [&](const uint k) {
             const uint mid = 2U * (k & ~(offset - 1U)) + offset;
             const uint x = mid + (k & (offset - 1U));
-            row[x].x = metal::max(row[mid - 1U].x, row[x].x);
+            row[x].x = metal::max(row[mid - 1U].x & ~carried, row[x].x & ~carried) | (row[x].x & carried);
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
-    each(lane, size, threads, [&](const uint x) {
-        const uint phase = channel == 0 && x < width ? uint(load(x).z) : 0U;
-        row[x].x = ((2U * row[x].x + phase) << levels) | x;
-    });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(1U, levels + 1U, 1U, [&](const uint level) {
         each(0U, level, 1U, [&](const uint step) {
             const uint gap = 1U << (level - step - 1U);

@@ -90,7 +90,7 @@ inline auto sector_weights() {
     constexpr float overlap = 0.33F;
     const float cosine = metal::cospi(1.5F / 8.0F);
     const float envelope = (overlap + cosine) / (1.0F - cosine * cosine);
-    return [=](const float2 disk) -> metal::float2x4 {
+    return [=](const float2 disk) __attribute__((always_inline)) -> metal::float2x4 {
         const float4 projections = float4(disk.x, (disk.x - disk.y) * M_SQRT1_2_F, disk.y, (disk.x + disk.y) * M_SQRT1_2_F);
         const float4 bend = overlap - envelope * projections * projections;
         const float4 swing = float4(projections.zw, -projections.xy);
@@ -225,7 +225,7 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
         const float area = 1.0F / (frame.z * frame.z * frame.w * frame.w);
         const int stride = metal::max(1, int(metal::ceil(metal::fast::sqrt(frame.z * frame.w) / 6.0F)));
         const int bottom = int(metal::fast::length(frame.zw * frame.yx) + 1e-3F);
-        const auto row = [&](const int down) -> int3 {
+        const auto row = [&](const int down) __attribute__((always_inline)) -> int3 {
             const float middle = -form[0].y * float(down);
             const float reach = metal::fast::sqrt(metal::max(form[0].x - area * float(down * down), 0.0F));
             const float2 ends = (middle + float2(-reach, reach)) / form[0].x + float2(-1e-3F, 1e-3F);
@@ -234,7 +234,7 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
             return int3(low, down, high);
         };
         const auto weights = sector_weights();
-        const auto tap = [&](const int2 offset) -> float3 { return clamped(source, int2(position) + offset).rgb; };
+        const auto tap = [&](const int2 offset) __attribute__((always_inline)) -> float3 { return clamped(source, int2(position) + offset).rgb; };
         const auto fold = [&](const auto& self, const Sector_state state, const int3 at) -> float4 {
             const float2 disk = float2(at.xy) * axes;
             return at.y <= bottom ? self(self,
@@ -283,11 +283,14 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
         return metal::mix(metal::mix(draw(int2(0, 0)), draw(int2(1, 0)), smooth.x), metal::mix(draw(int2(0, 1)), draw(int2(1, 1)), smooth.x), smooth.y);
     };
     const float reach = brush.length / 8.0F;
-    const auto streamline = [&](const auto& self, const float4 walker, const float sum, const uint step) -> float {
-        const float2 tangent = structure_frame(structure.sample(flow_sampler, walker.xy / extent), 1.0F, 0.0F).xy;
-        const float2 heading = metal::dot(tangent, walker.zw) < 0.0F ? -tangent : tangent;
-        const float4 next = float4(metal::fma(heading, float2(reach), walker.xy), heading);
-        return step < 8U ? self(self, next, sum + grain(next.xy), step + 1U) : sum;
+    const auto streamline = [&](const auto& self, const float4 walker, const float sum, const uint step) __attribute__((always_inline)) -> float {
+        const float2 point = metal::fma(walker.zw, float2(reach), walker.xy);
+        const float total = sum + grain(point);
+        const auto turned = [&] {
+            const float2 tangent = structure_frame(structure.sample(flow_sampler, point / extent), 1.0F, 0.0F).xy;
+            return float4(point, metal::dot(tangent, walker.zw) < 0.0F ? -tangent : tangent);
+        };
+        return step + 1U < 8U ? self(self, turned(), total, step + 1U) : total;
     };
     const float4 frame = structure_frame(structure.sample(flow_sampler, (float2(position) + 0.5F) / extent), 1.0F, 1.0F);
     const auto traced = [&](const float side) __attribute__((always_inline)) { return streamline(streamline, float4(float2(position) + 0.5F, side * frame.xy), 0.0F, 0U); };

@@ -5,11 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -26,7 +24,6 @@ extern "C" {
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/luts.h"
 #include "graphics/imaging/color/transfers.h"
-#include "graphics/shading/blend.h"
 #include "graphics/shading/primitives.h"
 }
 

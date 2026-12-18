@@ -24,20 +24,13 @@ inline auto gathered(const metal::texture2d<float, metal::access::read> input, c
 
 template <typename Read, typename Sum, typename Add>
 inline auto swept(const Read read, const uint2 extent, const Sum initial, const Add add) -> Sum {
-    const auto rows = [&](const auto& self, const Sum held, const uint y) -> Sum {
-        const auto row = [&, line = read(y), start = y * extent.x](const auto& next, const Sum sum, const uint x) -> Sum {
-            if (x == extent.x) {
-                return sum;
-            }
-            [[clang::musttail]] return next(next, add(sum, line(x), start + x), x + 1U);
-        };
-        const Sum total = row(row, held, 0U);
-        if (y + 1U == extent.y) {
-            return total;
-        }
-        [[clang::musttail]] return self(self, total, y + 1U);
+    const uint area = extent.x * extent.y;
+    const auto fold = [&](const auto& self, const Sum held, const uint2 at) -> Sum {
+        const uint tap = at.y * extent.x + at.x;
+        const Sum next = add(held, read(at.y)(at.x), tap);
+        return tap + 1U < area ? self(self, next, metal::select(at + uint2(1U, 0U), uint2(0U, at.y + 1U), bool2(at.x + 1U == extent.x))) : next;
     };
-    return rows(rows, initial, 0U);
+    return fold(fold, initial, uint2(0U));
 }
 
 template <typename Read>
@@ -53,13 +46,14 @@ inline auto convolved_rgb(const Read read, const uint2 extent, const device floa
 template <typename Read, typename Finish>
 inline auto convolved_pair(const Read read, const uint2 extent, const device float* const weights, const Finish finish) {
     const uint area = extent.x * extent.y;
-    const auto fold = [&](const auto& self, const uint tap, const float3 x, const float3 y) -> decltype(finish(x, y)) {
-        const float3 color = read(tap / extent.x)(tap % extent.x).rgb;
+    const auto fold = [&](const auto& self, const uint2 at, const float3 x, const float3 y) -> decltype(finish(x, y)) {
+        const uint tap = at.y * extent.x + at.x;
+        const float3 color = read(at.y)(at.x).rgb;
         const float3 across = metal::fma(color, float3(weights[tap]), x);
         const float3 down = metal::fma(color, float3(weights[tap + area]), y);
-        return tap + 1U < area ? self(self, tap + 1U, across, down) : finish(across, down);
+        return tap + 1U < area ? self(self, metal::select(at + uint2(1U, 0U), uint2(0U, at.y + 1U), bool2(at.x + 1U == extent.x)), across, down) : finish(across, down);
     };
-    return fold(fold, 0U, float3(0.0F), float3(0.0F));
+    return fold(fold, uint2(0U), float3(0.0F), float3(0.0F));
 }
 
 template <typename Evaluate>

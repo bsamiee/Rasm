@@ -111,19 +111,19 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     const uint samples = metal::clamp(uint(metal::ceil(2.5F * parameters.pitch)), 4U, 10U);
     const float span = 2.5F;
     const float step = span / float(samples);
-    const auto read_fine = [&](const float2 query) {
-        const float2 uv = metal::saturate((query + center) * parameters.pitch / pixels + 0.5F);
-        const float4 stored = bilinear(fine, uv * fine_size, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+    const auto uv_of = [&](const float2 query) __attribute__((always_inline)) { return (query + center) * parameters.pitch / pixels + 0.5F; };
+    const auto read_fine = [&](const float2 uv) __attribute__((always_inline)) {
+        const float4 stored = bilinear(fine, metal::saturate(uv) * fine_size, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
         return stored.a <= 0.0F ? float4(0.0F) : stored.a < 1.0F ? stored : premultiply(stored);
     };
     const auto sample_at = [&](const auto& self, const uint index, const float4 color, const uint count) -> float4 {
         const uint2 tap = uint2(index % samples, index / samples);
         const float2 query = site + ((float2(tap) + 0.5F) * step - 0.5F * span);
-        const float2 uv = (query + center) * parameters.pitch / pixels + 0.5F;
+        const float2 uv = uv_of(query);
         const bool inside = metal::all(uv >= 0.0F && uv <= 1.0F) && metal::all(mosaic_ranked(query, voronoi.exponent, voronoi.randomness, field).first.cell == cell);
-        const float4 next = inside ? color + read_fine(query) : color;
+        const float4 next = inside ? color + read_fine(uv) : color;
         const uint weight = count + uint(inside);
-        return index + 1U < samples * samples ? self(self, index + 1U, next, weight) : weight > 0U ? next / float(weight) : read_fine(site);
+        return index + 1U < samples * samples ? self(self, index + 1U, next, weight) : weight > 0U ? next / float(weight) : read_fine(uv_of(site));
     };
     output.write(sample_at(sample_at, 0U, float4(0.0F), 0U), position);
 }
@@ -217,8 +217,8 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     constant Glyph_tiles& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
     const uint2 pixels = texture_extent(output);
-    const uint2 scaled = position * texture_extent(means);
-    const uint2 cell = scaled / pixels;
+    const uint2 center = (2U * position + 1U) * texture_extent(means);
+    const uint2 cell = center / (2U * pixels);
     const uint field = seeded(parameters.seed);
     const int4 key = int4(int2(cell), 0, 0);
     const float4 gray = unit_draws(key, branch(field, 0U));
@@ -226,7 +226,7 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
     const float level = metal::saturate(metal::saturate(metal::dot(float3(parameters.luminance), mean)) + parameters.jitter * (gray.x - 0.5F));
     const uint2 glyph = uint2(ranks.read(uint2(metal::min(uint(level * float(ranks.get_width())), ranks.get_width() - 1U), 0U)).xy);
     const float2 cell_size = float2(pixels) / float2(texture_extent(means));
-    const float2 within = ((float2(scaled % pixels) + 0.5F) / float2(pixels) - 0.5F) * cell_size / metal::max(cell_size.x, cell_size.y);
+    const float2 within = (float2(center % (2U * pixels)) / float2(2U * pixels) - 0.5F) * cell_size / metal::max(cell_size.x, cell_size.y);
     const float2 rotation = metal::is_null_texture(parameters.alignment) ? float2(1.0F, 0.0F) : parameters.alignment.read(cell).xy;
     const float2 vector = float2(metal::dot(within, rotation), metal::dot(within, float2(-rotation.y, rotation.x)));
     const float2 local = (vector + 0.5F) * float(parameters.side);

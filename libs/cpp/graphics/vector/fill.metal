@@ -8,28 +8,25 @@
 [[gnu::always_inline]] static inline auto vector_layering(
     const device vector_primitive* const primitives, const device uint32_t* const molecules, const device vector_clip_span* const clip_spans, const device vector_clip* const clips) {
     return [=](const half4 backdrop, const uint index, const uint2 position, const float2 point, const float pixel_width) __attribute__((always_inline)) {
-        const float clip = vector_clip_mask(clip_spans[index], clips, molecules, point, pixel_width);
-        const auto covered = [&]() __attribute__((always_inline)) {
-            const vector_primitive primitive = primitives[index];
-            const float width = metal::max(primitive.stroke_width, 0.0F);
-            const bool has_fill = primitive.fill_color.a > 0.0F;
-            const bool has_stroke = width > 0.0F && primitive.stroke_color.a > 0.0F;
-            const auto shaded = [&]() __attribute__((always_inline)) {
-                const auto mode = static_cast<Blending_mode_code>(primitive.blend_mode);
-                const bool dissolve = mode == blending_mode_code_dissolve;
-                const float2 draws = dissolve ? unit_draws(pcg(uint3(position, index))).xy : float2(0.0F);
-                const float2 field = vector_field(primitive, molecules, point, (has_stroke ? 0.5F * width : 0.0F) + pixel_width);
-                const auto paint = [&](const half4 under, const float4 ink, const float area, const float draw) {
-                    const float opacity = ink.a * area * clip;
-                    const float alpha = dissolve ? float(draw < opacity) : opacity;
-                    return alpha > 0.0F ? blend_premultiplied(under, half4(premultiply(float4(ink.rgb, alpha))), mode) : under;
-                };
-                const half4 filled = has_fill ? paint(backdrop, primitive.fill_color, sdf_aa_fill(vector_signed_distance(field, primitive.fill_rule), pixel_width), draws.x) : backdrop;
-                return has_stroke ? paint(filled, primitive.stroke_color, field_stroke(field.y, width, pixel_width), draws.y) : filled;
+        const vector_primitive primitive = primitives[index];
+        const float width = metal::max(primitive.stroke_width, 0.0F);
+        const bool has_fill = primitive.fill_color.a > 0.0F;
+        const bool has_stroke = width > 0.0F && primitive.stroke_color.a > 0.0F;
+        const float clip = has_fill || has_stroke ? vector_clip_mask(clip_spans[index], clips, molecules, point, pixel_width) : 0.0F;
+        const auto shaded = [&]() __attribute__((always_inline)) {
+            const auto mode = static_cast<Blending_mode_code>(primitive.blend_mode);
+            const bool dissolve = mode == blending_mode_code_dissolve;
+            const float2 draws = dissolve ? unit_draws(pcg(uint3(position, index))).xy : float2(0.0F);
+            const float2 field = vector_field(primitive, molecules, point, (has_stroke ? 0.5F * width : 0.0F) + pixel_width);
+            const auto paint = [&](const half4 under, const float4 ink, const float area, const float draw) __attribute__((always_inline)) {
+                const float opacity = ink.a * area * clip;
+                const float alpha = dissolve ? float(draw < opacity) : opacity;
+                return alpha > 0.0F ? blend_premultiplied(under, half4(premultiply(float4(ink.rgb, alpha))), mode) : under;
             };
-            return has_fill || has_stroke ? shaded() : backdrop;
+            const half4 filled = has_fill ? paint(backdrop, primitive.fill_color, sdf_aa_fill(vector_signed_distance(field, primitive.fill_rule), pixel_width), draws.x) : backdrop;
+            return has_stroke ? paint(filled, primitive.stroke_color, field_stroke(field.y, width, pixel_width), draws.y) : filled;
         };
-        return clip > 0.0F ? covered() : backdrop;
+        return clip > 0.0F ? shaded() : backdrop;
     };
 }
 
@@ -72,10 +69,7 @@
             const uint index = indices[slot];
             return vector_reaches(primitives[index], point) ? layered(backdrop, index, gid, point, 1.0F) : backdrop;
         };
-        if (slot >= end) {
-            return backdrop;
-        }
-        [[clang::musttail]] return self(self, next(), slot + 1U);
+        return slot < end ? self(self, next(), slot + 1U) : backdrop;
     };
     output.write(resolve(resolve, premultiply(half4(uniforms.background_color)), bin.offset), gid);
 }

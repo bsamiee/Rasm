@@ -102,10 +102,7 @@ static inline auto relight(
                 surface_lobes({normal, viewport::across(normal), metal::saturate(base), facing_view, record.roughness, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, float4(0.0F, 1.0F, 1.0F, 0.0F)});
             const Relight_frame<Depth, Camera> frame{point, at, depth, record.shadow_bias, metal::saturate(metal::dot(normal, facing_view)), camera};
             const auto gathered = [&](const auto& self, const uint index, const float4 sum) -> float4 {
-                if (index >= record.lights) {
-                    return sum;
-                }
-                [[clang::musttail]] return self(self, index + 1U, sum + float4(frame.lit(surface, light_at(index)), 0.0F));
+                return index < record.lights ? self(self, index + 1U, sum + float4(frame.lit(surface, light_at(index)), 0.0F)) : sum;
             };
             const float jump = metal::max(metal::max(west.y, east.y), metal::max(north.y, south.y));
             const float edge = 1.0F - metal::smoothstep(0.5F * record.depth.discontinuity, record.depth.discontinuity, jump);
@@ -137,12 +134,12 @@ static inline auto camera_maximum(const metal::texture2d<float, metal::access::r
     const uint count = record.tile * record.tile;
     const auto texel = [&](const uint step) { return tile_position(id, step, record.tile); };
     const auto fastest = [&](const auto& self, const float4 held, const uint step) -> float4 {
-        if (step >= count) {
-            return held;
-        }
-        const uint2 at = texel(step);
-        const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(step)) : float4(0.0F);
-        [[clang::musttail]] return self(self, metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held, step + lanes);
+        const auto faster = [&] {
+            const uint2 at = texel(step);
+            const float4 candidate = metal::all(at < extent) ? float4(velocity.read(at).xyz, float(step)) : float4(0.0F);
+            return metal::length_squared(candidate.xy) > metal::length_squared(held.xy) ? candidate : held;
+        };
+        return step < count ? self(self, faster(), step + lanes) : held;
     };
     return fastest(fastest, float4(0.0F), lane);
 }
@@ -169,10 +166,7 @@ static inline auto camera_blur(const metal::texture2d<float> source,
             const float4 candidate = clamped(maximum, tile + int2(int(step % 3U) - 1, int(step / 3U) - 1));
             const bool visible = candidate.w > 0.0F && (candidate.z - center_depth) * record.depth.direction <= record.depth.discontinuity;
             const float2 selected = visible && metal::length_squared(candidate.xy) > metal::length_squared(held) ? candidate.xy : held;
-            if (step == 8U) {
-                return selected;
-            }
-            [[clang::musttail]] return self(self, selected, step + 1U);
+            return step < 8U ? self(self, selected, step + 1U) : selected;
         };
         const float2 strongest = strongest_of(strongest_of, center.xy, 0U);
         const float divergence = metal::saturate(metal::length(strongest - center.xy) / metal::max(metal::length(strongest), FLT_MIN));
@@ -193,10 +187,7 @@ static inline auto camera_blur(const metal::texture2d<float> source,
             const float2 p = at + (t - 0.5F) * streak;
             const float weight = viewport::inside(p, extent) ? tap(p, t) : 0.0F;
             const float4 gathered = weight > 0.0F ? color + source.sample(image_linear, p) * weight : color;
-            if (step + 1U >= count) {
-                return gathered / (total + weight);
-            }
-            [[clang::musttail]] return self(self, gathered, total + weight, step + 1U);
+            return step + 1U < count ? self(self, gathered, total + weight, step + 1U) : gathered / (total + weight);
         };
         return accumulated(accumulated, original, 1.0F, 0U);
     };

@@ -58,7 +58,7 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
-    const auto tap = [&](const float2 at) { return light.sample(linear_zero, at).rgb; };
+    const auto tap = [&](const float2 at) __attribute__((always_inline)) { return light.sample(linear_zero, at).rgb; };
     const float4 rays = ray_light(parameters, float2(position) + 0.5F, tap);
     output.write(float4(tint.read(uint2(0U)).rgb * rays.rgb, rays.a), position);
 }

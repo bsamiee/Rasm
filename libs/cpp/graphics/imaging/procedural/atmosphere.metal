@@ -51,7 +51,8 @@
     const uint field = seeded(parameters.stars.elements.seed);
     const float2 extent = float2(texture_extent(output));
     const float2 at = transform(parameters.frame) * float3(float2(position), 1.0F);
-    const auto read = [within = transform(parameters.within)](const metal_varying_parameters number, const float2 site) { return varied(number, within * float3(site, 1.0F)); };
+    const auto read = [within = transform(parameters.within)](const metal_varying_parameters number, const float2 site)
+                          __attribute__((always_inline)) { return varied(number, within * float3(site, 1.0F)); };
     const auto tint = [&](const float draw) { return ramp_sample(colors, 0U, parameters.star_colors, 0.0F, draw).rgb; };
     const auto cloud = [&](const uint lane) { return noise_sample(parameters.nebula, float4(at, 0.0F, 0.0F), branch(field, lane)).value; };
     const bool glowing = parameters.nebula_gain > 0.0F && parameters.nebula_density > 0.0F;

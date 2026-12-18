@@ -286,7 +286,7 @@ inline auto aces_hull_gamma_inverse(const Aces_rendering parameters, const float
     const float3 p2 = projected(0.5F);
     const float3 p3 = projected(0.8F);
     const float3 p4 = projected(0.99F);
-    const auto peak = [&](const float3 projection, const float inverse) {
+    const auto peak = [&](const float3 projection, const float inverse) __attribute__((always_inline)) {
         const float m = aces_boundary(parameters, float3(cusp, inverse), projection);
         const float3 rgb = aces_rgb_from_aab(parameters, parameters.limit_from_cone, aces_aab(parameters, float2(projection.x + projection.y * m, m), direction));
         return metal::max3(rgb.r, rgb.g, rgb.b);

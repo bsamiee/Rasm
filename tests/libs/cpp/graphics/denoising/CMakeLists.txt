@@ -15,6 +15,6 @@ find_library(metalfx_framework MetalFX NO_CACHE REQUIRED)
 add_executable(rasm-denoising-tests denoiser_test.mm metalfx_test.mm)
 target_link_libraries(
     rasm-denoising-tests
-    PRIVATE rasm-denoising rasm-test-metal magic_enum::magic_enum OpenImageDenoise::OpenImageDenoise "${metal_framework}" "${metalfx_framework}" "${foundation_framework}"
+    PRIVATE rasm-denoising rasm-test-metal OpenImageDenoise::OpenImageDenoise "${metal_framework}" "${metalfx_framework}" "${foundation_framework}"
 )
 catch2_suite(rasm-denoising-tests GPU TIMEOUT 180)

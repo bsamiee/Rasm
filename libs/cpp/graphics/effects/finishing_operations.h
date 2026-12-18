@@ -76,7 +76,7 @@ static inline auto deband(const Tap tap, const float2 position, const int2 pixel
 
 template <typename Tap, typename Protection, typename Perceptual, typename Antialias>
 static inline auto edge_antialias(const Tap tap, const Protection protection, const Perceptual perceptual, const float2 point, const float pixel, const Antialias record) -> float4 {
-    const auto signals = [&](const float4 color) {
+    const auto signals = [&](const float4 color) __attribute__((always_inline)) {
         const float3 rgb = unpremultiply(color).rgb;
         return float2(perceptual(rgb) * color.a, color.a);
     };
@@ -92,7 +92,7 @@ static inline auto edge_antialias(const Tap tap, const Protection protection, co
     const bool alpha = peak(opacity) > peak(luminance);
     const float4 contrast = alpha ? opacity : luminance;
     const float mid = alpha ? middle.y : middle.x;
-    const auto level = [&](const float4 color) { return alpha ? color.a : signals(color).x; };
+    const auto level = [&](const float4 color) __attribute__((always_inline)) { return alpha ? color.a : signals(color).x; };
     const bool horizontal = metal::max(contrast.x, contrast.y) > metal::max(contrast.z, contrast.w);
     const float2 axis = horizontal ? x : y;
     const float2 pair = horizontal ? contrast.xy : contrast.zw;
@@ -110,10 +110,7 @@ static inline auto edge_antialias(const Tap tap, const Protection protection, co
             const float2 sample = point + float(step) * direction;
             const float2 border(level(tap(sample)), level(tap(sample + across)));
             const bool end = (border.x - border.y) * polarity < 0.5F * normal_contrast;
-            if (end || step >= record.search) {
-                return float2(float(step), end ? float((border.x + border.y) * 0.5F - midpoint > 0.0F) : -1.0F);
-            }
-            [[clang::musttail]] return self(self, direction, step + 1U);
+            return end ? float2(float(step), float((border.x + border.y) * 0.5F - midpoint > 0.0F)) : step < record.search ? self(self, direction, step + 1U) : float2(float(step), -1.0F);
         };
         const float2 left = trace(trace, -along, 1U);
         const float2 right = trace(trace, along, 1U);

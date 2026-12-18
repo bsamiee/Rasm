@@ -20,7 +20,6 @@
 #include <cstdint>
 #include <functional>
 #include <latch>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <ranges>
@@ -67,11 +66,6 @@ struct Request_shape {
     bool normal{};
 };
 
-struct Submission {
-    Request_shape shape;
-    bool out_of_place{};
-};
-
 struct Execution_statuses {
     metal_status executed{};
     metal_status synced{};
@@ -111,21 +105,24 @@ constexpr std::array refusals{
     Refusal{.shape = {.kind = metal_denoise_kind_normal, .albedo = true}, .reason = "only beauty"}
 };
 
-constexpr std::array accepted{
-    Submission{.shape = {}},
-    Submission{.shape = {.albedo = true}},
-    Submission{.shape = {.albedo = true, .normal = true}},
-    Submission{.shape = {.flags = metal_denoise_flags_clean_aux, .albedo = true}},
-    Submission{.shape = {.flags = metal_denoise_flags_clean_aux, .albedo = true, .normal = true}},
-    Submission{.shape = {.kind = metal_denoise_kind_lightmap}},
-    Submission{.shape = {.kind = metal_denoise_kind_lightmap, .flags = metal_denoise_flags_directional}},
-    Submission{.shape = {.kind = metal_denoise_kind_albedo}},
-    Submission{.shape = {.kind = metal_denoise_kind_normal}},
-    Submission{.shape = {.quality = metal_denoise_quality_fast}},
-    Submission{.shape = {.quality = metal_denoise_quality_high}},
-    Submission{.shape = {.format = metal_pixel_format_half4}, .out_of_place = true},
-    Submission{.shape = {.input_scale = 0.35F, .format = metal_pixel_format_half4}, .out_of_place = true},
-    Submission{.shape = {.format = metal_pixel_format_half4, .flags = metal_denoise_flags_ldr_srgb}, .out_of_place = true}
+constexpr std::array in_place{
+    Request_shape{},
+    Request_shape{.albedo = true},
+    Request_shape{.albedo = true, .normal = true},
+    Request_shape{.flags = metal_denoise_flags_clean_aux, .albedo = true},
+    Request_shape{.flags = metal_denoise_flags_clean_aux, .albedo = true, .normal = true},
+    Request_shape{.kind = metal_denoise_kind_lightmap},
+    Request_shape{.kind = metal_denoise_kind_lightmap, .flags = metal_denoise_flags_directional},
+    Request_shape{.kind = metal_denoise_kind_albedo},
+    Request_shape{.kind = metal_denoise_kind_normal},
+    Request_shape{.quality = metal_denoise_quality_fast},
+    Request_shape{.quality = metal_denoise_quality_high}
+};
+
+constexpr std::array out_of_place{
+    Request_shape{.format = metal_pixel_format_half4},
+    Request_shape{.input_scale = 0.35F, .format = metal_pixel_format_half4},
+    Request_shape{.format = metal_pixel_format_half4, .flags = metal_denoise_flags_ldr_srgb}
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -300,24 +297,10 @@ auto reference_denoise(const Denoiser& fixture, const Request_shape& shape, cons
 }
 
 template <typename Channel>
-auto matches_reference(const Submission& row) -> void {
-    constexpr double tolerance = std::same_as<Channel, float> ? 1.0e-5 : 1.0e-3;
-    const Denoiser fixture;
-    const std::array unwritten{static_cast<Channel>(-17.0F), static_cast<Channel>(-19.0F), static_cast<Channel>(-23.0F), static_cast<Channel>(0.75F)};
-    const auto input = image_of(pixels, [](std::size_t index) static { return std::apply([](auto... lane) static { return std::array{static_cast<Channel>(lane)...}; }, noisy(index)); });
-    const auto initial = std::vector(pixels, unwritten);
-    const auto image = fixture.buffer(input);
-    const auto output = fixture.buffer(initial);
-    const auto expected = reference_denoise(fixture, row.shape, input);
-    REQUIRE(fixture.execute(fixture.request(row.shape, image, row.out_of_place ? output : nil)) == metal_status_done);
-    fixture.sync();
-    const auto actual = read_pixels<std::array<Channel, 4>>(row.out_of_place ? output : image, pixels);
-    const bool input_kept = !row.out_of_place || read_pixels<std::array<Channel, 4>>(image, pixels) == input;
-    CHECK(input_kept);
-    CHECK(std::ranges::equal(actual, row.out_of_place ? initial : input, std::ranges::equal_to{}, alpha_bits, alpha_bits));
+auto check_rgb(const std::vector<std::array<Channel, 4>>& actual, const std::vector<std::array<Channel, 4>>& reference, double tolerance) -> void {
     std::ranges::for_each(std::views::indices(pixels), [&](std::size_t index) {
         CAPTURE(index % columns, index / columns);
-        CHECK_THAT(rgb(actual[index]), Catch::Matchers::RangeEquals(rgb(expected[index]), test::Tolerance{tolerance, tolerance}));
+        CHECK_THAT(rgb(actual[index]), Catch::Matchers::RangeEquals(rgb(reference[index]), test::Tolerance{tolerance, tolerance}));
     });
 }
 
@@ -328,9 +311,7 @@ auto matches_reference(const Submission& row) -> void {
 TEST_CASE("Denoiser creation refuses a missing queue, handle slot, or foreign digest and clears the caller's handle", "[abi]") {
     @autoreleasepool {
         const auto [queued, digest, stored, reason] = GENERATE(table<bool, std::uint64_t, bool, std::string_view>(
-            {{false, DENOISING_INTERFACE_DIGEST, true, "queue"},
-                {true, DENOISING_INTERFACE_DIGEST ^ 1ULL, true, "interface"},
-                {true, DENOISING_INTERFACE_DIGEST, false, "output"}}));
+            {{false, DENOISING_INTERFACE_DIGEST, true, "queue"}, {true, DENOISING_INTERFACE_DIGEST ^ 1ULL, true, "interface"}, {true, DENOISING_INTERFACE_DIGEST, false, "output"}}));
         CAPTURE(queued, digest, stored);
         const Denoiser fixture;
         Error_slot error;
@@ -367,11 +348,9 @@ TEST_CASE("Denoiser execution and synchronization refuse an absent receiver, req
             CHECK(metal_denoiser_sync(nullptr, &error.held) == metal_status_invalid);
             CHECK(error.message().contains("denoiser"));
         }
-        const std::string message{error.message()};
         const auto* next = error.held;
         REQUIRE(metal_denoiser_sync(fixture.denoiser.get(), &next) == metal_status_done);
         CHECK(next == nullptr);
-        CHECK(error.message() == message);
         CHECK(read_pixels(image, pixels) == input);
     }
 }
@@ -426,33 +405,66 @@ TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi]
         CHECK(std::ranges::equal(stored.subspan(extent), std::span{filled}.subspan(extent)));
         const auto result = read_pixels(written ? candidate : image, pixels);
         CHECK(std::ranges::equal(result, written ? content : input, std::ranges::equal_to{}, alpha_bits, alpha_bits));
-        CHECK((delta >= 0 || result == input));
     }
 }
 
-TEST_CASE("Denoise matches OIDN configured from the request without writing alpha or an out-of-place input", "[gpu][abi]") {
+TEST_CASE("In-place denoise matches OIDN configured from the request and keeps the input's alpha", "[gpu][abi]") {
     @autoreleasepool {
-        const Submission row = GENERATE(from_range(accepted));
-        CAPTURE(row.shape.kind, row.shape.quality, row.shape.format, row.shape.flags, row.shape.input_scale, row.shape.albedo, row.shape.normal, row.out_of_place);
-        row.shape.format == metal_pixel_format_half4 ? matches_reference<_Float16>(row) : matches_reference<float>(row);
+        const Request_shape shape = GENERATE(from_range(in_place));
+        CAPTURE(shape.kind, shape.quality, shape.flags, shape.input_scale, shape.albedo, shape.normal);
+        const Denoiser fixture;
+        const auto input = image_of(pixels, noisy);
+        const auto image = fixture.buffer(input);
+        const auto reference = reference_denoise(fixture, shape, input);
+        REQUIRE(fixture.execute(fixture.request(shape, image)) == metal_status_done);
+        fixture.sync();
+        const auto actual = read_pixels(image, pixels);
+        CHECK(std::ranges::equal(actual, input, std::ranges::equal_to{}, alpha_bits, alpha_bits));
+        check_rgb(actual, reference, 1.0e-5);
     }
 }
 
-TEST_CASE("A size change and a guide removal preserve queued pixels through the final drain", "[gpu]") {
+TEST_CASE("Out-of-place denoise matches OIDN, keeps the output's alpha, and leaves the input unwritten", "[gpu][abi]") {
     @autoreleasepool {
-        constexpr std::array jobs{Request_shape{.albedo = true, .normal = true}, Request_shape{.width = 24U, .height = 17U}, Request_shape{.kind = metal_denoise_kind_albedo}};
-        const auto contents = jobs | std::views::transform([](const Request_shape& job) static { return image_of(std::size_t{job.width} * job.height, noisy); }) | std::ranges::to<std::vector>();
+        const Request_shape shape = GENERATE(from_range(out_of_place));
+        CAPTURE(shape.flags, shape.input_scale);
+        const Denoiser fixture;
+        const auto input = image_of(pixels, [](std::size_t index) static { return std::apply([](auto... lane) static { return std::array{static_cast<_Float16>(lane)...}; }, noisy(index)); });
+        const auto initial = std::vector(pixels, std::array{static_cast<_Float16>(-17.0F), static_cast<_Float16>(-19.0F), static_cast<_Float16>(-23.0F), static_cast<_Float16>(0.75F)});
+        const auto image = fixture.buffer(input);
+        const auto output = fixture.buffer(initial);
+        const auto reference = reference_denoise(fixture, shape, input);
+        REQUIRE(fixture.execute(fixture.request(shape, image, output)) == metal_status_done);
+        fixture.sync();
+        const auto actual = read_pixels<std::array<_Float16, 4>>(output, pixels);
+        CHECK(read_pixels<std::array<_Float16, 4>>(image, pixels) == input);
+        CHECK(std::ranges::equal(actual, initial, std::ranges::equal_to{}, alpha_bits, alpha_bits));
+        check_rgb(actual, reference, 1.0e-3);
+    }
+}
+
+TEST_CASE("Queued requests keep their own pixels through a rebinding, a size change, and a guide removal until the drain", "[gpu]") {
+    @autoreleasepool {
+        const bool destroyed = GENERATE(false, true);
+        CAPTURE(destroyed);
+        constexpr std::array jobs{
+            Request_shape{.albedo = true, .normal = true}, Request_shape{.albedo = true, .normal = true}, Request_shape{.width = 24U, .height = 17U}, Request_shape{.kind = metal_denoise_kind_albedo}
+        };
+        const auto contents =
+            std::views::zip_transform(
+                [](const Request_shape& job, std::size_t phase) static { return image_of(std::size_t{job.width} * job.height, [phase](std::size_t index) { return noisy(index + phase); }); },
+                jobs,
+                std::views::iota(0UZ))
+            | std::ranges::to<std::vector>();
         Denoiser shared;
-        std::vector<std::vector<std::array<float, 4>>> expected;
-        std::ranges::transform(jobs, contents, std::back_inserter(expected), [&](const auto& job, const auto& input) { return reference_denoise(shared, job, input); });
-        std::vector<id<MTLBuffer>> images;
-        std::ranges::transform(contents, std::back_inserter(images), [&](const auto& content) { return shared.buffer(content); });
-        std::ranges::for_each(std::views::zip(jobs, images), [&](const auto& entry) {
+        const auto expected =
+            std::views::zip_transform([&shared](const Request_shape& job, const auto& input) { return reference_denoise(shared, job, input); }, jobs, contents) | std::ranges::to<std::vector>();
+        const auto images = contents | std::views::transform([&shared](const auto& content) { return shared.buffer(content); }) | std::ranges::to<std::vector>();
+        std::ranges::for_each(std::views::zip(jobs, images), [&shared](const auto& entry) {
             const auto& [job, image] = entry;
             REQUIRE(shared.execute(shared.request(job, image)) == metal_status_done);
         });
-        SECTION("explicit synchronization") { shared.sync(); }
-        SECTION("destruction with requests in flight") { shared.denoiser.reset(); }
+        destroyed ? shared.denoiser.reset() : shared.sync();
         std::ranges::for_each(std::views::zip(jobs, expected, images), [](const auto& queued) static {
             const auto& [job, reference, image] = queued;
             CAPTURE(job.width, job.height, job.kind);

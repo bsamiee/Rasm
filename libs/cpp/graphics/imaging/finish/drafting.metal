@@ -18,9 +18,9 @@ inline auto surface_delta(const metal::texture2d<float, metal::access::read> pos
     const float4 prev = clamped(positions, int2(pixel) - step);
     const float3 forward = next.xyz - center;
     const float3 backward = center - prev.xyz;
-    const float fwd = next.w > 0.0F && metal::all(metal::isfinite(forward)) ? metal::length_squared(forward) : INFINITY;
-    const float bwd = prev.w > 0.0F && metal::all(metal::isfinite(backward)) ? metal::length_squared(backward) : INFINITY;
-    return metal::isfinite(metal::min(fwd, bwd)) ? (fwd <= bwd ? forward : backward) : float3(0.0F);
+    const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
+    const float2 lengths = metal::select(float2(INFINITY), squared, float2(next.w, prev.w) > 0.0F && squared > 0.0F);
+    return metal::isfinite(metal::min(lengths.x, lengths.y)) ? (lengths.x <= lengths.y ? forward : backward) : float3(0.0F);
 }
 
 inline auto derived_normal(const float3 dx, const float3 dy) -> float3 {

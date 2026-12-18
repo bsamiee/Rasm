@@ -122,29 +122,59 @@ TEST_CASE("Gradient noise of every rank stays within its declared peak and slope
     CHECK(highest - lowest >= peak / 8.0);
 }
 
-TEST_CASE("At lattice points the terrain depends only on offset and fractional octave weight", "[gpu][shading][noise]") {
-    const auto [kind, offset, expected] = GENERATE(table<metal_fractal_code, float, double>(
-        {{metal_fractal_code_fbm, 0, 0.5},
-            {metal_fractal_code_multifractal, 0, 1.0},
-            {metal_fractal_code_hetero_terrain, 0.5F, 0.5 * 1.25 * 1.0625},
-            {metal_fractal_code_hybrid_multifractal, 0.5F, 0.5 + 0.125 + 0.125 * 0.0625},
-            {metal_fractal_code_ridged_multifractal, 0.5F, 0.25 + 0.5 * 0.25 * 0.25}}));
-    CAPTURE(kind, offset);
-    const auto inputs = std::views::iota(1, 5)
-                        | std::views::transform([&](int rank) {
-                              return std::views::iota(-4, 5) | std::views::transform([&, rank](int x) {
-                                  return noise_input(rank,
-                                      metal_noise_basis_code_perlin,
-                                      {.detail = 1.5F, .roughness = 0.5F, .lacunarity = 2},
-                                      {.fractal = kind, .offset = offset, .gain = 1},
-                                      {},
-                                      {float(x), float(1 - x), float(2 * x), float(x - 3)});
-                              });
-                          })
-                        | std::views::join
+TEST_CASE("Octaves sampling one point fold each terrain into its closed form in that point's noise", "[gpu][shading][noise]") {
+    const auto [kind, fractal_offset, fractal_gain, terrain] = GENERATE(table<metal_fractal_code, float, float, double (*)(double, double, double)>(
+        {{metal_fractal_code_fbm, 0.25F, 1.5F, [](double level, double, double) { return 0.5 + (0.5 * level); }},
+            {metal_fractal_code_multifractal,
+                0.25F,
+                1.5F,
+                [](double level, double offset, double) {
+                    const double signal = level + offset;
+                    return (1 + signal) * (1 + (signal / 2)) * (1 + (signal / 8));
+                }},
+            {metal_fractal_code_hetero_terrain,
+                0.5F,
+                1.5F,
+                [](double level, double offset, double) {
+                    const double signal = level + offset;
+                    return signal * (1 + (signal / 2)) * (1 + (signal / 8));
+                }},
+            {metal_fractal_code_hybrid_multifractal,
+                1.5F,
+                2.0F,
+                [](double level, double offset, double gain) {
+                    const double signal = level + offset;
+                    const double first = std::min(gain * signal, 1.0);
+                    const double second = std::min(gain * first * signal / 2, 1.0);
+                    return signal + (gain * signal > 0.001 ? (first * signal / 2) + (gain * first * signal / 2 > 0.001 ? second * signal / 8 : 0.0) : 0.0);
+                }},
+            {metal_fractal_code_ridged_multifractal, 1.0F, 2.0F, [](double level, double offset, double gain) {
+                 const double ridge = (offset - std::abs(level)) * (offset - std::abs(level));
+                 return ridge + (std::clamp(gain * ridge, 0.0, 1.0) * ridge / 2);
+             }}}));
+    CAPTURE(kind, fractal_offset, fractal_gain);
+    const auto sampled = [](metal_octaves_parameters octaves, metal_perlin_parameters perlin) static {
+        const auto inputs =
+            std::views::iota(1, 5)
+            | std::views::transform([=](int rank) {
+                  return std::views::iota(-4, 5) | std::views::transform([=](int step) {
+                      const auto at = float(step);
+                      return noise_input(rank, metal_noise_basis_code_perlin, octaves, perlin, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
+                  });
+              })
+            | std::views::join
+            | std::ranges::to<std::vector>();
+        return probe<float>("noise_probe", inputs.size(), inputs);
+    };
+    const auto levels = sampled(single_octave, {.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0})
+                        | std::views::transform([](float value) static { return (2.0 * double(value)) - 1.0; })
                         | std::ranges::to<std::vector>();
-    const auto result = probe<float>("noise_probe", inputs.size(), inputs);
-    CHECK_THAT(result, Catch::Matchers::RangeEquals(std::views::repeat(expected, inputs.size()), test::Tolerance{1e-6}));
+    const auto terrains = sampled({.detail = 1.5F, .roughness = 0.5F, .lacunarity = 1}, {.fractal = kind, .offset = fractal_offset, .gain = fractal_gain});
+    REQUIRE(std::ranges::any_of(levels, [](double level) static { return level < 0; }));
+    REQUIRE(std::ranges::any_of(levels, [](double level) static { return level > 0; }));
+    CHECK_THAT(terrains,
+        Catch::Matchers::RangeEquals(
+            levels | std::views::transform([&](double level) { return terrain(level, double(fractal_offset), double(fractal_gain)); }), test::Tolerance{.absolute = 2e-6, .relative = 2e-6}));
 }
 
 TEST_CASE("Unjittered Voronoi distances and cell radii follow the unit lattice", "[gpu][shading][noise]") {

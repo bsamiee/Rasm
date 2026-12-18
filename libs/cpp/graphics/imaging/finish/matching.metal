@@ -16,6 +16,7 @@ constexpr constant uint match_zones = 5U;
 constexpr constant float match_zone_centers[match_zones] = {0.14F, 0.32F, 0.50F, 0.68F, 0.86F};
 constexpr constant float match_zone_sigma = 0.16F;
 constexpr constant float match_fixed_scale = 65536.0F;
+constexpr constant uint match_moments = 2U + 3U * match_zones;
 
 inline auto wrap_pi(const float angle) -> float { return angle - math_tau * metal::round(angle / math_tau); }
 
@@ -23,18 +24,6 @@ inline auto soft_sdr(const float3 rgb) -> float3 {
     const float3 positive = metal::max(rgb, 0.0F);
     const float peak = metal::max3(positive.r, positive.g, positive.b);
     return peak > 1.0F ? positive / peak : positive;
-}
-
-inline auto reduce_float4(threadgroup float4* const scratch, const uint index, const float4 value) -> float4 {
-    scratch[index] = value;
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto folded = [&](const auto& self, const uint stride) -> uint {
-        each(0U, uint(index < stride), 1U, [&](const uint) { scratch[index] += scratch[index + stride]; });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return stride > 1U ? self(self, stride >> 1U) : 0U;
-    };
-    static_cast<void>(folded(folded, 128U));
-    return scratch[0];
 }
 
 inline auto zone_weight(const float lightness, const uint zone) -> float {
@@ -118,6 +107,14 @@ inline auto oklab_gamut_clip(const float3 lab) -> float3 {
     return inside ? raw : clipped();
 }
 
+template <typename Term>
+[[gnu::always_inline]] inline auto summed(const uint count, const Term term) -> decltype(term(0U)) {
+    const auto fold = [&](const auto& self, const uint index, const decltype(term(0U)) held) -> decltype(term(0U)) { return index < count ? self(self, index + 1U, held + term(index)) : held; };
+    return fold(fold, 0U, decltype(term(0U))(0.0F));
+}
+
+inline auto circular(const uint bin, const int offset) -> uint { return uint((int(bin) + offset + int(match_bins)) % int(match_bins)); }
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -125,117 +122,104 @@ inline auto oklab_gamut_clip(const float3 lab) -> float3 {
 [[kernel, max_total_threads_per_threadgroup(256)]] void match_statistics(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> reference [[texture(2)]],
-    const uint2 tile [[threadgroup_position_in_grid]],
     const uint index [[thread_index_in_threadgroup]]) {
     constexpr uint samples_per_thread = 64U;
     threadgroup metal::atomic_uint l_hist[2U * match_bins];
     threadgroup metal::atomic_uint h_weight[2U * match_bins];
     threadgroup metal::atomic_uint h_chroma[2U * match_bins];
-    threadgroup float4 scratch[256];
-    threadgroup float4 zone_rows[30];
-    threadgroup float4 global_rows[3];
-    each(0U, uint(tile.x == 0U && tile.y == 0U), 1U, [&](const uint) {
-        each(index, 2U * match_bins, 256U, [&](const uint slot) {
-            metal::atomic_store_explicit(&l_hist[slot], 0U, metal::memory_order_relaxed);
-            metal::atomic_store_explicit(&h_weight[slot], 0U, metal::memory_order_relaxed);
-            metal::atomic_store_explicit(&h_chroma[slot], 0U, metal::memory_order_relaxed);
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const auto measure = [&](const metal::texture2d<float, metal::access::read> image, const uint side) {
-            const uint2 extent = texture_extent(image);
-            const uint2 limit = extent - 1U;
-            const float2 size = float2(extent);
-            const uint base = side * match_bins;
-            float4 zm[match_zones];
-            float4 zc[match_zones];
-            float4 zl[match_zones];
-            each(0U, match_zones, 1U, [&](const uint z) {
-                zm[z] = float4(0.0F);
-                zc[z] = float4(0.0F);
-                zl[z] = float4(0.0F);
-            });
-            float4 g_lc(0.0F);
-            float4 g_ab(0.0F);
-            each(0U, samples_per_thread, 1U, [&](const uint s) {
-                const uint id = index * samples_per_thread + s;
-                const float2 uv = metal::fract(0.5F + float(id) * match_r2_step);
-                const uint2 at = metal::min(uint2(uv * size), limit);
-                const float4 texel = image.read(at);
-                const bool valid = texel.a > 0.0F && present(texel);
-                const float3 rgb = valid ? soft_sdr(unpremultiply_translucent(texel).rgb) : float3(0.0F);
-                const float3 lab = valid ? rgb_to_oklab(rgb) : float3(0.0F);
-                const float l = metal::saturate(lab.x);
-                const float2 ab = lab.yz;
-                const float chroma = metal::length(ab);
-                const uint l_bin = metal::min(uint(l * float(match_bins - 1U) + 0.5F), match_bins - 1U);
-                static_cast<void>(valid ? metal::atomic_fetch_add_explicit(&l_hist[base + l_bin], 1U, metal::memory_order_relaxed) : 0U);
-                const float hue_norm = metal::fract(metal::precise::atan2(ab.y, ab.x) / math_tau);
-                const uint h_bin = metal::min(uint(hue_norm * float(match_bins)), match_bins - 1U);
-                const float cw = valid ? smootherstep(0.015F, 0.055F, chroma) : 0.0F;
-                const uint cw_u = uint(cw * match_fixed_scale + 0.5F);
-                const uint cc_u = uint(cw * metal::min(chroma, 0.5F) * match_fixed_scale + 0.5F);
-                static_cast<void>(cw_u > 0U ? metal::atomic_fetch_add_explicit(&h_weight[base + h_bin], cw_u, metal::memory_order_relaxed) : 0U);
-                static_cast<void>(cc_u > 0U ? metal::atomic_fetch_add_explicit(&h_chroma[base + h_bin], cc_u, metal::memory_order_relaxed) : 0U);
-                const float low_gate = metal::fast::exp(-(chroma / 0.085F) * (chroma / 0.085F));
-                each(0U, match_zones, 1U, [&](const uint z) {
-                    const float w = valid ? zone_weight(l, z) : 0.0F;
-                    const float wl = w * low_gate;
-                    zm[z] += float4(ab * w, w, l * w);
-                    zc[z] += float4(ab.x * ab.x * w, ab.x * ab.y * w, ab.y * ab.y * w, 0.0F);
-                    zl[z] += float4(ab * wl, wl, 0.0F);
-                });
-                g_lc += valid ? float4(l, l * l, chroma, 1.0F) : float4(0.0F);
-                g_ab += valid ? float4(ab, 0.0F, 0.0F) : float4(0.0F);
-            });
-            const float4 g_lc_sum = reduce_float4(scratch, index, g_lc);
-            const float4 g_ab_sum = reduce_float4(scratch, index, g_ab);
-            const float count = metal::max(g_lc_sum.w, 1.0F);
-            const float mean_l = g_lc_sum.x / count;
-            const float std_l = metal::sqrt(metal::max(g_lc_sum.y / count - mean_l * mean_l, 0.0F));
-            each(0U, uint(index == 0U), 1U, [&](const uint) {
-                global_rows[side] = float4(mean_l, std_l, g_lc_sum.z / count, g_lc_sum.w);
-                global_rows[2] = side == 0U ? float4(g_ab_sum.xy / count, 0.0F, 0.0F) : float4(global_rows[2].xy, g_ab_sum.xy / count);
-            });
-            each(0U, match_zones, 1U, [&](const uint z) {
-                const float4 sm = reduce_float4(scratch, index, zm[z]);
-                const float4 sc = reduce_float4(scratch, index, zc[z]);
-                const float4 sl = reduce_float4(scratch, index, zl[z]);
-                each(0U, uint(index == 0U), 1U, [&](const uint) {
-                    const float w = metal::max(sm.z, 1e-6F);
-                    const float2 mean_ab = sm.xy / w;
-                    const float3 cov = float3(metal::max(sc.x / w - mean_ab.x * mean_ab.x, 0.0F), sc.y / w - mean_ab.x * mean_ab.y, metal::max(sc.z / w - mean_ab.y * mean_ab.y, 0.0F));
-                    const float wl = metal::max(sl.z, 1e-6F);
-                    const uint dst = side * 15U + z * 3U;
-                    zone_rows[dst + 0U] = float4(mean_ab, sm.z / count, sm.w / w);
-                    zone_rows[dst + 1U] = float4(cov, 0.0F);
-                    zone_rows[dst + 2U] = float4(sl.xy / wl, sl.z / count, 0.0F);
-                });
+    threadgroup metal::atomic_float moments[2U * match_moments * 4U];
+    each(index, 2U * match_bins, 256U, [&](const uint slot) {
+        metal::atomic_store_explicit(&l_hist[slot], 0U, metal::memory_order_relaxed);
+        metal::atomic_store_explicit(&h_weight[slot], 0U, metal::memory_order_relaxed);
+        metal::atomic_store_explicit(&h_chroma[slot], 0U, metal::memory_order_relaxed);
+    });
+    each(index, 2U * match_moments * 4U, 256U, [&](const uint slot) { metal::atomic_store_explicit(&moments[slot], 0.0F, metal::memory_order_relaxed); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto measure = [&](const metal::texture2d<float, metal::access::read> image, const uint side) __attribute__((always_inline)) {
+        const uint2 extent = texture_extent(image);
+        const uint base = side * match_bins;
+        const auto deposit = [&](const uint slot, const float4 value) __attribute__((always_inline)) {
+            const float4 lanes = metal::simd_sum(value);
+            each(0U, 4U * uint(metal::simd_is_first()), 1U, [&](const uint channel) {
+                metal::atomic_fetch_add_explicit(&moments[(side * match_moments + slot) * 4U + channel], lanes[channel], metal::memory_order_relaxed);
             });
         };
-        measure(source, 0U);
-        measure(reference, 1U);
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const float src_total = metal::max(global_rows[0].w, 1.0F);
-        const float ref_total = metal::max(global_rows[1].w, 1.0F);
-        each(index, match_bins, 256U, [&](const uint bin) {
-            const float sl = float(metal::atomic_load_explicit(&l_hist[bin], metal::memory_order_relaxed)) / src_total;
-            const float rl = float(metal::atomic_load_explicit(&l_hist[match_bins + bin], metal::memory_order_relaxed)) / ref_total;
-            output.write(float4(sl, rl, global_rows[0].w, global_rows[1].w), uint2(bin, 0U));
-            const float sw = float(metal::atomic_load_explicit(&h_weight[bin], metal::memory_order_relaxed)) / (match_fixed_scale * src_total);
-            const float sc = float(metal::atomic_load_explicit(&h_chroma[bin], metal::memory_order_relaxed)) / (match_fixed_scale * src_total);
-            const float rw = float(metal::atomic_load_explicit(&h_weight[match_bins + bin], metal::memory_order_relaxed)) / (match_fixed_scale * ref_total);
-            const float rc = float(metal::atomic_load_explicit(&h_chroma[match_bins + bin], metal::memory_order_relaxed)) / (match_fixed_scale * ref_total);
-            output.write(float4(sw, sc, rw, rc), uint2(bin, 1U));
-            output.write(bin < 30U ? zone_rows[bin] : float4(0.0F), uint2(bin, 2U));
-            output.write(bin < 3U ? global_rows[bin] : float4(0.0F), uint2(bin, 3U));
+        each(0U, samples_per_thread, 1U, [&](const uint s) {
+            const float2 uv = metal::fract(0.5F + float(index * samples_per_thread + s) * match_r2_step);
+            const float4 texel = image.read(metal::min(uint2(uv * float2(extent)), extent - 1U));
+            const bool valid = texel.a > 0.0F && present(texel);
+            const float3 lab = valid ? rgb_to_oklab(soft_sdr(unpremultiply_translucent(texel).rgb)) : float3(0.0F);
+            const float l = metal::saturate(lab.x);
+            const float2 ab = lab.yz;
+            const float chroma = metal::length(ab);
+            const uint l_bin = metal::min(uint(l * float(match_bins - 1U) + 0.5F), match_bins - 1U);
+            static_cast<void>(valid ? metal::atomic_fetch_add_explicit(&l_hist[base + l_bin], 1U, metal::memory_order_relaxed) : 0U);
+            const float hue_norm = metal::fract(metal::precise::atan2(ab.y, ab.x) / math_tau);
+            const uint h_bin = metal::min(uint(hue_norm * float(match_bins)), match_bins - 1U);
+            const float cw = valid ? smootherstep(0.015F, 0.055F, chroma) : 0.0F;
+            const uint cw_u = uint(cw * match_fixed_scale + 0.5F);
+            const uint cc_u = uint(cw * metal::min(chroma, 0.5F) * match_fixed_scale + 0.5F);
+            static_cast<void>(cw_u > 0U ? metal::atomic_fetch_add_explicit(&h_weight[base + h_bin], cw_u, metal::memory_order_relaxed) : 0U);
+            static_cast<void>(cc_u > 0U ? metal::atomic_fetch_add_explicit(&h_chroma[base + h_bin], cc_u, metal::memory_order_relaxed) : 0U);
+            const float gate = float(valid);
+            const float low_gate = metal::fast::exp(-(chroma / 0.085F) * (chroma / 0.085F));
+            deposit(0U, gate * float4(l, l * l, chroma, 1.0F));
+            deposit(1U, gate * float4(ab, 0.0F, 0.0F));
+            each(0U, match_zones, 1U, [&](const uint z) {
+                const float w = gate * zone_weight(l, z);
+                deposit(2U + 3U * z, w * float4(ab, 1.0F, l));
+                deposit(3U + 3U * z, w * float4(ab.x * ab.x, ab.x * ab.y, ab.y * ab.y, 0.0F));
+                deposit(4U + 3U * z, w * low_gate * float4(ab, 1.0F, 0.0F));
+            });
         });
+    };
+    measure(source, 0U);
+    measure(reference, 1U);
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto sum_of = [&](const uint side, const uint slot) __attribute__((always_inline)) {
+        const auto channel = [&](const uint at) __attribute__((always_inline)) { return metal::atomic_load_explicit(&moments[(side * match_moments + slot) * 4U + at], metal::memory_order_relaxed); };
+        return float4(channel(0U), channel(1U), channel(2U), channel(3U));
+    };
+    const auto count_of = [&](const uint side) __attribute__((always_inline)) { return metal::max(sum_of(side, 0U).w, 1.0F); };
+    const auto global_row = [&](const uint row) -> float4 {
+        const auto measured = [&] {
+            const float4 sums = sum_of(row, 0U);
+            const float mean = sums.x / count_of(row);
+            return float4(mean, metal::sqrt(metal::max(sums.y / count_of(row) - mean * mean, 0.0F)), sums.z / count_of(row), sums.w);
+        };
+        const auto mean_ab = [&](const uint side) __attribute__((always_inline)) { return sum_of(side, 1U).xy / count_of(side); };
+        return row < 2U ? measured() : float4(mean_ab(0U), mean_ab(1U));
+    };
+    const auto zone_row = [&](const uint row) -> float4 {
+        const uint side = row / 15U;
+        const uint zone = row % 15U / 3U;
+        const float4 weighted = sum_of(side, 2U + 3U * zone);
+        const float w = metal::max(weighted.z, 1e-6F);
+        const float2 mean_ab = weighted.xy / w;
+        const auto spread = [&] {
+            const float4 squares = sum_of(side, 3U + 3U * zone) / w;
+            return float4(metal::max(squares.x - mean_ab.x * mean_ab.x, 0.0F), squares.y - mean_ab.x * mean_ab.y, metal::max(squares.z - mean_ab.y * mean_ab.y, 0.0F), 0.0F);
+        };
+        const auto neutral = [&] {
+            const float4 gated = sum_of(side, 4U + 3U * zone);
+            return float4(gated.xy / metal::max(gated.z, 1e-6F), gated.z / count_of(side), 0.0F);
+        };
+        return row % 3U == 0U ? float4(mean_ab, weighted.z / count_of(side), weighted.w / w) : row % 3U == 1U ? spread() : neutral();
+    };
+    each(index, match_bins, 256U, [&](const uint bin) {
+        const float2 totals(count_of(0U), count_of(1U));
+        const auto histogram = [&](threadgroup metal::atomic_uint* const bins, const uint side)
+                                   __attribute__((always_inline)) { return float(metal::atomic_load_explicit(&bins[side * match_bins + bin], metal::memory_order_relaxed)); };
+        output.write(float4(histogram(l_hist, 0U) / totals.x, histogram(l_hist, 1U) / totals.y, sum_of(0U, 0U).w, sum_of(1U, 0U).w), uint2(bin, 0U));
+        output.write(
+            float4(histogram(h_weight, 0U) / totals.x, histogram(h_chroma, 0U) / totals.x, histogram(h_weight, 1U) / totals.y, histogram(h_chroma, 1U) / totals.y) / match_fixed_scale, uint2(bin, 1U));
+        output.write(bin < 2U * 3U * match_zones ? zone_row(bin) : float4(0.0F), uint2(bin, 2U));
+        output.write(bin < 3U ? global_row(bin) : float4(0.0F), uint2(bin, 3U));
     });
 }
 
-[[kernel, max_total_threads_per_threadgroup(256)]] void match_solve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> stats [[texture(1)]],
-    const uint2 tile [[threadgroup_position_in_grid]],
-    const uint index [[thread_index_in_threadgroup]]) {
+[[kernel, max_total_threads_per_threadgroup(256)]] void match_solve(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> stats [[texture(1)]], const uint index [[thread_index_in_threadgroup]]) {
     threadgroup float src_cdf[match_bins];
     threadgroup float ref_cdf[match_bins];
     threadgroup float raw_tone[match_bins];
@@ -249,177 +233,115 @@ inline auto oklab_gamut_clip(const float3 lab) -> float3 {
     threadgroup float raw_sh[match_bins];
     threadgroup float2 zone_delta[match_zones];
     threadgroup float3 zone_mat[match_zones];
-    threadgroup float shared_meta[4];
-    each(0U, uint(tile.x == 0U && tile.y == 0U), 1U, [&](const uint) {
-        const float4 src_global = stats.read(uint2(0U, 3U));
-        const float4 ref_global = stats.read(uint2(1U, 3U));
-        const bool valid = src_global.w >= 1.0F && ref_global.w >= 1.0F;
-        each(index, match_bins, 256U, [&](const uint bin) {
-            const float4 h = stats.read(uint2(bin, 1U));
-            src_hw[bin] = h.x;
-            src_hc[bin] = h.y;
-            ref_hw[bin] = h.z;
-            ref_hc[bin] = h.w;
+    threadgroup float2 damping;
+    const bool valid = stats.read(uint2(0U, 3U)).w >= 1.0F && stats.read(uint2(1U, 3U)).w >= 1.0F;
+    each(index, match_bins, 256U, [&](const uint bin) {
+        const float4 h = stats.read(uint2(bin, 1U));
+        src_hw[bin] = h.x;
+        src_hc[bin] = h.y;
+        ref_hw[bin] = h.z;
+        ref_hc[bin] = h.w;
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(0U, uint(index == 0U), 1U, [&](const uint) {
+        constexpr float floor_mass = 0.08F / float(match_bins);
+        const auto build_cdf = [&](const auto& self, const uint bin, const float2 acc) -> float2 {
+            const float4 row = stats.read(uint2(bin, 0U));
+            const float2 next = acc + float2(row.x, row.y) + floor_mass;
+            src_cdf[bin] = next.x;
+            ref_cdf[bin] = next.y;
+            return bin + 1U < match_bins ? self(self, bin + 1U, next) : next;
+        };
+        const float2 totals = build_cdf(build_cdf, 0U, float2(0.0F));
+        each(0U, match_bins, 1U, [&](const uint bin) {
+            src_cdf[bin] = safe_div(src_cdf[bin], totals.x, float(bin + 1U) / float(match_bins));
+            ref_cdf[bin] = safe_div(ref_cdf[bin], totals.y, float(bin + 1U) / float(match_bins));
         });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each(0U, uint(index == 0U), 1U, [&](const uint) {
-            constexpr float floor_mass = 0.08F / float(match_bins);
-            const auto build_cdf = [&](const auto& self, const uint bin, const float2 acc) -> float2 {
-                const float4 row = stats.read(uint2(bin, 0U));
-                const float2 next = acc + float2(row.x, row.y) + floor_mass;
-                src_cdf[bin] = next.x;
-                ref_cdf[bin] = next.y;
-                return bin + 1U < match_bins ? self(self, bin + 1U, next) : next;
-            };
-            const float2 totals = build_cdf(build_cdf, 0U, float2(0.0F));
-            each(0U, match_bins, 1U, [&](const uint bin) {
-                src_cdf[bin] = safe_div(src_cdf[bin], totals.x, float(bin + 1U) / float(match_bins));
-                ref_cdf[bin] = safe_div(ref_cdf[bin], totals.y, float(bin + 1U) / float(match_bins));
+        const auto divergence = [&](const float probability) __attribute__((always_inline)) { return metal::abs(inv_cdf(src_cdf, probability) - inv_cdf(ref_cdf, probability)); };
+        const float l_div = divergence(0.50F) + 0.5F * (divergence(0.05F) + divergence(0.95F));
+        const float tone_damp = valid ? 1.0F / (1.0F + 2.0F * l_div * l_div) : 0.0F;
+        const float2 hue_totals = summed(match_bins, [&](const uint bin) { return float2(src_hw[bin], ref_hw[bin]); });
+        const float overlap = summed(match_bins, [&](const uint bin) {
+            const float3 smoothed = summed(13U, [&](const uint tap) {
+                const int d = int(tap) - 6;
+                return metal::fast::exp(-0.5F * float(d * d) / 9.0F) * float3(src_hw[circular(bin, d)], ref_hw[circular(bin, d)], 1.0F);
             });
-            const float src_p05 = inv_cdf(src_cdf, 0.05F);
-            const float src_p50 = inv_cdf(src_cdf, 0.50F);
-            const float src_p95 = inv_cdf(src_cdf, 0.95F);
-            const float ref_p05 = inv_cdf(ref_cdf, 0.05F);
-            const float ref_p50 = inv_cdf(ref_cdf, 0.50F);
-            const float ref_p95 = inv_cdf(ref_cdf, 0.95F);
-            const float l_div = metal::abs(src_p50 - ref_p50) + 0.5F * (metal::abs(src_p05 - ref_p05) + metal::abs(src_p95 - ref_p95));
-            const float tone_damp = valid ? 1.0F / (1.0F + 2.0F * l_div * l_div) : 0.0F;
-            float src_h_tot = 0.0F;
-            float ref_h_tot = 0.0F;
-            each(0U, match_bins, 1U, [&](const uint bin) {
-                src_h_tot += src_hw[bin];
-                ref_h_tot += ref_hw[bin];
-            });
-            float overlap = 0.0F;
-            each(0U, match_bins, 1U, [&](const uint bin) {
-                float s_sm = 0.0F;
-                float r_sm = 0.0F;
-                float k_tot = 0.0F;
-                each(0U, 13U, 1U, [&](const uint tap) {
-                    const int d = int(tap) - 6;
-                    const uint j = uint((int(bin) + d + int(match_bins)) % int(match_bins));
-                    const float k = metal::fast::exp(-0.5F * float(d * d) / 9.0F);
-                    s_sm += k * src_hw[j];
-                    r_sm += k * ref_hw[j];
-                    k_tot += k;
-                });
-                const float ps = safe_div(s_sm / k_tot, src_h_tot);
-                const float pr = safe_div(r_sm / k_tot, ref_h_tot);
-                overlap += metal::sqrt(metal::max(ps * pr, 0.0F));
-            });
-            const bool chromatic = src_h_tot > 0.015F && ref_h_tot > 0.015F;
-            const float color_damp = valid ? metal::mix(0.50F, 1.0F, smootherstep(0.18F, 0.72F, chromatic ? overlap : 0.25F)) : 0.0F;
-            shared_meta[0] = tone_damp;
-            shared_meta[1] = color_damp;
-            shared_meta[2] = float(valid);
-            shared_meta[3] = overlap;
-            each(0U, match_bins, 1U, [&](const uint bin) {
-                const float l = float(bin) / float(match_bins - 1U);
-                const float mapped = valid ? inv_cdf(ref_cdf, src_cdf[bin]) : l;
-                const float black_fade = smootherstep(0.0F, 0.18F, l);
-                const float white_fade = 1.0F - smootherstep(0.84F, 1.0F, l);
-                const float raw_delta = mapped - l;
-                const float black_cap = 0.055F * smootherstep(0.0F, 0.24F, l);
-                const float limited = l < 0.24F && raw_delta > black_cap ? black_cap : raw_delta;
-                const float anchor = metal::mix(0.28F, 1.0F, black_fade * white_fade);
-                const float target = bin == 0U ? 0.0F : bin == match_bins - 1U ? 1.0F : metal::saturate(l + limited * tone_damp * anchor);
-                raw_tone[bin] = target;
-            });
-            constexpr float step_unit = 1.0F / float(match_bins - 1U);
-            bounded_tone[0] = 0.0F;
-            const auto integrate = [&](const auto& self, const uint bin, const float acc) -> float {
-                const float delta = metal::clamp(raw_tone[bin] - raw_tone[bin - 1U], 0.62F * step_unit, 1.60F * step_unit);
-                const float next = acc + delta;
-                bounded_tone[bin] = next;
-                return bin + 1U < match_bins ? self(self, bin + 1U, next) : next;
-            };
-            const float span = integrate(integrate, 1U, 0.0F);
-            each(0U, match_bins, 1U, [&](const uint bin) { bounded_tone[bin] = safe_div(bounded_tone[bin], span, float(bin) * step_unit); });
-            final_tone[0] = 0.0F;
-            final_tone[match_bins - 1U] = 1.0F;
-            each(1U, match_bins - 1U, 1U, [&](const uint bin) {
-                const auto smooth = [&](const auto& self, const uint tap, const float2 total) -> float {
-                    const int d = int(tap) - 4;
-                    const uint j = uint(metal::clamp(int(bin) + d, 0, int(match_bins) - 1));
-                    const float k = metal::fast::exp(-0.5F * float(d * d) / 3.24F);
-                    const float2 next = total + k * float2(bounded_tone[j], 1.0F);
-                    return tap < 8U ? self(self, tap + 1U, next) : next.x / next.y;
-                };
-                final_tone[bin] = smooth(smooth, 0U, float2(0.0F));
-            });
+            const float2 shares = safe_div(smoothed.xy / smoothed.z, hue_totals);
+            return metal::sqrt(metal::max(shares.x * shares.y, 0.0F));
         });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const float tone_damp = shared_meta[0];
-        const float color_damp = shared_meta[1];
-        each(index, match_zones, 256U, [&](const uint z) {
-            const float4 s_m = stats.read(uint2(z * 3U + 0U, 2U));
-            const float4 s_c = stats.read(uint2(z * 3U + 1U, 2U));
-            const float4 s_l = stats.read(uint2(z * 3U + 2U, 2U));
-            const float4 r_m = stats.read(uint2(15U + z * 3U + 0U, 2U));
-            const float4 r_c = stats.read(uint2(15U + z * 3U + 1U, 2U));
-            const float4 r_l = stats.read(uint2(15U + z * 3U + 2U, 2U));
-            const float support = smootherstep(0.015F, 0.075F, s_m.z) * smootherstep(0.015F, 0.075F, r_m.z);
-            const float2 raw_shift = 0.70F * (r_l.xy - s_l.xy) + 0.30F * (r_m.xy - s_m.xy);
-            zone_delta[z] = soft_cap_2d(raw_shift, 0.065F * color_damp) * support;
-            const float3 mk = valid ? monge_kantorovich_2d(s_c.xyz, r_c.xyz) : float3(1.0F, 0.0F, 1.0F);
-            const float blend = 0.80F * color_damp * support;
-            zone_mat[z] = metal::mix(float3(1.0F, 0.0F, 1.0F), mk, blend);
-        });
-        each(index, match_bins, 256U, [&](const uint bin) {
-            const float h_i = (float(bin) + 0.5F) / float(match_bins) * math_tau;
-            float sum_sin = 0.0F;
-            float sum_cos = 0.0F;
-            float sum_w = 0.0F;
-            float sum_rc = 0.0F;
-            each(0U, match_bins, 1U, [&](const uint j) {
-                const float h_j = (float(j) + 0.5F) / float(match_bins) * math_tau;
-                const float diff = wrap_pi(h_j - h_i);
-                const float k = metal::fast::exp(-0.5F * (diff / 0.38F) * (diff / 0.38F)) * ref_hw[j];
-                sum_sin += k * metal::sin(diff);
-                sum_cos += k * metal::cos(diff);
-                sum_w += k;
-                sum_rc += k * safe_div(ref_hc[j], ref_hw[j]);
-            });
-            const float support = smootherstep(0.002F, 0.025F, sum_w);
-            const float raw_shift = sum_w > 1e-6F ? metal::precise::atan2(sum_sin, metal::max(sum_cos, 1e-6F)) : 0.0F;
-            const float max_rot = 0.20F * color_damp * support;
-            const float abs_shift = metal::abs(raw_shift);
-            raw_dh[bin] = valid ? metal::copysign(max_rot > 0.0F ? max_rot * abs_shift / (max_rot + abs_shift) : 0.0F, raw_shift) : 0.0F;
-            const float src_c = safe_div(src_hc[bin], src_hw[bin], 0.04F);
-            const float ref_c = safe_div(sum_rc, sum_w, src_c);
-            const float ratio = metal::clamp(safe_div(ref_c, metal::max(src_c, 0.025F), 1.0F), 0.72F, 1.32F);
-            raw_sh[bin] = valid ? metal::mix(1.0F, ratio, 0.55F * color_damp * support) : 1.0F;
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each(index, match_bins, 256U, [&](const uint bin) {
+        const bool chromatic = metal::all(hue_totals > 0.015F);
+        damping = float2(tone_damp, valid ? metal::mix(0.50F, 1.0F, smootherstep(0.18F, 0.72F, chromatic ? overlap : 0.25F)) : 0.0F);
+        each(0U, match_bins, 1U, [&](const uint bin) {
             const float l = float(bin) / float(match_bins - 1U);
-            float2 d_ab(0.0F);
-            float3 mat(0.0F);
-            float w_tot = 0.0F;
-            each(0U, match_zones, 1U, [&](const uint z) {
-                const float w = zone_weight(l, z);
-                d_ab += zone_delta[z] * w;
-                mat += zone_mat[z] * w;
-                w_tot += w;
-            });
-            const float end_taper = metal::fast::powr(metal::max(metal::sin(M_PI_F * l), 0.0F), 0.65F);
-            d_ab = safe_div(d_ab, float2(w_tot)) * end_taper;
-            mat = w_tot > 0.0F ? mat / w_tot : float3(1.0F, 0.0F, 1.0F);
-            float dh_sm = 0.0F;
-            float sh_sm = 0.0F;
-            float k_tot = 0.0F;
-            each(0U, 17U, 1U, [&](const uint tap) {
-                const int d = int(tap) - 8;
-                const uint j = uint((int(bin) + d + int(match_bins)) % int(match_bins));
-                const float k = metal::fast::exp(-0.5F * float(d * d) / 14.0F);
-                dh_sm += k * raw_dh[j];
-                sh_sm += k * raw_sh[j];
-                k_tot += k;
-            });
-            output.write(float4(final_tone[bin], d_ab.x, d_ab.y, tone_damp), uint2(bin, 0U));
-            output.write(float4(mat.x, mat.y, mat.z, color_damp), uint2(bin, 1U));
-            output.write(float4(dh_sm / k_tot, sh_sm / k_tot, 0.0F, 0.0F), uint2(bin, 2U));
+            const float mapped = valid ? inv_cdf(ref_cdf, src_cdf[bin]) : l;
+            const float black_fade = smootherstep(0.0F, 0.18F, l);
+            const float white_fade = 1.0F - smootherstep(0.84F, 1.0F, l);
+            const float raw_delta = mapped - l;
+            const float black_cap = 0.055F * smootherstep(0.0F, 0.24F, l);
+            const float limited = l < 0.24F && raw_delta > black_cap ? black_cap : raw_delta;
+            const float anchor = metal::mix(0.28F, 1.0F, black_fade * white_fade);
+            raw_tone[bin] = bin == 0U ? 0.0F : bin == match_bins - 1U ? 1.0F : metal::saturate(l + limited * tone_damp * anchor);
         });
+        constexpr float step_unit = 1.0F / float(match_bins - 1U);
+        bounded_tone[0] = 0.0F;
+        const auto integrate = [&](const auto& self, const uint bin, const float acc) -> float {
+            const float next = acc + metal::clamp(raw_tone[bin] - raw_tone[bin - 1U], 0.62F * step_unit, 1.60F * step_unit);
+            bounded_tone[bin] = next;
+            return bin + 1U < match_bins ? self(self, bin + 1U, next) : next;
+        };
+        const float span = integrate(integrate, 1U, 0.0F);
+        each(0U, match_bins, 1U, [&](const uint bin) { bounded_tone[bin] = safe_div(bounded_tone[bin], span, float(bin) * step_unit); });
+        final_tone[0] = 0.0F;
+        final_tone[match_bins - 1U] = 1.0F;
+        each(1U, match_bins - 1U, 1U, [&](const uint bin) {
+            const float2 smoothed = summed(9U, [&](const uint tap) {
+                const int d = int(tap) - 4;
+                return metal::fast::exp(-0.5F * float(d * d) / 3.24F) * float2(bounded_tone[metal::clamp(int(bin) + d, 0, int(match_bins) - 1)], 1.0F);
+            });
+            final_tone[bin] = smoothed.x / smoothed.y;
+        });
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const float tone_damp = damping.x;
+    const float color_damp = damping.y;
+    each(index, match_zones, 256U, [&](const uint z) {
+        const auto zone = [&](const uint side, const uint part) __attribute__((always_inline)) { return stats.read(uint2(15U * side + 3U * z + part, 2U)); };
+        const float support = smootherstep(0.015F, 0.075F, zone(0U, 0U).z) * smootherstep(0.015F, 0.075F, zone(1U, 0U).z);
+        const float2 raw_shift = 0.70F * (zone(1U, 2U).xy - zone(0U, 2U).xy) + 0.30F * (zone(1U, 0U).xy - zone(0U, 0U).xy);
+        zone_delta[z] = soft_cap_2d(raw_shift, 0.065F * color_damp) * support;
+        const float3 mk = valid ? monge_kantorovich_2d(zone(0U, 1U).xyz, zone(1U, 1U).xyz) : float3(1.0F, 0.0F, 1.0F);
+        zone_mat[z] = metal::mix(float3(1.0F, 0.0F, 1.0F), mk, 0.80F * color_damp * support);
+    });
+    each(index, match_bins, 256U, [&](const uint bin) {
+        const float h_i = (float(bin) + 0.5F) / float(match_bins) * math_tau;
+        const float4 rotation = summed(match_bins, [&](const uint j) {
+            const float diff = wrap_pi((float(j) + 0.5F) / float(match_bins) * math_tau - h_i);
+            const float k = metal::fast::exp(-0.5F * (diff / 0.38F) * (diff / 0.38F)) * ref_hw[j];
+            return k * float4(metal::sin(diff), metal::cos(diff), 1.0F, safe_div(ref_hc[j], ref_hw[j]));
+        });
+        const float support = smootherstep(0.002F, 0.025F, rotation.z);
+        const float raw_shift = rotation.z > 1e-6F ? metal::precise::atan2(rotation.x, metal::max(rotation.y, 1e-6F)) : 0.0F;
+        const float max_rot = 0.20F * color_damp * support;
+        const float abs_shift = metal::abs(raw_shift);
+        raw_dh[bin] = valid ? metal::copysign(max_rot > 0.0F ? max_rot * abs_shift / (max_rot + abs_shift) : 0.0F, raw_shift) : 0.0F;
+        const float src_c = safe_div(src_hc[bin], src_hw[bin], 0.04F);
+        const float ref_c = safe_div(rotation.w, rotation.z, src_c);
+        const float ratio = metal::clamp(safe_div(ref_c, metal::max(src_c, 0.025F), 1.0F), 0.72F, 1.32F);
+        raw_sh[bin] = valid ? metal::mix(1.0F, ratio, 0.55F * color_damp * support) : 1.0F;
+    });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each(index, match_bins, 256U, [&](const uint bin) {
+        const float l = float(bin) / float(match_bins - 1U);
+        const float3 shift = summed(match_zones, [&](const uint z) { return zone_weight(l, z) * float3(zone_delta[z], 1.0F); });
+        const float3 mat = summed(match_zones, [&](const uint z) { return zone_weight(l, z) * zone_mat[z]; }) / shift.z;
+        const float2 d_ab = safe_div(shift.xy, shift.zz) * metal::fast::powr(metal::max(metal::sinpi(l), 0.0F), 0.65F);
+        const float3 hue = summed(17U, [&](const uint tap) {
+            const int d = int(tap) - 8;
+            return metal::fast::exp(-0.5F * float(d * d) / 14.0F) * float3(raw_dh[circular(bin, d)], raw_sh[circular(bin, d)], 1.0F);
+        });
+        output.write(float4(final_tone[bin], d_ab, tone_damp), uint2(bin, 0U));
+        output.write(float4(mat, color_damp), uint2(bin, 1U));
+        output.write(float4(hue.xy / hue.z, 0.0F, 0.0F), uint2(bin, 2U));
     });
 }
 

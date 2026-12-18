@@ -110,7 +110,7 @@ inline auto detail_band(const float delta, const float local, const float gain, 
     const float2 first(0.5F, row + 0.5F);
     const float2 last(float(output.get_width()) - 0.5F, row + float(parameters.rows) - 0.5F);
     const float2 step(1U - parameters.column, parameters.column);
-    const auto tap = [&](const float offset) { return input.sample(pixel_sampler, metal::clamp(float2(position) + 0.5F + step * offset, first, last)); };
+    const auto tap = [&](const float offset) __attribute__((always_inline)) { return input.sample(pixel_sampler, metal::clamp(float2(position) + 0.5F + step * offset, first, last)); };
     const float4 mean = box_mean(parameters.radius, tap);
     output.write(parameters.tolerance > 0.0F ? regression(mean, parameters.tolerance) : mean, position);
 }
@@ -201,19 +201,19 @@ inline auto detail_band(const float delta, const float local, const float gain, 
     const uint2 within [[thread_position_in_grid]]) {
     const uint2 position = grid_position(within, origin);
     const Detail_pyramid parameters = *reinterpret_cast<const device Detail_pyramid*>(buffer);
-    const auto level = [&](const float4 color) { return metal::dot(float3(parameters.luminance), unpremultiply_translucent(color).rgb); };
+    const auto level = [&](const float4 color) __attribute__((always_inline)) { return metal::dot(float3(parameters.luminance), unpremultiply_translucent(color).rgb); };
     const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
-    const auto changed = [&](const auto& self, const float sum, const float fine, const uint remaining, const device uchar* const step) -> float {
-        const auto next = [&] {
-            const Detail_level band = parameters_of<Detail_level>(step);
-            constexpr metal_wrap_mode_code edge = metal_wrap_mode_code_clamp;
-            const float coarse = level(bilinear(band.picture, uv * float2(texture_extent(band.picture)), edge, edge));
-            return self(self, sum + detail_band(fine - coarse, coarse, band.gain, parameters), coarse, remaining - 1U, next_record(step));
-        };
-        return remaining > 0U ? next() : sum;
+    const auto banded = [&](const float2 held, const device uchar* const step) {
+        const Detail_level band = parameters_of<Detail_level>(step);
+        constexpr metal_wrap_mode_code edge = metal_wrap_mode_code_clamp;
+        const float coarse = level(bilinear(band.picture, uv * float2(texture_extent(band.picture)), edge, edge));
+        return float2(held.x + detail_band(held.y - coarse, coarse, band.gain, parameters), coarse);
+    };
+    const auto changed = [&](const auto& self, const float2 held, const uint remaining, const device uchar* const step) -> float {
+        return remaining > 0U ? self(self, banded(held, step), remaining - 1U, next_record(step)) : held.x;
     };
     const float4 original = input.read(position);
-    const float change = changed(changed, 0.0F, level(original), parameters.levels, step_after<Detail_pyramid>(buffer));
+    const float change = changed(changed, float2(0.0F, level(original)), parameters.levels, step_after<Detail_pyramid>(buffer));
     const float3 rgb = original.rgb + change * original.a;
     output.write(float4(metal::max(rgb, metal::min(0.0F, original.rgb)), original.a), position);
 }

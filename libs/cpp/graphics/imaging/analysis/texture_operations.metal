@@ -28,8 +28,8 @@
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 held[2][256];
     const auto stored = [&](const uint column) { return column < input.get_width() ? input.read(uint2(column, position.y)) : float4(-INFINITY, 0.0F, 0.0F, 0.0F); };
-    const auto key = [](const float4 value) { return metal::select(float4(-INFINITY), value.xwzy, metal::isfinite(value.xwzy)); };
-    const auto chosen = [&](const float4 own, const float4 other, const uint block, const uint step) {
+    const auto key = [](const float4 value) __attribute__((always_inline)) { return metal::select(float4(-INFINITY), value.xwzy, metal::isfinite(value.xwzy)); };
+    const auto chosen = [&](const float4 own, const float4 other, const uint block, const uint step) __attribute__((always_inline)) {
         const bool first = (position.x & step) == 0U;
         const float4 left = key(own);
         const float4 right = key(other);

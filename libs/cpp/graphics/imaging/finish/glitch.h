@@ -39,7 +39,7 @@ inline auto glitch_block(const metal_scatter_parameters blocks, const float2 poi
 
 inline auto glitch_block(const metal_scatter_parameters blocks, const float aspect, const float2 point, const float2 extent) -> float4 {
     const float2 scale = float2(aspect, 1.0F) * metal::min(extent.x, extent.y);
-    return glitch_block(blocks, point / scale, [&](const metal_varying_parameters number, const float2 site) { return varied(number, site * scale / extent + 0.5F); });
+    return glitch_block(blocks, point / scale, [&](const metal_varying_parameters number, const float2 site) __attribute__((always_inline)) { return varied(number, site * scale / extent + 0.5F); });
 }
 
 inline auto glitch_offsets_at(const float2 point, const float2 extent, const Glitch_offsets parameters) -> float4 {

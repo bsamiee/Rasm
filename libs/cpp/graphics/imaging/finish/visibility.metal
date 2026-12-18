@@ -28,9 +28,9 @@ inline auto derived_normal(const metal::texture2d<float, metal::access::read> po
         const float4 prev = clamped(positions, int2(p) - step);
         const float3 forward = next.xyz - center;
         const float3 backward = center - prev.xyz;
-        const float fwd = next.w > 0.0F && metal::all(metal::isfinite(forward)) ? metal::length_squared(forward) : INFINITY;
-        const float bwd = prev.w > 0.0F && metal::all(metal::isfinite(backward)) ? metal::length_squared(backward) : INFINITY;
-        return metal::isfinite(metal::min(fwd, bwd)) ? (fwd <= bwd ? forward : backward) : float3(0.0F);
+        const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
+        const float2 lengths = metal::select(float2(INFINITY), squared, float2(next.w, prev.w) > 0.0F && squared > 0.0F);
+        return metal::isfinite(metal::min(lengths.x, lengths.y)) ? (lengths.x <= lengths.y ? forward : backward) : float3(0.0F);
     };
     const float3 normal = safe_normalize(metal::cross(span(int2(0, 1)), span(int2(1, 0))));
     return metal::length_squared(normal) > 0.0F ? (metal::dot(normal, facing) < 0.0F ? -normal : normal) : facing;
@@ -52,6 +52,7 @@ inline auto horizon(const metal::texture2d<float, metal::access::read> positions
     const float2 pixel,
     const float2 ray,
     const float3 center,
+    const float3 normal,
     const float3 facing,
     const float2 reach,
     const float jitter,
@@ -66,7 +67,7 @@ inline auto horizon(const metal::texture2d<float, metal::access::read> positions
             const float span = metal::fast::length(offset);
             const float toward = metal::dot(facing, offset);
             const float weight = metal::saturate(2.5F * (1.0F - span / reach.x)) * (1.0F - metal::smoothstep(0.5F * reach.y, reach.y, toward));
-            return hit.w > 0.0F && span > 0.0F ? metal::mix(-1.0F, toward / span, weight) : -1.0F;
+            return hit.w > 0.0F && metal::dot(normal, offset) > 0.01F * span ? metal::mix(-1.0F, toward / span, weight) : -1.0F;
         };
         const float next = inside_extent(point, extent) ? metal::max(highest, cosine()) : highest;
         return index + 1U < steps ? self(self, index + 1U, next) : next;
@@ -157,7 +158,7 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
                 const float limit = tilt + metal::clamp(side * metal::fast::acos(cosine) - tilt, -M_PI_2_F, M_PI_2_F);
                 return 0.25F * (bend + 2.0F * limit * metal::fast::sin(tilt) - metal::fast::cos(2.0F * limit - tilt));
             };
-            const auto sample = [&](const float2 toward) __attribute__((always_inline)) { return horizon(positions, pixel, toward, center.xyz, facing, reach, jitter.y, settings.steps); };
+            const auto sample = [&](const float2 toward) __attribute__((always_inline)) { return horizon(positions, pixel, toward, center.xyz, normal, facing, reach, jitter.y, settings.steps); };
             const float sum = total + extent * (arc(sample(ray), 1.0F) + arc(sample(-ray), -1.0F));
             return slice + 1U < slices ? self(self, slice + 1U, sum) : sum;
         };
@@ -195,7 +196,7 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
         };
         const auto fold = [&](const auto& self, const int index, const float2 total) -> float2 { return index < 25 ? self(self, index + 2, total + tap(index)) : total; };
         const float2 total = fold(fold, 0, float2(0.0F));
-        return total.y > 0.0F ? total.x / total.y : occlusion.read(p).r;
+        return total.x / total.y;
     };
     const float shade = center.w > 0.0F ? metal::saturate(filtered()) : 0.0F;
     output.write(float4(color.rgb * (1.0F - shade), color.a), p);

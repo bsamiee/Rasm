@@ -20,12 +20,7 @@ constexpr metal::sampler mip_sampler(metal::coord::normalized, metal::address::c
 template <typename Tap>
 [[gnu::always_inline]] static inline auto box_mean(const uint radius, const Tap tap) -> float4 {
     const float first = 0.5F - float(radius);
-    const auto paired = [&](const auto& self, const float4 sum, const uint pair) -> float4 {
-        if (pair >= radius) {
-            return sum;
-        }
-        [[clang::musttail]] return self(self, sum + 2.0F * tap(first + 2.0F * float(pair)), pair + 1U);
-    };
+    const auto paired = [&](const auto& self, const float4 sum, const uint pair) -> float4 { return pair < radius ? self(self, sum + 2.0F * tap(first + 2.0F * float(pair)), pair + 1U) : sum; };
     return paired(paired, tap(float(radius)), 0U) / float(2U * radius + 1U);
 }
 

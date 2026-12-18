@@ -37,9 +37,6 @@ static inline auto occluded_slice(const metal::texture2d<float, metal::access::r
     const float stride = radius_pixels / float(steps);
     const float radius_squared = style.x * style.x;
     const auto march = [&](const auto& self, const uint index, const uint mask) -> uint {
-        if (index >= steps) {
-            return mask;
-        }
         const auto sample = [&](const float side) __attribute__((always_inline)) {
             const float distance = metal::max(1.0F + float(index), stride * (float(index) + jitter + 0.5F));
             const float2 point = pixel + screen_axis * side * distance;
@@ -57,7 +54,7 @@ static inline auto occluded_slice(const metal::texture2d<float, metal::access::r
             };
             return viewport::inside(point, size) ? blocked() : 0U;
         };
-        [[clang::musttail]] return self(self, index + 1U, mask | sample(-1.0F) | sample(1.0F));
+        return index < steps ? self(self, index + 1U, mask | sample(-1.0F) | sample(1.0F)) : mask;
     };
     const uint blocked = march(march, 0U, 0U);
     return float(metal::popcount(blocked & hemisphere)) / float(metal::max(1U, metal::popcount(hemisphere)));
@@ -81,12 +78,9 @@ static inline auto ambient_occlusion(const metal::texture2d<float, metal::access
         const float3 middle = unproject(pixel, 0.5F);
         const float3 facing = viewport::unit(unproject(pixel, 0.0F) - middle);
         const auto sum = [&](const auto& self, const uint slice, const float held) -> float {
-            if (slice >= slices) {
-                return held;
-            }
             const float angle = (float(slice) + jitter.x) / float(slices);
             const float2 axis = float2(metal::fast::cospi(angle), metal::fast::sinpi(angle));
-            [[clang::musttail]] return self(self, slice + 1U, held + occluded_slice(positions, unproject, project, pixel, center.xyz, normal, middle, facing, axis, style, jitter.y, steps));
+            return slice < slices ? self(self, slice + 1U, held + occluded_slice(positions, unproject, project, pixel, center.xyz, normal, middle, facing, axis, style, jitter.y, steps)) : held;
         };
         return metal::saturate(sum(sum, 0U, 0.0F) * style.z / float(slices));
     };
@@ -157,9 +151,6 @@ static inline auto contact_occlusion(const metal::texture2d<float, metal::access
     const Depth depth) -> float {
     const uint2 size = texture_extent(positions);
     const auto march = [&](const auto& self, const uint index, const float held) -> float {
-        if (index > steps || held >= 0.999F) {
-            return held;
-        }
         const auto tap = [&]() {
             const float fraction = (float(index) + jitter) / float(steps);
             const float4 projected = project(start + travel * fraction);
@@ -171,7 +162,7 @@ static inline auto contact_occlusion(const metal::texture2d<float, metal::access
             };
             return projected.w > 0.0F && inside(projected.xy, size) ? sample() : held;
         };
-        [[clang::musttail]] return self(self, index + 1U, tap());
+        return index <= steps && held < 0.999F ? self(self, index + 1U, tap()) : held;
     };
     return march(march, 1U, 0.0F);
 }

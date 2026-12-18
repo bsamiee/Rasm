@@ -44,7 +44,6 @@
 
 pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     const bool combined = format == MTLPixelFormatDepth32Float_Stencil8;
-    // Metal format codes without a transferable plane have an empty layout.
     const NSUInteger plane = options == MTLBlitOptionNone                                  ? format
                              : combined && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
                              : combined && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8

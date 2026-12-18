@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <ranges>
 #include <span>
@@ -36,17 +37,17 @@ TEST_CASE("Variable quadrants select the least variable clamped neighbourhood at
     const auto value = [](int x, int y) static {
         const int u = std::clamp(x, 0, width - 1);
         const int v = std::clamp(y, 0, height - 1);
-        return u * u + 2 * v * v;
+        return (u * (u + 2)) + (v * (v + 3));
     };
     const auto integral = [&](auto transform) {
-        const auto samples = std::views::indices((width + 1) * (height + 1)) | std::views::transform([&](int cell) {
-            const int columns = cell % (width + 1);
-            const int rows = cell / (width + 1);
+        const auto sums = std::views::indices((width + 1) * (height + 1)) | std::views::transform([&](int cell) {
+            const int columns = std::min(cell % (width + 1), width - 1) + 1;
+            const int rows = std::min(cell / (width + 1), height - 1) + 1;
             const auto terms = std::views::indices(columns * rows) | std::views::transform([&](int at) { return transform(value(at / rows, at % rows)); });
             const auto sum = static_cast<float>(std::ranges::fold_left(terms, 0, std::plus{}));
             return std::array{sum, 0.0F, 0.0F, sum};
         }) | std::ranges::to<std::vector>();
-        return image.plane(samples, width + 1);
+        return image.plane(sums, width + 1);
     };
     const auto reach = [=](int pixel) { return (pixel + phase) % 4; };
     const auto coverage = std::views::indices(width * height)
@@ -76,11 +77,36 @@ TEST_CASE("Variable quadrants select the least variable clamped neighbourhood at
             const auto samples = std::views::indices(count) | std::views::transform([&](int offset) { return value(x + dx * (offset / side), y + dy * (offset % side)); });
             const int sum = std::ranges::fold_left(samples, 0, std::plus{});
             const int squares = std::ranges::fold_left(samples, 0, [](int total, int sample) static { return total + sample * sample; });
-            return std::pair{2 * (count * squares - sum * sum), static_cast<float>(sum) / static_cast<float>(count)};
+            return std::pair{(count * squares) - (sum * sum), static_cast<double>(sum) / count};
         });
         const auto [variation, mean] = std::ranges::min(quadrants);
         CAPTURE(x, y, variation, mean);
-        CHECK_THAT(actual[static_cast<std::size_t>(pixel)], Catch::Matchers::RangeEquals(std::array{mean, 0.0F, 0.0F, mean}, test::Tolerance{1e-5}));
+        CHECK_THAT(actual[static_cast<std::size_t>(pixel)], Catch::Matchers::RangeEquals(std::array{mean, 0.0, 0.0, mean}, test::Tolerance{1e-5}));
+    });
+}
+
+TEST_CASE("Box moments average and square the clamped window at the deepest reach a host allows", "[gpu][optics]") {
+    const auto square_values = GENERATE(0U, 1U);
+    const auto [across, down] = GENERATE(table<std::int32_t, std::int32_t>({{1, 0}, {0, 1}}));
+    CAPTURE(square_values, across, down);
+    const Image image{.extent = MTLSizeMake(2, 2, 1)};
+    const auto field = [&](float level) { return image.plane(std::vector(4, std::array{level, level, level, level}), 2); };
+    const std::array written{
+        checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite)), checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite))
+    };
+    const Box_moments_parameters window{.reach = 16383, .across = across, .down = down, .square_values = square_values};
+    const test::metal::Dispatch moments{
+        .entry = "box_moments",
+        .grid = image.extent,
+        .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{window}))}, {.index = 1, .buffer = checked(image.gpu.upload(std::array{metal_grid_origin{}}))}},
+        .textures = {{.index = 0, .texture = written[0]}, {.index = 1, .texture = written[1]}, {.index = 2, .texture = field(0.5F)}, {.index = 3, .texture = field(0.25F)}}
+    };
+    const auto planes = checked(image.gpu.run(std::array{Step{moments}}).and_then([&](const test::metal::Commit_timing&) {
+        return test::metal::collected(written | std::views::transform([&](id<MTLTexture> plane) { return image.gpu.read_texture<std::array<float, 4>>(plane); }));
+    }));
+    std::ranges::for_each(std::views::zip(planes, std::array{0.5F, 0.25F}), [](const auto& plane) {
+        const auto& [texels, level] = plane;
+        std::ranges::for_each(texels, [&](const std::array<float, 4>& texel) { CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{level, level, level, level}, test::Tolerance{1e-6})); });
     });
 }
 
@@ -109,6 +135,56 @@ TEST_CASE("Circular sectors spread a point only within the local radius and pres
         CHECK(actual[pixel][0] < 1);
         CHECK_THAT(std::span{actual[pixel]}.last<3>(), Catch::Matchers::RangeEquals(std::span{input[pixel]}.last<3>(), test::Tolerance{1e-6}));
     });
+}
+
+TEST_CASE("Brush resolve returns a flat painted field unchanged where the structure tensor holds no flow", "[gpu][optics]") {
+    constexpr int side = 8;
+    const Image image{.extent = MTLSizeMake(side, side, 1)};
+    constexpr std::array paint{0.375F, 0.25F, 0.125F, 1.0F};
+    const auto source = std::views::indices(side * side) | std::views::transform([](int pixel) static {
+        const auto shade = static_cast<float>(pixel) / (side * side);
+        return std::array{shade, 1 - shade, 0.5F * shade, 0.25F + (0.5F * shade)};
+    }) | std::ranges::to<std::vector>();
+    const Brush_resolve_parameters brush{.finish = {}, .impasto = 1, .length = 8, .bristle = 1};
+    const auto actual = test::metal::rgba32f_pass(image.gpu,
+        {.entry = "brush_resolve",
+            .grid = image.extent,
+            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{brush}))}, {.index = 1, .buffer = checked(image.gpu.upload(std::array{metal_grid_origin{}}))}},
+            .textures = {
+                {.index = 1, .texture = image.plane(source, side)},
+                {.index = 2, .texture = image.plane(std::vector(16, paint), 4)},
+                {.index = 3, .texture = image.plane(std::vector(16, std::array<float, 4>{}), 4)}
+            }});
+    std::ranges::for_each(std::views::indices(source.size()), [&](std::size_t pixel) {
+        CAPTURE(pixel);
+        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(std::array{paint[0], paint[1], paint[2], source[pixel][3]}, test::Tolerance{1e-6}));
+    });
+}
+
+TEST_CASE("Brush relief along coherent flow scales the painted colour within the impasto gain without shifting its hue", "[gpu][optics]") {
+    constexpr std::size_t side = 8;
+    const Image image{.extent = MTLSizeMake(side, side, 1)};
+    constexpr std::array paint{0.375F, 0.25F, 0.125F, 1.0F};
+    const Brush_resolve_parameters brush{.finish = {}, .impasto = 2, .length = 8, .bristle = 1};
+    const auto actual = test::metal::rgba32f_pass(image.gpu,
+        {.entry = "brush_resolve",
+            .grid = image.extent,
+            .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{brush}))}, {.index = 1, .buffer = checked(image.gpu.upload(std::array{metal_grid_origin{}}))}},
+            .textures = {
+                {.index = 1, .texture = image.plane(std::vector(side * side, paint), side)},
+                {.index = 2, .texture = image.plane(std::vector(16, paint), 4)},
+                {.index = 3, .texture = image.plane(std::vector(16, std::array{1.0F, 0.0F, 0.0F, 0.0F}), 4)}
+            }});
+    const auto gains = actual | std::views::transform([&](const std::array<float, 4>& texel) { return texel[0] / paint[0]; }) | std::ranges::to<std::vector>();
+    std::ranges::for_each(std::views::zip(actual, gains), [&](const auto& pair) {
+        const auto& [texel, gain] = pair;
+        CAPTURE(gain);
+        CHECK(gain >= 0.5F);
+        CHECK(gain <= 2.0F);
+        CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{gain * paint[0], gain * paint[1], gain * paint[2], paint[3]}, test::Tolerance{1e-6}));
+    });
+    const auto [least, most] = std::ranges::minmax(gains);
+    CHECK(most - least > 1e-2F);
 }
 
 }

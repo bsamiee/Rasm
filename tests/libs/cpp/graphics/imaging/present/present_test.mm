@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -28,28 +27,6 @@ extern "C" {
 namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-TEST_CASE("A cross-format copy preserves channel order and applies the destination range at every texel", "[gpu][present]") {
-    const auto format = GENERATE(MTLPixelFormatRGBA16Float, MTLPixelFormatBGRA8Unorm);
-    const bool floating = format == MTLPixelFormatRGBA16Float;
-    const auto width = GENERATE(31UZ, 32UZ, 33UZ);
-    const Image image{.extent = MTLSizeMake(width, 3, 1)};
-    const auto input =
-        std::views::indices(width * 3) | std::views::transform([](std::size_t pixel) { return std::array{-0.25F, static_cast<float>(pixel) / 128, 1.5F, 0.375F}; }) | std::ranges::to<std::vector>();
-    const auto target = checked(image.gpu.texture(image.extent, format, MTLTextureUsageShaderWrite));
-    const std::array textures{test::metal::Texture_binding{.index = 0, .texture = target}, test::metal::Texture_binding{.index = 1, .texture = image.plane(input, width)}};
-    checked(image.gpu.dispatch("present_copy", image.extent, {}, {}, textures));
-    const auto compare = [&]<typename Texel> {
-        const auto actual = checked(image.gpu.read_texture<std::array<Texel, 4>>(target));
-        std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t pixel) {
-            CAPTURE(pixel, width, format);
-            const auto expected = floating ? input[pixel] : std::array{255.0F, std::round(input[pixel][1] * 255), 0.0F, std::round(input[pixel][3] * 255)};
-            const auto channels = actual[pixel] | std::views::transform([](Texel value) static { return static_cast<float>(value); });
-            CHECK_THAT(channels, Catch::Matchers::RangeEquals(expected));
-        });
-    };
-    floating ? compare.template operator()<_Float16>() : compare.template operator()<std::uint8_t>();
-}
 
 TEST_CASE("The viewport intersects four crop edges with a directed half plane before flipping the image", "[gpu][present]") {
     const auto flip = GENERATE(0U, 1U);

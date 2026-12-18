@@ -151,9 +151,9 @@ template <typename Geometry>
     const auto step = [&](const float2 field, const uint first) __attribute__((always_inline)) {
         const auto point = [&](const uint index) { return unpack_point16(molecules[first + index], geometry.bounds); };
         const metal::float3x2 curve(point(0U), point(1U), point(2U));
-        const float2 outside = metal::max(metal::max(metal::min3(curve[0], curve[1], curve[2]) - pixel, pixel - metal::max3(curve[0], curve[1], curve[2])), 0.0F);
-        const bool crosses = outside.y == 0.0F && metal::max3(curve[0].x, curve[1].x, curve[2].x) > pixel.x;
-        const float count = crosses ? float(sq_bezier_winding(curve, pixel)) : 0.0F;
+        const float2 high = metal::max3(curve[0], curve[1], curve[2]);
+        const float2 outside = metal::max(metal::max(metal::min3(curve[0], curve[1], curve[2]) - pixel, pixel - high), 0.0F);
+        const float count = outside.y == 0.0F && high.x > pixel.x ? float(sq_bezier_winding(curve, pixel)) : 0.0F;
         return float2(field.x + count, metal::length_squared(outside) < field.y ? metal::min(field.y, sq_bezier_distance_sq(curve, pixel)) : field.y);
     };
     const auto trace = [&](const auto& self, const float2 field, const uint quad)
