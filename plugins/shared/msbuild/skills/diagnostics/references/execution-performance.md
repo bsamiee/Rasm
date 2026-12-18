@@ -83,6 +83,7 @@ dotnet build <project>.csproj --no-restore -graph -isolate --artifacts-path <dir
 `-mt` (`-multithreaded`) builds projects on threads inside one MSBuild process in place of worker node processes, `-maxCpuCount` sets the thread count:
 - Tasks carrying `[MSBuildMultiThreadableTask]` run in the entry process, every other task in a sidecar TaskHost process
 - `IMultiThreadableTask` hands a task its `TaskEnvironment` in place of process-wide environment, working directory, and relative path reads
+- Builds under `-check` set `-mt:false`, as BuildCheck state is unlocked between project threads
 - Captures with and without `-mt` differ in process startup and TaskHost round trips, `binlog_expensive_tasks` shows the TaskHost cost per task
 
 ## [08]-[RESOLVE_ASSEMBLY_REFERENCE]

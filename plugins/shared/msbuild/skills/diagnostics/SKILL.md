@@ -167,7 +167,7 @@ Failed restores stop every project, failed references block their dependents. St
 
 ## [04]-[BUILDCHECK]
 
-`-check` runs every inbox check and reports each finding as a build diagnostic with a `BC` code. Checks belong to MSBuild. A build target, `dotnet msbuild`, and a replay run one set. `-check` has no property form, so the build argv of the invoking tool (task runner executor, pipeline step) carries it beside `-mt`.
+`-check` runs every inbox check and reports each finding as a build diagnostic with a `BC` code. Checks belong to MSBuild. A build target, `dotnet msbuild`, and a replay run one set. `-check` has no property form, so the build argv of the invoking tool (task runner executor, pipeline step) carries it beside `-mt:false`: checks keep unlocked state per process, and project threads of one process corrupt it, with exit code 0 in some runs.
 
 | [INDEX] | [CODE]   | [REPORTS]                                                            | [DEFAULT]           |
 | :-----: | :------- | :------------------------------------------------------------------- | :------------------ |

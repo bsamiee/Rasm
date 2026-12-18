@@ -242,7 +242,7 @@ BAD on a pipeline step:
 dotnet build Product.slnx -p:TreatWarningsAsErrors=true -warnaserror
 ```
 
-GOOD in `Directory.Build.props`, with the step passing `dotnet build Product.slnx -check -mt`:
+GOOD in `Directory.Build.props`, with the step passing `dotnet build Product.slnx -check -mt:false`:
 
 ```xml
 <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
