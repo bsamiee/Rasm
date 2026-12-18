@@ -56,33 +56,36 @@ def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(iden
     ys[::3] = xs[::3]
     ys[ys == 0.0] = 1.0
     vecs = rng.uniform(-2.0, 2.0, size=(32, 3)).astype(numpy.float32)
-    gate_arr = (xs > 0.0).astype(numpy.float32)
+    positive = xs > 0.0
+    gate_arr = positive.astype(numpy.float32)
+    off_values = numpy.where(positive, numpy.float32(numpy.nan), -3.0 * xs)
 
     x = nodes.column("x")
     y = nodes.column("y")
     v = nodes.column("v", bpy.types.NodeSocketVector)
     g = nodes.column("g")
+    off = nodes.column("off")
 
     poly = (x * y - (x + 2.0) / y) + (abs(x) % 1.5) - (-x)
     vec_out = (v * 2.0 + (1.0, -0.5, 0.25))["X"] + nodes.vector("DOT_PRODUCT", v, (0.5, -1.0, 2.0))
     safe_branch = nodes.where(g, nodes.math("LOGARITHM", nodes.math("MAXIMUM", x, 0.0), numpy.e), nodes.math("SQRT", nodes.math("MAXIMUM", -x, 0.0)))
-    nan_dropped = nodes.where(g, x * 2.0, 1.0 / (g - g))
+    nan_dropped = nodes.where(g, x * 2.0, off)
     vec_where = nodes.where(g, v * 2.0, v * -1.0)
     eq_expr = nodes.equal(x, y)
     mix_expr = nodes.mixed(0.25, x, y)
     sw_expr = nodes.switched(g, x, y)
     col_expr = nodes.rgba(x, y, x + y, 0.5)
 
-    out_poly, out_vec, out_safe, out_nan, out_vwhere, out_eq, out_mix, out_sw, out_col = settled(
-        nodes.sampled(identity, {"x": xs, "y": ys, "v": vecs, "g": gate_arr}, poly, vec_out, safe_branch, nan_dropped, vec_where, eq_expr, mix_expr, sw_expr, col_expr)
+    out_poly, out_vec, out_safe, out_nan, out_off, out_vwhere, out_eq, out_mix, out_sw, out_col = settled(
+        nodes.sampled(identity, {"x": xs, "y": ys, "v": vecs, "g": gate_arr, "off": off_values}, poly, vec_out, safe_branch, nan_dropped, off, vec_where, eq_expr, mix_expr, sw_expr, col_expr)
     )
 
     numpy.testing.assert_allclose(out_poly, (xs * ys - (xs + 2.0) / ys) + numpy.mod(numpy.abs(xs), 1.5) + xs, rtol=1e-4, atol=1e-5)
     numpy.testing.assert_allclose(out_vec, (vecs[:, 0] * 2.0 + 1.0) + (vecs[:, 0] * 0.5 - vecs[:, 1] + vecs[:, 2] * 2.0), rtol=1e-4, atol=1e-5)
     expected_safe = numpy.where(xs > 0.0, numpy.log(numpy.maximum(xs, 1e-30)), numpy.sqrt(numpy.maximum(-xs, 0.0)))
     numpy.testing.assert_allclose(out_safe, expected_safe, rtol=1e-4, atol=1e-5)
-    assert numpy.all(numpy.isfinite(out_nan))
-    numpy.testing.assert_allclose(out_nan[xs > 0.0], (xs * 2.0)[xs > 0.0], rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_array_equal(out_off, off_values)
+    numpy.testing.assert_allclose(out_nan, numpy.where(positive, xs * 2.0, -3.0 * xs), rtol=1e-4, atol=1e-5, equal_nan=False)
     numpy.testing.assert_allclose(out_vwhere, numpy.where(xs[:, None] > 0.0, vecs * 2.0, -vecs), rtol=1e-4, atol=1e-5)
     numpy.testing.assert_allclose(out_eq, (xs == ys).astype(numpy.float32), atol=1e-6)
     numpy.testing.assert_allclose(out_mix, 0.75 * xs + 0.25 * ys, rtol=1e-4, atol=1e-5)

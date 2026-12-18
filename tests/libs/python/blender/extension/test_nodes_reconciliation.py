@@ -90,9 +90,8 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
 
 
 def test_interface_keys_exceed_63_bytes_and_preserve_nested_panels_and_toggles(identity: Identity) -> None:
-    """`InterfaceKeys` stores keys longer than Blender's 63-byte IDProperty key limit and reconciles nested panels with toggles deepest-first."""
+    """Nested panels retain their native toggle and long-keyed input on reconcile."""
     long_key = "nested_panel_socket_identifier_well_past_blender_sixty_three_byte_idprop_limit"
-    assert len(long_key.encode("utf-8")) > 63
 
     inner = InterfacePanel(key="inner_panel", toggle=Some(True), inputs=(Socket(key=long_key, kind=bpy.types.NodeSocketFloat, default_value=0.25),))
     outer = InterfacePanel(key="outer_panel", closed=True, panels=(inner,))
@@ -109,12 +108,22 @@ def test_interface_keys_exceed_63_bytes_and_preserve_nested_panels_and_toggles(i
 
     tree = settled(made(group, identity))
     keys = InterfaceKeys.of(tree, identity)
-    assert long_key in keys.sockets
-    assert "inner_panel" in keys.sockets
-    assert settled(keys.item(long_key, bpy.types.NodeTreeInterfaceSocketFloat)).default_value == pytest.approx(0.25)
+    outer_panel = settled(keys.item(outer.key, bpy.types.NodeTreeInterfacePanel))
+    inner_panel = settled(keys.item(inner.key, bpy.types.NodeTreeInterfacePanel))
+    value = settled(keys.item(long_key, bpy.types.NodeTreeInterfaceSocketFloat))
+    (toggle,) = (item for item in inner_panel.interface_items if isinstance(item, bpy.types.NodeTreeInterfaceSocketBool) and item.is_panel_toggle)
+    assert outer_panel.default_closed
+    assert inner_panel.parent == outer_panel
+    assert value.parent == inner_panel
+    assert value.default_value == pytest.approx(0.25)
+    assert toggle.default_value
+    socket_ids = keys.sockets
+    assert socket_ids[inner.key] == toggle.identifier
 
     assert settled(made(group, identity)) == tree
-    assert InterfaceKeys.of(tree, identity).sockets[long_key] == keys.sockets[long_key]
+    reconciled = InterfaceKeys.of(tree, identity)
+    assert reconciled.keys == keys.keys
+    assert reconciled.sockets == socket_ids
 
 
 def test_multi_input_link_sort_order_reconciles_top_to_bottom(identity: Identity) -> None:
@@ -162,8 +171,9 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
     ramp_v1 = Ramp(stops=(Stop(position=0.0, color=(0.0, 0.0, 0.0)), Stop(position=0.5, color=(0.5, 0.25, 0.0)), Stop(position=1.0, color=(1.0, 1.0, 1.0))))
     ramp_v2 = Ramp(stops=(Stop(position=0.0, color=(0.1, 0.1, 0.1)), Stop(position=1.0, color=(0.9, 0.9, 0.9))))
     curves_v1 = CurvePoints(maps=(((0.0, 0.0), (0.5, 0.75), (1.0, 1.0)),))
+    curves_v2 = CurvePoints(maps=(((0.0, 0.0), (0.5, 0.125), (1.0, 1.0)),))
 
-    def build_group(items: tuple[MenuItem, ...], ramp: Ramp) -> NodeGroup:
+    def build_group(items: tuple[MenuItem, ...], ramp: Ramp, curves: CurvePoints) -> NodeGroup:
         return NodeGroup(
             key="content_probe",
             name="Content Probe",
@@ -172,33 +182,45 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
                 nodes={
                     "menu": Node(kind=bpy.types.GeometryNodeMenuSwitch, members={"data_type": "FLOAT"}, content=Some(MenuItems(items=items, selected=second_item))),
                     "ramp": Node(kind=bpy.types.ShaderNodeValToRGB, content=Some(ramp)),
-                    "curve": Node(kind=bpy.types.ShaderNodeFloatCurve, content=Some(curves_v1)),
+                    "curve": Node(kind=bpy.types.ShaderNodeFloatCurve, content=Some(curves)),
                 },
             ),
         )
 
-    tree = settled(made(build_group((first_item, second_item, third_item), ramp_v1), identity))
+    original_order = (first_item, second_item, third_item)
+    reordered = (third_item, first_item, second_item)
+    tree = settled(made(build_group(original_order, ramp_v1, curves_v1), identity))
     nodes = owned(tree, identity)
     menu_node = nodes["menu"]
     assert isinstance(menu_node, bpy.types.GeometryNodeMenuSwitch)
-    assert menu_node.outputs is not None
-    ids_before = {item.name: socket.identifier for item, socket in zip(menu_node.enum_items, tuple(menu_node.outputs)[1:])}
+    ids_before = {socket.name: socket.identifier for socket in menu_node.outputs if isinstance(socket, bpy.types.NodeSocketBool)}
+    assert tuple(ids_before) == tuple(item.name for item in original_order)
 
     ramp_node = nodes["ramp"]
     assert isinstance(ramp_node, bpy.types.ShaderNodeValToRGB)
     assert ramp_node.color_ramp is not None
     ramp_node.color_ramp.elements[1].position = 0.72
 
-    settled(made(build_group((third_item, second_item, first_item), ramp_v1), identity))
-    ids_after = {item.name: socket.identifier for item, socket in zip(menu_node.enum_items, tuple(menu_node.outputs)[1:])}
-    assert ids_after == ids_before
-    assert tuple(item.name for item in menu_node.enum_items) == ("Third", "Second", "First")
-    assert ramp_node.color_ramp.elements[1].position == pytest.approx(0.72, abs=1e-5)
+    curve_node = nodes["curve"]
+    assert isinstance(curve_node, bpy.types.ShaderNodeFloatCurve)
+    assert curve_node.mapping is not None
+    curve_node.mapping.curves[0].points[1].location.y = 0.375
+    curve_node.mapping.update()
 
-    settled(made(build_group((third_item, second_item, first_item), ramp_v2), identity))
+    settled(made(build_group(reordered, ramp_v1, curves_v1), identity))
+    expected_sockets = tuple((item.name, ids_before[item.name]) for item in reordered)
+    assert tuple((socket.name, socket.identifier) for socket in menu_node.outputs if isinstance(socket, bpy.types.NodeSocketBool)) == expected_sockets
+    assert tuple((socket.name, socket.identifier) for socket in menu_node.inputs if isinstance(socket, bpy.types.NodeSocketFloat)) == expected_sockets
+    menu_input = menu_node.inputs["Menu"]
+    assert isinstance(menu_input, bpy.types.NodeSocketMenu)
+    assert menu_input.default_value == second_item.name
+    assert ramp_node.color_ramp.elements[1].position == pytest.approx(0.72, abs=1e-5)
+    assert settled(CurvePoints.read(curve_node)).maps[0][1] == (0.5, 0.375)
+
+    settled(made(build_group(reordered, ramp_v2, curves_v2), identity))
     assert len(ramp_node.color_ramp.elements) == 2
     assert settled(Ramp.read(ramp_node)).stops[0].color == pytest.approx((0.1, 0.1, 0.1), abs=1e-4)
-    assert len(settled(CurvePoints.read(nodes["curve"])).maps[0]) == 3
+    assert settled(CurvePoints.read(curve_node)).maps == curves_v2.maps
 
 
 def test_generated_image_reuses_same_datablock_across_reconciles(identity: Identity) -> None:
@@ -219,6 +241,7 @@ def test_generated_image_reuses_same_datablock_across_reconciles(identity: Ident
     assert isinstance(image_node, bpy.types.CompositorNodeImage)
     first_img = image_node.image
     assert first_img is not None
+    assert first_img.packed_file is not None
     assert calls == 1
 
     settled(made(group, identity))
