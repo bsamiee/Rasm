@@ -78,7 +78,6 @@ const vitestConfig = (
             unstubGlobals: true,
             chaiConfig: { includeStack: true, truncateThreshold: 0 },
             attachmentsDir: join(output, 'attachments'),
-            outputFile: { json: join(output, benchmarks === undefined ? 'output.json' : 'bench.json') },
             fsModuleCachePath: join(cache, 'vitest', suite.name),
             silent: 'passed-only',
             injectCjsGlobals: false,

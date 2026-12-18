@@ -220,7 +220,7 @@ const plugin = Plugin({
                                       ...prepared.map(({ root }) => posix.join(escapeGlob(root), 'playwright.config.{js,mjs,ts,cjs,mts,cts}')),
                                       ...[...NxWorkspace.ancestors(file), ...projects.flatMap(({ folders, root }) => folders.filter((at) => at !== root))].flatMap((at) => ['package.json', 'project.json'].map((name) => escapeGlob(posix.join(at, name)))),
                                   ]),
-                                  environment: ['NODE_ENV'],
+                                  environment: ['NODE_ENV', 'ARTIFACTS_DIR'],
                               };
                           }),
                       });
