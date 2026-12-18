@@ -56,7 +56,15 @@
         <PackageReference Include="RhinoCommon" GeneratePathProperty="true" PrivateAssets="all">
             <ExcludeAssets Condition="$([MSBuild]::IsOSUnixLike())">compile;runtime</ExcludeAssets>
         </PackageReference>
-        <Reference Include="$(PkgRhinoCommon)/lib/net48/*.dll" Private="true" Condition="$([MSBuild]::IsOSUnixLike()) and '$(PkgRhinoCommon)' != ''" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSPlatform(`OSX`))">
+        <Reference Include="$(_RhinoResources)RhinoCommon.dll;$(_RhinoResources)Rhino.UI.dll;$(_RhinoResources)Eto.dll" Private="true" />
+        <Reference Include="$(_RhinoResources)System.Windows.Forms.dll;$(_RhinoResources)System.Windows.Forms.Primitives.dll" Private="true" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino on Linux" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and $([MSBuild]::IsOSPlatform(`Linux`))">
+        <Reference Include="$(PkgRhinoCommon)/lib/net48/*.dll" Private="true" Condition="'$(PkgRhinoCommon)' != ''" />
         <Reference Include="$(MonoGac)/System.Windows.Forms/*/System.Windows.Forms.dll" Private="true" Condition="'$(MonoGac)' != ''" />
     </ItemGroup>
 
