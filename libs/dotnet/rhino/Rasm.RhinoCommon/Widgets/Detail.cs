@@ -10,7 +10,6 @@ using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using Rhino;
-using Rhino.ApplicationSettings;
 using Rhino.Display;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -102,6 +101,8 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Seq<Point3d> Avoid { get; init; }
     public Seq<Vector2d> Sites { get; init; } = [Vector2d.Zero];
     public ColorBinding Paper { get; init; } = WidgetStyleSheet.Ground;
+    public TextFace Face { get; init; } = TextFace.Empty;
+    public double CaptionGap { get; init; } = 16d;
 
     /// <summary>Viewport client positions to keep outside the detail when a clear site is available.</summary>
     public Seq<Point2d> KeepClear { get; init; }
@@ -114,19 +115,23 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Fin<Widget> In(RhinoViewport viewport, SolvedTheme theme)
         => from view in Optional(viewport.ParentView).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
            let dpi = view.DisplayPipeline.DpiScale
-           let format = RhinoQuantities.Of(view.Document).Rescaled(LengthUnit.Scale(in LengthUnit.Meters, view.Document.ModelUnits))
            from valid in Fault.Unless(Radius is > 0d and < double.PositiveInfinity && !Sites.IsEmpty, RhinoReason.OutOfRange, (Radius, Sites.Count))
-           from palette in RhinoTheme.HostPalette.RunSafe()
+           from widget in Sited(viewport, dpi, theme.Typed(TypeRole.Note).Size).Traverse(site => Drawn(viewport, view, theme, dpi, site)).As()
+           select widget.IfNone(Widget.Empty);
+
+    private Fin<Widget> Drawn(RhinoViewport viewport, RhinoView view, SolvedTheme theme, double dpi, Vector2d site)
+        => from palette in RhinoTheme.HostPalette.RunSafe()
+           let format = RhinoQuantities.Of(view.Document).Rescaled(LengthUnit.Scale(in LengthUnit.Meters, view.Document.ModelUnits))
            let read = (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)))
            from ground in read(RhinoTheme.ViewportBackground)
-           let sheet = new Sheet(Radius, theme, binding => RhinoTheme.Resolved(binding, read, ground, 0d), readout => readout.Written(format, ScalarScope.Still))
+           let sheet = new Sheet(Radius, theme, Face, binding => RhinoTheme.Resolved(binding, read, ground, 0d), readout => readout.Written(format, ScalarScope.Still))
            from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)))
            from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi), Clip).RunSafe()
-           select Framed(pixels, Sited(viewport, dpi)).In(viewport);
+           select Framed(pixels, site).In(viewport);
 
     private Widget Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift) {
         PartFrame facing = new PartFrame.Facing(Source);
-        double below = shift.Y + double.CopySign(Radius + 16d, shift.Y);
+        double below = shift.Y + double.CopySign(Radius + CaptionGap, shift.Y);
         double end = shift.X + 0.6d * Radius;
         WidgetStyle letters = new() { Reveal = WidgetReveal.Always, Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d) };
         WidgetPart lens = Clip.IsSome
@@ -145,21 +150,29 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
             }).IfNone(Widget.Empty);
     }
 
-    private Vector2d Sited(RhinoViewport viewport, double dpi) {
+    private Option<Vector2d> Sited(RhinoViewport viewport, double dpi, double caption) {
         Point2d origin = viewport.WorldToClient(Source);
         Point2d Offset(Point2d at) => new((at.X - origin.X) / dpi, (origin.Y - at.Y) / dpi);
-        Seq<Point2d> avoided = Avoid.Map(point => Offset(viewport.WorldToClient(point))).Strict();
-        Seq<Point2d> clear = KeepClear.Map(Offset).Strict();
         (double left, double right) = (Radius - origin.X / dpi, (viewport.Size.Width - origin.X) / dpi - Radius);
-        (double bottom, double top) = ((origin.Y - viewport.Size.Height) / dpi + Radius + 24d, origin.Y / dpi - Radius - 24d);
-        return Sites.Map(site => new Vector2d(double.Clamp(site.X, left, double.Max(left, right)), double.Clamp(site.Y, bottom, double.Max(bottom, top))))
-            .MinBy(shift => (clear.Exists(point => point.DistanceTo(Point2d.Origin + shift) < Radius),
-                shift.Length + avoided.Sum(point => double.Max(0d, Radius - point.DistanceTo(Point2d.Origin + shift)))));
+        double clearance = Radius + CaptionGap + caption;
+        (double bottom, double top) = ((origin.Y - viewport.Size.Height) / dpi + clearance, origin.Y / dpi - clearance);
+        return origin.IsValid && left <= right && bottom <= top ? Some(Clearest()) : None;
+
+        Vector2d Clearest() {
+            Seq<Point2d> avoided = Avoid.Map(point => Offset(viewport.WorldToClient(point))).Strict();
+            Seq<Point2d> clear = KeepClear.Map(Offset).Strict();
+            return Sites.Map(site => new Vector2d(double.Clamp(site.X, left, right), double.Clamp(site.Y, bottom, top)))
+                .MinBy(shift => {
+                    Point2d center = Point2d.Origin + shift;
+                    return (clear.Exists(point => point.DistanceTo(center) < Radius),
+                        avoided.Map(point => double.Max(0d, Radius - point.DistanceTo(center))).Max(0d), shift.Length);
+                });
+        }
     }
 
     // --- [SHEET]
 
-    private sealed record Sheet(double Radius, SolvedTheme Theme, Func<ColorBinding, Fin<Unicolour>> Color, Func<Readout, string> Written) {
+    private sealed record Sheet(double Radius, SolvedTheme Theme, TextFace Face, Func<ColorBinding, Fin<Unicolour>> Color, Func<Readout, string> Written) {
         private static readonly StyleRole s_paper = new();
         private static readonly StyleRole s_traced = new();
         private static readonly StyleRole s_lettered = new();
@@ -206,23 +219,31 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
 
         private Pinned Lettered(DetailMark.Label mark, Unicolour ink, Unicolour paper) {
             string text = Written(mark.Text);
+            SolvedType type = Theme.Typed(TypeRole.Note);
+            TextFace face = TextFace.Tabular.Combine(type.Face).Combine(Face);
+            float size = Face.Size.IfNone((float)mark.Size);
+            float stem = Theme.Stem;
+            double width = Theme.Host.Shaping.Width(text, face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size },
+                size, Theme.Host.Format.Culture) / 2d + stem;
+            double height = 0.63d * size + stem;
+            double room = double.Max(0d, Radius - stem);
+            float scale = (float)double.Min(1d, room / double.Hypot(width, height));
             Vector2d along = new(double.Cos(mark.Angle), double.Sin(mark.Angle));
             Vector2d offset = mark.Center - Point2d.Origin;
-            double wide = Theme.Host.Shaping.Width(text, AppearanceSettings.DefaultFontFaceName, (float)mark.Size, SKFontStyleWeight.Medium, Theme.Host.Format.Culture);
-            float fit = (float)double.Min(1d, Radius / double.Hypot(double.Abs(offset * along) + wide / 2d, double.Abs(offset * new Vector2d(-along.Y,
-                along.X)) + 0.63d * mark.Size));
+            double bias = scale * (width * double.Abs(offset * along) + height * double.Abs(offset * new Vector2d(-along.Y, along.X)));
+            double free = double.Max(0d, double.Pow(room, 2d) - double.Pow(scale * width, 2d) - double.Pow(scale * height, 2d));
+            double edge = bias + double.Sqrt(bias * bias + offset.SquareLength * free);
+            double fit = offset.IsTiny() ? 1d : edge > 0d ? double.Min(1d, free / edge) : 0d;
             return new Pinned(At(Point2d.Origin + offset * fit), new View.Text(text) {
-                Role = TypeRole.Body,
+                Role = TypeRole.Note,
                 MaxLines = 1,
                 Style = Styled(s_lettered, ViewStyle.Unpainted with {
                     Text = new ColorValue.Fixed(ink),
-                    Face = new TextFace {
-                        Family = AppearanceSettings.DefaultFontFaceName,
-                        Weight = SKFontStyleWeight.Medium,
-                        Size = (float)mark.Size,
-                        Halo = new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), 2f, 0f),
+                    Face = Face with {
+                        Size = size,
+                        Halo = Face.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
                     },
-                }) with { Transform = SKMatrix.CreateRotation((float)(along.X < 0d ? double.Pi - mark.Angle : -mark.Angle)).PostConcat(SKMatrix.CreateScale(fit, fit)) },
+                }) with { Transform = SKMatrix.CreateRotation((float)(along.X < 0d ? double.Pi - mark.Angle : -mark.Angle)).PostConcat(SKMatrix.CreateScale(scale, scale)) },
             }) { Align = UnitPoint.Center };
         }
 
