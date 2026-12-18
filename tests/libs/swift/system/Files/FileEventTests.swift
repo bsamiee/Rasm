@@ -44,15 +44,15 @@ import Testing
         let file = folder.appending(component: "server.log")
         try Data().write(to: file)
         let reader = try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec)
+        let stream = try reader.closeAfter { try FileEvent.events(of: reader, eventMask: [.write, .extend, .delete, .rename]) }
         let writer = try FileDescriptor.open(file.filePath, .writeOnly, options: [.append, .closeOnExec])
-        var events = try FileEvent.events(of: reader, eventMask: [.write, .extend, .delete, .rename]).makeAsyncIterator()
+        defer { do { try writer.close() } catch { Issue.record(error) } }
+        var events = stream.makeAsyncIterator()
         let registered = await events.next(isolation: #isolation)
         expectNoDifference(registered, .some(nil))
-        try reader.close()
         _ = try writer.writeAll(Data("written while held\n".utf8))
         let writtenMask = try #require(await events.next(isolation: #isolation).flatMap(\.self))
         let written = DispatchSource.FileSystemEvent(rawValue: writtenMask)
-        try writer.close()
         let touched: DispatchSource.FileSystemEvent = [.write, .extend]
         let reported: Bool = !written.isDisjoint(with: touched)
         #expect(reported)

@@ -1,8 +1,8 @@
 internal import AppKit
 internal import Containers
 internal import CustomDump
+internal import Foundation
 internal import SwiftUI
-internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -73,10 +73,11 @@ struct MenuBarTests {
         #expect(customUncached)
     }
 
-    @MainActor @Test(.temporaryDirectory) func preferencePreservationAndHostedMenuOrdering() throws {
-        let folder = try #require(TemporaryDirectory.current)
-        let defaults = try #require(UserDefaults(suiteName: folder.appending(component: "preferences").path(percentEncoded: false)))
-        let name = folder.lastPathComponent
+    @MainActor @Test func preferencePreservationAndHostedMenuOrdering() throws {
+        let name = UUID().uuidString
+        let domain = "MenuBarTests.\(name)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
         let visibleKey = StatusItemPreferenceKeys.visibleKey(autosaveName: name)
         let positionKey = StatusItemPreferenceKeys.preferredPositionKey(autosaveName: name)
         defaults.set(false, forKey: visibleKey)
@@ -84,6 +85,7 @@ struct MenuBarTests {
 
         let preserved = StatusItemPreferenceKeys.preservedValues(for: name, in: defaults)
         defaults.set(true, forKey: visibleKey)
+        defaults.removeObject(forKey: positionKey)
         StatusItemPreferenceKeys.restore(preserved, into: defaults)
         expectNoDifference(defaults.bool(forKey: visibleKey), false)
         expectNoDifference(defaults.double(forKey: positionKey), 184.5)
