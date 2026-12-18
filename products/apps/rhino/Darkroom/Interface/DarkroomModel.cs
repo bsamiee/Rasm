@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
@@ -254,8 +255,8 @@ internal static class DarkroomModel {
         => room.Hovered.Bind(key => {
             Option<Effect> film = room.Value.Stack.Effects.Find(effect => key.Within(DarkroomInterface.KeyOf(effect.Id)));
             bool track = LightPoint.IsJudgingKey(key) || key.Within(Effect.Setting(static (ContrastGrade grade) => grade.Amount).Key);
-            return (film.Map(effect => (Spot: EffectRows.Spot(room.Value, effect), Scale: effect.Kind.Scale))
-                || Conversions.Present(track, (Spot: room.Value.View.Spot, Scale: EffectScale.Broad)))
+            return (film.Map(effect => (Spot: EffectRows.Spot(room.Value, effect), effect.Kind.Scale))
+                || Conversions.Present(track, (room.Value.View.Spot, Scale: EffectScale.Broad)))
                 .Map(held => Corners(frame.Camera.Sheet, RenderPicture.PatchArea(frame.Extent, held.Scale, held.Spot, EffectRows.PatchSize), 9d));
         }).IfNone(Widget.Empty);
 

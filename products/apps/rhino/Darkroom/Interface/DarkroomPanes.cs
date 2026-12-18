@@ -437,15 +437,15 @@ internal static class DarkroomPanes {
         Seq<RenderChannel> present = room.Picture.Frame.Map(static frame => frame.Channels).IfNone([]);
         Seq<Row<DarkroomState>> channels = present.Choose(channel =>
             ChannelName(channel, culture).Map(label => Sided(label, new CompareSide.Channel(channel))));
-        Seq<(string Label, FrameKey Key)> keys = [
+        Seq<(string Label, FrameKey Key)> axes = [
             ("Pill.Line", compare.By is FrameKey.Line ? compare.By : new FrameKey.Line(s_divider)),
             ("Pill.Light", compare.By is FrameKey.Light ? compare.By : new FrameKey.Light()),
-        ];
-        Seq<(string Label, FrameKey Key)> axes = keys + room.Picture.Frame.Bind(static frame => frame.DepthRange)
+            .. room.Picture.Frame.Bind(static frame => frame.DepthRange)
             .Map(depth => ("Pill.Distance", Key: compare.By is FrameKey.Distance ? compare.By
                 : new FrameKey.Distance(room.Picture.Sample(room.View.Spot).Bind(static sample => sample.Distance)
                     .Filter(distance => distance >= depth.Near && distance <= depth.Far)
-                    .IfNone(() => UnitsNet.Length.FromMeters((depth.Near.Meters + depth.Far.Meters) / 2d))))).ToSeq();
+                    .IfNone(() => UnitsNet.Length.FromMeters((depth.Near.Meters + depth.Far.Meters) / 2d))))).ToSeq(),
+        ];
         return [
             Said(DarkroomWords.Write(culture, "Pill.Compare")),
             Sided(DarkroomWords.Write(culture, "Pill.Render"), new CompareSide.Plain()),
