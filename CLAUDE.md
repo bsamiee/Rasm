@@ -1,9 +1,7 @@
 # [MONOREPO_STANDARDS]
 
 @README.md
-- Run `fd . docs/functional` before writing or reviewing code and read each touched language file in full for functional, expression-oriented design
-- Read `docs/FileOrganization.md` for categories, packages, modules, folders, and source file sections in every language
-
+- List all files in `docs/` at the start of the session, for guidance on code quality, workspace, and other guidance to read and follow (corrections if needed)
 - Every language is functional: pure expression-oriented code over few, rich algebraic types
 - Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
@@ -11,7 +9,6 @@
 - Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
 - Refactoring and removals delete every mention and adjust each consumer to the absence, nothing stands in for removed content
 - Defects and findings in each project the work touches are fixed at their cause, whoever wrote them, never suppressed, lowered, or guarded
-- Confirmed fixes of wrong logic in C# code add a Taraz rule for the false belief behind it, or deepen the rule that missed it
 - Tests are written only at user request
 - Omit git hooks and local-equivalent CI lint, format, type, unit, or validation gates; keep CI strictly for remote hosts, deploys, and releases
 
@@ -22,7 +19,6 @@
 - Sibling components share one model and read shared dependencies from context in place of threading them inconsistently by argument
 - Unify repeated structures into higher-order abstractions and rebuild declaring modules with every consumer in one atomic step
 - Capability only grows: each operation, case, option, and setting stays reachable, read today or not, and half-built features get finished
-- Surface falls only where logic is rebuilt; moved code, helpers, wrappers, aliases, mutable folds, and checker swaps reduce nothing
 
 [DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources, newest release, every capability integrated, full API depth over shallow wrappers:
 - Close dependency gaps with a package, package configuration, a newer release, or a typed decode at the boundary, never a copy of external types
