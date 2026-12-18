@@ -26,27 +26,29 @@ extension ActionStep {
 
     static func window(
         holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: [WindowRecord], connection: ServerConnection, policy: ActionPolicy
-    ) throws(AutomationError) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)? {
+    ) throws(AutomationError) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)? {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
         let first = try hit(at: sample, in: AXUIElementCreateApplication(process))
         let start = try first.map { first throws(AutomationError) in try first.actualProcess == process ? first : hit(at: sample, in: first.actualProcess.map(AXUIElementCreateApplication)) ?? first }
         let under = try start.map { start throws(AutomationError) in try descend(from: start, at: sample, depth: policy.hostDepth, seen: [start]) }
         let drawing = under?.drawingWindow(using: windowRecords)
+        let reported = under?.drawingWindowID
         let presenting = first?.drawingWindowID
-        let frame = under?.frame
-        let named = numbers.isEmpty || !Set(numbers).isDisjoint(with: [drawing, under?.drawingWindowID, presenting].compactMap(\.self))
+        let named = numbers.isEmpty || !Set(numbers).isDisjoint(with: [drawing, reported, presenting].compactMap(\.self))
         let shown =
             (named ? drawing : nil).flatMap { drawing in InstanceState.Window.described(drawing, in: connection) }.flatMap { row in
-                row.onScreen ? (number: row.number, owner: row.owner, element: under, host: presenting, frame: frame) : nil
+                row.onScreen && row.frame.contains(point) ? (number: row.number, owner: row.owner, element: under, host: presenting, frame: row.frame) : nil
             }
             ?? InstanceState.Window.listed(in: connection, of: process, where: { row in row.onScreen && (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point) }).first.map {
-                row in (number: row.number, owner: process, element: under, host: Optional(row.number), frame: frame)
+                row in (number: row.number, owner: process, element: row.number == drawing || row.number == reported ? under : nil, host: Optional(row.number), frame: row.frame)
             }
         return switch shown {
         case let shown?: shown
         case nil:
-            try InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && bar.frame.contains(point) }.first.flatMap { bar throws(AutomationError) in
-                try hit(at: sample, in: AXUIElementCreateSystemWide())?.actualProcess == process ? (bar.number, bar.owner, nil, nil, nil) : nil
+            try InstanceState.Window.listed(in: connection) { bar in
+                bar.statusBar && bar.owner != process && (numbers.isEmpty || numbers.contains(bar.number)) && bar.frame.contains(point)
+            }.first.flatMap { bar throws(AutomationError) in
+                try hit(at: sample, in: AXUIElementCreateSystemWide())?.actualProcess == process ? (bar.number, bar.owner, nil, nil, bar.frame) : nil
             }
         }
     }

@@ -23,7 +23,7 @@ extension ActionStep {
         var planned: Planned
         var activation: ApplicationSession.ActivationState?
         var openedContainer: Int?
-        var landing: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)?
+        var landing: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect)?
         var resolution: StepOutcome.Resolved?
         var revealed: StepOutcome.Scrolled?
         var unrestored: AutomationError?
@@ -173,7 +173,7 @@ extension ActionStep {
             case let surface? where surface.startsWindowSession(within: environment.policy.resizeMargin): throw AutomationError(.startsWindowDrag)
             case .some, nil: ()
             }
-            let corners = { (frame: CGRect?) -> [Double] in frame.map { frame in [frame.minX, frame.minY, frame.maxX, frame.maxY] } ?? [] }
+            let corners = { (frame: CGRect) -> [Double] in [frame.minX, frame.minY, frame.maxX, frame.maxY] }
             let resolved = inputs.map { input in
                 lifted.map { lifted in
                     Input(
@@ -181,11 +181,12 @@ extension ActionStep {
                         modifiers: lifted.release.modifiers, schedule: input.schedule, edges: input.edges)
                 } ?? input
             }
-            switch (pointed, prepared.landing) {
-            case (_?, let landing?)
-            where under?.number != landing.number || !corners(landing.frame).elementsEqual(corners(under?.frame), by: { start, end in abs(start - end) <= environment.policy.landingTolerance }):
+            switch (pointed, prepared.landing, under) {
+            case (_?, _?, nil): throw AutomationError(.notOpen(nearest: nil))
+            case (_?, let landing?, let under?)
+            where under.number != landing.number || !corners(landing.frame).elementsEqual(corners(under.frame), by: { start, end in abs(start - end) <= environment.policy.landingTolerance }):
                 throw AutomationError(.notOpen(nearest: nil))
-            case (nil, _), (_, nil), (_?, _?): ()
+            case (nil, _, _), (_, nil, _), (_?, _?, _?): ()
             }
             let hosted = { () throws(AutomationError) -> Set<CGWindowID> in
                 let rows = InstanceState.Window.listed(in: session.connection, where: \.onScreen)
