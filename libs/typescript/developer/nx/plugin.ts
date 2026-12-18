@@ -231,7 +231,7 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
                 ] as const,
         );
     };
-    return state.walks.getOrInsertComputed(hashObject({ ...input, follow: Predicate.isFunction(input.follow) ? 'custom' : input.follow }), () => {
+    const walk = () => {
         const { workspaceRoot, file, files = [], specifiers = [], follow = false, generated } = input;
         const entryFiles = Array.dedupe([...Array.fromNullishOr(file), ...files].map((at) => (isAbsolute(at) ? at : join(workspaceRoot, at))));
         const realRoot = realpathOf(workspaceRoot);
@@ -274,7 +274,8 @@ const imports = (input: { readonly workspaceRoot: string; readonly file?: string
             return Array.take(closure.workspace, 1).map(({ name }) => ({ name, ...closure }));
         });
         return { files: Array.dedupe([...scannedFiles, ...fallbackDirs]), ...resolvePkgs(follow === false ? staticEdges : [...staticEdges, ...dynamicEdges]), dynamic };
-    });
+    };
+    return Predicate.isFunction(input.follow) ? walk() : state.walks.getOrInsertComputed(hashObject(input), walk);
 };
 
 const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly StampTrackers[]) {
