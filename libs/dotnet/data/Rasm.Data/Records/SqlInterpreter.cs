@@ -26,6 +26,8 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
     protected SqlDialect Dialect { get; } = dialect;
 
+    protected Option<Scope> AmbientScope => ambient.Map(static held => held.Scope);
+
     protected abstract MappingSchema Mapping { get; }
 
     protected internal override StoreCapabilities Capabilities
@@ -55,7 +57,7 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
     // --- [SESSIONS]
 
     public Fin<IO<IO<T>>> Session<T>(SqlAccess access, Func<DataConnection, Instant, IO<T>> body, Option<IsolationLevel> isolation = default, Option<Scope> scope = default) {
-        Option<Scope> current = ambient.Map(static held => held.Scope) || scope;
+        Option<Scope> current = AmbientScope || scope;
         return Fault
             .Unless(
                 current.ForAll(held => (access, held) is (SqlAccess.Read, Scope.ReadTransaction or Scope.WriteTransaction) or (SqlAccess.Write, Scope.WriteTransaction)),
@@ -71,7 +73,7 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
     protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan) {
         Fin<(SqlAccess Access, IsolationLevel Isolation)> entered = Fault
-            .Unless(ambient.IsNone, DataReason.Invalid, (Engine: GetType(), Scope: scope, Ambient: ambient.Map(static held => held.Scope)))
+            .Unless(ambient.IsNone, DataReason.Invalid, (Engine: GetType(), Scope: scope, Ambient: AmbientScope))
             .Bind(Fin<(SqlAccess Access, IsolationLevel Isolation)> (_) => scope switch {
                 Scope.ReadTransaction { Isolation: var isolation } => (SqlAccess.Read, isolation),
                 Scope.WriteTransaction { Isolation: var isolation } => (SqlAccess.Write, isolation),
@@ -91,7 +93,7 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
     protected internal override Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work)
         => Fault
-            .Unless(ambient.IsNone, DataReason.Invalid, (Engine: GetType(), Scope: ambient.Map(static held => held.Scope)))
+            .Unless(ambient.IsNone, DataReason.Invalid, (Engine: GetType(), Scope: AmbientScope))
             .Map(_ => Opened(
                     SqlAccess.Write,
                     Some(isolation),
