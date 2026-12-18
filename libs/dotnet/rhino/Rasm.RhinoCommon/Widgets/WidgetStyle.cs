@@ -60,6 +60,7 @@ public sealed partial class WidgetRole {
     public static readonly WidgetRole TickLabel = new(Lettered(10.5d) with { Opacity = Some<Scalar>(0.72d), Gap = 3d });
     public static readonly WidgetRole Label = new(Lettered(11.5d) with { Gap = 11d });
     public static readonly WidgetRole Measure = new(Lettered(11.5d) with { Gap = 5d });
+    public static readonly WidgetRole Content = new(new WidgetStyle { Ink = Some<WidgetPaint>(Ink), Reveal = WidgetReveal.Always, OccludedOpacity = 1d, HaloWidth = 0d });
     public static readonly WidgetRole Tile = new(Lettered(11.5d).Combine(new WidgetStyle {
         Fill = Tint(Ink, 0.07d), Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.6d), HaloWidth = 0d, Reveal = WidgetReveal.Always, OccludedOpacity = 1d,
         States = HashMap(

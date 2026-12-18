@@ -566,11 +566,18 @@ public static class Handles {
         double bottom = center.Y - size.Y / 2d;
         Seq<Primitive> underline = member.UnderlineInset.Filter(inset => size.X > 2d * inset).Map<Primitive>(inset =>
             new Primitive.Path(new Point3d(center.X - size.X / 2d + inset, bottom, 0d), new Point3d(center.X + size.X / 2d - inset, bottom, 0d))).ToSeq();
+        Seq<Primitive> marks = art + underline;
+        WidgetStyle Clear(WidgetStyle ink) => ink with { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), HaloWidth = 0d, Shadow = None };
+        WidgetStyle Text(WidgetStyle ink) => Clear(ink) with { Width = Some<Scalar>(0d) };
         return new Handle(tile) {
-            Beside = [new WidgetPart(art.Add(new Primitive.Label(member.Label, new Point3d(label.X, label.Y, 0d)) { Priority = 10 }) + underline) {
-                Frame = tile.Frame, Role = WidgetRole.Measure, Group = Some(tile),
-                Style = style with { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), States = [], Reveal = WidgetReveal.Always },
-            }],
+            Beside = [
+                new WidgetPart(new Primitive.Label(member.Label, new Point3d(label.X, label.Y, 0d)) { Priority = 10 }) {
+                    Frame = tile.Frame, Role = WidgetRole.Content, Group = Some(tile), Style = Text(style) with { States = style.States.Map(Text) },
+                },
+                .. marks.Head.Map(_ => new WidgetPart(marks) {
+                    Frame = tile.Frame, Role = WidgetRole.Content, Group = Some(tile), Style = Clear(style) with { States = style.States.Map(Clear) },
+                }).ToSeq(),
+            ],
         };
     }
 
@@ -585,10 +592,7 @@ public static class Handles {
         return new WidgetPart(new Primitive.Label(
             named.Fold(resting.Text.Shown(named.Fold((Scalar)1d, static (rest, row) => rest - row.When)), static (said, row) => said + row.Name.Shown(row.When)),
             new Point3d(middle.X, middle.Y, 0d))) {
-            Role = WidgetRole.Measure, Frame = new PartFrame.Facing(at), Style = new WidgetStyle {
-                FontSize = Some<Scalar>(12d), Ink = Some<WidgetPaint>(WidgetStyleSheet.PanelInk),
-                Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
-            }.Combine(resting.Style),
+            Role = WidgetRole.Content, Frame = new PartFrame.Facing(at), Style = resting.Style,
         };
     }
 

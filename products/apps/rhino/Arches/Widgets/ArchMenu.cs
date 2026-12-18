@@ -41,6 +41,7 @@ internal static class ArchMenu {
 
     private static readonly ColorBinding s_accent = GuideDrawing.Mint;
     private static readonly ColorBinding s_ink = GuideDrawing.Ink;
+    private static readonly ColorBinding s_quiet = new ColorBinding.Pair(new ColorBinding.Set(new Unicolour("#535961")), new ColorBinding.Set(new Unicolour("#bfc5cb")));
     private static readonly ColorBinding s_surface = new ColorBinding.Pair(
         new ColorBinding.Set(new Unicolour(ColourSpace.Rgb255, 249d, 250d, 252d)), new ColorBinding.Set(new Unicolour(ColourSpace.Rgb255, 35d, 38d, 42d)));
 
@@ -130,7 +131,7 @@ internal static class ArchMenu {
             Shadow = new WidgetShadow(new Vector2d(0d, -10d), 28d, 0.13d), HaloWidth = 0d,
         };
         StateEdit close = state.Press("Close", Close);
-        return state.Theme.Map(theme => Handles.Strip(viewport, theme, top, (caption, new WidgetStyle { FontSize = Some<Scalar>(11.5d) }),
+        return state.Theme.Map(theme => Handles.Strip(viewport, theme, top, (caption, new WidgetStyle { FontSize = Some<Scalar>(11.5d), Ink = Some<WidgetPaint>(s_quiet) }),
             new Vector2d(694d, 21d), new Vector2d(8d, 4d), 40d, surface, close, state.Of(s_scroll),
             [forms, .. options, families, Actions(state, reason, close, compact)]).ThrowIfFail()).IfNone(Widget.Empty);
     }
@@ -156,33 +157,36 @@ internal static class ArchMenu {
                 Some: error => Edit(sign, error.Message, None, Widget.Empty),
                 None: () => Edit(sign, named, Some(Kept(named, held => ArchGuides.Lobes.Written(held, held.Lobes + step))),
                     ArchGuides.Lobes.Written(current, to).Map(next => Preview(current.Arch, next.Arch)).IfFail(Widget.Empty)) with {
-                    Help = new Readout(new ReadoutRun.Value(to, new Notation.Number(0)) { Weight = Font.FontWeight.Semibold }, new ReadoutRun.Text(" lobes")),
+                    Help = new Readout(new ReadoutRun.Value(to, new Notation.Number(0)), new ReadoutRun.Text(" lobes")),
                 });
         }
 
         Seq<StripTile> lobes = current.Type.Lobes.ToSeq().Bind(_ => {
             string count = string.Create(CultureInfo.CurrentCulture, $"{current.Lobes} lobes");
             return Seq(Stepped(-1, "−"), new StripTile(state.Width(count, 12d, Font.FontWeight.Normal), count) {
-                Style = Lettered(s_ink, 12d, Font.FontWeight.Normal) with { States = [] },
+                Style = Lettered(s_quiet, 12d, selected: false) with { States = [] },
             }, Stepped(1, "+"));
         });
         return new StripRow(22d, 3d, (crowns + lobes).Strict());
     }
 
-    private static WidgetStyle Lettered(ColorBinding ink, double size, Font.FontWeight weight)
-        => new() {
-            Width = Some<Scalar>(1.05d), Stroke = Some<WidgetPaint>(ink), Ink = Some<WidgetPaint>(ink),
-            FontSize = Some<Scalar>(size), Weight = weight,
-            Fill = WidgetStyleSheet.Tint(ink, 0d), HaloWidth = 0d, PickboxRadius = 0d, Corners = Corners.Round(4f).ThrowIfFail(),
-            States = HashMap((WidgetStyleState.Hover, new WidgetStyle { Fill = WidgetStyleSheet.Tint(s_ink, 0.14d) }),
-                (WidgetStyleState.Focused, new WidgetStyle { Fill = WidgetStyleSheet.Tint(s_ink, 0.14d) })),
+    private static WidgetStyle Lettered(ColorBinding ink, double size, bool selected) {
+        WidgetStyle hot = new() {
+            Fill = WidgetStyleSheet.Tint(s_ink, 0.14d), Ink = Some<WidgetPaint>(selected ? ink : s_ink), Stroke = Some<WidgetPaint>(selected ? ink : s_ink),
         };
+        return new() {
+            Width = Some<Scalar>(1.05d), Stroke = Some<WidgetPaint>(ink), Ink = Some<WidgetPaint>(ink),
+            FontSize = Some<Scalar>(size), Weight = selected ? Font.FontWeight.Semibold : Font.FontWeight.Normal,
+            Fill = WidgetStyleSheet.Tint(ink, 0d), HaloWidth = 0d, PickboxRadius = 0d, Corners = Corners.Round(4f).ThrowIfFail(),
+            States = HashMap((WidgetStyleState.Hover, hot), (WidgetStyleState.Focused, hot)),
+        };
+    }
 
-    private static StripTile Choice(double width, string name, double size, string help, Option<StateEdit> edit, Widget preview, bool selected = false)
+    private static StripTile Choice(double width, string name, double size, string help, Option<StateEdit> edit, Widget preview, bool selected = false, Option<ColorBinding> ink = default)
         => new(width, name) {
             Input = edit.Match<PartInput>(Some: static run => new PartInput.Press(run), None: static () => new PartInput.Passive()),
-            Help = ((Readout)help).Weighted(Font.FontWeight.Semibold), Preview = preview, UnderlineInset = Conversions.Present(selected, 10d),
-            Style = Lettered(selected ? s_accent : s_ink, size, selected ? Font.FontWeight.Semibold : Font.FontWeight.Normal) with {
+            Help = (Readout)help, Preview = preview, UnderlineInset = Conversions.Present(selected, 10d),
+            Style = Lettered(selected ? s_accent : ink.IfNone(s_quiet), size, selected) with {
                 Opacity = Conversions.Present<Scalar>(edit.IsNone, 0.48d),
             },
         };
@@ -227,7 +231,7 @@ internal static class ArchMenu {
                 None: () => action.Action.Match(
                     Left: command => (Some(Run(command)), command == ArchEditing.Stones ? Numbered(current.Arch) : GuideDrawing.Plan(current.Arch), Option<string>.None),
                     Right: change => Change(action.Name, change)));
-            return Choice((compact ? 8d : 22d) + state.Width(action.Name, size, Font.FontWeight.Normal), action.Name, size, reason.IfNone(action.Help), edit, preview);
+            return Choice((compact ? 8d : 22d) + state.Width(action.Name, size, Font.FontWeight.Normal), action.Name, size, reason.IfNone(action.Help), edit, preview, ink: s_ink);
         }).Strict()) { Divider = new WidgetStyle { Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d } };
     }
 
