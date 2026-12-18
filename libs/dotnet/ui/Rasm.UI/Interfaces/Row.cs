@@ -428,6 +428,7 @@ public closed record Arrangement {
     public sealed record Frames : Arrangement {
         public Sizing Height { get; init; } = Sizing.Content;
         public Sizing Rest { get; init; } = Sizing.Content;
+        public bool PreserveWidths { get; init; }
         public Option<Metric> Chosen { get; init; }
         public Option<Metric> Hovered { get; init; }
         public Seq<Metric> Neighbours { get; init; }

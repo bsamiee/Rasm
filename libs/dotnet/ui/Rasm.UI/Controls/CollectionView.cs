@@ -22,6 +22,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     // --- [STATE]
 
     private static readonly Key s_added = new Key.Named(nameof(Added));
+    private static readonly Key s_caption = new Key.Named(nameof(StyleRole.OverlayCaption));
     private static readonly StyleRole s_current = new(StyleRole.Card);
 
     public Arrangement Arrangement { get; init; } = new Arrangement.List();
@@ -228,7 +229,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Label = name.Name, Value = name.Value.Map(static text => (AccessValue)new AccessValue.Text(text)) },
             }).IfNone(caption);
 
-    private View Carded(OutlineRow<(T Item, Item<T> Face)> row, int index, BoxSizing sizing, Look style, Option<Metric> minimum = default) {
+    private View Carded(OutlineRow<(T Item, Item<T> Face)> row, int index, BoxSizing sizing, Look style, Option<Metric> minimum = default,
+        Option<Look> overlay = default) {
         Snapshot<T> held = Held([row.Item.Item]);
         Item<T> face = row.Item.Face;
         Option<Shortcut> shortcut = Numbered && ConsoleKey.D1 + index <= ConsoleKey.D9
@@ -243,7 +245,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         Item<T> shown = Arrangement is Arrangement.Sheets or Arrangement.Frames { CaptionMin.IsSome: true }
             ? face with { Actions = [], Note = Arrangement is Arrangement.Sheets { Callouts: true } ? None : face.Note }
             : face;
-        View card = Card(shown, held, body, shortcut, Pictures, caption);
+        View card = Card(shown, held, body, shortcut, Pictures, caption, overlay);
         return card with {
             BoxSizing = sizing,
             Style = style,
@@ -318,7 +320,9 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             float selected = film.Chosen.Map(theme.Points).IfNone(float.Max(rest, height * (float)Aspect));
             float delta = film.Hovered.Map(theme.Points).IfNone(float.Max(0f, (selected - rest) * (float)Fraction.Half));
             float gap = film.Spacing.Map(theme.Points).IfNone(() => theme.Points(Gap.Cell));
-            bool dense = Weight.IsNone && least < rest && shown.Count * rest
+            bool preserve = film.PreserveWidths && Weight.IsNone;
+            float expansion = preserve && shown.Count > (lead.IsSome ? 1 : 0) ? float.Max(0f, delta) : 0f;
+            bool dense = Weight.IsNone && !preserve && least < rest && shown.Count * rest
                 + (lead.IsSome ? float.Max(0f, selected - rest) : 0f) + gap * int.Max(0, shown.Count - 1) > available;
             float spacing = dense ? film.DenseGap.Map(theme.Points).IfNone(gap) : gap;
             float room = float.Max(0f, available - spacing * int.Max(0, shown.Count - 1) - (Added.IsSome ? height + spacing : 0f));
@@ -339,11 +343,13 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             float excess = fixedTotal - (shown.Count - elastic) * least;
             float reduction = dense && excess > 0f ? float.Clamp((room - shown.Count * least) / excess, 0f, 1f) : 1f;
             float Reduced(float width) => float.Lerp(least, float.Max(least, width), reduction);
-            float borrow = Weight.IsSome || dense ? 0f : float.Min(delta,
+            float borrow = Weight.IsSome || dense || preserve ? 0f : float.Min(delta,
                 lead.IsSome ? float.Max(0f, Reduced(selected) - rest) : float.Max(0f, room - fixedTotal - elastic * least));
             float shift = over.IsNone && Track.IsNone ? borrow : 0f;
             StyleSheet band = new([(StyleRole.Flex, ViewStyle.Unpainted with {
-                Lengths = [(StyleLength.Gap, new Metric.Points(spacing))],
+                Lengths = preserve
+                    ? [(StyleLength.Gap, new Metric.Points(spacing)), (StyleLength.Inset, new Metric.Points(0f))]
+                    : [(StyleLength.Gap, new Metric.Points(spacing))],
                 States = shift is 0f ? [] : [(StyleState.HoverWithin, new ViewStyle {
                     Within = [(s_current, new ViewStyle {
                         States = [(StyleState.Chosen, new ViewStyle {
@@ -355,7 +361,11 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             bool transfer = over.IsSome && lead != Hover;
             Seq<float> widths = fixedWidths.Map((width, index) => {
                 float basis = dense ? width.Map(Reduced).IfNone(normal) : width.IfNone(normal);
-                return !transfer ? basis : index == hovered ? basis + borrow : lead == Some(shown[index].Key) ? basis - borrow : basis;
+                return (transfer, index == hovered, lead == Some(shown[index].Key)) switch {
+                    (true, true, _) => basis + borrow + expansion,
+                    (true, false, true) => basis - borrow,
+                    _ => basis,
+                };
             }).Strict();
             Option<View> track = Track.Filter(_ => !shown.IsEmpty).Map(draw => {
                 Seq<float> starts = widths.Scan(0f, (left, width) => left + width + spacing);
@@ -363,10 +373,15 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             });
             View Tile(OutlineRow<(T Item, Item<T> Face)> row, int index, float width) {
                 bool active = lead == Some(row.Key);
-                bool caption = film.CaptionMin.ForAll(minimum => width > theme.Points(minimum) && (active || index == hovered || Weight.IsSome));
+                bool caption = film.CaptionMin.ForAll(minimum => (preserve ? width >= theme.Points(minimum) : width > theme.Points(minimum))
+                    && (active || index == hovered || Weight.IsSome));
+                Option<Look> overlay = preserve ? film.CaptionMin.Map(_ => new Look(StyleRole.OverlayCaption) {
+                    Opacity = caption ? Fraction.MaxValue : Fraction.MinValue,
+                    Rules = new([(StyleRole.OverlayCaption, new ViewStyle { Transition = theme.Timing.Fade })]),
+                }) : None;
                 ViewStyle shape = new() {
-                    Aspect = Ratio(width),
-                    Within = caption ? [] : [(StyleRole.OverlayCaption, new ViewStyle { Opacity = Fraction.MinValue })],
+                    Aspect = preserve ? None : Some(Ratio(width)),
+                    Within = preserve || caption ? [] : [(StyleRole.OverlayCaption, new ViewStyle { Opacity = Fraction.MinValue })],
                     Lengths = [(StyleLength.Inset, new Metric.Points(0f))],
                     States = active || shift is 0f ? [] : [(StyleState.HoverWithin, new ViewStyle { Aspect = Ratio(width + shift) })],
                 };
@@ -374,13 +389,21 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     Rules = new([(StyleRole.Card, shape)]),
                     States = Marks(row.Item.Face),
                 };
-                BoxSizing sizing = new(Sizing.Content, new Sizing.Fixed(new Metric.Points(height)));
-                return Carded(row, index, sizing, style, film.CaptionMin);
+                BoxSizing sizing = new(preserve ? new Sizing.Fixed(new Metric.Points(width)) : Sizing.Content, new Sizing.Fixed(new Metric.Points(height)));
+                return Carded(row, index, sizing, style, film.CaptionMin, overlay);
             }
 
+            Seq<View> addition = Addition.Map(add => preserve ? add with {
+                BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(height)), new Sizing.Fixed(new Metric.Points(height))),
+            } : add).ToSeq();
+            Sizing contentWidth = preserve ? new Sizing.Fixed(new Metric.Points(
+                Layouts.Summed(fixedWidths.Map(static width => width.IfNone(0f)) + addition.Map(_ => height), spacing) + expansion)) : Sizing.Content;
             return choose.Drawn(member => {
                 View cards = new Flex(PhysicalAxis.Horizontal, shown.Zip(widths).Map((pair, index) =>
-                    member(Tile(pair.First, index, pair.Second), pair.First.Key)) + Addition.ToSeq()) { Style = new(StyleRole.Flex) { Rules = band } };
+                    member(Tile(pair.First, index, pair.Second), pair.First.Key)) + addition) {
+                    BoxSizing = new BoxSizing(contentWidth, Sizing.Content),
+                    Style = new(StyleRole.Flex) { Rules = band },
+                };
                 return new Scroll(PhysicalAxis.Horizontal, track.Map<View>(below => new Flex(PhysicalAxis.Vertical, cards, below) {
                     Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(0f))] })]) },
                 }).IfNone(cards)) {
@@ -513,7 +536,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     // --- [CARDS]
 
     internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut,
-        Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, Option<View> caption)
+        Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, Option<View> caption, Option<Look> overlay = default)
         => new Layers(
             face.Picture.Map(picture => LivePicture.Pictured(picture, pictures)).IfNone(() => new Layers { Style = new(StyleRole.Well) }).Grown(),
             new Flex(PhysicalAxis.Vertical,
@@ -528,7 +551,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 + face.Value.Map(value => Form.Control(value, held)).ToSeq()
                 + body
                 + Actioned(face.Actions, held)) {
-                Style = new(StyleRole.OverlayCaption),
+                Key = overlay.Map(static _ => s_caption),
+                Style = overlay.IfNone(static () => new Look(StyleRole.OverlayCaption)),
                 Align = UnitPoint.Bottom,
             }.Grown()) {
             Style = new(StyleRole.Card),
