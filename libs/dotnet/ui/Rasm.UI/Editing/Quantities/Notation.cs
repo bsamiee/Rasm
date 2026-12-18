@@ -78,16 +78,16 @@ public sealed record QuantityFormat(CultureInfo Culture) {
         return unit.Fold(figure, static (text, held) => string.Join(' ', text, held));
     }
 
-    public (string Figure, Option<string> Unit) Parts(Notation notation, double value)
-        => (value / notation.Raised(SpatialFactor)) switch {
-            var amount => Written(notation, amount).IfNone(() => notation switch {
-                Notation.Number number => (string.Concat(number.Signed && amount > 0d ? Culture.NumberFormat.PositiveSign : "", Figure(amount, number.Decimals), number.Suffix), None),
-                Notation.Time { Smallest: var smallest } => (s_time(Culture).Format(Rounded(NodaTime.Duration.FromSeconds(amount), smallest)), None),
-                Notation.Spatial { Places: var places } => Labeled(notation, amount, places),
-                Notation.Angle { Places: var places } => Labeled(notation, amount, places),
-                Notation.Physical { Places: var places } => Labeled(notation, amount, places),
-            }),
-        };
+    public (string Figure, Option<string> Unit) Parts(Notation notation, double value) {
+        double amount = value / notation.Raised(SpatialFactor);
+        return Written(notation, amount).IfNone(() => notation switch {
+            Notation.Number number => (string.Concat(number.Signed && amount > 0d ? Culture.NumberFormat.PositiveSign : "", Figure(amount, number.Decimals), number.Suffix), None),
+            Notation.Time { Smallest: var smallest } => (s_time(Culture).Format(Rounded(NodaTime.Duration.FromSeconds(amount), smallest)), None),
+            Notation.Spatial { Places: var places } => Labeled(notation, amount, places),
+            Notation.Angle { Places: var places } => Labeled(notation, amount, places),
+            Notation.Physical { Places: var places } => Labeled(notation, amount, places),
+        });
+    }
 
     public Fin<double> Read(Notation notation, double whole, string text) {
         string held = text.Trim();
