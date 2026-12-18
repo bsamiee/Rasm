@@ -551,7 +551,9 @@ struct Capture {
             ON_Xform clip;
             const int width = camera.ScreenPortWidth();
             const int height = camera.ScreenPortHeight();
-            const auto focus = width > 0 && height > 0 && camera.GetXform(ON::world_cs, ON::clip_cs, clip) ? screen_point(clip, center) : std::nullopt;
+            const auto focus = width > 0 && height > 0 && camera.GetXform(ON::world_cs, ON::clip_cs, clip)
+                                   ? screen_point(camera.ClipModInverseXform() * clip, center)
+                                   : std::nullopt;
             return focus.and_then([&](const ON_2dPoint& point) {
                 const double half = 0.5 * side / zoom;
                 const double across = half * camera.FrustumWidth() / width;
