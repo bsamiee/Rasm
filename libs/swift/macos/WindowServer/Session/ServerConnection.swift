@@ -460,7 +460,7 @@ public final class ServerConnection: Sendable {
     @TaskLocal private static var activeTransactions: [ObjectIdentifier: ServerTransaction] = [:]
 
     private struct State {
-        var observed: [CGWindowID: Int] = [:]
+        var observed: Set<CGWindowID> = []
         var submitted: Result<Set<CGWindowID>, WindowServerError> = .success([])
         var missionControl: Bool?
         var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: AsyncStream<Result<WindowServerEvent, WindowServerError>>.Continuation)] = [:]
@@ -550,15 +550,15 @@ public final class ServerConnection: Sendable {
 
     // --- [NOTIFICATIONS]
 
-    public var observedWindowIDs: Set<CGWindowID> { Set(state.withLock(\.observed).keys) }
+    public var observedWindowIDs: Set<CGWindowID> { state.withLock(\.observed) }
 
-    public func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Dictionary(uniqueKeysWithValues: Set(windowIDs).map { id in (id, 1) }) } }
+    public func setObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { _ in Set(windowIDs) } }
 
-    package func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.merging(Set(windowIDs).map { id in (id, 1) }, uniquingKeysWith: +) } }
+    /// The windows this call began observing, so a temporary holder removes only those and leaves the rest to the holders that added them.
+    @discardableResult
+    package func addObservedWindows(_ windowIDs: some Sequence<CGWindowID>) -> Set<CGWindowID> { observe { observed in observed.union(windowIDs) } }
 
-    package func removeObservedWindows(_ windowIDs: some Sequence<CGWindowID>) {
-        observe { observed in observed.merging(Set(windowIDs).map { id in (id, -1) }, uniquingKeysWith: +).filter { _, interest in interest > 0 } }
-    }
+    package func removeObservedWindows(_ windowIDs: some Sequence<CGWindowID>) { observe { observed in observed.subtracting(windowIDs) } }
 
     package func flushScheduledWindowNotifications() throws(WindowServerError) { _ = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> Set<CGWindowID> in try submit().get() } }
 
@@ -577,13 +577,19 @@ public final class ServerConnection: Sendable {
         return ResultStream(stream)
     }
 
-    private func observe(_ change: ([CGWindowID: Int]) -> [CGWindowID: Int]) {
-        state.withLock { held in held.observed = change(held.observed) }
+    @discardableResult
+    private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) -> Set<CGWindowID> {
+        let added = state.withLock { held in
+            let prior = held.observed
+            held.observed = change(prior)
+            return held.observed.subtracting(prior)
+        }
         eventThread.runLoop.perform { [weak self] in _ = self?.submit() }
+        return added
     }
 
     private func submit() -> Result<Set<CGWindowID>, WindowServerError> {
-        let (prior, wanted) = state.withLock { held in (held.submitted, Set(held.observed.keys)) }
+        let (prior, wanted) = state.withLock { held in (held.submitted, held.observed) }
         let outcome: Result<Set<CGWindowID>, WindowServerError> =
             switch prior {
             case .success(wanted): prior

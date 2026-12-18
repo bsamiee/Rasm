@@ -91,8 +91,8 @@ extension Standing {
     ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
         let raises = broken.contains(.windowOrder) ? raises(in: landed, by: target) : []
         let watched = Set(raises)
-        connection.addObservedWindows(watched)
-        defer { connection.removeObservedWindows(watched) }
+        let added = connection.addObservedWindows(watched)
+        defer { connection.removeObservedWindows(added) }
         let reorders = watched.isEmpty ? nil : Result { () throws(WindowServerError) in try connection.notifications(for: [.windowReordered]) }
         let owner = raises.isEmpty ? nil : landed.front.map(AXUIElementCreateApplication)
         let key = { owner.flatMap { owner in AXUIElement.listed(owner.rawAttribute(.focusedWindow).value).first?.drawingWindowID } }
