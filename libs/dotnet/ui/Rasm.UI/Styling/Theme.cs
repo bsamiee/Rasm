@@ -59,7 +59,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
             Fault.Unless(Tiers.Values.All(static tier => (float)tier.Least <= (float)tier.Most && tier.LightThreshold is >= 0d and <= 1d
                     && tier.AccentFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)
                     && tier.MarkFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)), UIReason.Range, Tiers),
-            Fault.Unless(floors is (>= 1d and <= 21d, >= 1d and <= 21d, >= 1d and <= 21d), UIReason.Range, floors),
+            Fault.Unless(floors is ( >= 1d and <= 21d, >= 1d and <= 21d, >= 1d and <= 21d), UIReason.Range, floors),
             Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity,
                 > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity),
                 UIReason.Range, tokens),

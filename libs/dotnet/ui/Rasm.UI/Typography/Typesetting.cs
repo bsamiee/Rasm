@@ -297,13 +297,13 @@ internal static class Typesetting {
 
     internal static SKRect Bounds(Paragraph paragraph, Seq<Typeset.Line> lines)
         => GlyphRuns(paragraph, lines).AsEnumerable().SelectMany(static held => {
-                using SKFont font = new(held.Run.Typeface, held.Run.FontSize);
-                SKRect[] bounds = new SKRect[held.Run.Glyphs.Length];
-                font.GetGlyphWidths(held.Run.Glyphs.Span, [], bounds);
-                return bounds.Zip(MemoryMarshal.ToEnumerable(held.Run.Positions))
-                    .Where(static glyph => !glyph.First.IsEmpty)
-                    .Select(glyph => SKRect.Create(glyph.First.Location + glyph.Second + held.Origin, glyph.First.Size));
-            })
+            using SKFont font = new(held.Run.Typeface, held.Run.FontSize);
+            SKRect[] bounds = new SKRect[held.Run.Glyphs.Length];
+            font.GetGlyphWidths(held.Run.Glyphs.Span, [], bounds);
+            return bounds.Zip(MemoryMarshal.ToEnumerable(held.Run.Positions))
+                .Where(static glyph => !glyph.First.IsEmpty)
+                .Select(glyph => SKRect.Create(glyph.First.Location + glyph.Second + held.Origin, glyph.First.Size));
+        })
             .DefaultIfEmpty(SKRect.Empty)
             .Aggregate(SKRect.Union);
 

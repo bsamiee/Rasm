@@ -114,7 +114,7 @@ public closed record Material {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<Matrix3x2> Transform { get; init; }
 
-        internal override PaintInputs Inputs => new(Timed: false, Pointing: false, [Icon]);
+        internal override PaintInputs Inputs => new(Timed: Icon is Icon.Art { Animated: true }, Pointing: false, [Icon]);
 
         internal override Option<SKShader> Shader(PaintTarget target)
             => target.Art(Icon).Map(picture => picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect, Transform), picture.CullRect));
