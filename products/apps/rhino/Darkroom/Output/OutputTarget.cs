@@ -153,14 +153,14 @@ internal closed record OutputTarget {
             _ => kind.GetType() == GetType(),
         }).IfNone(this);
 
-    public FileExtension Extension
-        => FileExtension.Create(this switch {
+    public Fin<FileExtension> Extension
+        => FileExtension.From(this switch {
             Png => ".png",
             Tiff or Layered => ".tif",
             Exr => ".exr",
             Dng => ".dng",
             Jpeg => ".jpg",
-            Heic => $".{UTTypes.Heic.PreferredFilenameExtension}",
+            Heic => GainMapContainer.Heic.Extension,
             GainMap { Container.Extension: var extension } => extension,
             Bmp => ".bmp",
             Targa => ".tga",
@@ -302,9 +302,10 @@ internal closed record OutputTarget {
     // --- [PUBLICATION]
 
     public Fin<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default)
-        => Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), DarkroomReason.ColorDepth, BitDepth)
-            .Map(_ => new FrameSave.Encoded(Extension, (_, stream) => Metadata(print.Document, Some(print.Camera))
-                .Bind(metadata => Write(print, stack, metadata, stream))) { Parts = parts }.Staged(print.Frame));
+        => from valid in Fault.Unless(OfferedDepths.Exists(offered => offered == BitDepth), DarkroomReason.ColorDepth, BitDepth)
+           from extension in Extension
+           select new FrameSave.Encoded(extension, (_, stream) => Metadata(print.Document, Some(print.Camera))
+               .Bind(metadata => Write(print, stack, metadata, stream))) { Parts = parts }.Staged(print.Frame);
 
     private IO<Unit> Write(FramePrint print, EffectChain stack, FileMetadata metadata, Stream stream) {
         IO<Unit> Encode(IO<ImageFile> image) => image.Bind(file => file.Write(metadata, stream));

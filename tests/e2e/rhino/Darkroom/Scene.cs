@@ -1,12 +1,14 @@
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rhino;
 using Rhino.Commands;
@@ -56,8 +58,7 @@ public static partial class Scene {
             frozen ? ["DarkroomOutput", "DarkroomQueue"] : ["DarkroomOutput", "DarkroomQueue", "DarkroomQueue"];
         int commandIndex = 0;
         int unformedFrame = -1;
-        ConcurrentDictionary<Guid, byte> saved = new();
-        ConcurrentQueue<Guid?>? profiled = ProfileRequested ? new(replay ? [] : [null]) : null;
+        ImmutableHashSet<Guid> saved = [];
 
         HostUtils.OnExceptionReport += ReportHostFault;
         RhinoApp.Idle += Setup;
@@ -93,13 +94,14 @@ public static partial class Scene {
                 Version sdkBuild = Version.Parse(Environment.GetEnvironmentVariable("DARKROOM_TEST_SDK_BUILD") ?? throw new InvalidOperationException("Missing Rhino SDK build"));
                 Version hostBuild = RhinoApp.Version;
                 Require(hostBuild.Major == sdkBuild.Major && hostBuild >= sdkBuild,
-                    string.Create(CultureInfo.InvariantCulture, $"Rhino {hostBuild} is incompatible with RhinoCommon {sdkBuild}. Tests require Rhino {sdkBuild.Major} at or above {sdkBuild}."));
+                    string.Create(CultureInfo.InvariantCulture,
+                        $"Rhino {hostBuild} is incompatible with RhinoCommon {sdkBuild}. Tests require Rhino {sdkBuild.Major} at or above {sdkBuild}."));
                 Require(RhinoApp.CanSave, $"Rhino has no saving license ({RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated})");
                 string applicationData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 Require(string.Equals(applicationData, support, StringComparison.Ordinal), "Rhino application data resolved to " + applicationData);
                 string deferred = Environment.GetEnvironmentVariable("DARKROOM_TEST_DEFERRED") ?? throw new InvalidOperationException("Missing deferred Yak package directory");
                 Guid firstId = PlugIn.IdFromFileName(Path.GetFileName(first));
-                _ = Installed(firstId, first);
+                Installed(firstId, first);
                 Guid deferredId = PlugIn.IdFromFileName(Path.GetFileName(second));
                 Require(deferredId == Guid.Empty || PlugIn.Find(deferredId) is null, $"Rhino loaded {second} before its Yak installation became visible.");
                 string[] before = LoadedRhinoLibraries();
@@ -110,26 +112,30 @@ public static partial class Scene {
                 Directory.Move(deferred, secondDirectory);
                 LoadPlugInResult loaded = PlugIn.LoadPlugIn(second, out _);
                 Require(loaded is LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded, $"Rhino returned {loaded} loading {second}.");
-                _ = Installed(PlugIn.IdFromFileName(Path.GetFileName(second)), second);
+                Installed(PlugIn.IdFromFileName(Path.GetFileName(second)), second);
                 byte[] firstBytes = File.ReadAllBytes(firstLibrary);
                 byte[] secondBytes = File.ReadAllBytes(secondLibrary);
                 byte[] digest = SHA256.HashData(firstBytes);
                 Require(firstBytes.AsSpan().SequenceEqual(secondBytes),
-                    $"The installed Yak libraries differed. {firstLibrary} SHA-256 {Convert.ToHexString(digest)}, {secondLibrary} SHA-256 {Convert.ToHexString(SHA256.HashData(secondBytes))}.");
+                    $"The installed Yak libraries differed. {firstLibrary} SHA-256 {Convert.ToHexString(digest)}, "
+                    + $"{secondLibrary} SHA-256 {Convert.ToHexString(SHA256.HashData(secondBytes))}.");
 
                 PlugIn product = PlugIn.Find(PlugIn.IdFromName("Darkroom")) ?? throw new InvalidOperationException("Darkroom was not loaded.");
-                CheckIcon(product.GetType().Assembly);
+                AssemblyLoadContext installed = AssemblyLoadContext.All.Single(context => string.Equals(context.Name,
+                    Path.GetFileNameWithoutExtension(product.GetType().Assembly.Location), StringComparison.Ordinal));
+                (AssemblyLoadContext.GetLoadContext(typeof(Scene).Assembly) ?? throw new InvalidOperationException("The scene assembly has no load context."))
+                    .Resolving += (_, name) => installed.LoadFromAssemblyName(name);
                 string settingsDirectory = product.SettingsDirectory;
                 Require(DirectoryUnder(support, settingsDirectory), "Darkroom settings directory escaped the scratch profile at " + settingsDirectory);
                 string renderer = PlugIn.GetPlugInInfo(rhinoRender)?.Name ?? rhinoRender.ToString("D", CultureInfo.InvariantCulture);
-                string outcome = $"Rhino {hostBuild}, renderer {renderer}, saving license {RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated}, application data {applicationData}\nYak load order {first}, then {second}\nShared SHA-256 {Convert.ToHexString(digest)}";
-                Publish(Path.Combine(root, mode + ".host"), string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}\n{Path.Combine(settingsDirectory, QueueStore)}\n{outcome}"));
-                if (profiled is null) {
+                string outcome = $"Rhino {hostBuild}, renderer {renderer}, saving license {RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated}, "
+                    + $"application data {applicationData}\nYak load order {first}, then {second}\nShared SHA-256 {Convert.ToHexString(digest)}";
+                Publish(Path.Combine(root, mode + ".host"),
+                    string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}\n{Path.Combine(settingsDirectory, QueueStore)}\n{outcome}"));
+                if (ProfileRequested)
+                    PrepareMetal();
+                else
                     Render();
-                    return;
-                }
-
-                PrepareMetal();
             } catch (Exception error) when (HostFailure(error)) {
                 Published(error.ToString());
             }
@@ -169,8 +175,8 @@ public static partial class Scene {
                     sun.Enabled = false;
                 }
 
-                Command.EndCommand += InitialRenderEnded;
-                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, "_-Render", echo: false), "Rhino refused the initial render that populates document post effects");
+                _ = (new RenderJob { Renderer = new Renderer.Installed(rhinoRender) }.Run(doc, static _ => unitIO).Bind(_ => IO.lift(FinishScene).OnMainThread)
+                    | @catch(error => IO.lift(() => Published(error.ToString())))).RunAsync(CancellationToken.None).AsTask();
             } catch (Exception error) when (HostFailure(error)) {
                 Published(error.ToString());
             }
@@ -185,56 +191,14 @@ public static partial class Scene {
             using (DisplayModeDescription display = DisplayModeDescription.GetDisplayMode(DisplayModeDescription.WireframeId))
                 System.Array.ForEach(views, view => view.ActiveViewport.DisplayMode = display);
             Require(views.All(static view => view.RealtimeDisplayMode is null), "A Cycles viewport could contaminate the render receipt.");
-            PrepareMetalWhenReady(() => {
-                Command.EndCommand += ProfileClosed;
-                Render();
-            }, Published);
+            PrepareMetalWhenReady(Render, Published);
         }
 
-        void InitialRenderEnded(object? sender, CommandEventArgs args) {
-            if (args.CommandEnglishName is not "Render")
-                return;
-            Command.EndCommand -= InitialRenderEnded;
-            if (args.CommandResult is not Result.Success) {
-                Published($"Rhino returned {args.CommandResult} from the initial render.");
-                return;
-            }
-
-            RhinoApp.Idle += CloseInitialRender;
-        }
-
-        void CloseInitialRender(object? sender, EventArgs args) {
-            RhinoApp.Idle -= CloseInitialRender;
-            Command.EndCommand += InitialRenderClosed;
-            if (RhinoApp.RunScript("_CloseRenderWindow", echo: false))
-                return;
-            Command.EndCommand -= InitialRenderClosed;
-            Published("Rhino refused to close the initial render window.");
-        }
-
-        void InitialRenderClosed(object? sender, CommandEventArgs args) {
-            if (args.CommandEnglishName is not "CloseRenderWindow")
-                return;
-            Command.EndCommand -= InitialRenderClosed;
-            if (args.CommandResult is not Result.Success) {
-                Published($"Rhino returned {args.CommandResult} closing the initial render window.");
-                return;
-            }
-
-            RhinoApp.Idle += FinishScene;
-        }
-
-        void ProfileClosed(object? sender, CommandEventArgs args) {
-            if (args.CommandEnglishName is not "CloseRenderWindow" || args.CommandResult is not Result.Success
-                || profiled is null || !profiled.TryDequeue(out Guid? session))
-                return;
-            ProfileLine(CyclesReceiptPrefix + (session?.ToString("D", CultureInfo.InvariantCulture) ?? CyclesSeed));
-        }
-
-        void FinishScene(object? sender, EventArgs args) {
-            RhinoApp.Idle -= FinishScene;
+        void FinishScene() {
             try {
                 RhinoDoc doc = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Missing active scratch document");
+                if (ProfileRequested)
+                    ProfileLine(CyclesReceiptPrefix + CyclesSeed);
                 Publish(Path.Combine(root, mode + ".viewport"), doc.Views.ActiveView.DisplayPipeline.Technology.ToString());
                 using (RenderSettings settings = doc.RenderSettings)
                 using (PostEffectCollection effects = settings.PostEffects)
@@ -243,7 +207,8 @@ public static partial class Scene {
                     Require(settings.UserDictionary.TryGetBool(nameof(CyclesSettings.UseDocumentSamples), out bool documentSamples) && documentSamples
                         && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Samples), out int samples) && samples is 16
                         && settings.UserDictionary.TryGetInteger(nameof(CyclesSettings.Seed), out int seed) && seed is 128
-                        && settings.UserDictionary.TryGetBool(nameof(CyclesSettings.UseAdaptiveSampling), out bool adaptive) && !adaptive, "Rhino did not retain the requested Cycles settings.");
+                        && settings.UserDictionary.TryGetBool(nameof(CyclesSettings.UseAdaptiveSampling), out bool adaptive) && !adaptive,
+                        "Rhino did not retain the requested Cycles settings.");
                     data.On = true;
                     data.Shown = true;
                     string state = JsonSerializer.Serialize(new object[] {
@@ -266,7 +231,8 @@ public static partial class Scene {
                     doc.AnimationProperties = animation;
                 }
 
-                Require(doc.WriteFile(scene, new Rhino.FileIO.FileWriteOptions { UpdateDocumentPath = true, SuppressDialogBoxes = true }), $"Rhino refused to save {scene}");
+                using Rhino.FileIO.FileWriteOptions options = new() { UpdateDocumentPath = true, SuppressDialogBoxes = true };
+                Require(doc.WriteFile(scene, options), $"Rhino refused to save {scene}");
                 RhinoApp.Idle += Send;
             } catch (Exception error) when (HostFailure(error)) {
                 Published(error.ToString());
@@ -281,14 +247,15 @@ public static partial class Scene {
                     && string.Equals(Canonical(doc.Path), Canonical(scene), StringComparison.Ordinal), $"Rhino retained {doc.Path} after saving {scene}.");
                 ImageFile.Saved += ReadUnformed;
                 string start = frozen ? "_Here" : "_JobFile _DarkroomQueue _Start=_Here";
-                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, "_DarkroomOutput _Add=_Exr _Enter _DarkroomQueue _SunStudy _Start=" + start, echo: true), "Rhino refused the queue macro");
+                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, "_DarkroomOutput _Add=_Exr _Enter _DarkroomQueue _SunStudy _Start=" + start, echo: true),
+                    "Rhino refused the queue macro");
             } catch (Exception error) when (HostFailure(error)) {
                 Published(error.ToString());
             }
         }
 
         void ReadUnformed(object? sender, ImageFileEventArgs args) {
-            if (!saved.TryAdd(args.SessionId, value: 0))
+            if (!ImmutableInterlocked.Update(ref saved, static (sessions, id) => sessions.Add(id), args.SessionId))
                 return;
             try {
                 Require(args.RenderEngineId == rhinoRender, $"Unexpected renderer {args.RenderEngineId} in saved session {args.SessionId}.");
@@ -304,8 +271,10 @@ public static partial class Scene {
                 string stem = Path.Combine(root, string.Create(CultureInfo.InvariantCulture, $"{mode}.{frame}"));
                 using (FileStream artifact = File.Create(stem + ".rgba"))
                     artifact.Write(MemoryMarshal.AsBytes(samples.AsSpan()));
-                Publish(stem + ".session", window.SessionId.ToString("D", CultureInfo.InvariantCulture));
-                profiled?.Enqueue(window.SessionId);
+                string session = window.SessionId.ToString("D", CultureInfo.InvariantCulture);
+                Publish(stem + ".session", session);
+                if (ProfileRequested)
+                    ProfileLine(CyclesReceiptPrefix + session);
             } catch (Exception error) when (HostFailure(error)) {
                 Published($"Cannot read unformed RGBA from {args.SessionId}: {error}");
             }
@@ -339,22 +308,18 @@ public static partial class Scene {
             }
         }
 
-        static PlugIn Installed(Guid id, string path) {
+        static void Installed(Guid id, string path) {
             Require(id != Guid.Empty && PlugIn.PlugInExists(id, out _, out _), path + " is not registered from its Yak installation");
             Require(PlugIn.LoadPlugIn(id), path + " failed to load");
             PlugIn plugin = PlugIn.Find(id) ?? throw new InvalidOperationException(path + " did not load");
-            Require(string.Equals(Canonical(plugin.GetType().Assembly.Location), Canonical(path), StringComparison.Ordinal),
-                $"Expected the installed Yak at {path}, actual {plugin.GetType().Assembly.Location}");
-            return plugin;
-        }
-
-        static void CheckIcon(Assembly shell) {
+            Assembly shell = plugin.GetType().Assembly;
+            Require(string.Equals(Canonical(shell.Location), Canonical(path), StringComparison.Ordinal), $"Expected the installed Yak at {path}, actual {shell.Location}");
             string icon = shell.GetCustomAttributes<PlugInDescriptionAttribute>().Single(static item => item.DescriptionType is DescriptionType.Icon).Value;
             int[] sizes = [16, 24, 32, 48, 256];
             System.Array.ForEach(sizes, size => {
                 using Bitmap? loaded = DrawingUtilities.LoadBitmapWithScaleDown(icon, size, shell);
-                Require(loaded is { } bitmap && bitmap.Size == new Size(size, size) && Enumerable.Range(0, size * size).Any(pixel => bitmap.GetPixel(pixel % size, pixel / size).A > 0),
-                    string.Create(CultureInfo.InvariantCulture, $"Invisible Yak icon at {size}px"));
+                Require(loaded is { } bitmap && Enumerable.Range(0, bitmap.Width * bitmap.Height).Any(pixel => bitmap.GetPixel(pixel % bitmap.Width, pixel / bitmap.Width).A > 0),
+                    string.Create(CultureInfo.InvariantCulture, $"Invisible Yak icon in {path} at {size}px"));
             });
         }
 

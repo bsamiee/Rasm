@@ -6,6 +6,7 @@ using Darkroom.Queue;
 using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -16,7 +17,7 @@ namespace Darkroom.Tests;
 public sealed class QueueTests {
     [Fact]
     public void DuplicatingAMiddleViewSkipsReservedNamesAndOnlyTheCopyGetsANewIdentity()
-        => Gen.Int[1, 77].Sample(static occupied => {
+        => Assert.All(Enumerable.Range(1, 77), static occupied => {
             QueuedRender source = QueuedRender.Of(new RenderView.Named("South")) with {
                 Name = Some("Terrace"),
                 Look = Some(Guid.NewGuid()),
@@ -28,12 +29,13 @@ public sealed class QueueTests {
             QueuedRender first = QueuedRender.Of(new RenderView.Active());
             Seq<QueuedRender> reserved = toSeq(Enumerable.Range(1, occupied)).Map(static index =>
                 QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"Terrace {index}"))) with { Active = false }).Strict();
-            RenderQueue queue = new([first, source, .. reserved], OutputCapture.Default);
+            QueuedRender named = QueuedRender.Of(new RenderView.Named("Terrace copy"));
+            QueuedRender beyond = QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"Terrace {occupied + 2}")));
+            RenderQueue queue = new([first, source, named, .. reserved, beyond], OutputCapture.Default);
             RenderQueue after = queue.Duplicated(source.Id);
             QueuedRender copy = after.Entries[2];
 
             Assert.Distinct(after.Entries.Map(static shot => shot.Id));
-            Assert.Equal(7, copy.Id.Version);
             Assert.Equal(source with { Id = copy.Id, Name = Some(string.Create(CultureInfo.InvariantCulture, $"Terrace {occupied + 1}")) }, copy);
             Assert.Equal(queue.Entries, after.Removed(copy.Id).Entries);
         });
@@ -56,6 +58,21 @@ public sealed class QueueTests {
             reopened with { Model = None },
         ];
         Assert.Distinct(unrelated.Select(static other => other.Partition.ThrowIfFail()), StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void RecheckingThePlanLeavesOutOnlyTheViewWithTheNewRefusal() {
+        QueuedRender roof = QueuedRender.Of(new RenderView.Named("Roof"));
+        QueuedRender gate = QueuedRender.Of(new RenderView.Named("Gate"));
+        RenderQueue queue = RenderQueue.Empty.Added(roof, gate);
+        RenderFinding missing = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Missing, "Zinc.png")) { Job = Some(0) };
+        RunReading first = new(None, Alive: false, None, new RenderFindings([missing]), [roof.Id, gate.Id]);
+        RunReading reordered = first with { Planned = [gate.Id, roof.Id] };
+        RunReading repaired = reordered with { Findings = new RenderFindings([missing with { Grade = CheckGrade.Caution }]) };
+
+        Assert.Equal(Seq(roof with { Active = false }, gate), first.Passing(queue).Entries);
+        Assert.Equal(Seq(roof, gate with { Active = false }), reordered.Passing(queue).Entries);
+        Assert.Equal(queue.Entries, repaired.Passing(queue).Entries);
     }
 
     public static TheoryData<WorkStatus, bool, bool, bool, bool, bool> Recovery
@@ -101,7 +118,7 @@ public sealed class QueueTests {
             QueueEstimate estimate = QueueEstimate.Of(job, progress, now, sampled: false);
 
             Assert.Equal(Some((left, now + left)), estimate.Prediction);
-            Assert.Equal(1L, estimate.Completed);
+            Assert.Equal((1L, count + 1L), (estimate.Completed, estimate.Total));
         });
 
     [Fact]

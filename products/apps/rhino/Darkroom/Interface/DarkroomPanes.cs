@@ -173,8 +173,7 @@ internal static class DarkroomPanes {
 
     // --- [PICTURES]
 
-    internal static string CameraName(DarkroomState room)
-        => room.Chosen.Map(static entry => entry.Label).IfNone(() => room.Document.Views.ActiveView?.ActiveViewport.Name ?? room.Now.Label);
+    internal static string CameraName(DarkroomState room) => room.Chosen.Map(static entry => entry.Label).IfNone(() => room.Document.Views.ActiveView?.ActiveViewport.Name ?? room.Now.Label);
 
     private static string ViewportTitle(DarkroomState room, CultureInfo culture) {
         QueuedRender current = room.Now;
@@ -277,8 +276,7 @@ internal static class DarkroomPanes {
     internal static DarkroomView OpenTool<TTool>(DarkroomState room, TTool tool) where TTool : PictureTool
         => (room.Walled ? room.ShutWall : room).Tooled(room.View.Held<TTool>().IsSome ? None : Some<PictureTool>(tool)).View;
 
-    private static IO<Unit> ToggleBare(RhinoDoc doc)
-        => DarkroomPanel.Interface.Show(doc).Bind(static shown => shown.Session.Show(static state => state with { Hidden = !state.Hidden }));
+    private static IO<Unit> ToggleBare(RhinoDoc doc) => DarkroomPanel.Interface.Show(doc).Bind(static shown => shown.Session.Show(static state => state with { Hidden = !state.Hidden }));
 
     private static View.Layers Button(string symbol, string label, Option<IO<Unit>> run, HashSet<StyleState> states, Seq<Command<Unit>> menu = default)
         => new(IconFor(symbol).Map<View>(static icon => new View.Glyph(icon)).IfNone(() => new View.Text(label))) {
@@ -329,8 +327,8 @@ internal static class DarkroomPanes {
                 DarkroomWords.Write(culture, "Pill.Nowhere"));
             Row<DarkroomState> stop = Control("Pill.Stop", static render => render.Stop);
             return paused || active.State.CanPause
-                ? Seq<Row<DarkroomState>>(words, Control(paused ? "Pill.Continue" : "Run.Pause", render => render.SetPaused(!paused)), stop)
-                : Seq<Row<DarkroomState>>(words, stop);
+                ? Seq(words, Control(paused ? "Pill.Continue" : "Run.Pause", render => render.SetPaused(!paused)), stop)
+                : Seq(words, stop);
         }).IfNone([]);
 
     private static IO<Unit> Keep(DarkroomState room, GradedFrame frame, CultureInfo culture)

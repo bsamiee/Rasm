@@ -1,3 +1,4 @@
+using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -41,7 +42,7 @@ internal static class PicturePart {
     // --- [ISOLATION]
 
     public static (Widget Handles, Option<PictureKind> Picture) Of(WidgetState<DarkroomState> room, GradedFrame frame)
-        => room.Value.View.Tool.Map<(Widget Handles, Option<PictureKind> Picture)>(tool => tool switch {
+        => room.Value.View.Tool.Map(tool => tool switch {
             PictureTool.Part part => room.Value.Stack.Find(part.Effect).Map(effect => Part(room, frame, part, effect)).IfNone((Widget.Empty, None)),
             PictureTool.Vary vary => (room.Value.Stack.Find(vary.Effect).Map(effect => Vary(room, frame, vary.Setting, effect)).IfNone(Widget.Empty), None),
             PictureTool.Light or PictureTool.Strip or PictureTool.Stops or PictureTool.Compare or PictureTool.Frame
@@ -58,7 +59,7 @@ internal static class PicturePart {
     private static Option<Guid> Id(PartBy mode, FrameSample sample) => mode.Map(material: sample.Material, @object: sample.Object, light: None, distance: None);
 
     private static Seq<Guid> Owners(Coverage coverage, PartBy mode)
-        => coverage.Layers.Filter(static layer => !layer.Inverted).Bind(layer => mode.Map<Seq<Guid>>(
+        => coverage.Layers.Filter(static layer => !layer.Inverted).Bind(layer => mode.Map(
             material: layer.Source is CoverageSource.Materials materials ? materials.Ids : [],
             @object: layer.Source is CoverageSource.Objects objects ? objects.Ids : [],
             light: [], distance: [])).Distinct().Strict();
@@ -91,7 +92,7 @@ internal static class PicturePart {
             from owner in Id(mode, hit.Sample)
             select (hit.Point, hit.Sample, owner);
         Seq<Guid> owners = (Owners(effect.Where, mode) + hover.Map(static hit => hit.Owner).ToSeq()).Distinct().Strict();
-        Widget handles = hover.Map<Widget>(hit => {
+        Widget handles = hover.Map(hit => {
             Coverage next = Toggled(effect.Where, mode, hit.Sample);
             string heading = DarkroomWords.Undo(new EffectEdit.Replace(effect with { Where = next }), room.Value.Stack,
                 room.Document, RhinoQuantities.Of(room.Document));
@@ -191,8 +192,7 @@ internal static class PicturePart {
         => mode.Map(material: Some(GuideRole.MaterialId), @object: Some(GuideRole.ObjectId), light: None, distance: Some(GuideRole.Depth))
             .ForAll(role => room.Picture.Frame.Exists(frame => frame.Channels.Exists(channel => channel == role.Channel)));
 
-    internal static string Title(DarkroomState room, Coverage coverage, bool brief = false)
-        => coverage.Title(id => Some(room.OwnerName(id)), length => Distance(room, length), brief);
+    internal static string Title(DarkroomState room, Coverage coverage, bool brief = false) => coverage.Title(id => Some(room.OwnerName(id)), length => Distance(room, length), brief);
 
     private static string Distance(DarkroomState room, UnitsNet.Length at) => RhinoQuantities.Of(room.Document).Write(s_distance.Notation, at.Meters.ToDouble());
 
@@ -262,7 +262,7 @@ internal static class PicturePart {
     }
 
     internal static Fin<Effect> Flattened(Effect effect, Key setting)
-        => BoundSettings(effect, setting).Match<Fin<Effect>>(
+        => BoundSettings(effect, setting).Match(
             Some: slots => {
                 bool scatter = Mode(effect, slots) == VaryBy.Unlike;
                 Effect unkeyed = effect with { Motions = effect.Motions.Filter(motion => motion.Setting != slots.Value.Key).Strict() };
@@ -274,7 +274,7 @@ internal static class PicturePart {
 
     private static Fin<Effect> Swapped(Effect effect, Key setting)
         => BoundSettings(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
-            .Bind(slots => KeysAt(effect, slots.Value.Key).Match<Fin<Effect>>(
+            .Bind(slots => KeysAt(effect, slots.Value.Key).Match(
                Some: keys => effect with {
                    Motions = effect.Motions.Map(motion => motion.Setting == slots.Value.Key
                    ? motion with { Curve = keys with { Points = keys.Points.Zip(keys.Points.Rev(), static (point, other) => point with { Value = other.Value }).Strict() } }
@@ -292,8 +292,7 @@ internal static class PicturePart {
         => slots.Least.Bind(least => least.Read(effect)).IfNone(() => layers.Head
             .Map(static layer => float.Min((float)layer.Response.At(Fraction.MinValue), (float)layer.Response.At(Fraction.MaxValue))).IfNone(0.1f));
 
-    private static bool Reversed(CoverageLayer layer, Variation slots)
-        => layer.Inverted != (slots.Follows.IsNone && layer.Response.At(Fraction.MinValue) > layer.Response.At(Fraction.MaxValue));
+    private static bool Reversed(CoverageLayer layer, Variation slots) => layer.Inverted != (slots.Follows.IsNone && layer.Response.At(Fraction.MinValue) > layer.Response.At(Fraction.MaxValue));
 
     private static bool Reversed(Effect effect, Key setting) => BoundSettings(effect, setting).Exists(slots => Layers(effect, slots).Head.Exists(layer => Reversed(layer, slots)));
 
@@ -334,8 +333,7 @@ internal static class PicturePart {
                     Where = new Coverage(effect.Where.Layers.Filter(static layer => !IsAmplitude(layer.Response)) + layers),
                 }));
 
-    private static Fin<Effect> Cleared(Effect effect, Variation slots)
-        => Put(effect, slots, Coverage.Whole).Bind(clear => slots.Least.Map(least => least.Written(clear, 0f)).IfNone(clear));
+    private static Fin<Effect> Cleared(Effect effect, Variation slots) => Put(effect, slots, Coverage.Whole).Bind(clear => slots.Least.Map(least => least.Written(clear, 0f)).IfNone(clear));
 
     // --- [SETTINGS]
 
@@ -537,7 +535,7 @@ internal static class PicturePart {
             select Said(slots.Value, effect, first != inverted ? ends.Start : ends.End, RhinoQuantities.Of(room.Document))).IfNone(setting.Identifier);
 
     private static Fin<Effect> WrittenEnd(Effect effect, Key setting, int index, double value)
-        => Keys(effect, setting).Match<Fin<Effect>>(
+        => Keys(effect, setting).Match(
             Some: keys => {
                 int end = index is 0 ? 0 : keys.Points.Count - 1;
                 Seq<MotionKey> points = keys.Points.Map((point, at) => at == end ? point with { Value = value } : point).Strict();
@@ -592,33 +590,38 @@ internal static class PicturePart {
         Bound<float> size = room.Of(EffectValue(id, setting.Under(new Key.Named(nameof(NoiseSource.ScaleX))),
             DarkroomWords.Write(LocalText.Culture, "Vary.PatchSize"), Scale.Percent.Within(0.01d, 1d),
             effect => Some(PickedLayer(effect, setting, initial).Source is CoverageSource.Clouds clouds ? (float)clouds.Noise.ScaleX : (float)initial.Noise.ScaleX),
-            (effect, next) => PutSource(effect, setting, layer => layer.Source is CoverageSource.Clouds clouds
-                ? layer with {
-                    Source = clouds with {
-                        Noise = clouds.Noise with {
-                            ScaleX = ShortSideLength.Create(next),
-                            ScaleY = ShortSideLength.Create(next * (float)clouds.Noise.ScaleY / (float)clouds.Noise.ScaleX),
-                        },
-                    },
-                }
-                : layer, initial)));
+            (effect, next) => PutSource(effect, setting, layer => layer.Source switch {
+                CoverageSource.Clouds { Noise: var noise } clouds when (float)noise.ScaleX is > 0f and var width
+                    && next > 0f && (float)((double)next * (float)noise.ScaleY / width) is > 0f and var height
+                    => ShortSideLength.TryCreate(next, out ShortSideLength? x, out Fault<ImagingReason>? fault)
+                        && ShortSideLength.TryCreate(height, out ShortSideLength? y, out fault)
+                        ? layer with { Source = clouds with { Noise = noise with { ScaleX = x, ScaleY = y } } }
+                        : fault,
+                CoverageSource.Clouds { Noise: var noise } => Fault.Of(ImagingReason.Range, (noise.ScaleX, noise.ScaleY, next)),
+                CoverageSource.Ramp or CoverageSource.Shape or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color
+                    or CoverageSource.Peaks or CoverageSource.Sky or CoverageSource.Distance or CoverageSource.Elevation or CoverageSource.Facing
+                    or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => layer,
+            }, initial)));
         Bound<float> softness = room.Of(EffectValue(id, setting.Under(new Key.Named(nameof(Octaves.Roughness))),
             DarkroomWords.Write(LocalText.Culture, "Vary.Softness"), Scale.Percent,
             effect => PickedLayer(effect, setting, initial).Source is CoverageSource.Clouds { Noise.Basis: NoiseBasis.Perlin perlin }
                 ? Some(1f - perlin.Noise.Octaves.Roughness)
                 : None,
-            (effect, next) => PutSource(effect, setting, layer => layer.Source is CoverageSource.Clouds { Noise.Basis: NoiseBasis.Perlin perlin } clouds
-                ? layer with { Source = clouds with { Noise = clouds.Noise with { Basis = new NoiseBasis.Perlin(Softened(perlin.Noise, next)) } } }
-                : layer, initial)));
+            (effect, next) => PutSource(effect, setting, layer => layer.Source switch {
+                CoverageSource.Clouds { Noise.Basis: NoiseBasis.Perlin { Noise: var noise } } clouds
+                    => Octaves.TryCreate(noise.Octaves.Detail, 1f - next, noise.Octaves.Lacunarity, out Octaves? octaves, out Fault<ImagingReason>? fault)
+                        && PerlinNoise.TryCreate(noise.Dimensions, octaves, noise.Distortion, noise.Fractal, noise.Offset, noise.Gain, out PerlinNoise? basis, out fault)
+                        ? layer with { Source = clouds with { Noise = clouds.Noise with { Basis = new NoiseBasis.Perlin(basis) } } }
+                        : fault,
+                CoverageSource.Ramp or CoverageSource.Shape or CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Light
+                    or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Sky or CoverageSource.Distance or CoverageSource.Elevation
+                    or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => layer,
+            }, initial)));
         Plane plane = sheet.Plane with { Origin = sheet.PointAt(0.5d, 0.5d) };
         return Handles.Radius(size, plane, 12d, 104d)
             + softness.Value.Map(_ => (Widget)Handles.Along(softness, Right<Ray3d, Curve>(
                 new LineCurve(sheet.PointAt(0.4d, 0.27d), sheet.PointAt(0.6d, 0.27d))))).IfNone(Widget.Empty);
     }
-
-    private static PerlinNoise Softened(PerlinNoise noise, float softness)
-        => PerlinNoise.Create(noise.Dimensions, Octaves.Create(noise.Octaves.Detail, 1f - softness, noise.Octaves.Lacunarity),
-            noise.Distortion, noise.Fractal, noise.Offset, noise.Gain);
 
     // --- [FLOOR]
 
@@ -716,11 +719,11 @@ internal static class PicturePart {
     private static CoverageLayer PickedLayer(Seq<CoverageLayer> layers, CoverageSource initial)
         => layers.Find(layer => layer.Source.GetType() == initial.GetType()).IfNone(() => new CoverageLayer(initial));
 
-    private static Fin<Effect> PutSource(Effect effect, Key setting, Func<CoverageLayer, CoverageLayer> edit, CoverageSource initial)
+    private static Fin<Effect> PutSource(Effect effect, Key setting, Func<CoverageLayer, Fin<CoverageLayer>> edit, CoverageSource initial)
         => from slots in BoundSettings(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
            let layers = new Coverage(Layers(effect, slots))
-           let layer = PickedLayer(layers.Layers, initial)
-           from next in Put(effect, slots, SetLayer(layers, edit(layer)))
+           from layer in edit(PickedLayer(layers.Layers, initial))
+           from next in Put(effect, slots, SetLayer(layers, layer))
            select next;
 
     private static Coverage SetLayer(Coverage current, CoverageLayer next)

@@ -49,6 +49,10 @@
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" Link="EffectSamples.cs" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino Plug-In">
         <ProjectReference Include="../../../../../products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
     </ItemGroup>

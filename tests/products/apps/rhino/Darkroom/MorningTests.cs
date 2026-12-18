@@ -45,9 +45,8 @@ public sealed class MorningTests(Fixtures fixtures) {
         TakeProgress failed = new(None, [], None) { PriorFailure = Some("Missing texture"), SkippedAt = Some(end) };
         QueueProgress checkpoint = new(end - NodaTime.Duration.FromHours(4), new BatchProgress([saved, failed, saved, retried, saved]));
         DarkroomState room = Studio.Room(doc);
-        RunReading morning = room.Run with {
-            Work = Some(Studio.Work(WorkStatus.Completed, [gate, roof, court, pool, missing], Some(checkpoint))),
-            Planned = [pool.Id, court.Id, gate.Id, missing.Id, roof.Id],
+        WorkItem<QueueJob, QueueProgress> night = Studio.Work(WorkStatus.Completed, [gate, roof, court, pool, missing], Some(checkpoint));
+        RunReading morning = new(Some(night), Alive: false, None, new RenderFindings([]), [pool.Id, court.Id, gate.Id, missing.Id, roof.Id]) {
             Kept = [gate.Id, roof.Id, court.Id, pool.Id],
         };
         DarkroomState reordered = room with {
@@ -60,10 +59,12 @@ public sealed class MorningTests(Fixtures fixtures) {
         Assert.Equal(Some(retried), morning.TakeOf(pool.Id));
         Assert.True(morning.TakeOf(Guid.NewGuid()).IsNone);
         Assert.Equal(Seq(pool, gate), reordered.ShutWall.Deliverable);
+        RunReading refreshed = room.Run with { Work = Some(night), Kept = morning.Kept };
+        Assert.Equal(Seq(pool, gate), (reordered with { Run = refreshed }).ShutWall.Deliverable);
     }
 
     [Fact]
-    public async Task OnlyANewFinishedNightWithKeptPrintsReopensMorningAfterBrowsingEveryView() {
+    public async Task OnlyANewFinishedNightReopensMorningAndFailedPrintsRemainVisible() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         WorkItem<QueueJob, QueueProgress> work = Studio.Work(WorkStatus.Completed, [shot]);
@@ -71,7 +72,14 @@ public sealed class MorningTests(Fixtures fixtures) {
         RunReading run = room.Run with { Work = Some(work), Kept = [shot.Id] };
         DarkroomState morning = room with { Run = run, Queue = room.Queue.Added(shot) };
 
-        Assert.False((morning with { Run = run with { Kept = [] } }).Walled);
+        Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
+        TakeProgress skipped = new(None, [], None) { SkippedAt = Some(end), PriorFailure = Some("Out of memory") };
+        RunReading failed = new(Some(work with { Checkpoint = Some(new QueueProgress(end, new BatchProgress([skipped]))) }),
+            Alive: false, None, new RenderFindings([]), [shot.Id]);
+        DarkroomState empty = morning with { Run = failed };
+        Assert.True(empty.MorningWall);
+        Assert.Equal(shot, Assert.Single(Assert.Single(ViewRows.WallEntries.Member.Read(empty).ToSeq())));
+        Assert.Empty(empty.Deliverable);
         Assert.False((morning with { Run = run with { Work = Some(work with { Status = WorkStatus.Cancelled }) } }).Walled);
         Assert.True(morning.MorningWall);
         DarkroomState closed = morning.ShutWall;
@@ -89,7 +97,7 @@ public sealed class MorningTests(Fixtures fixtures) {
     [Fact]
     public async Task ReleasingPlainThenLeavingALookPreviewRestoresTheViewEvenWhenTheDocumentHasAnotherGrade() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect film = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Posterize>>()).First;
+        Effect film = EffectSamples.Entry(Posterize.Default);
         EffectChain document = EffectCatalog.Standard.Initial;
         Look.Stack hover = new(Guid.NewGuid(), "Chalk", LookPlace.Document, document.Applied(new EffectEdit.Insert(film with { Mix = 0.75f })).ThrowIfFail());
         Look.Stack look = new(Guid.NewGuid(), "Ink", LookPlace.Document, document.Applied(new EffectEdit.Insert(film with { Mix = 0.25f })).ThrowIfFail());
@@ -111,7 +119,7 @@ public sealed class MorningTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task EscapeUnwindsEditorsThenToolWallBareAndFilmsAndFinallyYieldsDuringANight() {
+    public async Task EscapeClosesEditorsToolWallAndFilmsRevealsTheHiddenPanelAndLeavesTheNightRunning() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DarkroomState room = Studio.Room(doc);
         Guid first = Assert.Single(room.Stack.Effects.OfType<Effect<ImageFormation>>()).Id;
@@ -136,17 +144,18 @@ public sealed class MorningTests(Fixtures fixtures) {
             => (running with { View = current.Value }).Cancelled(new SessionView(stage, PanelState.Docked, DarkroomInterface.Picture, hidden.Value),
                 hidden.Value ? Some(reveal) : None, change => current.SwapIO(change).Map(unit));
 
-        Seq<(DarkroomView View, bool Hidden)> steps = await RhinoHost.RunAsync(toSeq(Enumerable.Range(0, 7)).MapM(_ =>
-            from action in IO.lift(() => Assert.Single(Escape().ToSeq()))
-            from applied in action
-            select (current.Value, hidden.Value)));
-
+        _ = await RhinoHost.RunAsync(Assert.Single(Escape().ToSeq()));
+        Assert.False(hidden.Value);
+        Assert.Equal(view, current.Value);
         DarkroomView unnamed = view with { Naming = None };
         DarkroomView uninspected = unnamed with { Inspecting = None };
         DarkroomView wall = uninspected with { Tool = None };
-        DarkroomView bare = wall with { Wall = new WallState.Closed(running.Run.Work.Map(static work => work.Id)) };
-        Assert.Equal(Seq((unnamed, true), (uninspected, true), (wall, true), (bare, true), (bare, false),
-            (bare with { Open = [first] }, false), (bare with { Open = [] }, false)), steps);
+        DarkroomView picture = wall with { Wall = new WallState.Closed(running.Run.Work.Map(static work => work.Id)) };
+        Seq<DarkroomView> expected = [unnamed, uninspected, wall, picture, picture with { Open = [first] }, picture with { Open = [] }];
+        Seq<DarkroomView> steps = await RhinoHost.RunAsync(expected.MapM(_ =>
+            IO.lift(() => Assert.Single(Escape().ToSeq())).Flatten().Bind(_ => current.ValueIO)));
+
+        Assert.Equal(expected, steps);
         Assert.True(Escape().IsNone);
     }
 }

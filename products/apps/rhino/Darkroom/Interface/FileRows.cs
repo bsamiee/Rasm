@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Darkroom.Output;
 using Darkroom.Queue;
@@ -220,8 +221,7 @@ internal static class FileRows {
 
     private static DarkroomState Changed(DarkroomState room, OutputCapture files) => room with { Queue = room.Queue with { Output = files } };
 
-    private static string LookName(DarkroomState room)
-        => room.Now.LookName(room.Looks, room.ActiveLook, room.Stack).IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Files.Lut.Default"));
+    private static string LookName(DarkroomState room) => room.Now.LookName(room.Looks, room.ActiveLook, room.Stack).IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Files.Lut.Default"));
 
     // --- [DELIVERY]
 
@@ -293,8 +293,7 @@ internal static class FileRows {
 
     private static Key FileKey(FilePath path) => new Key.Named(path.To());
 
-    private static bool Inspectable(DarkroomState room, PlannedFile file)
-        => room.Delivery.Written.ContainsKey(file.Destination) && file is not PlannedFile.Auxiliary { Export: OutputExport.Lut };
+    private static bool Inspectable(DarkroomState room, PlannedFile file) => room.Delivery.Written.ContainsKey(file.Destination) && file is not PlannedFile.Auxiliary { Export: OutputExport.Lut };
 
     // --- [SHEETS]
 
@@ -340,7 +339,7 @@ internal static class FileRows {
             return hovered.Match(
                 Some: print => Sheets.Under<DarkroomState>(room => room.Queue.Output.Targets.At(print.Index).Map(target => room with {
                     Queue = room.Queue with { Output = room.Queue.Output with { Primary = target } },
-                    View = room.View with { Entry = Some(print.View), Moment = print.Moment },
+                    View = room.View with { Entry = Some(print.View), Moment = print.Moment.To() },
                 }), (room, next) => {
                     Seq<OutputTarget> targets = room.Queue.Output.Targets.Map((target, index) => index == print.Index ? next.Queue.Output.Primary : target);
                     return Changed(room, room.Queue.Output with { Targets = targets });
@@ -456,8 +455,7 @@ internal static class FileRows {
             _ => IO.pure(Flat(path)),
         };
 
-    private static Seq<(string Label, IO<PixelFrame> Image)> Flat(FilePath path)
-        => Seq((DarkroomWords.Write(LocalText.Culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
+    private static Seq<(string Label, IO<PixelFrame> Image)> Flat(FilePath path) => Seq((DarkroomWords.Write(LocalText.Culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
 
     private static IO<Seq<(string Label, IO<PixelFrame> Image)>> ReadDocument(FilePath path)
         => from file in ImageFile.Document.Read(path.To())
@@ -495,7 +493,9 @@ internal static class FileRows {
 
     private static Option<Inspection> Opened(DarkroomState room) => Slot(room.Document).Value.Filter(opened => room.View.Inspecting == Some(opened.Path));
 
-    private static Atom<Option<Inspection>> Slot(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(Inspection), static _ => Atom(Option<Inspection>.None));
+    private static readonly ConditionalWeakTable<RhinoDoc, Atom<Option<Inspection>>> s_inspections = [];
+
+    private static Atom<Option<Inspection>> Slot(RhinoDoc doc) => s_inspections.GetValue(doc, static _ => Atom(Option<Inspection>.None));
 
     private static string Bytes(long bytes) => DarkroomWords.FormatBytes(bytes, LocalText.Culture);
 }

@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Telemetry;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -79,7 +78,7 @@ internal static class DarkroomCommands {
 
     private static IO<Unit> Written(CommandRun run, EffectChain before, EffectEdit edit, Option<string> text = default)
         => from next in IO.lift(() => Applied(before, edit))
-           let name = text.IfNone(() => DarkroomWords.Undo(edit, before, run.Document, RhinoQuantities.Of(run.Document)))
+           from name in text.Map(static value => IO.pure(value)).IfNone(() => IO.lift(() => DarkroomWords.Undo(edit, before, run.Document, RhinoQuantities.Of(run.Document))).OnMainThread)
            from committed in when(next != before,
                run.Commit(name, StackEffect.Of<DarkroomEffect>(run.Document).Write(new Commit<EffectChain>(name,
                    current => Fault.Unless(current == before, RhinoReason.Mismatched, name).Map(_ => next))))
@@ -146,8 +145,9 @@ internal static class DarkroomCommands {
         => (Selected(run.Document, DarkroomWords.Write(LocalText.Culture, prompt),
                 commands.Map<Command<Option<IO<Unit>>>>(choice => Row.Change<Option<IO<Unit>>>(choice.Verb, _ => Some(choice.Work))))
                 .Flatten()
-            | @catch(static error => error.IsExpected && !error.IsCancellation,
-                error => CommandRun.Tell(DarkroomWords.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)) >> IO.fail<Unit>(error)))
+            | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
+                error => IO.lift(() => DarkroomWords.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)).OnMainThread
+                    .Bind(CommandRun.Tell) >> IO.fail<Unit>(error)))
             .OnMainThread;
 
     private static IO<T> Chosen<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull

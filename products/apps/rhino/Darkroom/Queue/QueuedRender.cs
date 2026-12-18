@@ -141,14 +141,16 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     public static IO<RenderQueue> Read(RhinoDoc doc)
         => from held in RenderSettingsSource.Dictionary(doc).Load(s_codec)
            from named in s_named.MapM(row => NamedStates.Read(doc, [row.Table]).Map(entries => entries.Map(entry => row.View(entry.Name))))
-           from viewports in IO.lift(() => Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
-               .Map(static RenderView (view) => new RenderView.Specific(view.ActiveViewport.Name)).Strict())
-           from sizes in IO.lift(() => RenderSize.Offered(doc.CustomRenderSizes)).OnMainThread
-           select held.IfNone(Empty) with { Offered = [new RenderView.Active(), .. viewports, .. named.Flatten()], Sizes = sizes };
+           from queue in IO.lift(() => held.IfNone(Empty) with {
+               Offered = [new RenderView.Active(), .. Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
+                   .Map(static RenderView (view) => new RenderView.Specific(view.ActiveViewport.Name)).Strict(), .. named.Flatten()],
+               Sizes = RenderSize.Offered(doc.CustomRenderSizes),
+           }).OnMainThread
+           select queue;
 
     public static IO<Unit> AddedAnimation(RhinoDoc doc, AnimationProperties.CaptureTypes kind, QueuedRender draft)
         => from found in AnimationSequence.Read(doc, Some(kind))
-           from sequence in IO.lift(found.ToFin(Fault.Of(DarkroomReason.NoAnimation, doc.Name)))
+           from sequence in IO.lift(() => found.ToFin(Fault.Of(DarkroomReason.NoAnimation, doc.Name))).OnMainThread
            let entry = draft with { Id = Guid.CreateVersion7(), View = new RenderView.Specific(sequence.ViewportName), Series = Some(new Series(sequence)) }
            from added in Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), queue => queue.Added(entry)))
            select unit;

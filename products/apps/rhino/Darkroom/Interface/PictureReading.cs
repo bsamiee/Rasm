@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Darkroom.Looks;
 using Darkroom.Queue;
@@ -75,13 +76,14 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     // --- [SOURCES]
 
-    public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view)
-        => doc.RuntimeData.GetValue(typeof(PictureReading), _ => Reading(doc, view, PictureCache.Of(doc)));
+    private static readonly ConditionalWeakTable<RhinoDoc, StateReading<PictureReading>> s_readings = [];
+
+    public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view) => s_readings.GetValue(doc, target => Reading(target, view, PictureCache.Of(target)));
 
     private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<DarkroomView> view, PictureCache cache) {
         StateSource<EffectChain> stacks = StackEffect.Of<DarkroomEffect>(doc);
         ViewportTarget.Active target = new();
-        LanguageExt.Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
+        Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
         Atom<long> revisions = Atom(0L);
         IO<long> changed = revisions.SwapIO(static value => value + 1);
         Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
@@ -103,7 +105,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
             from latest in RenderSession.Latest(new Renderer.Current())
-            let session = latest.Filter(found => found.Document.Exists(document => document.RuntimeSerialNumber == doc.RuntimeSerialNumber))
+            from session in IO.lift(() => latest.Filter(found => found.Document.Exists(document => document.RuntimeSerialNumber == doc.RuntimeSerialNumber))).OnMainThread
             from state in session.Traverse(static found => found.State.Map(status => (found.Id, State: status))).As()
             from held in atomicIO(() => slot.Value.Map(static owned => owned.Value))
             let stopped = state.Filter(static item => item.State.Valuable
@@ -128,7 +130,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from revision in revisions.ValueIO
             from picture in selected.Traverse(exposure => exposure.Read(revision, stack, shown.Scope)).As()
             from tolerances in Tolerances.Read(doc)
-            from live in IO.lift(() => Optional(doc.Views.ActiveView)).Bind(found => found.Traverse(_ => new CameraSource.Port(target).Read(doc)).As())
+            from live in IO.lift(() => Optional(doc.Views.ActiveView)).OnMainThread.Bind(found => found.Traverse(_ => new CameraSource.Port(target).Read(doc)).As())
             let result = picture.IfNone(static () => new PictureReading(None))
             from sheets in IO.lift(() => result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>())).OnMainThread
             select result with {
@@ -140,7 +142,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 Reaches = cache.Reaches(result.SourceId, result.Revision, stack),
             };
         return new StateReading<PictureReading>(
-            use(IO.liftAsync(env => cache.Reading.WaitAsync(env.Token).ToUnit()), _ => IO.lift(() => ignore(cache.Reading.Release())).Uninterrupted).Bind(_ => read).Bracket(),
+            IO.env.Bind(scope => IO.liftVAsync(() => cache.Reading.Writer.WriteAsync(unit, scope.Token).ToUnit())
+                .Bind(_ => read.Bracket().Scoped(Some(scope)).Ensuring(IO.lift(() => ignore(cache.Reading.Reader.TryRead(out _))))).Uninterrupted),
             Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source,
                 RenderWindowEvent.Events.Of<RenderWindowEvent.SessionStateChanged>().Signal.Feed,
                 RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal.Feed, CameraSource.Live(doc, target).Signal.Feed));
@@ -157,13 +160,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         private readonly Atom<Option<(long Edit, DocumentChanges Changes)>> _changes = Atom(Option<(long Edit, DocumentChanges Changes)>.None);
 
         public IO<PictureReading> Read(long revision, EffectChain stack, ScopeKind scope)
-            => frame.Match<IO<PictureReading>>(
+            => frame.Match(
                 Some: graded => {
-                    IO<DocumentChanges> observed = graded.Stamp.Filter(_ => written.IsSome).Match(
-                        Some: stamp => mark.Stamp.Map(current => DocumentEvents.Diff(stamp, current)), None: () => mark.Read);
-                    IO<DocumentChanges> changes = Edit.ValueIO.Bind(edit => _changes.ValueIO.Bind(found =>
-                        found.Filter(prior => prior.Edit == edit).Map(static prior => IO.pure(prior.Changes))
-                            .IfNone(() => observed.Bind(next => _changes.SwapIO(_ => Some((edit, next))).Map(_ => next)))));
                     IO<PictureReading> reading = _grade.ValueIO.Bind(cached => {
                         Option<(EffectChain Stack, ScopeKind Scope, PictureReading Picture)> current = cached.Filter(held => held.Picture.Revision == revision);
                         IO<PictureReading> rendered = graded.Proxy(RenderPicture.ProxySide, proxy =>
@@ -173,9 +171,20 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                         return current.Filter(held => held.Stack == stack && held.Scope == scope).Map(static held => IO.pure(held.Picture))
                             .IfNone(() => rendered.Bind(picture => _grade.SwapIO(_ => Some((stack, scope, picture))).Map(_ => picture)));
                     });
-                    return from edits in changes from picture in reading select picture with { Changes = edits };
+                    return from edits in Changes(graded) from picture in reading select picture with { Changes = edits };
                 },
                 None: static () => IO.pure(new PictureReading(None)));
+
+        private IO<DocumentChanges> Changes(GradedFrame graded)
+            => from edit in Edit.ValueIO
+               from found in _changes.ValueIO
+               from changes in found.Filter(prior => prior.Edit == edit).Map(static prior => IO.pure(prior.Changes)).IfNone(() => Observed(graded, edit))
+               select changes;
+
+        private IO<DocumentChanges> Observed(GradedFrame graded, long edit)
+            => from next in graded.Stamp.Filter(_ => written.IsSome).Match(Some: stamp => mark.Stamp.Map(current => DocumentEvents.Diff(stamp, current)), None: () => mark.Read)
+               from stored in _changes.SwapIO(_ => Some((edit, next)))
+               select next;
     }
 
     // --- [MEASUREMENTS]
@@ -221,7 +230,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                    }));
         }
 
-        return use(proxy.Run<Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading>>(Select, stack, proxy.Extent), static ran => ran.Picture.Dispose())
+        return use(proxy.Run(Select, stack, proxy.Extent), static ran => ran.Picture.Dispose())
             .Map(static ran => ran.Value(ran.Measured)).Bracket();
     }
 

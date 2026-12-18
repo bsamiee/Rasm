@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Mime;
 using System.Text;
-using CsCheck;
 using Darkroom.Queue;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -48,13 +47,13 @@ public sealed class NoticeTests {
             sent => {
                 Assert.Equal(HttpMethods.Post, sent.Method);
                 Assert.Equal(MediaTypeNames.Text.Plain, new ContentType(sent.Headers.ContentType.ToString()).MediaType);
-                Assert.NotEmpty(sent.Body);
+                Assert.Equal("3 of 3 ready", Encoding.UTF8.GetString(sent.Body));
             },
             sent => {
                 Assert.Equal(HttpMethods.Put, sent.Method);
                 Assert.Equal(MediaTypeNames.Image.Jpeg, sent.Headers.ContentType.ToString());
                 Assert.Equal(Filename, sent.Headers["Filename"].ToString());
-                Assert.Equal(Encoding.UTF8.GetString(requests.First().Body), sent.Headers["Message"].ToString());
+                Assert.Equal("3 of 3 ready", sent.Headers["Message"].ToString());
                 Assert.Equal(bytes.ToArray(), sent.Body);
             });
         Assert.All(requests, sent => {
@@ -65,7 +64,7 @@ public sealed class NoticeTests {
 
     [Fact]
     public void TheFinishClockCrossesMidnightInTheRecipientsZoneEvenAtQuarterHourOffsets()
-        => Gen.Int[0, 1439].Sample(static minute => {
+        => Assert.All(Enumerable.Range(0, 24 * 60), static minute => {
             DateTimeOffset local = new DateTimeOffset(2026, 12, 31, 0, 0, 0, TimeSpan.FromMinutes(345)).AddMinutes(minute);
             string clock = DarkroomWords.FormatClock(Instant.FromDateTimeOffset(local),
                 DateTimeZone.ForOffset(Offset.FromTimeSpan(local.Offset)), CultureInfo.GetCultureInfo("en-US"));
@@ -74,32 +73,23 @@ public sealed class NoticeTests {
         });
 
     [Fact]
-    public void AnAnimationCountsAsOneViewAndAnOmissionNamesTheViewAndCause() {
+    public void TheNoticeUsesViewCountsEvenForManyFramesAndNamesTheOmittedViewAndCause() {
         CultureInfo culture = CultureInfo.GetCultureInfo("en-US");
         QueueNotice.Complete all = new(13, 13, 827, NodaTime.Duration.FromHours(2), [], None, None);
-        (string Entry, string Reason) omission = ("L'été {5}", "Façade.exr");
-        QueueNotice.Complete partial = all with { CompletedViews = 12, Skipped = [omission] };
-        string summary = partial.Description(DateTimeZone.Utc, culture);
+        QueueNotice.Complete partial = all with { CompletedViews = 12, Skipped = [("L'été {5}", "Façade.exr")] };
 
         Assert.Equal(Notification.Severity.Info, all.Severity);
         Assert.Equal(Notification.Severity.Warning, partial.Severity);
-        Assert.Contains(partial.CompletedViews.ToString(culture), summary, StringComparison.Ordinal);
-        Assert.Contains(partial.TotalViews.ToString(culture), summary, StringComparison.Ordinal);
-        Assert.DoesNotContain(partial.Frames.ToString(culture), summary, StringComparison.Ordinal);
-        Assert.Contains(omission.Entry, summary, StringComparison.Ordinal);
-        Assert.Contains(omission.Reason, summary, StringComparison.Ordinal);
+        Assert.Equal("13 of 13 ready", all.Description(DateTimeZone.Utc, culture));
+        Assert.Equal("12 of 13 ready. L'été {5} was left out. Façade.exr", partial.Description(DateTimeZone.Utc, culture));
     }
 
     [Fact]
     public void AStopIdentifiesTheFirstUnsavedViewAndTheSizeOfTheUnfinishedRun() {
         CultureInfo culture = CultureInfo.GetCultureInfo("en-US");
-        const string NextView = "North & West";
-        QueueNotice.Stopped stop = new(17, 43, Some(NextView));
-        string summary = stop.Description(DateTimeZone.Utc, culture);
+        QueueNotice.Stopped stop = new(17, 43, Some("North & West"));
 
-        Assert.Contains(stop.Done.ToString(culture), summary, StringComparison.Ordinal);
-        Assert.Contains(stop.Total.ToString(culture), summary, StringComparison.Ordinal);
-        Assert.Contains(NextView, summary, StringComparison.Ordinal);
-        Assert.DoesNotContain(NextView, (stop with { NextView = None }).Description(DateTimeZone.Utc, culture), StringComparison.Ordinal);
+        Assert.Equal("Stopped. 17 of 43 saved, Resume starts at North & West", stop.Description(DateTimeZone.Utc, culture));
+        Assert.Equal("Stopped. 17 of 43 saved", (stop with { NextView = None }).Description(DateTimeZone.Utc, culture));
     }
 }

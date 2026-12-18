@@ -64,7 +64,7 @@ internal static class DarkroomInterface {
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Views.CountTitle"), ViewRows.Groups) { Key = Views, Actions = [ViewRows.Settings] },
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Title"), FileRows.Groups) { Key = Files, Actions = [FileRows.Export, FileRows.Marked] }) {
         Start = Some(Picture),
-        Panel = Some<Func<SessionView, Tool<DarkroomState>, Option<View>, TextField, Form<DarkroomState>, View>>(Panel),
+        Panel = Some(Panel),
         Panes = [
             DarkroomPanes.Layers, DarkroomPanes.Wall, DarkroomPanes.Tiles, DarkroomPanes.Title,
             DarkroomPanes.Words, DarkroomPanes.Corner, DarkroomPanes.Loupe, DarkroomStrip.Pane with { Tools = [Picture, Views] },
@@ -111,7 +111,7 @@ internal static class DarkroomInterface {
             tabs.Map(view => view with { BoxSizing = new BoxSizing(wide ? Fixed(260f) : Sizing.Fill, Fixed(36f)) }).ToSeq()
                 + (field ? Seq(entry) : [])) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal);
         (PhysicalAxis Axis, float Height) layout = (axis, size.Height);
-        View body = form.State.Targets.Head.Map<View>(room => page.Key switch {
+        View body = form.State.Targets.Head.Map(room => page.Key switch {
             var key when key == Views => ViewRows.Body(room, layout, form),
             var key when key == Files => FileRows.Body(room, layout, form),
             _ when !look || finding || room.Picture.Frame.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
@@ -128,7 +128,7 @@ internal static class DarkroomInterface {
 
     // --- [THEME]
 
-    internal static ColorValue.Ink Inked(float opacity) => new(Ink.Strong) { Alpha = Fraction.Create(opacity) };
+    internal static ColorValue.Ink Inked(Fraction opacity) => new(Ink.Strong) { Alpha = opacity };
 
     private static StyleSheet Rules {
         get {
@@ -139,11 +139,11 @@ internal static class DarkroomInterface {
                 Shape = new Shape.Placed(new Shape.Rounded(), new SKRect(0f, 0.95f, 1f, 1f)),
                 Text = new ColorValue.Ink(Ink.Strong),
             };
-            ViewStyle focus = new() { Fills = Seq<Material>(new Material.Solid(Inked(0.084f))) };
+            ViewStyle focus = new() { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.084f)))) };
             ColorValue warning = new ColorValue.Hue(PaletteHue.Failed);
             ViewStyle remove = new() {
-                Text = Inked(0.92f),
-                Strokes = Seq(new Stroke(Inked(0.31f))),
+                Text = Inked(Fraction.Create(0.92f)),
+                Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
                 Lengths = [
                     (StyleLength.Radius, new Metric.Points(5f)), (StyleLength.Stroke, new Metric.Points(1f)),
                     (StyleLength.Extent, new Metric.Points(27f)), (StyleLength.Icon, new Metric.Points(14f)),
@@ -157,7 +157,7 @@ internal static class DarkroomInterface {
                     Within = [
                         (StyleRole.TabList, clear with { Lengths = [(StyleLength.Gap, new Metric.Points(16f))] }),
                         (StyleRole.Tab, clear with {
-                            Text = Inked(0.75f), Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
+                            Text = Inked(Fraction.Create(0.75f)), Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
                             States = [(StyleState.Chosen, chosen), (StyleState.Hovered, focus)],
                         }),
                         (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
@@ -165,10 +165,10 @@ internal static class DarkroomInterface {
                             Lengths = [(StyleLength.Inset, new Metric.Points(3f)), (StyleLength.Icon, new Metric.Points(16f))],
                             States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Destructive, remove)],
                         }),
-                        (StyleRole.Divider, new ViewStyle { Fills = Seq<Material>(new Material.Solid(Inked(0.15f))) }),
+                        (StyleRole.Divider, new ViewStyle { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.15f)))) }),
                         (s_search, new ViewStyle {
                             Shape = new Shape.Capsule(),
-                            Fills = Seq<Material>(new Material.Solid(Inked(0.052f))),
+                            Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.052f)))),
                             Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
                             States = [(StyleState.HoverWithin, focus), (StyleState.FocusWithin, focus)],
                             Within = [(StyleRole.Field, clear with { States = [(StyleState.FocusWithin, clear)] })],
@@ -230,6 +230,5 @@ public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPane
 
     internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Toggle(run.Document, PanelState.Collapsed)));
 
-    internal static IO<Option<TAnswer>> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question) where TAnswer : notnull
-        => Interface.Show(doc).Bind(shown => shown.Session.Ask(question));
+    internal static IO<Option<TAnswer>> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question) where TAnswer : notnull => Interface.Show(doc).Bind(shown => shown.Session.Ask(question));
 }

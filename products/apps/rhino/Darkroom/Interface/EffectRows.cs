@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Darkroom.Looks;
 using Darkroom.Queue;
+using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
@@ -35,14 +36,14 @@ namespace Darkroom.Interface;
 
 [SmartEnum]
 internal sealed partial class Slider {
-    public static readonly Slider Tone = new(12f, 18f, 0.145f, 0.55f, PhysicalAxis.Vertical);
-    public static readonly Slider Strength = new(8f, 12f, 0.145f, 0.67f, PhysicalAxis.Vertical);
-    public static readonly Slider Setting = new(2f, 12f, 0.31f, 0.67f, PhysicalAxis.Horizontal);
+    public static readonly Slider Tone = new(12f, 18f, Fraction.Create(0.145f), Fraction.Create(0.55f), PhysicalAxis.Vertical);
+    public static readonly Slider Strength = new(8f, 12f, Fraction.Create(0.145f), Fraction.Create(0.67f), PhysicalAxis.Vertical);
+    public static readonly Slider Setting = new(2f, 12f, Fraction.Create(0.31f), Fraction.Create(0.67f), PhysicalAxis.Horizontal);
 
     public float Depth { get; }
     public float Thumb { get; }
-    public float Bed { get; }
-    public float Span { get; }
+    public Fraction Bed { get; }
+    public Fraction Span { get; }
     public PhysicalAxis Axis { get; }
 }
 
@@ -175,7 +176,7 @@ internal static class EffectRows {
             Height = Sizing.Fill,
             RowHeight = wide ? s_docked : room.View.Open.IsEmpty ? s_shared : Sizing.Content,
         };
-        View films = listed.IsEmpty ? Form.Button(plus, form.State) : Form.Button(Films(form.State, rows, wide ? None : Some<Func<Effect, View>>(Detail)), form.State);
+        View films = listed.IsEmpty ? Form.Button(plus, form.State) : Form.Button(Films(form.State, rows, wide ? None : Some(Detail)), form.State);
         View name = Title(room, form.State);
         Seq<Effect> below = listed.Rev().TakeWhile(effect => !room.View.Visible.Contains(DarkroomInterface.KeyOf(effect.Id))).Rev();
         Key target = (below.Head || listed.Head).Map(static effect => DarkroomInterface.KeyOf(effect.Id)).IfNone(new Key.Named(nameof(Title)));
@@ -308,9 +309,9 @@ internal static class EffectRows {
         float inset = (TrackHeight - kind.Depth) / (2f * TrackHeight);
         AxisRange band = AxisRange.Validated(inset, 1f - inset).ThrowIfFail();
         Material bed = on ? new Material.Solid(DarkroomInterface.Inked(kind.Bed))
-            : new Material.Hatch(DarkroomInterface.Inked(0.23f), Angle: 120f, Spacing: 4f, Width: 1f);
+            : new Material.Hatch(DarkroomInterface.Inked(Fraction.Create(0.23f)), Angle: 120f, Spacing: 4f, Width: 1f);
         ViewStyle stripe = ViewStyle.Unpainted with {
-            Strokes = Seq(new Stroke(DarkroomInterface.Inked(0.67f))),
+            Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(0.67f)))),
             Lengths = [(StyleLength.Stroke, new Metric.Points(1f))],
         };
         Seq<View> caption = bound.Refused.Map(static error => Seq<View>(new View.Text(error.Message) {
@@ -344,11 +345,11 @@ internal static class EffectRows {
                         (StyleRole.Grid, stripe with { Strokes = Seq(new Stroke(new ColorValue.Ground())) }),
                         (StyleRole.Needle, stripe),
                         (StyleRole.Handle, stripe with {
-                            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(1f))),
+                            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.MaxValue))),
                             Strokes = Seq(new Stroke(new ColorValue.Ground())),
                         }),
                         (StyleRole.Span, ViewStyle.Unpainted with {
-                            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(on ? kind.Span : 0f))),
+                            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(on ? kind.Span : Fraction.MinValue))),
                         }),
                     ]),
                 },
@@ -458,7 +459,7 @@ internal static class EffectRows {
         CultureInfo culture = snapshot.Format.Culture;
         return new(new Property<DarkroomState, Seq<Effect>>(new Key.Named(nameof(EffectChain.Effects)), DarkroomWords.Write(LocalText.Culture, "Picture.Effects"),
             static room => Some(Visible(room.Stack))) {
-            Write = Some<Func<DarkroomState, Seq<Effect>, Fin<DarkroomState>>>(Written),
+            Write = Some(Written),
         }) {
             Arrangement = rows,
             Viewed = Some<Func<DarkroomState, HashSet<Key>, IO<Unit>>>(static (state, visible) =>
@@ -574,7 +575,7 @@ internal static class EffectRows {
                 }),
                 Ordered = false,
                 Removable = false,
-                Identity = Some<Func<Option<Effect>, Key>>(Identity),
+                Identity = Some(Identity),
                 Selected = Some<Field<DarkroomState>>(new Field<DarkroomState, Option<Key>>(visibility)),
                 Activated = Some<Func<DarkroomState, Option<Effect>, IO<Unit>>>(static (room, layer) => DarkroomState.Write(room.Document, view => view with {
                     Open = layer.Map(effect => view.Open.Filter(id => id != effect.Id).Add(effect.Id)).IfNone([]),
@@ -779,10 +780,7 @@ internal static class EffectRows {
                         },
                         Field<Effect, ShortSideLength> spread when effect is Effect<Bloom> && setting == s_spread.Key => spread with {
                             Name = DarkroomWords.Write(LocalText.Culture, "Picture.Spread"),
-                            Control = new FieldForm<ShortSideLength>.Drawn(bound => Track(bound.Focused<float>(static size => Some<float>(size),
-                                static (_, share) => ShortSideLength.Create(share)) with {
-                                Domain = new Domain<float>.Measured(Scale.Percent with { High = double.PositiveInfinity, Usual = (0d, 1d) }),
-                            }, Slider.Setting)),
+                            Control = new FieldForm<ShortSideLength>.Drawn(Spread),
                         },
                         _ when vary && Active(effect) && setting is Key.Path { Segments: var path } && path.Last == Some(s_value)
                             => field.Property.Open(new Paired<T>(field, path.Take(path.Count - 1))),
@@ -802,6 +800,12 @@ internal static class EffectRows {
         private static readonly Key s_range = Property.Of(static (SelectiveColor state) => state.Range).Key;
         private static readonly Key s_curves = Property.Of(static (HueCurveGrade state) => state.Curves).Key;
         private static readonly Key s_value = Property.Of(static (Varying<float> state) => state.Value).Key;
+
+        private static Bar<float> Spread(Bound<ShortSideLength> bound)
+            => Track(bound.Focused(static size => Some<float>(size),
+                static (_, share) => ShortSideLength.TryCreate(share, out ShortSideLength? size, out Fault<ImagingReason>? fault) ? size : fault) with {
+                Domain = new Domain<float>.Measured(Scale.Percent with { High = double.PositiveInfinity, Usual = (0d, 1d) }),
+            }, Slider.Setting);
 
         private static Operation<Effect> Tool(DarkroomState room, string name, PictureTool tool)
             => Row.Run<Effect>(name, _ => DarkroomState.Write(room.Document, view => view with { Tool = Some(tool), Preview = None }));

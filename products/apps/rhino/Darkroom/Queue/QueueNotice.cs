@@ -90,20 +90,20 @@ internal static partial class NoticeSender {
             | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)));
 
     private static IO<Unit> Posted(QueueNotice notice, string title, string description, Option<(string Caption, IO<Unit> Run)> action)
-        => (from posted in new Notice.Posted(raised => {
+        => from posted in new Notice.Posted(raised => {
             (raised.Title, raised.Message, raised.SeverityLevel) = (title, description, notice.Severity);
             action.Iter(held => {
                 raised.ConfirmButtonTitle = held.Caption;
                 raised.ButtonClicked = clicked => Conversions.Present(clicked is ButtonType.Confirm, held.Run)
                     .Iter(static run => ignore(Session.StartAsync(run)));
             });
-        }) { Reveals = Some(DarkroomPanel.Definition) }.Show().Scoped()
-            from active in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
-            from told in active.Traverse(doc => iff(
-                DarkroomPanel.Definition.Host.Visible(isSelectedTab: true),
-                DarkroomPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
-                new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
-            select unit).OnMainThread;
+        }) { Reveals = Some(DarkroomPanel.Definition) }.Show().Scoped().OnMainThread
+           from active in IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).OnMainThread
+           from told in active.Traverse(doc => iff(
+               DarkroomPanel.Definition.Host.Visible(isSelectedTab: true).OnMainThread,
+               DarkroomPanel.Interface.Show(doc).Bind(shown => shown.Session.Tell(new Toast(description) { Action = action })),
+               new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
+           select unit;
 
     private static IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string title, string description)
         => (from absolute in IO.lift(Fault.Unless(settings.Server.IsAbsoluteUri, DarkroomReason.Address, settings.Server))

@@ -10,7 +10,6 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
@@ -48,8 +47,8 @@ internal static class QueueChecks {
                 + (target is QueueTarget.JobFile
                     ? Seq(StandardCheck.RendererInstalled, StandardCheck.RhinoIdle, StandardCheck.GpuAvailable, StandardCheck.AutoSaveOff, StandardCheck.Memory)
                     : [])),
-            new RenderCheck(plan => IO.pure(Conversions.Present(job.Entries.IsEmpty,
-                new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.NoActiveEntries, plan.Document.Name))).ToSeq())),
+            new RenderCheck(plan => IO.lift(() => Conversions.Present(job.Entries.IsEmpty,
+                new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.NoActiveEntries, plan.Document.Name))).ToSeq()).OnMainThread),
             Viewed(job),
             .. target switch {
                 QueueTarget.Here => Seq<RenderCheck>(),
@@ -88,9 +87,10 @@ internal static class QueueChecks {
             from objects in Bounds(plan.Checked.Document, findings.Bind(static finding => finding.Objects).Distinct())
             from cameras in entries.Zip(plan.Batch.Takes).MapM(row => Cameras(plan.Checked.Document, row.First, row.Second.Moments))
             let views = cameras.Map(static (views, index) => (Views: views, Index: index)).Strict()
+            from name in IO.lift(() => plan.Checked.Document.Name).OnMainThread
             select findings.Map(finding => (Finding: finding, Bounds: finding.Objects.Choose(objects.Find).Strict()))
                 .Bind(asset => views.Filter(row => Visible(row.Views, asset.Bounds))
-                    .Map(row => Missing(plan.Checked.Document, entries[row.Index], asset.Finding, row.Index)));
+                    .Map(row => Missing(plan.Checked.Document, name, entries[row.Index], asset.Finding, row.Index)));
 
     public static IO<Seq<Guid>> AffectedViews(RhinoDoc doc, Seq<QueuedRender> entries, Seq<Guid> objects)
         => from bounds in Bounds(doc, objects)
@@ -108,7 +108,7 @@ internal static class QueueChecks {
             .Bind(cameras => IO.lift((cameras + moments.Choose(static moment => moment.Camera)).Distinct()
                 .Traverse(camera => (entry.Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera)
                     .Bind(sized => entry.Overscan > 0d ? sized.Overscanned(entry.Overscan).Map(static frame => frame.Padded) : sized)).As()))
-            | @catch(static error => error.IsExpected && !error.IsCancellation && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));
+            | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));
 
     private static CameraSource Sample(RenderView view)
         => view switch {
@@ -122,10 +122,9 @@ internal static class QueueChecks {
             .Map(static geometry => geometry.GetBoundingBox(accurate: false))
             .Filter(static box => box.IsValid).Map(box => (id, box))))).OnMainThread;
 
-    private static bool Visible(Seq<CameraView> cameras, Seq<BoundingBox> boxes)
-        => cameras.IsEmpty || boxes.IsEmpty || cameras.Exists(camera => RenderRegion.Around(camera, boxes, 0, 1).IsSome);
+    private static bool Visible(Seq<CameraView> cameras, Seq<BoundingBox> boxes) => cameras.IsEmpty || boxes.IsEmpty || cameras.Exists(camera => RenderRegion.Around(camera, boxes, 0, 1).IsSome);
 
-    private static RenderFinding Missing(RhinoDoc doc, QueuedRender entry, RenderFinding finding, int index) {
+    private static RenderFinding Missing(RhinoDoc doc, string name, QueuedRender entry, RenderFinding finding, int index) {
         string path = (finding.Asset || finding.Owner).IfNone(finding.Reason.Message);
         string file = Path.GetFileName(path.Replace('\\', '/'));
         return finding with {
@@ -133,7 +132,7 @@ internal static class QueueChecks {
             Asset = Some(path),
             Grade = CheckGrade.Refusal,
             Reason = Error.New(DarkroomWords.Write(LocalText.Culture, "Notice.View.Missing",
-                ("view", entry.Label), ("file", file), ("owner", finding.Owner.IfNone(doc.Name))), finding.Reason),
+                ("view", entry.Label), ("file", file), ("owner", finding.Owner.IfNone(name))), finding.Reason),
             Remedy = finding.Remedy.Map(remedy => remedy with { Run = remedy.Run >> Relinked(doc, path, file) }),
         };
     }
@@ -157,25 +156,25 @@ internal static class QueueChecks {
         .Filter(static open => open.Modified && Conversions.Present(open.Path).IsNone)
         .Map(static open => new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.Edited, open.RuntimeSerialNumber)) {
             Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.SaveTitled"), Saved)),
-        }).Strict()));
+        }).Strict()).OnMainThread);
 
     private static RenderCheck Linked(OutputFolder folder)
         => new(plan =>
             from links in Links.Closure(new LinkedModel.Opened(plan.Document.RuntimeSerialNumber))
-            from textures in IO.lift(() => Conversions.Rows(plan.Document.Materials)
+            from model in IO.lift(() => (Textures: Conversions.Rows(plan.Document.Materials)
                 .Filter(static material => !material.IsDeleted && material.RenderMaterialInstanceId == Guid.Empty)
                 .Bind(static material => Conversions.Rows(material.GetTextures()))
                 .Choose(static texture => {
                     using (texture) return Conversions.Present(texture.FileName);
-                }).Strict()).OnMainThread
-            let left = (textures + toSeq(links.Graph.Edges).Choose(static link => link.Target switch {
+                }).Strict(), plan.Document.LinkedInstanceDefinitionUpdate)).OnMainThread
+            let left = (model.Textures + toSeq(links.Graph.Edges).Choose(static link => link.Target switch {
                 LinkedModel.Stored { Path: var path } => Some(path.To()),
                 LinkedModel.Opened or LinkedModel.Missing => None,
             })).Distinct()
             select left.Map(path => new RenderFinding(CheckGrade.Caution, Fault.Of(DarkroomReason.Uncopied, path)) {
                 Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.CopyBeside"), Copied(plan.Document, folder, path))),
             }) + Conversions.Present(
-                links.Graph.EdgeCount > 0 && plan.Document.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt,
+                links.Graph.EdgeCount > 0 && model.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt,
                 new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) {
                     Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.AutoUpdateBlocks"),
                         IO.lift(() => ignore(plan.Document.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.AlwaysUpdate)).OnMainThread)),

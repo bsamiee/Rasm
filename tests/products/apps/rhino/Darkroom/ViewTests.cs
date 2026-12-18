@@ -1,5 +1,6 @@
 using System.Globalization;
 using Darkroom.Interface;
+using Darkroom.Output;
 using Darkroom.Queue;
 using Rasm.Data.Records;
 using Rasm.Imaging.Effects;
@@ -7,6 +8,11 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.UI;
+using Rasm.UI.Controls;
+using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using Rhino;
@@ -35,17 +41,41 @@ public sealed class ViewTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task TheEmptyViewsPageKeepsItsStripUntilThePanelClosesOrThereIsTooLittleRoom() {
+    public async Task TheEmptyViewsPageKeepsItsStripUntilThePanelHidesOrClosesOrAnotherPageOpens() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DarkroomState room = Studio.Room(doc);
-        SessionView views = new(new Stage(SKRect.Create(700, 330), 1f), PanelState.Collapsed, DarkroomInterface.Views, Hidden: false);
+        SessionView views = new(new Stage(SKRect.Create(539, 366), 1f), PanelState.Collapsed, DarkroomInterface.Views, Hidden: false);
 
         Assert.IsType<StripContent.Views>(Assert.Single(room.Strip(views).ToSeq()));
-        Assert.True(room.Strip(views with { Stage = new Stage(SKRect.Create(700, 329), 1f) }).IsNone);
+        Assert.True(room.Strip(views with { Stage = new Stage(SKRect.Create(539, 1), 1f) }).IsNone);
         Assert.True(room.Strip(views with { Hidden = true }).IsNone);
         Assert.True(room.Strip(views with { Panel = PanelState.Closed }).IsNone);
         Assert.True(room.Strip(views with { Tool = DarkroomInterface.Picture }).IsNone);
         Assert.True(room.Strip(views with { Tool = DarkroomInterface.Files }).IsNone);
+    }
+
+    [Fact]
+    public async Task TheFilesPageIdentifiesTheSelectedLensMapAndTheExcludedColorTableInBothLayouts() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        DarkroomState room = Studio.Room(doc) with { Queue = RenderQueue.Empty with { Output = OutputCapture.Default with { ExportStMap = true } } };
+        static Seq<Item<Bound<bool>>> Companions(View view)
+            => view switch {
+                CollectionView<Bound<bool>> list => list.Items.Value.IfNone([]).Map(list.Face),
+                View.Scroll scroll => Companions(scroll.Content),
+                View.Flex flex => flex.Views.Bind(Companions),
+                View.Grid or View.List or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Mark or View.Text or View.Glyph
+                    or View.Image or View.Native or View.Component => [],
+            };
+
+        Seq<Seq<Item<Bound<bool>>>> layouts = await RhinoHost.RunAsync((
+            from store in use(Store.Open(StateSource.Held(room), new(CultureInfo.GetCultureInfo("en-US"))))
+            from state in store.Now
+            let form = new Form<DarkroomState>(state) { Layout = new(DarkroomInterface.Files) }
+            select toSeq(PhysicalAxis.Items).Map(axis => Companions(FileRows.Body(room, (axis, 700f), form)).Strict()).Strict()).OnMainThread);
+
+        Assert.All(layouts, rows => Assert.Collection(rows,
+            lut => Assert.Equal((true, Some(".cube"), Some("All effects included")), (lut.Omitted, lut.Reading, lut.Note)),
+            lens => Assert.Equal(("Lens map", false, Some(".exr"), Some("Depth in meters")), (lens.Name, lens.Omitted, lens.Reading, lens.Note))));
     }
 
     [Fact]
@@ -85,6 +115,8 @@ public sealed class ViewTests(Fixtures fixtures) {
         Assert.False(marked.DimOutside);
         Assert.Equal(toHashSet(Seq(wall, floor)), toHashSet(Assert.IsType<CoverageSource.Objects>(Assert.Single(marked.Mask.Layers).Source).Ids));
         Assert.IsType<PictureKind.Graded>(blocked.Shown(views with { Tool = DarkroomInterface.Picture }));
+        Assert.IsType<PictureKind.Graded>(blocked.Shown(views with { Hidden = true }));
+        Assert.IsType<PictureKind.Graded>((room with { Run = room.Run with { Findings = new RenderFindings([other]) } }).Shown(views));
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue;
@@ -11,6 +12,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
@@ -85,13 +87,14 @@ internal sealed record DarkroomView {
 internal sealed record DarkroomState(
     RhinoDoc Document, EffectChain Stack, Option<Guid> ActiveLook, LookLibrary Looks, RenderQueue Queue,
     RunReading Run, DeliveryReading Delivery, PictureReading Picture, DarkroomView View) {
+    private static readonly ConditionalWeakTable<RhinoDoc, StateSource<DarkroomView>> s_views = [];
     private static readonly Unicolour s_outline = new(ColourSpace.Rgb, 1d, 1d, 1d);
     private static readonly Unicolour s_missing = new(ColourSpace.Rgb, 1d, 0.22d, 0.12d);
 
     // --- [READINGS]
 
     public Option<Effect> LastOpen => View.Open.Rev().Choose(Stack.Find).Head;
-    public Option<Darkroom.Looks.Look.Stack> BaseLook => ActiveLook.Bind(id => Looks.Stacks.Find(look => look.Id == id)) || Looks.Matching(Stack);
+    public Option<Looks.Look.Stack> BaseLook => ActiveLook.Bind(id => Looks.Stacks.Find(look => look.Id == id)) || Looks.Matching(Stack);
     public bool LookChanged => BaseLook.Exists(look => !look.On(Stack).ToOption().Exists(held => held.Effects == Stack.Effects && held.Unread == Stack.Unread));
 
     public string OwnerName(Guid id) => DarkroomWords.OwnerName(Document, id).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
@@ -149,7 +152,7 @@ internal sealed record DarkroomState(
     public Option<StripContent> Strip(SessionView session)
         => session switch {
             _ when session.Panel == PanelState.Closed || session.Hidden || MorningWall || session.Tool == DarkroomInterface.Files
-                || session.Stage.Regions.Head.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height) < 330f || HasWordsPill(session) => None,
+                || StripLayout.Of(session).IsNone || HasWordsPill(session) => None,
             _ when View.Wall is WallState.Every => Some<StripContent>(new StripContent.Looks()),
             _ when Run.Running || Run.Paused => Some<StripContent>(new StripContent.Night()),
             _ when session.Tool == DarkroomInterface.Views => Some<StripContent>(new StripContent.Views()),
@@ -160,28 +163,26 @@ internal sealed record DarkroomState(
                 .Map(static StripContent (effect) => new StripContent.Strengths(effect.Id)).IfNone(static () => new StripContent.Looks())),
         };
 
-    public PictureKind Shown(SessionView session) {
-        if (View.Plain) return new PictureKind.Plain();
-
-        EffectChain stack = EffectiveStack;
-        PictureKind graded = new PictureKind.Graded(stack);
-        return session.Hidden || Walking ? graded
-            : session.Tool == DarkroomInterface.Views
-            ? Run.Findings.Found.Filter(static finding => finding.Asset.IsSome).Bind(static finding => finding.Objects).Distinct().Strict() switch {
-                { IsEmpty: true } => graded,
-                var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,
-                    Some(new IsolationHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f))),
-            }
-            : View.Tool.Map<PictureKind>(tool => tool switch {
+    public PictureKind Shown(SessionView session)
+        => EffectiveStack switch {
+            _ when View.Plain => new PictureKind.Plain(),
+            var stack when session.Hidden || Walking => new PictureKind.Graded(stack),
+            var stack when session.Tool == DarkroomInterface.Views => Run.Findings.Found.Filter(static finding => finding.Asset.IsSome)
+                .Bind(static finding => finding.Objects).Distinct().Strict() switch {
+                { IsEmpty: true } => new PictureKind.Graded(stack),
+                    var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,
+                        Some(new IsolationHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f))),
+                },
+            var stack => View.Tool.Map<PictureKind>(tool => tool switch {
                 PictureTool.Stops => new PictureKind.Stops(stack, s_outline),
                 PictureTool.Compare compare => new PictureKind.Keyed(stack, compare.By, compare.Against),
-                PictureTool.Part part when part.By == PartBy.Distance => graded,
+                PictureTool.Part part when part.By == PartBy.Distance => new PictureKind.Graded(stack),
                 PictureTool.Part part => new PictureKind.Isolated(stack, stack.Find(part.Effect).Map(static effect
                     => effect.Where).IfNone(Coverage.Whole), DimOutside: true, s_outline),
                 PictureTool.Changes => new PictureKind.Isolated(stack, new CoverageSource.Objects(toSeq(Picture.Changes.Objects.Keys)), DimOutside: false, s_outline),
-                PictureTool.Layers or PictureTool.Light or PictureTool.Frame or PictureTool.Strip or PictureTool.Vary or PictureTool.HuePick => graded,
-            }).IfNone(graded);
-    }
+                PictureTool.Layers or PictureTool.Light or PictureTool.Frame or PictureTool.Strip or PictureTool.Vary or PictureTool.HuePick => new PictureKind.Graded(stack),
+            }).IfNone(() => new PictureKind.Graded(stack)),
+        };
 
     // --- [EDITS]
 
@@ -237,7 +238,7 @@ internal sealed record DarkroomState(
     internal static IO<Unit> Write(RhinoDoc doc, Func<DarkroomView, DarkroomView> change) => ViewOf(doc).Write(new Commit<DarkroomView>("", view => change(view)));
 
     private static StateSource<DarkroomView> ViewOf(RhinoDoc doc)
-        => doc.RuntimeData.GetValue(typeof(DarkroomView), _ => Moded(doc, StateSource.Held(new DarkroomView()), Atom(Option<(Guid Viewport, Guid Mode)>.None)));
+        => s_views.GetValue(doc, static target => Moded(target, StateSource.Held(new DarkroomView()), Ref(Option<(Guid Viewport, Guid Mode)>.None)));
 
     public static StateSource<DarkroomState> Of(RhinoDoc doc) {
         StateSource<DarkroomView> view = ViewOf(doc);
@@ -255,28 +256,32 @@ internal sealed record DarkroomState(
         return state with { Read = state.Read.Bind(rooms => rooms.MapM(room => cache.Standing(room).Bind(DeliveryReading.WithPlan))) };
     }
 
-    private static StateSource<DarkroomView> Moded(RhinoDoc doc, StateSource<DarkroomView> view, Atom<Option<(Guid Viewport, Guid Mode)>> replaced)
+    private static StateSource<DarkroomView> Moded(RhinoDoc doc, StateSource<DarkroomView> view, Ref<Option<(Guid Viewport, Guid Mode)>> replaced)
         => view with {
             Write = commit =>
                 from before in view.Read
                 from written in view.Write(commit)
                 from shown in view.Read
-                from held in replaced.ValueIO
                 let current = shown.Head.Bind(static next => next.DisplayMode)
-                from moded in (current, held) switch {
-                    _ when current == before.Head.Bind(static prior => prior.DisplayMode) => unitIO,
-                    ( { IsSome: true } wanted, _) => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Active()), viewport =>
-                            from kept in replaced.SwapIO(prior => prior || Some((Viewport: viewport.Id, Mode: viewport.DisplayMode.Id)))
-                            from shows in wanted.Traverse(mode => IO.lift(() => Displayed(viewport, mode))).As()
+                from moded in current == before.Head.Bind(static prior => prior.DisplayMode)
+                    ? unitIO
+                    : current.Match(
+                        Some: mode => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Active()), viewport =>
+                            from held in atomicIO(() => replaced.Value)
+                            from original in IO.lift(() => (held || Optional(viewport.DisplayMode).Map(display => (Viewport: viewport.Id, Mode: display.Id)))
+                                .ToFin(Fault.Of(UIReason.Missing, viewport.Id)))
+                            from shows in IO.lift(() => Displayed(viewport, mode))
+                            from kept in replaced.Exchange(prior => prior || Some(original))
                             select unit,
-                        new Redraw.AllViews()).Map(static _ => unit),
-                    (_, { IsSome: true } kept) => kept.Traverse(prior => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Id(prior.Viewport)),
-                            viewport => IO.lift(() => Displayed(viewport, prior.Mode)), new Redraw.AllViews())
-                        .Bind(_ => replaced.SwapIO(static _ => None))).As().Map(static _ => unit),
-                    _ => unitIO,
-                }
+                            new Redraw.AllViews()).OnMainThread.Map(static _ => unit),
+                        None: () => replaced.Exchange(static _ => None).Bind(prior => prior.Traverse(kept => Restored(doc, replaced, kept)).As()).Map(static _ => unit))
                 select unit,
         };
+
+    private static IO<Unit> Restored(RhinoDoc doc, Ref<Option<(Guid Viewport, Guid Mode)>> replaced, (Guid Viewport, Guid Mode) kept)
+        => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Id(kept.Viewport)), viewport => IO.lift(() => Displayed(viewport, kept.Mode)), new Redraw.AllViews())
+            .OnMainThread.Map(static _ => unit)
+            | @catch(error => replaced.Exchange(held => held || Some(kept)).Bind(_ => IO.fail<Unit>(error)));
 
     private static Fin<Unit> Displayed(RhinoViewport viewport, Guid mode)
         => Optional(DisplayModeDescription.GetDisplayMode(mode)).ToFin(Fault.Of(UIReason.Missing, mode)).Map(found => ignore(viewport.DisplayMode = found));
@@ -289,7 +294,7 @@ file sealed record FileSetting(FilePath File) : EffectReader<Option<Effect>> {
         => Property.Derived<T>()
             .Choose(property => property switch {
                 Property<T, Option<string>> path when path.Domain(effect.State) is Domain<Option<string>>.File { Rules.Kinds: var kinds }
-                    && kinds.Exists(kind => new FileTypeRow(None, kind.Name, kind.Extensions.Map(FileExtension.Create)).Accepts(File))
+                    && kinds.Exists(kind => new FileTypeRow(None, kind.Name, kind.Extensions.Choose(static value => FileExtension.From(value).ToOption())).Accepts(File))
                     => path.Written(effect.State, Some(File.To())).ToOption(),
                 _ => None,
             })

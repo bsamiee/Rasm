@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
+using System.Threading.Channels;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using CommunityToolkit.HighPerformance;
@@ -55,16 +56,14 @@ internal sealed class PictureCache : IDisposable {
     private int _disposed;
 
     static PictureCache()
-        => RhinoDoc.CloseDocument += static (_, args) => {
-            if (s_documents.TryGetValue(args.Document, out PictureCache? cache))
-                cache.Dispose();
-        };
+        => RhinoDoc.CloseDocument += static (_, args) => toSeq(s_documents)
+            .Filter(row => args.DocumentSerialNumber is not 0 && row.Key.RuntimeSerialNumber == args.DocumentSerialNumber).Iter(static row => row.Value.Dispose());
 
     public static PictureCache Of(RhinoDoc doc) => s_documents.GetValue(doc, static _ => new PictureCache());
 
     public Source<Unit> Changed => _changes.Source;
     internal EnvIO Lifetime { get; } = EnvIO.New(token: CancellationToken.None);
-    internal SemaphoreSlim Reading { get; } = new(1, 1);
+    internal Channel<Unit> Reading { get; } = Channel.CreateBounded<Unit>(1);
 
     public IO<TextureLease> GetOrRender(PictureKey key, Func<IO<TextureLease>> render)
         => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
@@ -114,7 +113,7 @@ internal sealed class PictureCache : IDisposable {
 
         Lifetime.Source.Cancel();
         Lifetime.Dispose();
-        Reading.Dispose();
+        ignore(Reading.Writer.TryComplete());
         _pictures.Clear();
         _kept.Clear();
         ignore(_changes.Complete().RunSafe());
@@ -184,14 +183,14 @@ internal static class RenderPicture {
             (kind switch {
                 PictureKind.Graded graded => frame.Run(graded.Stack, extent, format: MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
                 PictureKind.Plain => frame.Run(EffectChain.Empty, extent, format: MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
-                PictureKind.Stops stops => frame.Run<Unit>(graph => Contours(graph, stops), stops.Stack, extent, MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
+                PictureKind.Stops stops => frame.Run(graph => Contours(graph, stops), stops.Stack, extent, MTLPixelFormat.RGBA32Float).Map(static ran => ran.Picture),
                 PictureKind.Keyed keyed => frame.Run(keyed.Stack, extent, keyed.Key, keyed.Against switch {
                     CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
                     CompareSide.Prior => room.Picture.Previous.Map<FramePicture>(static prior => prior) || Some<FramePicture>(EffectChain.Empty),
                     CompareSide.Channel channel => Some<FramePicture>(channel.Source),
                     CompareSide.Model => None,
                 }).Map(static ran => ran.Picture),
-                PictureKind.Isolated isolated => frame.Run<Unit>(graph => Isolated(graph, isolated), isolated.Stack, extent,
+                PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated), isolated.Stack, extent,
                     MTLPixelFormat.RGBA32Float, needs: isolated.Mask.Needs).Map(static ran => ran.Picture),
                 PictureKind.Film film => Differenced(cache, room.Picture, frame, film, extent,
                     static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))),
@@ -265,7 +264,7 @@ internal static class RenderPicture {
     private static IO<T> Differenced<T>(PictureCache cache, PictureReading picture, GradedFrame frame, PictureKind.Film film, PixelExtent extent,
         Func<TextureLease, MeasuredValue.Reach, IO<T>> read) {
         PictureKey key = new(picture.SourceId, picture.Revision, film, s_whole, extent);
-        return cache.Film(key, () => frame.Proxy(ProxySide, proxy => proxy.Run<PixelPass.Measured>(
+        return cache.Film(key, () => frame.Proxy(ProxySide, proxy => proxy.Run(
                     graph => Difference(graph, film), film.Stack, extent))
                 .Bind(ran => Scopes.Transfer(IO.pure(ran.Picture), lease =>
                     IO.lift(ran.Measured.Find(ran.Value).Bind(static value => value is MeasuredValue.Reach reach ? Some(reach) : None)

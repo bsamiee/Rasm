@@ -6,9 +6,10 @@ using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Quantization;
-using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
 using Xunit;
@@ -17,24 +18,18 @@ namespace Darkroom.Tests;
 
 public sealed class OutputTests(Fixtures fixtures) {
     [Fact]
-    public void ChangingEncoderKeepsCompatiblePrecisionAndAlphaAndDropsOnlyUnsupportedOptions()
-        => Gen.OneOf(
-            (From: OutputDepth.UInt8, Png: OutputDepth.UInt8, Exr: OutputDepth.Float16),
-            (From: OutputDepth.UInt16, Png: OutputDepth.UInt16, Exr: OutputDepth.Float16),
-            (From: OutputDepth.Float16, Png: OutputDepth.UInt8, Exr: OutputDepth.Float16),
-            (From: OutputDepth.Float32, Png: OutputDepth.UInt8, Exr: OutputDepth.Float32)
-        ).Select(Gen.Bool).Sample(static (row, alpha) => {
-            OutputTarget.Tiff source = new(row.From, alpha);
-            OutputTarget.Png png = Assert.IsType<OutputTarget.Png>(source.Retyped(new OutputTarget.Png(!alpha)));
-            OutputTarget.Exr exr = Assert.IsType<OutputTarget.Exr>(source.Retyped(new OutputTarget.Exr(OutputDepth.Float16, !alpha)));
-
-            Assert.Equal((alpha, row.Png), (png.Alpha, png.Depth));
-            Assert.Equal((alpha, row.Exr), (exr.Alpha, exr.Depth));
-            Assert.False(png.SupportsLayers);
-            Assert.True(exr.SupportsLayers);
-            Assert.Contains(row.Png, png.OfferedDepths);
-            Assert.Contains(row.Exr, exr.OfferedDepths);
-        });
+    public void ChangingEncoderKeepsCompatiblePrecisionAndAlphaAndFallsBackToTheEncodersOwnDepth() {
+        (OutputDepth From, OutputDepth Png, OutputDepth Exr)[] depths = [
+            (OutputDepth.UInt8, OutputDepth.UInt8, OutputDepth.Float16),
+            (OutputDepth.UInt16, OutputDepth.UInt16, OutputDepth.Float16),
+            (OutputDepth.Float16, OutputDepth.UInt8, OutputDepth.Float16),
+            (OutputDepth.Float32, OutputDepth.UInt8, OutputDepth.Float32),
+        ];
+        Assert.All(depths, row => Assert.All(Seq(new OutputTarget.Tiff(row.From, Alpha: false), new OutputTarget.Tiff(row.From, Alpha: true)), source => {
+            Assert.Equal(new OutputTarget.Png(source.Alpha) { Depth = row.Png }, source.Retyped(new OutputTarget.Png(!source.Alpha)));
+            Assert.Equal(new OutputTarget.Exr(row.Exr, source.Alpha), source.Retyped(new OutputTarget.Exr(OutputDepth.Float16, !source.Alpha)));
+        }));
+    }
 
     [Fact]
     public void OmissionsDependOnTheParityOfClicksOnEachSheetEvenWhenFilmsShareAKind() {
@@ -42,22 +37,23 @@ public sealed class OutputTests(Fixtures fixtures) {
         Guid second = Guid.NewGuid();
         Gen.OneOf<LayerKey>(new LayerKey.Effect(first), new LayerKey.Effect(second), new LayerKey.Stage(EffectStage.Display),
             new LayerKey.Stage(EffectStage.SceneLight), new LayerKey.Matte(MatteKind.Materials), new LayerKey.Matte(MatteKind.Objects),
-            new LayerKey.Raw(), new LayerKey.Channel(new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera)))
+            new LayerKey.Beauty(), new LayerKey.Raw(), new LayerKey.Channel(new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera)))
             .Array[1, 40].Sample(static clicks => {
-                OutputTarget.Layered source = new(OutputDepth.Float32);
                 HashSet<LayerKey> odd = toHashSet(clicks.CountBy(static key => key).Where(static pair => int.IsOddInteger(pair.Value)).Select(static pair => pair.Key));
 
-                OutputTarget result = clicks.Aggregate<LayerKey, OutputTarget>(source, static (target, key) => target.ToggledLayer(key));
+                Assert.All(new OutputTarget[] { new OutputTarget.Layered(OutputDepth.Float32), new OutputTarget.Exr(OutputDepth.Float16) }, source => {
+                    OutputTarget result = clicks.Aggregate(source, static (target, key) => target.ToggledLayer(key));
 
-                Assert.Equal(odd, Assert.IsType<OutputTarget.Layered>(result).Omitted);
-                Assert.Equal(source, clicks.Aggregate(result, static (target, key) => target.ToggledLayer(key)));
+                    Assert.Equal(odd, result.Omissions);
+                    Assert.Equal(source, clicks.Aggregate(result, static (target, key) => target.ToggledLayer(key)));
+                });
             });
     }
 
     [Fact]
     public async Task ADeletedOverrideFallsBackToTheActiveNameThenTheMatchingStackWithoutChangingTheViewToken() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect film = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Posterize>>()).First with { Mix = 0.375f };
+        Effect film = EffectSamples.Entry(Posterize.Default) with { Mix = 0.375f };
         Look.Stack match = new(Guid.NewGuid(), "Ink", LookPlace.Document, EffectChain.Validated([film]).ThrowIfFail());
         Look.Stack own = new(Guid.NewGuid(), "Dawn", LookPlace.Document, EffectChain.Empty);
         Look.Stack active = new(Guid.NewGuid(), "Noon", LookPlace.Document, EffectCatalog.Standard.Initial);
@@ -66,15 +62,13 @@ public sealed class OutputTests(Fixtures fixtures) {
         QueuedRender view = QueuedRender.Of(new RenderView.Named("South")) with { Name = Some("Roof"), Look = Some(own.Id) };
         LookLibrary deleted = library.Applied(new LookEdit.Deleted(own.Id)).ThrowIfFail();
 
-        (Seq<NamePart> assigned, Seq<NamePart> fallback, Seq<NamePart> matched) = await RhinoHost.RunAsync(IO.lift(() => (
-            capture.Scoped(doc, library, Some(active.Id), match.Effects)(view).ThrowIfFail().Scope,
-            capture.Scoped(doc, deleted, Some(active.Id), match.Effects)(view).ThrowIfFail().Scope,
-            capture.Scoped(doc, deleted, None, match.Effects)(view).ThrowIfFail().Scope)).OnMainThread);
+        Seq<(LookLibrary Looks, Option<Guid> Active)> choices = [(library, Some(active.Id)), (deleted, Some(active.Id)), (deleted, None)];
+        Seq<FileOutput> files = await RhinoHost.RunAsync(choices.MapM(row =>
+            capture.Scoped(doc, row.Looks, row.Active, match.Effects).Bind(names => IO.lift(names.Name(view)))));
 
-        NamePart roof = NamePart.Create("Roof");
-        Assert.Equal(Seq(NamePart.Create(own.Name), roof), assigned);
-        Assert.Equal(Seq(NamePart.Create(active.Name), roof), fallback);
-        Assert.Equal(Seq(NamePart.Create(match.Name), roof), matched);
+        Assert.Equal(Seq(own.Name, active.Name, match.Name).Map(static name => new Stem.Literal(NamePart.Create(name))),
+            files.Map(static file => Assert.IsType<Stem.Literal>(file.Stem)));
+        Assert.All(files, static file => Assert.Equal(NamePart.Create("Roof"), Assert.Single(file.Scope)));
         Assert.Equal(match.Effects.Effects, view.Stack(deleted, match.Effects).Effects);
     }
 
@@ -84,7 +78,7 @@ public sealed class OutputTests(Fixtures fixtures) {
         FilePath lens = print.Folder[NamePart.Create("Garden_lens"), FileExtension.Create(".exr")];
         FilePath earlier = FilePath.Create(await fixtures.PathAsync("Garden_lens.exr"));
         DeliveryPlan plan = new([
-            new PlannedFile.Print(Guid.NewGuid(), 0, DateTime.UnixEpoch, 0, 1, print, 2048),
+            new PlannedFile.Print(Guid.NewGuid(), SequenceNumber.MinValue, DateTime.UnixEpoch, 0, 1, print, 2048),
             new PlannedFile.Auxiliary(new OutputExport.StMap(), lens, 1024),
         ], 8192, print.Folder) {
             Key = Guid.NewGuid(),

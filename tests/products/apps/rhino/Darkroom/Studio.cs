@@ -23,20 +23,10 @@ using Xunit;
 namespace Darkroom.Tests;
 
 [CollectionDefinition]
-public sealed class Renders : ICollectionFixture<Studio>;
+public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsyncLifetime {
+    public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Applied<DarkroomPlugIn>([.. Registered.Registration]));
 
-public sealed class Studio(Fixtures fixtures) : IAsyncLifetime {
-    private bool _autoSave;
-
-    public async ValueTask InitializeAsync()
-        => _autoSave = await RhinoHost.RunAsync(
-            from loaded in RhinoPlugIn.Load
-            from prior in IO.lift(SupportOptions.AutoSaveRenderings).OnMainThread
-            from disabled in when(prior, IO.lift(static () => SupportOptions.SetAutoSaveRenderings(b: false))).As().OnMainThread
-            select prior);
-
-    public async ValueTask DisposeAsync()
-        => _ = await when(_autoSave, IO.lift(static () => SupportOptions.SetAutoSaveRenderings(b: true))).As().OnMainThread.RunAsync(CancellationToken.None);
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     internal static DarkroomState Room(RhinoDoc doc)
         => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, RenderQueue.Empty, new RunReading(None, Alive: false, None, new RenderFindings([]), []),
@@ -49,12 +39,15 @@ public sealed class Studio(Fixtures fixtures) : IAsyncLifetime {
     }
 
     internal static IO<Fixture<Seq<QueuedRender>>> Prints(Seq<QueuedRender> entries)
-        => IO.pure(new Fixture<Seq<QueuedRender>>(entries, _ => KeptFrames.Drop(entries.Map(static entry => entry.Id))));
+        => IO.pure(new Fixture<Seq<QueuedRender>>(entries, _ => KeptFrames.Drop(entries.Map(static entry => entry.Id)).OnMainThread));
+
+    internal static IO<Unit> DisableAutoSave => Scopes.Changed(SupportOptions.AutoSaveRenderings, SupportOptions.SetAutoSaveRenderings, value: false);
 
     internal async Task<(RhinoDoc Document, CameraView Camera)> PhotographAsync(params Seq<QueuedRender> entries) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Seq<QueuedRender> shots = await fixtures.TakeAsync(Prints(entries));
         CameraView camera = await RhinoHost.RunAsync((
+            from disabled in DisableAutoSave
             from scene in IO.lift(() => {
                 _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5));
                 doc.Views.ActiveView.ActiveViewport.SetCameraLocations(new Point3d(1, -1, 2), new Point3d(12, -20, 8));

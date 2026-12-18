@@ -82,15 +82,17 @@ internal sealed class DarkroomEffect : StackEffect<DarkroomEffect>, IDefined<Sta
                 new Guid(0x6affd2cd, 0x7fc8, 0x41fb, 0x8c, 0x42, 0x79, 0x67, 0x63, 0x65, 0x60, 0xb3), plugIn.Name, SnapShotsClient.RenderingCategory) {
             Document = new SnapshotRecord<RhinoDoc, DarkroomSnapshot>(
                     TypeCode: 0x5244_5353u,
-                    Codec: DictionaryCodec.Of<DarkroomSnapshot>(nameof(EffectChain), 7, StoreCodec.Json<DarkroomSnapshot>(EffectCatalog.Standard.Info.Options)),
+                    Codec: DictionaryCodec.Of(nameof(EffectChain), 7, StoreCodec.Json<DarkroomSnapshot>(EffectCatalog.Standard.Info.Options)),
                     Read: DarkroomSnapshot.Read,
                     Write: static (doc, snapshot) => snapshot.Write(doc)),
         }))
             .Bind(static snapshots => snapshots.Register);
 
     internal static IO<Unit> Requested
-        => DocumentEvents.PropertiesChanged.Within(
-                static args => EffectList.State<DarkroomEffect, EffectChain>(args.Document).Bind(stack => ChannelRequest.Include(args.Document, stack.Channels)),
+        => DocumentEvents.PropertiesChanged.Marks.Within(
+                static serial => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread
+                    .Bind(found => found.Traverse(static doc => EffectList.State<DarkroomEffect, EffectChain>(doc)
+                        .Bind(stack => ChannelRequest.Include(doc, stack.Channels))).As()).Map(unit),
                 Delivery.Started)
             .Scoped();
 }

@@ -130,7 +130,7 @@ internal static class LightPoint {
                 }),
             }
             : part));
-        Seq<(Widget Widget, Scalar Hover, Scalar Pressed)> hands = Seq<Widget>(light, warmth, haze, ring).Map(static hand => (
+        Seq<(Widget Widget, Scalar Hover, Scalar Pressed)> hands = Seq(light, warmth, haze, ring).Map(static hand => (
             hand, Active(hand, WidgetStyleState.Hover), Active(hand, WidgetStyleState.Pressed))).Strict();
         Scalar hovered = hands.Fold((Scalar)0d, static (seen, hand) => seen.Max(hand.Hover));
         Scalar pressed = hands.Fold((Scalar)0d, static (seen, hand) => seen.Max(hand.Pressed));
@@ -145,8 +145,7 @@ internal static class LightPoint {
             + sample.Map(read => Reading(state, plane, read, mix).Styled(new WidgetStyle { Opacity = Some((1d - hovered) * (1d - pressed)) })).IfNone(Widget.Empty);
     }
 
-    private static Scalar Active(Widget hand, WidgetStyleState state)
-        => hand.Parts.Filter(static part => part.Input is PartInput.Hold).Fold((Scalar)0d, (seen, part) => seen.Max(part.In(state)));
+    private static Scalar Active(Widget hand, WidgetStyleState state) => hand.Parts.Filter(static part => part.Input is PartInput.Hold).Fold((Scalar)0d, (seen, part) => seen.Max(part.In(state)));
 
     private static Widget Pick(WidgetState<DarkroomState> room, Rectangle3d sheet)
         => (from session in room.Session

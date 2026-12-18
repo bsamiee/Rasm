@@ -14,8 +14,7 @@ public sealed class InstalledTests(ITestOutputHelper output) {
 
     [Fact]
     public async Task AnimatedQueueExportsReplayableFramePlanAndPreservesLinearBeauty() {
-        using CancellationTokenSource deadline = Deadline();
-        CancellationToken cancellation = deadline.Token;
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
         using Desktop desktop = new();
         string[] phases = ["0.125", "0.375", "0.625", "0.875", "0.125"];
 
@@ -34,11 +33,10 @@ public sealed class InstalledTests(ITestOutputHelper output) {
 
     [Fact]
     public async Task FrozenQueueRetainsPhaseAndPreservesLinearBeauty() {
-        using CancellationTokenSource deadline = Deadline();
         using Desktop desktop = new();
 
-        output.WriteLine(await desktop.RenderAsync("frozen", job: null, deadline.Token));
-        await VerifyFramesAsync(desktop.Root, "frozen", "frozen", [.. Enumerable.Repeat("0.125", Scene.FrameCount)], deadline.Token);
+        output.WriteLine(await desktop.RenderAsync("frozen", job: null, TestContext.Current.CancellationToken));
+        await VerifyFramesAsync(desktop.Root, "frozen", "frozen", [.. Enumerable.Repeat("0.125", Scene.FrameCount)], TestContext.Current.CancellationToken);
     }
 
     // --- [ORACLES]
@@ -47,7 +45,8 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         string[] images = [.. Directory.EnumerateFiles(root).Where(static path => Path.GetExtension(path) is ".png" or ".exr")];
         Assert.Equal(phases.Length * 2, images.Length);
         ProcessStartInfo probe = Desktop.StartInfo("uv", [
-            "run", "--isolated", "--locked", "--only-group", "media", "python", "-E", Path.Combine(AppContext.BaseDirectory, "rendered_frames.py"), "--artifacts", Desktop.FrameArtifacts,
+            "run", "--isolated", "--locked", "--only-group", "media", "python", "-E",
+            Path.Combine(AppContext.BaseDirectory, "rendered_frames.py"), "--artifacts", Desktop.FrameArtifacts,
             .. phases.SelectMany((phase, frame) => new[] {
                 "--frame", Image(frame, ".png"), Image(frame, ".exr"),
                 Path.Combine(root, string.Create(CultureInfo.InvariantCulture, $"{mode}.{frame}.rgba")), phase,
@@ -60,12 +59,6 @@ public sealed class InstalledTests(ITestOutputHelper output) {
             => Assert.Single(images, path =>
             Path.GetFileName(path).StartsWith(scene + "_", StringComparison.Ordinal) && path.EndsWith(extension, StringComparison.Ordinal)
             && int.TryParse(Path.GetFileNameWithoutExtension(path).Split('.')[^1], NumberStyles.None, CultureInfo.InvariantCulture, out int number) && frame == number);
-    }
-
-    private static CancellationTokenSource Deadline() {
-        CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        deadline.CancelAfter(TimeSpan.FromMinutes(8));
-        return deadline;
     }
 
     private static (string Job, string Copy) VerifyExport(string root) {

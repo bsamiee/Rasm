@@ -25,7 +25,7 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
-[Collection<Renders>]
+[Collection<Studio>]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class KeptFrameTests(Studio studio) {
     [Fact]
@@ -46,7 +46,7 @@ public sealed class KeptFrameTests(Studio studio) {
                 from saved in KeptFrames.Find(doc, keep.Id, 0, size)
                 from frame in use(IO.lift(saved.ToFin(Error.New($"Missing day {size}"))))
                 select frame.Camera.Pose)
-            select (kept, poses)).Bracket().OnMainThread);
+            select (kept, poses)).OnMainThread);
 
         Assert.Equal(Seq(keep.Id), remaining);
         Assert.Equal(Seq(camera.Pose, camera.Pose), survivors);
@@ -60,6 +60,7 @@ public sealed class KeptFrameTests(Studio studio) {
         ReadOnlyMemory<Vector4> colors = PixelSamples.Create(region.Width, region.Height,
             static p => new Vector4(8f + p.X / 16f, 4f + p.Y / 16f, 2f, 1f));
         ReadOnlyMemory2D<float> patch = colors.Cast<Vector4, float>().AsMemory2D(region.Height, region.Width * 4);
+        const int Feather = 8;
         (Guid id, Memory2D<float> original, Memory2D<float> thumbnail) = await RhinoHost.RunAsync((
             from found in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Print)
             from prior in use(IO.lift(found.ToFin(Error.New("No original print"))))
@@ -72,8 +73,8 @@ public sealed class KeptFrameTests(Studio studio) {
             from sized in IO.lift(camera.Sized(region.Size))
             from tile in RenderFrame.Create(doc, sized)
             from painted in tile.Write(RenderWindow.StandardChannels.RGBA, new Rectangle(System.Drawing.Point.Empty, region.Size), patch)
-            from repaired in use(KeptFrames.Patch(entry.Id, 0, prior, tile, region, 32, Some(stamp), feather: 8))
-            select (added, printed, shrunk)).Bracket().OnMainThread);
+            from repaired in use(KeptFrames.Patch(entry.Id, 0, prior, tile, region, 32, Some(stamp), feather: Feather))
+            select (added, printed, shrunk)).OnMainThread);
 
         Seq<(KeptSize size, Memory2D<float> earlier, Memory2D<float> later, Option<DocumentStamp> Old, Option<DocumentStamp> New, Option<DocumentStamp> stamp)> reopened =
             await RhinoHost.RunAsync(toSeq(KeptSize.Items).MapM(size => (
@@ -90,33 +91,35 @@ public sealed class KeptFrameTests(Studio studio) {
             Assert.False(Assert.Single(row.Old.ToSeq()).Objects.ContainsKey(id));
             Assert.True(Assert.Single(row.New.ToSeq()).Objects.ContainsKey(id));
             Assert.True(Assert.Single(row.stamp.ToSeq()).Objects.ContainsKey(id));
+            Memory2D<float> before = row.size == KeptSize.Picture ? thumbnail : original;
+            Assert.Equal(before.ToArray(), row.earlier.ToArray());
         });
-        (KeptSize size, Memory2D<float> earlier, Memory2D<float> later, Option<DocumentStamp> Old, Option<DocumentStamp> New, Option<DocumentStamp> stamp) smallPrint =
-            Assert.Single(reopened, static row => row.size == KeptSize.Picture);
-        Assert.Equal(thumbnail.ToArray(), smallPrint.earlier.ToArray());
-        Assert.NotEqual(thumbnail.ToArray(), smallPrint.later.ToArray());
-        (KeptSize size, Memory2D<float> earlier, Memory2D<float> later, Option<DocumentStamp> Old, Option<DocumentStamp> New, Option<DocumentStamp> stamp) print =
-            Assert.Single(reopened, static row => row.size == KeptSize.Print);
-        Assert.Equal(original.ToArray(), print.earlier.ToArray());
-        Assert.All(Enumerable.Range(0, original.Height), y => {
-            ReadOnlySpan<float> old = original.Span.GetRowSpan(y);
-            ReadOnlySpan<float> current = print.later.Span.GetRowSpan(y);
-            bool inside = y >= region.Top && y < region.Bottom;
-            Expect.Close(old[..(inside ? region.Left * 4 : old.Length)], current[..(inside ? region.Left * 4 : old.Length)], 0f);
-            Expect.Close(old[(region.Right * 4)..], current[(region.Right * 4)..], 0f);
+        Assert.NotEqual(thumbnail.ToArray(), Assert.Single(reopened, static row => row.size == KeptSize.Picture).later.ToArray());
+        Memory2D<float> print = Assert.Single(reopened, static row => row.size == KeptSize.Print).later;
+        int middle = region.Height / 2;
+        float[] ramp = [.. Enumerable.Range(0, Feather + 1).Select(x => {
+            int lane = (region.X + x) * 4;
+            float old = original.Span[region.Y + middle, lane];
+            return (print.Span[region.Y + middle, lane] - old) / (patch.Span[middle, x * 4] - old);
+        })];
+        Assert.Equal(0f, ramp[0], 1e-5f);
+        Assert.Equal(1f, ramp[Feather], 1e-5f);
+        Assert.All(Enumerable.Range(1, Feather), i => {
+            Assert.True(ramp[i] > ramp[i - 1]);
+            Assert.Equal(1f, ramp[i] + ramp[Feather - i], 1e-4f);
         });
-        Assert.All(Enumerable.Range(8, region.Height - 16), y =>
-            Expect.Close(patch.Span.GetRowSpan(y)[32..^32], print.later.Span.GetRowSpan(y + region.Top).Slice((region.Left + 8) * 4, (region.Width - 16) * 4), 1e-5f));
-        int middle = region.Top + region.Height / 2;
-        float Weight(int inset) {
-            int red = (region.Left + inset) * 4;
-            float old = original.Span[middle, red];
-            return (print.later.Span[middle, red] - old) / (patch.Span[region.Height / 2, inset * 4] - old);
-        }
+        Assert.All(Enumerable.Range(1, Feather / 2 - 1), i => Assert.True(ramp[i] < (float)i / Feather));
 
-        Assert.InRange(Weight(2), 0.10f, 0.24f);
-        Assert.InRange(Weight(4), 0.49f, 0.61f);
-        Assert.InRange(Weight(6), 0.84f, 0.93f);
+        Assert.Equal((original.Width, original.Height), (print.Width, print.Height));
+        Assert.All(Enumerable.Range(0, original.Height * original.Width / 4), pixel => {
+            (int y, int x) = int.DivRem(pixel, original.Width / 4);
+            int inset = int.Min(int.Min(x - region.Left, region.Right - 1 - x), int.Min(y - region.Top, region.Bottom - 1 - y));
+            Vector4 prior = new(original.Span.GetRowSpan(y).Slice(x * 4, 4));
+            Vector4 actual = new(print.Span.GetRowSpan(y).Slice(x * 4, 4));
+            Vector4 paint = inset <= 0 ? prior : colors.Span[(y - region.Top) * region.Width + x - region.Left];
+            Vector4 expected = inset is <= 0 or >= Feather ? paint : Vector4.Lerp(prior, paint, ramp[inset]);
+            Expect.Close(expected, actual, inset <= 0 ? 0f : 1e-5f);
+        });
     }
 
     [Fact]
@@ -146,10 +149,10 @@ public sealed class KeptFrameTests(Studio studio) {
                 from image in use(IO.lift(source.Open(new PaintDevice.Raster())))
                 from pixels in use(() => SKBitmap.FromImage(image))
                 select Seq(1, 4, 7).Map(i => pixels.GetPixel(i * size.Width / 8, size.Height / 2)).Strict())
-            select pairs).Bracket().OnMainThread);
+            select pairs).OnMainThread);
 
-        Assert.Equal<bool>([false, true, true], samples[0].Map(static color => color.Green > color.Red));
-        Assert.Equal<bool>([true, true, false], samples[1].Map(static color => color.Red > color.Green));
+        Assert.Equal<int>([-1, 1, 1], samples[0].Map(static color => int.Sign(color.Green - color.Red)));
+        Assert.Equal<int>([-1, -1, 1], samples[1].Map(static color => int.Sign(color.Green - color.Red)));
     }
 
     [Fact]
@@ -157,19 +160,30 @@ public sealed class KeptFrameTests(Studio studio) {
         QueuedRender entry = QueuedRender.Of(new RenderView.Active());
         (RhinoDoc doc, _) = await studio.PhotographAsync(entry);
         PictureCache cache = PictureCache.Of(doc);
-        using GradedFrame frame = Assert.Single((await RhinoHost.RunAsync(KeptFrames.Find(doc, entry.Id, 0, KeptSize.Picture).OnMainThread)).ToSeq());
-        using TextureLease texture = await RhinoHost.RunAsync(frame.Run(EffectChain.Empty, frame.Extent).Map(static rendered => rendered.Picture).OnMainThread);
-        PictureKey key = new(entry.Id, 1, new PictureKind.Plain(), new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing), frame.Extent);
+        using TextureLease texture = await RhinoHost.RunAsync((
+            from found in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Picture)
+            from frame in use(IO.lift(found.ToFin(Error.New("No kept preview"))))
+            from rendered in frame.Run(EffectChain.Empty, frame.Extent)
+            select rendered.Picture).OnMainThread);
+        PictureKey key = new(entry.Id, 1, new PictureKind.Plain(), new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing), texture.Shape.Extent);
         PictureKey other = key with { SourceId = Guid.NewGuid() };
         Atom<int> encodes = Atom(0);
-        IO<TextureLease> Render() => encodes.SwapIO(static count => count + 1).Map(_ => Assert.Single(texture.Retain().ToSeq()));
+        TaskCompletionSource<Unit> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        IO<TextureLease> Render()
+            => from count in encodes.SwapIO(static prior => prior + 1)
+               from released in IO.liftAsync(env => ready.Task.WaitAsync(env.Token))
+               select Assert.Single(texture.Retain().ToSeq());
+
         async Task<int> ReadAsync(PictureKey request) {
             using TextureLease lease = await RhinoHost.RunAsync(cache.GetOrRender(request, Render));
             using TextureLease shared = Assert.Single(lease.Retain().ToSeq());
             return encodes.Value;
         }
 
-        Assert.All(await Fixtures.TogetherAsync(() => ReadAsync(key), () => ReadAsync(key)), static count => Assert.Equal(1, count));
+        Task<int> first = ReadAsync(key);
+        Task<int> second = ReadAsync(key);
+        ready.SetResult(unit);
+        Assert.All(await Task.WhenAll(first, second), static count => Assert.Equal(1, count));
         using TextureLease held = await RhinoHost.RunAsync(cache.GetOrRender(key, Render));
         Assert.Equal(2, await ReadAsync(other));
         Assert.Equal(3, await ReadAsync(key with { SourceRevision = 2 }));
@@ -193,7 +207,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from found in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Picture)
             from proxy in use(IO.lift(found.ToFin(Error.New("No kept preview"))))
             from returned in new PictureReading(Some(proxy)).Approach(doc)
-            select (origin, focus, orbited, viewport.CameraLocation, viewport.CameraTarget)).Bracket().OnMainThread);
+            select (origin, focus, orbited, viewport.CameraLocation, viewport.CameraTarget)).OnMainThread);
 
         Assert.NotEqual(start, away);
         RhinoHost.PointsClose(start, location, RhinoMath.SqrtEpsilon);

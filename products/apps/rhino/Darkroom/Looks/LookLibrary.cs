@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Threading.Channels;
 using NodaTime;
 using Rasm.Data;
 using Rasm.Data.Files;
@@ -15,7 +16,6 @@ using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
@@ -130,7 +130,7 @@ internal sealed record LookLibrary {
     // --- [STORAGE]
 
     private static readonly DictionaryCodec<Seq<StoredLook>> s_document =
-        DictionaryCodec.Of<Seq<StoredLook>>(nameof(Looks), 1, StoreCodec.Json<Seq<StoredLook>>(EffectCatalog.Standard.Info.Options));
+        DictionaryCodec.Of(nameof(Looks), 1, StoreCodec.Json<Seq<StoredLook>>(EffectCatalog.Standard.Info.Options));
 
     private static readonly StoreCodec<StoredLook> s_file = StoreCodec.Json<StoredLook>(EffectCatalog.Standard.Info.Options);
 
@@ -150,7 +150,7 @@ internal sealed record LookLibrary {
            select look;
 
     private static readonly Atom<long> s_edited = Atom(0L);
-    private static readonly SemaphoreSlim s_gate = new(1, 1);
+    private static readonly Channel<Unit> s_gate = Channel.CreateBounded<Unit>(1);
     private static readonly Atom<HashMap<PresetTier.Stored, Seq<(string Key, Revision Revision, Look Look)>>> s_seen =
         Atom(HashMap<PresetTier.Stored, Seq<(string Key, Revision Revision, Look Look)>>());
 
@@ -193,23 +193,22 @@ internal sealed record LookLibrary {
                 select unit, echo: true).Map(unit) >> s_edited.SwapIO(static ticks => ticks + 1).Map(unit));
 
     public static IO<Unit> Apply(RhinoDoc doc, Look look, string commitName)
-        => (from missing in IO.lift(() => MissingFiles(doc, look))
-            from applied in Commits.Commit(doc, commitName,
-                from before in DarkroomSnapshot.Read(doc)
-                from stack in IO.lift(look.On(before.Stack, missing))
-                let active = look is Look.Stack ? Some(look.Id) : before.ActiveLook
-                from changed in new DarkroomSnapshot(stack, active).Write(doc)
-                select unit, echo: true)
-            from refreshed in s_edited.SwapIO(static ticks => ticks + 1)
-            from warned in IO.lift(() => missing.Iter(static path => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture,
-                "Notice.Look.MissingFile", ("file", Path.GetFileName(path))))))
-            select unit).OnMainThread;
+        => from missing in IO.lift(() => MissingFiles(doc, look)).OnMainThread
+           from applied in Commits.Commit(doc, commitName,
+               from before in DarkroomSnapshot.Read(doc)
+               from stack in IO.lift(look.On(before.Stack, missing))
+               let active = look is Look.Stack ? Some(look.Id) : before.ActiveLook
+               from changed in new DarkroomSnapshot(stack, active).Write(doc)
+               select unit, echo: true)
+           from refreshed in s_edited.SwapIO(static ticks => ticks + 1)
+           from warned in IO.lift(() => missing.Iter(static path => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture,
+               "Notice.Look.MissingFile", ("file", Path.GetFileName(path)))))).OnMainThread
+           select unit;
 
     public static IO<Unit> Edit(RhinoDoc doc, LookEdit edit, string commitName)
         => Written(doc, new(commitName, library => library.Applied(edit)), edit is LookEdit.Saved { Look: Look.Stack stack } ? Some(stack) : None);
 
-    private static Source<Unit> Documents(RhinoDoc doc)
-        => (DocumentEvents.PropertiesChanged.In(doc).Signal + DocumentEvents.UndoRedone.In(doc).Signal + HostEvent.Of(s_edited).Signal).Feed;
+    private static Source<Unit> Documents(RhinoDoc doc) => (DocumentEvents.PropertiesChanged.In(doc).Signal + DocumentEvents.UndoRedone.In(doc).Signal + HostEvent.Of(s_edited).Signal).Feed;
 
     private static IO<Seq<Look>> Documented(RenderSettingsSource source)
         => RenderSettingsSource.Dictionary(source).Load(s_document)
@@ -223,7 +222,7 @@ internal sealed record LookLibrary {
         => store.Run(Document.Get(collection, key, s_file))
             .Bind(found => IO.lift(found.Present
                 .Traverse(held => held.Value.Placed(place).Map(look => (held.Key, held.Revision, Look: look))).As()))
-            | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.lift(() => {
+            | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static error => IO.lift(() => {
                 Session.Failed(error);
                 return Option<(string Key, Revision Revision, Look Look)>.None;
             }));
@@ -293,16 +292,11 @@ internal sealed record LookLibrary {
         => new(nameof(LookLibrary), deliver =>
             from scope in IO.env
             let notify = IO.lift(() => deliver(unit))
-            from first in Scopes.Owned(Watching(notify))
-            from watched in atomIO(first)
+            let watched = Ref(Option<Owned<Unit>>.None)
+            let watch = Scopes.Replace(watched, Watching(notify))
+            from first in watch
             from live in Scopes.Changed(() => watching.Value, value => watching.Swap(_ => value), value: true)
-            from settings in DarkroomSettings.Stored.Changed(_ => (
-                from prior in watched.ValueIO
-                from released in prior.Release
-                from next in Scopes.Owned(Watching(notify))
-                from replaced in watched.SwapIO(_ => next)
-                from notified in notify
-                select notified).Scoped(Some(scope)))
+            from settings in DarkroomSettings.Stored.Changed(_ => (watch >> notify).Scoped(Some(scope)))
             select unit);
 
     private static IO<Unit> Watching(IO<Unit> notify)
@@ -317,7 +311,7 @@ internal sealed record LookLibrary {
                 (from current in Serialized(Refreshed(row.Place, row.Tier))
                  from changed in when(prior != current, notify).As()
                  select Reduced.Continue(current))
-                | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error)).Map(_ => Reduced.Continue(prior)))))
+                | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error)).Map(_ => Reduced.Continue(prior)))))
             select unit)).Map(unit);
 
     private static IO<Seq<(string Key, Revision Revision, Look Look)>> Refreshed(LookPlace place, PresetTier.Stored tier)
@@ -346,8 +340,8 @@ internal sealed record LookLibrary {
     }
 
     private static IO<T> Serialized<T>(IO<T> work)
-        => use(IO.liftAsync(env => s_gate.WaitAsync(env.Token).ToUnit()), static _ => IO.lift(() => ignore(s_gate.Release())).Uninterrupted)
-            .Bind(_ => work).Bracket();
+        => IO.env.Bind(scope => (IO.liftVAsync(() => s_gate.Writer.WriteAsync(unit, scope.Token).ToUnit())
+            >> work.Bracket().Scoped(Some(scope)).Ensuring(IO.lift(static () => ignore(s_gate.Reader.TryRead(out _))))).Uninterrupted);
 
     // --- [WIRE_FORMAT]
 

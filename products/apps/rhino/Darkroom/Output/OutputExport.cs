@@ -64,7 +64,7 @@ internal closed record OutputExport {
     public Option<FileExtension> Extension
         => this switch {
             Lut { Table.Format.Extension: var extension } => FileExtension.From(extension).ToOption(),
-            StMap or Reference => new OutputTarget.Exr(OutputDepth.Float32).Extension,
+            StMap or Reference => new OutputTarget.Exr(OutputDepth.Float32).Extension.ToOption(),
             Legend => None,
         };
 

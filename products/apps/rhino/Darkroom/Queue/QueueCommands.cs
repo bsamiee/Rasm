@@ -107,12 +107,11 @@ internal static class QueueCommands {
             Row.Change<Menu>(nameof(RunAct.Stop), static menu => menu with { Act = Some<RunAct>(new RunAct.Stop()) }),
         ];
 
-    private static Item<QueuedRender> Entry(Menu menu, QueuedRender entry)
-        => new(entry.Active ? entry.Label : DarkroomWords.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label)));
+    private static Item<QueuedRender> Entry(Menu menu, QueuedRender entry) => new(entry.Active ? entry.Label : DarkroomWords.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label)));
 
     private static IO<Unit> Shown(RenderQueue queue)
         => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Views.Listed",
-            ("index", index + 1), ("view", entry.Active ? entry.Label : DarkroomWords.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label)))))));
+            ("index", index + 1), ("view", entry.Active ? entry.Label : DarkroomWords.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label))))))).OnMainThread;
 
     // --- [MODELS]
 

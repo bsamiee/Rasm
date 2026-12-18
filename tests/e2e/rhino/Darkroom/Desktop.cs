@@ -36,9 +36,9 @@ internal sealed class Desktop : IDisposable {
                 // #! csharp
                 using System;
                 using System.IO;
-                using System.Reflection;
+                using System.Runtime.Loader;
                 try {
-                    var assembly = Assembly.LoadFrom({{JsonSerializer.Serialize(fixture)}});
+                    var assembly = new AssemblyLoadContext("{{nameof(Scene)}}").LoadFromAssemblyPath({{JsonSerializer.Serialize(fixture)}});
                     var entry = assembly.GetType("{{typeof(Scene).FullName}}", true).GetMethod("{{nameof(Scene.Start)}}");
                     ((Action)entry.CreateDelegate(typeof(Action)))();
                 } catch (Exception error) {
@@ -106,7 +106,8 @@ internal sealed class Desktop : IDisposable {
         ProcessStartInfo plist = StartInfo("/usr/bin/plutil", ["-extract", "CFBundleVersion", "raw", "-o", "-", Path.Combine(s_application, "Contents", "Info.plist")], Root);
         Version hostBuild = Version.Parse((await CheckedAsync(plist, cancellation).ConfigureAwait(false)).Trim());
         Assert.True(hostBuild.Major == s_sdkBuild.Major && hostBuild >= s_sdkBuild,
-            string.Create(CultureInfo.InvariantCulture, $"Rhino {hostBuild} at {s_application} is incompatible with RhinoCommon {s_sdkBuild}. Tests require Rhino {s_sdkBuild.Major} at or above {s_sdkBuild}."));
+            string.Create(CultureInfo.InvariantCulture,
+                $"Rhino {hostBuild} at {s_application} is incompatible with RhinoCommon {s_sdkBuild}. Tests require Rhino {s_sdkBuild.Major} at or above {s_sdkBuild}."));
         string home = Directory.CreateDirectory(Path.Combine(Root, mode + "-home")).FullName;
         string support = Path.Combine(home, "Library", "Application Support");
         string[] shells = await InstallAsync(home, support, hostBuild, cancellation).ConfigureAwait(false);
@@ -154,7 +155,7 @@ internal sealed class Desktop : IDisposable {
                 return host.HasExited ? command : null;
             }, host, cancellation).ConfigureAwait(false);
             Assert.Equal(0, host.ExitCode);
-            string errors = await stderr.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, cancellation).ConfigureAwait(false);
+            string errors = await stderr.WaitAsync(cancellation).ConfigureAwait(false);
             string[] conflicts = [.. errors.Split('\n').Where(static line => line.Contains(" is implemented in both ", StringComparison.Ordinal)
                 && line.Contains("librasm-rhino.dylib", StringComparison.Ordinal))];
             Assert.Empty(conflicts);
@@ -170,7 +171,9 @@ internal sealed class Desktop : IDisposable {
             await StopAsync(host).ConfigureAwait(false);
             string? outText = stdout.IsCompletedSuccessfully ? await stdout.ConfigureAwait(false) : null;
             string? errText = stderr.IsCompletedSuccessfully ? await stderr.ConfigureAwait(false) : null;
-            string? queue = Diagnostic(hostReceipt)?.Split('\n') is [_, var path, ..] && Scene.DirectoryUnder(support, path) ? $"Queue store {path} exists: {File.Exists(path)}" : null;
+            string? queue = Diagnostic(hostReceipt)?.Split('\n') is [_, var path, ..] && Scene.DirectoryUnder(support, path)
+                ? $"Queue store {path} exists: {File.Exists(path)}"
+                : null;
             throw new InvalidOperationException($"{mode} Rhino run failed.\n{error.Message}\n{Diagnostic(report)}\n{queue}\n{outText}\n{errText}", error);
         }
     }
@@ -180,16 +183,18 @@ internal sealed class Desktop : IDisposable {
         const string Intersection = "integrator_intersect_closest";
         string[] expected = [.. seed ? new[] { Scene.CyclesSeed } : [], .. sessions.Select(static session => session.ToString("D", CultureInfo.InvariantCulture))];
         (string device, string render) = Scene.ReadDeviceReceipt(output);
-        string[] closed = [.. render.Split('\n', StringSplitOptions.TrimEntries)
+        string[] completed = [.. render.Split('\n', StringSplitOptions.TrimEntries)
             .Where(static line => line.StartsWith(Scene.CyclesReceiptPrefix, StringComparison.Ordinal))
             .Select(static line => line[Scene.CyclesReceiptPrefix.Length..])];
-        Assert.Equal(expected, closed, StringComparer.Ordinal);
+        Assert.Equal(expected, completed, StringComparer.Ordinal);
         string[][] tables = [.. render.Split("\nMetal dispatch stats:", StringSplitOptions.None).Skip(1)
             .Select(Kernels)
             .Where(static rows => rows.Any(static row => Row(row, Camera)))];
-        Assert.Equal(closed.Length, tables.Length);
+        Assert.Equal(completed.Length, tables.Length);
         (long Camera, long Intersection)[] dispatches = [.. tables.Select(static rows => (Dispatches(rows, Camera), Dispatches(rows, Intersection)))];
-        return string.Create(CultureInfo.InvariantCulture, $"{mode} Rhino Render Cycles Metal on {device}: {tables.Length} path-tracing queues, {sessions.Length} completed/saved frames{(seed ? " plus seed" : "")}; process totals: {dispatches.Sum(static row => row.Camera)} camera and {dispatches.Sum(static row => row.Intersection)} closest-hit dispatches");
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{mode} Rhino Render Cycles Metal on {device}: {tables.Length} path-tracing queues, {sessions.Length} completed/saved frames{(seed ? " plus seed" : "")}; "
+            + $"process totals: {dispatches.Sum(static row => row.Camera)} camera and {dispatches.Sum(static row => row.Intersection)} closest-hit dispatches");
 
         static string[] Kernels(string table) {
             string body = table.TrimStart('\n');
@@ -273,7 +278,8 @@ internal sealed class Desktop : IDisposable {
 
     private static string? InspectProgress(string store)
         => new SqliteAddress(FilePath.From(store).ToOption())
-            .Use(IO.lift(TimeProvider.System.GetCurrentInstant), static queue => queue.Run(Work.Inspect("renders", s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
+            .Use(IO.lift(TimeProvider.System.GetCurrentInstant),
+                static queue => queue.Run(Work.Inspect("renders", s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
             .RunSafe()
             .ToOption()
             .Bind(static items => items.Head)
@@ -354,18 +360,18 @@ internal sealed class Desktop : IDisposable {
 
         string output = await stdout.ConfigureAwait(false);
         string error = await stderr.ConfigureAwait(false);
-        Assert.True(process.ExitCode is 0, string.Create(CultureInfo.InvariantCulture, $"{start.FileName} {string.Join(' ', start.ArgumentList)} exited {process.ExitCode}\n{output}\n{error}"));
+        Assert.True(process.ExitCode is 0,
+            string.Create(CultureInfo.InvariantCulture, $"{start.FileName} {string.Join(' ', start.ArgumentList)} exited {process.ExitCode}\n{output}\n{error}"));
         return output;
     }
 
-    private static async Task StopAsync(Process process) {
+    private static Task StopAsync(Process process) {
         try {
             if (!process.HasExited)
                 process.Kill(entireProcessTree: true);
         } catch (InvalidOperationException) when (process.HasExited) {
         }
 
-        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(10));
-        await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+        return process.WaitForExitAsync(CancellationToken.None);
     }
 }

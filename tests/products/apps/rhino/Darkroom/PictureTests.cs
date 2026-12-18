@@ -5,6 +5,8 @@ using Darkroom.Interface;
 using Rasm.Drafting;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
@@ -41,7 +43,7 @@ public sealed class PictureTests(Fixtures fixtures) {
                 UnitRect prior = Assert.Single(ratio.Area(view).ToSeq());
                 Vector2 low = prior.Low.Vector;
                 Vector2 high = prior.High.Vector;
-                Vector2 reach = (high - low) * new Vector2(across, down);
+                Vector2 reach = Vector2.Max((high - low) * new Vector2(across, down), new Vector2(2f / width, 2f / height));
                 UnitRect moved = fromLow
                     ? new UnitRect(prior.Low, new UnitPoint(Fraction.Clamped(low.X + reach.X), Fraction.Clamped(low.Y + reach.Y)))
                     : new UnitRect(new UnitPoint(Fraction.Clamped(high.X - reach.X), Fraction.Clamped(high.Y - reach.Y)), prior.High);
@@ -58,21 +60,24 @@ public sealed class PictureTests(Fixtures fixtures) {
 
     [Fact]
     public void AWholeFrameFollowsTheDragWhileADragBelowOnePixelKeepsThePriorFrame() {
-        System.Drawing.Size view = new(1600, 900);
-        UnitRect prior = new(new UnitPoint(Fraction.Clamped(0.1f), Fraction.Clamped(0.2f)), new UnitPoint(Fraction.Clamped(0.7f), Fraction.Clamped(0.9f)));
-        UnitRect free = new(prior.Low, new UnitPoint(Fraction.Clamped(0.4f), Fraction.Clamped(0.85f)));
-        UnitRect sliver = new(prior.Low, new UnitPoint(Fraction.Clamped(0.1003f), Fraction.Clamped(0.6f)));
+        System.Drawing.Size view = new(1024, 1024);
+        UnitRect prior = new(UnitPoint.Start, UnitPoint.BottomTrailing);
+        UnitRect free = new(UnitPoint.Start, new UnitPoint(Fraction.Half, Fraction.Clamped(0.75f)));
+        Fraction pixel = Fraction.Clamped(1f / view.Width);
+        Fraction half = Fraction.Clamped(0.5f / view.Width);
+        UnitRect smallest = new(prior.Low, new UnitPoint(pixel, pixel));
 
         Assert.Equal(free, new FrameRatio.Whole().Resized(prior, free, view));
-        Assert.Equal(prior, FrameRatio.SixteenNine.Resized(prior, sliver, view));
+        Assert.Equal(smallest, FrameRatio.Square.Resized(prior, smallest, view));
+        Assert.Equal(prior, FrameRatio.SixteenNine.Resized(prior, new UnitRect(prior.Low, new UnitPoint(half, Fraction.Half)), view));
+        Assert.Equal(prior, FrameRatio.SixteenNine.Resized(prior, new UnitRect(prior.Low, new UnitPoint(Fraction.Half, half)), view));
     }
 
     [Fact]
     public async Task EditingOneFilmByIdReplacesItInPlacePassesTheEditsRefusalAndRefusesAnIdTheStackLacks() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        EffectKind<SceneExposure> light = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<SceneExposure>>());
-        Effect first = new Effect<SceneExposure>(Guid.NewGuid(), light, new SceneExposure(-1.5f));
-        Effect second = new Effect<SceneExposure>(Guid.NewGuid(), light, new SceneExposure(0.75f));
+        Effect first = EffectSamples.Entry(new SceneExposure(-1.5f));
+        Effect second = EffectSamples.Entry(new SceneExposure(0.75f));
         DarkroomState room = Studio.Room(doc) with { Stack = EffectChain.Validated([first, second]).ThrowIfFail() };
 
         DarkroomState edited = room.Edited(second.Id, static film => film with { Mix = 0.25f }).ThrowIfFail();
@@ -97,15 +102,15 @@ public sealed class PictureTests(Fixtures fixtures) {
 
     [Fact]
     public void HoveringDoesNotDuplicateAnEditedFilmButEachClickMakesAnIndependentCopyInItsOwnStage() {
-        EffectKind<SceneExposure> light = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<SceneExposure>>());
-        EffectKind<Posterize> print = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Posterize>>());
+        EffectKind light = EffectSamples.Entry(SceneExposure.Default).Kind;
+        EffectKind print = EffectSamples.Entry(Posterize.Default).Kind;
         Effect formation = Assert.Single(EffectCatalog.Standard.Initial.Effects.OfType<Effect<ImageFormation>>());
         EffectChain start = EffectChain.Validated([formation]).ThrowIfFail();
         EffectChain preview = EffectRows.Tried(start, light).ThrowIfFail();
         Assert.Equal(1f, Assert.Single(preview.Effects.OfType<Effect<SceneExposure>>()).State.Stops);
 
         Gen.Bool.Array[1, 16].Sample(choices => {
-            Effect<SceneExposure> held = new(Guid.NewGuid(), light, new SceneExposure(-2f));
+            Effect<SceneExposure> held = EffectSamples.Entry(new SceneExposure(-2f));
             EffectChain edited = EffectChain.Validated([held, formation]).ThrowIfFail();
             Seq<bool> clicks = [.. choices, true, false, false];
             EffectChain clicked = clicks.Fold(edited, (stack, scene) =>
@@ -113,42 +118,51 @@ public sealed class PictureTests(Fixtures fixtures) {
             Assert.Equal(clicked.Effects, EffectRows.Tried(clicked, light).ThrowIfFail().Effects);
             Assert.Equal(held, clicked.Effects[0]);
             Assert.Distinct(clicked.Effects.Map(static effect => effect.Id));
-            Assert.Equal(choices.Count(static scene => scene) + 2, clicked.Effects.TakeWhile(static film => film is Effect<SceneExposure>).Count);
-            Assert.Equal(formation, clicked.Effects[choices.Count(static scene => scene) + 2]);
-            Assert.Equal(choices.Count(static scene => !scene) + 2, clicked.Effects.OfType<Effect<Posterize>>().Count());
-            Assert.Equal(choices.Length + 5, clicked.Effects.Count);
+            int scenes = 1 + clicks.Count(static scene => scene);
+            Seq<EffectKind> order = [.. Enumerable.Repeat(light, scenes), formation.Kind, .. Enumerable.Repeat(print, clicks.Count + 1 - scenes)];
+            Assert.Equal(order, clicked.Effects.Map(static effect => effect.Kind));
+            Assert.Equal(formation, clicked.Effects[scenes]);
         });
+    }
+
+    [Fact]
+    public void HoveringDefocusShowsHalfApertureWithinTheEditableRange() {
+        EffectKind blur = EffectSamples.Entry(Defocus.Default).Kind;
+        Effect<Defocus> preview = Assert.Single(EffectRows.Tried(EffectChain.Empty, blur).ThrowIfFail().Effects.OfType<Effect<Defocus>>());
+        Property<Effect, ShortSideLength> radius = Effect.Setting(static (Defocus state) => state.Radius.Value);
+
+        Assert.Equal(Fraction.Half, Assert.IsType<Domain<ShortSideLength>.Measured>(radius.Domain(preview)).Scale.Share(preview.State.Radius.Value));
     }
 
     [Fact]
     public async Task FinerHalvesTheSpacingOfTheFiveBandsWithoutEditingTheOtherExposure() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        EffectKind<SceneExposure> light = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<SceneExposure>>());
-        Effect<SceneExposure> first = new(Guid.NewGuid(), light, new SceneExposure(-2f));
-        Effect<SceneExposure> picked = new(Guid.NewGuid(), light, new SceneExposure(0.125f));
+        Effect<SceneExposure> first = EffectSamples.Entry(new SceneExposure(-2f));
+        Effect<SceneExposure> picked = EffectSamples.Entry(new SceneExposure(0.125f));
         DarkroomState room = Studio.Room(doc) with { Stack = EffectChain.Validated([first, picked]).ThrowIfFail() };
-        TestStrip strip = new(new StripSource.Strengths(picked.Id, Assert.Single(light.Main.ToSeq()).Key));
-        float[] Values(TestStrip bands)
-            => [.. bands.Bands(room).Select(band => {
-            EffectChain chain = Assert.Single(band.Chain.ToSeq());
-            Assert.Equal(first, chain.Effects[0]);
-            float stops = Assert.IsType<Effect<SceneExposure>>(chain.Effects[1]).State.Stops;
-            Assert.Equal(stops is 0.125f, band.Current);
-            return stops;
-        })];
+        Property<Effect, float> stops = Effect.Setting(static (SceneExposure state) => state.Stops);
+        TestStrip strip = new(new StripSource.Strengths(picked.Id, stops.Key));
+        TestStrip finer = strip.Zoom(Assert.IsType<Domain<float>.Measured>(stops.Domain(picked)).Scale, -1).ThrowIfFail();
 
-        Assert.Equal([-0.875f, -0.375f, 0.125f, 0.625f, 1.125f], Values(strip));
-        Assert.Equal([-0.375f, -0.125f, 0.125f, 0.375f, 0.625f], Values(strip with { StepZoom = -1 }));
+        Seq<(TestStrip Strip, float[] Stops)> cases = [
+            (strip, [-0.875f, -0.375f, 0.125f, 0.625f, 1.125f]),
+            (finer, [-0.375f, -0.125f, 0.125f, 0.375f, 0.625f]),
+        ];
+        Seq<Seq<TestBand>> bands = await RhinoHost.RunAsync(IO.lift(() => cases.Map(row => row.Strip.Bands(room).Strict()).Strict()).OnMainThread);
+
+        Assert.All(bands, (shown, index) => Assert.Equal(
+            cases[index].Stops.Select(value => (Current: value == picked.State.Stops, Effects: Seq<Effect>(first, picked with { State = new SceneExposure(value) }))),
+            shown.Select(static band => (band.Current, Assert.Single(band.Chain.ToSeq()).Effects))));
     }
 
     [Fact]
     public async Task DraggingAPrintFilmBelowImageFormationIsRefusedWithoutMovingTheHiddenBase() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect light = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<SceneExposure>>()).First;
+        Effect light = EffectSamples.Entry(SceneExposure.Default);
         Effect masked = light with { Id = Guid.NewGuid(), Where = Coverage.Highlights };
         Effect extra = light with { Id = Guid.NewGuid(), Where = Coverage.Shadows };
         Effect formation = Assert.Single(EffectCatalog.Standard.Initial.Effects.OfType<Effect<ImageFormation>>());
-        Effect print = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Posterize>>()).First;
+        Effect print = EffectSamples.Entry(Posterize.Default);
         EffectChain stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail();
         DarkroomState room = Studio.Room(doc) with { Stack = stack };
         Snapshot<DarkroomState> snapshot = await RhinoHost.RunAsync(use(Store.Open(StateSource.Held(room), new(CultureInfo.InvariantCulture)))
@@ -165,9 +179,7 @@ public sealed class PictureTests(Fixtures fixtures) {
     public async Task IsolatingOneFilmUsesItsObjectMaskEvenWhenAnotherCopyIsOpenOnAMaterial() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Seq<Guid> doors = [Guid.NewGuid(), Guid.NewGuid()];
-        Effect first = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<SceneExposure>>()).First with {
-            Where = new CoverageSource.Objects(doors),
-        };
+        Effect first = EffectSamples.Entry(SceneExposure.Default) with { Where = new CoverageSource.Objects(doors) };
         Effect last = first with { Id = Guid.NewGuid(), Where = new CoverageSource.Materials([Guid.NewGuid()]) };
         DarkroomView view = new() { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, PartBy.Object)) };
         DarkroomState room = Studio.Room(doc) with { Stack = EffectChain.Validated([first, last]).ThrowIfFail(), View = view };
@@ -183,7 +195,7 @@ public sealed class PictureTests(Fixtures fixtures) {
     [Fact]
     public async Task CancellingTheFirstWarmthDragRemovesTheNewBaseAndLeavesTheLocalCorrectionAlone() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect local = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<WhiteBalance>>()).First with { Where = Coverage.Shadows };
+        Effect local = EffectSamples.Entry(WhiteBalance.Default) with { Where = Coverage.Shadows };
         EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local)).ThrowIfFail();
         DarkroomState room = Studio.Room(doc) with { Stack = stack, View = new DarkroomView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
 
@@ -196,7 +208,7 @@ public sealed class PictureTests(Fixtures fixtures) {
             from preview in store.Now
             from escape in hand.Write(EditPhase.Cancel, new(3200d))
             from after in store.Now
-            select (Assert.Single(preview.Targets).Stack, Assert.Single(after.Targets).Stack)).Bracket());
+            select (Assert.Single(preview.Targets).Stack, Assert.Single(after.Targets).Stack)).Bracket().OnMainThread);
 
         Assert.Contains(local, dragged.Effects);
         Assert.Equal(3200d, Assert.Single(dragged.Effects.OfType<Effect<WhiteBalance>>(), static film => film.Where == Coverage.Whole).State.White.Cct);
@@ -213,8 +225,7 @@ public sealed class PictureTests(Fixtures fixtures) {
     [MemberData(nameof(BloomStrengths))]
     public async Task GlowChangesTheMixAndRevivesOnlyAZeroStrength(float prior, float expected) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        EffectKind<Bloom> kind = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Bloom>>());
-        Effect<Bloom> whole = new(Guid.NewGuid(), kind, Bloom.Default with { Strength = prior }) { Mix = 0f };
+        Effect<Bloom> whole = EffectSamples.Entry(Bloom.Default with { Strength = prior }) with { Mix = 0f };
         Effect<Bloom> local = whole with { Id = Guid.NewGuid(), Where = Coverage.Shadows, Mix = 0.8f };
         EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local), new EffectEdit.Insert(whole)).ThrowIfFail();
 
