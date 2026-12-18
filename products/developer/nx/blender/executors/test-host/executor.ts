@@ -68,7 +68,7 @@ const testHost = executor(
         yield* fs.makeDirectory(directory, { recursive: true });
         const gate = yield* BenchGate.open({ root, project: project.data.root, ecosystem: 'blender', suite: suiteName, gpu, diagnostic: !timed, words, artifact: path.join(directory, 'suite.json'), ...floors, ...gating });
         const session = Effect.fnUntraced(function* () {
-            const artifacts = yield* timed ? fs.makeTempDirectoryScoped({ directory }) : fs.makeTempDirectory({ directory });
+            const artifacts = yield* fs.makeTempDirectory({ directory });
             yield* Console.log(`Blender test artifacts: ${artifacts}`);
             const report = path.join(artifacts, 'pytest.xml');
             const verdict = path.join(artifacts, 'session-exit.json');
@@ -140,10 +140,11 @@ const testHost = executor(
                               ({ host }) => host?.pCoreRatio === undefined || host.pCoreRatio >= 0.98,
                               ({ host }) => NxError.of({ _tag: 'Refused', detail: `P-core residency below 98%, observed ${host?.pCoreRatio}` }, subject),
                           ),
+                          Effect.tap(() => fs.remove(artifacts, { recursive: true })),
                       );
-                  }).pipe(Effect.scoped),
+                  }),
               )
-            : session().pipe(Effect.scoped, Effect.asVoid);
+            : Effect.asVoid(session());
     },
 );
 
