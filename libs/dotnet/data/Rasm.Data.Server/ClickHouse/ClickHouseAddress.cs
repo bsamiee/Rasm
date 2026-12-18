@@ -109,10 +109,14 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
                    from validated in IO.lift(parsed.Validate)
                    select parsed)
                .MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseAddress), inner: error))
-           let reading = new ClickHouseClientSettings(settings) { JsonWriteMode = JsonWriteMode.None }
+           let reading = new ClickHouseClientSettings(settings) { JsonReadMode = JsonReadMode.None, JsonWriteMode = JsonWriteMode.None }
            from access in IO.lift(() => new ClickHouseDataSource(reading))
                .Using(probe => IO.liftAsync(env => probe.GetClient().ExecuteScalarAsync("SELECT toUInt64(getSetting('readonly'))", cancellationToken: env.Token)))
-               .Map(level => level is 0UL ? new ClickHouseClientSettings(settings) { CustomSettings = { ["mutations_sync"] = 2 } } : reading)
+               .Map(level => level switch {
+                   0UL => new ClickHouseClientSettings(settings) { CustomSettings = { ["mutations_sync"] = 2 } },
+                   2UL => settings,
+                   _ => reading,
+               })
                .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
            select (StoreInterpreter)new ClickHouseInterpreter(
                now,

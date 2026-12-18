@@ -303,15 +303,15 @@ internal static class ClickHouseSchema {
                 SchemaStep.Hazard => IO.fail<Unit>(Fault.Of(DataReason.SchemaBlocked, step)),
             };
 
-        return from steps in Planned(database, session)
+        return from current in IO.liftAsync(env => session.ExecuteAsync<string>("SELECT currentDatabase()", env.Token))
+               from steps in Planned(database, session, current)
                from gated in IO.lift(StoreSchema.Gate(mode, steps))
                from applied in when(mode is not SchemaMode.PlanOnly, gated.MapM(Apply).Map(static _ => unit)).As()
                select gated;
     }
 
-    private static IO<Seq<SchemaStep>> Planned(ClickHouseDatabase database, DataConnection session) {
+    private static IO<Seq<SchemaStep>> Planned(ClickHouseDatabase database, DataConnection session, string current) {
         ISqlBuilder types = session.DataProvider.CreateSqlBuilder(session.MappingSchema, session.Options);
-        string current = database.Source.Settings.Database;
         Seq<Either<Seq<SchemaStep>, DeclaredTable>> entities = database.Schema.Entities(new TableReader(database, current, types)).Strict();
         Seq<DeclaredTable> declared = entities.Choose(static entity => entity.ToOption()).Strict();
         Seq<string> retired = database.Schema.RetiredTables;
