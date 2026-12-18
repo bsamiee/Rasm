@@ -1,50 +1,42 @@
 import { assert, it } from '@effect/vitest';
 import { ObjectStorageError } from '@rasm/object-storage/errors';
-import { DateTime, Duration, Option, Schema } from 'effect';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const ForeignError = Schema.Struct({ status: Schema.optionalKey(Schema.Finite), code: Schema.optionalKey(Schema.String), retryAfter: Schema.optionalKey(Schema.String) });
+import { ErrorReporter, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readForeign = (cause: unknown) => Option.match(Schema.decodeUnknownOption(ForeignError)(cause), { onNone: () => ({ status: 500 }), onSome: ({ status, code, retryAfter }) => ({ status, code, headers: retryAfter === undefined ? undefined : { 'retry-after': retryAfter } }) });
+const classify = ObjectStorageError.classify({ SoftMissing: 'NotFound' }, Schema.decodeUnknownSync(Schema.Struct({ status: Schema.optionalKey(Schema.Finite), code: Schema.optionalKey(Schema.String), headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-it('classifies an unmapped status as Unavailable and preserves operation, key and foreign cause', () => {
-    const cause = { status: 500 };
-    const error = ObjectStorageError.classify({}, readForeign)('get', 'k')(cause);
-    assert.strictEqual(error.reason._tag, 'Unavailable');
-    assert.strictEqual(error.operation, 'get');
-    assert.deepStrictEqual(error.key, Option.some('k'));
+it.each([
+    { cause: { status: 401 }, expected: 'AccessDenied' },
+    { cause: { status: 403 }, expected: 'AccessDenied' },
+    { cause: { status: 404 }, expected: 'NotFound' },
+    { cause: { status: 412 }, expected: 'PreconditionFailed' },
+    { cause: { status: 416 }, expected: 'RangeNotSatisfiable' },
+    { cause: { status: 429 }, expected: 'Throttled' },
+    { cause: { status: 503 }, expected: 'Throttled' },
+    { cause: { status: 500 }, expected: 'Unavailable' },
+    { cause: {}, expected: 'Unavailable' },
+    { cause: { code: 'SoftMissing', status: 403 }, expected: 'NotFound' },
+    { cause: { code: 'Unrecognized', status: 412 }, expected: 'PreconditionFailed' },
+])('classifies $cause as $expected, keeping it as the cause', ({ cause, expected }) => {
+    const error = classify('get', 'k')(cause);
+    assert.strictEqual(error.reason._tag, expected);
     assert.strictEqual(error.cause, cause);
 });
 
-it('classify prefers custom code over HTTP status and passes through existing ObjectStorageError', () => {
-    const classify = ObjectStorageError.classify({ CustomDenied: 'AccessDenied', SoftMissing: 'NotFound' }, readForeign);
-
-    const existing = ObjectStorageError.of({ _tag: 'InvalidKey' }, 'put', '')();
-    assert.strictEqual(classify('get', 'other')(existing), existing);
-
-    assert.strictEqual(classify('head', 'k')({ code: 'CustomDenied', status: 500 }).reason._tag, 'AccessDenied');
-    assert.strictEqual(classify('head', 'k')({ code: 'SoftMissing', status: 403 }).reason._tag, 'NotFound');
-    assert.strictEqual(classify('head', 'k')({ code: 'Unrecognized', status: 412 }).reason._tag, 'PreconditionFailed');
+it('returns an error already classified as it is', () => {
+    const classified = ObjectStorageError.of({ _tag: 'InvalidKey' }, 'put', 'first')();
+    assert.strictEqual(classify('get', 'second')(classified), classified);
 });
 
-it('classify parses numeric and HTTP-date Retry-After headers only for Throttled errors', () => {
-    const classify = ObjectStorageError.classify({}, readForeign);
-
-    const seconds = classify('put', 'k')({ status: 429, retryAfter: '120' });
-    assert.deepStrictEqual(seconds.reason, { _tag: 'Throttled', retryAfter: Option.some({ _tag: 'Duration' as const, duration: Duration.seconds(120) }) });
-
-    const dated = classify('put', 'k')({ status: 503, retryAfter: 'Wed, 21 Oct 2026 07:28:00 GMT' });
-    assert.deepStrictEqual(dated.reason, { _tag: 'Throttled', retryAfter: Option.some({ _tag: 'DateTime' as const, dateTime: DateTime.makeUnsafe('2026-10-21T07:28:00.000Z') }) });
-
-    const invalid = classify('put', 'k')({ status: 429, retryAfter: 'not-a-delay' });
-    assert.deepStrictEqual(invalid.reason, { _tag: 'Throttled', retryAfter: Option.none() });
-    assert.deepStrictEqual(classify('put', 'k')({ status: 429 }).reason, { _tag: 'Throttled', retryAfter: Option.none() });
-
-    const nonThrottled = classify('get', 'k')({ status: 404, retryAfter: '30' });
-    assert.strictEqual(nonThrottled.reason._tag, 'NotFound');
+it.each([
+    { name: 'a delay in seconds', status: 429, headers: { 'retry-after': '120' }, expected: { reason: 'Throttled', retryAfter: '120' } },
+    { name: 'an HTTP date', status: 503, headers: { 'retry-after': 'Wed, 21 Oct 2026 07:28:00 GMT' }, expected: { reason: 'Throttled', retryAfter: 'Wed, 21 Oct 2026 07:28:00 GMT' } },
+    { name: 'a malformed delay', status: 429, headers: { 'retry-after': 'soon' }, expected: { reason: 'Throttled' } },
+    { name: 'no delay', status: 429, headers: {}, expected: { reason: 'Throttled' } },
+    { name: 'a delay on an answer that is no throttling', status: 404, headers: { 'retry-after': '30' }, expected: { reason: 'NotFound' } },
+] as const)('reports $name as $expected, without a key it was not given', ({ status, headers, expected }) => {
+    assert.deepStrictEqual(classify('list')({ status, headers })[ErrorReporter.attributes], { operation: 'list', ...expected });
 });

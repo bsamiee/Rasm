@@ -6,7 +6,6 @@ import { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
 import { Context, Effect, Equal, Formatter, Function, Layer, Option, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { SqlClient, SqlResolver } from 'effect/sql';
-import { Store } from '#/reconciliation-cases';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -27,14 +26,14 @@ const rawRows = SqlClient.SqlClient.use((sql) => sql.withoutTransforms()`SELECT 
 
 const seedLegacy = Effect.fnUntraced(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* Catalog.reconcile(Store.declared([docs]));
+    yield* Catalog.reconcile(Catalog.make({ tables: [docs] }));
     yield* sql`INSERT INTO docs (id, label, payload) VALUES (${upgraded.id}, ${upgraded.label}, ${Formatter.formatJson(legacy)}), (${current.id}, ${current.label}, ${Formatter.formatJson(current.payload)})`;
     yield* sql`INSERT INTO docs (id, label, payload) VALUES (${'bad'}, ${'broken'}, ${Formatter.formatJson({ version: 99, junk: true })})`;
 });
 
 const parsePayload = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it('renames tables and columns consistently, leaves them unchanged under an identity transform, and exposes jsonPaths', () => {
     const original = Table.make(
@@ -49,8 +48,8 @@ it('renames tables and columns consistently, leaves them unchanged under an iden
     assert.deepStrictEqual(original.jsonPaths(), ['$."plan"', '$."nested"."tier"']);
 });
 
-it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('documents', (methods) => {
-    methods.effect(
+it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('Table documents', (documents) => {
+    documents.effect(
         'upgrades legacy documents on select, persists them, and deletes unparseable rows',
         Effect.fnUntraced(function* () {
             yield* seedLegacy();
@@ -64,7 +63,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         }),
     );
 
-    methods.effect(
+    documents.effect(
         'upgrades legacy rows and retires unparseable rows through Table.get',
         Effect.fnUntraced(function* () {
             yield* seedLegacy();
@@ -77,7 +76,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             assert.deepStrictEqual(parsePayload(stored[0]?.['payload']), upgraded.payload);
         }),
     );
-    methods.effect(
+    documents.effect(
         'upgrades and persists a legacy row when requested directly through Table.resolver',
         Effect.fnUntraced(function* () {
             yield* seedLegacy();
@@ -89,7 +88,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         }),
     );
 
-    methods.effect(
+    documents.effect(
         'returns upgraded rows on update and remove without persisting separate document upgrades',
         Effect.fnUntraced(function* () {
             yield* seedLegacy();
@@ -103,7 +102,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         }),
     );
 
-    methods.effect.each([
+    documents.effect.each([
         { read: 'stream', query: Stream.runCollect(Table.stream(docs, {}, { order: ['id'] })) },
         { read: 'select on an append-only engine', query: Table.select(docs, {}, { order: ['id'] }).pipe(Effect.updateContext((context: Context.Context<Engine | SqlClient.SqlClient | typeof Engine.Writes.Identifier>) => Context.omit(Engine.Writes)(context))) },
     ])(

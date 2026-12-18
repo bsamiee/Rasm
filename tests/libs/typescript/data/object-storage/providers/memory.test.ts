@@ -1,29 +1,25 @@
-import { assert, it } from '@effect/vitest';
+import { assert, layer } from '@effect/vitest';
 import { Presigned } from '@rasm/object-storage/presigned';
 import { Memory } from '@rasm/object-storage/providers/memory';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Effect, Layer } from 'effect';
+import { Effect, ErrorReporter, Layer } from 'effect';
 import { Digest } from 'effect/crypto';
-import { StorageCases } from '#/storage-cases';
+import { storageCases } from '#/storage-cases';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-StorageCases.suite('memory', Effect.succeed(Memory.layer().pipe(Layer.provide(Digest.layerWebCrypto))));
+layer(Memory.layer().pipe(Layer.provide(Digest.layerWebCrypto)))('Memory', (it) => {
+    storageCases(it);
 
-it.effect(
-    'reports unsupported endpoint, sign, and abort operations',
-    Effect.fnUntraced(function* () {
-        yield* Effect.gen(function* () {
-            const storage = yield* ObjectStorage;
-            const endpoint = yield* Effect.flip(storage.endpoint);
-            const abort = yield* Effect.flip(storage.abortUpload('k', 'up'));
-            const sign = yield* Effect.flip(storage.sign(Presigned.Request.cases.GetObject.make({ key: 'k' })));
-            assert.strictEqual(endpoint.reason._tag, 'Unsupported');
-            assert.strictEqual(endpoint.operation, 'endpoint');
-            assert.strictEqual(abort.reason._tag, 'Unsupported');
-            assert.strictEqual(abort.operation, 'abort');
-            assert.strictEqual(sign.reason._tag, 'Unsupported');
-            assert.strictEqual(sign.operation, 'sign');
-        }).pipe(Effect.provide(Memory.layer().pipe(Layer.provide(Digest.layerWebCrypto))));
-    }),
-);
+    it.effect.each([
+        { operation: 'endpoint', attempt: ObjectStorage.use((storage) => storage.endpoint), subject: {} },
+        { operation: 'abort', attempt: ObjectStorage.use((storage) => storage.abortUpload('k', 'upload')), subject: { key: 'k' } },
+        { operation: 'sign', attempt: ObjectStorage.use((storage) => storage.sign(Presigned.Request.cases.GetObject.make({ key: 'k' }))), subject: { key: 'k' } },
+    ] as const)(
+        'refuses $operation as unsupported, reporting the key where it has one',
+        Effect.fnUntraced(function* ({ operation, attempt, subject }) {
+            const error = yield* Effect.flip(attempt);
+            assert.deepStrictEqual(error[ErrorReporter.attributes], { operation, reason: 'Unsupported', ...subject });
+        }),
+    );
+});

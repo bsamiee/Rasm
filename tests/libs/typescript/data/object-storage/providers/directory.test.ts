@@ -1,116 +1,116 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeFileSystem';
 import { assert, it } from '@effect/vitest';
+import { assertNone } from '@effect/vitest/utils';
 import { ObjectStorageError } from '@rasm/object-storage/errors';
 import { Directory } from '@rasm/object-storage/providers/directory';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Effect, Layer, Path, Predicate, Stream } from 'effect';
-import { StorageCases } from '#/storage-cases';
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const INVALID_KEYS = [
-    { label: 'nested dot segment', key: 'a/./b' },
-    { label: 'nested parent traversal', key: 'a/../b' },
-    { label: 'double slash', key: 'a//b' },
-    { label: 'NUL byte', key: 'a\0b.txt' },
-    { label: 'backslash separator', key: String.raw`a\b.txt` },
-] as const;
+import { Effect, FileSystem, Latch, Layer, Path, Predicate, Stream } from 'effect';
+import { storageCases } from '#/storage-cases';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const makeTempDir = Effect.acquireRelease(
-    Effect.promise(() => mkdtemp(join(tmpdir(), 'rasm-object-storage-'))),
-    (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
-);
-
-const directoryLayer = (root: string) => Directory.layer({ root }).pipe(Layer.provide(Layer.merge(layer, Path.layer)));
+const refusals = (key: string) =>
+    ObjectStorage.use((storage) => Effect.all([Effect.flip(storage.head(key)), Effect.flip(storage.get(key)), Effect.flip(storage.put(key, 'replacement')), Effect.flip(storage.delete(key)), Effect.flip(storage.copy('held.txt', key)), Effect.flip(storage.copy(key, 'out.txt'))])).pipe(
+        Effect.map((errors) => errors.map(({ operation, reason }) => [operation, reason._tag])),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-StorageCases.suite('directory', Effect.map(makeTempDir, directoryLayer));
+const platform = Layer.merge(layer, Path.layer);
+const directory = Layer.unwrap(FileSystem.FileSystem.use((fs) => Effect.map(fs.makeTempDirectoryScoped(), (root) => Directory.layer({ root })))).pipe(Layer.provide(platform));
 
-it.effect.each(INVALID_KEYS)(
-    'directory rejects $label with InvalidKey across head, get, put, delete, and copy',
-    Effect.fnUntraced(function* ({ key }) {
-        const root = yield* makeTempDir;
-        yield* Effect.gen(function* () {
-            const storage = yield* ObjectStorage;
-            yield* storage.put('valid.txt', 'ok');
+// --- [TESTS] ---------------------------------------------------------------------------
 
-            assert.strictEqual((yield* Effect.flip(storage.head(key))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.get(key))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.put(key, 'x'))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.delete(key))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.copy('valid.txt', key))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.copy(key, 'out.txt'))).reason._tag, 'InvalidKey');
-        }).pipe(Effect.provide(directoryLayer(root)));
-    }),
-);
+it.layer(directory)('Directory', (provider) => {
+    storageCases(provider, { metadata: false });
 
-it.effect(
-    'directory blocks symlinked file and symlinked directory escapes outside root',
-    Effect.fnUntraced(function* () {
-        const sandbox = yield* makeTempDir;
-        const root = join(sandbox, 'store');
-        const outside = join(sandbox, 'outside');
-        const outsideFile = join(outside, 'fixture.txt');
-
-        yield* Effect.promise(async () => {
-            await mkdir(root, { recursive: true });
-            await mkdir(outside, { recursive: true });
-            await writeFile(outsideFile, 'original fixture');
-            await symlink(outsideFile, join(root, 'escape-file.txt'));
-            await symlink(outside, join(root, 'escape-dir'));
-            await symlink(root, join(root, 'self-root'));
-        });
-
-        yield* Effect.gen(function* () {
-            const storage = yield* ObjectStorage;
-
-            assert.strictEqual((yield* Effect.flip(storage.head('escape-file.txt'))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.get('escape-file.txt'))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.put('escape-file.txt', 'replacement'))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.delete('escape-file.txt'))).reason._tag, 'InvalidKey');
-
-            assert.strictEqual((yield* Effect.flip(storage.put('escape-dir/new.txt', 'replacement'))).reason._tag, 'InvalidKey');
-            assert.strictEqual((yield* Effect.flip(storage.get('escape-dir/fixture.txt'))).reason._tag, 'InvalidKey');
-
-            assert.strictEqual((yield* Effect.flip(storage.head('self-root'))).reason._tag, 'InvalidKey');
-        }).pipe(Effect.provide(directoryLayer(root)));
-
-        const outsideFiles = yield* Effect.promise(() => readdir(outside));
-        assert.deepStrictEqual(outsideFiles, ['fixture.txt']);
-        assert.strictEqual(yield* Effect.promise((signal) => readFile(outsideFile, { encoding: 'utf-8', signal })), 'original fixture');
-    }),
-);
-
-it.effect(
-    'directory hides reserved temporary entries, rolls back a failed write, and preserves directory contents',
-    Effect.fnUntraced(function* () {
-        const root = yield* makeTempDir;
-        yield* Effect.gen(function* () {
-            const storage = yield* ObjectStorage;
-            yield* storage.put('dir/file.txt', 'abc');
-            const streamFailure = ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', 'dir/file.txt')();
-            const result = yield* Effect.flip(storage.put('dir/file.txt', Stream.make(new Uint8Array([99])).pipe(Stream.concat(Stream.fail(streamFailure)))));
-            assert.strictEqual(result, streamFailure);
-            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('dir/file.txt'), ({ bytes }) => bytes)), 'abc');
-
-            yield* Effect.promise(() => writeFile(join(root, '.object-storage-tmp-stray'), 'temp'));
-            const listed = yield* Stream.runCollect(storage.list());
+    provider.effect.each([
+        { name: 'a dot segment', key: 'a/./b' },
+        { name: 'a parent segment', key: 'a/../b' },
+        { name: 'an empty segment', key: 'a//b' },
+        { name: 'a leading slash', key: '/a' },
+        { name: 'no characters', key: '' },
+        { name: 'a NUL byte', key: 'a\0b.txt' },
+        { name: 'a backslash', key: String.raw`a\b.txt` },
+    ])(
+        'refuses a key with $name in every operation',
+        Effect.fnUntraced(function* ({ key }) {
+            yield* ObjectStorage.use((storage) => storage.put('held.txt', 'held'));
             assert.deepStrictEqual(
-                listed.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
-                ['dir/file.txt'],
+                yield* refusals(key),
+                ['head', 'get', 'put', 'delete', 'copy', 'copy'].map((operation) => [operation, 'InvalidKey']),
             );
+        }),
+    );
+});
 
-            yield* storage.delete('dir');
-            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('dir/file.txt'), ({ bytes }) => bytes)), 'abc');
-        }).pipe(Effect.provide(directoryLayer(root)));
+it.layer(platform)('Directory over files it did not write', (files) => {
+    files.effect.each([
+        { name: 'a linked file', key: 'file.txt' },
+        { name: 'a linked folder', key: 'folder/secret.txt' },
+        { name: 'a new file of a linked folder', key: 'folder/new.txt' },
+        { name: 'a link to its own root', key: 'self' },
+    ])(
+        'refuses $name, leaving what lies outside its root as it was',
+        Effect.fnUntraced(function* ({ key }) {
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const [root, outside] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
+            const secret = path.join(outside, 'secret.txt');
+            yield* fs.writeFileString(secret, 'secret');
+            yield* fs.writeFileString(path.join(root, 'held.txt'), 'held');
+            yield* Effect.all([fs.symlink(secret, path.join(root, 'file.txt')), fs.symlink(outside, path.join(root, 'folder')), fs.symlink(root, path.join(root, 'self'))]);
+            assert.deepStrictEqual(
+                yield* refusals(key).pipe(Effect.provide(Directory.layer({ root }))),
+                ['head', 'get', 'put', 'delete', 'copy', 'copy'].map((operation) => [operation, 'InvalidKey']),
+            );
+            assert.deepStrictEqual([yield* fs.readDirectory(outside), yield* fs.readFileString(secret)], [['secret.txt'], 'secret']);
+        }),
+    );
 
-        const dirEntries = yield* Effect.promise(() => readdir(join(root, 'dir')));
-        assert.deepStrictEqual(dirEntries, ['file.txt']);
-    }),
-);
+    files.effect(
+        'leaves no file of its own behind a failed write',
+        Effect.fnUntraced(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const root = yield* fs.makeTempDirectoryScoped();
+            const error = ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', 'kept.txt')();
+            const failure = yield* ObjectStorage.use((storage) => Effect.flip(storage.put('kept.txt', Stream.make(Uint8Array.of(99)).pipe(Stream.concat(Stream.fail(error)))))).pipe(Effect.provide(Directory.layer({ root })));
+            assert.strictEqual(failure, error);
+            assert.deepStrictEqual(yield* fs.readDirectory(root), []);
+        }),
+    );
+
+    files.effect(
+        'hides the unfinished write of a stopped process',
+        Effect.fnUntraced(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const root = yield* fs.makeTempDirectoryScoped();
+            const opened = yield* Latch.make();
+            yield* Effect.gen(function* () {
+                const storage = yield* ObjectStorage;
+                const writing = Stream.make(Uint8Array.of(99)).pipe(Stream.concat(Stream.fromEffectDrain(opened.open.pipe(Effect.andThen(Effect.never)))));
+                yield* Effect.forkScoped(storage.put('unfinished.txt', writing));
+                yield* opened.await;
+                assert.lengthOf(yield* fs.readDirectory(root), 1);
+                assertNone(yield* storage.head('unfinished.txt'));
+                assert.deepStrictEqual(yield* Stream.runCollect(storage.list()), []);
+            }).pipe(Effect.provide(Directory.layer({ root })));
+        }),
+    );
+
+    files.effect(
+        'keeps the files of a folder named as a key',
+        Effect.fnUntraced(function* () {
+            const root = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+            const keys = yield* Effect.gen(function* () {
+                const storage = yield* ObjectStorage;
+                yield* storage.put('folder/file.txt', 'held');
+                yield* storage.delete('folder');
+                return yield* storage.list().pipe(
+                    Stream.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
+                    Stream.runCollect,
+                );
+            }).pipe(Effect.provide(Directory.layer({ root })));
+            assert.deepStrictEqual(keys, ['folder/file.txt']);
+        }),
+    );
+});

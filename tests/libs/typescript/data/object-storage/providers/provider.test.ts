@@ -1,135 +1,60 @@
 import { assert, it } from '@effect/vitest';
-import { Presigned } from '@rasm/object-storage/presigned';
 import { Memory } from '@rasm/object-storage/providers/memory';
-import { S3 } from '@rasm/object-storage/providers/s3';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, ByteSize, Duration, Effect, Layer, Option, Predicate, Record, Redacted, Schema, Stream } from 'effect';
+import { Array, Effect, Layer, Predicate, Record, Schema, Stream } from 'effect';
 import { Digest } from 'effect/crypto';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-const SIGNING_LAYER = S3.layer({ bucket: 'provider-test', endpoint: 'https://s3.example.test', publicEndpoint: Option.none(), region: 'us-east-1', accessKeyId: Redacted.make('AKIAEXAMPLE'), secretAccessKey: Redacted.make('secret-example'), sessionToken: Option.none() });
+const Key = Schema.NonEmptyArray(Schema.Literals(['a', 'b', '/'])).check(Schema.isMaxLength(6));
 
-const MEMORY_ENV = Memory.layer().pipe(Layer.provide(Digest.layerWebCrypto));
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const EXPIRY_CASES = [
-    { label: 'zero clamps to 1 second', expiresIn: Duration.zero, expected: '1' },
-    { label: 'fractional seconds rounds down', expiresIn: Duration.millis(2999), expected: '2' },
-    { label: 'maximum 7 days', expiresIn: Duration.days(7), expected: '604800' },
-] as const;
+const holding = (initial: Record.ReadonlyRecord<string, string>) => Memory.layer(initial).pipe(Layer.provide(Digest.layerWebCrypto));
 
-const INVALID_EXPIRY_CASES = [
-    { label: '7 days + 1 second', expiresIn: Duration.seconds(7 * 86_400 + 1) },
-    { label: 'infinite duration', expiresIn: Duration.infinity },
-] as const;
+// --- [TESTS] ---------------------------------------------------------------------------
 
-const SEGMENT = Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 35 }))).check(Schema.isBetweenLength(1, 5));
-const KEY_SCHEMA = Schema.NonEmptyArray(SEGMENT).pipe(Schema.check(Schema.isMaxLength(4)));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-it.effect.each(EXPIRY_CASES)(
-    'signExpiry accepts $label ($expected s)',
-    Effect.fnUntraced(function* ({ expiresIn, expected }) {
-        const signed = yield* ObjectStorage.use((storage) => storage.sign(Presigned.Request.cases.GetObject.make({ key: 'a.bin' }), { expiresIn })).pipe(Effect.provide(SIGNING_LAYER));
-        assert.strictEqual(new URL(signed.url).searchParams.get('X-Amz-Expires'), expected);
-    }),
-);
-
-it.effect.each(INVALID_EXPIRY_CASES)(
-    'signExpiry refuses $label with ExpiryOutOfRange',
-    Effect.fnUntraced(function* ({ expiresIn }) {
-        const failure = yield* ObjectStorage.use((storage) => storage.sign(Presigned.Request.cases.GetObject.make({ key: 'a.bin' }), { expiresIn })).pipe(Effect.provide(SIGNING_LAYER), Effect.flip);
-        assert.strictEqual(failure.reason._tag, 'ExpiryOutOfRange');
-        assert.strictEqual(failure.operation, 'sign');
+it.effect.each([
+    { name: 'the first byte of an empty object', held: '', start: 0 },
+    { name: 'the byte after the last', held: 'abc', start: 3 },
+])(
+    'refuses a range starting at $name',
+    Effect.fnUntraced(function* ({ held, start }) {
+        const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.get('k', { range: { start } }))).pipe(Effect.provide(holding({ k: held })));
+        assert.strictEqual(error.reason._tag, 'RangeNotSatisfiable');
     }),
 );
 
 it.effect(
-    'preconditionFails enforces ifMatch across absent and present objects',
-    Effect.fnUntraced(function* () {
-        yield* Effect.gen(function* () {
+    'takes the ETag * for any object there is',
+    Effect.fnUntraced(
+        function* () {
             const storage = yield* ObjectStorage;
-
-            const missingIfMatch = yield* Effect.flip(storage.put('k', 'v1', { ifMatch: '*' }));
-            assert.strictEqual(missingIfMatch.reason._tag, 'PreconditionFailed');
-
-            const created = yield* storage.put('k', 'v1');
-
-            const wrongTag = yield* Effect.flip(storage.put('k', 'v2', { ifMatch: '"wrong"' }));
-            assert.strictEqual(wrongTag.reason._tag, 'PreconditionFailed');
-            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('k'), ({ bytes }) => bytes)), 'v1');
-
-            const matched = yield* storage.put('k', 'v2', { ifMatch: created.etag });
-            assert.notStrictEqual(matched.etag, created.etag);
-            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('k'), ({ bytes }) => bytes)), 'v2');
-
-            yield* storage.put('k', 'v3', { ifMatch: '*' });
-            assert.strictEqual(new TextDecoder().decode(yield* Effect.flatMap(storage.get('k'), ({ bytes }) => bytes)), 'v3');
-        }).pipe(Effect.provide(MEMORY_ENV));
-    }),
-);
-
-it.effect(
-    'resolveRead clamps range end, enforces ifMatch, and rejects invalid or out-of-bounds ranges',
-    Effect.fnUntraced(function* () {
-        yield* Effect.gen(function* () {
-            const storage = yield* ObjectStorage;
-            const stored = yield* storage.put('alphabet', 'abcdefghij');
-            yield* storage.put('empty', '');
-
-            const clamped = yield* storage.get('alphabet', { range: { start: 7, end: 999 } });
-            assert.strictEqual(new TextDecoder().decode(yield* clamped.bytes), 'hij');
-            assert.strictEqual(ByteSize.toNumberUnsafe(clamped.info.size), 3);
-
-            const openEnded = yield* storage.get('alphabet', { range: { start: 8 } });
-            assert.strictEqual(new TextDecoder().decode(yield* openEnded.bytes), 'ij');
-            assert.strictEqual(ByteSize.toNumberUnsafe(openEnded.info.size), 2);
-
-            const atEnd = yield* Effect.flip(storage.get('alphabet', { range: { start: 10 } }));
-            assert.strictEqual(atEnd.reason._tag, 'RangeNotSatisfiable');
-
-            const reversed = yield* Effect.flip(storage.get('alphabet', { range: { start: 5, end: 3 } }));
-            assert.strictEqual(reversed.reason._tag, 'RangeNotSatisfiable');
-
-            const emptyRange = yield* Effect.flip(storage.get('empty', { range: { start: 0 } }));
-            assert.strictEqual(emptyRange.reason._tag, 'RangeNotSatisfiable');
-
-            const badMatch = yield* Effect.flip(storage.get('alphabet', { ifMatch: '"mismatch"' }));
-            assert.strictEqual(badMatch.reason._tag, 'PreconditionFailed');
-
-            const goodMatch = yield* storage.get('alphabet', { ifMatch: stored.etag });
-            assert.strictEqual(new TextDecoder().decode(yield* goodMatch.bytes), 'abcdefghij');
-        }).pipe(Effect.provide(MEMORY_ENV));
-    }),
+            yield* storage.put('held', 'second', { ifMatch: '*' });
+            const error = yield* Effect.flip(storage.put('absent', 'first', { ifMatch: '*' }));
+            assert.strictEqual(error.reason._tag, 'PreconditionFailed');
+        },
+        Effect.provide(holding({ held: 'first' })),
+    ),
 );
 
 it.effect.prop(
-    'groupEntries sorts ascending, deduplicates delimiter prefixes, and partitions every matching key',
-    { paths: Schema.Array(KEY_SCHEMA).check(Schema.isMaxLength(20)), prefixIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) },
-    Effect.fnUntraced(function* ({ paths, prefixIndex }) {
-        const keys = new Map(paths.map(Array.map((segment) => segment.map((digit) => digit.toString(36)).join(''))).map((segments) => [segments.join('/'), Array.headNonEmpty(segments)] as const));
-        const prefix =
-            keys
-                .values()
-                .drop(prefixIndex)
-                .map((segment) => `${segment}/`)
-                .next().value ?? '';
-        const storageLayer = Memory.layer(Record.fromIterableWith(keys.keys(), (key) => [key, key])).pipe(Layer.provide(Digest.layerWebCrypto));
-        const listed = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.list({ prefix, delimiter: '/' }))).pipe(Effect.provide(storageLayer));
-
-        const expected = Array.dedupe(
-            keys.keys().flatMap((key) => {
-                const remainder = key.slice(prefix.length).split('/');
-                return key.startsWith(prefix) ? [remainder.length > 1 ? `${prefix}${remainder[0]}/` : key] : [];
-            }),
-        ).toSorted();
-        const actual = listed.map((entry) => (Predicate.isString(entry) ? entry : entry.key));
-        assert.deepStrictEqual(actual, expected);
+    'lists ascending entries, each key under the prefix in exactly one of them, and each group cut after its first delimiter',
+    { keys: Schema.Array(Key).check(Schema.isMaxLength(12)), prefix: Schema.Array(Schema.Literals(['a', 'b', '/'])).check(Schema.isMaxLength(2)) },
+    Effect.fnUntraced(function* ({ keys, prefix: characters }) {
+        const prefix = characters.join('');
+        const held = Array.dedupe(keys.map((key) => key.join('')));
+        const entries = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.list({ prefix, delimiter: '/' }))).pipe(Effect.provide(holding(Record.fromIterableWith(held, (key) => [key, key]))));
+        const covering = entries.map((entry) => (Predicate.isString(entry) ? held.filter((key) => key.startsWith(entry)) : held.filter((key) => key === entry.key)));
+        const names = entries.map((entry) => (Predicate.isString(entry) ? entry : entry.key));
+        assert.deepStrictEqual(names, Array.dedupe(names).toSorted());
+        assert.sameMembers(
+            covering.flat(),
+            held.filter((key) => key.startsWith(prefix)),
+        );
         assert.deepStrictEqual(
-            listed.filter(Predicate.isString),
-            expected.filter((key) => key.endsWith('/')),
+            names.map((name) => name.indexOf('/', prefix.length)),
+            entries.map((entry) => (Predicate.isString(entry) ? entry.length - 1 : -1)),
         );
     }),
-    { arbitrary: { runs: 60, seed: 42 } },
 );

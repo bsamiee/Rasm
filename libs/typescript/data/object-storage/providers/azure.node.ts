@@ -1,6 +1,5 @@
 import { Readable } from 'node:stream';
 import { type BlobGetPropertiesResponse, BlobSASPermissions, BlobServiceClient, type ContainerClient, isRestError, StorageOAuthScopes, type StoragePipelineOptions, StorageSharedKeyCredential } from '@azure/storage-blob';
-import { toReadable } from '@effect/platform-node/NodeStream';
 import { ByteSize, DateTime, Duration, Effect, Option, Predicate, Redacted, Stream, Struct, UndefinedOr } from 'effect';
 import { type AzureBlobDownloadResponse, azureStore } from 'partial-content/azure';
 import { ObjectStorageError } from '#/errors';
@@ -97,12 +96,12 @@ const Azure = Provider.layers(
                     })),
                 ),
             put: Effect.fnUntraced(function* (key, stream, options) {
-                const readable = yield* toReadable(stream).pipe(Effect.acquireDisposable);
+                const context = yield* Effect.context<never>();
                 yield* Effect.tryPromise({
                     try: (abortSignal) =>
                         containerClient
                             .getBlockBlobClient(key)
-                            .uploadStream(readable, undefined, undefined, {
+                            .uploadStream(Readable.fromWeb(Stream.toReadableStreamWith(stream, context, { signal: abortSignal })), undefined, undefined, {
                                 blobHTTPHeaders: {
                                     ...UndefinedOr.map(options.contentType, (blobContentType) => ({ blobContentType })),
                                     ...UndefinedOr.map(options.contentEncoding, (blobContentEncoding) => ({ blobContentEncoding })),
@@ -115,7 +114,7 @@ const Azure = Provider.layers(
                     catch: fail('put', key),
                 });
                 return yield* head(key).pipe(Effect.flatMap(Effect.fromOption(ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', key))));
-            }, Effect.scoped),
+            }),
             delete: (key) => Effect.tryPromise({ try: (abortSignal) => containerClient.getBlobClient(key).deleteIfExists({ abortSignal }), catch: fail('delete', key) }),
             copy: Effect.fnUntraced(function* (sourceKey, destinationKey, options) {
                 const source = containerClient.getBlobClient(sourceKey);

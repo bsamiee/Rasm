@@ -1,162 +1,113 @@
-import { Buffer } from 'node:buffer';
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
-import { layer } from '@effect/platform-node/NodeFileSystem';
 import { layerServer } from '@effect/platform-node/NodeHttpServer';
-import { assert, it } from '@effect/vitest';
-import { assertNone } from '@effect/vitest/utils';
-import { CRC32C, Storage } from '@google-cloud/storage';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it, vi } from '@effect/vitest';
+import { Storage, type StorageOptions } from '@google-cloud/storage';
 import { Presigned } from '@rasm/object-storage/presigned';
 import { Gcs } from '@rasm/object-storage/providers/gcs.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { ByteSize, Context, Duration, Effect, FileSystem, Formatter, Layer, Match, Predicate, Ref, Stream } from 'effect';
-import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { ByteSize, Context, Duration, Effect, ErrorReporter, FileSystem, Formatter, Layer, Path } from 'effect';
+import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { PassThroughClient } from 'google-auth-library';
-import { vi } from 'vitest';
+import { GenericContainer, Wait } from 'testcontainers';
+import manifest from '#/package.json' with { type: 'json' };
+import { storageCases } from '#/storage-cases';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { GetObject, PutObject, UploadPart } = Presigned.Request.cases;
+const BUCKET = 'objects';
+const PROJECT = { projectId: 'test-project' };
+const PORT = 4443;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const serveHandler = (handler: Effect.Effect<HttpServerResponse.HttpServerResponse, never, HttpServerRequest.HttpServerRequest>) =>
-    HttpRouter.serve(HttpRouter.addAll((['GET', 'HEAD', 'POST', 'PUT', 'DELETE'] as const).map((method) => HttpRouter.route(method, '*', handler))), { disableLogger: true, disableListenLog: true }).pipe(
-        Layer.provideMerge(layerServer(createServer, { port: 0, host: '127.0.0.1' })),
-        Layer.build,
-        Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)),
-    );
+const anonymous = (apiEndpoint: string): StorageOptions => ({ ...PROJECT, apiEndpoint, authClient: new PassThroughClient(), retryOptions: { autoRetry: false } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.live(
-    'Gcs maps object metadata and HTTP CRUD, range, generation conditions, and paginated list over real SDK',
-    Effect.fnUntraced(function* () {
-        const recorded = yield* Ref.make<{ readonly copyQuery?: string; readonly rangeHeader: string | null; readonly uploadPrecondition?: string; readonly uploadedText?: string; readonly pages: readonly (string | null)[]; readonly deleted: readonly string[] }>({ rangeHeader: null, pages: [], deleted: [] });
-        const originRef = yield* Ref.make('');
-        const serverUrl = yield* serveHandler(
-            Effect.gen(function* () {
-                const request = yield* HttpServerRequest.HttpServerRequest;
-                const origin = yield* Ref.get(originRef);
-                const { pathname, search, searchParams } = new URL(request.originalUrl, 'http://127.0.0.1');
-                const rangeHeader = request.headers['range'] ?? null;
-                return yield* Match.value(`${request.method} ${pathname}`).pipe(
-                    Match.when('GET /storage/v1/b/b/o/missing', () => Effect.succeed(HttpServerResponse.jsonUnsafe({ error: { code: 404, message: 'No such object' } }, { status: 404 }))),
-                    Match.when('GET /storage/v1/b/b/o/forbidden', () => Effect.succeed(HttpServerResponse.jsonUnsafe({ error: { code: 403, message: 'Forbidden' } }, { status: 403 }))),
-                    Match.when('GET /storage/v1/b/b/o/throttled', () => Effect.succeed(HttpServerResponse.jsonUnsafe({ error: { code: 429, message: 'Too many requests' } }, { status: 429, headers: { 'retry-after': '17' } }))),
-                    Match.when('GET /storage/v1/b/b/o/doc.txt', () =>
-                        searchParams.get('alt') === 'media'
-                            ? Ref.update(recorded, (held) => ({ ...held, rangeHeader })).pipe(Effect.as(HttpServerResponse.text('cdef', { status: 206, headers: { 'content-range': 'bytes 2-5/10' } })))
-                            : Effect.succeed(HttpServerResponse.jsonUnsafe({ name: 'doc.txt', size: '10', contentType: 'text/plain', etag: '"etag-1"', generation: '42', metageneration: '3', updated: '2026-01-01T00:00:00.000Z', metadata: { sha256: 'abc123', custom: 'yes' } })),
-                    ),
-                    Match.when('GET /storage/v1/b/b/o/doc-copy.txt', () => Effect.succeed(HttpServerResponse.jsonUnsafe({ name: 'doc-copy.txt', size: '10', contentType: 'text/markdown', etag: '"copy-etag"' }))),
-                    Match.when('POST /upload/storage/v1/b/b/o', () =>
-                        recorded.pipe(
-                            Ref.update((held) => ({ ...held, uploadPrecondition: `${searchParams.get('ifGenerationMatch') ?? ''}:${searchParams.get('ifMetagenerationMatch') ?? ''}` })),
-                            Effect.as(HttpServerResponse.empty({ status: 200, headers: { location: `${origin}/upload/session/1` } })),
-                        ),
-                    ),
-                    Match.when('PUT /upload/session/1', () =>
-                        request.arrayBuffer.pipe(
-                            Effect.orDie,
-                            Effect.tap((buffer) => Ref.update(recorded, (held) => ({ ...held, uploadedText: new TextDecoder().decode(buffer) }))),
-                            Effect.map((buffer) => {
-                                const crc = new CRC32C();
-                                crc.update(Buffer.from(buffer));
-                                return HttpServerResponse.jsonUnsafe({ name: 'doc.txt', size: `${buffer.byteLength}`, contentType: 'text/plain', etag: '"new-etag"', crc32c: crc.toString(), md5Hash: createHash('md5').update(Buffer.from(buffer)).digest('base64') });
-                            }),
-                        ),
-                    ),
-                    Match.when('POST /storage/v1/b/b/o/doc.txt/rewriteTo/b/b/o/doc-copy.txt', () =>
-                        recorded.pipe(
-                            Ref.update((held) => ({ ...held, copyQuery: search })),
-                            Effect.as(HttpServerResponse.jsonUnsafe({ done: true, resource: { name: 'doc-copy.txt', size: '10', contentType: 'text/markdown', etag: '"copy-etag"' } })),
-                        ),
-                    ),
-                    Match.when('DELETE /storage/v1/b/b/o/doc.txt', () => Ref.update(recorded, (held) => ({ ...held, deleted: [...held.deleted, pathname] })).pipe(Effect.as(HttpServerResponse.empty({ status: 204 })))),
-                    Match.when('GET /storage/v1/b/b/o', () =>
-                        Ref.update(recorded, (held) => ({ ...held, pages: [...held.pages, searchParams.get('pageToken')] })).pipe(
-                            Effect.as(HttpServerResponse.jsonUnsafe(searchParams.get('pageToken') === null ? { items: [{ name: 'a/1.txt', size: '1' }], prefixes: ['a/sub/'], nextPageToken: 'p2' } : { items: [{ name: 'a/2.txt', size: '2' }] })),
-                        ),
-                    ),
-                    Match.orElse(() => Effect.succeed(HttpServerResponse.jsonUnsafe({ error: { code: 404, message: `Unhandled ${request.method} ${pathname}` } }, { status: 404 }))),
-                );
-            }),
+const gcs = Layer.unwrap(
+    Effect.gen(function* () {
+        const container = yield* Effect.acquireDisposable(
+            Effect.promise(() =>
+                new GenericContainer(manifest.nx.metadata.docker.images.fakeGcsServer)
+                    .withCommand(['-scheme', 'http', '-port', `${PORT}`, '-backend', 'memory'])
+                    .withExposedPorts(PORT)
+                    .withWaitStrategy(Wait.forHttp('/_internal/healthcheck', PORT))
+                    .start(),
+            ),
         );
-        yield* Ref.set(originRef, serverUrl);
-
-        const gcsLayer = Gcs.layer({ bucket: 'b', digestMetadataKey: 'sha256', options: { projectId: 'test-project', apiEndpoint: serverUrl, authClient: new PassThroughClient(), retryOptions: { autoRetry: false } } });
-        yield* Effect.gen(function* () {
-            const storage = yield* ObjectStorage;
-
-            assertNone(yield* storage.head('missing'));
-            assert.strictEqual((yield* Effect.flip(storage.head('forbidden'))).reason._tag, 'AccessDenied');
-            assert.strictEqual((yield* Effect.flip(storage.head('throttled'))).reason._tag, 'Throttled');
-
-            const headed = yield* storage.head('doc.txt').pipe(Effect.flatMap(Effect.fromOption));
-            assert.strictEqual(headed.key, 'doc.txt');
-            assert.strictEqual(ByteSize.toNumberUnsafe(headed.size), 10);
-            assert.strictEqual(headed.contentType, 'text/plain');
-            assert.strictEqual(headed.etag, '"etag-1"');
-            assert.strictEqual(headed.digest, 'abc123');
-            assert.deepStrictEqual(headed.metadata, { sha256: 'abc123', custom: 'yes' });
-
-            const rangeRead = yield* storage.get('doc.txt', { range: { start: 2, end: 5 }, ifMatch: '"etag-1"' });
-            assert.strictEqual(new TextDecoder().decode(yield* rangeRead.bytes), 'cdef');
-            assert.strictEqual(ByteSize.toNumberUnsafe(rangeRead.info.size), 4);
-
-            const updated = yield* storage.put('doc.txt', 'hello', { ifMatch: '"etag-1"', contentType: 'text/plain' });
-            assert.strictEqual(updated.etag, '"new-etag"');
-
-            const copied = yield* storage.copy('doc.txt', 'doc-copy.txt', { ifNoneMatch: '*', contentType: 'text/markdown' });
-            assert.strictEqual(copied.key, 'doc-copy.txt');
-
-            yield* storage.delete('doc.txt');
-
-            const listed = yield* Stream.runCollect(storage.list({ prefix: 'a/', delimiter: '/' }));
-            assert.deepStrictEqual(
-                listed.map((entry) => (Predicate.isString(entry) ? entry : [entry.key, ByteSize.toNumberUnsafe(entry.size)])),
-                [['a/1.txt', 1], 'a/sub/', ['a/2.txt', 2]],
-            );
-        }).pipe(Effect.provide(gcsLayer));
-
-        const captured = yield* Ref.get(recorded);
-        assert.strictEqual(captured.rangeHeader, 'bytes=2-5');
-        assert.strictEqual(captured.uploadPrecondition, '42:3');
-        assert.strictEqual(captured.uploadedText, 'hello');
-        assert.strictEqual(new URLSearchParams(captured.copyQuery).get('ifGenerationMatch'), '0');
-        assert.deepStrictEqual(captured.pages, [null, 'p2']);
-        assert.deepStrictEqual(captured.deleted, ['/storage/v1/b/b/o/doc.txt']);
-    }, Effect.scoped),
+        const storage = new Storage(anonymous(`http://${container.getHost()}:${container.getMappedPort(PORT)}`));
+        yield* Effect.promise(() => storage.createBucket(BUCKET));
+        return Gcs.layer({ bucket: BUCKET, storage, digestMetadataKey: 'sha256' });
+    }),
 );
-
-it.live(
-    'Gcs signs GET and create-only PUT with requested expiry, type and size, and rejects multipart signing',
-    Effect.fnUntraced(function* () {
-        const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' });
-        const fs = yield* FileSystem.FileSystem;
-        const directory = yield* fs.makeTempDirectoryScoped();
-        const account = join(directory, 'account.json');
-        yield* fs.writeFileString(account, Formatter.formatJson({ type: 'service_account', project_id: 'test-project', client_email: 'signer@test.iam.gserviceaccount.com', private_key: privateKey }));
+const signer = Layer.unwrap(
+    Effect.gen(function* () {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const account = path.join(yield* fs.makeTempDirectoryScoped(), 'account.json');
+        const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { format: 'pem', type: 'spki' }, privateKeyEncoding: { format: 'pem', type: 'pkcs8' } });
+        yield* fs.writeFileString(account, Formatter.formatJson({ type: 'service_account', client_email: 'signer@test-project.iam.gserviceaccount.com', private_key: privateKey }));
         vi.stubEnv('GOOGLE_APPLICATION_CREDENTIALS', account);
-        const signingStorage = new Storage({ projectId: 'test-project' });
-        const gcsSignLayer = Gcs.layer({ bucket: 'b', storage: signingStorage });
+        return Gcs.layer({ bucket: BUCKET, options: PROJECT });
+    }),
+).pipe(Layer.provide(layer));
 
-        yield* Effect.gen(function* () {
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.layer(gcs, { excludeTestServices: true })('Google Cloud Storage', (suite) => {
+    storageCases(suite, { conditionalCopy: false, declaredType: false });
+
+    suite.effect(
+        'reads the digest of an object from the metadata key its layer names',
+        Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
+            yield* storage.put('digested', 'held', { metadata: { sha256: 'LCa0a2j/xo/5m0U8HTBBNBNCLXBkg7+g+YpeiGJm564=' } });
+            const held = yield* Effect.fromOption(yield* storage.head('digested'));
+            assert.strictEqual(held.digest, 'LCa0a2j/xo/5m0U8HTBBNBNCLXBkg7+g+YpeiGJm564=');
+        }),
+    );
+});
 
-            const signedGet = yield* storage.sign(GetObject.make({ key: 'doc.txt' }), { expiresIn: Duration.minutes(5) });
-            assert.strictEqual(new URL(signedGet.url).searchParams.get('X-Goog-Algorithm'), 'GOOG4-RSA-SHA256');
-            assert.strictEqual(new URL(signedGet.url).searchParams.get('X-Goog-Expires'), '300');
-            assert.deepStrictEqual(signedGet.headers, {});
-
-            const signedPut = yield* storage.sign(PutObject.make({ key: 'doc.txt' }), { contentType: 'image/png', size: ByteSize.bytes(128) });
-            assert.deepStrictEqual(signedPut.headers, { 'x-goog-if-generation-match': '0', 'Content-Type': 'image/png' });
-            assert.strictEqual(new URL(signedPut.url).searchParams.get('X-Goog-SignedHeaders'), 'content-length;content-type;host;x-goog-if-generation-match');
-
-            const unsupportedSign = yield* Effect.flip(storage.sign(UploadPart.make({ key: 'doc.txt', uploadId: 'u', partNumber: 1 })));
-            assert.strictEqual(unsupportedSign.reason._tag, 'Unsupported');
-        }).pipe(Effect.provide(gcsSignLayer));
-    }, Effect.provide(layer)),
+it.live.each([
+    { status: 403, headers: {}, expected: { key: 'k', reason: 'AccessDenied' } },
+    { status: 429, headers: { 'retry-after': '17' }, expected: { key: 'k', reason: 'Throttled', retryAfter: '17' } },
+] as const)(
+    'reports a $status answer as $expected.reason, with the delay it asks for',
+    Effect.fnUntraced(function* ({ status, headers, expected }) {
+        const refusing = HttpRouter.serve(HttpRouter.add('*', '*', HttpServerResponse.jsonUnsafe({ error: { code: status, message: 'refused' } }, { status, headers })), { disableLogger: true, disableListenLog: true });
+        const context = yield* Layer.build(refusing.pipe(Layer.provideMerge(layerServer(createServer, { port: 0, host: '127.0.0.1' }))));
+        const endpoint = HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address);
+        const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.head('k'))).pipe(Effect.provide(Gcs.layer({ bucket: BUCKET, options: anonymous(endpoint) })));
+        assert.deepStrictEqual(error[ErrorReporter.attributes], { operation: 'head', ...expected });
+    }),
 );
+
+it.layer(signer, { excludeTestServices: true, buildPerTest: true })('Google Cloud Storage signing', (suite) => {
+    suite.effect(
+        'signs a read for the seconds it was asked to last',
+        Effect.fnUntraced(function* () {
+            const { url, headers } = yield* ObjectStorage.use((storage) => storage.sign(GetObject.make({ key: 'doc.txt' }), { expiresIn: Duration.minutes(5) }));
+            assert.strictEqual(new URL(url).searchParams.get('X-Goog-Expires'), '300');
+            assert.deepStrictEqual(headers, {});
+        }),
+    );
+
+    suite.effect(
+        'signs an upload for its size, its type, and no existing object, returning the headers a client cannot derive',
+        Effect.fnUntraced(function* () {
+            const { url, headers } = yield* ObjectStorage.use((storage) => storage.sign(PutObject.make({ key: 'doc.png' }), { contentType: 'image/png', size: ByteSize.bytes(128) }));
+            assert.strictEqual(new URL(url).searchParams.get('X-Goog-SignedHeaders'), 'content-length;content-type;host;x-goog-if-generation-match');
+            assert.deepStrictEqual(headers, { 'x-goog-if-generation-match': '0', 'Content-Type': 'image/png' });
+        }),
+    );
+
+    suite.effect(
+        'refuses to sign a multipart request',
+        Effect.fnUntraced(function* () {
+            const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.sign(UploadPart.make({ key: 'doc.txt', uploadId: 'upload', partNumber: 1 }))));
+            assert.strictEqual(error.reason._tag, 'Unsupported');
+        }),
+    );
+});

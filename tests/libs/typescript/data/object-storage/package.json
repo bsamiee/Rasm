@@ -1,9 +1,10 @@
 {
     "name": "@rasm/test-object-storage",
     "private": true,
-    "description": "@rasm/object-storage suites over an R2 binding and an S3 server, covering ranges, preconditions, and presigned S3 requests",
+    "description": "@rasm/object-storage suites over an R2 binding, S3, Azure Blob Storage, and Google Cloud Storage servers, a directory, and memory",
     "type": "module",
     "imports": {
+        "#/*.json": "./*.json",
         "#/*": "./*.ts"
     },
     "devDependencies": {
@@ -23,5 +24,16 @@
         "testcontainers": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:workers"
+    },
+    "nx": {
+        "metadata": {
+            "vitestLong": true,
+            "docker": {
+                "images": {
+                    "azurite": "mcr.microsoft.com/azure-storage/azurite:3.38.0@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec",
+                    "fakeGcsServer": "fsouza/fake-gcs-server:1.56.1@sha256:797ce226d62f947c009dc40246b30cfb456b8473d8241407f9d6f2c04e4d69ef"
+                }
+            }
+        }
     }
 }

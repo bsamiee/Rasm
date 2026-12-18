@@ -1,4 +1,4 @@
-import { Array, Data, Duration, Effect, Formatter, Function, Layer, Option, Order, Record, Struct } from 'effect';
+import { Array, Data, Duration, Effect, Equivalence, Formatter, Function, Layer, Option, Order, Record, Struct } from 'effect';
 import { SqlClient, type Statement } from 'effect/sql';
 import { Engine } from '#/engine';
 import { Column } from '#/schema/column';
@@ -88,7 +88,7 @@ const converge = Effect.fnUntraced(function* (catalog: Catalog, runtime: Option.
         Effect.catch(apply(planned), (failure) =>
             steps.pipe(
                 Effect.filterOrFail(
-                    ({ statements }) => statements.length < planned.statements.length && new Set(statementSql(statements)).isSubsetOf(new Set(statementSql(planned.statements))),
+                    ({ statements }) => !Array.makeEquivalence(Equivalence.String)(statementSql(statements), statementSql(planned.statements)),
                     () => failure,
                 ),
                 Effect.flatMap(retry),

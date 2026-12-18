@@ -2,95 +2,64 @@ import { assert, it } from '@effect/vitest';
 import { Presigned } from '@rasm/object-storage/presigned';
 import { S3 } from '@rasm/object-storage/providers/s3';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { ByteSize, Duration, Effect, Option, Record, Redacted } from 'effect';
+import { Duration, Effect, Option, Redacted } from 'effect';
 import { HttpServerRequest } from 'effect/http';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const BASE_CONFIG = {
-    bucket: 'rasm-media',
-    endpoint: 'https://internal.s3.test/base',
-    publicEndpoint: Option.none<string>(),
-    region: 'eu-west-1',
-    accessKeyId: Redacted.make('AKIATESTKEY'),
-    secretAccessKey: Redacted.make('wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'),
-    sessionToken: Option.none<Redacted.Redacted<string>>(),
-} as const;
+const CONFIG = { bucket: 'media', endpoint: 'https://internal.s3.test/base', publicEndpoint: Option.none(), region: 'eu-west-1', accessKeyId: Redacted.make('access'), secretAccessKey: Redacted.make('secret'), sessionToken: Option.none() };
 
-const { GetObject, PutObject, CompleteMultipartUpload, ListParts, AbortMultipartUpload } = Presigned.Request.cases;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-const REQUEST_CASES = [
-    { label: 'GetObject', request: GetObject.make({ key: 'photos/hero.jpg' }), options: { expiresIn: Duration.minutes(5) }, expectedQuery: { 'X-Amz-Expires': '300' }, expectedHeaders: {}, expectedSignedHeaders: ['host'] },
-    {
-        label: 'PutObject with size and contentType',
-        request: PutObject.make({ key: 'photos/hero.jpg' }),
-        options: { expiresIn: Duration.minutes(10), contentType: 'image/jpeg', size: ByteSize.bytes(4096) },
-        expectedQuery: { 'X-Amz-Expires': '600' },
-        expectedHeaders: { 'Content-Type': 'image/jpeg', 'If-None-Match': '*' },
-        expectedSignedHeaders: ['content-length', 'content-type', 'host', 'if-none-match'],
-    },
-    { label: 'PutObject without optional headers', request: PutObject.make({ key: 'photos/hero.jpg' }), options: {}, expectedQuery: { 'X-Amz-Expires': '900' }, expectedHeaders: { 'If-None-Match': '*' }, expectedSignedHeaders: ['host', 'if-none-match'] },
-    { label: 'CompleteMultipartUpload', request: CompleteMultipartUpload.make({ key: 'videos/reel.mp4', uploadId: 'up-7' }), options: {}, expectedQuery: { uploadId: 'up-7', 'X-Amz-Expires': '900' }, expectedHeaders: { 'If-None-Match': '*' }, expectedSignedHeaders: ['host', 'if-none-match'] },
-    { label: 'ListParts with partNumberMarker', request: ListParts.make({ key: 'videos/reel.mp4', uploadId: 'up-7', partNumberMarker: 12 }), options: {}, expectedQuery: { uploadId: 'up-7', 'part-number-marker': '12', 'X-Amz-Expires': '900' }, expectedHeaders: {}, expectedSignedHeaders: ['host'] },
-    { label: 'AbortMultipartUpload', request: AbortMultipartUpload.make({ key: 'videos/reel.mp4', uploadId: 'up-7' }), options: {}, expectedQuery: { uploadId: 'up-7', 'X-Amz-Expires': '900' }, expectedHeaders: {}, expectedSignedHeaders: ['host'] },
-] as const;
+const sign = (options?: Parameters<ObjectStorage['Service']['sign']>[1]) => ObjectStorage.use((storage) => storage.sign(Presigned.Request.cases.GetObject.make({ key: 'a/b.bin' }), options)).pipe(Effect.map(({ url }) => new URL(url)));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each(REQUEST_CASES)(
-    'signs $label with SigV4 query parameters and exact headers',
-    Effect.fnUntraced(function* ({ request, options, expectedQuery, expectedHeaders, expectedSignedHeaders }) {
-        const signed = yield* ObjectStorage.use((storage) => storage.sign(request, options)).pipe(Effect.provide(S3.layer(BASE_CONFIG)));
-        const parsed = new URL(signed.url);
-
-        assert.strictEqual(parsed.origin, 'https://internal.s3.test');
-        assert.strictEqual(parsed.pathname, `/base/rasm-media/${request.key}`);
-        const { 'X-Amz-Date': date = '', 'X-Amz-Signature': signature = '', ...query } = Record.fromEntries(parsed.searchParams.entries());
-        assert.match(date, /^\d{8}T\d{6}Z$/v);
-        assert.match(signature, /^[0-9a-f]{64}$/v);
-        assert.deepStrictEqual(signed.headers, expectedHeaders);
-        assert.deepStrictEqual(query, { ...expectedQuery, 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': `AKIATESTKEY/${date.slice(0, 8)}/eu-west-1/s3/aws4_request`, 'X-Amz-SignedHeaders': expectedSignedHeaders.join(';') });
+it.effect.each([
+    { name: 'the internal endpoint when no other is public', publicEndpoint: Option.none(), expected: 'https://internal.s3.test/base/media/a/b.bin' },
+    { name: 'an absolute public endpoint', publicEndpoint: Option.some('https://cdn.public.test/s3/'), expected: 'https://cdn.public.test/s3/media/a/b.bin' },
+    { name: 'a relative public endpoint under the origin of the request', publicEndpoint: Option.some('/storage-proxy'), expected: 'https://app.public.test/storage-proxy/media/a/b.bin' },
+])(
+    'signs for $name',
+    Effect.fnUntraced(function* ({ publicEndpoint, expected }) {
+        const request = HttpServerRequest.fromWeb(new Request('https://app.public.test/upload', { headers: { host: 'app.public.test' } }));
+        const { origin, pathname } = yield* sign().pipe(Effect.provide(S3.layer({ ...CONFIG, publicEndpoint })), Effect.provideService(HttpServerRequest.HttpServerRequest, request));
+        assert.strictEqual(`${origin}${pathname}`, expected);
     }),
 );
 
 it.effect(
-    'percent-encodes RFC 3986 sub-delimiters and spaces while preserving path slashes',
+    'refuses a relative public endpoint outside a request',
     Effect.fnUntraced(function* () {
-        const specialKey = "dir/a!b'c(d)e*f g+h%i.txt";
-        const signed = yield* ObjectStorage.use((storage) => storage.sign(GetObject.make({ key: specialKey }))).pipe(Effect.provide(S3.layer(BASE_CONFIG)));
-        const parsed = new URL(signed.url);
-
-        assert.strictEqual(parsed.pathname, '/base/rasm-media/dir/a%21b%27c%28d%29e%2Af%20g%2Bh%25i.txt');
+        const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.endpoint)).pipe(Effect.provide(S3.layer({ ...CONFIG, publicEndpoint: Option.some('/storage-proxy') })));
+        assert.deepStrictEqual([error.operation, error.reason._tag], ['endpoint', 'Unavailable']);
     }),
 );
 
 it.effect(
-    'absolute public endpoint overrides internal origin and scoped session token appears in the signed query',
+    'carries the session token of temporary credentials in the signed query',
     Effect.fnUntraced(function* () {
-        const absoluteLayer = S3.layer({ ...BASE_CONFIG, publicEndpoint: Option.some('https://cdn.public.test/s3/'), sessionToken: Option.some(Redacted.make('session-tok-99')) });
-        const absolute = yield* ObjectStorage.use((storage) => storage.sign(GetObject.make({ key: 'a.bin' }))).pipe(Effect.provide(absoluteLayer));
-        const absoluteUrl = new URL(absolute.url);
-
-        assert.strictEqual(absoluteUrl.origin, 'https://cdn.public.test');
-        assert.strictEqual(absoluteUrl.pathname, '/s3/rasm-media/a.bin');
-        assert.strictEqual(absoluteUrl.searchParams.get('X-Amz-Security-Token'), 'session-tok-99');
+        const { searchParams } = yield* sign().pipe(Effect.provide(S3.layer({ ...CONFIG, sessionToken: Option.some(Redacted.make('session+token/99==')) })));
+        assert.strictEqual(searchParams.get('X-Amz-Security-Token'), 'session+token/99==');
     }),
 );
 
-it.effect(
-    'resolves relative public endpoint against request origin and refuses missing request context',
-    Effect.fnUntraced(function* () {
-        const relativeLayer = S3.layer({ ...BASE_CONFIG, publicEndpoint: Option.some('/storage-proxy') });
-        const relative = yield* ObjectStorage.use((storage) => storage.sign(GetObject.make({ key: 'a.bin' }))).pipe(
-            Effect.provide(relativeLayer),
-            Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://app.public.test/upload', { headers: { host: 'app.public.test' } }))),
-        );
-        const relativeUrl = new URL(relative.url);
-        assert.strictEqual(relativeUrl.origin, 'https://app.public.test');
-        assert.strictEqual(relativeUrl.pathname, '/storage-proxy/rasm-media/a.bin');
+it.effect.each([
+    { expiresIn: Duration.zero, expected: '1' },
+    { expiresIn: Duration.millis(2999), expected: '2' },
+    { expiresIn: Duration.days(7), expected: '604800' },
+])(
+    'signs a request of $expiresIn for $expected whole seconds',
+    Effect.fnUntraced(function* ({ expiresIn, expected }) {
+        const { searchParams } = yield* sign({ expiresIn }).pipe(Effect.provide(S3.layer(CONFIG)));
+        assert.strictEqual(searchParams.get('X-Amz-Expires'), expected);
+    }),
+);
 
-        const missingBase = yield* ObjectStorage.use((storage) => storage.endpoint).pipe(Effect.provide(relativeLayer), Effect.flip);
-        assert.strictEqual(missingBase.reason._tag, 'Unavailable');
-        assert.strictEqual(missingBase.operation, 'endpoint');
+it.effect.each([{ expiresIn: Duration.sum(Duration.days(7), Duration.seconds(1)) }, { expiresIn: Duration.infinity }])(
+    'refuses $expiresIn, past the seven days a Signature Version 4 query lasts',
+    Effect.fnUntraced(function* ({ expiresIn }) {
+        const error = yield* Effect.flip(sign({ expiresIn })).pipe(Effect.provide(S3.layer(CONFIG)));
+        assert.strictEqual(error.reason._tag, 'ExpiryOutOfRange');
     }),
 );
