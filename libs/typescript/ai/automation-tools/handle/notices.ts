@@ -3,7 +3,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Schema, Stream, Struct } from 'effect';
+import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { InterfaceIndex } from '#/handle/interface-index';
 import { Target } from '#/target';
 
@@ -20,6 +20,7 @@ interface Observed {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const WINDOWED = Schema.is(Element.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'popover', 'drawer', 'prompt']));
+const DIALOG = Schema.is(Element.cases.container.fields.kind.pick(['dialog', 'sheet', 'prompt']));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,24 +56,22 @@ const Notices = {
                         },
                     }),
             ),
-            Stream.mapEffect(({ event, ...observed }) => {
+            Stream.mapEffect(Effect.fnUntraced(function* ({ event, ...observed }: Observed) {
                 const held = HashMap.get(observed.before, event.instance);
-                const application = held.pipe(
-                    Option.flatMap(Struct.get('name')),
-                    Option.getOrElse(() => event.instance),
-                );
+                const live = Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), event.instance);
+                const application = Option.getOrElse(Option.firstSomeOf([Option.flatMap(held, Struct.get('name')), Option.map(live, (row) => row.name ?? row.identifier)]), () => event.instance);
                 const stalled = Option.flatMap(held, Struct.get('unresponsive'));
-                return encodeNotice({ application, ...event, unresponsiveSince: Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change) ? stalled : Option.none() }).pipe(
+                return yield* encodeNotice({ application, ...event, unresponsiveSince: Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change) ? stalled : Option.none() }).pipe(
                     Effect.orDie,
-                    Effect.map((notice) => ({ ...observed, event, stalled, notice })),
+                    Effect.map((notice) => ({ ...observed, event, stalled, notice, live })),
                 );
-            }),
+            })),
         );
         yield* served.events({
             stream,
-            route: ({ event: { instance, sequence, at, change }, before, after, targets, stalled, notice }, state) => {
+            route: ({ event: { instance, sequence, at, change }, before, after, targets, stalled, notice, live }, state) => {
                 const target = Context.get(state, Target);
-                const known = Option.flatMap(Option.firstSomeOf([HashMap.get(after, instance), HashMap.get(before, instance)]), Struct.get('url'));
+                const known = Option.firstSomeOf([Option.map(live, Struct.get('url')), Option.flatMap(HashMap.get(after, instance), Struct.get('url')), Option.flatMap(HashMap.get(before, instance), Struct.get('url'))]);
                 const narrated = HashSet.has(target.holding, instance);
                 const held = Context.get(state, InterfaceIndex.Last).pipe(Option.filter((read) => read.instance === instance));
                 const stated = (container: number, reported: number) => Option.exists(held, ({ snapshots }) => HashMap.get(snapshots, container).pipe(Option.exists((read) => reported <= read.sequence)));
@@ -81,7 +80,7 @@ const Notices = {
                     ? Event.InstanceEvent.fields.change.matchOrElse(
                           change,
                           {
-                              opened: (opening) => (WINDOWED(opening.kind) && !stated(opening.container, sequence) ? Option.some(notify()) : Option.none()),
+                              opened: ({ container, kind }) => DIALOG(kind) ? Option.some(notify({ key: `${instance}/${container}` })) : WINDOWED(kind) && !stated(container, sequence) ? Option.some(notify()) : Option.none(),
                               closed: (closing) => {
                                   const drives = ({ holds }: Target) =>
                                       holds.some((each) =>
@@ -98,7 +97,7 @@ const Notices = {
                                   const shown = narrated && (WINDOWED(closing.kind) || closing.front !== undefined) && !stated(closing.container, sequence);
                                   return Option.some(shown ? notify(left, contended ? { otherAgent: true } : {}) : left);
                               },
-                              prompting: () => Option.some(notify()),
+                              prompting: ({ container }) => Option.some(notify({ key: `${instance}/${container}` })),
                               consenting: () => Option.some(notify()),
                               hidden: () => (narrated && !targets.some(({ holds }) => holds.some((each) => each._tag === 'Launching' && each.instance === instance)) ? Option.some(notify()) : Option.none()),
                               status: ({ status }) => (Option.isSome(stalled) === Instance.State.Status.isAnyOf(['unresponsive'])(status) ? Option.none() : Option.some(notify({ key: instance }))),
@@ -107,7 +106,9 @@ const Notices = {
                               sampled: () => (Option.isSome(stalled) ? Option.some(notify()) : Option.none()),
                               exited: ({ termination }) => {
                                   const left = { state: termination.reportPending === true ? state : Context.add(state, Target, target.without([instance])) };
-                                  return Option.some(target.quitting(instance) ? left : notify({ ...left, key: instance }, targets.some((each) => each.quitting(instance)) ? { otherAgent: true } : {}));
+                                  const quitting = target.quitting(instance);
+                                  const expected = quitting && termination._tag === 'status' && termination.status === 0 && termination.reportPending !== true && termination.report === undefined;
+                                  return Option.some(expected ? left : notify({ ...left, key: instance }, !quitting && targets.some((each) => each.quitting(instance)) ? { otherAgent: true } : {}));
                               },
                           },
                           () => Option.none(),

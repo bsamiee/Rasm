@@ -20,7 +20,7 @@ type Hold = Data.TaggedEnum<{ Using: Pick<Instance, 'instance'>; Launching: Pick
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Hold = Data.taggedEnum<Hold>();
-const encodeEnded = Schema.encodeEffect(Schema.toCodecJson(Schema.Struct({ application: Schema.String, state: Schema.optionalKey(Instance.State) })));
+const encodeEnded = Schema.encodeEffect(Schema.toCodecJson(Schema.Struct({ application: Schema.String, container: Schema.optionalKey(Event.InstanceEvent.fields.change.cases.prompting.fields.container), state: Schema.optionalKey(Instance.State) })));
 const decodeInstance = Schema.decodeOption(Instance.fields.instance);
 const isWatched = Schema.is(Instance.Watched);
 const InstanceBundle = Schema.Struct({ instance: Instance.fields.instance, bundle: Schema.String });
@@ -53,7 +53,7 @@ class State extends Data.Class<{
         return Option.exists(this.held, (held) => held.instance === instance);
     }
     attaches({ instance, url }: { readonly instance: Instance['instance']; readonly url?: URL | undefined }) {
-        return HashSet.has(this.holding, instance) || (url !== undefined && HashSet.has(this.attached, url.href));
+        return HashSet.has(this.holding, instance) || Option.exists(Option.firstSomeOf([Option.fromUndefinedOr(url?.href), HashMap.get(this.seen, instance), HashMap.get(this.departed, instance)]), (bundle) => HashSet.has(this.attached, bundle));
     }
     quitting(instance: Instance['instance']) {
         return this.holds.some(Equal.equals(Hold.Quitting({ instance })));
@@ -123,9 +123,20 @@ const ended =
             Stream.filter(Option.match({ onNone: Function.constTrue, onSome: ({ state }) => Instance.State.matchOrElse(state, { running: ({ status, windows }) => windows.some(Struct.get('prompting')) || Instance.State.Status.isAnyOf(['unresponsive'])(status), failed: Function.constFalse }, Function.constTrue) })),
             Stream.mapEffect((standing) => encodeEnded({ application, ...Option.match(standing, { onNone: () => ({}), onSome: Struct.pick(['state']) }) }).pipe(Effect.orDie)),
         );
+const prompted = ({ changes, running }: AutomationClient['Service'], application: string, instance: Instance['instance']) =>
+    changes.pipe(
+        Stream.filterMap((event) => event.instance === instance && Event.InstanceEvent.fields.change.guards.prompting(event.change) ? Result.succeed(event.change.container) : Result.failVoid),
+        Stream.mapEffect((container) =>
+            SubscriptionRef.get(running).pipe(
+                Effect.flatMap((rows) => encodeEnded({ application, container, ...Record.getSomes({ state: Option.map(Record.get(Instance.byInstance(rows), instance), Struct.get('state')) }) })),
+                Effect.orDie,
+            ),
+        ),
+    );
 
 const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
-    const [{ running }, { returnEarly }] = yield* Effect.all([AutomationClient, ToolCall]);
+    const [server, { returnEarly }] = yield* Effect.all([AutomationClient, ToolCall]);
+    const { running } = server;
     const rows = Instance.byInstance(yield* SubscriptionRef.get(running));
     const release = Effect.gen(function* () {
         const live = Instance.running(yield* SubscriptionRef.get(running));
@@ -137,11 +148,14 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
         () => release,
     );
     const track = ({ instance, name }: { readonly instance: Instance['instance']; readonly name: string }, quitting: boolean) =>
-        SubscriptionRef.changes(running).pipe(
-            Stream.map((listed) => Record.get(Instance.byInstance(listed), instance)),
-            Stream.dropWhile(Option.isNone),
-            Stream.takeWhile((found) => !quitting || Option.exists(found, Instance.isAlive)),
-            ended(name),
+        Stream.merge(
+            SubscriptionRef.changes(running).pipe(
+                Stream.map((listed) => Record.get(Instance.byInstance(listed), instance)),
+                Stream.dropWhile(Option.isNone),
+                Stream.takeWhile((found) => !quitting || Option.exists(found, Instance.isAlive)),
+                ended(name),
+            ),
+            prompted(server, name, instance),
         );
     const early = taken.flatMap(Hold.$match({ Using: Array.empty<ReturnType<typeof track>>, Launching: (launching) => [track(launching, false)], Quitting: ({ instance }) => Option.toArray(Record.get(rows, instance)).map((each) => track({ instance, name: each.name ?? each.identifier }, true)) }));
     yield* Option.liftPredicate(early, Array.isReadonlyArrayNonEmpty).pipe(
@@ -150,7 +164,10 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
     );
 });
 
-const blocking = (name: string, find: (rows: readonly Instance[]) => Option.Option<Instance>) => Effect.map(AutomationClient, ({ running }) => SubscriptionRef.changes(running).pipe(Stream.map(find), ended(name)));
+const blocking = (name: string, instance: Instance['instance']) =>
+    Effect.map(AutomationClient, (server) =>
+        Stream.merge(SubscriptionRef.changes(server.running).pipe(Stream.map((rows) => Record.get(Instance.byInstance(rows), instance)), ended(name)), prompted(server, name, instance)),
+    );
 
 const Target = Object.assign(Key, {
     layer: Effect.gen(function* () {
@@ -328,7 +345,7 @@ const Target = Object.assign(Key, {
     }),
     hold,
     ends: Effect.flatMap(Effect.all([Server.Handle.use((handle) => handle.get(Key)), ApplicationCatalog.use(Struct.get('byBundle'))]), ([{ held }, bundles]) =>
-        Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))).pipe(Option.match({ onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, (rows) => Record.get(Instance.byInstance(rows), instance)) })),
+        Option.flatMap(held, ({ bundle, instance }) => Option.map(Record.get(bundles, bundle), ({ name }) => ({ name, instance }))).pipe(Option.match({ onNone: () => Effect.succeed(Stream.never), onSome: ({ name, instance }) => blocking(name, instance) })),
     ),
     blocking,
     condition: Effect.fnUntraced(function* (instances: readonly Instance['instance'][], troubled: boolean = false) {
