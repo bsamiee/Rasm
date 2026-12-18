@@ -16,7 +16,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
-using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -82,9 +81,9 @@ internal sealed class PictureCache : IDisposable {
 
     internal IO<TextureLease> GetOrCapture(ViewportStyleKey key, Func<IO<TextureLease>> capture)
         => use(Lease(_styles, key, () => capture().Map(texture => {
-                Trim(_styles, texture);
-                return texture;
-            })))
+            Trim(_styles, texture);
+            return texture;
+        })))
             .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
     internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, MeasuredValue.Reach Reach)>> render, Func<TextureLease, MeasuredValue.Reach, IO<T>> read)
@@ -254,15 +253,11 @@ internal static class RenderPicture {
                    select uploaded)
                select texture;
 
-        unsafe IO<PixelFrame> Capture(ViewportTarget viewport, CameraView framed, Guid id)
+        IO<PixelFrame> Capture(ViewportTarget viewport, CameraView framed, Guid id)
             => new ViewportCapture(viewport, framed, id).Read(room.Document, static pixels => {
                 PixelExtent extent = PixelExtent.Validated(pixels.Size.Width, pixels.Size.Height).ThrowIfFail();
-                fixed (byte* start = pixels.Bytes) {
-                    int stride = pixels.BottomUp ? -pixels.Stride : pixels.Stride;
-                    nint first = (nint)(start + (pixels.BottomUp ? (extent.Height - 1) * (long)pixels.Stride : 0L));
-                    return PixelFrame.From(first, stride, System.Drawing.Point.Empty, extent, extent,
-                        PixelLayout.Bgra32, new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb)));
-                }
+                return PixelFrame.From(pixels.Bytes, pixels.BottomUp ? -pixels.Stride : pixels.Stride, extent,
+                    PixelLayout.Bgra32, new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb)));
             });
     }
 

@@ -135,6 +135,15 @@ public sealed class PixelFrame {
         return PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, content, row));
     }
 
+    public static PixelFrame From(ReadOnlySpan<byte> bytes, int stride, PixelExtent size, PixelLayout layout, PixelContent content) {
+        long offset = (size.Height - 1L) * long.Abs(stride);
+        ArgumentOutOfRangeException.ThrowIfLessThan(bytes.Length, offset + (long)layout.Bytes * size.Width, nameof(bytes));
+        unsafe {
+            fixed (byte* start = bytes)
+                return From((nint)start + (stride < 0 ? (nint)offset : 0), stride, default, size, size, layout, content);
+        }
+    }
+
     public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout, PixelContent content) {
         ArgumentOutOfRangeException.ThrowIfZero(address);
         ArgumentOutOfRangeException.ThrowIfLessThan(long.Abs(stride), size.Height is 1 ? 0L : (long)layout.Bytes * size.Width, nameof(stride));
