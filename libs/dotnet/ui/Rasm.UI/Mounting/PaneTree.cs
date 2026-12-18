@@ -131,6 +131,28 @@ internal sealed record PaneTree {
             new Damage((was.ToSeq() + now.ToSeq()).Choose(laid => Damage.Reached(this, plot, laid))));
     }
 
+    internal PaneTree Sampled(HashMap<Seq<Key>, SKRect> frames) {
+        HashSet<Seq<Key>> paths = toHashSet(toSeq(frames.Keys).Bind(static path => path.Inits));
+        LayoutNode root = Drawn(Layout).Cornered();
+        return new PaneTree(Pane, Tier, _pass, root,
+            new Placements(toHashMap(root.Preorder.Map(static node => (node.Path, node))), Offsets, SKRect.Create(root.Frame.Size)),
+            Offsets, Fragments, Some(Outlines));
+
+        LayoutNode Drawn(LayoutNode node)
+            => paths.Contains(node.Path) ? WithChildren(frames.Find(node.Path).Map(frame => frame.Size != node.Frame.Size
+                ? Layouts.Framed(_pass, node, frame)
+                : node with { Frame = frame }).IfNone(node), Drawn) : node;
+    }
+
+    internal static LayoutNode WithChildren(LayoutNode node, Func<LayoutNode, LayoutNode> draw) {
+        Seq<LayoutNode> children = node.Children.Map(draw).Strict();
+        return children == node.Children ? node : node with {
+            Children = children,
+            Members = node.Members.Map((member, index) => node.Children.At(index).Filter(original => ReferenceEquals(member, original))
+                .Bind(_ => children.At(index)).IfNone(member)).Strict(),
+        };
+    }
+
     internal PaneTree Flown(Key pane, LayoutNode node) {
         LayoutNode rooted = (node with { Frame = SKRect.Create(node.Frame.Size) }).Cornered();
         return new PaneTree(pane, Tier, _pass, rooted,
@@ -226,16 +248,7 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
                    from shown in pictures.Find(node.Path)
                    select shown == live.Shown ? node : Layouts.Framed(pass,
                        Layouts.Built(pass, node.Cascade, node.Path, live with { Shown = shown }, pass.Prior.Find(node.Path)), node.Frame))
-                .IfNone(() => Children(node));
-
-        LayoutNode Children(LayoutNode node) {
-            Seq<LayoutNode> children = node.Children.Map(Pictured).Strict();
-            return children == node.Children ? node : node with {
-                Children = children,
-                Members = node.Members.Map((member, index) => node.Children.At(index).Filter(original => ReferenceEquals(member, original))
-                    .Bind(_ => children.At(index)).IfNone(member)).Strict(),
-            };
-        }
+                .IfNone(() => PaneTree.WithChildren(node, Pictured));
     }
 
     internal static Reconciliation Unchanged(PaneTree tree) => new(tree, Damage.Empty);

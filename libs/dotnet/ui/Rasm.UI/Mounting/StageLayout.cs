@@ -345,6 +345,11 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 return (held.Next with { Tweens = next }, held.Dispatch.Damaging(tree.Pane, damage));
             });
 
+    internal StageLayout Sampled(NodaTime.Duration now)
+        => Tweens.Transitions.IsEmpty && Map.Sampled.IsEmpty ? this : this with {
+            Map = Map with { Sampled = toHashMap(Trees.Values.ToSeq().Choose(tree => Tweens.Sampled(tree, now).Map(shown => (shown.Pane, shown)))) },
+        };
+
     internal (StageLayout Next, Dispatch Dispatch) Ticked(NodaTime.Duration now) {
         (Tweens ticked, HashMap<Key, Damage> reach) = Tweens.Tick(Trees, toHashSet(Closing.Keys), LastTick, now);
         HashSet<Key> closed = toHashSet(Closing.Keys.Filter(pane => ticked.Closed(pane, now)));
@@ -372,12 +377,14 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
 
     internal MountedPane Mounted(PaneFrame frame, PaneTree tree, HashSet<LiveState> active,
         Option<Focus> focus, Pointers pointers, Option<TextSession> entering, NodaTime.Duration now) {
+        Option<PaneTree> sampled = Map.Sampled.Find(frame.Pane);
+        PaneTree shown = sampled.IfNone(tree);
         Tween tween = Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now);
         return new MountedPane(frame.Pane, frame.Plane, SKRect.Create(tween.Frame.Location, frame.Frame.Size), tween.Frame, (float)tween.Alpha,
-            new Painting(tree.Layout, Shaping, now) {
-                Shifts = tree.Shifts,
-                Scrollers = tree.Scrollers,
-                Tweens = Landing(Tweens.Tweened(tree, now), tree.Pane),
+            new Painting(shown.Layout, Shaping, now) {
+                Shifts = shown.Shifts,
+                Scrollers = shown.Scrollers,
+                Tweens = Landing(Tweens.Tweened(tree, now, sampled.IsSome), tree.Pane),
                 Leaving = Tweens.Departures(tree.Pane, now).Filter(departure => !(Closing.ContainsKey(tree.Pane) && ReferenceEquals(departure.Last, tree.Layout))),
                 Overlays = toHashMap(toSeq(tree.Fragments.AsIterable()).Choose(entry => tree.At(entry.Key).Map(plot => (entry.Key, (plot, entry.Value))))),
                 Tones = Tweens.Tones(tree.Pane, active, now),
@@ -389,7 +396,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 Entering = entering.Filter(session => session.Pane == tree.Pane),
             }) {
             Region = frame.Region,
-            Backdrops = tree.Backdrops,
+            Backdrops = shown.Backdrops,
             Captured = Asked.Find(frame.Pane).Exists(static content => content.Captured),
         };
     }

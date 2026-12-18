@@ -69,8 +69,12 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
         (Seq<MountedPane> retained, Seq<MountedPane> removed) = before.Panes.Partition(pane => planes.Find(pane.Pane).Exists(plane => plane == pane.Plane));
         HashMap<Key, MountedPane> was = toHashMap(retained.Map(static pane => (pane.Pane, pane)));
         (Seq<Key> replaced, Seq<Key> gone) = removed.Map(static pane => pane.Pane).Partition(planes.ContainsKey);
-        Seq<PaneTree> fresh = laid.Frames.Choose(frame => laid.Trees.Find(frame.Pane))
-            .Filter(tree => !was.ContainsKey(tree.Pane) || !prior.Trees.Find(tree.Pane).Exists(held => ReferenceEquals(held, tree))).Strict();
+        Seq<(PaneTree Shown, Option<PaneTree> Prior)> geometry = laid.Frames.Choose(frame =>
+            from final in laid.Trees.Find(frame.Pane)
+            let shown = laid.Map.Sampled.Find(frame.Pane).IfNone(final)
+            let priorTree = (prior.Map.Sampled.Find(frame.Pane) | prior.Trees.Find(frame.Pane)).Filter(_ => was.ContainsKey(frame.Pane))
+            where !priorTree.Exists(held => ReferenceEquals(shown, held))
+            select (Shown: shown, Prior: priorTree)).Strict();
         Seq<PaneChange> changes =
             replaced.Map(static PaneChange (pane) => new PaneChange.Closed(pane))
             + after.Panes.Filter(pane => !was.ContainsKey(pane.Pane)).Map(static PaneChange (pane) => new PaneChange.Opened(pane.Pane, pane.Plane))
@@ -79,7 +83,7 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
                 .Map(static PaneChange (pane) => new PaneChange.Moved(pane.Pane, pane.Region, pane.Frame, pane.Clip, pane.Opacity))
             + after.Panes.Filter(pane => was.Find(pane.Pane).ForAll(held => held.Backdrops != pane.Backdrops))
                 .Map(static PaneChange (pane) => new PaneChange.Backed(pane.Pane, pane.Backdrops))
-            + fresh.Map(static PaneChange (tree) => new PaneChange.Touchable(tree.Pane, Touching(tree)))
+            + geometry.Map(static PaneChange (change) => new PaneChange.Touchable(change.Shown.Pane, Touching(change.Shown)))
             + shown switch {
                 true => after.Panes.Choose(pane => (was.ContainsKey(pane.Pane) && !revealed) switch {
                     false => Some<PaneChange>(new PaneChange.Painted(pane.Pane, pane.Painting, [])),
@@ -91,8 +95,8 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
                 }),
                 false => [],
             }
-            + fresh.Filter(tree => !was.ContainsKey(tree.Pane) || prior.Trees.Find(tree.Pane).Map(static held => held.Placed).IfNone([]) != tree.Placed)
-                .Map(static PaneChange (tree) => new PaneChange.Placed(tree.Pane, tree.Placed))
+            + geometry.Filter(static change => change.Prior.ForAll(tree => tree.Placed != change.Shown.Placed))
+                .Map(static PaneChange (change) => new PaneChange.Placed(change.Shown.Pane, change.Shown.Placed))
             + laid.Frames.Choose(frame => laid.Spoken.Find(frame.Pane).Map(tree => (frame.Pane, Tree: tree,
                 Prior: prior.Spoken.Find(frame.Pane).Filter(_ => was.ContainsKey(frame.Pane)), Notices: Noticed.Find(frame.Pane).IfNone([]))))
                 .Choose(held => (held.Prior.Exists(tree => ReferenceEquals(tree, held.Tree)), held.Notices.IsEmpty) switch {

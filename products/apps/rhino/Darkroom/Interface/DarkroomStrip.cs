@@ -125,6 +125,7 @@ internal static class DarkroomStrip {
                 States = [(StyleState.Chosen, s_lit), (StyleState.Primary, s_lit), (StyleState.Hovered, s_lit)],
             }),
             (StyleRole.Card, ViewStyle.Unpainted with {
+                Transition = DarkroomInterface.Move,
                 Clips = true,
                 Lengths = [(StyleLength.Radius, new Metric.Points(2f))],
                 States = [

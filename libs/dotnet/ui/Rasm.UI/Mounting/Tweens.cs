@@ -50,6 +50,8 @@ internal readonly record struct Tween(SKRect Frame, Fraction Alpha) : IInterpola
 
     internal SKPoint Shift(LayoutNode layout) => Frame.Location - layout.Frame.Location;
 
+    internal SKRect Bounds() => SKRect.Create(Frame.Location, new SKSize(float.Max(0f, Frame.Width), float.Max(0f, Frame.Height)));
+
     internal static Tween Of(LayoutNode layout) => new(layout.Frame, layout.View.Style.Opacity);
 }
 
@@ -131,19 +133,28 @@ internal sealed record Tweens {
                 static (held, entry) => held.AddOrUpdate(entry.key.Path, tones => tones.AddOrUpdate(entry.key.Tone, entry.Weight),
                     () => HashMap((entry.key.Tone, entry.Weight))));
 
-    internal HashMap<Seq<Key>, Tweened> Tweened(PaneTree tree, NodaTime.Duration now)
+    internal HashMap<Seq<Key>, Tweened> Tweened(PaneTree tree, NodaTime.Duration now, bool presented)
         => toHashMap((Transitions.Keys.ToSeq() + Transforms.Keys.ToSeq() + Planes.Keys.ToSeq() + Figures.Keys.ToSeq()).Distinct()
             .Filter(path => path.Head == Some(tree.Pane))
             .Choose(path =>
             from layout in tree.Index.Find(path)
             let frame = Transitions.Find(path).Map(morph => morph.At(now))
             select (path, new Tweened {
-                Shift = frame.Map(value => value.Shift(layout)).IfNone(SKPoint.Empty),
-                Opacity = frame.Map(static value => (float)value.Alpha),
+                Shift = presented || layout.Style.Motion != MotionLevel.Full ? SKPoint.Empty : frame.Map(value => value.Shift(layout)).IfNone(SKPoint.Empty),
+                Opacity = frame.Map(value => (float)value.Alpha * (ReferenceEquals(layout.Style, layout.Cascade.Enclosing) ? 1f : layout.Style.Opacity)),
                 Transform = Transforms.Find(path).Map(morph => morph.At(now).Matrix),
                 Plane = Planes.Find(path).Map(morph => morph.At(now)),
                 Figure = Figures.Find(path).Map(morph => morph.At(now)),
             })));
+
+    internal Option<PaneTree> Sampled(PaneTree tree, NodaTime.Duration now) {
+        HashMap<Seq<Key>, SKRect> moving = toHashMap(toSeq(Transitions.AsIterable()).Choose(entry =>
+            from layout in tree.Index.Find(entry.Key)
+            where layout.Style.Motion == MotionLevel.Full
+            select (entry.Key, entry.Value.At(now).Bounds())));
+        return moving.AsIterable().Any(entry => tree.Index.Find(entry.Key).Exists(layout => layout.Frame.Size != entry.Value.Size))
+            ? Some(tree.Sampled(moving)) : None;
+    }
 
     internal Seq<Departure> Departures(Key pane, NodaTime.Duration now)
         => toSeq(Leaving.AsIterable()).Filter(entry => entry.Key.Head == Some(pane))
@@ -155,6 +166,7 @@ internal sealed record Tweens {
             false => path.Inits.Choose(above =>
                 from transition in Transitions.Find(above)
                 from layout in tree.Index.Find(above)
+                where layout.Style.Motion == MotionLevel.Full
                 select transition.At(now).Shift(layout)).Fold(SKPoint.Empty, static (sum, shift) => sum + shift),
         };
 
@@ -163,8 +175,11 @@ internal sealed record Tweens {
             + (from path in (Transitions.Keys.ToSeq() + Planes.Keys.ToSeq() + Figures.Keys.ToSeq()).Filter(path => path.Head == Some(tree.Pane))
                from layout in tree.Index.Find(path).ToSeq()
                from place in tree.Places.Find(path).ToSeq()
-               from shift in Seq(Shift(tree, path, prior), Shift(tree, path, now)).Distinct()
-               select SKRect.Intersect(NodePlace.Absolute(NodePlace.Absolute(layout.SubtreeBounds, place.Origin), shift), place.Clip))
+               from time in Seq(prior, now).Distinct()
+               let box = Transitions.Find(path).Filter(_ => layout.Style.Motion == MotionLevel.Full).Map(move => move.At(time).Bounds())
+                   .Map(frame => SKRect.Union(layout.SubtreeBounds, SKRect.Inflate(SKRect.Create(layout.Frame.Location, frame.Size), layout.Style.Overhang, layout.Style.Overhang)))
+                   .IfNone(layout.SubtreeBounds)
+               select SKRect.Intersect(NodePlace.Absolute(box, place.Origin + Shift(tree, path, time)), place.Clip))
             + Transforms.Keys.ToSeq().Filter(path => path.Head == Some(tree.Pane)).Choose(path => tree.Places.Find(path).Map(static place => place.Clip))
             + toSeq(Leaving.AsIterable()).Filter(entry => entry.Key.Head == Some(tree.Pane))
                 .Map(static entry => SKRect.Intersect(NodePlace.Absolute(entry.Value.Last.SubtreeBounds, entry.Value.Place.Origin), entry.Value.Place.Clip)));
@@ -229,7 +244,9 @@ internal sealed record Tweens {
     internal bool Closed(Key pane, NodaTime.Duration now) => Leaving.Find(Seq(pane)).ForAll(exit => exit.Opacity.Settled(now)) && Panes.Find(pane).ForAll(morph => morph.Settled(now));
 
     private Option<Morph<Tween>> Transited(PaneTree prior, PaneTree next, LayoutNode layout, NodaTime.Duration now) {
-        TimingCurve curve = layout.Style.Transition.IfNone(Timed(layout).Move);
+        TimingCurve curve = layout.Style.Motion == MotionLevel.Full
+            ? layout.Style.Transition.IfNone(Timed(layout).Move)
+            : Timed(layout).Fade;
         Option<Morph<Tween>> Moved(Morph<Tween> open) => Some(open.Retargeted(Tween.Of(layout), now, curve)).Filter(static moved => moved.From != moved.To);
         Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant());
         return Transitions.Find(layout.Path).Match(

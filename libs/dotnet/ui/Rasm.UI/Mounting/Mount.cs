@@ -174,7 +174,7 @@ public sealed partial record Mount {
         Mount relaid = Arranging(Laid.Relaid(toSeq(was.Union(prior.Within(prior.Laid)).SymmetricExcept(active.Union(Within(Laid))))
             .Choose(static state => state.Path.Head).Distinct(), Live));
         Mount faded = relaid.Arranging(relaid.Laid.Faded(prior.Laid, was, active, now));
-        return faded with { Laid = faded.Laid with { LastTick = now }, Timers = Timers.Rearmed(faded, now) };
+        return faded with { Laid = faded.Laid.Sampled(now) with { LastTick = now }, Timers = Timers.Rearmed(faded, now) };
     }
 
     private Mount Elapsed(NodaTime.Duration now) {

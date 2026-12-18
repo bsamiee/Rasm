@@ -16,7 +16,7 @@ internal sealed record PartOwner(Seq<Key> Path, LayoutNode Layout, Part Part, SK
     internal bool Enabled => !Layout.Style.Phase.Has(StyleState.Disabled);
 }
 
-internal sealed class HitMap {
+internal sealed record HitMap {
 
     // --- [STATE]
 
@@ -30,12 +30,16 @@ internal sealed class HitMap {
         Triggers = Openings.Triggered(this);
     }
 
+    internal HashMap<Key, PaneTree> Sampled { get; init; }
+
     internal Seq<(PaneFrame Frame, PaneTree Tree)> Panes { get; }
     internal Seq<OpenedView> Triggers { get; }
 
     // --- [PANES]
 
     internal Option<PaneTree> Tree(Seq<Key> path) => path.Head.Bind(_panes.Find).Map(static pane => pane.Tree);
+
+    private Option<PaneTree> Presented(Key pane) => Sampled.Find(pane) | _panes.Find(pane).Map(static held => held.Tree);
 
     internal Option<LayoutNode> Node(Seq<Key> path) => Tree(path).Bind(tree => tree.Index.Find(path));
 
@@ -55,18 +59,18 @@ internal sealed class HitMap {
     // --- [HITS]
 
     internal Seq<Seq<Key>> Hit(Key pane, SKPoint at)
-        => _panes.Find(pane).Filter(_ => !Inert(pane)).Map(held => toSeq(Touched(held.Tree, at)
-            .SelectMany(touched => HitAt(held.Tree, touched.Layout, touched.Place, touched.Local).Map(hit => (touched.Layout, Hit: hit)).AsEnumerable()).Take(1))
+        => Presented(pane).Filter(_ => !Inert(pane)).Map(tree => toSeq(Touched(tree, at)
+            .SelectMany(touched => HitAt(tree, touched.Layout, touched.Place, touched.Local).Map(hit => (touched.Layout, Hit: hit)).AsEnumerable()).Take(1))
             .Bind(first => first.Hit.Cons(first.Layout.Path.Inits.Rev().Tail.Choose(path =>
-                from placed in held.Tree.At(path)
+                from placed in tree.At(path)
                 from local in placed.Place.Local(at)
-                from hit in HitAt(held.Tree, placed.Layout, placed.Place, local)
+                from hit in HitAt(tree, placed.Layout, placed.Place, local)
                 select hit)))).IfNone([]);
 
     internal bool Covers(Key pane, SKPoint at)
-        => _panes.Find(pane).Filter(_ => !Inert(pane)).Exists(held => Touched(held.Tree, at).Any(touched =>
+        => Presented(pane).Filter(_ => !Inert(pane)).Exists(tree => Touched(tree, at).Any(touched =>
             (touched.Layout.HasBackground || touched.Layout.View.Covers) && touched.Place.Clip.Contains(touched.Local)
-                && Holds(held.Tree, touched.Layout, touched.Place, touched.Local, 0f)));
+                && Holds(tree, touched.Layout, touched.Place, touched.Local, 0f)));
 
     internal Option<Nearest> Nearest(Seq<Key> plot, SKPoint at)
         => from tree in Tree(plot)
@@ -128,7 +132,7 @@ internal sealed class HitMap {
                             from spanned in text.Written.Spans.At(place)
                             from part in spanned.Part
                             select (Layout: layout, Part: part))
-           from bounds in tree.Frame(path)
+           from bounds in (Sampled.Find(tree.Pane).Bind(shown => shown.Frame(path)) | tree.Frame(path))
            select new PartOwner(path, owned.Layout, owned.Part, bounds);
 
     internal Option<PartOwner> EnabledPartAt(Seq<Key> path) => PartAt(path).Filter(static owner => owner.Enabled);
