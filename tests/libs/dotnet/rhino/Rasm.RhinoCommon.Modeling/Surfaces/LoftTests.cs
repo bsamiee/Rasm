@@ -31,6 +31,7 @@ public sealed class LoftTests {
     public async Task EitherLoftEndRefusesAnUnknownTangencyDirection(bool atStart) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
         using Brep face = surface.ToBrep() ?? throw NotNullException.ForNullValue();
+        Assert.NotNull(face);
         BrepTrim trim = face.Trims[0];
         BrepEdge edge = Assert.IsType<BrepEdge>(trim.Edge);
         using LineCurve other = new(edge.PointAtStart + 3d * Vector3d.ZAxis, edge.PointAtEnd + 3d * Vector3d.ZAxis);

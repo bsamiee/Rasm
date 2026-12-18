@@ -29,6 +29,7 @@ public sealed class RailOutlinesTests {
                 RhinoHost.PointsClose(middle.PointAt(0.5d), stone.PointAt(at), ModelGrid.Model.Absolute);
                 double sweep = index is 0 ? joint - 0.25d : 2.5d - joint;
                 using AreaMassProperties mass = AreaMassProperties.Compute(stone) ?? throw NotNullException.ForNullValue();
+                Assert.NotNull(mass);
                 Assert.Equal(0.5d * (outside * outside - radius * radius) * sweep, mass.Area, ModelGrid.Model.Absolute);
             });
             Assert.Equal(Seq(Seq(1, 2), Seq(2, 0)), stones.Sources);
@@ -58,6 +59,7 @@ public sealed class RailOutlinesTests {
         Assert.Equal(2, pieces.Values.Count);
         Assert.All(pieces.Values, static (piece, index) => {
             using AreaMassProperties region = AreaMassProperties.Compute(piece) ?? throw NotNullException.ForNullValue();
+            Assert.NotNull(region);
             Assert.Equal(index is 0 ? 9d : 6d, region.Area, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(index is 0 ? 7.5d : 2d, 1.5d, 0), region.Centroid, ModelGrid.Model.Absolute);
         });

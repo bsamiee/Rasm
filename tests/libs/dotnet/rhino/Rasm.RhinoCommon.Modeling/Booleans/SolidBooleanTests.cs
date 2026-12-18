@@ -81,6 +81,7 @@ public sealed class SolidBooleanTests {
         Assert.Equal(2, result.Values.Count);
         Assert.All(result.Values.OrderBy(static piece => piece.GetBoundingBox(accurate: true).Min.X), static (piece, at) => {
             using VolumeMassProperties mass = VolumeMassProperties.Compute(piece) ?? throw NotNullException.ForNullValue();
+            Assert.NotNull(mass);
             Assert.Equal(75d, mass.Volume, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(at is 0 ? -2.5d : 5.5d, 1.5d, 1.5d), mass.Centroid, ModelGrid.Model.Absolute);
         });
@@ -102,6 +103,7 @@ public sealed class SolidBooleanTests {
             Assert.Equal(3, split.Values.Count);
             Assert.All(split.Values.Take(2).OrderBy(static part => part.GetBoundingBox(accurate: true).Min.Y), (part, index) => {
                 using AreaMassProperties region = AreaMassProperties.Compute(part) ?? throw NotNullException.ForNullValue();
+                Assert.NotNull(region);
                 Assert.Equal(side * height, region.Area, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(new Point3d(0, index is 0 ? side / 2d : width - side / 2d, height / 2d), region.Centroid, ModelGrid.Model.Absolute);
             });

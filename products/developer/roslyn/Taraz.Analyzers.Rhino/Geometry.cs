@@ -148,11 +148,11 @@ public sealed class UntestedResultRule() : RuleSource(Descriptors.s_untestedResu
             bool SameResult(IOperation subject)
                 => (SameValue(Stripped(subject), value) && flow.Definitions(Stripped(subject)).SequenceEqual(flow.Definitions(value)))
                 || (flow.Origins(subject) is [var source] && source.Syntax == call.Syntax && flow.Origins(value) is [var result] && result.Syntax == call.Syntax);
-            return flow.Guarded(value, (condition, outcome) => Tested(condition, outcome, failure, SameResult))
-                || (failure is Failure.Null && notNull is not null
-                    && flow.Before(value, held => held is IInvocationOperation guard
-                        && guard.Arguments.Any(argument => argument.Parameter is { RefKind: RefKind.None } parameter
-                            && Marked(parameter, notNull) is not null && SameResult(argument.Value))) is ( { IsEmpty: false }, false));
+            return flow.Guarded(value, (condition, outcome) => Tested(condition, outcome, failure, SameResult),
+                failure is Failure.Null && notNull is not null
+                    ? held => held is IInvocationOperation guard && guard.Arguments.Any(argument => argument.Parameter is { RefKind: RefKind.None } parameter
+                        && Marked(parameter, notNull) is not null && SameResult(argument.Value))
+                    : null);
         }
 
         return from value in HostFlow.Copies(flow, call)

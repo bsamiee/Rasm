@@ -54,11 +54,14 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
             .Any(run => sites.Any(site => site.Block == run.Step.Block && site.Index >= run.Index && site.Index <= run.Index + run.Length));
     }
 
-    internal bool Guarded(IOperation use, Func<IOperation, bool, bool> proves)
-        => !Reached(
-                [(Site: use, Open: Holding(use).Open(use, proves))],
-                row => row.Open ? Holding(row.Site)._graph.Runs.Select(site => (Site: site, Open: Holding(site).Open(site, proves))) : [])
+    internal bool Guarded(IOperation use, Func<IOperation, bool, bool> proves, Func<IOperation, bool>? ensures = null) {
+        bool OpenAt(IOperation site) => Holding(site).Open(site, proves) && (ensures is null || Before(site, ensures) is not ( { IsEmpty: false }, false));
+
+        return !Reached(
+                [(Site: use, Open: OpenAt(use))],
+                row => row.Open ? Holding(row.Site)._graph.Runs.Select(site => (Site: site, Open: OpenAt(site))) : [])
             .Any(row => row.Open && Holding(row.Site)._graph.Runs.IsEmpty);
+    }
 
     internal bool Escapes(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
         => Left(open, closes, nests, rejected).Any();

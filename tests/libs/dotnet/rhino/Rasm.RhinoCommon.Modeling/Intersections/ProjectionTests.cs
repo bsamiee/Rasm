@@ -16,6 +16,7 @@ public sealed class ProjectionTests {
     public async Task ProjectingNoPointsReturnsNoHitsForEveryTarget() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
         using Brep brep = surface.ToBrep() ?? throw NotNullException.ForNullValue();
+        Assert.NotNull(brep);
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         Projection[] targets = [
             new Projection.OnMeshes([mesh], -Vector3d.ZAxis),
@@ -35,6 +36,7 @@ public sealed class ProjectionTests {
     public async Task AProjectionRayRequiresAFiniteNonzeroDirectionEvenWithoutInputPoints(bool ontoMesh, double z) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
         using Brep brep = surface.ToBrep();
+        Assert.NotNull(brep);
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         Vector3d direction = new(0d, 0d, z);
         Projection target = ontoMesh ? new Projection.OnMeshes([mesh], direction) : new Projection.OnBreps([brep], direction);
@@ -84,6 +86,7 @@ public sealed class ProjectionTests {
     public async Task ProjectedPointsRetainSourceIndicesWhenAProjectionMisses(bool ontoMesh) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
         using Brep brep = surface.ToBrep();
+        Assert.NotNull(brep);
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         Projection target = ontoMesh ? new Projection.OnMeshes([mesh], -Vector3d.ZAxis) : new Projection.OnBreps([brep], -Vector3d.ZAxis);
         Seq<(Point3d Point, int Source)> hits = await RhinoHost.RunAsync(target.Points(ModelGrid.Model, [new Point3d(2, 3, 9), new Point3d(20, 14, 9), new Point3d(6, 7, 18)]));
@@ -108,6 +111,7 @@ public sealed class ProjectionTests {
     public async Task AnInvalidCurveProjectionDirectionCannotBeReportedAsAMiss(bool ontoMesh, double z) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
         using Brep brep = surface.ToBrep();
+        Assert.NotNull(brep);
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         using LineCurve line = new(new Point3d(2d, 3d, 1d), new Point3d(6d, 7d, 1d));
         Vector3d direction = new(0d, 0d, z);

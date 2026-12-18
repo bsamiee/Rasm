@@ -113,7 +113,7 @@ public sealed class DocumentsTests {
                 new DocumentEdit.Place(new ObjectSource.Instance(new Listen { UserName = second, ClusterInput = true }), new PointF(0, 100)),
                 new DocumentEdit.Place(new ObjectSource.Instance(new Shout { UserName = left, ClusterOutput = true }), new PointF(300, 0)),
                 new DocumentEdit.Place(new ObjectSource.Instance(new Shout { UserName = right, ClusterOutput = true }), new PointF(300, 100)))
-            from evaluated in Solutions.Evaluate(document, Map((input, Garden.ITreeFromList(Seq(1d)))))
+            from evaluated in Solutions.Evaluate(document, Map<string, ITree>((input, Garden.TreeFromList(Seq(1d)))))
             select evaluated.Report).Bracket());
         Assert.Equal(offending, Expect.FailedReason(result, reason).Subject);
     }
@@ -240,7 +240,7 @@ public sealed class DocumentsTests {
 
         static async Task<double> EvaluateAsync(Document document, double value) {
             (Map<string, ITree> outputs, SolutionReport report) = await RhinoHost.RunAsync(
-                Solutions.Evaluate(document, Map((nameof(Listen), Garden.ITreeFromList(Seq(value))))));
+                Solutions.Evaluate(document, Map<string, ITree>((nameof(Listen), Garden.TreeFromList(Seq(value))))));
             _ = report.Valid.ThrowIfFail();
             return Assert.IsType<double>(Assert.Single(outputs[nameof(Shout)].AllItems));
         }

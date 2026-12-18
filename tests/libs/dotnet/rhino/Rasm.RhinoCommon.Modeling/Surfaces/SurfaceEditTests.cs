@@ -18,8 +18,9 @@ public sealed class SurfaceEditTests {
         => Gen.Bool.Select(Gen.Int[35, 45]).SampleAsync(static async (alongU, step) => {
             double[] xs = [0d, 5d, 2d, 1d];
             double[] ys = [0d, 5d, 2d, 1d];
-            using NurbsSurface surface = Assert.IsType<NurbsSurface>(NurbsSurface.Create(
-                dimension: 3, isRational: false, order0: 2, order1: 2, xs.Length, ys.Length));
+            using NurbsSurface surface = NurbsSurface.Create(
+                dimension: 3, isRational: false, order0: 2, order1: 2, xs.Length, ys.Length);
+            Assert.NotNull(surface);
             Assert.True(surface.KnotsU.CreateUniformKnots(1d));
             Assert.True(surface.KnotsV.CreateUniformKnots(2d));
             Assert.True(surface.SetDomain(1, new Interval(20d, 26d)));
@@ -109,6 +110,7 @@ public sealed class SurfaceEditTests {
         Assert.True(upper.Disposed);
         Assert.False(sheet.Disposed);
         using AreaMassProperties area = AreaMassProperties.Compute(lower) ?? throw NotNullException.ForNullValue();
+        Assert.NotNull(area);
         Assert.Equal(15d, area.Area, ModelGrid.Model.Absolute);
     }
 }

@@ -26,6 +26,7 @@ public sealed class SectionTests {
     [Fact]
     public async Task ASectionMissKeepsItsSlotBetweenTwoCutsOfATranslatedBox() {
         using Brep box = new Box(new BoundingBox(0, 0, 4, 8, 6, 14)).ToBrep() ?? throw NotNullException.ForNullValue();
+        Assert.NotNull(box);
         SectionSubject subject = new SectionSubject.Shape(box) { Xform = Transform.Translation(17, -9, 10) };
         Seq<Plane> planes = Seq(21d, 8d, 17d).Map(static height => new Plane(new Point3d(0, 0, height), Vector3d.ZAxis));
         using SectionShapes result = await RhinoHost.RunAsync(new Section(new FrameArray.Through(planes)).Run(ModelGrid.Model, subject));
@@ -35,6 +36,7 @@ public sealed class SectionTests {
         Assert.All(Seq(0, 2), index => {
             Curve curve = Assert.Single(result.Cuts[index].Curves);
             using AreaMassProperties area = AreaMassProperties.Compute(curve) ?? throw NotNullException.ForNullValue();
+            Assert.NotNull(area);
             Assert.Equal(48d, area.Area, 28d * ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(21, -6, planes[index].OriginZ), area.Centroid, ModelGrid.Model.Absolute);
         });

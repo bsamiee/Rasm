@@ -11,7 +11,7 @@ using Xunit;
 namespace Rasm.Grasshopper.Tests.Components;
 
 internal sealed class SharedItem : IDefined<ObjectDefinition> {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+    static ObjectDefinition IDefined<ObjectDefinition>.Definition { get; } = new ComponentDefinition(
         new(0x2995d932, 0xfd55, 0x462e, 0x88, 0x59, 0xb8, 0xbc, 0x51, 0xc0, 0xab, 0x31),
         static (Once<int> value) => value.Value);
 }

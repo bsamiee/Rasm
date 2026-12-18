@@ -48,6 +48,7 @@ public sealed class MeshFieldTests {
     public Task HeightLevelsOfAFoldedMeshAreItsHorizontalPlaneSections()
         => Gen.Int[1, 4].Select(Gen.Int[0, 7], Gen.Bool, Gen.Bool).SampleAsync(static async (divisions, eighth, welded, topology) => {
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 12, 6, 8), divisions, divisions, divisions) ?? throw NotNullException.ForNullValue();
+            Assert.NotNull(mesh);
             mesh.Unweld(0.5d, modifyNormals: true);
             mesh.Vertices.CombineIdentical(ignoreNormals: welded, ignoreAdditional: welded);
             double level = eighth + 0.3;

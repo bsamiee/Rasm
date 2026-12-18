@@ -54,6 +54,7 @@ public sealed class ComponentIndicesTests {
     [InlineData(ComponentIndexType.SubdFace)]
     public void SubdivisionComponentIdsAreValidatedAgainstTopology(ComponentIndexType kind) {
         using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 2, 1, 1);
+        Assert.NotNull(mesh);
         using SubD? created = SubD.CreateFromMesh(mesh);
         SubD subd = Assert.IsType<SubD>(created);
         Seq<int> ids = kind switch {

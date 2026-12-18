@@ -13,6 +13,7 @@ public sealed class SurfacePointTests {
     public void AFaceCannotReportDraftFromASeedOutsideEitherParameterDomain()
         => Gen.Bool.Select(Gen.Bool, Gen.Int[1, 20]).Sample(static (alongU, before, offset) => {
             using Brep solid = new Box(new BoundingBox(-3, -1, 0, 7, 6, 4)).ToBrep() ?? throw NotNullException.ForNullValue();
+            Assert.NotNull(solid);
             BrepFace face = solid.Faces[0];
             Interval u = face.Domain(0);
             Interval v = face.Domain(1);

@@ -20,6 +20,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Analyzer Options">
-        <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)Rasm.RhinoCommon.globalconfig" />
+        <EditorConfigFiles Include="$(MSBuildThisFileDirectory)Rasm.RhinoCommon.globalconfig" />
     </ItemGroup>
 </Project>

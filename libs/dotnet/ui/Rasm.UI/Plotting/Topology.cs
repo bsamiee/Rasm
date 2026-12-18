@@ -421,24 +421,32 @@ public static class Hierarchies {
     }
 
     private static Seq<(Hierarchy Node, SKRect Rect)> Squarified(Hierarchy[] items, SKRect rect) {
-        double scale = (double)rect.Width * rect.Height / items.Sum(static item => (double)item.Weight);
-        double[] sums = [.. SuperEnumerable.Scan(items, 0d, (sum, item) => sum + item.Weight * scale)];
-        double Area(int from, int count) => sums[from + count] - sums[from];
+        double[] sums = [.. SuperEnumerable.Scan(items, 0d, static (sum, item) => sum + item.Weight)];
+        double Weight(int start, int count) => sums[start + count] - sums[start];
+
+        static SKRect Slice(SKRect bounds, PhysicalAxis axis, double low, double high) {
+            float Edge(double share) => (float)double.Lerp(axis.Of(bounds.Location), axis.End(bounds), share);
+            (float start, float end) = (Edge(low), Edge(high));
+            return axis.Map(horizontal: bounds with { Left = start, Right = end }, vertical: bounds with { Top = start, Bottom = end });
+        }
+
         return toSeq(LanguageExt.List.unfold((Start: 0, Space: rect), held =>
             from space in Some(held.Space)
             where held.Start < items.Length && space.Width > 0f && space.Height > 0f
             let along = space.Width >= space.Height ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical
-            let side = (double)along.Cross.Of(space.Size)
+            let remaining = sums[^1] - sums[held.Start]
+            let square = remaining * along.Cross.Of(space.Size) / along.Of(space.Size)
             let worst = fun((int count) => {
-                (double sum, double square) = (Area(held.Start, count), side * side);
-                return double.Max(square * Area(held.Start, 1) / (sum * sum), sum * sum / (square * Area(held.Start + count - 1, 1)));
+                double sum = Weight(held.Start, count);
+                return double.Max(square * items[held.Start].Weight / (sum * sum), sum * sum / (square * items[held.Start + count - 1].Weight));
             })
             let taken = Enumerable.Range(1, items.Length - held.Start).TakeWhile(count => count is 1 || worst(count) <= worst(count - 1)).Last()
-            let thickness = Area(held.Start, taken) / side
-            let strip = along.Spanned(space, along.Of(space.Location), (float)thickness)
-            select (toSeq(Enumerable.Range(0, taken)).Map(index => (items[held.Start + index], along.Cross.Spanned(strip,
-                along.Cross.Of(space.Location) + (float)(Area(held.Start, index) / thickness), (float)(Area(held.Start + index, 1) / thickness)))),
-                (held.Start + taken, along.Spanned(space, along.Of(space.Location) + (float)thickness, along.Of(space.Size) - (float)thickness))))).Flatten();
+            let weight = Weight(held.Start, taken)
+            let share = weight / remaining
+            let strip = Slice(space, along, 0d, share)
+            select (toSeq(Enumerable.Range(0, taken)).Map(index => (items[held.Start + index], Slice(strip, along.Cross,
+                Weight(held.Start, index) / weight, Weight(held.Start, index + 1) / weight))),
+                (held.Start + taken, Slice(space, along, share, 1d))))).Flatten();
     }
 
     private static SKRect Deflated(SKRect rect, float by) => SKRect.Inflate(rect, -float.Min(by, rect.Width / 2f), -float.Min(by, rect.Height / 2f));

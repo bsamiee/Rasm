@@ -16,6 +16,7 @@ public sealed class BrepEditTests {
     [Fact]
     public async Task ThreeSelectedFacesCannotFallBackToMergingTheEntireBrep() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
+        Assert.NotNull(box);
         BrepEdit.MergeCoplanar merge = new() { Faces = [0, 1, 2] };
         _ = await Expect.FailReasonAsync(merge.Run(ModelGrid.Model, box), RhinoReason.Mismatched);
     }
@@ -25,6 +26,7 @@ public sealed class BrepEditTests {
     [Fact]
     public async Task RemovingAnOuterLoopFailsAsMismatchedAtTheRequestedLoop() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep() ?? throw NotNullException.ForNullValue();
+        Assert.NotNull(box);
         int outer = box.Loops.First(static loop => loop.LoopType is BrepLoopType.Outer).LoopIndex;
         Fault<RhinoReason> fault = (await new BrepEdit.RemoveHoles { Loops = Some(Seq(outer)) }.Stepped(ModelGrid.Model).Run(box).RequireFailureAsync())
             .Single<Fault<RhinoReason>>();
@@ -43,6 +45,7 @@ public sealed class BrepEditTests {
         Assert.Equal(46d, filled.GetArea(), ModelGrid.Model.Absolute);
         BrepLoop remaining = Assert.Single(filled.Loops, static loop => loop.LoopType is BrepLoopType.Inner);
         using Curve outline = remaining.To3dCurve() ?? throw NotNullException.ForNullValue();
+        Assert.NotNull(outline);
         RhinoHost.PointsClose(new Point3d(5.5, 3, 0), outline.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
         Assert.Equal(40d, source.GetArea(), ModelGrid.Model.Absolute);
     }
@@ -54,6 +57,7 @@ public sealed class BrepEditTests {
         using PlaneSurface left = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using PlaneSurface right = new(Plane.WorldXY, new Interval(8, 16), new Interval(0, 6));
         using Brep pieces = left.ToBrep() ?? throw NotNullException.ForNullValue();
+        Assert.NotNull(pieces);
         using Brep neighbor = right.ToBrep();
         pieces.Append(neighbor);
         ILookup<double, int> vertical = pieces.Edges.Where(static edge => edge.PointAtStart.X == edge.PointAtEnd.X)
@@ -69,6 +73,7 @@ public sealed class BrepEditTests {
     public async Task EdgeReplacementWithADocumentGuideValidatesEdgesOnRhinosThread() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using Brep piece = surface.ToBrep() ?? throw NotNullException.ForNullValue();
+        Assert.NotNull(piece);
         using LineCurve line = new(Point3d.Origin, new Point3d(8, 0, 0));
         int absent = piece.Edges.Count;
         Fin<Shapes<Brep>> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
