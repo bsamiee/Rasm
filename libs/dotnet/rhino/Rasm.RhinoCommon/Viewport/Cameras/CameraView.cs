@@ -35,6 +35,21 @@ public sealed record FocalBlur(ViewInfoFocalBlurModes Mode, double Distance, dou
 public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixels, LengthUnit Unit) {
     public Option<FocalBlur> Blur { get; init; }
 
+    internal bool SameProjection(CameraView other)
+        => Pixels == other.Pixels && Unit == other.Unit && Blur == other.Blur
+        && Pose.Frame.EpsilonEquals(other.Pose.Frame, RhinoMath.ZeroTolerance)
+        && Pose.Target.EpsilonEquals(other.Pose.Target, RhinoMath.ZeroTolerance)
+        && Pose.Lens.Paired(other.Pose.Lens,
+            parallel: static (a, b) => Near(a.Extent, b.Extent),
+            perspective: static (a, b) => Near(a.Radians, b.Radians),
+            twoPoint: static (a, b) => Near(a.Radians, b.Radians) && a.Up.EpsilonEquals(b.Up, RhinoMath.ZeroTolerance)).IfNone(noneValue: false)
+        && Near(Window.Left, other.Window.Left) && Near(Window.Right, other.Window.Right)
+        && Near(Window.Bottom, other.Window.Bottom) && Near(Window.Top, other.Window.Top)
+        && Near(Window.Near, other.Window.Near) && Near(Window.Far, other.Window.Far);
+
+    private static bool Near(double left, double right)
+        => RhinoMath.EpsilonEquals(left, right, RhinoMath.ZeroTolerance * double.Max(1d, double.Max(double.Abs(left), double.Abs(right))));
+
     // --- [TRANSFORMS]
 
     public Fin<Transform> Map(CoordinateSystem source, CoordinateSystem destination)

@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.UI.Editing;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -23,18 +24,25 @@ public closed record CameraSource {
 
     public sealed record Rendered(Option<RenderView> View = default) : CameraSource;
 
-    public static HostEvent<CameraView> Live(RhinoDoc doc, ViewportTarget target)
-        => new HostEvent<CameraView>(nameof(Live), deliver =>
-            Viewports.Changed(doc).PerTurn().Within(_ =>
-                new Port(target).Read(doc).Bind(view => IO.lift(() => deliver(view)))
-                    | @catch(static error => error.Only(RhinoReason.Missing), static _ => unitIO)))
-            .Distinct(static _ => unit, static view => view);
+    public static StateReading<Option<(Guid Viewport, CameraView Camera)>> Live(RhinoDoc doc, ViewportTarget target) {
+        Atom<Option<(Guid Viewport, CameraView Camera)>> last = Atom(Option<(Guid Viewport, CameraView Camera)>.None);
+        IO<Option<(Guid Viewport, CameraView Camera)>> read = (Viewports.With(doc, target, row =>
+            Read(doc, row).Map(camera => Some((Viewport: row.Viewport.Id, Camera: camera))))
+            | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<(Guid Viewport, CameraView Camera)>.None)))
+            .Bind(next => last.SwapIO(prior => next.Exists(current => prior.Exists(previous =>
+                previous.Viewport == current.Viewport && previous.Camera.SameProjection(current.Camera))) ? prior : next)).OnMainThread;
+        return new(read, new HostEvent<Option<(Guid Viewport, CameraView Camera)>>(nameof(Live), deliver =>
+            Viewports.Changed(doc).PerTurn().Within(_ => read.Bind(view => IO.lift(() => deliver(view)))))
+            .Distinct(static _ => unit, static view => view).Signal().Feed);
+    }
+
+    private static IO<CameraView> Read(RhinoDoc doc, ViewportRef row)
+        => use(() => new ViewInfo(row.Viewport)).Bind(view =>
+            IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view)))));
 
     public IO<CameraView> Read(RhinoDoc doc)
         => (this switch {
-            Port { Target: var target } => Viewports.With(doc, target, row =>
-                use(() => new ViewInfo(row.Viewport)).Bind(view =>
-                    IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view)))))),
+            Port { Target: var target } => Viewports.With(doc, target, row => Read(doc, row)),
             Stored { View: var view } => IO.lift(() => Viewed(view, doc.ModelUnits)),
             Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits, None)),
             Named { View: var name } => NamedViews.Read(doc, name, view => IO.lift(Viewed(view, doc.ModelUnits))),

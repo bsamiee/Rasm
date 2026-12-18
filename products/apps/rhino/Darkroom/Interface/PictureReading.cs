@@ -90,7 +90,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<DarkroomView> view, IO<Seq<LookLibrary>> looks, PictureCache cache) {
         StateSource<EffectChain> stacks = StackEffect.Of<DarkroomEffect>(doc);
-        ViewportTarget.Active target = new();
+        StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, new ViewportTarget.Active());
         Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
         Ref<Option<Owned<DocumentMark>>> scene = Ref(Option<Owned<DocumentMark>>.None);
         Atom<long> revisions = Atom(0L);
@@ -159,15 +159,13 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 None: () => Scopes.Clear(scene).Map(static _ => Option<DocumentMark>.None))
             from stamp in sceneMark.Traverse(static mark => mark.Stamp).As()
             from tolerances in Tolerances.Read(doc)
-            from active in (from viewport in IO.lift(() => Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID))
-                            from camera in viewport.Traverse(_ => new CameraSource.Port(target).Read(doc)).As()
-                            select (Viewport: viewport, Camera: camera)).OnMainThread
+            from active in live.Read
             let result = picture.IfNone(static () => new PictureReading(None))
             from sheets in IO.lift(() => result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>())).OnMainThread
             select result with {
                 Sheets = sheets,
-                LiveCamera = active.Camera,
-                LiveViewport = active.Viewport,
+                LiveCamera = active.Map(static current => current.Camera),
+                LiveViewport = active.Map(static current => current.Viewport),
                 SceneStamp = stamp,
                 Tolerance = Some(tolerances),
                 Active = state.Filter(static item => item.State.Status is RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused),
@@ -180,7 +178,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source,
                 RenderJob.Changed.Feed, RenderingEvent.Events.Of<RenderingEvent.Cloned>().Signal().Feed,
                 RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal().Feed,
-                RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal().Feed, CameraSource.Live(doc, target).Signal().Feed));
+                RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal().Feed, live.Changed));
     }
 
     private sealed class Exposure(Guid id, int moment, Option<DateTime> written, Option<GradedFrame> frame, Option<GradedFrame> previous,
