@@ -61,7 +61,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
             from included in ChannelRequest.Include(doc, toSeq(GuideRole.Items).Map(static RenderChannel (role) => role.Channel))
             from stamp in DocumentEvents.Stamp(doc)
             from picture in scene.Run(doc, session =>
-                (from view in new CameraSource.Rendered().Read(doc)
+                (from view in session.Camera
                  from frame in use(GradedFrame.Open(new StackRun(Some(doc), EffectChain.Empty), session, view))
                  from saved in shots.MapM(entry => KeptFrames.Keep(entry.Id, 0, frame, 32, Some(stamp)))
                  select view).Bracket())
