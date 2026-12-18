@@ -138,8 +138,8 @@ extension ActionStep {
             let process = session.instance.process.pid
             let front = try ProcessSerial.frontPID
             let focusing =
-                !foreign && allowed.contains(.focused) && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) }
-                && (step.from == .focused || (step.from ?? .accessibility) == .accessibility && front != process)
+                !foreign && allowed.contains(.focused)
+                && (step.from == .focused || (step.from ?? .accessibility) == .accessibility && front != process && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) })
                 && (target.flatMap { number in windowRecords.first { row in row.id == number } ?? session.connection.window(id: number, reading: []) }?.isTransientSurface != true)
             let route: InputRoute =
                 switch (lifted, entry) {
@@ -194,12 +194,14 @@ extension ActionStep {
                 return Set(rows.lazy.filter { row in served.contains(row.owner) }.map(\.number))
             }
             let observing = environment.policy.observations
-            let drawing = readBack.is(\.change) && !barred && observing.contains(.pixels) ? pictured : nil
+            let drawing: Capture.Source? =
+                (readBack.is(\.change) || readBack.is(\.pixels)) && !barred && observing.contains(.pixels)
+                ? pictured.map(Capture.Source.element(ref:)) ?? target.window.map { number in .windows(numbers: [number]) } : nil
             let summoning = try readBack.is(\.change) && barred ? environment.policy.foreground.map { consent throws(AutomationError) in (listed: try hosted(), consent: consent) } : nil
             let posting = { () async throws(AutomationError) -> StepOutcome in
                 let delivery = try await environment.timeline(for: resolved, clickState: lifted?.clickState ?? 1, using: lifted?.release.stateID)
                 let partials = delivery.partials
-                let (shot, missed): ((ref: Int, first: CGImage, second: CGImage)?, [StepOutcome.Attempt]) =
+                let (shot, missed): ((source: Capture.Source, first: CGImage, second: CGImage)?, [StepOutcome.Attempt]) =
                     switch drawing {
                     case let drawing?:
                         switch await Result(catching: { () async throws(AutomationError) in (drawing, try await session.still(drawing), try await session.still(drawing)) }) {
@@ -240,7 +242,7 @@ extension ActionStep {
                 let valued: AsyncStream<Void>? =
                     switch readBack {
                     case .position: session.notices(of: .valueChanged)
-                    case .posting, .change, .value: nil
+                    case .posting, .change, .pixels, .value: nil
                     }
                 let focus: (ref: Int, events: AsyncStream<ApplicationSession.Message>, notices: AsyncStream<Void>)? =
                     switch lifted == nil ? prepared.planned.focusRef : nil {
@@ -387,7 +389,7 @@ extension ActionStep {
 
         private func confirm(
             _ readBack: ReadBack, through kind: InputRoute.Kind, seeing events: AsyncStream<ApplicationSession.Message>, valued: AsyncStream<Void>? = nil,
-            receipts: AsyncStream<ApplicationSession.EventReceipt>? = nil, shot: (ref: Int, first: CGImage, second: CGImage)? = nil,
+            receipts: AsyncStream<ApplicationSession.EventReceipt>? = nil, shot: (source: Capture.Source, first: CGImage, second: CGImage)? = nil,
             textCheck: (before: TextState, read: @Sendable () async -> TextState?)? = nil, proving: (userData: ClosedRange<Int64>, stateID: Int64)? = nil, received: @Sendable (Bool) -> Void = { _ in }
         ) async throws(AutomationError) -> StepOutcome {
             let clock = environment.clock
@@ -414,16 +416,18 @@ extension ActionStep {
                 case .failure(let failure) where failure.reason == .unansweredMayHaveRun: StepOutcome(proof: local, tried: [StepOutcome.Attempt(route: kind, failure: failure)])
                 case .failure(let failure): throw failure
                 }
-            case .change:
-                let found = try await settling(after: delivered) { limit async throws(AutomationError) in
-                    try await session.next(
-                        { (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock, within: limit)
-                }
-                let unseen: StepOutcome.Proof =
-                    switch await arrived() {
-                    case .success(true): .delivered
-                    case .success(false), .failure: .unanswered
+            case .change, .pixels:
+                let found: StepOutcome.Evidence? =
+                    switch readBack {
+                    case .change:
+                        try await settling(after: delivered) { limit async throws(AutomationError) in
+                            try await session.next(
+                                { (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock, within: limit)
+                        }
+                    case .posting, .pixels, .value, .position: nil
                     }
+                let arrival = await arrived()
+                let missing = StepOutcome(proof: .unanswered, tried: [StepOutcome.Attempt(route: kind, failure: arrival[case: \.failure] ?? .init(.noChangeSeen))])
                 let textChanged: Bool =
                     switch (found, textCheck) {
                     case (nil, let check?): (await check.read()).map { after in after != check.before } == true
@@ -433,12 +437,15 @@ extension ActionStep {
                 case (let evidence?, _, _): StepOutcome(proof: .change, evidence: evidence)
                 case (nil, true, _): StepOutcome(proof: .change, evidence: StepOutcome.Evidence(ref: target.control, change: .value))
                 case (nil, false, let shot?):
-                    switch await Result(catching: { () async throws(AutomationError) in try await drawn(shot) }) {
+                    switch await Result(catching: { () async throws(AutomationError) in
+                        try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(for: readBack.is(\.pixels) ? environment.policy.inputTiming.settle : .zero) }
+                        return try await drawn(shot)
+                    }) {
                     case .success(let evidence?): StepOutcome(proof: .change, evidence: evidence)
-                    case .success(nil): StepOutcome(proof: unseen)
-                    case .failure(let failure): StepOutcome(proof: unseen, tried: [StepOutcome.Attempt(route: kind, failure: failure)])
+                    case .success(nil): missing
+                    case .failure(let failure): StepOutcome(proof: .unanswered, tried: [StepOutcome.Attempt(route: kind, failure: failure)])
                     }
-                case (nil, false, nil): StepOutcome(proof: unseen)
+                case (nil, false, nil): missing
                 }
             case .value(let attribute, let before, let after, let masked):
                 let read = { @Sendable () async throws(AutomationError) -> AttributeValue.Scalar? in
@@ -516,10 +523,10 @@ extension ActionStep {
                 })
         }
 
-        private func drawn(_ shot: (ref: Int, first: CGImage, second: CGImage)) async throws(AutomationError) -> StepOutcome.Evidence? {
-            let image = try await session.still(shot.ref)
+        private func drawn(_ shot: (source: Capture.Source, first: CGImage, second: CGImage)) async throws(AutomationError) -> StepOutcome.Evidence? {
+            let image = try await session.still(shot.source)
             return try AutomationError.catching(as: AutomationError.Reason.init) { () throws(RenderingError) in try image.drew(after: shot.first, shot.second) }
-                ? StepOutcome.Evidence(ref: shot.ref, change: .drawn) : nil
+                ? StepOutcome.Evidence(ref: shot.source[case: \.element], change: .drawn) : nil
         }
     }
 }
@@ -778,7 +785,7 @@ extension ActionStep {
                     window: window,
                     plan: .posting(
                         route: route, inputs: [Input(contact: contact, path: samples, hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)],
-                        readBack: scrolled.position.isEmpty ? ReadBack(contact: contact, edges: edges) : .position(before: scrolled.position)), tried: tried)
+                        readBack: scrolled.position.isEmpty ? ReadBack(contact: contact, edges: edges, observing: policy.observations) : .position(before: scrolled.position)), tried: tried)
             case (_, nil): throw AutomationError(.absent)
             }
         return ReadyStep(planned: planned, landing: landing, resolution: resolution, revealed: reached.compactMap(\.scrolled).last, aimed: aimed)

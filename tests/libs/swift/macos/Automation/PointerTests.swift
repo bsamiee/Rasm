@@ -46,6 +46,12 @@ private let surfaces: [(surface: ActionStep.PressSurface, starts: Bool)] = [
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct PointerTests {
+    @Test(arguments: [false, true]) func observesHoverWhenPixelsAreRequested(_ pixels: Bool) {
+        let readBack = ActionStep.ReadBack(contact: .hover, edges: ActionStep.everyEdge, observing: pixels ? [.pixels] : [])
+        #expect(readBack.is(\.pixels) == pixels)
+        #expect(readBack.is(\.posting) == !pixels)
+    }
+
     @Test(arguments: dragCases) func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) async {
         let location = CGPoint(x: 120, y: 210)
         let controller = CursorController { frame in DesktopCursor(location: location, draggingFrame: frame) }

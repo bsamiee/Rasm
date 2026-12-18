@@ -132,9 +132,9 @@ public struct Capture: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    func still(_ ref: Int) async throws(AutomationError) -> CGImage {
+    func still(_ source: Capture.Source) async throws(AutomationError) -> CGImage {
         try await Capture.granted { () async throws(AutomationError) in
-            let plan = try (await capturePlan(.element(ref: ref), showing: hasOpenMenus()).first ?? .failure(.init(.absent))).get()
+            let plan = try (await capturePlan(source, showing: hasOpenMenus()).first ?? .failure(.init(.absent))).get()
             return try await plan.capture(longestSide: nil).image
         }
     }

@@ -435,13 +435,15 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     @CasePathable enum ReadBack {
         case posting
         case change
+        case pixels
         case value(attribute: NSAccessibility.Attribute, before: AttributeValue.Scalar?, after: AttributeValue.Scalar, masked: Bool = false)
         case position(before: [Double])
 
-        init(contact: Input.Contact, edges: Set<Edge>) {
+        init(contact: Input.Contact, edges: Set<Edge>, observing: Set<ActionPolicy.Observation> = []) {
             self =
                 switch contact {
                 case .button, .key, .text, .wheel: edges == ActionStep.everyEdge ? .change : .posting
+                case .hover where observing.contains(.pixels): .pixels
                 case .hover, .modifiers: .posting
                 }
         }

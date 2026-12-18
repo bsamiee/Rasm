@@ -160,7 +160,7 @@ extension InputRoute {
         }
         let beforeTransient: Set<CGWindowID>? = opened.map { _ in connection.transientWindows(of: receiver) }
         try AutomationError.checkCancellation()
-        let promoted: AutomationError? = opened.flatMap { activation in
+        let promoted: AutomationError? = target.activation.flatMap { activation in
             switch Result(catching: { () throws(AutomationError) -> AXError? in
                 try AXUIElementCreateApplication(receiver).elements(.windows).first { window in window.drawingWindowID == activation.window }.map { window throws(AutomationError) in
                     try window.becomeMain()
