@@ -39,7 +39,7 @@ Libraries have no entry file, no `.` entry, and no index module, and the manifes
 
 ## [04]-[MODULES]
 
-Modules are files holding one concept under one export:
+Modules hold one concept:
 - Concepts are a schema or class with operations as static members, a service with its layer, or a tagged union with its matcher
 - Operations with no owner type a consumer names (a workflow across types) take the operation's name as export and file
 - Companion type and value share one name, and one export serves both positions
@@ -47,7 +47,7 @@ Modules are files holding one concept under one export:
 - Package errors take `errors.ts`, one file name every package shares, in place of their export's name
 - Modules a host loads by default export (config files, host plugins, program handlers) export by default, every other module by name
 
-TypeScript forms of fake single exports:
+Keep related declarations together:
 
 | [INDEX] | [SMELL]                                                              | [REBUILD]                                                  |
 | :-----: | :------------------------------------------------------------------- | :--------------------------------------------------------- |

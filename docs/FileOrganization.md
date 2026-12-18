@@ -8,7 +8,7 @@ Guides name each level by their language's word, mapped to one shared term:
 
 | [INDEX] | [LANGUAGE] | [PACKAGE]                  | [MODULE]              | [ENTRY_FILE]                    | [EXPORT]                        |
 | :-----: | :--------- | :------------------------- | :-------------------- | :------------------------------ | :------------------------------ |
-|  [01]   | TypeScript | `pnpm` workspace member    | `.ts` file            | None, `exports` map             | Subpath's one export            |
+|  [01]   | TypeScript | `pnpm` workspace member    | `.ts` file            | None, `exports` map             | Subpath's named exports         |
 |  [02]   | Rust       | Cargo package of one crate | `.rs` file            | `lib.rs` or `main.rs`           | Root `pub use` item             |
 |  [03]   | Python     | `uv` workspace member      | `.py` file            | `__init__.py`                   | `__all__` name                  |
 |  [04]   | Swift      | Library target, one module | `.swift` file         | None                            | `public` declaration            |
@@ -116,7 +116,7 @@ Surface counts internal and external names, and each item has one name at one pu
 - Surface shrinks as logic rebuilds into fewer, deeper members, never as names nest under a wrapper
 - Variants of one concept are values one entry takes, in place of an export per variant
 
-Wrappers that pass a count of names and fail the concept are fake single exports:
+Names can share a module when they serve one concept:
 
 | [INDEX] | [SMELL]                                                           | [REBUILD]                                         |
 | :-----: | :---------------------------------------------------------------- | :------------------------------------------------ |

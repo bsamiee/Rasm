@@ -73,7 +73,7 @@ Command outputs read by their own rules:
 TypeScript states each domain concept once through algebraic classes, schemas, and expression combinators. Reductions collapse multi-export utility modules, `typeof` cascades, and branch chains into single declarations. Root compiler settings (`erasableSyntaxOnly`, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`) enforce erasable ESM output.
 
 [NAMES]:
-- Single export: export one primary class, service, schema, or namespace object per file, its operations as its members
+- Module exports: name the primary class, service, or schema and keep its companion declarations in the same file
 - Companion types: share one identifier between value and type (`class X extends Schema.Opaque<X>()(…) {}`, `export { X }`)
 - Zero aliasing: omit `import`/`export { X as Y }`, `import * as`, `export *`, and destructure renames (`{ root: cwd }`)
 - Literal ownership: define finite string unions once through `Schema.Literals`, reusing `.literals` for config and ordering

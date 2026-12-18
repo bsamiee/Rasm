@@ -94,8 +94,8 @@ Rust takes these forms:
 
 ## [08]-[TYPESCRIPT]
 
-TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `taraz/error-class-name`, `taraz/single-export`):
-- `kebab-case` file names, one export per module, no `index.ts`, and `errors.ts` exporting `*Error` names
+TypeScript takes these forms, enforced by `oxlint` (`unicorn/filename-case`, `taraz/error-class-name`):
+- `kebab-case` file names, no `index.ts`, and `errors.ts` exporting `*Error` names
 - `PascalCase`: types, interfaces, classes, merged type/value `Schema` structs and `Context.Service` declarations (`RenderQueue`)
 - `camelCase`: functions, methods, properties, parameters, and locals (`sampleCount`)
 - `UPPER_SNAKE_CASE`: module-scope literal constants (`MAX_SAMPLES`)

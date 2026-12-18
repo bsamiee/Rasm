@@ -348,7 +348,6 @@ export default defineConfig({
                 'unicorn/prefer-string-replace-all': 'off',
             },
         },
-        { files: ['**/version-actions.ts'], rules: { 'taraz/single-export': 'off' } },
         { files: ['**/*.worker.ts'], rules: { 'taraz/no-reexport': 'off', 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'taraz/no-reexport': 'off' } },
         { files: ['**/*.test-d.ts'], rules: { 'typescript/ban-ts-comment': ['error', { 'ts-expect-error': false }] } },
