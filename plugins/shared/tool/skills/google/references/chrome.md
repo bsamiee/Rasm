@@ -1,26 +1,24 @@
 # [CHROME]
 
-Covers the owner's signed-in Chrome through CLI `chrome-devtools`, web and `chrome://` pages alike.
+Covers web and `chrome://` pages in a running Chrome session through `chrome-devtools`.
 
 ## [01]-[CONNECTION]
 
-One `chrome-devtools` daemon per user attaches to running Chrome, and every Claude Code and Codex session shares it through `/tmp/chrome-devtools-mcp-<uid>/server.sock`:
+For work that needs an existing sign-in or browser setting, use `chrome-devtools status` to find an attached daemon. Start in attach mode when Chrome is already running with remote debugging enabled:
 
 ```bash
-pgrep -xq 'Google Chrome' || open -g -a 'Google Chrome'
-chrome-devtools status | rg -q -- --auto-connect || chrome-devtools start --autoConnect --categoryExtensions --experimentalIncludeAllPages \
-    --experimentalDevtools --filesystemRoot=/
+chrome-devtools start --autoConnect --categoryExtensions
 ```
 
-- Commands with no daemon running start one with default flags on a scratch headless Chrome, so the lines above run before a session's first command
+- Use a disposable browser profile for tests and demos. Run headless for web workflows and use a graphical test runner for window behavior
 - Pages keep the owner's sign-ins, extensions, and settings, and `--output-format json` prints each result as JSON
-- Chrome asks the owner to Allow each new CDP connection and remembers no answer, so `start` runs only when `status` prints no `--auto-connect`
-- Connections end when the daemon stops, Chrome quits, or `restartBrowser()` runs, and a new one takes the lines above and an Allow
+- Chrome can display a permission prompt when a daemon first connects. Reuse an established connection for the same browser session
+- Connections end when the daemon stops, Chrome quits, or `restartBrowser()` runs. Reattach after confirming the same browser session is available
 
 ## [02]-[PAGES]
 
-Page commands take `pageId` from `list_pages`, which lists every page the daemon holds:
-- `new_page <url> --background` opens a tab behind the owner's work, and `close_page <pageId>` closes each tab a session opened before it ends
+Page commands take `pageId` from `list_pages`. Use the existing task tab for signed-in work:
+- In a disposable browser, `new_page <url> --background` creates a test tab. Close it with `close_page <pageId>`
 - `take_snapshot <pageId>` prints element `uid`s that `click <pageId> <uid>`, `fill`, `hover`, and `evaluate_script --args` take
 - `evaluate_script '<source>' --pageId <pageId>` takes `async () => ...` source and returns JSON values
 - `navigate_page` and `new_page` refuse `chrome:` URLs other than `chrome://newtab` and `chrome://inspect`
@@ -31,34 +29,7 @@ Page commands take `pageId` from `list_pages`, which lists every page the daemon
 
 ## [03]-[CHROME_PAGES]
 
-Extensions, Claude in Chrome included, cannot reach `chrome://` pages in Google Chrome, and a DevTools window inspecting a tab navigates and evaluates there with no URL check:
-1. `new_page 'about:blank#<task>' --background` opens the tab to drive
-2. `new_page 'chrome://inspect/#other' --background` opens the target list
-3. `evaluate_script` on `chrome://inspect` presses action `inspect` of the row naming `about:blank#<task>`, which opens a DevTools window
-4. `list_pages` prints each DevTools window as a `devtools://` page, where `evaluate_script` drives the tab
-5. `close_page` closes DevTools page, inspect tab, and driven tab once work ends
-
-Step 3 matches the row by its URL:
-
-```js
-() => [...document.querySelectorAll(".row")]
-    .find((row) => row.querySelector(".url")?.textContent.startsWith("about:blank#<task>"))
-    ?.querySelector(".action")
-    ?.click()
-```
-
-Step 4 navigates the tab to `chrome://<page>`, then evaluates `<expression>` in it:
-
-```js
-async () => {
-    const target = (await import("./core/sdk/sdk.js")).TargetManager.TargetManager.instance().primaryPageTarget();
-    await target.pageAgent().invoke_navigate({ url: "chrome://<page>" });
-    const { result, exceptionDetails } = await target.runtimeAgent().invoke_evaluate({ expression: "<expression>", returnByValue: true, awaitPromise: true });
-    return exceptionDetails ?? result.value;
-}
-```
-
-When DevTools leaves its page blank, `evaluate_script` removes class `__web-inspector-hide-shortcut__` from `<body>`.
+Use Chrome's own settings and extension controls for privileged pages. Inspect page internals in DevTools on a disposable profile when debugging browser behavior.
 
 ## [04]-[SETTINGS]
 

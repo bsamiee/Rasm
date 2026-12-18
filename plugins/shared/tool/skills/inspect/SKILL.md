@@ -63,6 +63,7 @@ Evidence counts for its own tier alone:
 - Description strings beside a flag -> read its tier or value from code, never from its description
 - Analogy across hosts, versions, or ports -> confirm each host and build on its own
 - Shell reproduction of an app failure -> run it from the failing process, as privacy grants charge a shell run to the terminal
+- Input receipt from a process -> read the affected value or window to establish the effect
 - Error swallowed by project code -> recover the raw OS code before forming a cause
 - Web, forum, and research-agent claims -> treat as leads until an installed file or live read agrees
 
@@ -74,7 +75,7 @@ Reads that change host state take their safe form:
 | :-----: | :------------------------------------ | :---------------------------------------------------------------------- |
 |  [01]   | Dictionary read (`sdef`, `osascript`) | `Info.plist` key `OSAScriptingDefinitionIsDynamic`, then a disk `.sdef` |
 |  [02]   | Tokens or paths guessed at a server   | Port per pid from `lsof`, auth and paths from tier 5 or 8               |
-|  [03]   | Relaunch to retest                    | Probe naming its hypothesis and readback before launch                  |
+|  [03]   | Relaunch to retest                    | Fixture document or isolated profile, with an observable result         |
 |  [04]   | Extraction into working folder        | Scratch folder as working directory                                     |
 |  [05]   | Code against an unproven route        | Probe proving the route before any library or product code              |
 

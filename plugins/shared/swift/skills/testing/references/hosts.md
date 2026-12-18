@@ -14,7 +14,7 @@ Choose the smallest host that exposes the behavior under test. A macOS package t
 - Pass metadata as values because `Bundle.main` identifies the host. Load package fixtures through `Bundle.module`
 - Test notification or Keychain integration in a signed host. Pass a fixture sender or store when testing client decisions
 - Set a fixture identifier and service endpoints before launch. The app uses the identifier to create case data in its own container
-- Drive window and input decisions with fixture records, substituting only the adapter that reads or mutates the login session
+- Use fixture records and a recording event transport. Check the input target and resulting state separately from delivery
 - Run the OS contract in a dedicated macOS runner. Offscreen windows and child processes still use their login session
 
 ## [02]-[VIEWS]
@@ -48,7 +48,7 @@ Test view state without a window. To exercise AppKit dispatch in the dedicated t
 |  [06]   | Accessibility labels, identifiers, actions | `XCUIApplication` in a UI testing bundle                             |
 
 - Windows never ordered in drop mouse events with no report, so a test that a disabled button does nothing passes there for every button
-- Use the launched app's exported accessibility tree for a test of accessibility labels, identifiers, or actions
+- Use the fixture app's exported accessibility tree to check labels and identifiers. After an action, read the resulting value or UI from the same app
 - Work a view starts in `.task` is awaited through its dependency or model, as the view gives a test nothing to await
 
 ## [03]-[GRANTS]

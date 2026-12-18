@@ -1,6 +1,6 @@
 # [AUTOMATION]
 
-Rasad and Atelier let agents drive Mac applications in the background, without taking focus from the person.
+Rasad and Atelier read and drive macOS applications through Accessibility actions, application scripting, and process-targeted input.
 
 ## [01]-[PARTS]
 
@@ -182,11 +182,12 @@ Dialogs in an attached application other than the target name `applications open
 
 ## [08]-[STEPS]
 
-`act` delivers each step once, to the target where it stands behind other applications:
-- Pointer and key input posts to the target's process on one route, leaving the pointer and the front application as the person has them
-- Steps without proof answer `noChangeSeen` or `unansweredMayHaveRun` and are never delivered again, as missing proof leaves delivery unknown
-- Pixel coordinates target a point in the window. Element references can invoke Accessibility actions directly
-- `accepted` reports action acceptance. `delivered` confirms process receipt. `change` records an observed interface change
+`act` sends a step to the selected application and returns the evidence it received:
+- Choose the element's Accessibility action when available. For canvas input, capture the window with `view` and pass its window number as `in`
+- Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
+- `observe: ["pixels"]` checks for a drawing change in the element or window when visual feedback is the expected effect
+- `accepted` records action acknowledgement. `posted` records the send and `delivered` confirms process receipt
+- `change` and `value` report an observed result. Read the affected window or value when dispatch stops at `unanswered` or `unansweredMayHaveRun`
 - `activate` brings an application forward. Observing `foreground` does so for the action and restores the previous front application
 
 Input can stop before delivery when it would interfere with another action.
