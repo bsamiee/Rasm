@@ -61,8 +61,8 @@ public static class RhinoQuantities {
         internal Option<string> Symbol(LengthUnit length)
             => notation switch {
                 Notation.Spatial { Power: >= 1 and <= 3 and var power } when !LengthUnit.IsNone(in length) => Conversions.Present(length.DisplaySymbol).Map(symbol => power switch {
-                    2 => string.Concat(symbol, "²"),
-                    3 => string.Concat(symbol, "³"),
+                    2 => $"{symbol}²",
+                    3 => $"{symbol}³",
                     _ => symbol,
                 }),
                 Notation.Angle { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),

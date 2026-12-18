@@ -112,7 +112,7 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
            from accepted in StockDialog.Answered(() => {
                Notation notation = scale.Notation;
                double start = notation.Shown(Initial.Bind(Domain.Number).IfNone(() => double.Clamp(0d, scale.Low, scale.High)), length);
-               string caption = notation.Symbol(length).Fold(Said, static (message, label) => string.Concat(message, " (", label, ")"));
+               string caption = notation.Symbol(length).Fold(Said, static (message, label) => $"{message} ({label})");
                return Dialogs.ShowNumberBox(Title.Local, caption, ref start, notation.Shown(scale.Low, length), notation.Shown(scale.High, length))
                    ? Some(notation.Based(start, length))
                    : None;
