@@ -195,8 +195,10 @@ internal closed record FrameRatio {
     public static FrameRatio Square { get; } = new Proportion(1, 1);
 
     public static Seq<RenderSize.Fixed> Presets(double aspect)
-        => Seq(2160, 4320, 5760).Map(width => new RenderSize.Fixed(
-            new Size(width, int.Max(1, int.CreateSaturating(double.Round(width / aspect, MidpointRounding.AwayFromZero))))));
+        => Seq(2160, 4320, 5760).Map(width => new RenderSize.Fixed(Extent(width, aspect)));
+
+    public static Size Extent(int width, double aspect)
+        => new(width, int.Max(1, int.CreateSaturating(double.Round(width / aspect, MidpointRounding.AwayFromZero))));
 
     public static RegionInfo RegionOf(CultureInfo culture) => culture.IsNeutralCulture || culture.Equals(CultureInfo.InvariantCulture) ? RegionInfo.CurrentRegion : new(culture.Name);
 
@@ -212,6 +214,9 @@ internal closed record FrameRatio {
             Proportion ratio => Factor.Validated((float)ratio.Wide / ratio.Tall).ToOption(),
             Paper { Pixels: var pixels } => Factor.Validated((float)pixels.Width / pixels.Height).ToOption(),
         };
+
+    public double AspectAt(Size view)
+        => Aspect.Map(static factor => (double)(float)factor).IfNone(() => view is { Width: > 0, Height: > 0 } ? (double)view.Width / view.Height : 1d);
 
     public Option<UnitRect> Area(Size view)
         => Aspect.Filter(_ => view is { Width: > 0, Height: > 0 })

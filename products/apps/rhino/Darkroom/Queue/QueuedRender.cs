@@ -78,9 +78,10 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
         => new() {
             View = Some(View),
             Size = Some(Size),
-            Start = Region switch {
-                RenderRegion.Full => new RenderStart.Full(),
-                RenderRegion.Action or RenderRegion.Title or RenderRegion.Share or RenderRegion.Pixels => new RenderStart.Region(View.Target, Region),
+            Start = (Region, Size) switch {
+                (RenderRegion.Full, _) => new RenderStart.Full(),
+                (RenderRegion.Share crop, RenderSize.Fixed) => new RenderStart.Region(View.Target, crop, RegionOutput.Enlarged),
+                (RenderRegion.Action or RenderRegion.Title or RenderRegion.Share or RenderRegion.Pixels, _) => new RenderStart.Region(View.Target, Region),
             },
             Overscan = Overscan,
             Settings = [ChannelRequest.Including(toSeq(GuideRole.Items).Map<RenderChannel>(static role => role.Channel))],

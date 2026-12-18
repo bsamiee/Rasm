@@ -22,6 +22,7 @@ using Rasm.UI.Styling;
 using Rhino;
 using Rhino.Display;
 using Rhino.Render;
+using Rhino.UI;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -117,7 +118,7 @@ internal static class DarkroomPanes {
         }) {
         Tier = Tier.Tag,
         Shown = static (room, session) => session.Panel != PanelState.Closed && !session.Hidden
-            && (room.CanPreview || room.View.Plain || room.StoppedBanner || (room.Run.Running && room.Now.Frames > 1)),
+            && (room.View.Held<PictureTool.Frame>().IsSome || room.CanPreview || room.View.Plain || room.StoppedBanner || (room.Run.Running && room.Now.Frames > 1)),
     };
 
     public static Pane<DarkroomState> Focus { get; } = new(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
@@ -247,6 +248,26 @@ internal static class DarkroomPanes {
     private static Option<string> ViewportNote(DarkroomState room, Option<Key> pointed, CultureInfo culture) {
         Option<Key> hover = pointed.Filter(_ => room.CanPreview);
         return room.View switch {
+            _ when room.View.Held<PictureTool.Frame>().IsSome => room.Picture.Frame.Map(frame => {
+                using RenderSettings settings = room.Document.RenderSettings;
+                using SafeFrame safe = settings.SafeFrame;
+                QueuedRender entry = room.Now;
+                System.Drawing.Size view = room.Picture.LiveCamera.Map(static camera => camera.Pixels).IfNone(frame.Camera.Pixels);
+                System.Drawing.Size pixels = entry.Size switch {
+                    RenderSize.Fixed { Pixels: var fixedSize } => fixedSize,
+                    RenderSize.Viewport => entry.Region.Of(view, safe).Map(static area => area.Size).IfFail(view),
+                };
+                (double density, UnitSystem unit) = entry.Size is RenderSize.Fixed fixedPrint
+                    ? fixedPrint.Print.IfNone((settings.ImageDpi, settings.ImageUnitSystem))
+                    : (settings.ImageDpi, settings.ImageUnitSystem);
+                double scale = unit is UnitSystem.None or UnitSystem.Unset or UnitSystem.CustomUnits ? 0d : RhinoMath.UnitScale(UnitSystem.Inches, unit);
+                return density is > 0d and < double.PositiveInfinity && scale is > 0d and < double.PositiveInfinity
+                    ? DarkroomWords.Write(culture, "Frame.PrintTag", ("w", pixels.Width), ("h", pixels.Height),
+                        ("printW", (pixels.Width * scale / density).ToString("0.0##", culture)),
+                        ("printH", (pixels.Height * scale / density).ToString("0.0##", culture)),
+                        ("unit", Localization.UnitSystemName(unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", density))
+                    : DarkroomWords.Write(culture, "Frame.Pixels", ("w", pixels.Width), ("h", pixels.Height));
+            }),
             _ when room.View.Plain || hover == Some(EffectRows.RenderSourceKey)
                 => Some(DarkroomWords.Write(culture, "Picture.AsRhinoMadeIt")),
             _ when room.StoppedBanner => room.Picture.Stopped.Map(stopped => DarkroomWords.Write(culture,
@@ -466,30 +487,41 @@ internal static class DarkroomPanes {
                 FrameRatio.Proportion { Wide: var wide, Tall: var tall } => DarkroomWords.Write(culture, "Frame.Ratio", ("wide", wide), ("tall", tall)),
                 FrameRatio.Paper { Size.Name: var name } => DarkroomWords.Write(culture, "Views.PaperSize", ("sheet", name)),
             };
-        double aspect = frame.Ratio.Aspect.Map(static factor => (double)(float)factor)
-            .IfNone(() => room.Picture.Frame.Map(static picture => picture.Camera.Window.Aspect).IfNone(1d));
+        System.Drawing.Size view = room.Picture.Frame.Map(static picture => picture.Camera.Pixels).IfNone(System.Drawing.Size.Empty);
+        RenderSize chosen = room.Now.Size;
+        Option<(double Density, UnitSystem Unit)> print = chosen is RenderSize.Fixed fixedSize ? fixedSize.Print : None;
+        double aspect = frame.Ratio.AspectAt(view);
+        IO<Unit> Choose(DarkroomState held, FrameRatio ratio)
+            => (ratio, held.Now.Size) switch {
+                (FrameRatio.Paper paper, _) => Sized(held, paper.RenderSize, culture),
+                (_, RenderSize.Fixed current) => Sized(held, current with { Pixels = FrameRatio.Extent(current.Pixels.Width, ratio.AspectAt(view)) }, culture),
+                (_, RenderSize.Viewport) => unitIO,
+            }
+                >> DarkroomState.Write(held.Document, draft => (held with { View = draft }).Tooled(Some<PictureTool>(frame with { Ratio = ratio })).View);
         Seq<Row<DarkroomState>> sizes = FrameRatio.Presets(aspect).Map<Row<DarkroomState>>(preset =>
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Frame.Width", ("width", preset.Pixels.Width)), held => Sized(held, preset, culture)));
-        Seq<Row<DarkroomState>> sheets = papers.Map<Row<DarkroomState>>(paper => Row.Run<DarkroomState>(Name(paper), held =>
-            Sized(held, paper.RenderSize, culture) >> DarkroomState.Write(held.Document, view =>
-                (held with { View = view }).Tooled(Some<PictureTool>(frame with { Ratio = paper })).View)) with {
-            Emphasis = frame.Ratio == paper ? Emphasis.Primary : Emphasis.Standard,
+            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Frame.Width", ("width", preset.Pixels.Width)), held => Sized(held, preset with { Print = print }, culture)) with {
+                Emphasis = chosen is RenderSize.Fixed current && current.Pixels == preset.Pixels ? Emphasis.Primary : Emphasis.Standard,
+            });
+        Seq<Row<DarkroomState>> sheets = papers.Map<Row<DarkroomState>>(paper => Row.Run<DarkroomState>(Name(paper), held => Choose(held, paper)) with {
+            Emphasis = frame.Ratio == paper && chosen == paper.RenderSize ? Emphasis.Primary : Emphasis.Standard,
         });
         Display<DarkroomState> MenuFor(string label, Seq<Row<DarkroomState>> choices)
             => Row.Show<DarkroomState>(label, _ => new View.Opening(
                 new View.Layers(new View.Text(label)) { Style = new(StyleRole.Button), Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton } },
                 new Lazy<View>(() => new Menu<DarkroomState>(choices, state))) { Side = UnitPoint.Top });
-        string size = room.Now.Size is RenderSize.Fixed fixedSize
-            ? DarkroomWords.Write(culture, "Frame.Width", ("width", fixedSize.Pixels.Width))
+        string size = chosen is RenderSize.Fixed selected
+            ? DarkroomWords.Write(culture, "Frame.Width", ("width", selected.Pixels.Width))
             : DarkroomWords.Write(culture, "Frame.Size");
         return [
             Said(DarkroomWords.Write(culture, "Pill.Frame")),
-            .. ratios.Map<Row<DarkroomState>>(ratio => Row.Change<DarkroomState>(Name(ratio),
-                held => held.Tooled(Some<PictureTool>(frame with { Ratio = ratio }))) with {
+            .. ratios.Map<Row<DarkroomState>>(ratio => Row.Run<DarkroomState>(Name(ratio), held => Choose(held, ratio)) with {
                 Emphasis = ratio == frame.Ratio ? Emphasis.Primary : Emphasis.Standard,
             }),
             MenuFor(frame.Ratio is FrameRatio.Paper sheet ? Name(sheet) : DarkroomWords.Write(culture, "Frame.Paper"), sheets),
-            MenuFor(size, sizes + sheets),
+            MenuFor(size, Seq<Row<DarkroomState>>(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Frame.ViewportSize"),
+                held => Sized(held, new RenderSize.Viewport(), culture)) with {
+                Emphasis = chosen is RenderSize.Viewport ? Emphasis.Primary : Emphasis.Standard,
+            }) + sizes + sheets),
             Row.Change<DarkroomState>(safe, held => held.Tooled(Some<PictureTool>(frame with { SafeFrames = !frame.SafeFrames }))) with {
                 Emphasis = frame.SafeFrames ? Emphasis.Primary : Emphasis.Standard,
             },
@@ -497,13 +529,15 @@ internal static class DarkroomPanes {
         ];
     }
 
-    private static IO<Unit> Sized(DarkroomState room, RenderSize.Fixed size, CultureInfo culture)
-        => room.Chosen.Match(
+    private static IO<Unit> Sized(DarkroomState room, RenderSize size, CultureInfo culture)
+        => unless(room.Now.Size == size, room.Chosen.Match(
             Some: entry => RenderQueue.Of(room.Document).Write(new Commit<RenderQueue>(
-                DarkroomWords.Write(culture, "Undo.View.Size", ("view", entry.Label), ("size", DarkroomWords.Write(culture,
-                    "Views.PixelSize", ("w", size.Pixels.Width), ("h", size.Pixels.Height)))),
+                DarkroomWords.Write(culture, "Undo.View.Size", ("view", entry.Label), ("size", size switch {
+                    RenderSize.Fixed { Pixels: var pixels } => DarkroomWords.Write(culture, "Views.PixelSize", ("w", pixels.Width), ("h", pixels.Height)),
+                    RenderSize.Viewport => DarkroomWords.Write(culture, "Frame.ViewportSize"),
+                })),
                 queue => queue.Replaced(entry with { Size = size }))),
-            None: () => DarkroomState.Write(room.Document, view => view with { Size = Some<RenderSize>(size) }));
+            None: () => DarkroomState.Write(room.Document, view => view with { Size = Some(size) }))).As();
 
     private static Seq<Row<DarkroomState>> Changes(DarkroomState room, CultureInfo culture) {
         Option<NodaTime.Duration> total = room.Run.Time(room.Now);

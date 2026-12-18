@@ -247,10 +247,6 @@ internal static class DarkroomModel {
         Vector2 high = area.High.Vector;
         Point3d Point(double x, double y) => sheet.PointAt(x, 1d - y);
         Primitive.Path Box(double x, double y, double right, double bottom) => new(Point(x, y), Point(right, y), Point(right, bottom), Point(x, bottom)) { Closed = true };
-        Widget mask = new(new WidgetPart(
-            Box(0d, 0d, 1d, low.Y), Box(0d, high.Y, 1d, 1d), Box(0d, low.Y, low.X, high.Y), Box(high.X, low.Y, 1d, high.Y)) {
-            Style = new WidgetStyle { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv(0d, 0d, 0d, 0.58d)), Stroke = Some(s_clear) },
-        });
         Widget grid = new(Seq(1d / 3d, 2d / 3d).Map(step => {
             double x = double.Lerp(low.X, high.X, step);
             double y = double.Lerp(low.Y, high.Y, step);
@@ -259,14 +255,14 @@ internal static class DarkroomModel {
             };
         }));
         using RenderSettings settings = room.Document.RenderSettings;
-        using SafeFrame safe = settings.SafeFrame;
+        using SafeFrame configured = settings.SafeFrame;
+        using SafeFrame safe = new(configured) { Enabled = true, ActionFrameOn = true, TitleFrameOn = true };
         Widget guides = new(Seq<RenderRegion>(new RenderRegion.Action(), new RenderRegion.Title()).Filter(_ => tool.SafeFrames)
             .Choose(region => region.Of(camera.Pixels, safe).ToOption()).Map(rect => new WidgetPart(Box(
                 double.Lerp(low.X, high.X, (double)rect.Left / camera.Pixels.Width), double.Lerp(low.Y, high.Y, (double)rect.Top / camera.Pixels.Height),
                 double.Lerp(low.X, high.X, (double)rect.Right / camera.Pixels.Width), double.Lerp(low.Y, high.Y, (double)rect.Bottom / camera.Pixels.Height))) {
                 Role = WidgetRole.Guide,
             }));
-        Widget tag = tool.Ratio is FrameRatio.Paper paper ? Paper(paper) : Widget.Empty;
         Bound<UnitRect> crop = room.Of(Property.Of(static (DarkroomState state) => state.View.Region)
             .Mapped(value => value.IfNone(bounds), static value => Some(value)));
         Bound<UnitPoint> position = crop.Focused(static rect => Some(UnitPoint.Clamped((rect.Low.Vector + rect.High.Vector) / 2f)), static (rect, center) => {
@@ -279,18 +275,13 @@ internal static class DarkroomModel {
             Input = sheet.Point(position).Grip.Input,
         };
         Bound<UnitRect> corners = crop.Focused(static rect => Some(rect), (prior, moved) => tool.Ratio.Resized(prior, moved, camera.Pixels));
-        return mask + grid + guides + pan + Corners(sheet, area, 24d) + sheet.Area(corners) + tag;
-
-        Widget Paper(FrameRatio.Paper paper) {
-            (UnitsNet.Length wide, UnitsNet.Length tall) = paper.Orientation.Extent(paper.Size);
-            (double printW, double printH, UnitsNet.Units.LengthUnit unit) = paper.Metric
-                ? (wide.Centimeters.ToDouble(), tall.Centimeters.ToDouble(), UnitsNet.Units.LengthUnit.Centimeter)
-                : (wide.Inches.ToDouble(), tall.Inches.ToDouble(), UnitsNet.Units.LengthUnit.Inch);
-            string label = DarkroomWords.Write(LocalText.Culture, "Frame.PrintTag",
-                ("w", paper.Pixels.Width), ("h", paper.Pixels.Height), ("printW", printW), ("printH", printH),
-                ("unit", UnitsNet.Length.GetAbbreviation(unit, LocalText.Culture)), ("dpi", paper.Dpi));
-            return new WidgetPart(new Primitive.Label(label, Point((low.X + high.X) / 2d, low.Y))) { Role = WidgetRole.Tile };
-        }
+        Widget mask = new(new WidgetPart(
+            Box(0d, 0d, 1d, low.Y), Box(0d, high.Y, 1d, 1d), Box(0d, low.Y, low.X, high.Y), Box(high.X, low.Y, 1d, high.Y)) {
+            Style = new WidgetStyle { Fill = Some<WidgetPaint>(new WidgetPaint.Hsv(0d, 0d, 0d, 0.58d)), Stroke = Some(s_clear) },
+        });
+        return tool.Ratio is FrameRatio.Whole
+            ? grid + guides
+            : mask + grid + guides + pan + Corners(sheet, area, 24d) + sheet.Area(corners);
     }
 
     private static Widget Corners(Rectangle3d sheet, UnitRect area, double length)
