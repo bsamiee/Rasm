@@ -67,7 +67,13 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& re
     const bool filled = visible(fill_color);
     const std::array layers{
         Layer{.border = halo, .breadth = width + (2.0F * halo_width), .outset = outset + halo_width, .face = ON_Color::UnsetColor, .shown = visible(halo) && halo_width > 0.0F},
-        Layer{.border = stroke, .breadth = stroked ? width : 0.0F, .outset = outset, .face = filled ? fill_color : ON_Color::UnsetColor, .shown = stroked || filled}
+        Layer{
+            .border = stroked ? stroke : ON_Color::UnsetColor,
+            .breadth = stroked ? width : 0.0F,
+            .outset = outset,
+            .face = filled ? fill_color : ON_Color::UnsetColor,
+            .shown = stroked || filled
+        }
     };
     std::ranges::for_each(layers | std::views::filter(&Layer::shown), [&](const Layer& layer) {
         const auto radius = [&](std::size_t corner) { return std::max(0.0F, static_cast<float>(look.corners[corner] * look.dpi) + layer.outset); };
@@ -242,8 +248,9 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& r
 }
 
 auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::optional<viewport::Displays&> drawings) -> void {
+    const auto fill = painted(look.fill, look.opacity);
     const rhino_shadow& shadow = look.row.get().shadow;
-    const auto cast = [&](viewport::Displays& held) {
+    const auto cast = [&](viewport::Displays& held) -> std::optional<values::Rhino_error> {
         const double blur = shadow.blur * look.dpi;
         const ON_2dVector offset = std::bit_cast<ON_2dVector>(shadow.offset) * look.dpi;
         const auto spread = static_cast<float>(blur);
@@ -251,16 +258,13 @@ auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Loo
         const ON_4fRect thrown{ON_2fPoint{box.left - spread, box.top - spread} + moved, ON_2fPoint{box.right + spread, box.bottom + spread} + moved};
         const ON_4iRect pixels = pixels_of(thrown);
         const double corner = std::ranges::max(look.corners) * look.dpi;
-        return viewport::draw_framed(
+        const auto result = viewport::draw_framed(
             held, pipeline, shadow.image, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()}, static_cast<int>(std::ceil(blur + corner)));
-    };
-    const auto refusal = shadow.image.pool != 0U ? drawings.and_then([&](viewport::Displays& held) {
-        const auto result = cast(held);
         return result ? std::nullopt : std::optional{result.error()};
-    })
-                                                 : std::nullopt;
+    };
+    const auto refusal = (fill && shadow.image.pool != 0U ? drawings : std::nullopt).and_then(cast);
     std::ranges::for_each(refusal, [](values::Rhino_error reason) static { os_log_error(OS_LOG_DEFAULT, "viewport shadow draw refused: %u", static_cast<unsigned int>(reason)); });
-    draw_rounded_rectangle(pipeline, box, 0.0, look, with_opacity(look.fill, look.opacity));
+    draw_rounded_rectangle(pipeline, box, 0.0, look, fill.value_or(ON_Color::UnsetColor));
 }
 
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::Displays&> drawings) -> void {
