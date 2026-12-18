@@ -138,7 +138,7 @@ public sealed class LightTests {
         Vector4[] sheet = [.. Render(chain, full, context).View.Span];
         PixelFrame patch = Render(chain, cropped, context with { Extent = detail, Window = Some((extent, origin)) });
         Vector4[] expected = PixelSamples.Create(detail.Width, detail.Height, pixel => sheet[At(pixel.X, pixel.Y)]);
-        Expect.Close(expected, patch.View.Span, 1e-6f);
+        Expect.Close(expected, [.. patch.View.Span], 1e-6f);
     }
 
     [Theory]
@@ -167,11 +167,13 @@ public sealed class LightTests {
         PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
         int split = width / 2;
         PixelPass lamp = TextureSamples.Pass(PixelSamples.Create(width, height, p =>
-            p.X == split - 1 && p.Y == height / 2 ? new Vector4(8f, 4f, 2f, 1f) : Vector4.UnitW), extent);
+            p.X == split - 1 && p.Y == height / 2 ? new Vector4(8f, 4f, 2f, 0.0625f) : Vector4.UnitW), extent);
         PixelPass matte = TextureSamples.Pass(PixelSamples.Create(width, height, p => p.X < split ? Vector4.One : Vector4.UnitW), extent);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(matte) };
         Coverage left = new CoverageSource.Subject();
-        Effect Spill(double radius) => EffectSamples.Entry(Bloom.Default with { Strength = 1f, From = left, Size = ShortSideLength.Of(radius, extent).ThrowIfFail() });
+        Effect Spill(double radius) => EffectSamples.Entry(Bloom.Default with {
+            Strength = 1f, Threshold = Some(4f), From = left, Size = ShortSideLength.Of(radius, extent).ThrowIfFail(),
+        });
         Vector4[] BehindMask(Effect effect) {
             EffectGraph graph = EffectChain.Validated([effect]).ThrowIfFail().Graph(lamp, context, EffectFiles.Create()).Run();
             PixelFrame picture = PassEncoder.Rendered(graph.Root, extent).Run();
