@@ -36,8 +36,6 @@ const SHAPE = `- A skill's SKILL.md carries the content most work under the skil
 
 const EDITS = `New text states the form positively and completely, each snippet matching the installed declarations (signature, inference, semantics) and the workspace lint configuration (disallowed methods, analyzer rules). A line permitting a statement form is cut, with nothing in its place unless a reader needs the expression form.`;
 
-const COUNTS = `Counts come from \`ast-grep outline <file> --view expanded\`: its declarations and exports, and statements as each \`if\`, \`else\`, \`switch\`, loop, mutable binding, early return, and statement-bodied branch the file holds.`;
-
 const HOLD = 'Commit nothing: the working tree is the record the next agent reads.';
 
 const commit = (hunks) => `Commit ${hunks} alone with a conventional subject: \`git diff -U0 -- <path>\` filtered to those hunks, applied with \`git apply --cached --unidiff-zero\`, and committed from an index holding nothing else, as other sessions edit the same files.`;
@@ -45,22 +43,19 @@ const commit = (hunks) => `Commit ${hunks} alone with a conventional subject: \`
 // --- [MODELS] --------------------------------------------------------------------------
 
 const text = { type: 'string' };
-const count = { type: 'integer', minimum: 0 };
 const line = { type: 'integer', minimum: 1 };
 const choice = (values) => ({ type: 'string', enum: values });
 const list = (items) => ({ type: 'array', items });
 const strict = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
 
-const COUNT = strict({ statements: count, declarations: count, exports: count });
 const AT = { file: choice(files), line };
-const WRITTEN = strict({ before: COUNT, after: COUNT, loaded: list(text) });
+const WRITTEN = strict({ loaded: list(text) });
 const LANE = strict({
-    after: COUNT,
     misses: list(
         strict({ line, kind: choice(['site-left', 'surface-added', 'fake-reduction', 'statement-form', 'deciding-string', 'hardcoded-value', 'extra-pass', 'missed-member', 'consumer-break', 'capability-lost']), left: text, cause: strict({ path: text, line: { anyOf: [line, { type: 'null' }] }, quote: text }) }),
     ),
 });
-const REPORT = strict({ files: list(strict({ file: AT.file, verdict: choice(['improved', 'reshuffled', 'regressed']), statements: count })), edits: list(strict({ path: text, old: text, new: text, evidence: list(strict(AT)) })), code: list(strict({ ...AT, defect: text, fix: text })) });
+const REPORT = strict({ files: list(strict({ file: AT.file, verdict: choice(['improved', 'reshuffled', 'regressed']) })), edits: list(strict({ path: text, old: text, new: text, evidence: list(strict(AT)) })), code: list(strict({ ...AT, defect: text, fix: text })) });
 const HOSTED = strict({ report: { anyOf: [REPORT, { type: 'null' }] } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -77,7 +72,7 @@ const lanes = await pipeline(
 ${RULES}
 - ${HOLD}
 
-Return the file's counts before your edit and after it, and the path of every instruction file you read or had loaded for you (project and user instructions, memory, skills, references, docs). ${COUNTS}`,
+Return the path of every instruction file you read or had loaded for you (project and user instructions, memory, skills, references, docs).`,
             { label: `write:${file}`, phase: 'Write', schema: WRITTEN },
         ),
     (written, file) =>
@@ -87,9 +82,9 @@ ${READ} Then read the diff and the file in full, and rebuild wherever the writer
 ${RULES}
 - ${HOLD}
 
-Return the file's counts after your rebuild, and each miss: \`line\` in the final file, \`kind\`, \`left\` what the writer wrote, and \`cause\` the instruction line that led there or failed to lead away, as \`path\` relative to the working folder with \`line\` and \`quote\` the line, or \`line\` null and \`quote\` the rule \`path\` lacks. ${COUNTS}`,
+Return each miss: \`line\` in the final file, \`kind\`, \`left\` what the writer wrote, and \`cause\` the instruction line that led there or failed to lead away, as \`path\` relative to the working folder with \`line\` and \`quote\` the line, or \`line\` null and \`quote\` the rule \`path\` lacks.`,
             { label: `adversary:${file}`, phase: 'Adversary', model: 'fable', effort: 'xhigh', schema: LANE },
-        ).then((lane) => lane && { file, misses: lane.misses, counts: { before: written?.before ?? null, writer: written?.after ?? null, final: lane.after } }),
+        ).then((lane) => lane && { file, misses: lane.misses }),
 ).then((done) => done.filter(Boolean));
 
 log(
@@ -111,7 +106,7 @@ Writers rebuilt each file below from the guidance for this round's focus, and ad
     [...new Set(lanes.flatMap(({ misses }) => misses.map(({ cause }) => cause.path)))].filter((path) => !inside(path)).join(', ') || 'none'
 }.
 ${RULES}
-- files: each file's verdict against the focus and the guidance (improved, reshuffled, or regressed) and the statements it still holds. ${COUNTS}
+- files: each file's verdict against the focus and the guidance (improved, reshuffled, or regressed).
 - edits: each defect, miss, or weaker form traced to its cause as one exact replacement: \`path\` the instruction file relative to the working folder, \`old\` text copied from it that occurs once there and covers a whole line, bullet, or code fence, \`new\` its whole rebuilt replacement or empty to cut, \`evidence\` each file and line it answers. ${guidance.join(', ')} are refined in depth around the focus: a form the code reached that they lack, a line the code showed wrong, vague, or buried, overlap merged, surface or restated content cut. Every other instruction file changes only at a line a miss cites. ${EDITS}
 - code: each defect still in the files, at its file and line, with the rebuilt form.
 ${SHAPE}
@@ -216,7 +211,7 @@ ${RULES}
 ]);
 
 return {
-    scores: files.map((file) => ({ file, counts: lanes.find((lane) => lane.file === file)?.counts ?? null, ...Object.fromEntries(REVIEWERS.map((name) => [name, (reports[name]?.files ?? []).filter((judged) => judged.file === file).map(({ verdict, statements }) => ({ verdict, statements }))[0] ?? null])) })),
+    verdicts: files.map((file) => ({ file, ...Object.fromEntries(REVIEWERS.map((name) => [name, (reports[name]?.files ?? []).find((judged) => judged.file === file)?.verdict ?? null])) })),
     outside: edits.outside ?? [],
     missing,
     paths: { code: files, guidance: [...new Set((edits.guidance ?? []).map(({ path }) => path))] },

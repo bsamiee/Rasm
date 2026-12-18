@@ -9,7 +9,7 @@ arguments: [target, concern]
 
 Reduction rebuilds logic until each fact and operation sits once, at the source stating it: language, standard library, host, package, or upstream declaration. Models hold valid states alone: construction excludes invalid ones, no guard rechecks them, and boundaries validate foreign input once. Domain logic is pure and expression-oriented, dependent steps bind and independent steps combine, one parameterized form replaces families differing by one value, values derive from variables already holding them, and logic walks its input once with keyed lookups.
 
-Targets are files, folders, or packages, and every pass leaves them with fewer lines, internal members, and exports without losing capability. Strings deciding behavior become logic over typed values, loose constants go to their source, hand-rolled logic goes to the package or host member doing its job, many weak shapes become fewer richer objects, dead code goes, wrappers and helpers go with the rebuild of their callers and upstream, scattered exports collapse to one name per concept, and ragged nesting becomes one flat chain. Language references add each language's reduction mechanisms with its package and host reads, and findings need no reference row.
+Targets are files, folders, or packages, and every pass leaves them with simpler logic behind a narrower public API, without losing capability. Strings deciding behavior become logic over typed values, loose constants go to their source, hand-rolled logic goes to the package or host member doing its job, many weak shapes become fewer richer objects, dead code goes, wrappers and helpers go with the rebuild of their callers and upstream, scattered exports collapse to one name per concept, and ragged nesting becomes one flat chain. Language references add each language's reduction mechanisms with its package and host reads, and findings need no reference row.
 
 [REFERENCES]:
 - [01]-[TYPESCRIPT](references/typescript.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of TypeScript and JavaScript targets
@@ -55,7 +55,7 @@ Sessions run one loop of small passes, notes kept in one session scratch folder:
 7. Re-rank: finished findings struck, exposed findings added, then step 3 from the first category
 8. Stop: no finding of `$concern` left in `$target` or in the manifests, entries, and readers its causes reach, or next decision belongs to user
 
-Passes start once the read ends, and large files reach their smaller form across many passes, each committing working code:
+Passes start once the read ends, and each commits working code:
 - Order: internal declarations before exports, exports before structure, as exporting or moving junk spends a pass a later cut repeats
 - Easiest: forms one read settles (forwarded alias, name pair, wrapper, unread field) before rebuilds needing a package read
 - Owner: questions wait for the pass whose fork needs them, never a findings report or layout question before the first commit
@@ -91,7 +91,7 @@ History reads `git log -S '<literal>' -- <path>` for guards, flags, or forms wit
 
 ## [06]-[MAP]
 
-Unit declarations each take one row before any edit: name, kind, visibility, and lines; fact it states that no source states; readers with members and shape each reads; like work; sources of its values; and cause of its shape, read from source, compiler, or history.
+Unit declarations each take one row before any edit: name, kind, and visibility; fact it states that no source states; readers with members and shape each reads; like work; sources of its values; and cause of its shape, read from source, compiler, or history.
 
 Visibility levels narrow without removing capability:
 - File-private: declaration its own file reads alone
@@ -171,7 +171,7 @@ Indirection adds no fact, and its body or value belongs at its caller:
 
 ### [07.4]-[DUPLICATED_LOGIC]
 
-Logic standard libraries, hosts, packages, or the tree hold goes to their member, rebuilds ordered by lines removed, largest first:
+Logic standard libraries, hosts, packages, or the tree hold goes to their member, the job with the most readers first:
 - Parser, codec, retry, formatter, or host operation (process, path, dialog) written by hand -> package or host member doing the job
 - Copy or weaker version of logic in the tree -> owning module's member extended to its general form, each copy's readers rebuilt on it
 - Adapters of one contract shaped apart (field in one, per-call value in another, module constant in third) -> one shape the contract states
@@ -240,8 +240,7 @@ Files and folders hold one concept and one role each, as placement decides what 
 ## [08]-[CLOSE]
 
 Passes hold to these limits:
-- Counts: lines, internal members, helpers, exports, and nesting rise nowhere across pass paths, and the category's own count falls
-- Exceptions: names passes hold counts, nesting passes lower depth as lines rise, and structure passes lower entry exports as lines hold
+- Findings: the picked form is gone from every target file, and no finding of another category stands in its place
 - Exports: one more only where it deletes re-derivations in more than one reader
 - Shuffles: no removed form back under another name, file, wrapper, alias, constant, string, new type, untyped read, or missing case
 - Moves: a declaration moved to the file its visibility needs counts as a rebuild where entry exports fall

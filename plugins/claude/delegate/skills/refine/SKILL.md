@@ -37,10 +37,9 @@ Workflow `delegate:refine-round` tests guidance on live code: per file a writer 
 
 ## [05]-[RESULTS]
 
-- `scores` holds per file the statement, declaration, and export counts at base, after the writer, and final
-- Each reviewer's score is a verdict with the statements left
-- Files a reviewer judged `reshuffled` or `regressed`, or with statements left, start the next round
-- `missing` names each reviewer that returned no report, and its score stays null
+- `verdicts` holds each reviewer's verdict per file
+- Files a reviewer judged `reshuffled` or `regressed` start the next round
+- `missing` names each reviewer that returned no report, and its verdict stays null
 - `outside` holds merged edits to files no round owned (shared skills, project instructions, memory), with the reviewers behind each
 - Outside edits merge across rounds and apply after every round ends
 - Edits to the owner's own instruction files outside the project go to the owner as proposals

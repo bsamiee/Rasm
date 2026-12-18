@@ -47,7 +47,7 @@ Reading ends in statements editing starts from:
 - Purpose: what each file is for, who calls it, how it runs, each input class it serves, and each declaration's fact
 - Behaviors: each case, refusal, fix, output, error, and listed row a caller, user, or host receives from an edited or replaced file, with its line
 - Mechanism: each lock, shared state, correlation, and failure a hand copy needs only to run, going with that copy and named in the commit body
-- Hand copies: each job of step 4 with its owner member, ranked by lines that member removes
+- Hand copies: each job of step 4 with its owner member, the job with the most readers first
 
 ## [03]-[EDITING]
 

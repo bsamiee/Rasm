@@ -28,6 +28,6 @@ Operational rules layered on top of built-in `/swarm` coordination without shado
 
 - Pipeline waves and run N-pass evolution per `engineering-core.md` (Pass 1 reduce, Pass 2 depth/benchmarks, Pass 3+ converge); skip Councils
 - Brief Pass 2/3 workers with `git diff`, owning plan, `docs/functional/<Lang>.md`, and exact `plugins/shared/` `SKILL.md` and `references/*.md` paths
-- Reject cosmetic passes that only inline types or constants, trim 1-2% LOC, or hide mutation inside folds without deepening logic
+- Reject cosmetic passes that only inline types or constants, or hide mutation inside folds without deepening logic
 - Merge `share` or `branch` copies linearly onto target branch before `kill` (which deletes workspaces)
 - Kill every task worker before posting one `[done] <summary>` carrying no `@mention` so monitor, board, and `swarm_notifier` mark completion

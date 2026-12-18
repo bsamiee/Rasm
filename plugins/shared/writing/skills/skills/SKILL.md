@@ -126,6 +126,7 @@ Folders hold one skill and the files its tasks load:
 - References hold one category of information a niche task loads, split by category over one file per element
 - New references need a category no file holds, and a skill without references grows inside its sections first
 - Skills hold 4 or 5 references at most, and a reference too small to stand alone folds into `SKILL.md`
+- Cuts dropping a fact or a step are regressions
 - `SKILL.md` holds no section summarizing or pointing at a reference, and references restate no `SKILL.md` line
 - H1 block names each reference with the task that loads it as a short case list, each label stating purpose over contents
 - Hand-offs to another skill take one line under 20 words, `- Use <plugin:skill> for <purpose>`, naming no section or file
@@ -139,10 +140,6 @@ Scripts:
 Templates and assets:
 - Templates enter where they raise consistency across outputs, 6 at most, in text form unless research proves code the right form
 - Assets hold files a step copies or reads unchanged
-
-Size:
-- Length follows content, line counts guard against bloat without being a goal, and a cut dropping facts or steps is a regression
-- Caps the owner sets for one skill or one edit bind that skill or edit alone
 
 Hosts:
 - Hosts list each skill by `name` and `description` until a task matches, and shorten or drop descriptions once that list passes its budget

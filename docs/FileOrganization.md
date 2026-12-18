@@ -48,7 +48,7 @@ Packages hold one whole concern of their field as an SDK an outside project coul
 - Products hold content, configuration, and composition, and a tool running on its own is a product
 - Capability a second product would need sits in its field's package on first write
 - Libraries depend on libraries alone and products on libraries, so no library names a product and no product reads another
-- Packages grow deep, and neither file count nor one consumer's reach splits one
+- Packages grow deep, and one consumer's reach splits none
 - Parts serving another field's concern move to that field's package, and siblings splitting one concern merge
 - Dependencies some consumers never load stay behind the package's own confinement mechanism where the language has one (feature, extra, subpath)
 - Languages confining dependencies by package alone split a second package, the concept's name staying on the part every consumer loads
@@ -66,7 +66,7 @@ Storage packages in `libs/dotnet/data/` separate operations from dependencies ea
 |  [01]   | Siblings always depended on together, or reaching into each other    | One package                                                   |
 |  [02]   | Package per technical role (`core`, `common`, `types`, `models`)     | Merged into the package of its concept                        |
 |  [03]   | Package of errors or helpers other packages call                     | Each package's error at its root, helpers folded into readers |
-|  [04]   | Package split by file count or for one consumer                      | Merged package, domain folders dividing it                    |
+|  [04]   | Package split for one consumer                                       | Merged package, domain folders dividing it                    |
 |  [05]   | Package holding one concept, or one part of a concern (a key layout) | Package of the field's whole concern, or folded into a reader |
 |  [06]   | Fixed size, style, label, or path inside a library                   | Parameter with a default                                      |
 |  [07]   | Library named for one product, or holding one product's content      | Content moves to the product, capability takes its field name |

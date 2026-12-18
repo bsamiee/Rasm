@@ -72,17 +72,17 @@ Suppression comments are findings outside the scoped forms each language accepts
 
 Rules failing a condition, each found by asking what an author does to silence it:
 
-| [INDEX] | [RULE]                                                   | [SILENCED_BY]                     | [REBUILD]                              |
-| :-----: | :------------------------------------------------------- | :-------------------------------- | :------------------------------------- |
-|  [01]   | Limit on lines, depth, parameters, or a complexity score | Functions with one caller         | Rule reporting one-reader declarations |
-|  [02]   | Ban on a construct with a wrapper form (`if`, `null`)    | Same decision inside a combinator | Rule naming wrapped form as defect     |
-|  [03]   | Ban whose shortest escape is a sibling form              | `switch` replacing a refused `if` | Rule covering every sibling form       |
-|  [04]   | Pattern over names another scope can define              | Renamed binding                   | Rule reading scopes and import source  |
-|  [05]   | Rule for one past mistake at one site                    | Nothing, its site is gone         | Deletion                               |
-|  [06]   | Copy of a native rule                                    | Native rule's fix                 | Native row                             |
-|  [07]   | Rule requiring a declaration, annotation, or comment     | Text no reader needs              | Type failing without the fact          |
-|  [08]   | Rule below error severity, or with suppressions          | Nothing, its report stays         | Error, or row off with its reason      |
-|  [09]   | Rule whose fix adds lines or names                       | Longer code passing the rule      | Fix that shortens, or no fix           |
+| [INDEX] | [RULE]                                                | [SILENCED_BY]                     | [REBUILD]                              |
+| :-----: | :---------------------------------------------------- | :-------------------------------- | :------------------------------------- |
+|  [01]   | Limit on depth, parameters, or a complexity score     | Functions with one caller         | Rule reporting one-reader declarations |
+|  [02]   | Ban on a construct with a wrapper form (`if`, `null`) | Same decision inside a combinator | Rule naming wrapped form as defect     |
+|  [03]   | Ban whose shortest escape is a sibling form           | `switch` replacing a refused `if` | Rule covering every sibling form       |
+|  [04]   | Pattern over names another scope can define           | Renamed binding                   | Rule reading scopes and import source  |
+|  [05]   | Rule for one past mistake at one site                 | Nothing, its site is gone         | Deletion                               |
+|  [06]   | Copy of a native rule                                 | Native rule's fix                 | Native row                             |
+|  [07]   | Rule requiring a declaration, annotation, or comment  | Text no reader needs              | Type failing without the fact          |
+|  [08]   | Rule below error severity, or with suppressions       | Nothing, its report stays         | Error, or row off with its reason      |
+|  [09]   | Rule whose fix adds names                             | Names no reader needs             | Fix adding none, or no fix             |
 
 Nesting depth counts levels of logic: branch, loop, conditional expression, and closure, a C# closure only where it branches itself. Depth rules turn on only beside a one-reader rule of their language refusing the extracted function. Native depth rows counting blocks alone stay off (`max-depth`, Ruff `too-many-nested-blocks`, PMD `AvoidDeeplyNestedIfStmts`), and each depth rule has its pair:
 

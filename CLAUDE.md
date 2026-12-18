@@ -22,7 +22,7 @@
 - Sibling components share one model and read shared dependencies from context in place of threading them inconsistently by argument
 - Unify repeated structures into higher-order abstractions and rebuild declaring modules with every consumer in one atomic step
 - Capability only grows: each operation, case, option, and setting stays reachable, read today or not, and half-built features get finished
-- Lines and surface fall only where logic is rebuilt; moved code, helpers, wrappers, aliases, mutable folds, and checker swaps reduce nothing
+- Surface falls only where logic is rebuilt; moved code, helpers, wrappers, aliases, mutable folds, and checker swaps reduce nothing
 
 [DEPENDENCY_SOURCES]: External dependencies, SDKs, and APIs are primary sources, newest release, every capability integrated, full API depth over shallow wrappers:
 - Close dependency gaps with a package, package configuration, a newer release, or a typed decode at the boundary, never a copy of external types
