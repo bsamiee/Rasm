@@ -61,16 +61,16 @@ internal static class DarkroomInterface {
 
     public static Interface<DarkroomState> Definition { get; } = new(
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Render"), EffectRows.Render) {
-            Key = new Key.Named(nameof(EffectRows.Render)), Icon = DarkroomPanes.IconFor(nameof(EffectRows.Render)),
+            Key = new Key.Named(nameof(EffectRows.Render)),
         },
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Look"), EffectRows.Groups) {
-            Key = Picture, Icon = DarkroomPanes.IconFor(nameof(Picture)),
+            Key = Picture,
         },
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Views.CountTitle"), ViewRows.Groups) {
-            Key = Views, Icon = DarkroomPanes.IconFor(nameof(Views)), Actions = [ViewRows.Settings],
+            Key = Views, Actions = [ViewRows.Settings],
         },
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Title"), FileRows.Groups) {
-            Key = Files, Icon = DarkroomPanes.IconFor(nameof(Files)), Actions = [FileRows.Export, FileRows.Marked],
+            Key = Files, Actions = [FileRows.Export, FileRows.Marked],
         }) {
         Start = Some(Picture),
         Panel = Some(Panel),
@@ -154,7 +154,8 @@ internal static class DarkroomInterface {
             var key when key == Views => ViewRows.Body(room, layout, form),
             var key when key == Files => FileRows.Body(room, layout, form),
             _ when !finding && !room.RenderingPreview && room.Picture.Frame.IsNone => EmptyPicture(room, form.State),
-            _ when !look || finding || room.RenderingPreview => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
+            _ when !look => RenderPanel(room, form.State, form),
+            _ when finding || room.RenderingPreview => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ => EffectRows.Picture(room, form, axis),
         }).IfNone(static () => new View.Layers());
         return new View.Flex(PhysicalAxis.Vertical, rail, body) {
@@ -164,16 +165,18 @@ internal static class DarkroomInterface {
         }.Grown();
     }
 
-    private static View EmptyPicture(DarkroomState room, Snapshot<DarkroomState> state) {
+    private static View EmptyPicture(DarkroomState room, Snapshot<DarkroomState> state)
+        => RenderPanel(room, state, new View.Flex(PhysicalAxis.Vertical,
+            new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.Empty")) {
+                Role = TypeRole.Title,
+                Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+            },
+            new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.EmptyHint")) { Style = new(StyleRole.Caption) }) { Gap = Gap.Inner });
+
+    private static View RenderPanel(DarkroomState room, Snapshot<DarkroomState> state, View content) {
         View action = Form.Button(EffectRows.RenderAction(room, state.Format.Culture), state);
         return new View.Flex(PhysicalAxis.Vertical, [
-            new View.Scroll(PhysicalAxis.Vertical,
-                new View.Flex(PhysicalAxis.Vertical,
-                    new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.Empty")) {
-                        Role = TypeRole.Title,
-                        Spoken = Accessible.Derived with { Role = AccessRole.Heading },
-                    },
-                    new View.Text(DarkroomWords.Write(state.Format.Culture, "Picture.EmptyHint")) { Style = new(StyleRole.Caption) }) { Gap = Gap.Inner }).Grown(),
+            new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
             .. room.CanRender ? Seq(action with {
                 Style = action.Style with { Role = s_render },
                 BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))),
@@ -223,7 +226,8 @@ internal static class DarkroomInterface {
                     Within = [
                         (StyleRole.TabList, clear with { Lengths = [(StyleLength.Gap, Gap.Inner)] }),
                         (StyleRole.Tab, clear with {
-                            Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Icon, new Metric.Icons(0.65f))],
+                            Text = new ColorValue.Ink(Ink.Soft),
+                            Lengths = [(StyleLength.Inset, Gap.Inset)],
                             States = [(StyleState.Chosen, chosen), (StyleState.Hovered, focus)],
                         }),
                         (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
