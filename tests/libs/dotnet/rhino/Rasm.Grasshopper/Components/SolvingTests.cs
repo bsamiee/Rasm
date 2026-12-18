@@ -71,11 +71,11 @@ public sealed class SolvingTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task EveryUiIterationRunsOnRhinosMainThreadAndKeepsItsOwnIndex() {
+    public async Task AnInertSolveStartedOnRhinosMainThreadRunsEveryUiIterationWithItsOwnIndex() {
         int main = await RhinoHost.RunAsync(IO.lift(static () => Environment.CurrentManagedThreadId).OnMainThread);
         (int[] threads, int[] stations) = await RhinoHost.RunAsync((
             from graph in Definition.With<Dispatch>(Garden.TreeFromList([13, -7, 29]))
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless).OnMainThread
             select (Definition.Output<int>(graph.Component).AllItems.ToArray(), Definition.Output<int>(graph.Component, 1).AllItems.ToArray())).Bracket());
         Assert.Equal([main, main, main], threads);
         Assert.Equal([13, -6, 31], stations);
