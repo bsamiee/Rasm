@@ -4,56 +4,33 @@ Kernels and render passes are tested by running them on a device and comparing t
 
 ## [01]-[DEVICES]
 
-Suites state the capabilities they need as typed trait arguments, and one trait picks the device once, disables the suite through a `ConditionTrait` when no device qualifies, and binds the device for each case:
+Suites state what they need of a device as a closure over it, and one trait finds the first device meeting it, disables the suite with that reason when none does, and binds the device for each case:
 
 ```swift
-enum MetalCapability: Sendable, Hashable {
-    case family(MTLGPUFamily), textureSampleCount(Int), vertexAmplification(Int), counterSampling(MTLCounterSamplingPoint), raytracing
-
-    func isMet(by device: any MTLDevice) -> Bool {
-        switch self {
-        case .family(let family): device.supportsFamily(family)
-        case .textureSampleCount(let count): device.supportsTextureSampleCount(count)
-        case .vertexAmplification(let count): device.supportsVertexAmplificationCount(count)
-        case .counterSampling(let point): device.supportsCounterSampling(point)
-        case .raytracing: device.supportsRaytracing
-        }
-    }
-}
-
-enum MetalDevice {
-    @TaskLocal static var selected: (any MTLDevice)?
-
-    static func best(meeting needs: [MetalCapability]) -> (any MTLDevice)? {
-        let rank = { (device: any MTLDevice) in [MTLGPUFamily.apple7, .apple8, .apple9, .apple10, .apple11].lastIndex(where: device.supportsFamily) ?? -1 }
-        let devices = MTLCopyAllDevices() + [MTLCreateSystemDefaultDevice()].compactMap(\.self)
-        return devices.filter { device in needs.allSatisfy { $0.isMet(by: device) } }.max { rank($0) < rank($1) }
-    }
-}
-
 struct MetalTrait: SuiteTrait, TestTrait, TestScoping {
-    let needs: [MetalCapability], device: (any MTLDevice)?
+    @TaskLocal static var device: (any MTLDevice)?
+
+    let need: Comment, qualified: (any MTLDevice)?
     var isRecursive: Bool { true }
 
-    func prepare(for test: Test) async throws {
-        try await ConditionTrait.enabled(if: device != nil, "No Metal device meets \(needs)").prepare(for: test)
-    }
+    func prepare(for test: Test) async throws { try await ConditionTrait.enabled(if: qualified != nil, need).prepare(for: test) }
 
     func provideScope(for test: Test, testCase: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
-        try await MetalDevice.$selected.withValue(device) { try await body() }
+        try await Self.$device.withValue(qualified) { try await body() }
     }
 }
 
 extension Trait where Self == MetalTrait {
-    static func metal(_ needs: MetalCapability...) -> Self { Self(needs: needs, device: MetalDevice.best(meeting: needs)) }
-    static var metal4: Self { .metal(.family(.metal4)) }
+    static var metal4: Self { .metal("Metal 4 family") { $0.supportsFamily(.metal4) } }
+
+    static func metal(_ need: Comment, _ isMet: (any MTLDevice) -> Bool) -> Self { Self(need: need, qualified: MTLCopyAllDevices().first(where: isMet)) }
 }
 ```
 
-- Gates read families and feature queries, never a device name, as virtualized devices on hosted runners report a name and lack features
+- Needs read families and feature queries, as virtualized devices on hosted runners report a name and lack features
 - SIMD-group permutes need `.apple6`, and SIMD-group reductions and matrix operations need `.apple7`
-- MetalFX needs take the scaler descriptor's `supportsMetal4FX(_:)` (`MTLFXSpatialScalerDescriptor`, `MTLFXTemporalScalerDescriptor`) as a case
-- Ranking by Apple family picks the strongest qualifying device, and an empty list leaves the suite disabled with its reason
+- MetalFX needs call `supportsMetal4FX(_:)` of the scaler descriptor (`MTLFXSpatialScalerDescriptor`, `MTLFXTemporalScalerDescriptor`)
+- Traits on a suite and on its test each find a device, and the inner one binds, so a test's need repeats its suite's
 - Machines holding the hardware run every Metal suite enabled, so a job there counts a skipped Metal test as a failure
 
 ## [02]-[DISPATCH]
@@ -131,7 +108,7 @@ Cases stand at each side of the thread execution width, and an output filled wit
 @Suite(.metal4) struct ShadeTests {
     let gpu: GPU
 
-    init() throws { gpu = try GPU(shaders(on: #require(MetalDevice.selected))) }
+    init() throws { gpu = try GPU(shaders(on: #require(MetalTrait.device))) }
 
     @Test(arguments: [1, 31, 32, 33, 4_097]) func matchesTheReference(count: Int) async throws {
         let input = (0..<count).map { Float($0) * 0.25 - 7 }, output = try gpu.buffer([Float](repeating: .nan, count: count))
@@ -232,4 +209,3 @@ Out-of-bounds stores leave commit feedback clean and every test green, so a test
 - `MTL_SHADER_VALIDATION=1` alone writes its finding to the unified log, and the test still passes
 - `REPORT_TO_STDERR` prints the kernel, source line, buffer, offset, and dispatch, and `ABORT_ON_FAULT` ends the test process
 - Variables are read before the first device is created, so a test cannot set them
-- Instrumented kernels run slower, so timings and benchmarks come from a run without these variables

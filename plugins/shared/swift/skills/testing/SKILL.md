@@ -1,11 +1,18 @@
 ---
 name: testing
-description: "Use when writing, running, or reviewing Swift tests, covering which tests to keep, Swift Testing suites, traits, expectations, arguments, controlled time and executors, streams, actors, cancellation, doubles, exit tests, attachments, tag selection, generated inputs, snapshots, hosted views and UI tests, macro tests, Metal shaders, benchmarks, and failure output of swift test and xcodebuild"
+description: "Use when writing, running, fixing, or reviewing Swift tests, covering suites, expectations, concurrency, doubles, generated inputs, snapshots, Metal, app hosts, and failure output"
 ---
 
 # [SWIFT_TESTING]
 
-Tests under Swift Testing, run by `swift test` or `xcodebuild`. Stated behavior holds in Swift 6 language mode with every upcoming feature, strict memory safety, and warnings as errors. Swift Testing 6.5 members (`.taskLocal`, `#Testing::sourceLocation`, encoded attachments, tag filters) come with the Swift 6.5 toolchain, as Xcode 27.3 links Swift Testing 6.4. Use `code:test` for oracle choice and test-first order, `swift:coding` for code rules that tests keep, `swift:build` for manifests and test products, and `swift:debugging` for a failure with no cause in its output or a sanitizer run.
+Tests under Swift Testing, run by `swift test` or `xcodebuild`. Stated behavior holds in Swift 6 language mode with every upcoming feature, strict memory safety, and warnings as errors:
+- Use `code:test` for test design
+- Use `code:benchmark` for benchmarks
+- Use `swift:coding` for code rules tests keep
+- Use `swift:build` for manifests and test products
+- Use `swift:debugging` for a failure with no cause in its output, or a sanitizer run
+
+`.taskLocal`, `#Testing::sourceLocation`, encoded attachments, and `tag:` filters come with the toolchain `TOOLCHAINS` selects. Xcode's own toolchain lacks all four and spells the second `#_sourceLocation`.
 
 Tests use each module below before a hand-written equivalent:
 
@@ -23,18 +30,19 @@ Tests use each module below before a hand-written equivalent:
 |  [10]   | Macro expansions                 | `SwiftSyntaxMacrosTestSupport`                | `swiftlang/swift-syntax`             |
 |  [11]   | App and its interface            | `XCUIAutomation` in a UI testing bundle       | Xcode                                |
 |  [12]   | App Intents                      | `AppIntentsTesting` in a UI testing bundle    | Xcode                                |
-|  [13]   | Benchmarks                       | `Benchmark`                                   | `ordo-one/benchmark`                 |
 
 [REFERENCES]:
-- [01]-[GENERATED](references/generated.md): Property checks, from generators and shrinking to models and seeded randomness
-- [02]-[SNAPSHOTS](references/snapshots.md): Image, text, and inline references
-- [03]-[MACROS](references/macros.md): Macro expansions, diagnostics, and refused programs
+- [01]-[CONCURRENCY](references/concurrency.md): Time, interleavings, and code starting its own tasks
+- [02]-[GENERATED](references/generated.md): Property checks, models, and seeded randomness
+- [03]-[OUTPUTS](references/outputs.md): Image and text snapshots, and macro expansions
 - [04]-[METAL](references/metal.md): Compute kernels and render passes against a CPU reference
-- [05]-[PERFORMANCE](references/performance.md): Operation counts, benchmark modes and exports, and `XCTMetric`
-- [06]-[XCODE](references/xcode.md): `xcodebuild` selection, test plans, repetition, and result bundles
-- [07]-[HOSTS](references/hosts.md): Views under events, and tests needing an app, a signature, or a privacy grant
+- [05]-[HOSTS](references/hosts.md): Views under events, app and UI testing bundles, privacy grants, and `xcodebuild` plans and results
 
-Snippets test example code: `Archive` adds files to a folder, `Ledger` parses text and throws `LedgerError` with a `line` and a `reason`, `port`, `reserve`, `retry`, and `latest(of:)` are functions, `Cache` is an actor joining fetches of one key, `Gateway` is a struct of closures `submit` sends orders through, `Hover` is an enum with a pure `next(on:)`, and `SearchModel` is a `@MainActor` observable class with a `type(_:)` that cancels its last search, sleeps on its clock, then shows what its closure finds.
+Snippets test example code:
+- `Archive` adds files to a folder, and `Ledger` parses text, throwing `LedgerError` with a `line` and a `reason`
+- `port` parses text, `reserve` traps on a negative count, and `firstIndex(below:where:)` is a binary search for where its predicate turns false
+- `latest(of:)` answers a stream's last element, and `Hover` is an enum with a pure `next(on:)`
+- `Gateway` is a struct of closures `submit` sends orders through, and `Refusal` is an error enum with cases `empty` and `offline`
 
 ## [01]-[WORTH]
 
@@ -44,14 +52,9 @@ Tests earn their place by turning red for a wrong decision. Checks of a fact tha
 | :-----: | :------------------------------------------ | :-------------------------------- | :----------------------------------------------------- |
 |  [01]   | Round trip through synthesized `Codable`    | Both directions share a wrong key | Decode of bytes a peer or an older release wrote       |
 |  [02]   | `allCases.count`, raw value per case        | List repeats its declaration      | Decode of stored text, unknown text among it           |
-|  [03]   | Constant equal to its literal               | One edit changes both             | Case on each side of the limit it sets                 |
-|  [04]   | Table restating a `switch`                  | Rows were copied from its arms    | Rows from a specification, or one rule over every case |
-|  [05]   | Expected value from the production formula  | Both hold one mistake             | Hand-worked value, inverse, or relation between inputs |
-|  [06]   | Pure function called again, value with self | Signature fixes it                | State after a sequence of events, refused ones too     |
-|  [07]   | `MemoryLayout<T>.size` against a literal    | Compiler computes both            | Offsets a shader's reflection or a C type states       |
-|  [08]   | Double's answer read back                   | No tested code ran between        | Request it received, or decision its answer led to     |
-|  [09]   | Log line, call count of a helper            | No caller reads it                | Returned value or effect at its interface              |
-|  [10]   | Not empty, above zero, no error thrown      | Many wrong outputs pass           | Exact value at an input each likely fault changes      |
+|  [03]   | Table restating a `switch`                  | Rows were copied from its arms    | Rows from a specification, or one rule over every case |
+|  [04]   | Pure function called again, value with self | Signature fixes it                | State after a sequence of events, refused ones too     |
+|  [05]   | `MemoryLayout<T>.size` against a literal    | Compiler computes both            | Offsets a shader's reflection or a C type states       |
 
 - One rule has one suite, in the module owning it, and suites of its callers test what they decide from its result
 - Refused inputs stand beside their nearest accepted neighbor, as code refusing everything passes a suite of refusals
@@ -99,7 +102,7 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 
 - `isRecursive` defaults to `false`, so a folder trait without it hands every parallel case of its suite one folder
 - `.taskLocal` computes its value for each scope and runs no teardown, so a folder or server keeps a `TestScoping` trait
-- Shared fixtures split into a framework-free target release benchmarks link, and one importing `Testing` for traits and snapshot strategies
+- Fixtures a benchmark also reads stand in a target without `Testing`, apart from traits and snapshot strategies
 - `performing` takes `@concurrent` under `NonisolatedNonsendingByDefault`, as a type without it satisfies no requirement
 - Task locals reach `async let`, groups, and `Task { }`, while `Task.detached` and dispatch callbacks read their default, so that default is `nil`
 - `.serialized` orders cases and suites inside its suite alone, and every other suite keeps running beside them
@@ -109,6 +112,9 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 - `.timeLimit` counts whole minutes and cancels the test's task, and a body ignoring cancellation keeps the run alive past it
 - `.enabled(if:)` fits a condition no test controls (GPU family, privacy grant), and a skip leaves the run green, so its job asserts a test count
 - `.tags(.gpu)` on a suite reaches its tests, which `swift test --filter tag:gpu` and a plan's `selectedTags` both select
+- Socket paths hold 104 bytes, and a folder from `.itemReplacementDirectory` takes nearly all of them, so sockets stand in a short folder under `/tmp`
+- Listeners bind port 0 and yield the port they received into a stream their client reads first, as another case can take a port probed free
+- Child processes of a test end with it only when it terminates them, so a trait's `defer` does, and a trap leaves them running
 
 ## [03]-[EXPECTATIONS]
 
@@ -141,7 +147,7 @@ func expectOrdered(_ keys: [Int], _ location: SourceLocation = #Testing::sourceL
 
 - `#require` stands before a line that reads its value, and `#expect` elsewhere, so one run lists every wrong field
 - Errors leaving a test body are recorded at its `@Test` line, so a step with an expected failure states it through `#expect(throws:)`
-- Expectation helpers take `SourceLocation`, or their failures all name one line of the helper, and Swift Testing 6.4 spells `#_sourceLocation`
+- Expectation helpers take `SourceLocation`, or their failures all name one line of the helper
 - Expectations in a function that `Task.detached` or a dispatch callback calls are recorded for `Test «unknown»`, and their own test reports a pass
 - Tasks still running at the end of a run lose their expectations, so a test awaits every task and checks values it returned
 - `isApproximatelyEqual(to: 0)` refuses `1e-30`, as its default tolerance is relative, so a zero takes `absoluteTolerance:`
@@ -152,6 +158,10 @@ func expectOrdered(_ keys: [Int], _ location: SourceLocation = #Testing::sourceL
 - `withKnownIssue("<reason>") { }` fails once its defect is fixed, where `.disabled` stays silent and `isIntermittent: true` accepts each outcome
 - `XCTAssertEqual` in a `@Test` loses its message and its line, while `#expect` in an `XCTestCase` method keeps both, so shared helpers use `#expect`
 - `CustomTestStringConvertible` in a test target names a value whose description runs long in failures and argument lists
+
+`Attachment.record(image, named: "actual.png")` keeps evidence an expectation cannot print (a rendered image, refused bytes), and an image compiles once its file imports `AppKit` or `CoreGraphics`. `xcodebuild` stores it in its result bundle, while `swift test` discards it without `--attachments-path` naming an existing folder:
+- `Attachment.record(try Attachment(encoding: value, as: .json))` attaches an `Encodable` or `NSSecureCoding` value lacking `Attachable`
+- `.propertyListFormat(.xml)` in place of `.json` writes a property list, and `using: <encoder>` takes a configured encoder
 
 ## [04]-[CASES]
 
@@ -189,78 +199,31 @@ State machines take a list of events and compare the state after each in one exp
 - Effects of each step compare as `zip(states, events).map { $0.next(on: $1).effects } == [[.schedule], [.cancel], []]`, an event with none included
 - `arguments: State.allCases, Event.allCases` runs every pair, for a rule every pair keeps (a closed state accepts no event)
 
-## [05]-[TIME]
+## [05]-[COUNTS]
 
-Sleeps and `Task.yield()` guess at when other work has run. Task executors driven by a test run every job to its next suspension and return, so each line of a test knows what has happened:
+Functions taking a closure let a test count its calls and hold an algorithm to its complexity:
 
 ```swift
-final class ManualExecutor: TaskExecutor {
-    private let held = Mutex<ArraySlice<UnownedJob>?>([])
-
-    func enqueue(_ job: consuming ExecutorJob) {
-        let job = UnownedJob(job)
-        held.withLock { $0?.append(job) } ?? globalConcurrentExecutor.enqueue(job)
+@Test(arguments: [1, 1_000, 1_000_000]) func searchProbesOncePerHalving(count: Int) {
+    let probes = Atomic(0)
+    let index = firstIndex(below: count) {
+        probes.wrappingAdd(1, ordering: .relaxed)
+        return $0 < count / 3
     }
-
-    func runUntilIdle() { AnyIterator { self.held.withLock { $0?.popFirst() } }.forEach { unsafe $0.runSynchronously(on: self.asUnownedTaskExecutor()) } }
-
-    func release() { (held.withLock { $0.take() } ?? []).forEach { globalConcurrentExecutor.enqueue($0) } }
-}
-
-@Test func retriesOnceTheDelayPasses() async throws {
-    let executor = ManualExecutor(), clock = TestClock(), attempts = Atomic(0)
-    let work = Task(executorPreference: executor) {
-        try await retry(after: .seconds(5), clock: clock) {
-            switch attempts.wrappingAdd(1, ordering: .relaxed).newValue {
-            case 1: throw Refusal.offline
-            case let attempt: attempt
-            }
-        }
-    }
-    executor.runUntilIdle()
-    await clock.advance(by: .seconds(4))
-    executor.runUntilIdle()
-    #expect(attempts.load(ordering: .relaxed) == 1)
-    await clock.advance(by: .seconds(1))
-    executor.runUntilIdle()
-    try #require(attempts.load(ordering: .relaxed) == 2)
-    #expect(try await work.value == 2)
+    #expect(index == count / 3)
+    #expect(probes.load(ordering: .relaxed) <= Int.bitWidth - count.leadingZeroBitCount)
 }
 ```
 
-- `TestClock.advance` wakes only sleeps already registered, so `runUntilIdle()` stands before it, and after it to run what woke
-- Executor preference covers nonisolated async functions, default actors, `async let`, and group children, so absence is exact once it is idle
-- `Task { }` inside tested code, `@MainActor` work, actors with their own executor, and callbacks run elsewhere and resume their caller later
-- Callers they resume enter a queue nobody runs, which hangs a test past `.timeLimit`, so `release()` hands that queue to the pool before an `await`
-- `#require` on a recorded effect stands before `await work.value`, as code waiting on a later deadline hangs its test there
-- `Task.immediate { }` in a nonisolated test runs its body to the first suspension before returning, which registers one sleep or one `next()`
-- `@MainActor` tests take an executor for that, as a sleep called from `Task.immediate` there leaves the main actor before it registers
-- `TestClock.advance` awaits 40 background tasks in turn and 20 for each sleep it wakes, `checkSuspension()` and each `ImmediateClock` sleep 20
-- `TASK_MEGA_YIELD_COUNT=0` in the environment of every run removes those tasks, minutes on a loaded machine, and registered sleeps still wake
-- Sleeps that registered in time through those tasks alone then miss every `advance`, so a model starting its own `Task` takes a held clock instead
-- Functions reading a date take it as a value (`at now: Date`), and one suite tests the deadline a second before and at its limit
+- Sizes lie far apart, as a linear search passes a bound tested at 10 elements alone
+- Bounds come from the algorithm (one probe per halving), where a count copied from a run fails on each harmless change
+- Copies show in the same way: a key type with a counting `==` or `hash(into:)` counts what a collection does to it
 
-## [06]-[CONCURRENCY]
+## [06]-[ASYNC]
 
-Interleavings become cases once a test holds a dependency's reply and drives each caller to a known point:
+Streams a test fills and finishes fix what asynchronous code reads and in which order, where a sleep or `Task.yield()` guesses when it has run:
 
 ```swift
-@Test func secondReadJoinsTheFirst() async {
-    let executor = ManualExecutor(), fetches = Mutex(0), (replies, reply) = AsyncStream<String>.makeStream()
-    let cache = Cache { _ in
-        fetches.withLock { $0 += 1 }
-        return await replies.first { _ in true } ?? "ended"
-    }
-    let first = Task(executorPreference: executor) { await cache.value(7) }, second = Task(executorPreference: executor) { await cache.value(7) }
-    executor.runUntilIdle()
-    reply.yield("value")
-    reply.finish()
-    executor.release()
-    let values = [await first.value, await second.value]
-    #expect(values == ["value", "value"])
-    #expect(fetches.withLock(\.self) == 1)
-}
-
 @Test func cancellationClosesTheSource() async {
     let closed = Mutex(false), (source, feed) = AsyncStream<Int>.makeStream()
     feed.onTermination = { _ in closed.withLock { $0 = true } }
@@ -271,8 +234,7 @@ Interleavings become cases once a test holds a dependency's reply and drives eac
 }
 ```
 
-- Actors admit a second caller at each `await`, so a test of an actor suspends its dependency and sends that caller in
-- Finished replies answer a second fetch as well, so an actor missing its join fails on `fetches` in place of hanging
+- `Task.immediate { }` in a nonisolated test runs its body to the first suspension before returning, which registers one sleep or one `next()`
 - `AsyncStream` buffers from its creation, so a test yields and finishes its source first, then compares the whole output, absent values included
 - `AsyncStream<Never>.makeStream().stream` stands for a dependency that never answers, as reading it ends on cancellation alone
 - Cancellation also arrives before a task starts, which `group.cancelAll()` ahead of `group.addTask` arranges, and after it finished
@@ -283,60 +245,10 @@ Interleavings become cases once a test holds a dependency's reply and drives eac
 - `weak let reference = owner` beside a cleared `owner` proves no task or stream captured it, through `#expect(reference == nil)`
 - Services stand in `async let` beside their client, which cancels and awaits them as a test returns, and drops an error no `await` reads
 - `Task` cancelled in `defer` is not awaited, so it can still write to a folder its fixture removes
+- Functions reading a date take it as a value (`at now: Date`), and one suite tests the deadline a second before and at its limit
+- Locale, time zone, and calendar come from the machine, so functions take them and a test passes `en_US_POSIX` and a fixed zone
 
-## [07]-[HELD_CALLS]
-
-Code starting its own tasks (a `@MainActor` model, `Task { }` in an actor) runs where no test executor reaches, so its dependencies report how far it came. Each call arrives in a stream and stays suspended until a test answers it:
-
-```swift
-struct Call<Input: Sendable, Output: Sendable>: Sendable {
-    let input: Input, reply: AsyncStream<Output>.Continuation
-
-    static func held() -> (calls: AsyncStream<Self>, dependency: @Sendable (Input) async throws -> Output) {
-        let (calls, call) = AsyncStream<Self>.makeStream()
-        let dependency: @Sendable (Input) async throws -> Output = { input in
-            let (replies, reply) = AsyncStream<Output>.makeStream()
-            call.yield(Self(input: input, reply: reply))
-            let output = await replies.first { _ in true }
-            try Task.checkCancellation()
-            return try #require(output)
-        }
-        return (calls, dependency)
-    }
-}
-
-struct HeldClock: Clock {
-    let pause: @Sendable (Duration) async throws -> Void, now = ContinuousClock.now, minimumResolution = Duration.zero
-
-    func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws { try await pause(now.duration(to: deadline)) }
-}
-
-@MainActor @Test(.timeLimit(.minutes(1))) func searchesOnceTypingPauses() async {
-    let (pauses, pause) = Call<Duration, Void>.held(), searched = Mutex<[String]>([])
-    let model = SearchModel(clock: HeldClock(pause: pause)) { text in
-        searched.withLock { $0.append(text) }
-        return [text]
-    }
-    ["t", "te", "tea"].forEach(model.type)
-    let calls = await pauses.prefix(3).reduce(into: []) { $0.append($1) }
-    #expect(calls.map(\.input) == [.milliseconds(300), .milliseconds(300), .milliseconds(300)])
-    calls.forEach { $0.reply.yield() }
-    _ = await Observations { model.results }.contains(["tea"])
-    #expect(model.results == ["tea"])
-    #expect(searched.withLock(\.self) == ["tea"])
-}
-```
-
-- Calls answered in another order than they came test a late reply, which must not replace a newer result
-- Cancelled readers still receive an element their stream buffered, so a held call checks cancellation after its reply, as a real sleep does
-- Cancelling one reader ends its stream for every later one, so each call waits on a stream of its own
-- `Observations { }.contains(_:)` waits for a state or for cancellation, where `first(where:)` fails to compile on the main actor
-- `.timeLimit` ends a wait for a call never made or a state never reached, and the expectation after it prints what stands there instead
-- `now` stands still here, so code subtracting instants takes a `final class` clock with `now` in a `Mutex` a test moves before each answer
-- Absence is read from the whole log after the last answer took effect, where a check between events passes before wrong work has run
-- Methods starting work no dependency reports return its `Task`, and a test awaits `value`
-
-## [08]-[DOUBLES]
+## [07]-[DOUBLES]
 
 Dependencies held as a struct of closures need no mock type: a test writes the closures its path calls, and every other closure fails that test:
 
@@ -366,7 +278,7 @@ extension Gateway { static let uncalled = Self(send: unimplemented("Gateway.send
 - Real values stay real: pure types, a file in a temporary folder, `UserDefaults(suiteName:)`, an in-memory database, a loopback listener
 - One suite of `arguments: [Gateway.live, .inMemory]` holds a stateful double to the system it stands for
 
-## [09]-[EXITS]
+## [08]-[EXITS]
 
 Exit tests run their body in a child process and judge how it ends, so a precondition is tested at its limit:
 
@@ -384,13 +296,15 @@ Exit tests run their body in a child process and judge how it ends, so a precond
 - `SWIFT_BACKTRACE=enable=yes` makes each exit test's child write a crash report before it ends, which adds seconds per test
 - Throwing and optional initializers take ordinary tests, so exit tests cover a caller's broken promise alone
 
-`Attachment.record(image, named: "actual.png")` keeps evidence an expectation cannot print (a rendered image, refused bytes), and an image compiles once its file imports `AppKit` or `CoreGraphics`. `xcodebuild` stores it in its result bundle, while `swift test` discards it without `--attachments-path` naming an existing folder:
-- `Attachment.record(try Attachment(encoding: value, as: .json))` attaches an `Encodable` or `NSSecureCoding` value lacking `Attachable`
-- `.propertyListFormat(.xml)` in place of `.json` writes a property list, and `using: <encoder>` takes a configured encoder
+## [09]-[RUNS]
 
-## [10]-[RUNS]
+Packages an Xcode workspace builds run under their scheme's default test plan:
 
-Packages an Xcode workspace builds run their tests through `xcodebuild test -workspace <workspace> -scheme <Package>-Package` and the scheme's default test plan. Packages with no workspace run `swift test`, which builds every test target and runs each in its own process, and a filter narrows the run alone:
+```sh
+xcodebuild test -workspace <workspace> -scheme <Package>-Package -destination 'platform=macOS' -only-testing:'<Target>/<Suite>/<test>()'
+```
+
+Packages with no workspace run `swift test`, which builds every test target and runs each in its own process, and a filter narrows the run alone:
 
 ```sh
 export TASK_MEGA_YIELD_COUNT=0
@@ -418,6 +332,8 @@ Output phrases name their cause:
 |  [09]   | `An API was misused`                      | XCTest assertion in a `@Test`              | `#expect`                                  |
 |  [10]   | Green alone, red in a whole run           | Shared state                               | `--no-parallel`                            |
 
+- `-only-testing` takes Swift Testing identifiers with parentheses and labels (`readsAPort(text:expected:)`), and XCTest ones with neither
+- `TASK_MEGA_YIELD_COUNT=0` drops tasks `TestClock` and `ImmediateClock` await, minutes on a loaded machine, and registered sleeps still wake
 - Green under `--no-parallel` means tests overlap on one value, and red means an earlier test left a value behind
 - Filters OR together, so an AND of tags takes one run per tag, and `id:<regex>` matches a name holding `tag:` as text
 - `--coverage-format html` writes a report a person reads, `json` and `lcov` feed scripts, and `-Xcov` passes a flag on to `llvm-cov`

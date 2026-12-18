@@ -91,7 +91,7 @@ enum Step: Sendable { case push(Int), pop }
 - Capacity 3 against up to 40 steps fills and drops an element in most draws, where a capacity of 1,000 never fills
 - Weights keep a container from draining, and a failing sequence shrinks to the few steps that matter
 - Models hold the rule in its plainest form, as a model sharing the tested data structure shares its faults
-- Asynchronous types take the same steps under the manual executor, with a step releasing each held reply
+- Asynchronous types take the same steps on a task executor the test runs, with a step releasing each held reply
 
 ## [04]-[REPLAY]
 

@@ -29,7 +29,7 @@ Functional, expression-oriented Swift with algebraic value types, typed failures
 - [06]-[MACOS](references/macos.md): XPC peers, Keychain, post-quantum `CryptoKit`, `SMAppService`, `AppIntents`, `Sparkle`, `MetricKit`
 - [07]-[INTEROPERABILITY](references/interoperability.md): C++26, `@objc @implementation`, `@c`, `@section`, C arrays, `CFGetTypeID`, audit tokens
 
-Use `swift:build` for manifests, compiler features, and warning groups, `swift:testing` for suites and benchmarks, and `swift:debugging` for runtime defects.
+Use `swift:build` for manifests, compiler features, and warning groups, `swift:testing` for suites, `code:benchmark` for benchmarks, and `swift:debugging` for runtime defects.
 
 ## [01]-[FUNCTIONS]
 
