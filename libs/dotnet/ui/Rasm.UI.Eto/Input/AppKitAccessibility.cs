@@ -65,11 +65,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         Option<string> description = value.Map(held => held.Spoken(format));
         AccessibilityValueDescription = description.ValueUnsafe();
         AccessibilityValue = (node.Role == AccessRole.CheckBox || node.Role == AccessRole.Switch || node.Role == AccessRole.Radio || node.Role == AccessRole.Tab)
-            ? NSNumber.FromInt64((long)((node.Phase.Has(StyleState.Mixed), selected) switch {
-                (true, _) => NSCellStateValue.Mixed,
-                (false, true) => NSCellStateValue.On,
-                (false, false) => NSCellStateValue.Off,
-            }))
+            ? node.Phase.Has(StyleState.Mixed) ? NSNumber.FromInt32(2) : NSNumber.FromBoolean(selected)
             : (ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Value))
                 || (description || node.Spoken.Label.Filter(_ => node.Role == AccessRole.Text)).Map<NSObject>(static spoken => new NSString(spoken))).ValueUnsafe();
         AccessibilityMinValue = ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Min)).ValueUnsafe();
