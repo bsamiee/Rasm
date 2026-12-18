@@ -12,7 +12,6 @@ using Rasm.UI.Interfaces;
 using Rasm.UI.Mounting;
 using Rhino;
 using Rhino.Display;
-using Rhino.UI;
 
 namespace Rasm.RhinoCommon.UI;
 
@@ -95,7 +94,7 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
 
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read
-           from visible in panel.Traverse(host => host.Visible(doc, isSelectedTab: false)).As()
+           from visible in panel.Traverse(host => host.Visible(doc, isSelectedTab: true)).As()
            from presence in atomIO(visible.Match(
                Some: shown => (shown, saved.Panel) switch {
                    (true, _) => PanelState.Docked,
@@ -105,11 +104,7 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
                None: () => saved.Panel))
            let dock = new DockedPane(doc, panel, stored, presence)
            let opened = presence.SwapMaybeIO(current => Conversions.Present(current != PanelState.Docked, PanelState.Docked)).Map(unit)
-           from watched in panel.Traverse(host => host.Changed.In(doc).Within(change => change switch {
-               ShowPanelEventArgs { Show: true } => opened,
-               ShowPanelEventArgs => unitIO,
-               _ => dock.Closed,
-           })).As()
+           from watched in panel.Traverse(host => host.Shown(doc).Within(selected => selected ? opened : dock.Closed)).As()
            select dock;
 
     internal IO<Unit> Closed => presence.SwapMaybeIO(current => current == PanelState.Docked ? Some(PanelState.Closed) : None).Map(unit);

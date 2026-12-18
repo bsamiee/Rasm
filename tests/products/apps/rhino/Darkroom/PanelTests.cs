@@ -35,24 +35,25 @@ public sealed class PanelTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task TheDarkroomCommandFoldsAndReopensTheSameSession() {
+    public async Task TheDarkroomCommandReselectsTheSameSessionAfterChangingTabs() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        IO<Unit> toggle = Macro.Of(DarkroomPanel.Open).Run(doc);
-        IO<bool> visible = DarkroomPanel.Definition.Host.Visible(isSelectedTab: true);
-        (bool same, PanelState folded, bool hidden, PanelState reopened, bool selected) = await RhinoHost.RunAsync((
+        IO<Unit> open = Macro.Of(DarkroomPanel.Open).Run(doc);
+        IO<bool> visible = DarkroomPanel.Definition.Host.Visible(doc, isSelectedTab: true);
+        (bool same, PanelState inactive, bool hidden, PanelState reopened, bool selected) = await RhinoHost.RunAsync((
             from opened in DarkroomPanel.Interface.Show(doc, expand: true)
             from present in visible
             from ready in IO.lift(() => Assert.True(present, "The Darkroom panel did not open"))
             let changes = HostEvent.Of(opened.Session.Changed)
-            from closed in RhinoHost.Observed(changes.Choose(static state => state.Layout.Panel != PanelState.Docked ? Some(state.Layout.Panel) : None), toggle)
+            from closed in RhinoHost.Observed(changes.Choose(static state => state.Layout.Panel != PanelState.Docked ? Some(state.Layout.Panel) : None),
+                IO.lift(() => Rhino.UI.Panels.OpenPanel(Rhino.UI.PanelIds.ObjectProperties, makeSelectedPanel: true)))
             from shown in visible
             from again in DarkroomPanel.Interface.Show(doc)
-            from restored in RhinoHost.Observed(changes.Choose(state => state.Layout.Panel != closed ? Some(state.Layout.Panel) : None), toggle)
+            from restored in RhinoHost.Observed(changes.Choose(state => state.Layout.Panel != closed ? Some(state.Layout.Panel) : None), open)
             from active in visible
             select (ReferenceEquals(opened.Session, again.Session), closed, !shown, restored, active)).OnMainThread);
 
         Assert.True(same);
-        Assert.Equal((PanelState.Collapsed, true), (folded, hidden));
+        Assert.Equal((PanelState.Closed, true), (inactive, hidden));
         Assert.Equal((PanelState.Docked, true), (reopened, selected));
     }
 }
