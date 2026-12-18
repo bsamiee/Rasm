@@ -312,7 +312,14 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
         @contextmanager
         def released() -> Generator[Outcome[None]]:
             def notified(operator: bpy.types.Operator) -> None:
-                body.noted(operator, rendered(ended(operator).swap().default_value(())), "CANCELLED")
+                run = runs[operator]
+
+                def rollback() -> Outcome[None]:
+                    with bpy.context.temp_override(window=run.window, area=run.area, region=run.region):
+                        return self.restore(bpy.context, run.initial)
+
+                restored = catch(rollback, exception=Exception)().map_error(partial(Fault.of, Refusal.REFUSED, operator.bl_idname))
+                body.noted(operator, rendered(accumulated((restored, ended(operator))).swap().default_value(())), "CANCELLED")
 
             with ExitStack() as cleanup:
                 cleanup.callback(lambda: seq.iter(notified)(tuple(runs)))

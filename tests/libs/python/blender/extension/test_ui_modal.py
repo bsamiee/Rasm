@@ -151,7 +151,8 @@ def test_modal_track_commit_undo_and_redo(addon: ModuleType, ui_pump: UiPump, sc
 @pytest.mark.blender_ui
 def test_unregister_releases_the_active_modal_operator(addon: ModuleType, ui_pump: UiPump, scene: bpy.types.Scene) -> Generator[float]:
     """Closing registration releases an active tracking gesture without committing it."""
-    area, region, x, y, _ = _drag_origin(ui_pump)
+    area, region, x, y, threshold = _drag_origin(ui_pump)
+    dx = threshold + 13
     target = bpy.data.objects.new("ModalUnregisterTarget", None)
     target.location.z = 5.0
     scene.collection.objects.link(target)
@@ -164,8 +165,12 @@ def test_unregister_releases_the_active_modal_operator(addon: ModuleType, ui_pum
         with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
             assert native("INVOKE_DEFAULT") == {"RUNNING_MODAL"}
         assert ui_pump.window.modal_operators
+        ui_pump.window.event_simulate(type="MOUSEMOVE", value="NOTHING", x=x + dx, y=y)
+        yield from ui_pump.until(lambda: (dx, 0) in witness.previewed, describe=lambda: witness.previewed)
+        assert target.location.z == pytest.approx(5.0 + dx)
         assert not witness.released
 
     yield from ui_pump.until(lambda: not ui_pump.window.modal_operators, describe=lambda: list(ui_pump.window.modal_operators))
+    assert target.location.z == pytest.approx(5.0)
     assert witness.released == [pytest.approx(5.0)]
     assert not witness.applied
