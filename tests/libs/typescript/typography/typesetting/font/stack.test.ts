@@ -1,4 +1,4 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { FontStack } from '@rasm/typography/font/stack';
@@ -45,7 +45,22 @@ const COLORED = syntheticFont({
 
 const opened = (data: Uint8Array) => Face.open(Face.Source.make({ data }));
 const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) =>
-    syntheticFont({}, { tables: { 'OS/2': Array.makeBy(39, (word) => new Map([[2, weight], [3, width], [31, italic]]).get(word) ?? 0) } });
+    syntheticFont(
+        {},
+        {
+            tables: {
+                'OS/2': Array.makeBy(
+                    39,
+                    (word) =>
+                        new Map([
+                            [2, weight],
+                            [3, width],
+                            [31, italic],
+                        ]).get(word) ?? 0,
+                ),
+            },
+        },
+    );
 const matched = Effect.fnUntraced(function* (faces: Array.NonEmptyReadonlyArray<Parameters<typeof styled>[0]>, request: Parameters<typeof CharacterStyle.make>[0]) {
     const [{ face, synthesis }] = FontStack.of(yield* Effect.forEach(faces, (style) => opened(styled(style)))).match(CharacterStyle.make(request));
     return { face: Struct.pick(face, ['weight', 'width', 'italic']), synthesis };
@@ -70,7 +85,14 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
         { request: { width: 100 }, faces: [{ width: 4 }, { width: 7 }], face: { weight: 400, width: 87.5, italic: 0 } },
         { request: { width: 112.5 }, faces: [{ width: 4 }, { width: 7 }], face: { weight: 400, width: 125, italic: 0 } },
         { request: { width: 87.5 }, faces: [{ width: 5 }, { width: 6 }], face: { weight: 400, width: 100, italic: 0 } },
-        { request: { width: 100, weight: 400 }, faces: [{ width: 5, weight: 900 }, { width: 7, weight: 400 }], face: { weight: 900, width: 100, italic: 0 } },
+        {
+            request: { width: 100, weight: 400 },
+            faces: [
+                { width: 5, weight: 900 },
+                { width: 7, weight: 400 },
+            ],
+            face: { weight: 900, width: 100, italic: 0 },
+        },
     ] as const)(
         'answers font-stretch $request.width with the $face.width face before weighing font-weight',
         Effect.fnUntraced(function* ({ request, faces, face }) {
@@ -101,17 +123,34 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
     ] as const)(
         'synthesizes bold for weight $weight over a $face face only from 600 up to a lighter face under font-synthesis-weight $allowed',
         Effect.fnUntraced(function* ({ weight, allowed, face, bold }) {
-            assert.deepStrictEqual(yield* matched([{ weight: face }], { weight, synthesis: CharacterStyle.fields.synthesis.schema.make({ weight: allowed }) }), {
-                face: { weight: face, width: 100, italic: 0 },
-                synthesis: { bold, slant: Option.none() },
-            });
+            assert.deepStrictEqual(yield* matched([{ weight: face }], { weight, synthesis: CharacterStyle.fields.synthesis.schema.make({ weight: allowed }) }), { face: { weight: face, width: 100, italic: 0 }, synthesis: { bold, slant: Option.none() } });
         }),
     );
 
     methods.effect.each([
-        { text: 'ABxyAz', runs: [{ start: 0, end: 2, family: 'Capitals' }, { start: 2, end: 4, family: 'Minuscules' }, { start: 4, end: 5, family: 'Capitals' }, { start: 5, end: 6, family: 'Minuscules' }] },
-        { text: 'AQx', runs: [{ start: 0, end: 2, family: 'Capitals' }, { start: 2, end: 3, family: 'Minuscules' }] },
-        { text: 'x\u{10FFFD}', runs: [{ start: 0, end: 1, family: 'Minuscules' }, { start: 1, end: 3, family: 'Capitals' }] },
+        {
+            text: 'ABxyAz',
+            runs: [
+                { start: 0, end: 2, family: 'Capitals' },
+                { start: 2, end: 4, family: 'Minuscules' },
+                { start: 4, end: 5, family: 'Capitals' },
+                { start: 5, end: 6, family: 'Minuscules' },
+            ],
+        },
+        {
+            text: 'AQx',
+            runs: [
+                { start: 0, end: 2, family: 'Capitals' },
+                { start: 2, end: 3, family: 'Minuscules' },
+            ],
+        },
+        {
+            text: 'x\u{10FFFD}',
+            runs: [
+                { start: 0, end: 1, family: 'Minuscules' },
+                { start: 1, end: 3, family: 'Capitals' },
+            ],
+        },
         { text: '', runs: [{ start: 0, end: 0, family: 'Capitals' }] },
     ] as const)(
         'splits "$text" into runs of the first family covering each grapheme, uncovered ones joining the first family',
@@ -130,25 +169,19 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
         Effect.fnUntraced(function* ({ text }) {
             const runs = FontStack.of([yield* opened(CAPITALS)], [yield* opened(MINUSCULES)]).runs(text, CharacterStyle.make({}));
             const ends = runs.map(({ span }) => span.end);
-            assert.deepStrictEqual(
-                { starts: runs.map(({ span }) => span.start), end: ends.at(-1), changes: runs.slice(1).map(({ face }, index) => face !== runs[index]?.face) },
-                { starts: [0, ...ends.slice(0, -1)], end: text.length, changes: runs.slice(1).map(() => true) },
-            );
+            assert.deepStrictEqual({ starts: runs.map(({ span }) => span.start), end: ends.at(-1), changes: runs.slice(1).map(({ face }, index) => face !== runs[index]?.face) }, { starts: [0, ...ends.slice(0, -1)], end: text.length, changes: runs.slice(1).map(() => true) });
         }),
     );
 
     methods.effect.each([
         { sizeAdjust: Option.none(), scales: [1, 1] },
-        { sizeAdjust: Option.some({ metric: 'ch-width', value: { _tag: 'FromFont' } }), scales: [500 / 500, 500 / 625] },
-        { sizeAdjust: Option.some({ metric: 'ch-width', value: { _tag: 'Number', ratio: 1 } }), scales: [1000 / 500, 1000 / 625] },
+        { sizeAdjust: Option.some<Option.Option.Value<CharacterStyle['sizeAdjust']>>({ metric: 'ch-width', value: { _tag: 'FromFont' } }), scales: [500 / 500, 500 / 625] },
+        { sizeAdjust: Option.some<Option.Option.Value<CharacterStyle['sizeAdjust']>>({ metric: 'ch-width', value: { _tag: 'Number', ratio: 1 } }), scales: [1000 / 500, 1000 / 625] },
     ] as const)(
         'scales the runs of "0x" to $scales by the font-size-adjust aspect over each face ch-width, from-font reading the first face',
         Effect.fnUntraced(function* ({ sizeAdjust, scales }) {
             const stack = FontStack.of([yield* opened(CAPITALS)], [yield* opened(MINUSCULES)]);
-            assert.deepStrictEqual(
-                stack.runs('0x', CharacterStyle.make({ sizeAdjust })).map(Struct.get('scale')),
-                scales,
-            );
+            expect(stack.runs('0x', CharacterStyle.make({ sizeAdjust })).map(Struct.get('scale'))).toStrictEqual(scales);
         }),
     );
 
@@ -160,7 +193,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('FontStack', (methods) => {
         'reports each code point of "$text" no family covers once',
         Effect.fnUntraced(function* ({ text, missing }) {
             const stack = FontStack.of([yield* opened(CAPITALS)], [yield* opened(MINUSCULES)]);
-            assert.deepStrictEqual(stack.missing(text, CharacterStyle.make({})), missing);
+            expect(stack.missing(text, CharacterStyle.make({}))).toStrictEqual(missing);
         }),
     );
 

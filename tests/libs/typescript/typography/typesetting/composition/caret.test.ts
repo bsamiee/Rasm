@@ -1,4 +1,4 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Caret } from '@rasm/typography/composition/caret';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
@@ -40,9 +40,31 @@ const caretOf = Effect.fnUntraced(function* (text: string, options?: Parameters<
 
 it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTestServices: true })('Caret', (methods) => {
     methods.effect.each([
-        { text: 'ABA', positions: [{ offset: 0, x: 0, level: 0 }, { offset: 1, x: 4, level: 0 }, { offset: 2, x: 10, level: 0 }, { offset: 3, x: 14, level: 0 }] },
-        { text: 'A\u0301B', positions: [{ offset: 0, x: 0, level: 0 }, { offset: 2, x: 4, level: 0 }, { offset: 3, x: 10, level: 0 }] },
-        { text: 'A\u03B1', positions: [{ offset: 0, x: 0, level: 0 }, { offset: 1, x: 4, level: 0 }, { offset: 2, x: 6, level: 0 }] },
+        {
+            text: 'ABA',
+            positions: [
+                { offset: 0, x: 0, level: 0 },
+                { offset: 1, x: 4, level: 0 },
+                { offset: 2, x: 10, level: 0 },
+                { offset: 3, x: 14, level: 0 },
+            ],
+        },
+        {
+            text: 'A\u0301B',
+            positions: [
+                { offset: 0, x: 0, level: 0 },
+                { offset: 2, x: 4, level: 0 },
+                { offset: 3, x: 10, level: 0 },
+            ],
+        },
+        {
+            text: 'A\u03B1',
+            positions: [
+                { offset: 0, x: 0, level: 0 },
+                { offset: 1, x: 4, level: 0 },
+                { offset: 2, x: 6, level: 0 },
+            ],
+        },
         {
             text: 'AB \u05D0\u05D1',
             positions: [
@@ -58,7 +80,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     ])(
         'places one caret per UAX #29 grapheme boundary of $text, two where UAX #9 embedding levels meet',
         Effect.fnUntraced(function* ({ text, positions }) {
-            assert.deepStrictEqual((yield* caretOf(text)).positions, positions);
+            expect((yield* caretOf(text)).positions).toStrictEqual(positions);
         }),
     );
 
@@ -91,7 +113,14 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     );
 
     methods.effect.each([
-        { start: 1, end: 4, ranges: [{ start: 4, end: 12 }, { start: 17, end: 20 }] },
+        {
+            start: 1,
+            end: 4,
+            ranges: [
+                { start: 4, end: 12 },
+                { start: 17, end: 20 },
+            ],
+        },
         { start: 0, end: 5, ranges: [{ start: 0, end: 20 }] },
         { start: 2, end: 2, ranges: [] },
     ])(

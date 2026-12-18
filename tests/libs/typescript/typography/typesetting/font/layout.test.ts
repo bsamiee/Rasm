@@ -1,4 +1,4 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { Effect, Layer, Option, Struct } from 'effect';
@@ -7,22 +7,111 @@ import { Digest } from 'effect/crypto';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FACE_LAYER = Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto);
-const SUBSTITUTIONS = syntheticFont({}, {
-    tables: {
-        GSUB: [
-            1, 0, 10, 58, 132,
-            2, 'grek', 14, 'latn', 26,
-            4, 0, 0, 0xff_ff, 1, 0,
-            4, 0, 0, 0xff_ff, 6, 0, 1, 2, 3, 4, 5,
-            6, 'lnum', 38, 'onum', 44, 'salt', 50, 'ss01', 56, 'ss02', 62, 'ss03', 68,
-            0, 1, 2, 0, 1, 2, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 1, 2,
-            3, 8, 28, 56,
-            1, 0, 1, 8, 1, 6, 1, 1, 1, 1,
-            3, 0, 1, 8, 1, 8, 1, 14, 1, 1, 1, 2, 2, 3,
-            1, 0, 1, 8, 1, 6, 0xff_ff, 1, 1, 2,
-        ],
+const SUBSTITUTIONS = syntheticFont(
+    {},
+    {
+        tables: {
+            GSUB: [
+                1,
+                0,
+                10,
+                58,
+                132,
+                2,
+                'grek',
+                14,
+                'latn',
+                26,
+                4,
+                0,
+                0,
+                0xff_ff,
+                1,
+                0,
+                4,
+                0,
+                0,
+                0xff_ff,
+                6,
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                'lnum',
+                38,
+                'onum',
+                44,
+                'salt',
+                50,
+                'ss01',
+                56,
+                'ss02',
+                62,
+                'ss03',
+                68,
+                0,
+                1,
+                2,
+                0,
+                1,
+                2,
+                0,
+                1,
+                1,
+                0,
+                1,
+                0,
+                0,
+                1,
+                1,
+                0,
+                1,
+                2,
+                3,
+                8,
+                28,
+                56,
+                1,
+                0,
+                1,
+                8,
+                1,
+                6,
+                1,
+                1,
+                1,
+                1,
+                3,
+                0,
+                1,
+                8,
+                1,
+                8,
+                1,
+                14,
+                1,
+                1,
+                1,
+                2,
+                2,
+                3,
+                1,
+                0,
+                1,
+                8,
+                1,
+                6,
+                0xff_ff,
+                1,
+                1,
+                2,
+            ],
+        },
     },
-});
+);
 const BOUNDS_EXAMPLE = syntheticFont({}, { tables: { opbd: [1, 0, 0, 0, 0, 16, 24, 0, -50, 5, 55, -5, -10, 15, 0, 0], lcar: [1, 0, 0, 8, 1, 1, 16, 0, 2, 250, 500] } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -142,7 +231,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
         'reads the lcar ligature carets of glyph $glyph as em-relative offsets $carets',
         Effect.fnUntraced(function* ({ glyph, carets }) {
             const face = yield* opened(BOUNDS_EXAMPLE);
-            assert.deepStrictEqual(face.layout.ligatureCarets(face.font, glyph), carets);
+            expect(face.layout.ligatureCarets(face.font, glyph)).toStrictEqual(carets);
         }),
     );
 });

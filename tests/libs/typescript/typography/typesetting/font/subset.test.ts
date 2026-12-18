@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { Subset } from '@rasm/typography/font/subset';
@@ -30,7 +30,7 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
         'maps exactly the code points of a $unicodes._tag plan that the face maps, here $codePoints',
         Effect.fnUntraced(function* ({ unicodes, codePoints }) {
             const face = yield* subsetted({ unicodes, container: 'sfnt' });
-            assert.deepStrictEqual(Array.sort(face.codePoints, Order.Number), codePoints);
+            expect(Array.sort(face.codePoints, Order.Number)).toStrictEqual(codePoints);
         }),
     );
 
@@ -53,7 +53,7 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
         'instances the wght axis of Inter by a $axes.wght._tag plan as hb-subset --instance does',
         Effect.fnUntraced(function* ({ axes, instance }) {
             const face = yield* subsetted({ unicodes: { _tag: 'Set', codePoints: [0x41] }, axes, container: 'sfnt' });
-            assert.deepStrictEqual({ axes: face.axes.map(Struct.pick(['tag', 'min', 'default', 'max'])), weight: face.weight }, instance);
+            expect({ axes: face.axes.map(Struct.pick(['tag', 'min', 'default', 'max'])), weight: face.weight }).toStrictEqual(instance);
         }),
     );
 
@@ -69,9 +69,9 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
         'keeps source glyph ids under retain and numbers kept glyphs from 1 in source order under renumber',
         Effect.fnUntraced(function* () {
             const inter = yield* opened(INTER_WOFF2);
-            const [retained, renumbered] = yield* Effect.forEach(['retain', 'renumber'] as const, (glyphIds) => subsetted({ unicodes: { _tag: 'Set', codePoints: [0x41, 0x42] }, glyphIds, container: 'sfnt' }));
+            const faces = yield* Effect.forEach(['retain', 'renumber'] as const, (glyphIds) => subsetted({ unicodes: { _tag: 'Set', codePoints: [0x41, 0x42] }, glyphIds, container: 'sfnt' }));
             assert.deepStrictEqual(
-                [retained, renumbered].map((face) => [face.glyph(0x41), face.glyph(0x42)]),
+                faces.map((face) => [face.glyph(0x41), face.glyph(0x42)]),
                 [
                     [inter.glyph(0x41), inter.glyph(0x42)],
                     [Option.some(1), Option.some(2)],
@@ -84,9 +84,9 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
         'adds the glyph ids a plan names beside the glyphs of its text, mapping their code points',
         Effect.fnUntraced(function* () {
             const glyph = yield* Effect.fromOption((yield* opened(INTER_WOFF2)).glyph(0x42));
-            const [alone, added] = yield* Effect.forEach([[], [glyph]], (glyphs) => subsetted({ unicodes: { _tag: 'Text', text: 'A' }, glyphs, container: 'sfnt' }));
+            const faces = yield* Effect.forEach([[], [glyph]], (glyphs) => subsetted({ unicodes: { _tag: 'Text', text: 'A' }, glyphs, container: 'sfnt' }));
             assert.deepStrictEqual(
-                [alone, added].map((face) => ({ glyphs: face.glyphCount, codePoints: Array.sort(face.codePoints, Order.Number) })),
+                faces.map((face) => ({ glyphs: face.glyphCount, codePoints: Array.sort(face.codePoints, Order.Number) })),
                 [
                     { glyphs: 2, codePoints: [0x41] },
                     { glyphs: 3, codePoints: [0x41, 0x42] },
@@ -104,7 +104,7 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
         'keeps the layout features hb-subset keeps for digits, A, and V under a $features._tag plan',
         Effect.fnUntraced(function* ({ features, tags }) {
             const face = yield* subsetted({ unicodes: { _tag: 'Set', codePoints: DIGITS_AV }, features, container: 'sfnt' });
-            assert.deepStrictEqual(Array.sort(face.layout.features.map(Struct.get('tag')), Order.String), tags);
+            expect(Array.sort(face.layout.features.map(Struct.get('tag')), Order.String)).toStrictEqual(tags);
         }),
     );
 
@@ -123,7 +123,7 @@ it.layer(SERVICES, { excludeTestServices: true })('Subset', (methods) => {
         'slices the code points $codePoints by Script_Extensions of the letters the face holds into CSS unicode-range lists',
         Effect.fnUntraced(function* ({ codePoints, slices }) {
             const face = yield* opened(syntheticFont({ family: 'Scripts', glyphs: codePoints.map((unicode) => ({ name: `u${unicode.toString(16)}`, unicode, advance: 600, right: 500, top: 700 })) }));
-            assert.sameDeepMembers(Subset.slices(face), [...slices]);
+            assert.sameDeepMembers<(typeof slices)[number] | ReturnType<typeof Subset.slices>[number]>(Subset.slices(face), [...slices]);
         }),
     );
 });

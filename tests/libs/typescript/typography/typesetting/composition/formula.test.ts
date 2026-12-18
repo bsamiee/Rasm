@@ -1,4 +1,4 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Formula } from '@rasm/typography/composition/formula';
 import { Face } from '@rasm/typography/font/face';
@@ -52,20 +52,7 @@ const MATH_FONT = syntheticFont(
             { name: 'radical', unicode: 0x22_1a, advance: 750, right: 750, top: 875, bottom: -125 },
         ],
     },
-    {
-        tables: {
-            MATH: [
-                1,
-                0,
-                10,
-                0,
-                0,
-                ...Record.toEntries(MathConstant).flatMap(([name, index]) =>
-                    index <= MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0],
-                ),
-            ],
-        },
-    },
+    { tables: { MATH: [1, 0, 10, 0, 0, ...Record.toEntries(MathConstant).flatMap(([name, index]) => (index <= MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0]))] } },
 );
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
 const MATH_TABLE = Effect.map(Face.open(Face.Source.make({ data: MATH_FONT })), (face) => Option.getOrThrow(MathTable.of(face)));
@@ -85,7 +72,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 11,
                 descent: 6.5,
                 rules: [Box.make({ x: 0, y: 1.5, width: 4, height: 1 })],
-                glyphs: [{ glyph: 4, x: 0, y: 6, size: 8 }, { glyph: 3, x: 0.5, y: -5.5, size: 8 }],
+                glyphs: [
+                    { glyph: 4, x: 0, y: 6, size: 8 },
+                    { glyph: 3, x: 0.5, y: -5.5, size: 8 },
+                ],
             },
         },
         {
@@ -98,7 +88,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 7.5,
                 descent: 4.5,
                 rules: [Box.make({ x: 0, y: 1.5, width: 2, height: 1 })],
-                glyphs: [{ glyph: 4, x: 0, y: 5, size: 4 }, { glyph: 3, x: 0.25, y: -4, size: 4 }],
+                glyphs: [
+                    { glyph: 4, x: 0, y: 5, size: 4 },
+                    { glyph: 3, x: 0.25, y: -4, size: 4 },
+                ],
             },
         },
         {
@@ -111,7 +104,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 13,
                 descent: 8,
                 rules: [],
-                glyphs: [{ glyph: 4, x: 0, y: 8, size: 8 }, { glyph: 3, x: 0.5, y: -7, size: 8 }],
+                glyphs: [
+                    { glyph: 4, x: 0, y: 8, size: 8 },
+                    { glyph: 3, x: 0.5, y: -7, size: 8 },
+                ],
             },
         },
         {
@@ -124,7 +120,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 5.5,
                 descent: 1,
                 rules: [],
-                glyphs: [{ glyph: 1, x: 0, y: 0, size: 8 }, { glyph: 4, x: 4, y: 3, size: 4 }],
+                glyphs: [
+                    { glyph: 1, x: 0, y: 0, size: 8 },
+                    { glyph: 4, x: 4, y: 3, size: 4 },
+                ],
             },
         },
         {
@@ -137,7 +136,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 7.5,
                 descent: 1,
                 rules: [],
-                glyphs: [{ glyph: 2, x: 0, y: 0, size: 8 }, { glyph: 4, x: 4, y: 5, size: 4 }],
+                glyphs: [
+                    { glyph: 2, x: 0, y: 0, size: 8 },
+                    { glyph: 4, x: 4, y: 5, size: 4 },
+                ],
             },
         },
         {
@@ -150,7 +152,11 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 7,
                 descent: 7.5,
                 rules: [],
-                glyphs: [{ glyph: 1, x: 0, y: 0, size: 8 }, { glyph: 3, x: 4, y: -7, size: 4 }, { glyph: 4, x: 4, y: 4.5, size: 4 }],
+                glyphs: [
+                    { glyph: 1, x: 0, y: 0, size: 8 },
+                    { glyph: 3, x: 4, y: -7, size: 4 },
+                    { glyph: 4, x: 4, y: 4.5, size: 4 },
+                ],
             },
         },
         {
@@ -163,7 +169,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 8,
                 descent: 1,
                 rules: [Box.make({ x: 6, y: 6, width: 4, height: 1 })],
-                glyphs: [{ glyph: 6, x: 0, y: 0, size: 8 }, { glyph: 1, x: 6, y: 0, size: 8 }],
+                glyphs: [
+                    { glyph: 6, x: 0, y: 0, size: 8 },
+                    { glyph: 1, x: 6, y: 0, size: 8 },
+                ],
             },
         },
         {
@@ -176,7 +185,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 7,
                 descent: 2,
                 rules: [Box.make({ x: 6, y: 5, width: 4, height: 1 })],
-                glyphs: [{ glyph: 6, x: 0, y: -1, size: 8 }, { glyph: 1, x: 6, y: 0, size: 8 }],
+                glyphs: [
+                    { glyph: 6, x: 0, y: -1, size: 8 },
+                    { glyph: 1, x: 6, y: 0, size: 8 },
+                ],
             },
         },
         {
@@ -189,7 +201,11 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 13.5,
                 descent: 2.25,
                 rules: [],
-                glyphs: [{ glyph: 1, x: 0, y: 0, size: 18 }, { glyph: 5, x: 13, y: 0, size: 18 }, { glyph: 3, x: 30.5, y: 0, size: 18 }],
+                glyphs: [
+                    { glyph: 1, x: 0, y: 0, size: 18 },
+                    { glyph: 5, x: 13, y: 0, size: 18 },
+                    { glyph: 3, x: 30.5, y: 0, size: 18 },
+                ],
             },
         },
         {
@@ -202,7 +218,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 13.5,
                 descent: 2.25,
                 rules: [],
-                glyphs: [{ glyph: 5, x: 0, y: 0, size: 18 }, { glyph: 3, x: 13.5, y: 0, size: 18 }],
+                glyphs: [
+                    { glyph: 5, x: 0, y: 0, size: 18 },
+                    { glyph: 3, x: 13.5, y: 0, size: 18 },
+                ],
             },
         },
         {
@@ -215,7 +234,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
                 ascent: 13.5,
                 descent: 2.25,
                 rules: [],
-                glyphs: [{ glyph: 5, x: 9, y: 0, size: 18 }, { glyph: 3, x: 22.5, y: 0, size: 18 }],
+                glyphs: [
+                    { glyph: 5, x: 9, y: 0, size: 18 },
+                    { glyph: 3, x: 22.5, y: 0, size: 18 },
+                ],
             },
         },
         {
@@ -223,29 +245,21 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Formula', (methods) => {
             element: Formula.Element.Mrow({ children: [Formula.Element.Mphantom({ children: [Formula.Element.Mn({ text: '2' })] }), Formula.Element.Mn({ text: '1' })] }),
             display: 'block' as const,
             size: 8,
-            expected: {
-                width: 7,
-                ascent: 6,
-                descent: 1,
-                rules: [],
-                glyphs: [{ glyph: 3, x: 4, y: 0, size: 8 }],
-            },
+            expected: { width: 7, ascent: 6, descent: 1, rules: [], glyphs: [{ glyph: 3, x: 4, y: 0, size: 8 }] },
         },
     ])(
         'lays out $layout from the MATH table constants',
         Effect.fnUntraced(function* ({ element, display, size, expected }) {
             const { width, ascent, descent, rules, glyphs } = yield* Formula.of(element, yield* MATH_TABLE, { style: CharacterStyle.make({ size }), display });
 
-            assert.deepStrictEqual({ width, ascent, descent, rules, glyphs: Array.sort(glyphs, POSITION_ORDER) }, expected);
+            expect({ width, ascent, descent, rules, glyphs: Array.sort(glyphs, POSITION_ORDER) }).toStrictEqual(expected);
         }),
     );
 
     methods.effect(
         'refuses a formula holding characters the face lacks and names each one once',
         Effect.fnUntraced(function* () {
-            const failure = yield* Effect.flip(
-                Formula.of(Formula.Element.Mrow({ children: [Formula.Element.Mtext({ text: '\u{10FFFD}' }), Formula.Element.Mi({ text: 'x' }), Formula.Element.Mtext({ text: '\u{10FFFC}\u{10FFFD}' })] }), yield* MATH_TABLE),
-            );
+            const failure = yield* Effect.flip(Formula.of(Formula.Element.Mrow({ children: [Formula.Element.Mtext({ text: '\u{10FFFD}' }), Formula.Element.Mi({ text: 'x' }), Formula.Element.Mtext({ text: '\u{10FFFC}\u{10FFFD}' })] }), yield* MATH_TABLE));
 
             assert.deepStrictEqual(failure.reason, { _tag: 'Unmapped', characters: ['\u{10FFFD}', '\u{10FFFC}'] });
         }),

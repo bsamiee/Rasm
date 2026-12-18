@@ -1,4 +1,4 @@
-import { assert, it } from '@effect/vitest';
+import { expect, it } from '@effect/vitest';
 import { syntheticFont } from '@rasm/testing/synthetic-font';
 import { Line } from '@rasm/typography/composition/line';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
@@ -28,8 +28,7 @@ const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const paragraph = (size: number) => (text: string) =>
-    Effect.flatMap(RUBY_FACE, (face) => Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size }), font: FontStack.of([face]) })]));
+const paragraph = (size: number) => (text: string) => Effect.flatMap(RUBY_FACE, (face) => Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size }), font: FontStack.of([face]) })]));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -46,7 +45,12 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 36,
                 descent: 14,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 0, advances: [10] }, { x: 2.5, y: -12, advances: [5] }, { x: 2.5, y: 18, advances: [5] }, { x: 2.5, y: 28, advances: [5] }],
+                runs: [
+                    { x: 0, y: 0, advances: [10] },
+                    { x: 2.5, y: -12, advances: [5] },
+                    { x: 2.5, y: 18, advances: [5] },
+                    { x: 2.5, y: 28, advances: [5] },
+                ],
             },
         },
         {
@@ -60,7 +64,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 2.5, end: 2.5 },
-                runs: [{ x: -2.5, y: 18, advances: [5, 5, 5] }, { x: 0, y: 0, advances: [10] }],
+                runs: [
+                    { x: -2.5, y: 18, advances: [5, 5, 5] },
+                    { x: 0, y: 0, advances: [10] },
+                ],
             },
         },
         {
@@ -74,7 +81,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 18, advances: [5, 5, 5] }, { x: 2.5, y: 0, advances: [10] }],
+                runs: [
+                    { x: 0, y: 18, advances: [5, 5, 5] },
+                    { x: 2.5, y: 0, advances: [10] },
+                ],
             },
         },
         {
@@ -88,7 +98,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 0, end: 2.5 },
-                runs: [{ x: 0, y: 18, advances: [5, 5, 5] }, { x: 2.5, y: 0, advances: [10] }],
+                runs: [
+                    { x: 0, y: 18, advances: [5, 5, 5] },
+                    { x: 2.5, y: 0, advances: [10] },
+                ],
             },
         },
         {
@@ -102,7 +115,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 0, advances: [20, 20] }, { x: 0, y: 18, advances: [10, 10] }],
+                runs: [
+                    { x: 0, y: 0, advances: [20, 20] },
+                    { x: 0, y: 18, advances: [10, 10] },
+                ],
             },
         },
         {
@@ -116,7 +132,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 0, advances: [20, 20] }, { x: 10, y: 18, advances: [10, 10] }],
+                runs: [
+                    { x: 0, y: 0, advances: [20, 20] },
+                    { x: 10, y: 18, advances: [10, 10] },
+                ],
             },
         },
         {
@@ -130,7 +149,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 0, advances: [20, 20] }, { x: 0, y: 18, advances: [30, 10] }],
+                runs: [
+                    { x: 0, y: 0, advances: [20, 20] },
+                    { x: 0, y: 18, advances: [30, 10] },
+                ],
             },
         },
         {
@@ -144,7 +166,10 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 0, advances: [20, 20] }, { x: 5, y: 18, advances: [20, 10] }],
+                runs: [
+                    { x: 0, y: 0, advances: [20, 20] },
+                    { x: 5, y: 18, advances: [20, 10] },
+                ],
             },
         },
         {
@@ -158,7 +183,11 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 0, advances: [10] }, { x: 10, y: 0, advances: [10, 10] }, { x: 12.5, y: 18, advances: [5] }],
+                runs: [
+                    { x: 0, y: 0, advances: [10] },
+                    { x: 10, y: 0, advances: [10, 10] },
+                    { x: 12.5, y: 18, advances: [5] },
+                ],
             },
         },
         {
@@ -172,7 +201,12 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 0, advances: [10] }, { x: 2.5, y: 18, advances: [5] }, { x: 10, y: 0, advances: [10, 10] }, { x: 15, y: 18, advances: [5, 5] }],
+                runs: [
+                    { x: 0, y: 0, advances: [10] },
+                    { x: 2.5, y: 18, advances: [5] },
+                    { x: 10, y: 0, advances: [10, 10] },
+                    { x: 15, y: 18, advances: [5, 5] },
+                ],
             },
         },
         {
@@ -186,7 +220,12 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 26,
                 descent: 4,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 0, advances: [10, 10] }, { x: 5, y: 18, advances: [5, 5] }, { x: 20, y: 0, advances: [10] }, { x: 22.5, y: 18, advances: [5] }],
+                runs: [
+                    { x: 0, y: 0, advances: [10, 10] },
+                    { x: 5, y: 18, advances: [5, 5] },
+                    { x: 20, y: 0, advances: [10] },
+                    { x: 22.5, y: 18, advances: [5] },
+                ],
             },
         },
         {
@@ -200,31 +239,28 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
                 ascent: 16,
                 descent: 4,
                 overhang: { start: 0, end: 0 },
-                runs: [{ x: 0, y: 0, advances: [20] }, { x: 25, y: 11, advances: [0] }],
+                runs: [
+                    { x: 0, y: 0, advances: [20] },
+                    { x: 25, y: 11, advances: [0] },
+                ],
             },
         },
     ] as const)(
         'lays out $layout',
         Effect.fnUntraced(function* ({ bases, levels, context, at, expected }) {
-            const ruby = Ruby.of(
-                yield* Effect.all(Array.map(bases, paragraph(20))),
-                yield* Effect.all(Array.map(levels, (level) => Effect.map(Effect.all(Array.map(level.annotations, paragraph(10))), (annotations) => ({ ...level, annotations })))),
-            );
+            const ruby = Ruby.of(yield* Effect.all(Array.map(bases, paragraph(20))), yield* Effect.all(Array.map(levels, (level) => Effect.map(Effect.all(Array.map(level.annotations, paragraph(10))), (annotations) => ({ ...level, annotations })))));
             const { width, ascent, descent, overhang, runs } = ruby.inline(context, at);
 
-            assert.deepStrictEqual(
-                {
-                    width,
-                    ascent,
-                    descent,
-                    overhang,
-                    runs: Array.sort(
-                        runs.map(({ run, x, y }) => ({ x, y, advances: Line.Run.match(run, { Shaped: ({ shaped }) => shaped.glyphs.map(Struct.get('xAdvance')), Inline: () => [] }) })),
-                        POSITION_ORDER,
-                    ),
-                },
-                expected,
-            );
+            expect({
+                width,
+                ascent,
+                descent,
+                overhang,
+                runs: Array.sort(
+                    runs.map(({ run, x, y }) => ({ x, y, advances: Line.Run.match(run, { Shaped: ({ shaped }) => shaped.glyphs.map(Struct.get('xAdvance')), Inline: () => [] }) })),
+                    POSITION_ORDER,
+                ),
+            }).toStrictEqual(expected);
         }),
     );
 });
