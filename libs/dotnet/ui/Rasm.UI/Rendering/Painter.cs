@@ -184,6 +184,14 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop)
         => IO.lift(() => Damaged(canvas, painting, damage, backdrop.Map(static held => (Some(held.Image), held.Frame))));
 
+    public IO<Unit> Composite(SKCanvas canvas, Painting painting, float opacity, bool nativeBackdrop)
+        => IO.lift(() => {
+            using SKAutoCanvasRestore restored = new(canvas);
+            _cache.Opacity(float.Clamp(opacity, 0f, 1f), None)
+                .Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = _cache.Precision }));
+            return Painted(canvas, _cache, painting, nativeBackdrop ? None : Some((Option<SKImage>.None, painting.Bounds)));
+        });
+
     public void Dispose() => _cache.Dispose();
 
     // --- [PANES]

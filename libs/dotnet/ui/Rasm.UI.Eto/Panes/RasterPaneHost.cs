@@ -18,7 +18,6 @@ using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using SkiaSharp;
-using Wacton.Unicolour;
 
 namespace Rasm.UI.Eto.Panes;
 
@@ -76,7 +75,6 @@ public sealed partial class RasterPaneHost : IPaneHost {
         internal float Opacity { get; init; } = 1f;
         internal Option<Painting> Painting { get; init; }
         internal Seq<TouchShape> Touches { get; init; }
-        internal Seq<BackdropShape> Backdrops { get; init; }
         internal bool Live { get; init; }
         internal Option<AccessibilityTree> Spoken { get; init; }
         internal Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Action Released)> Provider { get; init; }
@@ -285,7 +283,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             })),
             PaneChange.Backed backed => Changed(
                 backed.Pane,
-                pane => pane with { Backdrops = backed.Shapes, Live = pane.Window.Exists(window => EtoAppearance.Wpf(window.Form) && Backdropped(window.Form, backed.Shapes)) },
+                pane => pane with { Live = pane.Window.Exists(window => EtoAppearance.Wpf(window.Form) && Backdropped(window.Form, backed.Shapes)) },
                 (_, next) => Invalidated(next, [SKRect.Create(next.Frame.Size)])),
             PaneChange.Touchable touchable => Changed(touchable.Pane, pane => pane with { Touches = touchable.Shapes }, static (_, _) => unit),
             PaneChange.Spoken spoken => Changed(spoken.Pane, pane => pane with { Spoken = spoken.Tree }, static (_, _) => unit).Bind(_ => Spoke(spoken.Pane, spoken.Notices)),
@@ -483,24 +481,13 @@ public sealed partial class RasterPaneHost : IPaneHost {
         });
     }
 
-    private static void Grounded(Graphics graphics, Seq<(Pane Pane, SKPoint Local)> panes)
-        => panes.Filter(static held => !held.Pane.Live).Iter(held => held.Pane.Backdrops.Iter(shape => {
-            Rgb tint = shape.Tint.ConvertToConfiguration(Configuration.Default).Rgb;
-            using IGraphicsPath outline = GraphicsPath.GetRoundRect(
-                new RectangleF(shape.Frame.Left + held.Local.X, shape.Frame.Top + held.Local.Y, shape.Frame.Width, shape.Frame.Height),
-                shape.Corners.TopLeft, shape.Corners.TopRight, shape.Corners.BottomRight, shape.Corners.BottomLeft);
-            graphics.FillPath(new Color((float)tint.R, (float)tint.G, (float)tint.B), outline);
-        }));
-
-    private void Painted(SKCanvas canvas, Seq<(Pane Pane, SKPoint Local)> panes, RectangleF clip) {
+    private void Painted(SKCanvas canvas, Seq<(Pane Pane, SKPoint Local)> panes) {
         canvas.Clear(SKColors.Transparent);
         panes.Iter(held => held.Pane.Painting.Iter(painting => {
             using SKAutoCanvasRestore restored = new(canvas);
             canvas.Translate(held.Local);
             canvas.ClipRect(SKRect.Create(held.Pane.Clip.Left - held.Pane.Frame.Left, held.Pane.Clip.Top - held.Pane.Frame.Top, held.Pane.Clip.Width, held.Pane.Clip.Height));
-            using SKPaint? faded = held.Pane.Opacity < 1f ? new() { ColorF = new SKColorF(1f, 1f, 1f, float.Clamp(held.Pane.Opacity, 0f, 1f)) } : null;
-            if (faded is not null) canvas.SaveLayer(faded);
-            _painter.Draw(canvas, painting, [SKRect.Create(clip.X - held.Local.X, clip.Y - held.Local.Y, clip.Width, clip.Height)]).Run();
+            _painter.Composite(canvas, painting, held.Pane.Opacity, held.Pane.Live).Run();
         }));
     }
 
@@ -705,8 +692,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
         surface.Gestures.Add(rotated);
         surface.Paint += (_, args) => {
             Seq<(Pane Pane, SKPoint Local)> panes = Surfaced(window).Strict();
-            Grounded(args.Graphics, panes);
-            Optional(surface.ParentWindow).Iter(parent => backing.Drawn(args.Graphics, canvas => Painted(canvas, panes, args.ClipRectangle),
+            Optional(surface.ParentWindow).Iter(parent => backing.Drawn(args.Graphics, canvas => Painted(canvas, panes),
                 args.ClipRectangle, surface.Size, parent.LogicalPixelSize).ThrowIfFail());
             if (_frames && window.IsNone && !EtoAppearance.Wpf(surface)) Application.Instance.AsyncInvoke(() => {
                 Ticked();
