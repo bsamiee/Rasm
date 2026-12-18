@@ -16,37 +16,6 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class RunKind {
-    public static readonly RunKind Batch = new(static () => RhinoApp.IsRunningBatchMode);
-    public static readonly RunKind Headless = new(static () => RhinoApp.IsRunningHeadless);
-    public static readonly RunKind Automated = new(static () => RhinoApp.IsRunningAutomated);
-    public static readonly RunKind Interactive = new(static () => true);
-
-    [UseDelegateFromConstructor]
-    internal partial bool Holds();
-}
-
-[SmartEnum]
-public sealed partial class HostFeature {
-    public static readonly HostFeature Internet = new(static () => RhinoApp.IsInternetAccessAllowed);
-    public static readonly HostFeature AiTools = new(static () => RhinoApp.IsRhinoAIToolsAllowed);
-    public static readonly HostFeature Mcp = new(static () => RhinoApp.IsRhinoMCPAllowed);
-
-    [UseDelegateFromConstructor]
-    internal partial bool Allowed();
-}
-
-public sealed record HostState(RunKind Kind, bool Unattended, bool SafeMode, bool Skinned, LanguageExt.HashSet<HostFeature> Permitted) {
-    public static IO<HostState> Current
-        => IO.lift(static () => new HostState(
-            RunKind.Items.First(static kind => kind.Holds()),
-            RhinoApp.IsRunningUnattended,
-            RhinoApp.IsSafeModeEnabled,
-            RhinoApp.IsSkinned,
-            toHashSet(HostFeature.Items.Where(static feature => feature.Allowed()))));
-}
-
 public sealed record RhinoStart {
     public Option<FilePath> Model { get; init; }
     public Option<Macro> Script { get; init; }
@@ -93,7 +62,7 @@ public static class RhinoProcess {
             from configuration in use(static () => NSWorkspaceOpenConfiguration.Create())
             from configured in IO.lift(() => ignore((configuration.CreatesNewApplicationInstance, configuration.Activates, configuration.Hides, configuration.Arguments, configuration.Environment)
                 = (true, false, start.Hidden, [.. arguments], environment)))
-            from bundle in Calls.Of(static () => NSBundle.MainBundle.BundleUrl)
+            from bundle in use(Calls.Of(static () => NSUrl.FromFilename(RhinoApp.GetInstallDirectory().FullName)))
             from model in start.Model.Traverse(static path => use(() => NSUrl.FromFilename(path.To()))).As()
             from application in use(IO.liftAsync(() => model.Match(
                 Some: url => NSWorkspace.SharedWorkspace.OpenUrlsAsync([url], bundle, configuration),

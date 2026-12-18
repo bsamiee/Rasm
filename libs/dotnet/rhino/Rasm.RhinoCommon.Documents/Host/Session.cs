@@ -7,7 +7,6 @@ using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
 
@@ -22,7 +21,7 @@ public static class Session {
     // --- [STATE]
 
     private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, ILogger Logger,
-        EnvIO Scope, JoinableTaskCollection Pending, Fin<NativeSession> Native) {
+        EnvIO Scope, JoinableTaskCollection Pending, Fin<Guid> Product, Fin<NativeSession> Native) {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
     }
 
@@ -41,7 +40,7 @@ public static class Session {
     private static Option<Bound> Active => s_state.Value is State.Live { Bound: var bound } ? Some(bound) : None;
 
     private static IO<JoinableTaskContext> Threading
-        => IO.liftVAsync(static async environment => s_threading.IsValueCreated || !HostUtils.RunningInRhino || RhinoApp.IsOnMainThread
+        => IO.liftVAsync(static async environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
             ? s_threading.Value
             : await Application.Instance.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token).ConfigureAwait(false));
 
@@ -51,6 +50,8 @@ public static class Session {
         => Current.Bind(static bound => bound.Host.Match<Fin<PlugIn>>(Left: static skin => Fault.Of(RhinoReason.Mismatched, skin.GetType()), Right: static plugIn => plugIn));
 
     public static Fin<Assembly> Assembly => Current.Map(static bound => bound.Assembly);
+
+    public static Fin<Guid> Product => Current.Bind(static bound => bound.Product);
 
     public static Fin<ActivitySource> Activities => Current.Map(static bound => bound.Activities);
 
@@ -72,15 +73,12 @@ public static class Session {
                 return s_state.Value is not State.Idle
                     ? Fault.Of(RhinoReason.Taken, assembly)
                     : Conversions.Required(identity.Name).Map(name => {
-                        Fin<Guid> product = host.Match(
-                            Left: static skin => Conversions.Identified(skin.GetType().Assembly),
-                            Right: static plugIn => plugIn.Id);
+                        Fin<Guid> product = Conversions.Identified(host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly);
                         Bound created = new(host, assembly, new ActivitySource(name, identity.Version?.ToString()), log,
-                            EnvIO.New(token: CancellationToken.None), threading.CreateCollection(), product.Bind(NativeSession.Open));
+                            EnvIO.New(token: CancellationToken.None), threading.CreateCollection(), product, product.Bind(NativeSession.Open));
                         return ignore(s_state.Swap(_ => new State.Live(created)));
                     });
-        }).OnMainThread)
-            .Bind(static _ => when(OperatingSystem.IsMacOS(), IO.lift(static () => Native.Match(Succ: static _ => unit, Fail: static error => Failed(error)))).As());
+        }).OnMainThread);
 
     public static IO<Unit> Close
         => IO.lift(static () => {
@@ -129,20 +127,19 @@ public static class Session {
     public static Unit Failed(Error error, [CallerMemberName] string operation = "") => Active.Iter(bound => bound.Logger.Failed(error, operation));
 
     public static IO<T> Waited<T>(Func<CancellationToken, Task<T>> wait, [CallerMemberName] string operation = "")
-        => from threading in Threading
-           from free in IO.lift(() => Fault.Unless(!threading.IsMainThreadBlocked(), RhinoReason.Unavailable, operation))
+        => from free in IO.lift(() => Fault.Unless(!s_threading.IsValueCreated || !s_threading.Value.IsMainThreadBlocked(), RhinoReason.Unavailable, operation))
            from value in IO.liftAsync(environment => wait(environment.Token))
            select value;
 
     public static IO<Task<Fin<T>>> Detached<T>(IO<T> work)
-        => from threading in Threading
-           from environment in IO.env
+        => from environment in IO.env
            select Task.Run(async () => {
-               using JoinableTaskContext.RevertRelevance relevance = threading.SuppressRelevance();
+               using JoinableTaskContext.RevertRelevance relevance = s_threading.IsValueCreated ? s_threading.Value.SuppressRelevance() : default;
                return await RanAsync(work, environment.Token).ConfigureAwait(false);
            }, environment.Token);
 
-    internal static Fin<T> Joined<T>(IO<T> work) => Threading.RunSafe().Bind(threading => threading.Factory.Run(() => RanAsync(work, CancellationToken.None)));
+    internal static Fin<T> Joined<T>(IO<T> work)
+        => s_threading.IsValueCreated ? s_threading.Value.Factory.Run(() => RanAsync(work, CancellationToken.None)) : work.RunSafe();
 
     private static Task<Fin<T>> RanAsync<T>(IO<T> work, CancellationToken token) => IO.liftVAsync(() => work.RunAsync(token)).RunSafeAsync().AsTask();
 
@@ -160,7 +157,7 @@ public static class Session {
         public IO<T> Scoped(Option<EnvIO> scope = default) => IO.liftVAsync(environment => work.RunAsync((scope || Active.Map(static bound => bound.Scope)).IfNone(environment)));
 
         internal IO<T> Blocking
-            => IO.lift(environment => s_threading.IsValueCreated || (HostUtils.RunningInRhino && RhinoApp.IsOnMainThread)
+            => IO.lift(environment => s_threading.IsValueCreated
                 ? s_threading.Value.Factory.Run(() => work.RunAsync(environment).AsTask())
                 : work.Run(environment));
 
