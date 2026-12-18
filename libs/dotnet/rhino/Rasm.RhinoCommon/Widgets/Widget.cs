@@ -428,6 +428,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     private static IO<Unit> Drafts(Func<Option<TState>, IO<Unit>> drafted, Store<TState> store)
         => from drafting in atomIO(value: false)
+           from cleared in Scopes.Released(drafting.ValueIO.Bind(held => held ? drafted(None) : unitIO))
            from followed in HostEvent.Of(store.Changed).Within(snapshot =>
                from prior in drafting.ValueIO
                from held in drafting.SwapIO(_ => snapshot.Held.IsSome)
