@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Media;
-using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -218,7 +217,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<double> Tracking { get; init; }
     public Option<bool> Uppercase { get; init; }
 
-    internal static string DefaultFace(Option<SolvedTheme> theme)
+    internal static string DefaultFace(Option<Rasm.UI.Styling.SolvedTheme> theme)
         => theme.Bind(static held => held.Host.Face.Family).IfNone(static () => AppearanceSettings.DefaultFontFaceName);
 
     internal TextFace Typeface(string family)
