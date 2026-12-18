@@ -81,7 +81,10 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                                               Match.value(decoded).pipe(
                                                   Match.discriminator('tool')('Write', 'Edit', ({ result: { filePath, staged } }) => (staged === true ? {} : { changes: [{ path: filePath, removed: false }] })),
                                                   Match.discriminator('tool')('NotebookEdit', ({ result: { notebook_path, error } }) => (error === undefined ? { changes: [{ path: notebook_path, removed: false }] } : {})),
-                                                  Match.discriminator('tool')('Bash', ({ result: { gitOperation, backgroundTaskId, backgroundedByUser } }) => ({ commit: Option.fromUndefinedOr(gitOperation?.commit?.sha), background: Option.map(Option.fromUndefinedOr(backgroundTaskId), (task) => ({ task, byUser: backgroundedByUser === true })) })),
+                                                  Match.discriminator('tool')('Bash', ({ result: { gitOperation, backgroundTaskId, backgroundedByUser } }) => ({
+                                                      commit: Option.fromUndefinedOr(gitOperation?.commit?.sha),
+                                                      background: Option.map(Option.fromUndefinedOr(backgroundTaskId), (task) => ({ task, byUser: backgroundedByUser === true })),
+                                                  })),
                                                   Match.exhaustive,
                                               ),
                                       }),

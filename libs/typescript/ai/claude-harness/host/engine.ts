@@ -166,11 +166,7 @@ function makeEngine(
             usageBreakdown: (args: SessionUsageArgs) => HostCall.engine('session.usage', 'breakdown', () => $.session.usage(args)),
             version: HostCall.engine('session.version', 'session', () => $.session.version()),
             now: HostCall.engine('clock.now', 'clock', () => $.clock.now()),
-            settings: {
-                all: HostCall.engine('settings.read', 'all', () => $.settings.read()),
-                source: (source: SettingsSource) => HostCall.engine('settings.read', source, () => $.settings.read({ source })),
-                key: readSetting,
-            },
+            settings: { all: HostCall.engine('settings.read', 'all', () => $.settings.read()), source: (source: SettingsSource) => HostCall.engine('settings.read', source, () => $.settings.read({ source })), key: readSetting },
             autoMemory: Effect.all(
                 [
                     HostCall.engine('env.get', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', () => $.env.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY')).pipe(Effect.flatMap(readFlag)),
@@ -181,7 +177,12 @@ function makeEngine(
                 { concurrency: 'unbounded' },
             ).pipe(
                 Effect.map(([disabled, safeMode, enabled, directory]) => ({
-                    isEnabled: !Option.contains(safeMode, true) && Option.getOrElse(Option.map(disabled, Boolean.not), () => !Option.contains(enabled, false)),
+                    isEnabled:
+                        !Option.contains(safeMode, true) &&
+                        disabled.pipe(
+                            Option.map(Boolean.not),
+                            Option.getOrElse(() => !Option.contains(enabled, false)),
+                        ),
                     directory: Option.filter(directory, Predicate.isString),
                 })),
             ),
