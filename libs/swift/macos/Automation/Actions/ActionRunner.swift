@@ -173,10 +173,10 @@ extension ApplicationSession {
                             case nil: nil
                             }
                         }
-                        let kept = landed.flatMap { landed in
-                            Result { () throws(AutomationError) in
-                                try stood.repaired(to: landed, by: process, aimed: ran[case: \.success]?.route?.number, consented: environment.policy.foreground != nil)
-                            }
+                        let kept = await Result { () async throws(AutomationError) in
+                            try await stood.repaired(
+                                to: landed.get(), by: process, aimed: ran[case: \.success]?.route?.number, consented: environment.policy.foreground != nil,
+                                within: environment.policy.inputTiming.settle, clock: environment.clock)
                         }
                         return try ran.get().with { taken in
                             taken.activation = returned[case: \.success].flatMap(\.self) ?? taken.activation

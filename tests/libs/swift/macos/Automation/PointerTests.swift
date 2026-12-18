@@ -22,19 +22,24 @@ private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
 private let frame = CGRect(x: 100, y: 200, width: 800, height: 600)
 private let toolbar = CGRect(x: 100, y: 228, width: 800, height: 40)
 private let margin: CGFloat = 4
+private let panel = CGRect(x: 460, y: 198, width: 880, height: 448)
+private let closeButton = CGRect(x: 480, y: 218, width: 14, height: 16)
 private let surfaces: [(surface: ActionStep.PressSurface, starts: Bool)] = [
-    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 227), window: frame, band: 28, bars: [], resizable: false, responsive: false), true),
-    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 228), window: frame, band: 28, bars: [], resizable: false, responsive: false), false),
-    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 228), window: frame, band: 28, bars: [toolbar], resizable: false, responsive: false), true),
-    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 268), window: frame, band: 28, bars: [toolbar], resizable: false, responsive: false), false),
-    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 210), window: frame, band: 28, bars: [toolbar], resizable: false, responsive: true), false),
-    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 240), window: frame, band: 28, bars: [toolbar], resizable: false, responsive: true), false),
-    (ActionStep.PressSurface(point: CGPoint(x: 103, y: 500), window: frame, band: 28, bars: [], resizable: true, responsive: true), true),
-    (ActionStep.PressSurface(point: CGPoint(x: 104, y: 500), window: frame, band: 28, bars: [], resizable: true, responsive: true), false),
-    (ActionStep.PressSurface(point: CGPoint(x: 896, y: 500), window: frame, band: 28, bars: [], resizable: true, responsive: false), true),
-    (ActionStep.PressSurface(point: CGPoint(x: 895, y: 500), window: frame, band: 28, bars: [], resizable: true, responsive: false), false),
-    (ActionStep.PressSurface(point: CGPoint(x: 103, y: 500), window: frame, band: 28, bars: [], resizable: false, responsive: false), false),
-    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 200), window: frame, band: 0, bars: [], resizable: false, responsive: false), false)
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 227), window: frame, titled: 28, parts: [], bars: [], resizable: false, responsive: false), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 228), window: frame, titled: 28, parts: [], bars: [], resizable: false, responsive: false), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 228), window: frame, titled: 28, parts: [], bars: [toolbar], resizable: false, responsive: false), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 268), window: frame, titled: 28, parts: [], bars: [toolbar], resizable: false, responsive: false), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 210), window: frame, titled: 28, parts: [], bars: [toolbar], resizable: false, responsive: true), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 240), window: frame, titled: 28, parts: [], bars: [toolbar], resizable: false, responsive: true), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 103, y: 500), window: frame, titled: 28, parts: [], bars: [], resizable: true, responsive: true), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 104, y: 500), window: frame, titled: 28, parts: [], bars: [], resizable: true, responsive: true), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 896, y: 500), window: frame, titled: 28, parts: [], bars: [], resizable: true, responsive: false), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 895, y: 500), window: frame, titled: 28, parts: [], bars: [], resizable: true, responsive: false), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 103, y: 500), window: frame, titled: 28, parts: [], bars: [], resizable: false, responsive: false), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 500, y: 200), window: frame, titled: 0, parts: [], bars: [], resizable: false, responsive: false), false),
+    (ActionStep.PressSurface(point: CGPoint(x: 900, y: 210), window: panel, titled: 28, parts: [closeButton], bars: [], resizable: true, responsive: false), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 900, y: 253), window: panel, titled: 28, parts: [closeButton], bars: [], resizable: true, responsive: false), true),
+    (ActionStep.PressSurface(point: CGPoint(x: 900, y: 254), window: panel, titled: 28, parts: [closeButton], bars: [], resizable: true, responsive: false), false)
 ]
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

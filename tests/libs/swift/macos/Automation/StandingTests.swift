@@ -1,3 +1,4 @@
+internal import AsyncAlgorithms
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
@@ -39,6 +40,10 @@ private let breaks: [(before: Standing, after: Standing, aimed: CGWindowID?, con
     (standing(resting), standing(risen, front: target, keyFocus: target, pointer: .zero), 4, true, [.pointer]),
     (standing(resting, front: target, keyFocus: target), standing(risen, front: target, keyFocus: target), 4, false, [])
 ]
+private let settlings: [(reads: [(read: Result<Standing, AutomationError>, last: Bool)], repaired: Bool)] = [
+    ([(.success(standing(risen)), false), (.success(standing(resting)), false), (.success(standing(risen)), true)], true),
+    ([(.success(standing(risen)), false), (.success(standing(risen)), true)], false)
+]
 
 private func standing(_ stack: [WindowRecord], front: pid_t = owner, keyFocus: pid_t = owner, pointer: CGPoint = CGPoint(x: 500, y: 400), motion: UInt32 = 7) -> Standing {
     Standing(pointer: pointer, motion: motion, front: front, keyFocus: keyFocus, stack: stack)
@@ -56,5 +61,10 @@ struct StandingTests {
         before: Standing, after: Standing, aimed: CGWindowID?, consented: Bool, broken: Set<ActionStep.StepOutcome.Disturbance.Invariant>
     ) {
         expectNoDifference(Set(before.broken(in: after, by: target, aimed: aimed, consented: consented)), broken)
+    }
+
+    @Test(arguments: settlings) func reportsTheWindowOrderRepairedOnTheFirstReadThatShowsItRestored(reads: [(read: Result<Standing, AutomationError>, last: Bool)], repaired: Bool) async throws {
+        let reported = try await standing(resting).disturbances([.windowOrder], rekeyed: false, settling: reads.async, by: target, aimed: 4, consented: false)
+        expectNoDifference(reported, [ActionStep.StepOutcome.Disturbance(invariant: .windowOrder, repaired: repaired)])
     }
 }

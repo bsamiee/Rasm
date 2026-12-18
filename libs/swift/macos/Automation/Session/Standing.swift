@@ -1,6 +1,8 @@
 internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import CoreGraphics
 internal import Encoding
 internal import WindowServer
@@ -44,6 +46,19 @@ struct Standing: Sendable {
         ]
         return found.compactMap(\.self)
     }
+
+    func disturbances(
+        _ broken: [ActionStep.StepOutcome.Disturbance.Invariant], rekeyed: Bool, settling reads: some AsyncSequence<(read: Result<Self, AutomationError>, last: Bool), Never>, by target: pid_t,
+        aimed: CGWindowID?, consented: Bool
+    ) async throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
+        let left = { (read: Self) in Set(self.broken(in: read, by: target, aimed: aimed, consented: consented)) }
+        let remaining =
+            try await reads.first { read, last in last || read[case: \.success].map { standing in !left(standing).contains(.windowOrder) } != false }.map { read, _ throws(AutomationError) in
+                try left(read.get())
+            } ?? Set(broken)
+        return broken.map { invariant in ActionStep.StepOutcome.Disturbance(invariant: invariant, repaired: !remaining.contains(invariant)) }
+            + (rekeyed ? [ActionStep.StepOutcome.Disturbance(invariant: .keyWindow, repaired: false)] : [])
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -62,7 +77,9 @@ extension Standing {
             keyFocus: holders.keyFocus, stack: ServerConnection.stackedWindows.filter { record in record.level == level })
     }
 
-    func repaired(to landed: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool) throws(AutomationError) -> [ActionStep.StepOutcome.Disturbance] {
+    func repaired(to landed: Self, by target: pid_t, aimed: CGWindowID?, consented: Bool, within settle: Duration, clock: some Clock<Duration>) async throws(AutomationError)
+        -> [ActionStep.StepOutcome.Disturbance]
+    {
         let broken = broken(in: landed, by: target, aimed: aimed, consented: consented)
         let raises = broken.contains(.windowOrder) ? raises(in: landed, by: target) : []
         let owner = raises.isEmpty ? nil : landed.front.map(AXUIElementCreateApplication)
@@ -71,9 +88,15 @@ extension Standing {
         let windows: [AXUIElement] = owner?.elements(.windows).elements ?? []
         let raised = raises.map { number in windows.first { window in window.drawingWindowID == number }?.performAction(.raise) }
         let rekeyed = raised.contains(.success) && key() != held
-        let settled = try broken.isEmpty ? landed : Self()
-        let remaining = self.broken(in: settled, by: target, aimed: aimed, consented: consented)
-        return broken.map { invariant in ActionStep.StepOutcome.Disturbance(invariant: invariant, repaired: !remaining.contains(invariant)) }
-            + (rekeyed ? [ActionStep.StepOutcome.Disturbance(invariant: .keyWindow, repaired: false)] : [])
+        let start = clock.now
+        let reads = ([Duration.zero] + [8, 4, 2, 1].map { share in settle / share }).async.map { offset in
+            (
+                read: await Result { () async throws(AutomationError) -> Self in
+                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: start.advanced(by: offset), tolerance: .zero) })
+                    return try Self()
+                }, last: offset == settle
+            )
+        }
+        return broken.isEmpty ? [] : try await disturbances(broken, rekeyed: rekeyed, settling: reads, by: target, aimed: aimed, consented: consented)
     }
 }

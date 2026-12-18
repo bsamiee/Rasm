@@ -48,16 +48,19 @@ extension ActionStep {
         static let chrome: [NSAccessibility.Attribute] = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton, .titleUIElement]
         static let passive: Set<NSAccessibility.Action> = [.raise, .showMenu, .scrollToVisibleAction]
         static let taking: [NSAccessibility.Attribute] = [.focused, .value]
+        static let titleBar = Task { @MainActor in NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height }
 
         let point: CGPoint
         let window: CGRect
-        let band: CGFloat
+        let titled: CGFloat
+        let parts: [CGRect]
         let bars: [CGRect]
         let resizable: Bool
         let responsive: Bool
 
         func startsWindowSession(within margin: CGFloat) -> Bool {
-            switch (resizable && !window.insetBy(dx: margin, dy: margin).contains(point), responsive) {
+            let band = parts.map { part in 2 * (part.midY - window.minY) }.reduce(titled, max)
+            return switch (resizable && !window.insetBy(dx: margin, dy: margin).contains(point), responsive) {
             case (true, _): true
             case (false, true): false
             case (false, false): point.y - window.minY < band || bars.contains { bar in bar.contains(point) }
@@ -131,7 +134,8 @@ extension ActionStep {
             let process = session.instance.process.pid
             let front = try ProcessSerial.frontPID
             let focusing =
-                !foreign && (step.from ?? .accessibility) == .accessibility && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) } && front != process
+                !foreign && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) }
+                && (step.from == .focused || (step.from ?? .accessibility) == .accessibility && front != process)
                 && (target.flatMap { number in windowRecords.first { row in row.id == number } ?? session.connection.window(id: number, reading: []) }?.isTransientSurface != true)
             let route: InputRoute =
                 switch (lifted, entry) {
@@ -157,9 +161,9 @@ extension ActionStep {
                     policy: environment.policy)
             }
             let pressed: PressSurface? =
-                switch (inputs.contains(where: { input in input.contact.is(\.button) && input.edges.contains(.down) }) ? under?.element : nil, pointed) {
-                case (let hit?, let pointed?): try await surface(under: hit, at: CGPoint(x: pointed.at.x, y: pointed.at.y))
-                case (nil, _), (_, nil): nil
+                switch (inputs.contains(where: { input in input.contact.is(\.button) && input.edges.contains(.down) }) ? under : nil, under?.element, pointed) {
+                case (let under?, let hit?, let pointed?): try await surface(of: Set([under.number, under.host].compactMap(\.self)), under: hit, at: CGPoint(x: pointed.at.x, y: pointed.at.y))
+                case (nil, _, _), (_, nil, _), (_, _, nil): nil
                 }
             switch pressed {
             case let surface? where surface.startsWindowSession(within: environment.policy.resizeMargin): throw AutomationError(.startsWindowDrag)
@@ -308,12 +312,13 @@ extension ActionStep {
             }
         }
 
-        private func surface(under hit: AXUIElement, at point: CGPoint) async throws(AutomationError) -> PressSurface? {
-            let window = try hit.role == .window ? hit : hit.elements(.window).first
+        private func surface(of numbers: Set<CGWindowID>, under hit: AXUIElement, at point: CGPoint) async throws(AutomationError) -> PressSurface? {
+            let own = try hit.role == .window ? hit : hit.elements(.window).first
+            let window = try AXUIElementCreateApplication(session.instance.process.pid).elements(.windows).first { window in window.drawingWindowID.map(numbers.contains) == true } ?? own
             let framed = try window?.value(.subrole)?.text.map { subrole in NSAccessibility.Subrole(rawValue: subrole) != .unknown } ?? false
-            let titled = framed ? await MainActor.run { NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height } : 0
+            let titled = framed ? await PressSurface.titleBar.value : 0
             return try window.flatMap { window in window.frame.map { frame in (element: window, frame: frame) } }.map { window throws(AutomationError) -> PressSurface in
-                let chrome = window.element.attributeBatch(PressSurface.chrome).handles.dropFirst().compactMap(\.frame)
+                let parts = window.element.attributeBatch(PressSurface.chrome).handles.dropFirst().compactMap(\.frame)
                 let responsive: Bool =
                     switch hit == window.element ? nil : hit.actions().actions.contains(where: { action in !PressSurface.passive.contains(action) }) {
                     case nil: false
@@ -321,7 +326,7 @@ extension ActionStep {
                     case false?: try PressSurface.taking.map { attribute throws(AutomationError) in try hit.settable(attribute) }.contains(true)
                     }
                 return try PressSurface(
-                    point: point, window: window.frame, band: chrome.map { part in 2 * (part.midY - window.frame.minY) }.reduce(titled, max),
+                    point: point, window: window.frame, titled: titled, parts: parts,
                     bars: window.element.elements(.children).filter { child in child.role == .toolbar }.compactMap(\.frame), resizable: window.element.settable(.size), responsive: responsive)
             }
         }
