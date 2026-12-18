@@ -9,23 +9,21 @@ import { PulumiProject } from '#/project';
 
 const codegen = executor(Schema.Struct({ packages: PulumiProject.Packages }).annotate({ description: 'Generates and compiles local Pulumi Node SDKs before publishing them to the project' }), function* ({ packages }, { project, root }) {
     const cwd = join(root, project.data.root);
-    const sdks = join(cwd, PulumiProject.sdks);
     const fs = yield* FileSystem.FileSystem;
-    yield* fs.makeDirectory(sdks, { recursive: true });
-    const stage = yield* fs.makeTempDirectoryScoped({ directory: sdks, prefix: '.codegen.' });
-    const staged = yield* Effect.forEach(
+    const dependencies = join(cwd, 'node_modules');
+    yield* fs.makeDirectory(dependencies, { recursive: true });
+    const stage = yield* fs.makeTempDirectoryScoped({ directory: dependencies, prefix: '.pulumi-' });
+    yield* Effect.forEach(
         Record.toEntries(packages),
-        Effect.fnUntraced(function* ([name, { source, version, parameters = [] }], index) {
-            const output = join(stage, String(index));
+        Effect.fnUntraced(function* ([name, { source, version, parameters = [] }]) {
+            const output = join(stage, name);
             const sdk = join(output, PulumiProject.language);
             yield* run(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', PulumiProject.language, '--local', '--out', output, '--', ...parameters], { cwd, stdout: 'inherit', stderr: 'inherit' });
-            yield* run(['tsc', '--declarationMap', 'false', '--sourceMap', 'false'], { cwd: sdk, stdout: 'inherit', stderr: 'inherit' });
-            yield* fs.copyFile(join(sdk, 'package.json'), join(sdk, 'bin', 'package.json'));
-            return [output, join(sdks, name)] as const;
+            yield* run(['node', '--run', 'postinstall'], { cwd: sdk, stdout: 'inherit', stderr: 'inherit' });
         }),
-        { concurrency: 'unbounded' },
+        { concurrency: 'unbounded', discard: true },
     );
-    yield* install(staged);
+    yield* install([[stage, join(cwd, PulumiProject.sdks)]]);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
