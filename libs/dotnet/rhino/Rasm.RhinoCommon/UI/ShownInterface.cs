@@ -41,8 +41,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     // --- [LIFETIME]
 
     internal static IO<ShownInterface<TState>> Opened(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
-        => Scopes.Transfer(() => EnvIO.New(token: CancellationToken.None),
-            scope => IO.lift(() => Acquired(declared, doc, state, panel).RunSafe(scope)));
+        => Scopes.Transfer(() => EnvIO.New(token: CancellationToken.None), scope => Acquired(declared, doc, state, panel).Scoped(scope));
 
     internal IO<Unit> Followed
         => Scopes.Acquired(_followers.SwapIO(static count => count + 1), _ =>
