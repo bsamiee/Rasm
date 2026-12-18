@@ -595,7 +595,7 @@ local configured: Mapping<String, Step> = new {
         ".editorconfig",
         ".config/dotnet/.globalconfig",
         ".config/dotnet/Analyzers.targets",
-        "products/developer/roslyn/**",
+        "products/developer/roslyn/taraz/**",
       )
     batch = true
     env { ["DOTNET_EnableDiagnostics"] = "0" }

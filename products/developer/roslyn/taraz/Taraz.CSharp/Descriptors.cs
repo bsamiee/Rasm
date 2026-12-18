@@ -1,0 +1,751 @@
+using System.Collections.Immutable;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
+using Taraz.CSharp;
+using Taraz.CSharp.LanguageExt;
+
+namespace Taraz;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal static partial class Descriptors {
+
+    // --- [LANGUAGE_EXT]
+
+    public static readonly DiagnosticDescriptor ResultLift = Create(
+        "TRZ1001", nameof(CSharp.LanguageExt),
+        "Explicit result lift, write the value",
+        "`{0}` restates implicit conversion of `{1}` to `{2}`, write `{1}`",
+        "The result type already defines the required implicit conversion. Removing the explicit lift must preserve inference, the converted value and all surrounding overloads.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor ErrorTypeTest = Create(
+        "TRZ1003", nameof(CSharp.LanguageExt),
+        "Type test on `Error`, call `IsType` or `Filter`",
+        "`{0}` misses errors inside `ManyErrors`, call `{1}.IsType<{2}>()` or bind fields through `{1}.Filter<{2}>().Head is {2} <name>`",
+        "A runtime type test can overlook a failure inside ManyErrors. Use IsType for classification or Filter to read the matching cases. " +
+            "A compile-time name or a known leaf needs no search.");
+
+    public static readonly DiagnosticDescriptor ValidationRoundTrip = Create(
+        "TRZ1004", nameof(CSharp.LanguageExt),
+        "`Fin` round trip through `Validation`, delete both conversions",
+        "`{0}` round-trips `Fin` through `Validation`, delete each `{1}()` and the closing `{2}()`",
+        "Fin values can compose directly through Apply, Traverse or TraverseM. Remove the matching conversions together when the caller does not capture the expression.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor SeqSpread = Create(
+        "TRZ1005", nameof(CSharp.LanguageExt),
+        "`Seq` accumulator copied per step, call `Add` or `Cons`",
+        "`{0}` copies `{1}` on every step to add `{2}`, write `Add` or `Cons`",
+        "Spreading the accumulator into a new Seq copies every prior item. Add or Cons grows it at the appropriate end while preserving the order of items.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor RedundantNarrowing = Create(
+        "TRZ1007", nameof(CSharp.LanguageExt),
+        "Redundant `As` or downcast operator, delete the narrowing",
+        "`{0}` narrows `{1}` to itself, write `{2}`",
+        "A conversion to K followed by a narrowing to the original carrier adds no information. Keep the original syntax when an expression tree or caller observes it.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor OptionHandlerPassed = Create(
+        "TRZ1008", nameof(CSharp.LanguageExt),
+        "`Match` passing one case through, call the one-handler member",
+        "`{0}` returns `{1}` value unchanged, write `{2}`",
+        "A Match that returns one case unchanged can use the one-handler overload when its argument and result match, including nested nullable annotations.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor OptionHandlerNullable = Create(
+        "TRZ1009", nameof(CSharp.LanguageExt),
+        "Read the nullable value of an `Option` directly",
+        "`{0}` turns an `Option` to a nullable by hand, write `{1}`",
+        "An Option with a null fallback can use ToNullable for a value type or ValueUnsafe for a reference type. " +
+            "Lifting the default of a nonnullable value type preserves the value.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor LiftedContinuation = Create(
+        "TRZ1011", nameof(CSharp.LanguageExt),
+        "`IO.lift` thunk, `IO.pure` value, or `Pure` value lifting what is already evaluated, write the value",
+        "`{1}` lifts what `{0}` already evaluates, write `{2}`",
+        "Use Map or a query let for a calculation that can move without changing observable work. A continuation lifting an unchanged Fin or Either can lift that value directly.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor MapFlatten = Create(
+        "TRZ1012", nameof(CSharp.LanguageExt),
+        "`Map` then `Flatten`, call `Bind`",
+        "`{0}` writes `Bind` as `Map` then `Flatten`, call `Bind` with that function",
+        "Bind combines mapping and flattening when the one-argument selector binds to a LanguageExt overload with the original return type.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor CatchPredicate = Create(
+        "TRZ1013", nameof(CSharp.LanguageExt),
+        "`Catch` predicate bypassed by an evaluated failure, apply it through `@catch`",
+        "`Catch` ignores its predicate for an evaluated failure, write `| @catch(...)`",
+        "An evaluated IO failure can skip the predicate on Catch. Compose the matching recovery with the choice operator, preserving argument order.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor AtomUnderLock = Create(
+        "TRZ1015", nameof(CSharp.LanguageExt),
+        "Atom written under a lock on an unshared gate",
+        "`{0}` takes a lock on an unshared gate, delete that lock and keep its atom update",
+        "A fresh gate used only for one atomic operation cannot coordinate separate callers. A gate captured by a callback may be shared between executions.");
+
+    public static readonly DiagnosticDescriptor ErrorMessageMatch = Create(
+        "TRZ1017", nameof(CSharp.LanguageExt),
+        "Failure classified by message text, classify by type or code",
+        "Message text of `{0}` decides a branch, classify it through `IsType<E>()`, `HasException<E>()`, or an `is` pattern, " +
+            "`HasCode(ErrorCodes.<code>)` for a LanguageExt failure",
+        "Message text changes with localization and formatting. " +
+            "Select a failure by type or code even when its message reaches a comparison through a transformation, interpolation or local.");
+
+    public static readonly DiagnosticDescriptor ErrorMessageTemplate = Create(
+        "TRZ1018", nameof(CSharp.LanguageExt),
+        "Error message holds an unfilled placeholder, interpolate the value",
+        "Error message `{0}` holds a `{{Name}}` placeholder nothing fills, " +
+            "write an interpolated string `$\"...\"`, inside `string.Create(CultureInfo.InvariantCulture, $\"...\")` where a number formats",
+        "LanguageExt stores an error message verbatim. Interpolate named values in the message argument. Other constructor arguments and escaped braces can be literal.");
+
+    public static readonly DiagnosticDescriptor FinInEffect = Create(
+        "TRZ1019", nameof(CSharp.LanguageExt),
+        "Result value inside an effect, fail through the effect",
+        "`{0}` holds failure in a result value beside the effect failure channel, return `IO<A>` or `Eff<RT, A>`, " +
+            "lift `Fin` or `Either` through `IO.lift` and `Validation` or `Try` through `ToFin`, and leave `FinT<IO>` `Apply` and `Traverse`, " +
+            "which run effects concurrently and join errors, through `.Run().As().Bind(IO.lift)`",
+        "IO and Eff already carry failure. A result inside either effect creates another failure channel. An Option can still represent a successful search with no match.");
+
+    public static readonly DiagnosticDescriptor OptionalFailureField = Create(
+        "TRZ1020", nameof(CSharp.LanguageExt),
+        "Stored flag repeats the failure outcome",
+        "`{0}` and `{1}` store one outcome twice, store a `Fin<T>` or a union with one case per result state",
+        "A stored flag restates failure when both it and the immutable outcome come from the same value. An earlier snapshot of mutable state can carry independent information.");
+
+    public static readonly DiagnosticDescriptor ReadThenSwap = Create(
+        "TRZ1022", nameof(CSharp.LanguageExt),
+        "Atom read before a separate write, read inside one transition",
+        "`{2}` on `{0}` depends on separate read `{1}`, derive the update inside one `Swap`, `SwapKey`, or `atomicIO` transaction",
+        "A transition using a prior read of the same cell can overwrite concurrent changes. Derive its next value from the input supplied to the transition.");
+
+    public static readonly DiagnosticDescriptor ThrownFailureInLift = Create(
+        "TRZ1023", nameof(CSharp.LanguageExt),
+        "Fallible value unwrapped where its failure can be returned, bind it",
+        "`{0}` throws a failure its function can return as `{1}`, return `{2}` or bind it through `from <x> in {2}` or `Bind`",
+        "Unwrapping a fallible carrier or throwing inside its failure handler bypasses the available result channel. " +
+            "Preserve the failure unless the branch already establishes success.");
+
+    public static readonly DiagnosticDescriptor TriedDispose = Create(
+        "TRZ1024", nameof(CSharp.LanguageExt),
+        "Release run through `Try`, acquire through `use`",
+        "`{0}` releases `{1}` through `Try`, acquire through `use` and release where its scope ends, `use(IO.pure(unit), _ => IO.lift(<release>))` for a release holding no handle",
+        "A Try that performs only disposal wraps resource cleanup in a separate computation. Give the owning scope responsibility for releasing the resource.");
+
+    public static readonly DiagnosticDescriptor DiscardedValue = Create(
+        "TRZ1029", nameof(CSharp.LanguageExt),
+        "Value computed for `>>` to drop, delete the computation",
+        "`{0}` computes a value with no effect that `>>` drops for its right operand, write `{1}`",
+        "A LanguageExt right shift that keeps the right value can drop a pure left lift or projection. " +
+            "Preserve work that could throw, invoke user code or produce the retained value.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor IndexedIter = Create(
+        "TRZ1026", nameof(CSharp.LanguageExt),
+        "Indexed `Iter` over a foldable passes index 0, iterate its `Iterable`",
+        Replacement,
+        "The indexed Foldable operation can supply zero on every call. Iterate through ToIterable to pass each element with its advancing index.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor QuadraticTraversal = Create(
+        "TRZ1027", nameof(CSharp.LanguageExt),
+        "`Seq.TraverseM` over `IO` builds a quadratic chain of binds",
+        "`{0}` wraps every earlier step again, use an ordered, linear traversal that shares one `IO` environment",
+        "A sequential TraverseM of Seq under IO repeatedly wraps prior steps. Use one ordered traversal sharing the same execution environment.");
+
+    public static readonly DiagnosticDescriptor EarlyRun = Create(
+        "TRZ1028", nameof(CSharp.LanguageExt),
+        "Effect run inside another effect, bind it",
+        "`{0}` runs an effect inside `{1}` under a new environment, so cancellation and resources of its caller never reach it, bind it through `from <x> in <effect>` or `Bind`",
+        "An inner Run without an environment starts another execution scope. Bind the computation or pass the environment of the enclosing effect.");
+
+    // --- [THINKTECTURE]
+
+    public static readonly DiagnosticDescriptor ClosedCatchAll = Create(
+        "TRZ1101", nameof(CSharp.Thinktecture),
+        "Catch-all arm or conditional dispatch over a closed type, union, or smart enum, name every case",
+        "{0} over `{1}` hides the next case, {2}",
+        "A catch-all can conceal a new union, closed hierarchy or smart enum case. Name uncovered cases only when the hierarchy is complete and each case is accessible.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor ThrowingFactory = Create(
+        "TRZ1104", nameof(CSharp.Thinktecture),
+        "Throwing factory on caller data, return `Fin` through `Validate`",
+        "`{0}` throws on {1}, {2}",
+        "A validating factory can reject caller input. " +
+            "Return the validation error through the generated contract, including failures from parsing, runtime guards and key conversion.");
+
+    public static readonly DiagnosticDescriptor OneSidedBound = Create(
+        "TRZ1107", nameof(CSharp.Thinktecture),
+        "Validation bounds allow an infinite value",
+        "`{0}` can pass `ValidateFactoryArguments` with an infinite value, require `{1}.IsFinite({0})` or bounds that reject both infinities",
+        "A floating-point validation path can accept infinity even after a lower or upper bound. Evaluate both infinities through comparisons, Boolean patterns and guarded arms.");
+
+    public static readonly DiagnosticDescriptor EnumScan = Create(
+        "TRZ1108", nameof(CSharp.Thinktecture),
+        "Smart enum items scanned for a key, call the generated lookup",
+        "`{0}` searches `{1}.Items` by its key, call `{1}.TryGet(<key>, out var <item>)` or `{1}.Get(<key>)` for a required key",
+        "An Items search can use the generated lookup when the probe is stable and the comparison agrees with the configured key comparer.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor SpanKeyLookup = Create(
+        "TRZ1109", nameof(CSharp.Thinktecture),
+        "Smart enum key copied to a string, pass the span",
+        "Pass the character span directly to `{0}`",
+        "A generated character-span overload avoids the string allocation when the comparer, result and remaining parameters agree. Keep the original argument order.",
+        [Fixable]);
+
+    // --- [MAPPERLY]
+
+    public static readonly DiagnosticDescriptor MemberPathMapping = Create(
+        "TRZ1301", nameof(CSharp.Mapperly),
+        "Mapping method returns a source member path, map the property",
+        "Mapping method returns source member path `{0}`, state that full source path on the generated mapping through `MapProperty`",
+        "Mapperly can map a source path directly when every segment participates in mapping and the projection preserves nullability and conversion policy.");
+
+    public static readonly DiagnosticDescriptor WrappedMappingResult = Create(
+        "TRZ1302", nameof(CSharp.Mapperly),
+        "Mapping method builds or unwraps a result, map success types",
+        "Mapping method builds or unwraps a result through `{0}`, map success types and call that mapping inside `Map`, `Bind`, or a traversal at the boundary",
+        "Map the success values. Running an effect, unwrapping a result or throwing inside a mapping combines data conversion with failure handling.");
+
+    public static readonly DiagnosticDescriptor RedundantMemberMapping = Create(
+        "TRZ1303", nameof(CSharp.Mapperly),
+        "Explicit property mapping repeats its mapper's naming strategy",
+        "Mapperly already maps `{0}` to `{1}` by name, delete the explicit mapping",
+        "MapProperty repeats the configured mapping when a readable source and writable target already match under the active naming strategy and no conversion option intervenes.",
+        [Fixable]);
+
+    // --- [CSHARP]
+
+    public static readonly DiagnosticDescriptor SingleReader = Create(
+        "TRZ3001", nameof(CSharp),
+        "Private member with one reader, fold it into the reader",
+        FoldMessage,
+        "Fold a private implementation into its only reader when binding, evaluation order and nesting permit it. A constant can carry meaning through its name.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor CoveredCatchAll = Create(
+        "TRZ3002", nameof(CSharp),
+        "Catch-all arm over covered enum, delete the arm",
+        "Catch-all arm over `{0}` matches no declared member, delete the arm",
+        "An unquoted switch over a non-flags enum can omit its fallback after covering all named values. Preserve explicit rejection of unknown values decoded from another type.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor FallbackCatchAll = Create(
+        "TRZ3004", nameof(CSharp),
+        "Catch-all arm or fallback branch over enum, name each member",
+        "Catch-all arm or fallback branch over `{0}` maps {1} to one result, name {1} in switch arms joined by `or` per shared result",
+        "Name missing enum cases in a switch or conditional chain. Aliases share one value. Leave an external enum fallback open when several distinct values remain.");
+
+    public static readonly DiagnosticDescriptor TypeParameterTest = Create(
+        "TRZ3007", nameof(CSharp),
+        "Type test on a type parameter, declare a static virtual member",
+        "`{0}` tests `{1}` for concrete `{2}`, declare behavior as a static virtual member of the `{1}` constraint",
+        "A concrete type test on a generic input can move to the type contract. An external override or interface can require the dispatch to remain at the boundary.");
+
+    public static readonly DiagnosticDescriptor ShadowedName = Create(
+        "TRZ3009", nameof(CSharp),
+        "Project declaration hides a package name, rename the declaration",
+        "`{0}` is written qualified because project declaration `{1}` hides it, rename `{1}`",
+        "A declaration in the current lookup scope can hide a package member and force qualification. Identify the declaration from the bound reference and active imports.");
+
+    public static readonly DiagnosticDescriptor ForwardingProperty = Create(
+        "TRZ3012", nameof(CSharp),
+        "Forwarding property, read member at its uses",
+        "`{0}` forwards `{1}`, read `{1}` at each use",
+        "A getter that exposes another accessible member can give way to direct reads when no contract or external use requires the property.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor ValueFactoryOverload = Create(
+        "TRZ3013", nameof(CSharp),
+        "Overloads take a value and its factory, keep one overload",
+        "`{0}` takes `{1}` as a value and `{2}` as a factory, which multiplies binds at calls passing a lambda in that position, keep one overload",
+        "A value and its parameterless factory compete for the same generic slot only when the remaining parameters, defaults, passing modes and return contracts agree.");
+
+    public static readonly DiagnosticDescriptor AliasDeclaration = Create(
+        "TRZ3014", nameof(CSharp),
+        "Alias declaration, use the declared name or type shape",
+        "`{0}` renames a type, write its declared name or type shape at each use",
+        "Use an alias to distinguish two referenced types with the same name when both occur in its scope. Global aliases can cover uses across files.");
+
+    public static readonly DiagnosticDescriptor FoldedMember = Create(
+        "TRZ3015", nameof(CSharp),
+        "Member with one reader in its assembly, fold it into the reader",
+        FoldMessage,
+        "A nonprivate member with one reader and no external contract can fold into that reader under the private folding rules. A method group preserves its declaration.",
+        [WellKnownDiagnosticTags.CompilationEnd, Fixable]);
+
+    public static readonly DiagnosticDescriptor DefaultComparison = Create(
+        "TRZ3016", nameof(CSharp),
+        "Type parameter `default` read as absence, return `Option`",
+        "`{0}` reads `default` of a type parameter as absence, return absence from its producer as `Option<A>` and match `None`",
+        "A comparer or equality test against default(T) can confuse a valid value with absence. " +
+            "Trace the default through locals and account for reference and numeric constraints.");
+
+    public static readonly DiagnosticDescriptor FuncEquivalentDelegate = Create(
+        "TRZ3017", nameof(CSharp),
+        "Delegate restates a `Func` or `Action`, use the generic delegate",
+        "Delegate `{0}` restates a `Func` or `Action` signature, use the matching `Func` or `Action`",
+        "Use the runtime delegate when it can express the entire signature. " +
+            "Attributes, event contracts, constraints, optional parameters and unsupported type arguments require a declaration.");
+
+    public static readonly DiagnosticDescriptor MutableState = Create(
+        "TRZ3018", nameof(CSharp),
+        "State changes after construction, write `init`, `readonly`, or `static readonly`",
+        "`{0}` holds {1} state that changes after construction, write {2}",
+        "Prefer initialization and immutable values for state that should stay fixed after construction. Resolve collection contracts before classifying an exposed property.");
+
+    public static readonly DiagnosticDescriptor SameNameEnumMapping = Create(
+        "TRZ3020", nameof(CSharp),
+        "Enum converted to another enum by member name, map by strategy",
+        "`{0}` converts to `{1}` by member name, delete the same-named copy, or map through `[MapEnum(EnumMappingStrategy.ByName)]` where both enums stay",
+        "A switch, parse or selection that maps names unchanged between known enum types duplicates their vocabulary. " +
+            "A numeric format or an unknown destination has different semantics.");
+
+    public static readonly DiagnosticDescriptor SelfNestingState = Create(
+        "TRZ3021", nameof(CSharp),
+        "Fixed-point state wraps itself each pass, join into a finite set",
+        "`{0}` wraps its previous value each pass and never equals it in the fixed-point test, " +
+            "join each pass into a value from a finite set (set union, bounded shape, operand roots)",
+        "Wrapping the prior state inside the next state can prevent equality from terminating the loop. Only the loop's own operations establish that feedback.");
+
+    public static readonly DiagnosticDescriptor ForwardingMethod = Create(
+        "TRZ3023", nameof(CSharp),
+        "Forwarding method, call the target directly",
+        "`{0}` forwards its arguments unchanged to `{1}`, call `{1}` directly",
+        "When every call can bind directly to the same implementation, a nonpublic static relay adds an unnecessary call. " +
+            "Recursive chains and pinned declarations keep their entry points.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor BorrowedMemoryEscape = Create(
+        "TRZ3024", nameof(CSharp),
+        "Borrowed memory escapes its owner",
+        "`{0}` borrows memory from an owner disposed before its member returns, use it inside that lifetime or return an owned copy",
+        "A view of a buffer remains tied to its owner across slicing, conversion and indexing. " +
+            "Returning that view from a scope that releases every possible owner leaves the caller with invalid storage.");
+
+    public static readonly DiagnosticDescriptor AdvancedBufferView = Create(
+        "TRZ3025", nameof(CSharp),
+        "Writable buffer view used after advance",
+        "`{0}` still points to a view acquired before `Advance`, finish writing before advancing or obtain a fresh view",
+        "Advance commits the current buffer. Acquire another view before writing through an index, slice or reference, or returning writable storage to a caller.");
+
+    public static readonly DiagnosticDescriptor SvdVectors = Create(
+        "TRZ3026", nameof(CSharp),
+        "Singular vectors computed without a reader",
+        "Pass `computeVectors: false` to `Svd` when only singular values are used",
+        "Rank, condition number, spectral norm and singular values can be computed without singular vectors. A name-only reference does not consume the decomposition.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor IntegralParity = Create(
+        "TRZ3027", nameof(CSharp),
+        "Parity test wrong for negative odd numbers, compare with zero",
+        "`{0}` is wrong for a negative odd `{1}`, which has remainder -1, write `{2}`",
+        "Negative odd values have a negative remainder. A test against zero handles either sign. Compiler-resolved lengths and counts are already nonnegative.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor GraphPartition = Create(
+        "TRZ3028", nameof(CSharp),
+        "Graph built solely for its connected components",
+        "`{0}` retains every edge only to find connected components, union the pairs with `ForestDisjointSet<T>`",
+        "An undirected graph used only to populate vertices and edges and compute connected components can be replaced by a disjoint set. Retain a graph consumed elsewhere.");
+
+    public static readonly DiagnosticDescriptor CoalescedStream = Create(
+        "TRZ3029", nameof(CSharp),
+        "Pooled stream joined into one buffer for a whole-content read",
+        "Use `GetReadOnlySequence()` to {0} without coalescing the pooled blocks",
+        "A pooled stream can expose the entire written sequence without joining its buffers. Copy once for an array or hash the segments directly.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor WindowProjection = Create(
+        "TRZ3030", nameof(CSharp),
+        "Sliding windows allocated for immediate projections",
+        "Pass the projection to the matching window overload and reuse the buffer",
+        "The matching SuperLinq span selector can project an immediately consumed window without allocating a list. " +
+            "Partial windows require an index valid even for a single element.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor ClockProjection = Create(
+        "TRZ3031", nameof(CSharp),
+        "NodaTime clock built over `TimeProvider` for one read, read the provider",
+        Replacement,
+        "GetCurrentInstant reads a TimeProvider directly, including paths through a UTC DateTime. The provider also exposes the local zone for a direct zone conversion.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor TensorPredicate = Create(
+        "TRZ3032", nameof(CSharp),
+        "Numeric predicate restated over a contiguous buffer",
+        "Call `TensorPrimitives.{0}` over the numeric span{1}",
+        "Use the TensorPrimitives counterpart of a generic math predicate on contiguous storage. " +
+            "Preserve the original result for empty input and any required numeric conversion.");
+
+    public static readonly DiagnosticDescriptor QuantityProjection = Create(
+        "TRZ3033", nameof(CSharp),
+        "Quantity built for its scalar value alone",
+        "Read the converted value directly with `{0}`",
+        "A scalar conversion avoids constructing a quantity solely to read Value. Choose the overload with the same units, unit system and conversion parameters.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor DerivativeElement = Create(
+        "TRZ3035", nameof(CSharp),
+        "Derivative array copied for one coefficient",
+        "Read the coefficient with HyperJet's `{0}` member",
+        "Use the HyperJet reader matching the derivative rank and index count to avoid allocating a gradient or Hessian for one coefficient.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor KdTreeCosine = Create(
+        "TRZ3036", nameof(CSharp),
+        "Cosine distance invalidates k-d tree pruning",
+        "Cosine distance lets a k-d tree prune its nearest point, use a coordinate-monotone metric",
+        "Cosine distance does not supply the axis bounds required for KD-tree pruning. The choice can reach the tree through a local, method group or forwarding lambda.");
+
+    public static readonly DiagnosticDescriptor DuplicateBody = Create(
+        "TRZ3037", nameof(CSharp),
+        "Repeated method implementation",
+        "`{0}` repeats the implementation of `{1}`, share one implementation",
+        "Methods in one type can share an implementation when their signatures and bound operations agree after matching parameters and locals by position.");
+
+    public static readonly DiagnosticDescriptor StaleInitializer = Create(
+        "TRZ3038", nameof(CSharp),
+        "Derived record member stored at construction, compute it from the members",
+        "`{0}` is computed from `{1}` once and copied by `with`, so a copy with another `{1}` keeps the old value, compute it on read",
+        "A record copy changes the named properties without rerunning initializers. A computed getter can follow current state when repeating the calculation is safe.",
+        [WellKnownDiagnosticTags.CompilationEnd, Fixable]);
+
+    public static readonly DiagnosticDescriptor WidenedProduct = Create(
+        "TRZ3039", nameof(CSharp),
+        "Integer result widened after it overflowed, widen an operand",
+        "`{0}` is computed in `{1}` and widened to `{2}` afterwards, so it overflows or wraps first, widen an operand",
+        "A conversion after multiplication or a shift cannot recover lost bits. Account for the effective shift count and perform the operation at the required width.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor DroppedOutcome = Create(
+        "TRZ3040", nameof(CSharp),
+        "Dropped outcome beside an `out` value read afterward, branch on the outcome",
+        "`{0}` returns its outcome beside an `out` value, and code reads that value with no test of the outcome, branch on what `{0}` returns",
+        "Branch on the result before reading an output that can be invalid on failure. A method listed in DefinedOutputs*.txt promises to populate it on every path.");
+
+    public static readonly DiagnosticDescriptor MissingAccessorTarget = Create(
+        "TRZ3041", nameof(CSharp),
+        "`UnsafeAccessor` names a member its target does not have",
+        "`{0}` names {1} `{2}`, and `{3}` in `{4}` has none with that shape, so its first call throws",
+        "The accessor must match a member in the implementation assembly by kind, name, generic arity, parameters and return passing mode. " +
+            "Reference assemblies can omit private members.");
+
+    public static readonly DiagnosticDescriptor BypassedFactory = Create(
+        "TRZ3042", nameof(CSharp),
+        "Constructor open beside a factory that refuses its arguments, make it private",
+        "`{0}` can refuse arguments that the constructor of `{1}` accepts from equal callers, make that constructor private",
+        "A caller can bypass factory validation when an equally accessible constructor takes the same inputs and performs no validation of its own.");
+
+    public static readonly DiagnosticDescriptor TeardownConstruction = Create(
+        "TRZ3043", nameof(CSharp),
+        "Release creates the value it releases, test whether it was created",
+        "`{0}` creates its value when nothing read it before, inside `{1}`, {2}",
+        "Reading a lazy value or initializing getter during teardown can construct the resource solely to dispose it. Release the existing value when one exists.");
+
+    public static readonly DiagnosticDescriptor DisposableProperty = Create(
+        "TRZ3044", nameof(CSharp),
+        "Property creates a disposable on each read, make it a method",
+        "`{0}` creates a `{1}` on every read and nothing tells the reader to dispose it, make it a method or keep one instance",
+        "A getter that creates a disposable on each read transfers ownership implicitly. Use a creation method to expose that obligation to the caller.");
+
+    public static readonly DiagnosticDescriptor NamedValue = Create(
+        "TRZ3045", nameof(CSharp),
+        "Switch with one arm that always matches, inline or declare the value",
+        "`{0} switch` has one arm and it always matches, so it decides nothing, {1}",
+        "An exhaustive single-arm switch can bind a value without making a decision. Keep the original evaluation order when replacing the binding with an expression or local.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor UnownedTemporary = Create(
+        "TRZ3046", nameof(CSharp),
+        "Disposable created for one read inside a lambda, hold it under `using` or `use`",
+        "`{0}` is created to read `{1}` and nothing can dispose it afterwards, hold it under `using` or `use`",
+        "A disposable used only as a receiver can lose its owner inside a lambda. Retain it through synchronous or asynchronous disposal.");
+
+    public static readonly DiagnosticDescriptor NestingDepth = Create(
+        "TRZ3047", nameof(CSharp),
+        "Fourth nesting level, rebuild the nested steps as one chain",
+        "`{0}` opens a fourth nesting level, rebuild nested decisions, loops, or callbacks as one switch expression, query expression, or pipeline over their inputs",
+        "Branching callbacks, loops and decisions add nesting levels. A continuation of the same decision does not add a level. " +
+            "The finding identifies the first line of the nested construct.");
+
+    public static readonly DiagnosticDescriptor DroppedStructEdit = Create(
+        "TRZ3048", nameof(CSharp),
+        "Struct method writes a copy, hold the value in a local first",
+        "`{0}` writes a copy of `{1}` that nothing reads, hold `{1}` in a local, call `{0}` on it, and use that local",
+        "A mutation on a temporary, readonly receiver or foreach copy can disappear with that copy. Retain writable storage when the method edits the receiver.");
+
+    public static readonly DiagnosticDescriptor ArrowPlacement = Create(
+        "TRZ3050", nameof(CSharp),
+        "Expression body arrow on the wrong line, move it",
+        "`=>` of `{0}` {1}",
+        "Keep the expression body with the signature when both fit the configured width. Otherwise start the arrow on the following line one indentation level deeper.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor TypeNameText = Create(
+        "TRZ3101", nameof(CSharp),
+        "Type name stored as text, store the type",
+        "`{0}` stores a CLR type name in `{1}`, store the `Type` or value and render its name where a person reads it",
+        "A record or error can retain the Type or the value itself across parameter forwarding. Render the type name at the point where someone reads it.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor Sentinel = Create(
+        "TRZ3102", nameof(CSharp),
+        SentinelTitle,
+        SentinelMessage,
+        "An empty fallback or an optional default decoded as absence conflates a missing value with data. Use Option, a nullable or a separate case.");
+
+    public static readonly DiagnosticDescriptor SentinelRecord = Create(
+        "TRZ3103", nameof(CSharp),
+        SentinelTitle,
+        SentinelMessage,
+        "A known missing value stored on a record obscures which fields a case supplies. Follow assignments to the constructed instance and reads of its own members.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor CapturedWrite = Create(
+        "TRZ3104", nameof(CSharp),
+        "Callback value passed out through a captured write, return it in the result",
+        "`{0}` passes a value out of a callback through a write outside its result, return that value from the callback",
+        "Use the callback result to carry a computed value. Preserve shared state when another member, a failure handler or cleanup code needs it after the callback.");
+
+    public static readonly DiagnosticDescriptor NullForgiving = Create(
+        "TRZ3105", nameof(CSharp),
+        "Null-forgiving operator on a nullable result, state the absence",
+        "`{0}` silences a nullable result, {1}",
+        "Handle a nullable result at its use. An external contract can require a nonnullable return or output even when the implementation calls a nullable API.");
+
+    public static readonly DiagnosticDescriptor TrySibling = Create(
+        "TRZ3110", nameof(CSharp),
+        "Throwing member with a `Try` sibling, call the `Try` form",
+        "`{0}` throws where `{1}` returns the failure as data, call `{1}`",
+        "Use the matching Try member for incoming data that can fail. A successful ContainsKey or TryGetValue on the same stable key and receiver already establishes membership.");
+
+    public static readonly DiagnosticDescriptor QueryKeywordName = Create(
+        "TRZ3049", nameof(CSharp),
+        "Query keyword named as a value read inside a query, rename it",
+        "`{0}` names a query keyword, so a query reads it only as `@{0}`, rename it",
+        "A name recognized by Roslyn as a query keyword requires escaping when read in a query. Choose a name that reads directly in the query body.");
+
+    public static readonly DiagnosticDescriptor TrySiblingAcross = Create(
+        "TRZ3111", nameof(CSharp),
+        "Throwing wrapper declared in another file with a `Try` sibling, call the `Try` form",
+        "`{0}` calls a wrapper that throws where `{1}` returns the failure as data, call `{1}`",
+        "A forwarding member in another file can expose a matching Try operation. Use it when the wrapper returns the output on success and throws on failure.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor EncodedHandoff = Create(
+        "TRZ3115", nameof(CSharp),
+        "Raster handed over through an encoded image, copy the pixels",
+        "`{0}` decodes pixels `{1}` encoded in the same code, copy pixels between both rasters",
+        "A PNG encode followed by an in-memory decode can pass pixels directly. Writes to the intermediate stream can change which image the decoder reads.");
+
+    public static readonly DiagnosticDescriptor TrailingComma = Create(
+        "TRZ3117", nameof(CSharp),
+        "Trailing comma out of place, end a list closing below its last element with one and a single-line list without",
+        "`{0}` closes a {1} list, {2} the trailing comma of its last element",
+        "A multiline list takes a comma when its closing token follows the last element on a later line. A single-line list takes none. Leave incomplete syntax unchanged.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor StoredCollectionView = Create(
+        "TRZ3118", nameof(CSharp),
+        "Copy or view of a held collection stored, derive it at each use",
+        "`{0}` stores a copy or view of held collection `{1}`, derive the view from `{1}` at each use",
+        "A second stored snapshot or view can diverge from a retained collection. Derive it from the collection at the point of use.");
+
+    public static readonly DiagnosticDescriptor Statement = Create(
+        "TRZ3119", nameof(CSharp),
+        "Imperative statement, write the expression form",
+        "`{0}` is a {1}, write {2}",
+        "Use expressions for decisions and folds for accumulation. Preserve loops that write buffers or perform host operations, including calls through other source files.");
+
+    public static readonly DiagnosticDescriptor Suppression = Create(
+        "TRZ3120", nameof(CSharp),
+        "Diagnostic suppressed in source, fix the cause",
+        "`{0}` suppresses {1} in place of fixing it, fix the cause its diagnostic names, or rebuild or delete a rule that flags correct code",
+        "Local warning directives and suppression attributes hide findings at their use. Fix the cause or correct a rule that reports valid code.");
+
+    public static readonly DiagnosticDescriptor QueryBind = Create(
+        "TRZ3121", nameof(CSharp),
+        "Query binds a value only to return it, call `Bind` or `SelectMany`",
+        "`{0}` binds `{1}` only to return it, write `{2}.{3}({4} => {5})`",
+        "A two-source query that selects its second variable unchanged can use a single Bind or SelectMany " +
+            "when the replacement preserves the bound result and the caller does not capture the query.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor FoldedSum = Create(
+        "TRZ3122", nameof(CSharp),
+        "Fold restates a sum, call `Sum`",
+        "`{0}` restates a sum, write `{1}.Sum({2} => {3})`",
+        "Seeded `Fold` and `Aggregate` restate `Sum` when its overload preserves the result type, zero seed, and accumulation. " +
+            "Checked integers, doubles, and decimals qualify when the selector keeps its original arithmetic.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor RetriedEffect = Create(
+        "TRZ3123", nameof(CSharp),
+        "Effect or resource built where a retry or race discards it, build it once",
+        "`{0}` can discard a result of `{1}` and repeat its effects, keep the callback pure or initialize its resource once under a lock or `Lazy<T>`",
+        "A transition can retry after a conflict, and several callers can race to create a value. " +
+            "Keep effects and resource acquisition out of work that can run again or be abandoned.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
+
+    public static readonly DiagnosticDescriptor DegreesToRadians = Create(
+        "TRZ3124", nameof(CSharp),
+        "Degrees converted to radians by a written factor, call `DegreesToRadians`",
+        Replacement,
+        "Use the angle conversion on the numeric type that owns the calculation, including Half, float and double.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor RadiansToDegrees = Create(
+        "TRZ3125", nameof(CSharp),
+        "Radians converted to degrees by a written factor, call `RadiansToDegrees`",
+        Replacement,
+        "Use the numeric type's degree conversion to avoid restating the conversion factor for Half, float or double.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor Fill = Create(
+        "TRZ3126", nameof(CSharp),
+        "Loop storing one value in each element, call `Fill`",
+        Replacement,
+        "A loop that writes the same value to every element can use Fill whether it visits the elements in ascending or descending order.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor SaturatingConversion = Create(
+        "TRZ3127", nameof(CSharp),
+        "Clamp to a type's bounds before a cast, call `CreateSaturating`",
+        Replacement,
+        "CreateSaturating expresses the destination range directly when the source can represent both limits and the cast follows a clamp to those limits.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor StaticAppKitState = Create(
+        "TRZ3128", nameof(CSharp),
+        "AppKit state built in a static initializer, build it on the main thread",
+        "`{0}` builds AppKit state through `{1}` in a static initializer, which runs on whichever thread first touches its type, build it on the main thread where it is read",
+        "A static initializer can run before NSApplication exists or off the main thread. Defer AppKit calls and construction until the main thread can perform them.");
+
+    // --- [SUPPRESSIONS]
+
+    public static readonly SuppressionDescriptor NestedUnionCase = new(
+        "TRZS1034",
+        "CA1034",
+        "A nested case that derives from a closed base or implements a closed interface is part of the enclosing hierarchy.");
+
+    public static readonly SuppressionDescriptor UnionArm = new(
+        "TRZS1508",
+        "CA1508",
+        "A switch over a union tests the value the union holds, and dataflow analysis reads each of its arms as one that always matches.");
+
+    public static readonly SuppressionDescriptor ForeignNull = new(
+        "TRZS0191",
+        "MA0191",
+        "A delegate type another assembly declares states a result that is never null where its own contract asks for null, and `null!` is the one form that returns it.");
+
+    public static readonly SuppressionDescriptor StaticContract = new(
+        "TRZS1033",
+        "CA1033",
+        "A static abstract method, property or event implemented explicitly is reached through the constrained type parameter.");
+
+    public static readonly SuppressionDescriptor GeneratedStatic = new(
+        "TRZS1000",
+        "CA1000",
+        "Thinktecture emits static members on generic types and calls the static validation error factory. Unrelated handwritten members retain the design diagnostic.");
+
+    // --- [TEXTS]
+
+    private const string FoldMessage = "Fold `{0}` into its one reader `{1}` and rebuild `{1}` around it";
+
+    private const string SentinelTitle = "Sentinel stands for absence, state absence in the type";
+
+    private const string SentinelMessage = "`{1}` stands for absence in `{0}`, state absence through `Option`, a nullable, or a case holding only the facts its path supplies";
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.FoldedSum) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
+        ImmutableArray<ISymbol> folds = [
+            .. host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Aggregate)}").OfType<IMethodSymbol>()
+                .Concat(host.Table(static held => new LanguageExtSymbols(held)).Methods("Fold"))
+                .Where(static method => method.Parameters.Length == (method.IsExtensionMethod ? 3 : 2)),
+        ];
+        return [new AnalyzerAction.MemberReference(folds, (found, analysis) => {
+            if (found is IInvocationOperation { Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }, SemanticModel: { } model } call
+                && !Quoted(call, host)
+                && Receiver(call) is { } receiver && receiver.Syntax == access.Expression
+                && call.Arguments.FirstOrDefault(static argument => Lambda(argument.Value) is not null) is {
+                    Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: { Parameters: [var left, var right], ReturnType: var state } },
+                } stepped
+                && Lambda(stepped.Value) is {
+                    Symbol: {
+                        Parameters: [var head, var tail],
+                        ReturnType: { SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Double or SpecialType.System_Decimal } total,
+                    },
+                    Syntax: LambdaExpressionSyntax lambda,
+                } step
+                && (Same(left.Type, state), Same(right.Type, state)) switch {
+                    (true, false) => (Total: head, Item: tail),
+                    (false, true) => (Total: tail, Item: head),
+                    _ => default,
+                } is ({ } accumulator, { } item)
+                && call.Arguments.Any(argument => argument != stepped && argument.Parameter is { } seedParameter && Same(seedParameter.OriginalDefinition.Type, state)
+                    && argument.Value.ConstantValue is { HasValue: true, Value: var seed } && seed switch {
+                        0 or 0L => true,
+                        double floating => BitConverter.DoubleToInt64Bits(floating) is 0L,
+                        decimal exact => exact is 0m && decimal.GetBits(exact)[3] is 0,
+                        _ => false,
+                    })
+                && Sole(step.Body) is IBinaryOperation {
+                    OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null or { ContainingType.SpecialType: SpecialType.System_Decimal },
+                    LeftOperand: var leftTerm, RightOperand: var rightTerm, IsChecked: var checkedAddition, Type: var sum,
+                }
+                && Same(sum, total)
+                && (checkedAddition || total.SpecialType is SpecialType.System_Double or SpecialType.System_Decimal)
+                && (Same(Variable(leftTerm), accumulator) ? rightTerm
+                    : total.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && Same(Variable(rightTerm), accumulator) ? leftTerm
+                    : null) is { } term
+                && !term.DescendantsAndSelf().Any(held => Same(Variable(held), accumulator))
+                && term.Syntax is ExpressionSyntax expression
+                && (!expression.Ancestors().TakeWhile(ancestor => ancestor != lambda).Any(static ancestor => ancestor is CheckedExpressionSyntax or CheckedStatementSyntax)
+                    || !term.DescendantsAndSelf().Any(static part => part is IBinaryOperation or IUnaryOperation or IConversionOperation
+                        or ICompoundAssignmentOperation or IIncrementOrDecrementOperation))
+                && item.DeclaringSyntaxReferences is [var declared] && declared.GetSyntax(analysis.CancellationToken) is ParameterSyntax parameter
+                && Same(model.GetTypeInfo(expression, analysis.CancellationToken).Type, total)
+                && SyntaxFactory.InvocationExpression(
+                    access.WithName(SyntaxFactory.IdentifierName(nameof(Enumerable.Sum))),
+                    SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(
+                        SyntaxFactory.SimpleLambdaExpression(default, lambda.Modifiers, SyntaxFactory.Parameter(parameter.Identifier.WithoutTrivia()),
+                            SyntaxFactory.Token(SyntaxKind.EqualsGreaterThanToken), block: null, expression.WithoutTrivia()))))) is var invocation
+                && model.GetSpeculativeSymbolInfo(call.Syntax.SpanStart, invocation, SpeculativeBindingOption.BindAsExpression).Symbol is
+                    IMethodSymbol { Parameters: [{ Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters: [{ Type: var element }] } }], ReturnType: var result } target
+                && Same(target.ContainingType, enumerable) && Same(result, total) && SymbolEqualityComparer.Default.Equals(element, item.Type))
+                analysis.ReportDiagnostic(Descriptors.FoldedSum.With(
+                    Named(call), model,
+                    [
+                        Closures.Static(model, expression, item)
+                            ? Edits.Replace(call.Syntax, $"{access.Expression}.{target}(static {parameter.Identifier} => {expression})")
+                            : Edits.Replace(call.Syntax, $"{access.Expression}.{target}({parameter.Identifier} => {expression})"),
+                    ],
+                    analysis.CancellationToken, access, access.Expression, item.Name, expression));
+        })];
+    }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class TemplateRule() : TemplateAnalyzer(
+    Descriptors.IndexedIter, Descriptors.ClockProjection, Descriptors.DegreesToRadians, Descriptors.RadiansToDegrees, Descriptors.Fill,
+    Descriptors.SaturatingConversion);
+
+[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(CSharpCodeFix))]
+public sealed class CSharpCodeFix() : TextChangeCodeFixProvider(typeof(Descriptors));

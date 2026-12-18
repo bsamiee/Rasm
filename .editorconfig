@@ -115,7 +115,7 @@ dotnet_diagnostic.MA0004.severity = none # xUnit1030: test methods keep the runn
 [tests/benchmarks/dotnet/**.cs]
 MA0053.public_class_should_be_sealed = false # BenchmarkDotNet derives its generated runner type from each benchmark class
 
-[products/developer/roslyn/**/Templates/**.cs]
+[products/developer/roslyn/taraz/Taraz.*/Templates/**.cs]
 generated_code = true # Each row holds the code its rule rewrites
 
 [NativeMethods.g.cs]

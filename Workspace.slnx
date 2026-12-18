@@ -56,9 +56,9 @@
     <Folder Name="/products/developer/rhino/">
         <Project Path="products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
     </Folder>
-    <Folder Name="/products/developer/roslyn/">
-        <Project Path="products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" />
-        <Project Path="products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj" />
+    <Folder Name="/products/developer/roslyn/taraz/">
+        <Project Path="products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" />
+        <Project Path="products/developer/roslyn/taraz/Taraz.CSharp/Taraz.CSharp.csproj" />
     </Folder>
     <Folder Name="/tests/" />
     <Folder Name="/tests/benchmarks/" />
@@ -175,8 +175,8 @@
     <Folder Name="/tests/products/developer/rhino/">
         <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
     </Folder>
-    <Folder Name="/tests/products/developer/roslyn/">
-        <Project Path="tests/products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.Tests.csproj" />
+    <Folder Name="/tests/products/developer/roslyn/taraz/">
+        <Project Path="tests/products/developer/roslyn/taraz/Taraz.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/support/" />
     <Folder Name="/tests/support/dotnet/">

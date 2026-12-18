@@ -129,7 +129,7 @@ Analyzers, suppressors, code fixes, and source generators load into the compiler
 
 Names take these forms, with identifier casing from `docs/Naming.md` and test project suffixes from `docs/DotNet.md`:
 - Library NuGet packages take `<Prefix>.<Concept>`, the owner's reserved ID prefix being the one repository word
-- Apps, plug-ins, and packed products take their product name, a product family joining its concept (`Taraz.Analyzers`)
+- Apps, plug-ins, and packed products take their product name, a product family joining its concept (`Taraz.CSharp`)
 - Category words enter an assembly name where they state its concept to an outside reader (`<Prefix>.<Host>.<Concept>`)
 - Split parts binding their parent to a dependency take its name (`<Prefix>.<Concept>.<Toolkit>`), and parts adding a concept take its term
 - Folders and namespace segments take a domain term of the assembly's field that no enclosing segment states

@@ -26,7 +26,7 @@ Files of the .NET workspace and the change each owns:
 |  [16]   | `libs/dotnet/Directory.Build.props`                         | Libraries packable, `PackageTags` from category folder                     |
 |  [17]   | `libs/dotnet/rhino/Directory.Build.props`                   | `RhinoHost` on Rhino SDK libraries                                         |
 |  [18]   | `products/apps/rhino/Directory.Build.{props,targets}`       | Plug-ins: `.rhp`, publishable, shell and toolbar imports, Yak folder       |
-|  [19]   | `products/developer/roslyn/Directory.Build.{props,targets}` | Roslyn props, packability, linked engine, rule pages, dependency group     |
+|  [19]   | `products/developer/roslyn/taraz/Directory.Build.{props,targets}` | Roslyn props, packability, linked engine, rule pages, dependency group     |
 |  [20]   | `tests/Directory.Build.{props,targets}`                     | Kind from name, runner packages and arguments, Verify, plug-in bodies      |
 |  [21]   | `tests/benchmarks/dotnet/Directory.Build.props`             | BenchmarkDotNet references, portable PDBs, generated-project settings      |
 |  [22]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}`  | Rhino host harness                                                         |
@@ -38,7 +38,7 @@ Files of the .NET workspace and the change each owns:
 |  [28]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`          | Metal library compile, embed, and `AnalyzeMetal`                           |
 |  [29]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`  | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics          |
 |  [30]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`                | Plug-in shell generator `Rasm.RhinoCommon` packs under `analyzers/`        |
-|  [31]   | `products/developer/roslyn/*/AnalyzerReleases.*`            | Released and unreleased rules of each analyzer package                     |
+|  [31]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`            | Released and unreleased rules of each analyzer package                     |
 |  [32]   | `<project>/<Name>.csproj`                                   | `Version`, `Description`, references, settings of one project              |
 |  [33]   | `<project>/packages.lock.json`                              | Resolved package graph, written by restore alone                           |
 |  [34]   | `libs/typescript/developer/nx/msbuild/`                     | `MsbuildAnalyzer`, run by `@rasm/nx/msbuild` for both plugins              |
@@ -255,7 +255,7 @@ Facts the files cannot show:
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates every project in one process, registering the MSBuild of the SDK on `PATH`
 - A checkout holding the analyzer project publishes it once per SDK and source digest under `msbuild/dist/editable/`, behind a file lock every process shares, with build servers off, and a package runs its packaged DLL
-- `RunAnalyzers=false` drops the source-built `Taraz.Analyzers` references from that build, so a broken analyzer leaves the graph intact
+- `RunAnalyzers=false` drops the source-built `Taraz.CSharp` references from that build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets the time limit in seconds of each analyzer step: the lock wait, the publish, and the evaluation
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
 
@@ -330,7 +330,7 @@ Other hosts and benchmarks:
 
 Release projects state `Version` in their project file and are packable or publishable:
 - Libraries under `libs/dotnet/` are packable. App plug-ins under `products/apps/rhino/` are publishable
-- `Taraz.Analyzers` holds its code fixes inside its analyzer assembly, and `Rasm.RhinoCommon` packs `Rasm.RhinoCommon.Shells`
+- `Taraz.CSharp` holds its code fixes inside its analyzer assembly, and `Rasm.RhinoCommon` packs `Rasm.RhinoCommon.Shells`
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
 - Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and refuse a runtime identifier foreign to the host
@@ -343,10 +343,10 @@ Rhino plug-ins:
 - Plug-ins publish into a clean folder, `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 
-Taraz.Analyzers:
-- `Analyzers.targets` loads source-built `Taraz.Analyzers`, and `Taraz.Analyzers.Rhino` in projects using RhinoCommon, Grasshopper 2, or Eto
-- `Taraz.Analyzers.Rhino` brings `Taraz.Analyzers` as its package dependency
-- After release, reference `Taraz.Analyzers` with `GlobalPackageReference`. Follow the README delivery steps
+Taraz.CSharp:
+- `Analyzers.targets` loads source-built `Taraz.CSharp`, and `Taraz.Rhino` in projects using RhinoCommon, Grasshopper 2, or Eto
+- `Taraz.Rhino` brings `Taraz.CSharp` as its package dependency
+- After release, reference `Taraz.CSharp` with `GlobalPackageReference`. Follow the README delivery steps
 - Condition `IsRoslynComponent` keeps the analyzer off Roslyn components, and its suite, referencing it as a library, loads no copy into its compiler
 - Retain GitHub releases and tags of consumed analyzer versions, as help links resolve rule pages at each package version tag
 

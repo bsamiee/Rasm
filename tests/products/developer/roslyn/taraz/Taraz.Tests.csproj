@@ -1,0 +1,75 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Taraz rules, suppressors, and code fixes over inline sources</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Analyzer Authoring">
+        <PackageReference Include="Microsoft.CodeAnalysis.Common" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+        <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <PackageReference Include="Microsoft.CodeAnalysis.Analyzer.Testing" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CodeFix.Testing" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../../../../products/developer/roslyn/taraz/Taraz.CSharp/Taraz.CSharp.csproj" />
+        <ProjectReference Include="../../../../../products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Compiler Fixtures">
+        <PackageReference Include="CommunityToolkit.HighPerformance" AdditionalReference="true" />
+        <PackageReference Include="Grasshopper2" IncludeAssets="compile" AdditionalReference="true" />
+        <PackageReference Include="HyperJet" AdditionalReference="true" />
+        <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
+        <PackageReference Include="MathNet.Numerics" AdditionalReference="true" />
+        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" AdditionalReference="true" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
+        <PackageReference Include="NodaTime" AdditionalReference="true" />
+        <PackageReference Include="QuikGraph" AdditionalReference="true" />
+        <PackageReference Include="RhinoCommon" IncludeAssets="compile" AdditionalReference="true" />
+        <PackageReference Include="Riok.Mapperly" AdditionalReference="true" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
+        <PackageReference Include="SixLabors.ImageSharp" IncludeAssets="compile" AdditionalReference="true" />
+        <PackageReference Include="SkiaSharp" IncludeAssets="compile" AdditionalReference="true" />
+        <PackageReference Include="Supercluster.KDTree.Net" AdditionalReference="true" />
+        <PackageReference Include="SuperLinq" AdditionalReference="true" />
+        <PackageReference Include="System.Drawing.Common" IncludeAssets="compile" AdditionalReference="true" />
+        <PackageReference Include="System.IO.Hashing" AdditionalReference="true" />
+        <PackageReference Include="System.Numerics.Tensors" AdditionalReference="true" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" AdditionalReference="true" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions.SourceGenerator" PrivateAssets="all" ExcludeAssets="analyzers" GeneratePathProperty="true" />
+        <PackageReference Include="UnitsNet" AdditionalReference="true" />
+        <Reference Include="$(PkgRiok_Mapperly)/analyzers/roslyn5.0/dotnet/cs/Riok.Mapperly.dll" />
+        <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" />
+        <AdditionalAnalyzer Include="Microsoft.CodeAnalysis.NetAnalyzers" /> <!-- CA rules the suppressors answer, loaded from the SDK folder the build reads them from -->
+    </ItemGroup>
+
+    <ItemGroup Label="Registration">
+        <AssemblyMetadata Include="AdditionalReference.Microsoft.macOS" Value="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" />
+        <AssemblyMetadata Include="RepositoryRoot" Value="$(RepositoryRoot)" />
+        <AssemblyMetadata Include="RuntimePack" Value="Microsoft.NETCore.App.Ref|$(DotNetRuntimeVersion)|net$([System.Version]::Parse('$(DotNetRuntimeVersion)').Major).0" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="StateCompilerFixtures" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolvePackageAssets;ResolveTargetingPackAssets">
+        <JoinItems Left="@(ResolvedCompileFileDefinitions)" LeftKey="NuGetPackageId" Right="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" ItemSpecToUse="Left">
+            <Output TaskParameter="JoinResult" ItemName="_AdditionalReference" />
+        </JoinItems>
+        <JoinItems Left="@(Analyzer)" LeftKey="Filename" Right="@(AdditionalAnalyzer)" ItemSpecToUse="Left">
+            <Output TaskParameter="JoinResult" ItemName="_AdditionalAnalyzer" />
+        </JoinItems>
+        <ItemGroup>
+            <AssemblyMetadata Include="TargetingPack" Value="@(TargetingPack->WithMetadataValue('Identity', 'Microsoft.NETCore.App')->'%(NuGetPackageId)|%(NuGetPackageVersion)|%(TargetFramework)')" />
+            <AssemblyMetadata Include="AdditionalReference.%(_AdditionalReference.Filename)" Value="%(_AdditionalReference.FullPath)" />
+            <AssemblyMetadata Include="AdditionalAnalyzer.%(_AdditionalAnalyzer.Filename)" Value="%(_AdditionalAnalyzer.FullPath)" />
+        </ItemGroup>
+    </Target>
+</Project>
