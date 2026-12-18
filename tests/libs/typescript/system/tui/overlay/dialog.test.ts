@@ -3,16 +3,17 @@ import { assert, describe, it } from '@effect/vitest';
 import { TuiHarness } from '@rasm/tui/harness';
 import { Dialog } from '@rasm/tui/overlay/dialog';
 import { Effect, Option, Schema } from 'effect';
-import { Component } from 'effect/ui';
+import { Component, type Validation } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const stage = { width: 100, height: 24, depth: 24 } as const;
-const items = [
+const STAGE = { width: 100, height: 24, depth: 24 } as const;
+const ITEMS = [
     { id: 'blocked', label: 'Locked project', disabled: true },
     { id: 'plan', label: 'Graph plan' },
 ] as const;
+const MIN_THREE: Validation.Rule<string> = [(value) => value.length >= 3, 'At least 3 characters'];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -26,8 +27,8 @@ const ConfirmCase = Component.provide(
 );
 
 const PromptCase = Component.provide(
-    OpenTui.component({ name: 'PromptCase', props: Schema.Struct({ required: Schema.optionalKey(Schema.String) }), model: Schema.Null, message: Dialog.Prompt.success, events: Dialog.Prompt.success }).make({
-        init: ($) => $.set(null).run(Dialog.Prompt.make({ label: 'Workspace name', submit: 'Create workspace', ...$.props })),
+    OpenTui.component({ name: 'PromptCase', props: Schema.Struct({ required: Schema.optionalKey(Schema.String), initial: Schema.optionalKey(Schema.String), enforceMin: Schema.optionalKey(Schema.Boolean) }), model: Schema.Null, message: Dialog.Prompt.success, events: Dialog.Prompt.success }).make({
+        init: ($) => $.set(null).run(Dialog.Prompt.make({ label: 'Workspace name', submit: 'Create workspace', ...($.props.required !== undefined && { required: $.props.required }), ...($.props.initial !== undefined && { initial: $.props.initial }), ...($.props.enforceMin === true && { rules: [MIN_THREE] }) })),
         update: ($, answer) => $.emit(answer),
         view: (h) => h.text('Workspace manager'),
     }),
@@ -35,8 +36,8 @@ const PromptCase = Component.provide(
 );
 
 const ChooseCase = Component.provide(
-    OpenTui.component({ name: 'ChooseCase', model: Schema.Null, message: Dialog.Choose.success, events: Dialog.Choose.success }).make({
-        init: ($) => $.set(null).run(Dialog.Choose.make({ title: 'Open project', items, filter: { placeholder: 'Find project' } })),
+    OpenTui.component({ name: 'ChooseCase', props: Schema.Struct({ filtered: Schema.Boolean }), model: Schema.Null, message: Dialog.Choose.success, events: Dialog.Choose.success }).make({
+        init: ($) => $.set(null).run(Dialog.Choose.make({ title: 'Open project', items: ITEMS, empty: 'No matching project', ...($.props.filtered && { filter: { placeholder: 'Find project' } }) })),
         update: ($, answer) => $.emit(answer),
         view: (h) => h.text('Projects'),
     }),
@@ -45,16 +46,18 @@ const ChooseCase = Component.provide(
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('@rasm/tui Dialog', () => {
+describe('Dialog', () => {
     it.effect.each([
         { destructive: false, keys: ['return'], accepted: true },
         { destructive: true, keys: ['return'], accepted: false },
         { destructive: true, keys: ['right', 'return'], accepted: true },
+        { destructive: false, keys: ['left', 'return'], accepted: false },
+        { destructive: false, keys: ['tab', 'return'], accepted: false },
         { destructive: false, keys: ['escape'], accepted: false },
     ])(
-        'resolves confirm ($destructive, $keys) to $accepted',
+        'answers $accepted to $keys where destructive is $destructive',
         Effect.fnUntraced(function* ({ destructive, keys, accepted }) {
-            const { root, overlay, press } = yield* TuiHarness.play(ConfirmCase, { destructive }, stage);
+            const { root, overlay, press } = yield* TuiHarness.play(ConfirmCase, { destructive }, STAGE);
             yield* overlay.expect(Locator.text('Remove the archive?')).toExist();
             yield* Effect.forEach(keys, press, { discard: true });
             yield* overlay.expect(Locator.text('Remove the archive?')).toBeAbsent();
@@ -63,9 +66,9 @@ describe('@rasm/tui Dialog', () => {
     );
 
     it.effect(
-        'clicking an action that is not focused resolves it',
+        'answers with the button it is clicked on',
         Effect.fnUntraced(function* () {
-            const { root, overlay } = yield* TuiHarness.play(ConfirmCase, { destructive: true }, stage);
+            const { root, overlay } = yield* TuiHarness.play(ConfirmCase, { destructive: true }, STAGE);
             yield* overlay.click(Locator.text('Remove', { exact: true }));
             yield* overlay.expect(Locator.text('Remove the archive?')).toBeAbsent();
             assert.deepStrictEqual(root.root.emitted, [true]);
@@ -73,9 +76,9 @@ describe('@rasm/tui Dialog', () => {
     );
 
     it.effect(
-        'requires a value before resolving a prompt and returns the submitted text',
+        'holds a required prompt open until it has a value',
         Effect.fnUntraced(function* () {
-            const { root, overlay, press } = yield* TuiHarness.play(PromptCase, { required: 'Name is required' }, stage);
+            const { root, overlay, press } = yield* TuiHarness.play(PromptCase, { required: 'Name is required' }, STAGE);
             yield* overlay.expect(Locator.tag('input')).toHaveValue('');
             yield* press('return');
             yield* overlay.expect(Locator.text('Name is required')).toExist();
@@ -87,13 +90,37 @@ describe('@rasm/tui Dialog', () => {
         }),
     );
 
+    it.effect(
+        'answers a prompt with the value it starts from',
+        Effect.fnUntraced(function* () {
+            const { root, overlay, press } = yield* TuiHarness.play(PromptCase, { initial: 'draft' }, STAGE);
+            yield* overlay.expect(Locator.tag('input')).toHaveValue('draft');
+            yield* press('return');
+            assert.deepStrictEqual(root.root.emitted, [Option.some('draft')]);
+        }),
+    );
+
+    it.effect(
+        'holds a prompt open until its rules pass',
+        Effect.fnUntraced(function* () {
+            const { root, overlay, press } = yield* TuiHarness.play(PromptCase, { enforceMin: true }, STAGE);
+            yield* overlay.type('ab');
+            yield* press('return');
+            yield* overlay.expect(Locator.text('At least 3 characters')).toExist();
+            assert.deepStrictEqual(root.root.emitted, []);
+            yield* overlay.type('c');
+            yield* press('return');
+            assert.deepStrictEqual(root.root.emitted, [Option.some('abc')]);
+        }),
+    );
+
     it.effect.each([
-        { partition: 'empty optional prompt', props: {}, key: 'return' },
-        { partition: 'cancelled required prompt', props: { required: 'Required' }, key: 'escape' },
+        { name: 'prompt left empty', props: {}, key: 'return' },
+        { name: 'required prompt cancelled on Escape', props: { required: 'Required' }, key: 'escape' },
     ])(
-        'returns no value for a $partition',
+        'answers a $name with nothing',
         Effect.fnUntraced(function* ({ props, key }) {
-            const { root, overlay, press } = yield* TuiHarness.play(PromptCase, props, stage);
+            const { root, overlay, press } = yield* TuiHarness.play(PromptCase, props, STAGE);
             yield* overlay.expect(Locator.tag('input')).toExist();
             yield* press(key);
             yield* overlay.expect(Locator.tag('input')).toBeAbsent();
@@ -102,9 +129,9 @@ describe('@rasm/tui Dialog', () => {
     );
 
     it.effect(
-        'refuses a disabled choice and returns the matching enabled item',
+        'refuses a disabled item and answers with the one its filter leaves',
         Effect.fnUntraced(function* () {
-            const { root, overlay, press } = yield* TuiHarness.play(ChooseCase, {}, stage);
+            const { root, overlay, press } = yield* TuiHarness.play(ChooseCase, { filtered: true }, STAGE);
             yield* overlay.expect(Locator.tag('input')).toExist();
             yield* press('return');
             assert.deepStrictEqual(root.root.emitted, []);
@@ -112,14 +139,36 @@ describe('@rasm/tui Dialog', () => {
             yield* overlay.expect(Locator.tag('input')).toHaveValue('Graph');
             yield* press('return');
             yield* overlay.expect(Locator.tag('input')).toBeAbsent();
-            assert.deepStrictEqual(root.root.emitted, [Option.some(items[1])]);
+            assert.deepStrictEqual(root.root.emitted, [Option.some(ITEMS[1])]);
         }),
     );
 
     it.effect(
-        'dismisses a choice without returning an item',
+        'stays open on its empty message when no item matches',
         Effect.fnUntraced(function* () {
-            const { root, overlay, press } = yield* TuiHarness.play(ChooseCase, {}, stage);
+            const { root, overlay, press } = yield* TuiHarness.play(ChooseCase, { filtered: true }, STAGE);
+            yield* overlay.type('zz');
+            yield* overlay.expect(Locator.text('No matching project')).toExist();
+            yield* press('return');
+            assert.deepStrictEqual(root.root.emitted, []);
+        }),
+    );
+
+    it.effect(
+        'answers with the item the arrow keys reach, without a filter',
+        Effect.fnUntraced(function* () {
+            const { root, overlay, press } = yield* TuiHarness.play(ChooseCase, { filtered: false }, STAGE);
+            yield* overlay.expect(Locator.tag('input')).toBeAbsent();
+            yield* press('down');
+            yield* press('return');
+            assert.deepStrictEqual(root.root.emitted, [Option.some(ITEMS[1])]);
+        }),
+    );
+
+    it.effect(
+        'answers a choice cancelled on Escape with nothing',
+        Effect.fnUntraced(function* () {
+            const { root, overlay, press } = yield* TuiHarness.play(ChooseCase, { filtered: true }, STAGE);
             yield* overlay.expect(Locator.tag('input')).toExist();
             yield* press('escape');
             yield* overlay.expect(Locator.tag('input')).toBeAbsent();

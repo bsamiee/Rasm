@@ -34,8 +34,7 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
         return yield* Array.match(Array.dedupe(pids), {
             onEmpty: () => Effect.succeed<ReadonlyMap<number, DateTime.Utc>>(new Map()),
             onNonEmpty: (some) =>
-                run(['ps', '-o', 'pid=,lstart=', '-p', some.join(',')], { env: { LC_ALL: 'C' } }).pipe(
-                    Effect.catchReason('ExitError', 'Exited', (reason, exited) => (reason.code === 1 && exited.stdout === '' ? Effect.succeed(exited) : exited)),
+                query(['ps', '-o', 'pid=,lstart=', '-p', some.join(',')], { env: { LC_ALL: 'C', TZ: 'UTC' } }).pipe(
                     Effect.map(
                         ({ stdout }): ReadonlyMap<number, DateTime.Utc> =>
                             new Map(
@@ -68,10 +67,7 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
     }
 
     cpu() {
-        return Option.liftPredicate(
-            this.processes.map(({ pid }) => `${pid}`),
-            Array.isReadonlyArrayNonEmpty,
-        ).pipe(
+        return Option.liftPredicate(Array.dedupe(this.processes.map(({ pid }) => `${pid}`)), Array.isReadonlyArrayNonEmpty).pipe(
             Option.map((pids) =>
                 run([
                     'osascript',
@@ -90,7 +86,7 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
                         });
                     }),
                     Effect.catchReason('PlatformError', 'NotFound', () =>
-                        run(['ps', '-o', 'time=', '-p', pids.join(',')], { env: { LC_ALL: 'C' } }).pipe(
+                        query(['ps', '-o', 'time=', '-p', pids.join(',')], { env: { LC_ALL: 'C' } }).pipe(
                             Effect.map(({ stdout }) =>
                                 stdout
                                     .matchAll(PS_TIMES)
@@ -123,6 +119,8 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const query = (...command: Parameters<typeof run>) => run(...command).pipe(Effect.catchReason('ExitError', 'Exited', (reason, exited) => (reason.code === 1 && exited.stderr === '' ? Effect.succeed(exited) : exited)));
+
 const indexOf = Function.memoize((tree: ProcessTree) => {
     const byPid = new Map(tree.processes.map((entry) => [entry.pid, entry] as const));
     return Graph.fromSnapshot({
@@ -140,7 +138,7 @@ const readOpenWrites = flow(
     Option.map(
         Effect.fnUntraced(function* (words: Array.NonEmptyReadonlyArray<string>) {
             const fs = yield* FileSystem.FileSystem;
-            const { stdout } = yield* run(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...words]).pipe(Effect.catchReason('ExitError', 'Exited', (reason, exited) => (reason.code === 1 && exited.stderr === '' ? Effect.succeed(exited) : exited)));
+            const { stdout } = yield* query(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...words]);
             const [, written] = Array.mapAccum(stdout.split('\n'), Record.empty<string, string>(), (owner, line) => {
                 const fields = Record.fromIterableWith(line.split('\0').filter(String.isNonEmpty), (field) => [field.charAt(0), field.slice(1)]);
                 const held = Record.has(fields, 'p') ? fields : owner;

@@ -1,22 +1,22 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { TestOpenTuiEvents } from '@effect/ui-opentui/testing';
-import { assert, describe, it } from '@effect/vitest';
+import { assert, describe, it, layer } from '@effect/vitest';
+import { assertSome, assertTrue } from '@effect/vitest/utils';
 import { createTestRenderer } from '@opentui/core/testing';
-import { createTestKeymap } from '@opentui/keymap/testing';
+import { Terminal } from '@rasm/color/theme/terminal';
 import { TuiHost } from '@rasm/tui/host';
 import { KeyMap } from '@rasm/tui/keymap';
 import { Overlay } from '@rasm/tui/overlay';
 import { Theme } from '@rasm/tui/theme';
-import { Array, Context, Effect, Fiber, Function, Layer, Option, Schema } from 'effect';
+import { Array, Context, Deferred, Effect, Fiber, Layer, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { Renderer } from 'effect/ui';
+import { overlayLayer } from '#/overlay-layer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const Stage = { width: 40, height: 20 };
-
+const STAGE = { width: 40, height: 20 };
 const Placement = Overlay.Placement.cases;
-
 const Kind = Overlay.Kind.cases;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -57,171 +57,238 @@ const Sidebar = OpenTui.component({ name: 'Sidebar', props: Schema.Struct({ widt
 
 const spec = (title: string) => ({ result: Schema.String, content: Panel, props: () => ({ title }), settle: (answer: string) => Option.some(answer) });
 
-const setup = Effect.fnUntraced(function* () {
-    const { keymap } = yield* Effect.acquireRelease(
-        Effect.sync(() => createTestKeymap({ defaultKeys: true })),
-        (opened) => Effect.sync(() => opened.cleanup()),
-    );
-    const context = yield* Layer.build(
-        Overlay.make({ size: Stage, focused: Function.constNull }).pipe(Layer.effect(Overlay), Layer.provideMerge(Layer.effect(KeyMap, KeyMap.make({ keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid } }))), Layer.provideMerge([AtomRegistry.layer, TestOpenTuiEvents.layer])),
-    );
-    return { overlay: Context.get(context, Overlay), registry: Context.get(context, AtomRegistry.AtomRegistry), keys: Context.get(context, KeyMap), events: Context.get(context, TestOpenTuiEvents.TestOpenTuiEvents) };
-});
-
 const visibleIds = (registry: AtomRegistry.AtomRegistry) => registry.get(Overlay.stack).map(({ id }) => id);
 
-const native = Effect.fnUntraced(function* () {
+const opening = Effect.fnUntraced(function* <A, E, R>(open: Effect.Effect<A, E, R>) {
+    const registry = yield* AtomRegistry.AtomRegistry;
+    const held = visibleIds(registry);
+    const answer = yield* Effect.forkChild(open, { startImmediately: true });
+    return { answer, id: Option.getOrThrow(Array.head(Array.difference(visibleIds(registry), held))) };
+});
+
+const editor = { result: Schema.String, content: Input, props: () => ({}), settle: () => Option.none(), close: () => Effect.succeedSome('closed') };
+
+const native = Effect.fnUntraced(function* (depth?: (typeof Terminal.Encoded)['depth']) {
     const session = yield* Effect.acquireRelease(
-        Effect.promise(() => createTestRenderer(Stage)),
+        Effect.promise(() => createTestRenderer(STAGE)),
         (opened) => Effect.promise(() => opened.dispose()),
     );
-    const context = yield* Layer.build(TuiHost.layer(session.renderer, Effect.fromResult(Theme.of({ terminal: Option.none() }))));
+    const terminal = depth === undefined ? Option.none() : Option.some(yield* Schema.decodeEffect(Terminal)({ depth }));
+    const context = yield* Layer.build(TuiHost.layer(session.renderer, Effect.fromResult(Theme.of({ terminal }))));
     return { ...session, context, overlay: Context.get(context, Overlay), registry: Context.get(context, AtomRegistry.AtomRegistry), settle: Effect.promise(() => session.flush()) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('@rasm/tui Overlay', () => {
-    it.effect(
-        'stacks popovers and modals beneath persistent notifications and releases the correct scope on settlement',
-        Effect.fnUntraced(function* () {
-            const { overlay, registry, keys } = yield* setup();
-            const notice = yield* overlay.open({ ...spec('Notice'), kind: Kind.Notification.make({}) }).pipe(Effect.forkChild);
-            yield* Effect.yieldNow;
-            const popover = yield* overlay.open({ ...spec('Popover'), kind: Kind.Popover.make({}) }).pipe(Effect.forkChild);
-            yield* Effect.yieldNow;
-            const modal = yield* overlay.open(spec('Modal')).pipe(Effect.forkChild);
-            yield* Effect.yieldNow;
-            const upper = yield* overlay.open({ ...spec('Upper modal') }).pipe(Effect.forkChild);
-            yield* Effect.yieldNow;
-            const layers = registry.get(Overlay.stack);
-            assert.deepStrictEqual(
-                layers.map(({ kind }) => kind._tag),
-                ['Popover', 'Modal', 'Modal', 'Notification'],
-            );
-            const popId = Option.getOrThrow(Array.get(layers, 0)).id;
-            const lowerId = Option.getOrThrow(Array.get(layers, 1)).id;
-            const topId = Option.getOrThrow(Array.get(layers, 2)).id;
-            const toastId = Option.getOrThrow(Array.get(layers, 3)).id;
-            assert.deepStrictEqual([Option.none(), Option.some(popId), Option.some(lowerId), Option.some(topId), Option.some(toastId)].map(keys.live), [false, false, false, true, true]);
-            yield* overlay.settle(topId, 'top accepted');
-            assert.strictEqual(yield* Fiber.join(upper), 'top accepted');
-            assert.deepStrictEqual(visibleIds(registry), [popId, lowerId, toastId]);
-            assert.isTrue(keys.live(Option.some(lowerId)));
-            yield* Fiber.interrupt(modal);
-            assert.deepStrictEqual(visibleIds(registry), [popId, toastId]);
-            assert.isTrue(keys.live(Option.none()));
-            yield* overlay.settle(popId, 'popover accepted');
-            assert.strictEqual(yield* Fiber.join(popover), 'popover accepted');
-            yield* overlay.settle(toastId, 'notice accepted');
-            assert.strictEqual(yield* Fiber.join(notice), 'notice accepted');
-            assert.deepStrictEqual(visibleIds(registry), []);
-        }),
-    );
+describe(Overlay, () => {
+    layer(overlayLayer, { buildPerTest: true })('stack and lifecycle', (suite) => {
+        suite.effect(
+            'draws notifications above later overlays and gives keys to the top modal and to notifications alone',
+            Effect.fnUntraced(function* () {
+                const overlay = yield* Overlay;
+                const registry = yield* AtomRegistry.AtomRegistry;
+                const keys = yield* KeyMap;
+                const notice = yield* opening(overlay.open({ ...spec('Notice'), kind: Kind.Notification.make({}) }));
+                const popover = yield* opening(overlay.open({ ...spec('Popover'), kind: Kind.Popover.make({}) }));
+                const lower = yield* opening(overlay.open(spec('Lower modal')));
+                const upper = yield* opening(overlay.open(spec('Upper modal')));
+                assert.deepStrictEqual(visibleIds(registry), [popover.id, lower.id, upper.id, notice.id]);
+                const live = () => [Option.none(), ...[popover, lower, upper, notice].map(({ id }) => Option.some(id))].map(keys.live);
+                assert.deepStrictEqual(live(), [false, false, false, true, true]);
+                yield* Fiber.interrupt(upper.answer);
+                assert.deepStrictEqual(live(), [false, false, true, false, true]);
+                yield* Fiber.interrupt(lower.answer);
+                assert.deepStrictEqual(live(), [true, true, false, false, true]);
+            }),
+        );
 
-    it.effect(
-        'refuses dismissal until the close policy answers and settles exactly the accepted value',
-        Effect.fnUntraced(function* () {
-            const { overlay, registry } = yield* setup();
-            const vetoed = yield* overlay.open({ ...spec('Required'), close: () => Effect.succeedNone }).pipe(Effect.forkChild);
-            yield* Effect.yieldNow;
-            const requiredId = Option.getOrThrow(Array.head(visibleIds(registry)));
-            assert.isFalse(yield* overlay.close(requiredId));
-            assert.deepStrictEqual(visibleIds(registry), [requiredId]);
-            const dismissible = yield* overlay.open({ ...spec('Optional'), close: () => Effect.succeedSome('cancelled') }).pipe(Effect.forkChild);
-            yield* Effect.yieldNow;
-            const optionalId = Option.getOrThrow(Array.last(visibleIds(registry)));
-            assert.isTrue(yield* overlay.close(optionalId));
-            assert.strictEqual(yield* Fiber.join(dismissible), 'cancelled');
-            assert.deepStrictEqual(visibleIds(registry), [requiredId]);
-            assert.isFalse(yield* overlay.close(optionalId));
-            yield* Fiber.interrupt(vetoed);
-            assert.deepStrictEqual(visibleIds(registry), []);
-        }),
-    );
+        suite.effect(
+            'answers the overlay it settles and leaves the others open',
+            Effect.fnUntraced(function* () {
+                const overlay = yield* Overlay;
+                const registry = yield* AtomRegistry.AtomRegistry;
+                const lower = yield* opening(overlay.open(spec('Lower modal')));
+                const upper = yield* opening(overlay.open(spec('Upper modal')));
+                yield* overlay.settle(lower.id, 'lower accepted');
+                assert.strictEqual(yield* Fiber.join(lower.answer), 'lower accepted');
+                yield* overlay.settle(lower.id, 'ignored');
+                assert.deepStrictEqual(visibleIds(registry), [upper.id]);
+            }),
+        );
+
+        suite.effect.each([
+            { name: 'has no way to close', close: undefined },
+            { name: 'vetoes it', close: () => Effect.succeedNone },
+        ])(
+            'stays open when asked to close and it $name',
+            Effect.fnUntraced(function* ({ close }) {
+                const overlay = yield* Overlay;
+                const { id } = yield* opening(overlay.open({ ...spec('Required'), ...(close !== undefined && { close }) }));
+                assert.isFalse(yield* overlay.close(id));
+                assert.deepStrictEqual(visibleIds(yield* AtomRegistry.AtomRegistry), [id]);
+            }),
+        );
+
+        suite.effect(
+            'answers with what its close handler returns, once',
+            Effect.fnUntraced(function* () {
+                const overlay = yield* Overlay;
+                const { answer, id } = yield* opening(overlay.open({ ...spec('Optional'), close: () => Effect.succeedSome('cancelled') }));
+                assert.isTrue(yield* overlay.close(id));
+                assert.strictEqual(yield* Fiber.join(answer), 'cancelled');
+                assert.isFalse(yield* overlay.close(id));
+            }),
+        );
+
+        suite.effect(
+            'follows the size of the terminal',
+            Effect.fnUntraced(function* () {
+                const registry = yield* AtomRegistry.AtomRegistry;
+                const events = yield* TestOpenTuiEvents.TestOpenTuiEvents;
+                assertSome(registry.get(Overlay.viewport), STAGE);
+                events.resize(120, 40);
+                assertSome(registry.get(Overlay.viewport), { width: 120, height: 40 });
+            }),
+        );
+    });
 
     it.live.each([
-        { label: 'top aligned right', placement: Placement.Edge.make({ side: 'top', align: 'end' }), expected: { left: 27, top: 0 } },
-        { label: 'left aligned bottom', placement: Placement.Edge.make({ side: 'left', align: 'end' }), expected: { left: 1, top: 16 } },
-        { label: 'anchor with room below', placement: Placement.Anchored.make({ anchor: { x: 6, y: 3, width: 5, height: 2 }, align: 'start' }), expected: { left: 6, top: 5 } },
-        { label: 'bottom-right anchor flips above and clamps horizontally', placement: Placement.Anchored.make({ anchor: { x: 37, y: 17, width: 3, height: 2 }, align: 'start' }), expected: { left: 28, top: 13 } },
-        { label: 'left anchor clamps end alignment', placement: Placement.Anchored.make({ anchor: { x: 2, y: 5, width: 3, height: 1 }, align: 'end' }), expected: { left: 0, top: 6 } },
+        { name: 'in the center', placement: Placement.Center.make({}), expected: { left: 14, top: 8 } },
+        { name: 'at the end of the top edge', placement: Placement.Edge.make({ side: 'top', align: 'end' }), expected: { left: 27, top: 0 } },
+        { name: 'at the center of the bottom edge', placement: Placement.Edge.make({ side: 'bottom', align: 'center' }), expected: { left: 14, top: 16 } },
+        { name: 'at the end of the left edge', placement: Placement.Edge.make({ side: 'left', align: 'end' }), expected: { left: 1, top: 16 } },
+        { name: 'at the start of the right edge', placement: Placement.Edge.make({ side: 'right', align: 'start' }), expected: { left: 27, top: 0 } },
+        { name: 'below an anchor with room', placement: Placement.Anchored.make({ anchor: { x: 6, y: 3, width: 5, height: 2 }, align: 'start' }), expected: { left: 6, top: 5 } },
+        { name: 'above an anchor with no room below, kept inside the right edge', placement: Placement.Anchored.make({ anchor: { x: 37, y: 17, width: 3, height: 2 }, align: 'start' }), expected: { left: 28, top: 13 } },
+        { name: 'under an anchor aligned to its end, kept inside the left edge', placement: Placement.Anchored.make({ anchor: { x: 2, y: 5, width: 3, height: 1 }, align: 'end' }), expected: { left: 0, top: 6 } },
     ])(
-        'measures and places a popover at $label, then settles its clicked response',
+        'places a popover $name and takes its click there',
         Effect.fnUntraced(function* ({ placement, expected }) {
             const { renderer, context, overlay, settle, captureCharFrame, mockMouse } = yield* native();
             yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
-            const opened = yield* overlay.open({ ...spec('Panel body'), placement, kind: Kind.Popover.make({}) }).pipe(Effect.forkChild);
-            yield* Effect.yieldNow;
+            const { answer } = yield* opening(overlay.open({ ...spec('Panel body'), placement, kind: Kind.Popover.make({}) })).pipe(Effect.provideContext(context));
             yield* settle;
-            const frame = captureCharFrame().split('\n');
-            const top = frame.findIndex((row) => row.includes('Panel body'));
-            assert.strictEqual(top, expected.top);
-            assert.strictEqual(frame[top]?.indexOf('Panel body'), expected.left);
+            assert.deepStrictEqual(
+                captureCharFrame()
+                    .split('\n')
+                    .flatMap((row, top) => (row.includes('Panel body') ? [{ left: row.indexOf('Panel body'), top }] : [])),
+                [expected],
+            );
             yield* Effect.promise(() => mockMouse.click(expected.left + 1, expected.top));
-            yield* settle;
-            assert.strictEqual(yield* Fiber.join(opened), 'accepted');
+            assert.strictEqual(yield* Fiber.join(answer), 'accepted');
             yield* settle;
             assert.notInclude(captureCharFrame(), 'Panel body');
         }),
     );
 
-    it.live.each([
-        { label: 'resizes a reservation', widths: [5, 2], left: 17 },
-        { label: 'unmounts all reservations', widths: [], left: 14 },
-    ])(
-        'adds left reservations and recenters the popover when the sidebar $label',
-        Effect.fnUntraced(function* ({ widths, left }) {
-            const { renderer, context, overlay, settle, captureCharFrame, waitForFrame } = yield* native();
-            const sidebar = yield* Renderer.mount(Sidebar, { widths: [5, 4] }, renderer.root).pipe(Effect.provideContext(context));
-            const reservation = Option.getOrThrow(Array.head(renderer.root.getChildren()));
+    it.live(
+        'leaves the content beneath a notification clickable',
+        Effect.fnUntraced(function* () {
+            const { renderer, context, overlay, settle, mockMouse } = yield* native();
+            const clicked = yield* Deferred.make<string>();
+            yield* Renderer.mount(Panel, { title: 'Content' }, renderer.root, {
+                onEmit: (answer) => {
+                    Deferred.doneUnsafe(clicked, Effect.succeed(answer));
+                },
+            }).pipe(Effect.provideContext(context));
             yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
+            yield* opening(overlay.open({ ...spec('Notice'), placement: Placement.Edge.make({ side: 'bottom', align: 'end' }), kind: Kind.Notification.make({}) })).pipe(Effect.provideContext(context));
             yield* settle;
-            const opened = yield* overlay.open({ ...spec('Panel body'), kind: Kind.Popover.make({}) }).pipe(Effect.forkChild);
-            yield* Effect.yieldNow;
-            yield* settle;
-            assert.deepStrictEqual(
-                reservation.getChildren().map(({ width }) => width),
-                [5, 4],
-            );
-            assert.strictEqual(captureCharFrame().split('\n')[8]?.indexOf('Panel body'), 18);
-
-            sidebar.setProps({ widths });
-            yield* settle;
-            yield* Effect.yieldNow;
-            yield* settle;
-            assert.deepStrictEqual(
-                reservation.getChildren().map(({ width }) => width),
-                widths,
-            );
-            const positioned = yield* Effect.promise(() => waitForFrame((frame) => frame.split('\n')[8]?.indexOf('Panel body') === left));
-            assert.strictEqual(positioned.split('\n')[8]?.indexOf('Panel body'), left);
-            yield* Fiber.interrupt(opened);
+            yield* Effect.promise(() => mockMouse.click(1, 1));
+            assert.strictEqual(yield* Deferred.await(clicked), 'accepted');
         }),
     );
 
     it.live(
-        'blurs an opener, traps focus below the modal, and restores the opener after closure',
+        'closes the top overlay alone on a backdrop click, unless it vetoes',
         Effect.fnUntraced(function* () {
-            const { renderer, context, overlay, registry, settle } = yield* native();
+            const { renderer, context, overlay, registry, settle, mockMouse } = yield* native(24);
+            yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
+            const vetoing = yield* opening(overlay.open({ ...spec('Locked'), close: () => Effect.succeedNone })).pipe(Effect.provideContext(context));
+            const closing = yield* opening(overlay.open({ ...spec('Dismiss'), close: () => Effect.succeedSome('backdrop') })).pipe(Effect.provideContext(context));
+            yield* settle;
+            yield* Effect.promise(() => mockMouse.click(0, 0));
+            assert.strictEqual(yield* Fiber.join(closing.answer), 'backdrop');
+            yield* settle;
+            yield* Effect.promise(() => mockMouse.click(0, 0));
+            yield* settle;
+            assert.deepStrictEqual(visibleIds(registry), [vetoing.id]);
+        }),
+    );
+
+    it.live.each([
+        { name: 'resizes its part', widths: [5, 2], left: 17 },
+        { name: 'leaves', widths: [], left: 14 },
+    ])(
+        'centers a popover in what a sidebar leaves free, also after the sidebar $name',
+        Effect.fnUntraced(function* ({ widths, left }) {
+            const { renderer, context, overlay, settle, waitForFrame } = yield* native();
+            const sidebar = yield* Renderer.mount(Sidebar, { widths: [5, 4] }, renderer.root).pipe(Effect.provideContext(context));
+            yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
+            yield* opening(overlay.open({ ...spec('Panel body'), kind: Kind.Popover.make({}) })).pipe(Effect.provideContext(context));
+            const drawnAt = (column: number) => Effect.promise(() => waitForFrame((frame) => frame.split('\n').some((row) => row.indexOf('Panel body') === column)));
+            yield* drawnAt(18);
+            sidebar.setProps({ widths });
+            yield* settle;
+            yield* Effect.yieldNow;
+            yield* settle;
+            yield* drawnAt(left);
+        }),
+    );
+
+    it.live(
+        'leaves focus with the opener of a popover',
+        Effect.fnUntraced(function* () {
+            const { renderer, context, overlay, settle } = yield* native();
             yield* Renderer.mount(Input, {}, renderer.root).pipe(Effect.provideContext(context));
             yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
             yield* settle;
-            const opener = Option.getOrThrow(Option.fromNullishOr(renderer.currentFocusedRenderable));
-            const answer = yield* overlay.open({ result: Schema.String, content: Input, props: () => ({}), settle: () => Option.none(), close: () => Effect.succeedSome('closed') }).pipe(Effect.forkChild);
-            yield* Effect.yieldNow;
+            const opener = renderer.currentFocusedRenderable;
+            assert.isNotNull(opener);
+            yield* opening(overlay.open({ ...spec('Popover'), kind: Kind.Popover.make({}) })).pipe(Effect.provideContext(context));
             yield* settle;
-            const modal = Option.getOrThrow(Option.fromNullishOr(renderer.currentFocusedRenderable));
-            assert.notStrictEqual(opener, modal);
-            assert.isFalse(opener.focused);
+            assert.strictEqual(renderer.currentFocusedRenderable, opener);
+        }),
+    );
+
+    it.live(
+        'holds focus inside a modal and returns it to the opener on close',
+        Effect.fnUntraced(function* () {
+            const { renderer, context, overlay, settle } = yield* native();
+            yield* Renderer.mount(Input, {}, renderer.root).pipe(Effect.provideContext(context));
+            yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
+            yield* settle;
+            const opener = renderer.currentFocusedRenderable;
+            assertTrue(opener !== null);
+            const { answer, id } = yield* opening(overlay.open(editor)).pipe(Effect.provideContext(context));
+            yield* settle;
+            const modal = renderer.currentFocusedRenderable;
+            assertTrue(modal !== null && modal !== opener);
             opener.focus();
             yield* settle;
             assert.strictEqual(renderer.currentFocusedRenderable, modal);
-            const id = Option.getOrThrow(Array.head(visibleIds(registry)));
-            assert.isTrue(yield* overlay.close(id));
-            assert.strictEqual(yield* Fiber.join(answer), 'closed');
+            yield* overlay.close(id);
+            yield* Fiber.join(answer);
             yield* settle;
             assert.strictEqual(renderer.currentFocusedRenderable, opener);
+        }),
+    );
+
+    it.live(
+        'closes a modal whose opener is gone',
+        Effect.fnUntraced(function* () {
+            const { renderer, context, overlay, settle } = yield* native();
+            yield* Renderer.mount(Overlay.Host, {}, renderer.root).pipe(Effect.provideContext(context));
+            const { answer, id } = yield* Effect.gen(function* () {
+                yield* Renderer.mount(Input, {}, renderer.root).pipe(Effect.provideContext(context));
+                yield* settle;
+                const opened = yield* opening(overlay.open(editor)).pipe(Effect.provideContext(context));
+                yield* settle;
+                return opened;
+            }).pipe(Effect.scoped);
+            yield* settle;
+            yield* overlay.close(id);
+            assert.strictEqual(yield* Fiber.join(answer), 'closed');
         }),
     );
 });

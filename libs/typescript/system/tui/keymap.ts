@@ -1,6 +1,7 @@
 import type { Keymap, KeymapEvent, ReactiveMatcher } from '@opentui/keymap';
 import { registerEmacsBindings, registerEnabledFields, registerEscapeClearsPendingSequence, registerMetadataFields, registerModBindings } from '@opentui/keymap/addons';
-import { Array, Context, Effect, Function, Option, Predicate, Schema, UndefinedOr } from 'effect';
+import { getGraphSnapshot } from '@opentui/keymap/extras/graph';
+import { Array, Context, Effect, Equal, Function, Option, Predicate, Schema, UndefinedOr } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Subscription, UiAtom } from 'effect/ui';
 
@@ -52,16 +53,20 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
         const held = registry.get(stack);
         return Option.isOption(scope) && Option.match(scope, { onNone: () => !held.some(({ blocks }) => blocks), onSome: (id) => typeof id === 'number' && held.findLast(({ blocks, scope: layer }) => blocks || layer === id)?.scope === id });
     };
-    const publish = () =>
+    const publish = () => {
+        const { activeKeys, bindings, pendingSequence } = getGraphSnapshot(keymap, { includeTargets: false });
+        const depth = pendingSequence.length;
+        const reachable = bindings.filter((binding) => binding.reachable && pendingSequence.every(({ match }, index) => binding.sequence[index]?.match === match));
         registry.set(KeyMap.hints, {
-            active: keymap.getActiveKeys({ includeMetadata: true, includeBindings: true }).flatMap(({ display, continues, bindingAttrs, bindings = [] }) =>
+            active: activeKeys.flatMap(({ display, stroke, continues }) =>
                 Option.liftPredicate(
-                    (continues ? bindings.map(({ attrs }) => attrs) : [bindingAttrs]).flatMap((attrs) => Option.toArray(Option.liftPredicate(attrs?.['desc'], Predicate.isString))),
+                    reachable.filter(({ sequence }) => Equal.equals(sequence[depth]?.stroke, stroke) && sequence.length > depth + 1 === continues).flatMap(({ attrs }) => Option.toArray(Option.liftPredicate(attrs?.['desc'], Predicate.isString))),
                     Array.isReadonlyArrayNonEmpty,
                 ).pipe(Option.match({ onNone: () => [], onSome: (labels) => [{ keys: display, label: Array.dedupe(labels).join('/'), continues }] })),
             ),
-            pending: keymap.getPendingSequence().map(({ display }) => display),
+            pending: pendingSequence.map(({ display }) => display),
         });
+    };
     const space = new Set(Array.map(keymap.parseKeySequence(' '), ({ stroke }) => stroke.name));
     yield* Effect.acquireRelease(
         Effect.sync(() => [

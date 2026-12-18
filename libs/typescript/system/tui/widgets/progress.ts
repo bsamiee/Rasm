@@ -112,7 +112,8 @@ const component = OpenTui.component({
         const pulse = Math.min(theme.space('group').x, cells);
         const travel = cells - pulse;
         const { before, eighths } = Option.match(fraction, { onNone: () => ({ before: travel - Math.abs(travel - (model.tick % Math.max(1, 2 * travel))), eighths: BLOCK.eighths * pulse }), onSome: (share) => ({ before: 0, eighths: Math.round(share * BLOCK.eighths * cells) }) });
-        const filled = Math.ceil(eighths / BLOCK.eighths);
+        const remainder = eighths % BLOCK.eighths;
+        const fill = String.fromCodePoint(BLOCK.full).repeat((eighths - remainder) / BLOCK.eighths) + (remainder === 0 ? '' : String.fromCodePoint(BLOCK.full + BLOCK.eighths - remainder));
         const root = h.box.style(theme.stack('row', 'item')).children(
             ...Option.fromUndefinedOr(label).pipe(
                 Option.map((shown) => h.text.style({ ...theme.text('secondary', { ground }), flexShrink: 0 }).children(shown)),
@@ -121,15 +122,7 @@ const component = OpenTui.component({
             h.box
                 .style({ flexGrow: 1, flexBasis: 0 })
                 .onMount(Overlay.measure().pipe(Mount.map((node) => Message.Measured({ metrics: { cells: node.width, frame: Option.map(host(node), ({ targetFps }) => Duration.seconds(1 / targetFps)), reserve: measureEditText(format.number(1, { style: 'percent' }), { widthMethod: node.ctx.widthMethod }) } }))))
-                .children(
-                    h.text
-                        .style({ wrapMode: 'none' })
-                        .children(
-                            h.span.style(track.style).children(track.glyph.repeat(before)),
-                            h.span.style({ fg: theme.color(tone, ground), bg: trough }).children(Array.makeBy(filled, (cell) => String.fromCodePoint(BLOCK.full + Math.max(0, BLOCK.eighths * (cell + 1) - eighths))).join('')),
-                            h.span.style(track.style).children(track.glyph.repeat(cells - before - filled)),
-                        ),
-                ),
+                .children(h.text.style({ wrapMode: 'none' }).children(h.span.style(track.style).children(track.glyph.repeat(before)), h.span.style({ fg: theme.color(tone, ground), bg: trough }).children(fill), h.span.style(track.style).children(track.glyph.repeat(cells - before - fill.length)))),
             ...text.pipe(
                 Option.map((shown) => h.text.style({ ...theme.text(ink, { ground }), minWidth: reserve, flexShrink: 0, textAlign: 'right' }).children(shown)),
                 Option.toArray,

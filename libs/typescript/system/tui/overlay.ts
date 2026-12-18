@@ -315,7 +315,7 @@ class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) 
                 const { theme, layers, viewport, insets } = h.reads;
                 const first = Array.findFirstIndex(layers, ({ kind }) => Kind.guards.Modal(kind));
                 const edge = theme.space('inset');
-                return h.box.style({ position: 'absolute', top: 0, left: 0, ...Option.getOrUndefined(viewport) }).children(
+                return h.box.style({ position: 'absolute', top: 0, left: 0 }).children(
                     Option.match(viewport, {
                         onNone: () => [],
                         onSome: (bounds) => {

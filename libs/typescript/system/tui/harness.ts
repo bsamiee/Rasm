@@ -46,7 +46,7 @@ const decoder = Effect.map(
     keymap,
     ({ keymap: parser }) =>
         (key: KeyLike) =>
-            Effect.fromOption(Option.liftPredicate(parser.parseKeySequence(key), Array.isReadonlyArrayNonEmpty), () => new Cause.IllegalArgumentError(`${Formatter.format(key)} parses to no key stroke`)).pipe(
+            Effect.fromOption(Option.filter(Option.liftThrowable(() => parser.parseKeySequence(key))(), Array.isReadonlyArrayNonEmpty), () => new Cause.IllegalArgumentError(`${Formatter.format(key)} parses to no key stroke`)).pipe(
                 Effect.map((parts) => Array.map(parts, ({ stroke }) => stroke)),
                 Effect.orDie,
             ),

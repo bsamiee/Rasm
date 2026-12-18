@@ -1,6 +1,7 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { assert, describe, it } from '@effect/vitest';
-import { assertDefined } from '@effect/vitest/utils';
+import { assertTrue } from '@effect/vitest/utils';
+import { RGBA } from '@opentui/core';
 import { TuiHarness } from '@rasm/tui/harness';
 import { KeyMap } from '@rasm/tui/keymap';
 import { KeyHints } from '@rasm/tui/widgets/key-hints';
@@ -10,7 +11,7 @@ import { Locator } from 'effect/ui/testing';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const stage = { width: 100, height: 24, depth: 24 } as const;
+const STAGE = { width: 100, height: 24, depth: 24 } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -32,24 +33,35 @@ const HintCase = OpenTui.component({ name: 'HintCase', model: Schema.Null, messa
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('@rasm/tui KeyHints', () => {
+describe('KeyHints', () => {
     it.effect(
-        'displays active key hints and removes the pending prefix when a chord executes',
+        'shows the prefix and what it opens, then the idle hints again once the chord ends or Escape cancels it',
         Effect.fnUntraced(function* () {
-            const { root, press } = yield* TuiHarness.play(HintCase, {}, stage);
+            const { root, press } = yield* TuiHarness.play(HintCase, {}, STAGE);
+            const texts = () => root.root.all(Locator.tag('text')).map(Locator.textOf);
             yield* root.expect(Locator.text('Cancel project')).toExist();
+            const idle = ['ctrl+k Save project', 'ctrl+x Cancel project'];
+            assert.deepStrictEqual(texts(), idle);
             yield* press('ctrl+k');
-            yield* root.expect(Locator.text('Save project')).toExist();
-            const before = root.root.all(Locator.tag('text')).map(Locator.textOf);
-            assert.strictEqual(before.length, 2);
-            const [prefix] = before;
-            assertDefined(prefix);
-            assert.match(prefix, /k$/iv);
+            assert.deepStrictEqual(texts(), ['ctrl+k', 'ctrl+s Save project']);
+            yield* press('escape');
+            assert.deepStrictEqual(texts(), idle);
             assert.deepStrictEqual(root.root.emitted, []);
+            yield* press('ctrl+k');
             yield* press('ctrl+s');
-            yield* root.expect(Locator.text('Cancel project')).toExist();
-            yield* root.expect(Locator.text(prefix, { exact: true })).toBeAbsent();
+            assert.deepStrictEqual(texts(), idle);
             assert.deepStrictEqual(root.root.emitted, [HintEvent.Saved()]);
+        }),
+    );
+
+    it.effect(
+        'colors a key that opens a chord apart from one that acts',
+        Effect.fnUntraced(function* () {
+            const { root } = yield* TuiHarness.play(HintCase, {}, STAGE);
+            yield* root.expect(Locator.text('Cancel project')).toExist();
+            const [prefix, action] = root.root.all(Locator.tag('span')).map(({ props }) => props?.['fg']);
+            assertTrue(prefix instanceof RGBA && action instanceof RGBA);
+            assert.isFalse(prefix.equals(action));
         }),
     );
 });
