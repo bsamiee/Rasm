@@ -22,13 +22,16 @@ public static class UnitText {
         Rhino.UnitSystem written = Rhino.UnitSystem.None;
         StringParserSettings? results = null;
         int count = StringParser.ParseLengthExpession(text, 0, -1, settings, Rhino.UnitSystem.None, out double value, ref results, ref written);
-        return (count > 0 && count == text.Length && RhinoMath.IsValidDouble(value), written) switch {
-            (true, Rhino.UnitSystem.None) => value,
-            (true, _) when !LengthUnit.IsNone(in unit) && LengthUnit.IsKnownLengthUnit(written, out LengthUnit source)
+        return (count > 0 && RhinoMath.IsValidDouble(value), written) switch {
+            (true, Rhino.UnitSystem.None) when count == text.Length || UsesCustomUnit(text.AsSpan(count).Trim(), unit) => value,
+            (true, _) when count == text.Length && !LengthUnit.IsNone(in unit) && LengthUnit.IsKnownLengthUnit(written, out LengthUnit source)
                 && value * LengthUnit.Scale(in source, in unit) is var length && RhinoMath.IsValidDouble(length) => length,
             _ => Fault.Of(RhinoReason.Unreadable, text),
         };
     }
+
+    private static bool UsesCustomUnit(ReadOnlySpan<char> suffix, LengthUnit unit)
+        => LengthUnit.IsCustom(in unit) && (suffix.Equals(unit.DisplaySymbol, StringComparison.OrdinalIgnoreCase) || suffix.Equals(unit.Name, StringComparison.OrdinalIgnoreCase));
 
     // --- [SCALES]
 

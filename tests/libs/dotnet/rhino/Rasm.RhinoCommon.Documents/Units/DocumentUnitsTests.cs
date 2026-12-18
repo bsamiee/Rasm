@@ -67,6 +67,7 @@ public sealed class DocumentUnitsTests {
                     Assert.Equal((LengthUnit.Inches, tolerances.Absolute, tolerances.Relative, tolerances.Angle, DistanceDisplayMode.Fractional, precision),
                         (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance,
                             doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision));
+                    Assert.Equal($"1-1/4 {LengthUnit.Inches.DisplaySymbol}", settings.Format(1.25d));
                     Assert.Equal(model,
                         (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance,
                             doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision));
@@ -81,10 +82,12 @@ public sealed class DocumentUnitsTests {
 
     [Fact]
     public void PrecisionChoosesTheCoarsestDisplayIncrementWithinTheRequestedResolution()
-        => Gen.OneOf(DistanceDisplayMode.Fractional, DistanceDisplayMode.Decimal).Select(Gen.Int[1, 8], Gen.Int[0, 99])
-            .Sample(static (display, digits, remainder) => {
-                decimal increment = display is DistanceDisplayMode.Fractional ? 25.4m / (1 << digits) : 1m / (decimal)Math.Pow(10, digits);
-                UnitsNet.Length requested = UnitsNet.Length.FromMillimeters(increment * (1m + remainder / 100m));
-                Assert.Equal(digits, Resolution.Validated(requested).ThrowIfFail().Precision(display, LengthUnit.Millimeters));
+        => Gen.OneOf(DistanceDisplayMode.Fractional, DistanceDisplayMode.Decimal, DistanceDisplayMode.FeetInches)
+            .Select(Gen.OneOf(LengthUnit.Millimeters, LengthUnit.Feet, LengthUnit.Meters), Gen.Int[1, 8], Gen.Int[0, 99])
+            .Sample(static (display, unit, digits, remainder) => {
+                decimal increment = display is DistanceDisplayMode.Decimal ? 1m / (decimal)Math.Pow(10, digits) : 1m / (1 << digits);
+                LengthUnit baseUnit = display is DistanceDisplayMode.FeetInches ? LengthUnit.Inches : unit;
+                UnitsNet.Length requested = Quantities.From(increment * (1m + remainder / 100m), baseUnit);
+                Assert.Equal(digits, Resolution.Validated(requested).ThrowIfFail().Precision(display, unit));
             });
 }

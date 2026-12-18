@@ -2,6 +2,7 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Testing;
+using Rhino;
 using Rhino.UI;
 using Xunit;
 
@@ -30,13 +31,13 @@ public sealed class DocumentUnitsTests {
     // --- [RESOLUTION]
 
     [Fact]
-    public void FractionalPrecisionHalvesAnInchForEveryDigit()
-        => Gen.Int[0, 8].Select(Gen.Bool).Sample(static (precision, inFeet) => {
+    public void FractionalPrecisionHalvesTheDisplayedUnitForEveryDigit()
+        => Gen.Int[0, 8].Select(Gen.Bool, Gen.OneOf(LengthUnit.Meters, LengthUnit.Inches, LengthUnit.Feet)).Sample(static (precision, inFeet, unit) => {
             Tolerances tolerance = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
             DistanceDisplayMode display = inFeet ? DistanceDisplayMode.FeetInches : DistanceDisplayMode.Fractional;
-            DocumentUnits units = DocumentUnits.Validated(default, tolerance, display, precision).ThrowIfFail();
+            DocumentUnits units = DocumentUnits.Validated(unit, tolerance, display, precision).ThrowIfFail();
 
-            Assert.Equal(1d, Math.ScaleB(units.Resolution.Length.Inches.ToDouble(), precision), precision: 12);
+            Assert.Equal(1d, Math.ScaleB(Quantities.As(units.Resolution.Length, inFeet ? LengthUnit.Inches : unit), precision), precision: 12);
         });
 
     [Theory]

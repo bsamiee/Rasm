@@ -21,11 +21,14 @@ public sealed partial class Resolution {
     public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit spaceUnit)
         => new(display switch {
             DistanceDisplayMode.Decimal => Quantities.From(QuantityValue.FromPowerOfTen(1, -precision), spaceUnit),
-            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => UnitsNet.Length.FromInches(QuantityValue.Pow(QuantityValue.FromTerms(1, 2), precision)),
+            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches =>
+                Quantities.From(QuantityValue.Pow(QuantityValue.FromTerms(1, 2), precision), display is DistanceDisplayMode.Fractional ? spaceUnit : LengthUnit.Inches),
         });
 
     public int Precision(LengthDisplay display, LengthUnit spaceUnit)
-        => Precision(display is LengthDisplay.InchesFractional or LengthDisplay.FeetAndInches ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal, spaceUnit);
+        => display is LengthDisplay.InchesFractional or LengthDisplay.FeetAndInches
+            ? Precision(DistanceDisplayMode.Fractional, LengthUnit.Inches)
+            : Precision(DistanceDisplayMode.Decimal, spaceUnit);
 
     public int Precision(DistanceDisplayMode display, LengthUnit spaceUnit) => Enumerable.Range(0, FinestPrecision).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();
 
@@ -69,7 +72,14 @@ public sealed partial class DocumentUnits {
            from assigned in Assigned(doc, space)
            select assigned;
 
-    public string Format(UnitsNet.Length length, bool appendUnit) => Localization.FormatNumber(Quantities.As(length, Length), Length, Display, Precision, appendUnit);
+    public string Format(UnitsNet.Length length, bool appendUnit = true) => Format(Quantities.As(length, Length), appendUnit);
+
+    public string Format(double length, bool appendUnit = true) {
+        string text = Localization.FormatNumber(length, Length, Display, Precision, appendUnitSystemName: false);
+        return appendUnit && Display is not DistanceDisplayMode.FeetInches && !LengthUnit.IsNone(Length)
+            ? string.Concat(text, " ", Length.DisplaySymbol)
+            : text;
+    }
 
     private IO<Unit> Assigned(RhinoDoc doc, Space space)
         => IO.lift(() => {

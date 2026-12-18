@@ -15,12 +15,16 @@ public sealed class UnitTextTests {
 
     [CulturedFact(["en-US", "de-DE"])]
     public Task ASuffixDeterminesPhysicalLengthEvenWhenTheDocumentUsesAnotherUnit()
-        => s_suffixed.Select(Gen.OneOf(LengthUnit.Millimeters, LengthUnit.Feet, LengthUnit.Meters), Gen.Int[1, 1_000_000])
+        => s_suffixed.Select(Gen.OneOf(LengthUnit.Millimeters, LengthUnit.Feet, LengthUnit.Meters, s_custom), Gen.Int[1, 1_000_000])
             .SampleAsync(static async (suffix, space, steps) => {
                 string text = string.Create(CultureInfo.InvariantCulture, $"{steps}{suffix.Text}");
                 double expected = steps * suffix.Millimeters;
                 UnitsNet.Length parsed = await RhinoHost.RunAsync(UnitText.ParseLength(text, space));
                 Assert.Equal(expected, parsed.Millimeters.ToDouble(), RhinoMath.SqrtEpsilon * expected);
+
+                string custom = string.Create(CultureInfo.InvariantCulture, $"{steps} {s_custom.DisplaySymbol}");
+                UnitsNet.Length customLength = await RhinoHost.RunAsync(UnitText.ParseLength(custom, s_custom));
+                Assert.Equal(steps * 250d, customLength.Millimeters.ToDouble(), RhinoMath.SqrtEpsilon * steps * 250d);
             });
 
     [Fact]
@@ -32,6 +36,8 @@ public sealed class UnitTextTests {
 
     private static readonly Gen<(string Text, double Millimeters)> s_suffixed =
         Gen.OneOf(("mm", 1d), ("cm", 10d), ("m", 1000d), ("in", 25.4d), ("ft", 304.8d));
+
+    private static readonly LengthUnit s_custom = LengthUnit.FromCustomUnitSystem("brick module", 0.25d);
 
     // --- [ANGLES]
 
