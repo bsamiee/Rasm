@@ -37,7 +37,10 @@ struct AccessibilitySnapshot: Sendable {
     let focused: AccessibilityElement.ID?
     var truncated: [AccessibilityElement.ID]
     let bars: OrderedDictionary<AccessibilityElement.ID, NSAccessibility.Attribute>
+    var listedWindows: Set<AccessibilityElement.ID>?
     var full: Set<AccessibilityElement.ID> = []
+    var headers: Set<AccessibilityElement.ID> = []
+    var prioritized = false
     var recognized: [CGWindowID: [RecognizedText]] = [:]
     var runs: [AccessibilityElement.ID: [Control.Run]] = [:]
     var page: Page?
@@ -71,7 +74,7 @@ struct AccessibilitySnapshot: Sendable {
                 window(of: element, within: tolerance)
             })
         let hosts: [CGWindowID: AccessibilityElement.ID] = Dictionary(
-            elements.filter { element in element.role.map(Self.hostRoles.contains) == true }.compactMap { element in
+            elements.filter { element in !headers.contains(element.id) && element.role.map(Self.hostRoles.contains) == true }.compactMap { element in
                 window(of: element, within: tolerance).flatMap { number in described.contains(number) ? nil : (number, element.id) }
             }
         ) { first, _ in first }

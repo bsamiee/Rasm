@@ -118,11 +118,10 @@ extension ApplicationSession {
         }
     }
 
-    func application() async throws(AutomationError) -> AccessibilityElement {
-        let app = try await read(applicationElement, requesting: .application).mapError(AutomationError.init).get()
-        return app.merging([
-            .windows: .list(values: OrderedSet((app.values[.windows]?.elements ?? []) + reconciliation.notifiedWindows.values.map { element in intern(element) }).map(AttributeValue.element(id:)))
-        ])
+    func application() async throws(AutomationError) -> AccessibilityElement { try await read(applicationElement, requesting: .application).mapError(AutomationError.init).get() }
+
+    func windows(of app: AccessibilityElement) -> OrderedSet<AccessibilityElement.ID> {
+        OrderedSet((app.values[.windows]?.elements ?? []) + reconciliation.notifiedWindows.values.map { element in intern(element) })
     }
 
     func hasOpenMenus() -> Bool { open.values.contains { container in container.kind == .menu } }
@@ -269,7 +268,7 @@ extension ApplicationSession {
         of app: AccessibilityElement, full: Set<AccessibilityElement.ID>, reaching target: AccessibilityElement.ID? = nil, page: AccessibilitySnapshot.Page? = nil,
         runs: [AccessibilityElement.ID: [Control.Run]] = [:], recognizing labels: Set<String>? = nil, preferNewSurfaces: Bool = false
     ) async throws(AutomationError) -> AccessibilitySnapshot {
-        let windows: [AccessibilityElement.ID] = app.values[.windows]?.elements ?? []
+        let windows = self.windows(of: app)
         let bars: [AccessibilityElement.ID] = app.menuBars.keys.elements.filter(full.contains)
         let inner: [AccessibilityElement.ID] = full.filter { id in !windows.contains(id) && app.menuBars[id] == nil }.sorted { first, second in first.rawValue < second.rawValue }
         let starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] =
@@ -283,8 +282,9 @@ extension ApplicationSession {
         case false: refresh()
         }
         let read = AccessibilitySnapshot(
-            elements: Array(walked.elements.values), roots: windows + bars, windows: self.windows(blocking: false), documents: Array(openCommandDocuments),
-            regular: instance.activationPolicy == .regular, focused: app.values[.focusedUIElement]?.element, truncated: walked.truncated, bars: app.menuBars, full: effectiveFull,
+            elements: Array(walked.elements.values), roots: windows.elements + bars, windows: self.windows(blocking: false), documents: Array(openCommandDocuments),
+            regular: instance.activationPolicy == .regular, focused: app.values[.focusedUIElement]?.element, truncated: walked.truncated, bars: app.menuBars,
+            listedWindows: app.values[.windows]?.list.map { _ in Set(windows) }, full: effectiveFull,
             headers: effectiveHeaders, prioritized: !walked.prioritized.isEmpty, runs: runs, page: page)
         let (described, hosts, _) = read.coverage(within: policy.windowFrameMatchTolerance)
         let remote: [InstanceState.Window] = read.windows.filter { row in row.remote != nil && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }
@@ -327,7 +327,8 @@ extension ApplicationSession {
         ) { first, _ in first }
         let assembled = AccessibilitySnapshot(
             elements: linkedElements, roots: read.roots + unhosted, windows: read.windows, documents: read.documents, regular: read.regular, focused: read.focused,
-            truncated: read.truncated + remoteWalked.truncated, bars: read.bars, full: read.full.union(unhosted), headers: read.headers.union(remoteWalked.headers), prioritized: read.prioritized,
+            truncated: read.truncated + remoteWalked.truncated, bars: read.bars, listedWindows: read.listedWindows, full: read.full.union(unhosted),
+            headers: read.headers.union(remoteWalked.headers), prioritized: read.prioritized,
             runs: read.runs, page: read.page, anchors: anchors)
         let recognized: [CGWindowID: [RecognizedText]] =
             switch labels {
@@ -356,7 +357,6 @@ extension ApplicationSession {
         }
         changes.forEach(emit)
         locate(read)
-        let roots: Set<AccessibilityElement.ID> = Set(snapshot.roots)
         let (contents, menuBars) = read.containers.partitioned { container in container.kind == .menuBar || container.kind == .statusItem }
         let current: [Int: Container] = contents.keyed(by: \.ref)
         let scope = { (container: Container) -> AccessibilityElement.ID? in
@@ -366,20 +366,20 @@ extension ApplicationSession {
         }
         let fresh = OrderedDictionary(contents.filter { container in scope(container) != nil }.map { container in (container.ref, container) }) { first, _ in first }
         let opened: Set<Int> = Set(fresh.keys.filter { ref in open[ref] == nil })
-        let partial: Set<AccessibilityElement.ID> = Set(contents.filter(\.truncated).compactMap(scope))
+        let partial = Set(contents.filter(\.truncated).compactMap(scope)).union(snapshot.truncated).union(snapshot.headers)
+        let complete = snapshot.full.subtracting(partial)
         sequence += fresh.values.contains { container in open[container.ref] != container } ? 1 : 0
-        let windowRoots: Set<AccessibilityElement.ID> = roots.subtracting(snapshot.bars.keys)
+        let departed = snapshot.listedWindows.map { listed in reconciliation.listedWindows.subtracting(listed) } ?? []
+        let existingWindows = Set(snapshot.windows.map(\.number))
         shut(
             open.values.filter { container in
                 let id = handleStore.located[container.ref]
                 let vanished =
-                    id.map { id in reconciliation.listedWindows.contains(id) && !windowRoots.contains(id) } == true || (root(of: container.locator).map { root in !roots.contains(root) } ?? true)
-                let scoped =
-                    id.map(windowRoots.contains) == true
-                    ? id.map { id in snapshot.full.contains(id) && !partial.contains(id) } == true : scope(container).map { held in !partial.contains(held) } == true
-                return container.kind != .menu && fresh[container.ref] == nil && (vanished || scoped)
+                    !departed.isDisjoint(with: [id, root(of: container.locator)].compactMap(\.self)) && container.window.map(existingWindows.contains) != true
+                let scoped = scope(container).map(complete.contains) == true
+                return container.kind != .menu && current[container.ref] == nil && (vanished || scoped)
             })
-        reconciliation.listedWindows = windowRoots
+        reconciliation.listedWindows = snapshot.listedWindows ?? reconciliation.listedWindows
         let secureChecks: [(container: Int, field: Control, handle: AXElementHandle)] = fresh.values.filter { container in container.prompting && secured[container.ref] == nil }.compactMap {
             container in
             container.controls.first { control in control.subrole == .secureTextField }.flatMap { field in
@@ -422,7 +422,9 @@ extension ApplicationSession {
     }
 
     func shut(_ containers: [Container]) {
-        let refs = Set(containers.map(\.ref))
+        let closed = OrderedSet(containers.map(\.ref)).compactMap { ref in open[ref] }
+        let refs = Set(closed.map(\.ref))
+        open.removeAll { ref, _ in refs.contains(ref) }
         let front: Result<String?, AutomationError> =
             instance.isActive || refs.isEmpty
             ? .success(nil)
@@ -433,8 +435,7 @@ extension ApplicationSession {
         case .success: ()
         case .failure(let failure): send(.failure(failure))
         }
-        containers.forEach { container in emit(.closed(container: container.ref, kind: container.kind, title: container.title, front: front[case: \.success].flatMap(\.self))) }
-        open.removeAll { ref, _ in refs.contains(ref) }
+        closed.forEach { container in emit(.closed(container: container.ref, kind: container.kind, title: container.title, front: front[case: \.success].flatMap(\.self))) }
         refs.forEach { ref in
             sent[ref] = nil
             secured[ref] = nil
@@ -449,7 +450,7 @@ extension ApplicationSession {
         }
         handleStore.optionOwners = handleStore.optionOwners.filter { _, owner in !refs.contains(owner.container) && !removedControls.contains(owner.control) }
         pruneHandles()
-        _ = containers.contains { container in container.kind != .menu } ? refresh() : nil
+        _ = closed.contains { container in container.kind != .menu } ? refresh() : nil
     }
 
     // --- [INTERFACE]
@@ -499,7 +500,7 @@ extension ApplicationSession {
             ).subtracting(reconciliation.scrolled)
             let unverified: Bool = bars.isEmpty || bars.values.contains { bar in !verified.contains(bar.locator.stored) }
             let read: AccessibilitySnapshot = try await snapshot(
-                of: app, full: Set(app.values[.windows]?.elements ?? []).subtracting(kept).union(unverified ? app.menuBars.keys.elements : []), recognizing: cached?.labels ?? [])
+                of: app, full: Set(windows(of: app)).subtracting(kept).union(unverified ? app.menuBars.keys.elements : []), recognizing: cached?.labels ?? [])
             try requireOpen()
             let tree: InterfaceTree = try await merged(read)
             let cursor: DesktopCursor? = instance.isActive ? await CursorController(connection: connection).currentCursor(windows: connection.windows()) : nil

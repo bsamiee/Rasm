@@ -134,6 +134,7 @@ public actor ApplicationSession {
         var scrolled: Set<AccessibilityElement.ID> = []
         var unanswered: ContinuousClock.Instant?
         var walked: [AccessibilityElement.ID: ContinuousClock.Instant] = [:]
+        var listedWindows: Set<AccessibilityElement.ID> = []
     }
 
     struct ArrangementState {
