@@ -3,7 +3,9 @@ using System.Runtime.InteropServices;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
+using Rasm.UI.Editing.Values;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -48,6 +50,21 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
 
     public Rectangle3d Sheet => SheetAt(TargetDepth);
 
+    public Option<UnitRect> VisibleWindow(CameraView viewer, Tolerances tolerances) {
+        CameraView current = viewer.Unit == Unit ? viewer : viewer.In(Unit);
+        (Interval x, Interval y) = WindowAt(1d);
+        (Interval across, Interval up) = current.WindowAt(1d);
+        return (Pose == current.Pose || Pose.Matches(current.Pose, tolerances)) && x.IsIncreasing && y.IsIncreasing && across.IsIncreasing && up.IsIncreasing
+            ? (Point(across.Min, up.Max), Point(across.Max, up.Min)) switch {
+                (var low, var high) when low.X < high.X && low.Y < high.Y => Some(new UnitRect(low, high)),
+                _ => None,
+            }
+            : None;
+
+        UnitPoint Point(double u, double v) => new(Fraction.Clamped((float)x.NormalizedParameterAt(u)),
+            Fraction.Clamped((float)(1d - y.NormalizedParameterAt(v))));
+    }
+
     public Fin<Seq<Point2d>> Footprint(Plane plane, Interval depths)
         => Fault.Unless(plane.IsValid && Pose.Frame.IsValid
             && depths is { IsIncreasing: true, T0: >= 0d, T1: < double.PositiveInfinity },
@@ -71,12 +88,16 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         });
 
     private Rectangle3d SheetAt(double distance) {
+        (Interval x, Interval y) = WindowAt(distance);
+        return new Rectangle3d(Pose.Frame with { Origin = Pose.Frame.Origin - distance * Pose.Frame.ZAxis }, x, y);
+    }
+
+    private (Interval X, Interval Y) WindowAt(double distance) {
         double scale = Pose.Lens switch {
             CameraLens.Parallel => 1d,
             CameraLens.Perspective or CameraLens.TwoPoint => distance / Window.Near,
         };
-        return new Rectangle3d(Pose.Frame with { Origin = Pose.Frame.Origin - distance * Pose.Frame.ZAxis },
-            new Interval(Window.Left * scale, Window.Right * scale), new Interval(Window.Bottom * scale, Window.Top * scale));
+        return (new Interval(Window.Left * scale, Window.Right * scale), new Interval(Window.Bottom * scale, Window.Top * scale));
     }
 
     // --- [CONVERSIONS]
