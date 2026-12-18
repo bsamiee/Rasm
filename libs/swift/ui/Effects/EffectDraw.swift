@@ -60,14 +60,14 @@ public struct EffectDraw: Sendable {
     private let colors: [SIMD4<Float>]
     private let image: Image?
     private let reach: CGSize
-    private let limit: LimitRecord?
+    private let limit: (record: LimitRecord, image: Image?)?
 
     internal init(_ function: some EffectFunction, _ record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], image: Image? = nil, reach: CGSize = .zero) {
         let bytes = Data(elements: [record])
         self.init(function: function, record: payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload, colors: colors, image: image, reach: reach, limit: nil)
     }
 
-    private init(function: any EffectFunction, record: Data, colors: [SIMD4<Float>], image: Image?, reach: CGSize, limit: LimitRecord?) {
+    private init(function: any EffectFunction, record: Data, colors: [SIMD4<Float>], image: Image?, reach: CGSize, limit: (record: LimitRecord, image: Image?)?) {
         self.function = function
         self.record = record
         self.colors = colors
@@ -77,10 +77,7 @@ public struct EffectDraw: Sendable {
     }
 
     internal func limited(by limit: EffectLimit, at time: Double) -> Self {
-        switch (image, limit.coverage.picture?.image) {
-        case (.some, .some): .unchanged
-        case (let image, let covering): Self(function: function, record: record, colors: colors, image: image ?? covering, reach: reach, limit: limit.record(at: time))
-        }
+        Self(function: function, record: record, colors: colors, image: image, reach: reach, limit: (limit.record(at: time), limit.coverage.picture?.image))
     }
 
     // --- [VIEWS]
@@ -89,18 +86,18 @@ public struct EffectDraw: Sendable {
         let palette = Self.destinationColorProbes + colors.map(EffectContext.color(inLinearDisplayP3:))
         let stitched: (name: String, limit: [Shader.Argument]) =
             switch limit {
-            case let limit?: ("limited_\(function.name)", [.data(Data(elements: [limit]))])
+            case let limit?: ("limited_\(function.name)", [.data(Data(elements: [limit.record]))])
             case nil: (function.name, [])
             }
         var shader = Shader(
             function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: stitched.name),
-            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(image ?? Self.blank)] + stitched.limit)
+            arguments: [.boundingRect, .data(record), .colorArray(palette), .image(image ?? limit?.image ?? Self.blank)] + stitched.limit)
         shader.dithersColor = function.dithersColor
         return shader
     }
 
     public var inline: InlinePass {
-        switch (function.usage, reach.width.isFinite && reach.height.isFinite) {
+        switch (function.usage, reach.width.isFinite && reach.height.isFinite && (image == nil || limit?.image == nil)) {
         case (_, false): .disabled
         case (.layerEffect, true): .layer(shader, maxSampleOffset: reach)
         default: .color(shader)
@@ -115,17 +112,19 @@ public struct EffectDraw: Sendable {
     }
 
     internal func encode(
-        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, into graph: inout PassGraph, image texture: (any MTLTexture)? = nil, constants: FunctionConstants = [:]
+        source: any MTLTexture, destination: any MTLTexture, context: EffectContext, into graph: inout PassGraph, image texture: (any MTLTexture)? = nil, coverage: (any MTLTexture)? = nil,
+        constants: FunctionConstants = [:]
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source, texture].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        try destination.validateWrite(inputs: [source, texture, coverage].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
         try RenderingError.require(!source.isFramebufferOnly && !destination.isFramebufferOnly, .framebufferAccess)
         try RenderingError.require(source.storageMode != .memoryless && destination.storageMode != .memoryless, .storageMode(.memoryless))
-        try RenderingError.require(image == nil || texture != nil, .requiredInput)
+        try RenderingError.require((image == nil || texture != nil) && (limit?.image == nil || coverage != nil), .requiredInput)
         let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: record.count)
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
         let pass = EffectLibrary.pass(
-            "image_\(function.name)", textures: [destination, source, texture], buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(limit ?? Self.whole)],
+            "image_\(function.name)", textures: [destination, source, texture, coverage],
+            buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(limit?.record ?? Self.whole)],
             constants: constants)
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(function.name)")
     }

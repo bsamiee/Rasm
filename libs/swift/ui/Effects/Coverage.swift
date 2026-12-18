@@ -253,24 +253,25 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
 
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(source: source, image: nil, destination: destination, context: context, budget: budget, session: session, into: &graph) }
+    ) throws(RenderingError) { try encode(source: source, image: nil, coverage: nil, destination: destination, context: context, budget: budget, session: session, into: &graph) }
 
     public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        source: any MTLTexture, image: (any MTLTexture)? = nil, coverage: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
+        into graph: inout PassGraph
     ) throws(RenderingError) {
-        let covers = limit.coverage.picture != nil
-        try RenderingError.require(!covers || image != nil, .requiredInput)
+        try RenderingError.require(limit.coverage.picture == nil || coverage != nil, .requiredInput)
+        try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
         let draw = draw(in: context.size(of: destination), context: context, budget: budget)
         _ =
             switch draw.function.moves {
-            case true: try draw.encode(source: source, destination: destination, context: context, into: &graph, image: image)
-            case false: try encodeComposite(source: source, image: image, destination: destination, covers: covers, context: context, budget: budget, session: session, into: &graph)
+            case true: try draw.encode(source: source, destination: destination, context: context, into: &graph, image: image, coverage: coverage)
+            case false: try encodeComposite(source: source, image: image, coverage: coverage, destination: destination, context: context, budget: budget, session: session, into: &graph)
             }
         return
     }
 
     private func encodeComposite(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, covers: Bool, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
+        source: any MTLTexture, image: (any MTLTexture)?, coverage: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
         into graph: inout PassGraph
     ) throws(RenderingError) {
         let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
@@ -280,12 +281,12 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
         let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
         _ =
             switch image {
-            case let image? where !covers: try base.encode(source: source, image: image, destination: picture, context: working, budget: budget, into: &graph)
-            case .some, nil: try base.encode(source: source, destination: picture, context: working, budget: budget, session: session, into: &graph)
+            case let image?: try base.encode(source: source, image: image, destination: picture, context: working, budget: budget, into: &graph)
+            case nil: try base.encode(source: source, destination: picture, context: working, budget: budget, session: session, into: &graph)
             }
-        try destination.validateWrite(inputs: [source, picture], device: graph.commandQueue.device)
+        try destination.validateWrite(inputs: [source, picture, coverage].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         let pass = EffectLibrary.pass(
-            "limited_image", textures: [destination, source, covers ? image : nil, picture],
+            "limited_image", textures: [destination, source, coverage, picture],
             buffers: [.value(EffectFrameRecord(context, in: destination.pixelFormat, size: 0)), .value(limit.record(at: context.time))])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.Limited")
     }
@@ -294,6 +295,7 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension DrawnEffect {
+    /// SwiftUI accepts one image per shader. Combine an image-driven effect and an image mask through the Metal texture encoder.
     public func limited(to coverage: Coverage = .whole, mix: Double = 1, blend: ShaderBlendMode = .normal) -> Limited<Self> {
         Limited(base: self, limit: EffectLimit(coverage: coverage, mix: mix, blend: blend))
     }

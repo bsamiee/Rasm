@@ -476,6 +476,7 @@ template <template <bool> class Effect>
 [[kernel]] void image_sampled_effect(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     const metal::texture2d<half> source [[texture(1)]],
     const metal::texture2d<half> image [[texture(2)]],
+    const metal::texture2d<half> mask [[texture(3)]],
     constant shader_effect_frame& frame [[buffer(0)]],
     const device Effect<false>* const record [[buffer(1)]],
     const device half4* const colors [[buffer(2)]],
@@ -483,7 +484,7 @@ template <template <bool> class Effect>
     const uint2 pixel [[thread_position_in_grid]]) {
     const Layer_site at = texture_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, payload_of<Effect<false>>(record));
     const bool sampled = is_function_constant_defined(sampled_field) && sampled_field;
-    output.write(sampled ? applied<Effect<true>>(at, record, frame.size, limit, int(sizeof(shader_limit))) : applied<Effect<false>>(at, record, frame.size, limit, int(sizeof(shader_limit))), pixel);
+    output.write(sampled ? applied<Effect<true>>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))) : applied<Effect<false>>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))), pixel);
 }
 
 INSTANTIATE_KERNEL("image_warp_starfield_nebula", image_sampled_effect, Starfield);

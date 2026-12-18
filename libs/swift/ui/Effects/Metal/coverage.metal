@@ -31,6 +31,6 @@ INSTANTIATE_KERNEL("image_coverage", image_effect, Coverage_shown);
     constant shader_effect_frame& frame [[buffer(0)]],
     constant shader_limit& limit [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    const Layer_site at = texture_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, nullptr, nullptr);
-    output.write(limited(Picture_shown{picture.read(pixel)}, at, share_of(at, limit)), pixel);
+    const Layer_site at = texture_site(pixel, uint2(output.get_width(), output.get_height()), source, {}, frame, nullptr, nullptr);
+    output.write(limited(Picture_shown{picture.read(pixel)}, at, share_of(at, limit, image)), pixel);
 }

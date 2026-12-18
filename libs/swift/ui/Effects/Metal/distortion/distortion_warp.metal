@@ -432,8 +432,8 @@ struct Pixel_sort {
     constant uint& padded_length [[buffer(4)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const uint2 extent = uint2(output.get_width(), output.get_height());
-    const Layer_site at = texture_site(pixel, extent, source, image, frame, nullptr, nullptr);
-    const Limit_share share = share_of(at, limit);
+    const Layer_site at = texture_site(pixel, extent, source, {}, frame, nullptr, nullptr);
+    const Limit_share share = share_of(at, limit, image);
     const auto moved = [&] {
         const bool vertical = record.vertical != 0U;
         const uint line = vertical ? pixel.x : pixel.y;

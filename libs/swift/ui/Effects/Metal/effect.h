@@ -114,8 +114,10 @@ template <typename Warp>
 }
 
 template <typename At>
-[[gnu::always_inline]] static inline auto share_of(const At at, const shader_limit limit) -> Limit_share {
-    return {limit.mix * covered(limit.coverage, at.place(), [&] { return at.center(); }), limit.mode};
+[[gnu::always_inline]] static inline auto share_of(const At at, const shader_limit limit, const metal::texture2d<half> mask) -> Limit_share {
+    const Coverage_place place = at.place();
+    const Coverage_place coverage{place.bounds, place.position, place.pixel, place.encoding, mask};
+    return {limit.mix * covered(limit.coverage, coverage, [&] { return at.center(); }), limit.mode};
 }
 
 template <typename Effect, typename At>
@@ -124,9 +126,10 @@ template <typename Effect, typename At>
 }
 
 template <typename Effect, typename At>
-[[gnu::always_inline]] static inline auto applied(const At at, const device void* const record, const int size, const device void* const limit, const int limit_size) -> half4 {
+[[gnu::always_inline]] static inline auto applied(
+    const At at, const device void* const record, const int size, const metal::texture2d<half> mask, const device void* const limit, const int limit_size) -> half4 {
     const auto missing = [&] { return at.center(); };
-    const auto held = [&](const Effect effect) { return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, share_of(at, found)); }); };
+    const auto held = [&](const Effect effect) { return load_record<shader_limit>(limit, limit_size, missing, [&](const shader_limit found) { return limited(effect, at, share_of(at, found, mask)); }); };
     return load_record<Effect>(record, size, missing, held);
 }
 
@@ -170,7 +173,7 @@ template <typename Effect>
     const metal::texture2d<half> image,
     const device void* const limit,
     const int limit_size) {
-    return applied<Effect>(view_site<Effect>(position, color, bounds, record, palette, image), record, size, limit, limit_size);
+    return applied<Effect>(view_site<Effect>(position, color, bounds, record, palette, image), record, size, image, limit, limit_size);
 }
 
 template <typename Effect>
@@ -196,7 +199,7 @@ template <typename Effect>
     const metal::texture2d<half> image,
     const device void* const limit,
     const int limit_size) {
-    return applied<Effect>(Layer_site{view_site<Effect>(position, half4(0.0H), bounds, record, palette, image), layer}, record, size, limit, limit_size);
+    return applied<Effect>(Layer_site{view_site<Effect>(position, half4(0.0H), bounds, record, palette, image), layer}, record, size, image, limit, limit_size);
 }
 
 #define INSTANTIATE_EFFECT(name, form, ...) \
@@ -236,11 +239,12 @@ template <typename Effect>
 [[kernel]] void image_effect(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     const metal::texture2d<half> source [[texture(1)]],
     const metal::texture2d<half> image [[texture(2)]],
+    const metal::texture2d<half> mask [[texture(3)]],
     constant shader_effect_frame& frame [[buffer(0)]],
     const device Effect* const record [[buffer(1)]],
     const device half4* const colors [[buffer(2)]],
     const device shader_limit* const limit [[buffer(3)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const Layer_site at = texture_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, payload_of<Effect>(record));
-    output.write(applied<Effect>(at, record, frame.size, limit, int(sizeof(shader_limit))), pixel);
+    output.write(applied<Effect>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))), pixel);
 }
