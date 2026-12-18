@@ -224,7 +224,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             Field<TState> or Command<TState> or Display<TState> => [],
         };
 
-    private View Quieted(View view, Key key) => State.Held.Exists(held => held != key) ? new Layers(view) { Style = new(StyleRole.Quiet) } : view;
+    private View Quieted(View view, Key key) => State.Held.Exists(held => held != key) ? view.WithState(StyleState.Muted) : view;
 
     private static View Spanned(View view, Tracks columns) => view with { BoxSizing = view.BoxSizing with { Span = new CellSpan(columns.Sizes.Count, 1) } };
 

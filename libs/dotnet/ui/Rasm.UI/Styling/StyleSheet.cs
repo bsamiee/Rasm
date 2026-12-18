@@ -370,7 +370,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Headline, ViewStyle.Unpainted with { Type = TypeRole.Heading }),
         (StyleRole.Caption, s_quiet with { Type = TypeRole.Note, States = s_signaled }),
         (StyleRole.Placeholder, s_quiet),
-        (StyleRole.Quiet, s_quiet with { Fills = Solid(s_soft) }),
+        (StyleRole.Quiet, s_quiet),
         (StyleRole.Code, ViewStyle.Unpainted with { Type = TypeRole.Code }),
         (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, Face = new TextFace { Background = s_ground with { Alpha = new Fraction(0.6f) } } }),
         (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
