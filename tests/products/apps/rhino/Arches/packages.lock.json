@@ -138,6 +138,12 @@
           "Microsoft.Win32.SystemEvents": "10.0.16"
         }
       },
+      "System.Runtime.Serialization.Formatters": {
+        "type": "Direct",
+        "requested": "[10.0.0, )",
+        "resolved": "10.0.0",
+        "contentHash": "xmt1f2wPyJlir5SgSY4EzG8k5yppMl0ZBhayT4NWkx040mymwHOT65w/Cux43LbFsY4yD+jE4aHVGIr4eOl4EA=="
+      },
       "xunit.v3.mtp-v2": {
         "type": "Direct",
         "requested": "[4.0.4, )",

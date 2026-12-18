@@ -2,6 +2,7 @@ using Arches.Masonry;
 using Arches.Profiles;
 using Arches.Widgets;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -19,6 +20,21 @@ namespace Arches.Tests;
 
 public sealed class DocumentTests(Fixtures fixtures) {
     private static Point3d Extent(RhinoDoc doc, Guid id) => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry.GetBoundingBox(accurate: true).Max;
+
+    [Fact]
+    public void AnExtrusionWithoutAProfileCannotSupplyAWallSolid() {
+        using Extrusion empty = new();
+        Expect.FailedReason(WallOpening.Solid(empty), RhinoReason.Missing);
+    }
+
+    [Fact]
+    public void ABoxExtrusionSuppliesFourPlanarSidesAndBothCapsForTheCut() {
+        using Extrusion wall = Extrusion.CreateBoxExtrusion(new Box(new BoundingBox(-5d, 0d, -2d, 5d, 8d, 0d)), cap: true);
+        using Brep solid = WallOpening.Solid(wall).ThrowIfFail();
+        Assert.True(solid.IsSolid);
+        Assert.Equal(6, solid.Faces.Count);
+        Assert.Equal(160d, solid.GetVolume(), ModelGrid.Model.Absolute);
+    }
 
     [Fact]
     public async Task ThickeningAReopenedArcadeKeepsThePierAndScalesTheKeystonesOfBothBays() {

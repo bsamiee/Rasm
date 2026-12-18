@@ -120,12 +120,13 @@ public sealed class GeometryTests {
         ArchShape shape = ArchShape.First(ArchType.Equilateral);
         Assert.All(ArcCorner.Items, corner => {
             RingSection section = new(shape, new ArchRing(0.1, 0.2) { Taper = taper, Corner = corner, KeyProjection = 0.05 });
-            Assert.Equal(section.Outer(1d, section.Ring.KeyProjection).Imaginary, section.Outline(0d).Max(static at => at.Imaginary), 1e-9);
-            Assert.All(Seq(0d, section.Ring.KeyProjection), raised => {
-                double thickness = section.Ring.Crown + raised;
-                double peak = corner == ArcCorner.Round ? shape.Rise + thickness : double.Sqrt(double.Pow(1d + thickness, 2d) - 0.25);
+            Assert.All(Seq(0d, 0.05), raised => {
+                double thickness = 0.1 + raised;
+                double peak = corner == ArcCorner.Round ? double.Sqrt(3d) / 2d + thickness : double.Sqrt(double.Pow(1d + thickness, 2d) - 0.25);
                 Assert.Equal(peak, section.Outer(1d, raised).Imaginary, 1e-9);
                 Assert.Equal(peak, section.Extrados(0.9, 1.1, raised).Max(static at => at.Imaginary), 1e-9);
+                if (raised > 0d)
+                    Assert.Equal(peak, section.Outline(0d).Max(static at => at.Imaginary), 1e-9);
                 Assert.Equal(taper is 1d, section.Rim(raised).Arcs.IsSome);
             });
         });
@@ -142,7 +143,7 @@ public sealed class GeometryTests {
             ArchShape hollow = ArchShape.First(type);
             RingSection section = new(hollow, new ArchRing(0.1, 0.2));
             Assert.True(section.Rim(0d).Arcs.IsSome);
-            Assert.Equal(hollow.Rise + 0.1, section.Outer(1d).Imaginary, 1e-9);
+            Assert.Equal(double.Sqrt(3d) / 2d + 0.1, section.Outer(1d).Imaginary, 1e-9);
         });
     }
 
@@ -189,7 +190,8 @@ public sealed class GeometryTests {
         };
         Arch ogee = lancet with { Shape = ArchShape.First(ArchType.ThreeCenteredOgee) };
         RingSection section = ogee.Section.ToFin().ThrowIfFail();
-        Assert.True(section.Ring.Crown + section.Ring.KeyProjection <= section.KeystoneLimit + 1e-9);
+        Assert.Equal(0.4, section.Ring.Crown, 1e-9);
+        Assert.Equal(0.09, section.Ring.KeyProjection, 1e-9);
         Assert.True(section.Rim(section.Ring.KeyProjection).Arcs.IsSome);
     }
 

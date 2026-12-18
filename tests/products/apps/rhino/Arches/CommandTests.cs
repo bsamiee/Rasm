@@ -21,7 +21,7 @@ using Xunit;
 namespace Arches.Tests;
 
 public sealed class CommandSession : IAsyncLifetime {
-    internal XDocument File => XDocument.Load(Path.ChangeExtension(RhinoPlugIn.Shell.To(), ".rui"));
+    internal XDocument File { get; } = XDocument.Load(Path.ChangeExtension(RhinoPlatform.PlugInFile.To(), ".rui"));
 
     public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Applied<ArchesPlugIn>([.. Registered.Registration]));
 
@@ -33,7 +33,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     private static Task<Result> CompletedAsync(RhinoDoc doc, CommandDefinition command)
         => RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Observed(
             HostEvent.Of<CommandEventArgs>(static handler => Command.EndCommand += handler, static handler => Command.EndCommand -= handler)
-                .Choose<Result>(ended => ended.DocumentRuntimeSerialNumber == doc.RuntimeSerialNumber && ended.CommandEnglishName == command.EnglishName
+                .Choose(ended => ended.DocumentRuntimeSerialNumber == doc.RuntimeSerialNumber && string.Equals(ended.CommandEnglishName, command.EnglishName, StringComparison.Ordinal)
                     ? Some(ended.CommandResult) : None),
             Macro.Of(command).Run(doc))));
 
@@ -212,7 +212,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from cleared in IO.lift(doc.Objects.UnselectAll)
             from selected in Calls.Accepted(() => doc.Objects.Select(ring))
             from moved in RhinoHost.Observed(
-                DocumentEvents.ObjectReplaced.In(doc).Choose<Guid>(change => change.Added.Id == cut || change.Deleted.Exists(old => old.Id == cut) ? Some(cut) : None),
+                DocumentEvents.ObjectReplaced.In(doc).Choose(change => change.Added.Id == cut || change.Deleted.Exists(old => old.Id == cut) ? Some(cut) : None),
                 Calls.Script(doc, "! _Move w0,0,0 w2,0,0"))
             from recut in IO.lift(() => {
                 Brep remaining = Assert.IsType<Brep>(Assert.IsType<RhinoObject>(doc.Objects.FindId(cut), exactMatch: false).Geometry);

@@ -15,6 +15,13 @@ internal static class Springings {
 
 public sealed class ArchTests {
     [Fact]
+    public void FailureMessagesCanDistinguishTheCrownSizesOfOtherwiseIdenticalArches() {
+        Arch thin = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) };
+        Arch thick = thin with { Ring = new ArchRing(2d, 2d) };
+        Assert.NotEqual(thin.ToString(), thick.ToString(), StringComparer.Ordinal);
+    }
+
+    [Fact]
     public void ASpanNeedsDistinctFeetAndANormalAcrossTheBaseline()
         => ModelGrid.Point.Select(Gen.Int[1, 30]).Sample(static (start, size) => {
             Vector3d axis = new(2d * size, -size, 2d * size);
@@ -47,8 +54,12 @@ public sealed class ArchTests {
         Arch initial = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) };
         Arch deeper = initial.Deepened(4d).ThrowIfFail();
         Arch splayed = initial with { Ring = initial.Ring.Map(static ring => ring with { LeftJamb = 0.2, RightJamb = -0.1 }) };
-        Assert.Same(initial.Section.ToFin().ThrowIfFail(), deeper.Section.ToFin().ThrowIfFail());
-        Assert.Same(initial.Section.ToFin().ThrowIfFail(), splayed.Section.ToFin().ThrowIfFail());
+        RingSection face = initial.Section.ToFin().ThrowIfFail();
+        Assert.Same(face, deeper.Section.ToFin().ThrowIfFail());
+        Assert.Same(face, splayed.Section.ToFin().ThrowIfFail());
+        Assert.Equal(0.6, face.Outer(1d).Imaginary, 1e-12);
+        Arch taller = initial with { Ring = new ArchRing(2d, 2d) };
+        Assert.Equal(0.7, taller.Section.ToFin().ThrowIfFail().Outer(1d).Imaginary, 1e-12);
     }
 
     [Theory]
@@ -138,6 +149,15 @@ public sealed class ArchTests {
     }
 
     [Fact]
+    public void FlatPlacementKeepsTheMinimumCrownInMetresButHonorsARepeatedCustomThickness() {
+        Placing placing = Placing.First(ArchFamily.Flat) with { Stones = true, Metres = 0.001 };
+        Arch arch = new(ArchShape.First(ArchType.Flat), Springings.Span.Reaching(1200d).ThrowIfFail());
+        Assert.Equal(220d, placing.Proportioned(arch).State.Ring, 1e-9);
+        Placing repeat = placing.Remembered(arch with { Ring = new ArchRing(120d, 300d) });
+        Assert.Equal(120d, repeat.Proportioned(arch).State.Ring, 1e-9);
+    }
+
+    [Fact]
     public void RepeatingInAnotherUnitSystemScalesStoneSizesButKeepsMortarInPhysicalUnits() {
         Placing first = Placing.First(ArchFamily.Circular) with { Stones = true, Metres = 0.001 };
         Arch prior = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(Point3d.Origin, new(10000d, 0d, 0d), Vector3d.ZAxis)) {
@@ -181,13 +201,24 @@ public sealed class ArchTests {
     [Fact]
     public void ARowRefusesARailConsumedEntirelyByItsPiersAndFitsStraightRailsExactly() {
         using LineCurve shortRail = new(Point3d.Origin, new Point3d(6d, 0d, 0d));
-        ArchRow overflow = new(4) { Pier = Some(2d), Rail = ArchRail.Of(shortRail).ThrowIfFail() };
-        Expect.FailedReason(Springings.Semicircle.Rowed(overflow), ArchReason.CurveShort);
-
         ArchRail rail = ArchRail.Of(shortRail).ThrowIfFail();
-        Assert.Equal(6d, rail.Span(0d, 1).ThrowIfFail(), 1e-12);
-        Assert.Equal(2.5, rail.Span(1d, 2).ThrowIfFail(), 1e-12);
-        Expect.FailedReason(rail.Span(1d, 0), ArchReason.NoArch);
-        Expect.FailedReason(rail.Bays(1d, 1d, int.MaxValue), ArchReason.CurveShort);
+        Expect.FailedReason(Springings.Semicircle.Rowed(new ArchRow(4) { Pier = Some(2d), Rail = rail }), ArchReason.CurveShort);
+        Assert.Equal(6d, ArchRail.Division.On(rail, 0d, 1).ThrowIfFail().Span().ThrowIfFail(), 1e-12);
+        Assert.Equal(2.5, ArchRail.Division.On(rail, 1d, 2).ThrowIfFail().Span().ThrowIfFail(), 1e-12);
+        Expect.FailedReason(ArchRail.Division.On(rail, 1d, 0), ArchReason.NoArch);
+    }
+
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(1d)]
+    public void TheLastBayMustFitBothFeetInTheStationSequenceEvenOnAStraightRail(double pier) {
+        int capacity = pier is 0d ? System.Array.MaxLength - 1 : System.Array.MaxLength / 2;
+        using LineCurve line = new(Point3d.Origin, new Point3d(capacity + (capacity - 1d) * pier, 0d, 0d));
+        ArchRail rail = ArchRail.Of(line).ThrowIfFail();
+        Assert.Equal(1d, ArchRail.Division.On(rail, pier, capacity).ThrowIfFail().Span().ThrowIfFail());
+        Expect.FailedReason(ArchRail.Division.On(rail, pier, capacity + 1), ArchReason.CurveShort);
+        Expect.FailedReason(Springings.Semicircle.Rowed(new ArchRow(int.MaxValue) { Rail = rail, Pier = Some(pier) }), ArchReason.CurveShort);
+        ArchState state = new(Springings.Semicircle with { Row = new ArchRow { Rail = rail, Pier = Some(pier) } }, [], 1d);
+        Assert.Equal(capacity, ArchGuides.Bays.Domain(state).Nearest(int.MaxValue).At);
     }
 }

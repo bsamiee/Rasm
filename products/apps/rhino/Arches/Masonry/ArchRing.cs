@@ -58,8 +58,7 @@ internal sealed record ArchRing(double Crown, double Depth) {
     [JsonIgnore]
     public bool Square => LeftJamb is 0d && RightJamb is 0d;
 
-    [JsonIgnore]
-    public ArchRing Facing => this with { Depth = 0d, LeftJamb = 0d, RightJamb = 0d };
+    public ArchRing Facing() => this with { Depth = 0d, LeftJamb = 0d, RightJamb = 0d };
 
     public double Splay(double depth) => depth * (double.Tan(LeftJamb) + double.Tan(RightJamb));
 
@@ -67,10 +66,20 @@ internal sealed record ArchRing(double Crown, double Depth) {
 
     // --- [SIZE]
 
-    public static ArchRing Shares(ArchShape shape) => new(shape.Type.Focus.IsSome ? 1d / 10d : 1d / 12d, 0.25) { Deepest = Some(0.8) };
+    private double MinimumCrown { get; init; }
+
+    public static ArchRing Shares(ArchShape shape) {
+        bool flat = shape.Type.Focus.IsSome;
+        return new ArchRing(flat ? 0.1 : 1d / 12d, 0.25) { MinimumCrown = flat ? 0.22 : 0d, Deepest = Some(0.8) };
+    }
 
     public ArchRing Sized(double span, double metres)
-        => this with { Crown = Crown * span, Joint = Joint / metres, Depth = Deepest.Map(deepest => double.Min(Depth * span, deepest / metres)).IfNone(Depth * span) };
+        => this with {
+            Crown = double.Max(Crown * span, MinimumCrown / metres),
+            MinimumCrown = 0d,
+            Joint = Joint / metres,
+            Depth = Deepest.Map(deepest => double.Min(Depth * span, deepest / metres)).IfNone(Depth * span),
+        };
 
     public ArchRing Shared(double span, double metres) => this with { Crown = Crown / span, Joint = Joint * metres, Depth = Depth / span };
 

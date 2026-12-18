@@ -181,7 +181,7 @@ internal static class Construction {
             Point3d toe = from.DistanceTo(left) < from.DistanceTo(right) ? left : right;
             WidgetStyle reached = s_line with {
                 Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(hot + 2d * caught, [new GradientStop(0d, Ink), new GradientStop(1d, Mint), new GradientStop(2d, Caught)])),
-                Opacity = Some<Scalar>(0.72d + 0.28d * hot.Max(caught)),
+                Opacity = Some(0.72d + 0.28d * hot.Max(caught)),
                 Width = Some<Scalar>(1.25d),
             };
             return new WidgetPart(new Primitive.Path(from, ((ScalarPoint)toe).Toward(apex, caught))) { Style = reached with { Dash = (7d, 3d) } }

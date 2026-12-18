@@ -142,7 +142,11 @@ public sealed class StandingTests {
             Wall = Some(new ArchWall(12d, 2d)),
         };
         Standing solved = Standing.Of(walled).ToFin().ThrowIfFail();
-        Assert.True(solved.Weight > 0d);
+        Arch taller = walled with { Wall = Some(new ArchWall(15d, 2d)) };
+        double strip = Standing.Of(taller).ToFin().ThrowIfFail().Weight - solved.Weight;
+        double width = 3d * double.Sqrt(0.5) / 2d + 0.3;
+        Assert.Equal(0.3 * width, strip, 0.00005);
+        Assert.Equal(16, solved.Line.Joints.Count);
         Assert.All(solved.Line.Joints, static joint => Assert.True(joint.Normal > 0d));
     }
 }

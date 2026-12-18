@@ -85,11 +85,15 @@ public sealed class SettingOutTests {
     [Fact]
     public void HorseshoeConstructionMarksStayFiniteAtBothLowAndExtremeRises() {
         ArchShape lowPointed = ArchShape.First(ArchType.PointedHorseshoe).Risen(double.Sqrt(5d / 12d));
-        Assert.DoesNotContain(lowPointed.Type.Construction(lowPointed.Profile).OfType<Mark.Trace>(), static trace => trace.Dash == Some(Mark.RunOn));
+        Mark.Trace low = Assert.Single(lowPointed.Type.Construction(lowPointed.Profile).OfType<Mark.Trace>());
+        Assert.Equal(Some(Mark.Drawn), low.Dash);
+        Assert.Equal(0d, low.Through[0].Imaginary, 1e-9);
 
         ArchShape tall = ArchShape.First(ArchType.Horseshoe).Risen(50d);
-        Assert.All(tall.Type.Construction(tall.Profile).OfType<Mark.Trace>(), static trace =>
-            Assert.All(trace.Through, static point => Assert.True(Complex.IsFinite(point))));
+        Mark.Trace rest = Assert.Single(tall.Type.Construction(tall.Profile).OfType<Mark.Trace>(), static trace => trace.Dash == Some(Mark.RunOn));
+        Assert.Equal(0d, Complex.Abs(rest.Through[0] - 0.5), 1e-9);
+        Assert.Equal(0d, Complex.Abs(rest.Through[^1] + 0.5), 1e-9);
+        Assert.All(rest.Through, static point => Assert.True(Complex.IsFinite(point)));
     }
 
     [Theory]
@@ -132,7 +136,7 @@ public sealed class SettingOutTests {
         ArchShape shape = ArchShape.First(ArchType.Drop).Risen(rise);
         Scale family = ArchFamily.Gothic.Range.ToFin().ThrowIfFail();
         Seq<(double Rise, Complex Center)> centers = SettingOut.Centers(shape, family);
-        Assert.Equal(family.Low.At, centers[0].Rise, 12);
+        Assert.Equal(0.5, centers[0].Rise, 12);
         Assert.Contains(centers, sample => sample.Rise == rise);
         Assert.All(centers, sample => {
             Assert.Equal(0d, sample.Center.Imaginary, 12);

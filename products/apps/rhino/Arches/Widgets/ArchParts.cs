@@ -52,8 +52,7 @@ internal static class ArchParts {
 
     // --- [MATCHES]
 
-    private static Func<ArchState, Landmark, Widget> Matches(Func<Arch, Arch, Widget> drawn)
-        => (state, mark) => state.Other(mark).Map(other => drawn(state.Arch, other)).IfNone(Widget.Empty);
+    private static Func<ArchState, Landmark, Widget> Matches(Func<Arch, Arch, Widget> drawn) => (state, mark) => state.Other(mark).Map(other => drawn(state.Arch, other)).IfNone(Widget.Empty);
 
     private static WidgetPart Caught(Point3d from, Point3d to, double width, Option<(double On, double Off)> dash = default)
         => new(new Primitive.Path(from, to)) { Role = WidgetRole.Caught, Style = new WidgetStyle { Width = Some<Scalar>(width), Dash = dash, Reveal = WidgetReveal.Always } };
@@ -424,7 +423,7 @@ internal static class ArchParts {
     public static WidgetDefinition<ArchState> Definition { get; } = Over(All) with {
         Commands = ArchMenu.Keys,
         Echo = Some<(TimingCurve, Func<ArchState, ArchState, Widget>)>((ArchMotion.Leaving, ArchMotion.Echo)),
-        Transforming = Some<Func<WidgetState<ArchState>, Transform, RhinoViewport, Widget>>(ArchMotion.Transforming),
+        Transforming = Some(ArchMotion.Transforming),
     };
 
     public static WidgetDefinition<ArchState> Prompted { get; } = Over(s_crown, s_springings);

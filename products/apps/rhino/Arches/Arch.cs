@@ -68,8 +68,7 @@ internal sealed partial class ArchSpan {
 
     public ArchSpan Reversed => Create(End, Start, -Normal);
 
-    public static Fin<ArchSpan> Validated(Point3d start, Point3d end, Vector3d normal)
-        => TryCreate(start, end, normal, out ArchSpan? span, out Fault<ArchReason>? fault) ? span : fault;
+    public static Fin<ArchSpan> Validated(Point3d start, Point3d end, Vector3d normal) => TryCreate(start, end, normal, out ArchSpan? span, out Fault<ArchReason>? fault) ? span : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Point3d start, ref Point3d end, ref Vector3d normal)
         => (validationError, normal) = Framed(start, end, normal) switch {
@@ -112,52 +111,55 @@ internal sealed partial class ArchRail {
 
     // --- [ARCADE]
 
-    public Fin<Seq<Line>> Bays(double span, double pier, int count)
-        => from valid in Fault.Unless(count >= 1, ArchReason.NoArch, count)
-               .Bind(_ => Fault.Unless(span > RhinoMath.ZeroTolerance && double.IsFinite(span) && pier is >= 0d and < double.PositiveInfinity,
-                   ArchReason.Degenerate, (span, pier)))
-           from curve in Curve
-           let steps = Steps(span, pier)
-           from last in Last(steps, count)
-           from stations in Walked(curve, steps, last + 1, 4d * count * RhinoMath.SqrtEpsilon)
-           from whole in Fault.Unless(stations.Count > last + 1, ArchReason.CurveShort, (span, pier, count))
-           select toSeq(Range(0, count)).Map(bay => steps.Count * bay).Map(foot => new Line(curve.PointAt(stations[foot]), curve.PointAt(stations[foot + 1]))).Strict();
+    public sealed class Division {
+        private readonly Curve _curve;
+        private readonly double _pier;
+        private readonly int _count;
 
-    public Fin<double> Span(double pier, int count)
-        => (count, pier) switch {
-            ( < 1, _) => Fault.Of(ArchReason.NoArch, count),
-            (_, not (>= 0d and < double.PositiveInfinity)) => Fault.Of(ArchReason.Degenerate, pier),
-            (1, _) => Curve.Bind<double>(curve => curve.PointAtStart.DistanceTo(curve.PointAtEnd) is > RhinoMath.ZeroTolerance and var chord
-                ? chord
-                : Fault.Of(ArchReason.CurveShort, (pier, count))),
-            _ => Curve.Bind(curve => Solved(curve, pier, count)),
-        };
+        private Division(Curve curve, double pier, int count) => (_curve, _pier, _count) = (curve, pier, count);
 
-    private static Fin<double> Solved(Curve curve, double pier, int count) {
-        double widest = (curve.GetLength() - (count - 1) * pier) / count;
-        return widest switch {
-            not (> RhinoMath.ZeroTolerance and < double.PositiveInfinity) => Fault.Of(ArchReason.CurveShort, (pier, count)),
-            _ when curve.IsLinear() || Overshoot(curve, Steps(widest, pier), count) >= -widest * RhinoMath.SqrtEpsilon => widest,
-            _ when Brent.TryFindRoot(span => Overshoot(curve, Steps(span, pier), count),
-                widest * RhinoMath.SqrtEpsilon, widest, widest * RhinoMath.SqrtEpsilon, 100, out double root) => root,
-            _ => Fault.Of(ArchReason.CurveShort, (pier, count)),
-        };
+        private static int Stride(double pier) => pier > 0d ? 2 : 1;
+
+        private int LastFoot => (_count - 1) * Stride(_pier);
+
+        public static int Capacity(double pier) => 1 + (System.Array.MaxLength - 2) / Stride(pier);
+
+        public static Fin<Division> On(ArchRail rail, double pier, int count)
+            => (count, pier) switch {
+                ( < 1, _) => Fault.Of(ArchReason.NoArch, count),
+                (_, not (>= 0d and < double.PositiveInfinity)) => Fault.Of(ArchReason.Degenerate, pier),
+                _ when count > Capacity(pier) => Fault.Of(ArchReason.CurveShort, count),
+                _ => rail.Curve.Map(curve => new Division(curve, pier, count)),
+            };
+
+        public Fin<Seq<Line>> Bays(double span)
+            => from valid in Fault.Unless(span is > RhinoMath.ZeroTolerance and < double.PositiveInfinity, ArchReason.Degenerate, span)
+               let end = LastFoot + 1
+               from stations in Walked(span, end, 4d * _count * RhinoMath.SqrtEpsilon)
+               from whole in Fault.Unless(stations.Count > end, ArchReason.CurveShort, (span, _pier, _count))
+               select toSeq(Range(0, _count)).Map(bay => Stride(_pier) * bay)
+                   .Map(foot => new Line(_curve.PointAt(stations[foot]), _curve.PointAt(stations[foot + 1]))).Strict();
+
+        public Fin<double> Span() {
+            int last = LastFoot;
+            double Overshoot(double span)
+                => Walked(span, last, RhinoMath.SqrtEpsilon).ToOption().Bind(stations => stations.At(last))
+                    .Map(start => _curve.PointAtEnd.DistanceTo(_curve.PointAt(start)) - span).IfNone(-span);
+
+            double widest = _count is 1 ? _curve.PointAtStart.DistanceTo(_curve.PointAtEnd) : (_curve.GetLength() - (_count - 1) * _pier) / _count;
+            double tolerance = widest * RhinoMath.SqrtEpsilon;
+            return widest switch {
+                not (> RhinoMath.ZeroTolerance and < double.PositiveInfinity) => Fault.Of(ArchReason.CurveShort, (_pier, _count)),
+                _ when _count is 1 || _curve.IsLinear() || Overshoot(widest) >= -tolerance => widest,
+                _ when Brent.TryFindRoot(Overshoot, tolerance, widest, tolerance, 100, out double root) => root,
+                _ => Fault.Of(ArchReason.CurveShort, (_pier, _count)),
+            };
+        }
+
+        private Fin<Seq<double>> Walked(double span, int last, double share)
+            => Tolerances.Validated(span * share, RhinoMath.SqrtEpsilon, RhinoMath.DefaultAngleTolerance)
+                .Bind(tolerances => new Spacing.Chords(Stride(_pier) is 1 ? [span] : [span, _pier]) { Maximum = last }.On(tolerances, _curve));
     }
-
-    private static double Overshoot(Curve curve, Seq<double> steps, int count)
-        => Last(steps, count).ToOption()
-            .Bind(last => Walked(curve, steps, last, RhinoMath.SqrtEpsilon).ToOption().Bind(stations => stations.At(last)))
-            .Map(start => curve.PointAtEnd.DistanceTo(curve.PointAt(start)) - steps[0])
-            .IfNone(-steps[0]);
-
-    private static Seq<double> Steps(double span, double pier) => pier > 0d ? [span, pier] : [span];
-
-    private static Fin<int> Last(Seq<double> steps, int count)
-        => count - 1 < int.MaxValue / steps.Count ? steps.Count * (count - 1) : Fault.Of(ArchReason.CurveShort, count);
-
-    private static Fin<Seq<double>> Walked(Curve curve, Seq<double> steps, int last, double share)
-        => Tolerances.Validated(steps[0] * share, RhinoMath.SqrtEpsilon, RhinoMath.DefaultAngleTolerance)
-            .Bind(tolerances => new Spacing.Chords(steps) { Maximum = last }.On(tolerances, curve));
 }
 
 internal sealed record ArchRow(int Bays = 1) {
@@ -166,7 +168,8 @@ internal sealed record ArchRow(int Bays = 1) {
 
     public Fin<Seq<Plane>> Frames(Arch arch)
         => Rail.Match(
-            Some: rail => rail.Bays(arch.Length, arch.Pier, Bays).Map(bays => bays.Map(bay => new Plane(bay.PointAt(0.5), bay.Direction, arch.Span.Frame.YAxis)).Strict()),
+            Some: rail => ArchRail.Division.On(rail, arch.Pier, Bays).Bind(row => row.Bays(arch.Length))
+                .Map(bays => bays.Map(bay => new Plane(bay.PointAt(0.5), bay.Direction, arch.Span.Frame.YAxis)).Strict()),
             None: () => toSeq(Range(0, Bays)).Map(bay => arch.Span.Frame with { Origin = arch.Span.Frame.PointAt(bay * (arch.Length + arch.Pier), 0d) }).Strict());
 }
 
@@ -200,7 +203,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     [JsonIgnore]
     public Option<RingSection> Section
-        => Ring.Map(ring => s_sections.GetOrAdd((Shape, ring.Facing, Length), static key => {
+        => Ring.Map(ring => s_sections.GetOrAdd((Shape, ring.Facing(), Length), static key => {
             double scale = 1d / key.Span;
             double limit = key.Shape.Profile.Thickest;
             double crown = double.Min(key.Ring.Crown * scale, limit);
@@ -219,8 +222,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     private static readonly ConditionalWeakTable<Arch, Lazy<Seq<Arch>>> s_stood = [];
 
-    [JsonIgnore]
-    public Seq<Arch> Stood
+    internal Seq<Arch> Stood
         => Row is { Bays: 1, Rail.IsNone: true }
             ? [this]
             : s_stood.GetValue(this, static arch => new(() => arch.Row.Frames(arch).Bind(frames => frames.Traverse(frame =>
@@ -257,13 +259,16 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             .Bind(_ => ArchSpan.Validated(Span.Start + Inward * double.Min(depth, 0d), Span.End + Inward * double.Min(depth, 0d), Span.Normal))
             .Map(span => this with { Span = span, Ring = Ring.Map(ring => ring with { Depth = double.Abs(depth) }) });
 
-    public Fin<Arch> Rowed(ArchRow row) => row.Rail.Match(Some: (this with { Row = row }).Fitted, None: () => this with { Row = row });
-
-    private Fin<Arch> Fitted(ArchRail rail)
-        => from span in rail.Span(Pier, Row.Bays)
-           from bays in rail.Bays(span, Pier, Row.Bays)
-           from placed in ArchSpan.Validated(bays[0].From, bays[0].To, Vector3d.CrossProduct(bays[0].Direction, Span.Frame.YAxis))
-           select this with { Span = placed };
+    public Fin<Arch> Rowed(ArchRow row) {
+        Arch next = this with { Row = row };
+        return row.Rail.Match(
+            Some: rail => from division in ArchRail.Division.On(rail, next.Pier, row.Bays)
+                          from bays in division.Span().Bind(division.Bays)
+                          let first = bays[0]
+                          from placed in ArchSpan.Validated(first.From, first.To, Vector3d.CrossProduct(first.Direction, Span.Frame.YAxis))
+                          select next with { Span = placed },
+            None: () => next);
+    }
 
     public Fin<Arch> Moved(FrameChange change)
         => from span in ArchSpan.Validated(
@@ -308,7 +313,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         },
         Morphed = Some<Func<Arch, SpaceMorph, Fin<Arch>>>(static (arch, morph) =>
             FrameChange.Of(arch.Span.Frame, morph, morph.Tolerance).MapFail(inner => Fault.Of(ArchReason.Degenerate, morph, inner: inner)).Bind(arch.Moved)),
-        Description = Some(("arch", "arches")),
+        Description = ("arch", "arches"),
     };
 
     public static IO<Seq<(RhinoObject Object, Arch Arch)>> Found(RhinoDoc doc)
@@ -379,7 +384,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
     public bool Turned => Draft.Exists(static draft => draft.Turned);
 
     public Fin<ArchState> Spanned(double still, Func<ArchSpan, double, Fin<ArchSpan>> change)
-        => change(Draft.Map(static draft => draft.Span).IfNone(Arch.Span), Turned ? 1d - still : still).Bind(span => Draft.Match<Fin<ArchState>>(
+        => change(Draft.Map(static draft => draft.Span).IfNone(Arch.Span), Turned ? 1d - still : still).Bind(span => Draft.Match(
             Some: draft => {
                 bool faces = draft.Faces(span);
                 ArchSpan held = faces ? span : span.Reversed;

@@ -83,7 +83,7 @@ internal static class ArchGuides {
 
         return Own(Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Rise.Key), "Radius",
             held => held.Arch.Shape.Profile.Arcs.At(index).Map(arc => arc.Radius * held.Span)) {
-            Write = Some<Func<ArchState, double, Fin<ArchState>>>(Risen),
+            Write = Some(Risen),
         }, _ => radii));
     }
 
@@ -144,7 +144,8 @@ internal static class ArchGuides {
 
     public static Property<ArchState, int> Bays { get; } = Ruled(
         Property.Of(static (ArchState state) => state.Bays, static (state, bays) => state.Arch.Rowed(state.Arch.Row with { Bays = bays }).Map(state.With)),
-        static _ => Scale.Count.Within(Limit.Of(1d, ArchReason.NoArch), int.MaxValue));
+        static state => Scale.Count.Within(Limit.Of(1d, ArchReason.NoArch), state.Arch.Row.Rail.IsSome
+            ? Limit.Of(ArchRail.Division.Capacity(state.Pier), ArchReason.CurveShort) : System.Array.MaxLength));
 
     public static Property<ArchState, double> Pier { get; } = Length(
         Property.Of(static (ArchState state) => state.Pier, static (state, pier) => state.Arch.Rowed(state.Arch.Row with { Pier = Some(pier) }).Map(state.With)),
@@ -303,8 +304,7 @@ internal static class ArchGuides {
         return new Ray3d(foot, arch.At(section.Outer(station)) - foot);
     }
 
-    public static (Plane Plane, Point3d End) SlopeGuide(Arch arch, RingSection section)
-        => (new Plane(arch.At(-Strokes.Foot), arch.Span.Frame.XAxis, arch.Up), arch.At(section.Outer(2d)));
+    public static (Plane Plane, Point3d End) SlopeGuide(Arch arch, RingSection section) => (new Plane(arch.At(-Strokes.Foot), arch.Span.Frame.XAxis, arch.Up), arch.At(section.Outer(2d)));
 
     public static Seq<(Point3d Corner, Ray3d Ray, double Scale)> DepthGuides(Arch arch, RingSection section)
         => Seq(

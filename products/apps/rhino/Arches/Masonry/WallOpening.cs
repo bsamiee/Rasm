@@ -20,23 +20,20 @@ internal static class WallOpening {
 
     // --- [WALLS]
 
-    public static Fin<Brep> Solid(RhinoObject found)
-        => (Walled(found), found.Geometry) switch {
-            (true, Brep brep) => brep,
-            (true, Extrusion extrusion) => Conversions.Required(extrusion.ToBrep(), subject: found.Id),
+    private static Fin<Either<Brep, Extrusion>> Material(RhinoObject found)
+        => found.Geometry switch {
+            Brep { IsSolid: true } wall when Arch.Definition.State(found).IsFail => Left<Brep, Extrusion>(wall),
+            Extrusion { IsSolid: true } wall => Right<Brep, Extrusion>(wall),
             _ => Fault.Of(RhinoReason.Unsupported, found.ObjectType),
         };
 
+    public static Fin<Brep> Solid(Extrusion wall) => Conversions.Required(wall.ToBrep(splitKinkyFaces: true), subject: wall.ObjectType);
+
+    private static IO<Brep> Wall(Either<Brep, Extrusion> material) => material.Match(Left: static brep => IO.pure(brep), Right: static extrusion => Scopes.Acquired(IO.lift(() => Solid(extrusion))));
+
     public static double Thickness(RhinoObject found, Plane face) => found.Geometry.GetBoundingBox(face).Diagonal.Z;
 
-    public static bool Walled(RhinoObject found, Option<Plane> face) => face.Exists(static plane => plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis)) && Walled(found);
-
-    private static bool Walled(RhinoObject found)
-        => found.Geometry switch {
-            Brep { IsSolid: true } => Arch.Definition.State(found).IsFail,
-            Extrusion { IsSolid: true } => true,
-            _ => false,
-        };
+    public static bool Walled(RhinoObject found, Option<Plane> face) => face.Exists(static plane => plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis)) && Material(found).IsSucc;
 
     public static ArchWall Around(GeometryBase wall, Arch arch) {
         BoundingBox box = Extent(wall, arch);
@@ -52,20 +49,24 @@ internal static class WallOpening {
             && wall.IsPointInside(arch.Facing.PointAt(0d, arch.Shape.Profile.Rise * arch.Length / 2d) + arch.Inward * middle, tolerance, strictlyIn: false);
 
     public static Option<string> Unavailable(RhinoDoc document, Arch arch) {
-        bool Crosses(RhinoObject item) {
-            using Brep? converted = (item.Geometry as Extrusion)?.ToBrep();
-            return (converted ?? item.Geometry) is Brep wall && Holds(wall, arch, document.ModelAbsoluteTolerance);
-        }
+        bool Crosses(Brep wall) => Holds(wall, arch, document.ModelAbsoluteTolerance);
+        bool Available(RhinoObject item)
+            => Material(item).ToOption().Exists(material => material.Match(
+                Left: Crosses,
+                Right: extrusion => Solid(extrusion).ToOption().Exists(wall => {
+                    using (wall)
+                        return Crosses(wall);
+                })));
 
         return arch.Wall.IsSome ? "It cuts its wall already"
-            : document.Objects.GetObjectList(Walls).Where(Walled).Any(Crosses) ? None
+            : document.Objects.GetObjectList(Walls).Any(Available) ? None
             : "No wall passes through this arch";
     }
 
     // --- [CUTS]
 
-    private sealed record Opened((PickCapture Target, Brep Held) Wall, (PickCapture Target, Arch Held) Arch, Tolerances Tolerances) {
-        public static HistoryKey<Opened> Key { get; } = HistoryKey.Object(Solid).Zip(HistoryKey.Object(Arches.Arch.Definition.State)).Zip(HistoryKey.Doubles).Map<Opened>(
+    private sealed record Opened((PickCapture Target, Either<Brep, Extrusion> Held) Wall, (PickCapture Target, Arch Held) Arch, Tolerances Tolerances) {
+        public static HistoryKey<Opened> Key { get; } = HistoryKey.Object(Material).Zip(HistoryKey.Object(Arches.Arch.Definition.State)).Zip(HistoryKey.Doubles).Map(
             static held => held.Second switch {
                 [var absolute, var relative, var angle] => Tolerances.Validated(absolute, relative, angle)
                     .Map(tolerances => new Opened(held.First.First, held.First.Second, tolerances)),
@@ -78,8 +79,9 @@ internal static class WallOpening {
 
     public static HistoryReplay History => s_history;
 
-    private static IO<Seq<GeometryPair>> Cut(Tolerances tolerances, Brep wall, Arch arch)
-        => (from voids in Scopes.Acquired(ArchGeometry.Voids(tolerances, arch, Through(Extent(wall, arch))))
+    private static IO<Seq<GeometryPair>> Cut(Tolerances tolerances, Either<Brep, Extrusion> material, Arch arch)
+        => (from wall in Wall(material)
+            from voids in Scopes.Acquired(ArchGeometry.Voids(tolerances, arch, Through(Extent(wall, arch))))
             from cut in new SolidBoolean(SetOperation.Difference).Run(tolerances, new Operands<Brep>([wall], voids.Values))
             select cut.Values.Map(static piece => new GeometryPair(piece, None)).Strict()).Bracket();
 
@@ -92,7 +94,9 @@ internal static class WallOpening {
 
     private static IO<Seq<Guid>> Pierced(CommandRun run, Tolerances tolerances, Seq<Guid> pieces, Guid arch)
         => from opening in Found(run.Document, arch, Arch.Definition.State)
-           from solids in pieces.MapM(piece => Found(run.Document, piece, Solid))
+           from solids in pieces.MapM(piece => from found in Found(run.Document, piece, Material)
+                                               from held in Wall(found.Held)
+                                               select (found.Object, found.Capture, Held: held))
            from opened in solids.Find(solid => Holds(solid.Held, opening.Held, tolerances.Absolute)).Match(
                Some: solid => from stood in Arch.Definition.Edit(run.Document, opening.Object, held => Stood(held, Around(solid.Held, held)))
                               from moved in Found(run.Document, arch, Arch.Definition.State)
@@ -113,12 +117,13 @@ internal static class WallOpening {
     // --- [COMMAND]
 
     public static CommandDefinition Definition { get; } = new("ArchOpening", new CommandInput.Document(static run =>
-        from picked in Prompt.Of("Wall to open", new ObjectRequest(Walls) { Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Walled(found)) },
+        from picked in Prompt.Of("Wall to open", new ObjectRequest(Walls) { Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Material(found).IsSucc) },
             static picks => IO.pure(picks[0].ObjectId)).Ask(run.Document)
-        from wall in Found(run.Document, picked, Solid)
+        from found in Found(run.Document, picked, Material)
+        from wall in Wall(found.Held)
         from tolerances in Tolerances.Read(run.Document, Space.Model)
         from all in Arch.Found(run.Document)
-        let standing = all.Filter(row => Holds(wall.Held, row.Arch, tolerances.Absolute)).Map(static row => row.Object.Id).Strict()
+        let standing = all.Filter(row => Holds(wall, row.Arch, tolerances.Absolute)).Map(static row => row.Object.Id).Strict()
         from stands in IO.lift(Fault.Unless(!standing.IsEmpty, ArchReason.WallMissed, picked))
         from opened in run.Commit("Opening", Open(run, picked, standing))
         select opened)) {

@@ -64,23 +64,25 @@ public sealed class ProfilesTests {
 
     [Theory]
     [MemberData(nameof(Proportions))]
-    public void EveryTypeStaysConstructibleAndFiniteAtBothLimitsOfItsRise(string type, double _) {
+    public void EveryTypeStaysConstructibleAndFiniteAtBothLimitsOfItsRise(string type, double proportion) {
         ArchType kind = ArchType.Get(type);
         Seq<double> rises = kind.Rises.Match(
             Some: scale => double.IsPositiveInfinity(scale.High.At)
                 ? Seq(scale.Low.At, 20d)
                 : Seq(scale.Low.At, scale.High.At),
-            None: () => Seq(ArchShape.First(kind).Rise));
+            None: () => Seq(proportion));
         Assert.All(rises, rise => {
             ArchShape shape = new(kind, kind.Crowns[0], kind.Lobes.IfNone(1), rise);
             ArchProfile profile = shape.Profile;
             Assert.True(double.IsFinite(profile.Line.Length) && profile.Line.Length > 0d);
-            Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) - Strokes.Foot), 1e-8);
-            Assert.Equal(0d, Complex.Abs(profile.Line.At(2d) + Strokes.Foot), 1e-8);
+            Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-8);
+            Assert.Equal(0d, Complex.Abs(profile.Line.At(2d) - 0.5), 1e-8);
             if (!profile.Foiled)
                 Assert.Equal(rise, profile.Line.At(1d).Imaginary, 1e-7);
 
-            Assert.All(profile.Line.Sampled(), point => Assert.True(Complex.IsFinite(point)));
+            Seq<Complex> points = profile.Line.Sampled();
+            Assert.NotEmpty(points);
+            Assert.All(points, static point => Assert.True(Complex.IsFinite(point)));
         });
     }
 
@@ -92,8 +94,8 @@ public sealed class ProfilesTests {
     [InlineData(1e-4)]
     public void CamberedJackStaysValidAcrossVanishingCambers(double camber) {
         ArchProfile profile = new ArchShape(ArchType.CamberedJack, ArchCrown.Rounded, 1, camber).Profile;
-        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) - Strokes.Foot), 1e-9);
-        Assert.Equal(0d, Complex.Abs(profile.Line.At(2d) + Strokes.Foot), 1e-9);
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-9);
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(2d) - 0.5), 1e-9);
         Assert.Equal(camber, profile.Line.At(1d).Imaginary, 1e-14);
     }
 
@@ -104,7 +106,7 @@ public sealed class ProfilesTests {
     public void FiveCenteredPseudoEllipseRemainsFiniteNearTheHalfCircle(double rise) {
         ArchProfile profile = new ArchShape(ArchType.PseudoElliptical, ArchCrown.Rounded, 1, rise).Profile;
         Assert.Equal(rise, profile.Line.At(1d).Imaginary, 1e-9);
-        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) - Strokes.Foot), 1e-9);
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-9);
     }
 
     [Fact]
@@ -115,7 +117,7 @@ public sealed class ProfilesTests {
             double exact = (slope * double.Hypot(1d, slope) + double.Asinh(slope)) / (16d * rise);
             ArchProfile profile = Strokes.Parabola(rise);
             Assert.Equal(exact, profile.Line.Length, 1e-12);
-            Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) - Strokes.Foot), 1e-12);
+            Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-12);
             Assert.Equal(0d, Complex.Abs(profile.Line.At(1d) - new Complex(0d, rise)), 1e-12);
             Complex quarter = profile.Line.At(0.5);
             Assert.Equal(rise * (1d - 4d * quarter.Real * quarter.Real), quarter.Imaginary, 1e-12);

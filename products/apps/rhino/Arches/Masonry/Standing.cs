@@ -60,7 +60,7 @@ internal sealed class Standing {
     }
 
     private static (ArchShape Shape, ArchRing Ring, Option<double> Above) Bare(Arch arch, ArchRing ring)
-        => (arch.Shape, ring.Facing with { Crown = 1d, Joint = ring.Joint / arch.Length }, arch.Above);
+        => (arch.Shape, ring.Facing() with { Crown = 1d, Joint = ring.Joint / arch.Length }, arch.Above);
 
     private static Seq<Landmark> Thinnest(ArchShape shape, ArchRing ring, Option<double> above) {
         double least = shape.Type.Focus.IsSome ? double.Max(0.004d, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : 0.004d;

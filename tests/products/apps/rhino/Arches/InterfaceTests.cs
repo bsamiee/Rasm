@@ -4,15 +4,44 @@ using Arches.Profiles;
 using Arches.Widgets;
 using CsCheck;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rhino;
 using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class InterfaceTests {
+public sealed class InterfaceTests(Fixtures fixtures) {
+    [Theory]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [InlineData(nameof(ArchType.Semicircular), 3600d, 300d)]
+    [InlineData(nameof(ArchType.Flat), 3000d, 300d)]
+    [InlineData(nameof(ArchType.CamberedJack), 1200d, 220d)]
+    public async Task PressingAddStonesSizesTheCrownInMillimetresAndClosesTheMenu(string type, double span, double crown) {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Arch arch = new(ArchShape.First(ArchType.Get(type)), Springings.Span.Reaching(span).ThrowIfFail());
+        ArchState changed = await RhinoHost.RunAsync(RhinoHost.Native(
+            from units in Scopes.Changed(() => doc.ModelUnitSystem, value => doc.ModelUnitSystem = value, UnitSystem.Millimeters)
+            from view in Calls.Of(() => doc.Views.ActiveView)
+            from framed in Calls.Accepted(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-span, -span, -span, span, span, span)))
+            let source = StateSource.Held(ArchMenu.Toggle(new ArchState(arch, [], RhinoMath.UnitScale(doc.ModelUnitSystem, UnitSystem.Meters))).ThrowIfFail())
+            from menu in atomIO(Widget.Empty)
+            from shown in new WidgetDefinition<ArchState>(state => menu.Swap(_ => ArchParts.Definition.Of(state)))
+                .Show(new WidgetSource<ArchState>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
+            let label = Assert.Single(menu.Value.Parts, static part => part.Primitives.Exists(static item =>
+                item is Primitive.Label { Readout.Runs: [ReadoutRun.Text { Content: "Add stones" }] }))
+            from owner in IO.lift(label.Group.ToFin())
+            from pressed in Assert.IsType<PartInput.Press>(owner.Input).Run.Ran([], arch.Top)
+            from targets in source.Read
+            select Assert.Single(targets)));
+        Assert.Equal(crown, changed.Arch.Ring.ToFin().ThrowIfFail().Crown, 1e-9);
+        Assert.True(changed.Relatives.IsNone);
+    }
+
     public static TheoryData<string, double, double, IFaultReason> Limits
         => new() {
             { nameof(ArchType.Segmental), 5d, 5.001, ArchReason.HalfCirclePassed },
@@ -71,7 +100,7 @@ public sealed class InterfaceTests {
         ArchState across = ArchGuides.Span.Written(stage.Begun.ThrowIfFail(), 10d).ThrowIfFail();
         ArchState named = stage.Reached(across).Rising.ToFin().ThrowIfFail();
         double fifth = double.Sqrt(55d);
-        _ = ArchGuides.Rise.Written(named, fifth).RequireFailure();
+        Expect.FailedReason(ArchGuides.Rise.Written(named, fifth), ArchReason.ShortOfEquilateral);
         double equilateral = 5d * double.Sqrt(3d);
         Assert.Equal(equilateral, ArchGuides.Rise.Domain(named).Nearest(fifth).At, 1e-9);
         Assert.Equal(ArchType.Lancet, ArchGuides.Rise.Written(named, equilateral).ThrowIfFail().Type);
@@ -172,7 +201,7 @@ public sealed class InterfaceTests {
         Expect.FailedReason(part.Written(state, beyond), Assert.IsType<ArchReason>(reason));
         (double stopped, Option<Error> why) = part.Domain(state).Nearest(beyond);
         Assert.Equal(limit, stopped, 1e-9);
-        Assert.Equal<IFaultReason>(reason, why.ToFin().ThrowIfFail().Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
+        Assert.Equal(reason, why.ToFin().ThrowIfFail().Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
         _ = part.Written(state, stopped).ThrowIfFail();
     }
 
@@ -181,25 +210,34 @@ public sealed class InterfaceTests {
     [Theory]
     [MemberData(nameof(Profiles))]
     public void AReachableLandmarkHasTheSameGeometryInBothUnitSystems(string type) {
-        Arch arch = new(ArchShape.First(ArchType.Get(type)), Springings.Span) {
+        ArchShape shape = ArchShape.First(ArchType.Get(type));
+        ArchState metres = new(new Arch(shape, Springings.Span) {
             Ring = new ArchRing(0.75, 1d) { Foot = 1.125, Keystone = true }, Row = new ArchRow(2),
-        };
-        ArchState state = new(arch, [], 0.1);
-        Handle<ArchState, double>[] offered = [.. ArchParts.All.OfType<Handle<ArchState, double>>().Where(handle => handle.Offered(state))];
-        Assert.Contains(offered, static part => part.Value.Key == ArchGuides.Rise.Key);
-        Assert.Contains(offered, static part => part.Value.Key == ArchGuides.Ring.Key);
+        }, [], 1d);
+        ArchState millimetres = new(new Arch(shape, Springings.Span.Reaching(10000d).ThrowIfFail()) {
+            Ring = new ArchRing(750d, 1000d) { Foot = 1125d, Keystone = true }, Row = new ArchRow(2),
+        }, [], 0.001);
+        Property<ArchState, double>[] offered = [.. ArchParts.All.OfType<Handle<ArchState, double>>()
+            .Where(handle => handle.Offered(metres)).Select(static handle => handle.Member)];
+        Assert.Contains(offered, static part => part.Key == ArchGuides.Rise.Key);
+        Assert.Contains(offered, static part => part.Key == ArchGuides.Ring.Key);
         Assert.All(offered, part => {
-            Scale scale = Assert.IsType<Domain<double>.Measured>(part.Member.Domain(state)).Scale;
-            double current = part.Member.Read(state).ToFin().ThrowIfFail();
+            Scale scale = Assert.IsType<Domain<double>.Measured>(part.Domain(metres)).Scale;
+            double current = part.Read(metres).ToFin().ThrowIfFail();
             Assert.InRange(scale.Signed ? double.Abs(current) : current, scale.Low.At, scale.High.At);
-            Assert.All(scale.Landmarks, place => {
-                ArchState changed = part.Member.Written(state, place.At).ThrowIfFail();
-                ArchState metres = part.Member.Written(state with { Metres = 1d }, scale.Notation is Notation.Spatial ? place.At * 10d : place.At).ThrowIfFail();
-                Assert.Equal(metres.Arch.Contour.Count, changed.Arch.Contour.Count);
-                Assert.All(metres.Arch.Contour.Zip(changed.Arch.Contour), static pair => RhinoHost.PointsClose(pair.First, pair.Second, 1e-8));
-                Assert.Equal(metres.Pier, changed.Pier, 1e-8);
-                Assert.Equal(metres.Stone.KeyWidth, changed.Stone.KeyWidth, 1e-8);
-                Assert.Equal(metres.Stone.KeyProjection, changed.Stone.KeyProjection, 1e-8);
+            Assert.Equal(current, part.Read(millimetres).ToFin().ThrowIfFail(), 1e-9);
+            Seq<Landmark> marks = Assert.IsType<Domain<double>.Measured>(part.Domain(millimetres)).Scale.Landmarks;
+            Assert.Equal(scale.Landmarks.Count, marks.Count);
+            Assert.All(scale.Landmarks, (place, index) => {
+                Assert.Equal(place.At, marks[index].At, 1e-9);
+                ArchState expected = part.Written(metres, place.At).ThrowIfFail();
+                ArchState changed = part.Written(millimetres, place.At).ThrowIfFail();
+                Assert.Equal(place.At, part.Read(changed).ToFin().ThrowIfFail(), 1e-8);
+                Assert.Equal(expected.Arch.Contour.Count, changed.Arch.Contour.Count);
+                Assert.All(expected.Arch.Contour.Zip(changed.Arch.Contour), static pair => RhinoHost.PointsClose(pair.First, pair.Second / 1000d, 1e-8));
+                Assert.Equal(expected.Pier, changed.Pier / 1000d, 1e-8);
+                Assert.Equal(expected.Stone.KeyWidth, changed.Stone.KeyWidth, 1e-8);
+                Assert.Equal(expected.Stone.KeyProjection, changed.Stone.KeyProjection / 1000d, 1e-8);
             });
         });
     }
