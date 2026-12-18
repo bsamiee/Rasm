@@ -24,7 +24,7 @@ const DIALOG = Schema.is(Element.cases.container.fields.kind.pick(['dialog', 'sh
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Event.InstanceEvent.fields, unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
+const Notice = Schema.JsonObject.pipe(Schema.decodeTo(Schema.toCodecJson(Schema.Struct({ application: Schema.String, ...Struct.pick(Event.InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.OptionFromOptionalKey(Schema.DateTimeUtcFromString) }))));
 const encodeNotice = Schema.encodeEffect(Notice);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -61,7 +61,7 @@ const Notices = {
                 const live = Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), event.instance);
                 const application = Option.getOrElse(Option.firstSomeOf([Option.flatMap(held, Struct.get('name')), Option.map(live, (row) => row.name ?? row.identifier)]), () => event.instance);
                 const stalled = Option.flatMap(held, Struct.get('unresponsive'));
-                return yield* encodeNotice({ application, ...event, unresponsiveSince: Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change) ? stalled : Option.none() }).pipe(
+                return yield* encodeNotice({ application, instance: event.instance, change: event.change, unresponsiveSince: Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change) ? stalled : Option.none() }).pipe(
                     Effect.orDie,
                     Effect.map((notice) => ({ ...observed, event, stalled, notice, live })),
                 );

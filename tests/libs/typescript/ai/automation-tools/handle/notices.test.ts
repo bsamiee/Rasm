@@ -18,12 +18,13 @@ const UNREAD: typeof Element.InterfaceTree.Type = { sequence: 1, elements: [] };
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Notice = Schema.Struct({ application: Schema.String, ...Struct.pick(Event.InstanceEvent.fields, ['instance', 'change']), unresponsiveSince: Schema.optionalKey(Schema.DateTimeUtcFromString) });
-const decodeHeard = Schema.decodeUnknownEffect(Schema.toCodecJson(Schema.Struct({ notices: Notice.pipe(Schema.Array, Schema.optionalKey) })));
+const decodeNotice = Schema.decodeUnknownEffect(Schema.toCodecJson(Notice), { onExcessProperty: 'error' });
+const decodeHeard = Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.Array(Schema.Unknown).pipe(Schema.optionalKey) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const held = Server.Handle.use((handle) => handle.get(Target));
-const heard = ({ result }: { readonly result: { readonly structuredContent?: unknown } }) => Effect.map(decodeHeard(result.structuredContent), ({ notices = [] }) => notices);
+const heard = ({ result }: { readonly result: { readonly structuredContent?: unknown } }) => Effect.flatMap(decodeHeard(result.structuredContent), ({ notices = [] }) => Effect.forEach(notices, (each) => decodeNotice(each)));
 const notice = (change: (typeof Notice.Type)['change'], unresponsiveSince?: DateTime.Utc): typeof Notice.Type => ({
     application: installation.name,
     instance: instance.instance,
