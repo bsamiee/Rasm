@@ -44,6 +44,7 @@ internal static class ArchMenu {
     private static readonly ColorBinding s_accent = GuideDrawing.Mint;
     private static readonly ColorBinding s_ink = GuideDrawing.Ink;
     private static readonly ColorBinding s_quiet = new ColorBinding.Pair(new ColorBinding.Set(new Unicolour("#535961")), new ColorBinding.Set(new Unicolour("#bfc5cb")));
+    private static readonly Option<WidgetPaint> s_highlight = WidgetStyleSheet.Tint(s_accent, 0.22d);
     private static readonly ColorBinding s_surface = new ColorBinding.Pair(
         new ColorBinding.Set(new Unicolour(ColourSpace.Rgb255, 249d, 250d, 252d)), new ColorBinding.Set(new Unicolour(ColourSpace.Rgb255, 35d, 38d, 42d)));
 
@@ -64,8 +65,9 @@ internal static class ArchMenu {
         WidgetPart mark = Handles.Plate(top, position, new Vector2d(34d, 20d)) with {
             Rank = 0,
             Input = new PartInput.Press(Toggle(state)),
+            Role = WidgetRole.Content,
             Style = new WidgetStyle {
-                Reveal = WidgetReveal.Always, PickboxRadius = 1d, Width = Some<Scalar>(0d), Corners = Corners.Round(9f).ThrowIfFail(),
+                PickboxRadius = 1d, Width = Some<Scalar>(0d), Corners = Corners.Round(9f).ThrowIfFail(),
                 Fill = WidgetStyleSheet.Tint(new ColorBinding.Inherit(new ThemeKey.Ground(), []), open ? 0.72d : 0d),
                 States = HashMap((WidgetStyleState.Hover, new WidgetStyle { Fill = WidgetStyleSheet.Tint(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.72d) })),
             },
@@ -87,7 +89,7 @@ internal static class ArchMenu {
     private static Widget Strip(WidgetState<ArchState> state, RhinoViewport viewport, Point3d top, double width, double height) {
         ArchState current = state.Value;
         Arch arch = current.Arch;
-        Seq<Arch> views = current.Family.Types.Map(type => arch with { Shape = arch.Shape.Taking(type) }).Strict();
+        Seq<Arch> views = current.Family.Types.Map(type => type == current.Type ? arch : arch with { Shape = arch.Shape.Taking(type) }).Strict();
         double peak = double.Max(0.6d, views.Max(view => view.Shape.Profile.Rise + current.Ring / current.Span));
         bool compact = width <= 720d;
         bool stacked = compact && height > 375d;
@@ -109,8 +111,12 @@ internal static class ArchMenu {
             double tile = double.Clamp(2d * pad + (stacked ? double.Max(art.X, advance) : art.X + gap + advance), smallest, widest);
             Seq<Seq<System.Numerics.Complex>> outlines = view.Section.Map(section => toSeq(Range(0, section.Ring.Count)).Map(section.Face))
                 .IfNone(() => [view.Shape.Profile.Line.Sampled()]);
-            return Choice(tile, title, type.Help, state.Press(type.Title, held => held.Touched ? held.Shaped(held.Arch.Shape.Taking(type)) : held),
-                selected ? Widget.Empty : Preview(arch, view), style, selected) with {
+            StateEdit choose = state.Press(type.Title, held => (held.Touched, held.Type == type) switch {
+                (true, true) => Close(held),
+                (true, false) => held.Shaped(held.Arch.Shape.Taking(type)),
+                _ => held,
+            });
+            return Choice(tile, title, type.Help, choose, selected ? Widget.Empty : Preview(arch, view), style, selected) with {
                 Artwork = new StripArtwork(stacked ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal, art, new Vector2d(pad, 2d), gap, (at, room) => {
                     double scale = double.Min(room.X, room.Y / peak);
                     return outlines.Map(line => (Primitive)new Primitive.Path(line.Map(point =>
@@ -135,7 +141,8 @@ internal static class ArchMenu {
             Shadow = new WidgetShadow(new Vector2d(0d, -10d), 28d, 0.13d), HaloWidth = 0d,
         };
         StateEdit close = state.Press("Close", Close);
-        return state.Theme.Map(theme => Handles.Strip(viewport, theme, top, (caption, new WidgetStyle { FontSize = Some<Scalar>(11.5d), Ink = Some<WidgetPaint>(s_quiet) }),
+        WidgetStyle captionStyle = new() { FontSize = Some<Scalar>(11.5d), Ink = Some<WidgetPaint>(s_quiet), Weight = Font.FontWeight.Normal };
+        return state.Theme.Map(theme => Handles.Strip(viewport, theme, top, (caption, captionStyle),
             new Vector2d(694d, 21d), new Vector2d(8d, 4d), 40d, surface, close, state.Of(s_scroll),
             [forms, .. options, families, Actions(state, reason, close, compact)]).ThrowIfFail()).IfNone(Widget.Empty);
     }
@@ -178,12 +185,12 @@ internal static class ArchMenu {
 
     private static WidgetStyle Lettered(ColorBinding ink, double size, bool selected) {
         WidgetStyle hot = new() {
-            Fill = WidgetStyleSheet.Tint(s_ink, 0.14d), Ink = Some<WidgetPaint>(selected ? ink : s_ink), Stroke = Some<WidgetPaint>(selected ? ink : s_ink),
+            Ink = Some<WidgetPaint>(selected ? ink : s_ink), Stroke = Some<WidgetPaint>(selected ? ink : s_ink),
         };
         return new() {
             Width = Some<Scalar>(1.05d), Stroke = Some<WidgetPaint>(ink), Ink = Some<WidgetPaint>(ink),
-            FontSize = Some<Scalar>(size), Weight = selected ? Font.FontWeight.Semibold : Font.FontWeight.Normal,
-            Fill = WidgetStyleSheet.Tint(ink, 0d), HaloWidth = 0d, PickboxRadius = 0d, Corners = Corners.Round(4f).ThrowIfFail(),
+            FontSize = Some<Scalar>(size), Weight = selected ? Font.FontWeight.Medium : Font.FontWeight.Normal,
+            Fill = WidgetStyleSheet.Tint(ink, 0d), HaloWidth = 0d, PickboxRadius = 0d,
             States = HashMap((WidgetStyleState.Hover, hot), (WidgetStyleState.Focused, hot)),
         };
     }
@@ -192,6 +199,7 @@ internal static class ArchMenu {
         => new(width, name) {
             Input = edit.Match<PartInput>(Some: static run => new PartInput.Press(run), None: static () => new PartInput.Passive()),
             Help = (Readout)help, Preview = preview, UnderlineInset = Conversions.Present(selected, 10d),
+            Highlight = edit.IsSome ? s_highlight : None,
             Style = style with { Opacity = Conversions.Present<Scalar>(edit.IsNone, 0.48d) },
         };
 
@@ -236,9 +244,7 @@ internal static class ArchMenu {
                 None: () => action.Action.Match(
                     Left: command => (Some(Run(command)), command == ArchEditing.Stones ? Numbered(current.Arch) : GuideDrawing.Plan(current.Arch), Option<string>.None),
                     Right: change => Change(action.Name, change)));
-            return Choice((compact ? 8d : 16d) + state.Width(action.Name, size, style), action.Name, reason.IfNone(action.Help), edit, preview, style) with {
-                Highlight = edit.IsSome ? WidgetStyleSheet.Tint(s_accent, 0.22d) : None,
-            };
+            return Choice((compact ? 8d : 16d) + state.Width(action.Name, size, style), action.Name, reason.IfNone(action.Help), edit, preview, style);
         }).Strict()) { Uniform = true, Divider = new WidgetStyle { Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d } };
     }
 
