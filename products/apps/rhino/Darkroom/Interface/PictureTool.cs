@@ -84,7 +84,7 @@ internal closed record PicturePreview {
 
 internal closed record StripContent {
     internal sealed record Looks : StripContent;
-    internal sealed record Strengths(Guid Effect) : StripContent;
+    internal sealed record Strengths(StripSource.Strengths Source) : StripContent;
     internal sealed record Views : StripContent;
     internal sealed record Levels : StripContent;
     internal sealed record Night : StripContent;

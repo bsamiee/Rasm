@@ -158,22 +158,18 @@ internal static class DarkroomStrip {
     // --- [FRAMES]
 
     private static View.Layers Film(DarkroomState room, StripContent content, StripLayout layout, Snapshot<DarkroomState> snapshot, SessionView session, SolvedTheme theme)
-        => new((content, room.LastOpen.Bind(static effect => effect.Kind.Strength.Map(main => new StripSource.Strengths(effect.Id, main.Key))),
-                session.Tool == DarkroomInterface.Views) switch {
-                    (StripContent.Levels, _, _) => new View.Flex(PhysicalAxis.Horizontal, LevelsBar(room, layout.Levels).Map(row => Form.Button(row, snapshot))) {
-                        Style = new(s_surface) { Rules = s_film }, Align = UnitPoint.Center,
-                    },
-                    (StripContent.Night, _, _) => Surfaced(layout, snapshot, Views(room, ViewRows.NightEntries, snapshot, layout.Available / layout.Height), [], []),
-                    (StripContent.Views, _, true) => Surfaced(layout, snapshot, Views(room, ViewRows.Entries, snapshot), [Every], [Add]),
-                    (StripContent.Views, var steps, false) => Surfaced(layout, snapshot, Views(room, ViewRows.Entries, snapshot), Modes(content, steps), [Every, Add]),
-                    (StripContent.Looks or StripContent.Strengths, var steps, _) => steps
-                        .Filter(_ => content is StripContent.Strengths)
-                        .Bind(source => new TestStrip(source).Bands(room).Strict() switch {
-                            { IsEmpty: false } bands => Some(Surfaced(layout, snapshot, Strengths(room, layout, source, bands, snapshot.Hovered), Modes(content, steps), [Lay(source), Every])),
-                            _ => None,
-                        })
-                        .IfNone(() => Surfaced(layout, snapshot, Looks(room, layout, snapshot.Hovered), Modes(content, steps), [Lay(new StripSource.Looks()), Every])),
-                }) {
+        => new(content switch {
+            StripContent.Levels => new View.Flex(PhysicalAxis.Horizontal, LevelsBar(room, layout.Levels).Map(row => Form.Button(row, snapshot))) {
+                Style = new(s_surface) { Rules = s_film }, Align = UnitPoint.Center,
+            },
+            StripContent.Night => Surfaced(layout, snapshot, Views(room, ViewRows.NightEntries, snapshot, layout.Available / layout.Height), [], []),
+            StripContent.Views when session.Tool == DarkroomInterface.Views => Surfaced(layout, snapshot, Views(room, ViewRows.Entries, snapshot), [Every], [Add]),
+            StripContent.Views => Surfaced(layout, snapshot, Views(room, ViewRows.Entries, snapshot), Modes(room.PictureStrip, views: true), [Every, Add]),
+            StripContent.Strengths { Source: var source } when new TestStrip(source).Bands(room).Strict() is { IsEmpty: false } bands
+                => Surfaced(layout, snapshot, Strengths(room, layout, source, bands, snapshot.Hovered), Modes(content), [Lay(source), Every]),
+            StripContent.Looks or StripContent.Strengths => Surfaced(layout, snapshot, Looks(room, layout, snapshot.Hovered),
+                Modes(new StripContent.Looks()), [Lay(new StripSource.Looks()), Every]),
+        }) {
             Style = new(s_margin) { Rules = new([(s_margin, ViewStyle.Unpainted with { Lengths = [(StyleLength.Inset, layout.Margin(theme))] })]) },
         };
 
@@ -193,18 +189,16 @@ internal static class DarkroomStrip {
             BoxSizing = new BoxSizing(DarkroomInterface.Fixed(StripLayout.End - StripLayout.Inset), DarkroomInterface.Fixed((layout.Height - StripLayout.EndGap) / 2f)),
         })) { Style = new(s_end), BoxSizing = new BoxSizing(Sizing.Content, DarkroomInterface.Fixed(layout.Height)) };
 
-    private static Seq<Command<DarkroomState>> Modes(StripContent content, Option<StripSource.Strengths> steps)
-        => Seq<(StripContent Mode, string Icon)>(
-                steps.Map(static step => ((StripContent)new StripContent.Strengths(step.Effect), "Steps")).IfNone((new StripContent.Looks(), "Looks")),
-                (new StripContent.Views(), "Views"))
+    private static Seq<Command<DarkroomState>> Modes(StripContent picture, bool views = false)
+        => Seq<(StripContent Mode, string Icon)>((picture, picture is StripContent.Strengths ? "Steps" : "Looks"), (new StripContent.Views(), "Views"))
             .Map<Command<DarkroomState>>(row => Row.Change<DarkroomState>(Label(row.Mode), held => held with {
                 View = (held.Walled ? held.ShutWall().View : held.View) with {
-                    Strip = row.Mode == content ? new StripContent.Looks() : row.Mode,
+                    ViewsStrip = row.Mode is StripContent.Views && !views,
                     Preview = None,
                 },
             }) with {
                 Icon = DarkroomPanes.IconFor(row.Icon),
-                Emphasis = row.Mode == content ? Emphasis.Primary : Emphasis.Standard,
+                Emphasis = (row.Mode is StripContent.Views) == views ? Emphasis.Primary : Emphasis.Standard,
             });
 
     private static string Label(StripContent content)

@@ -73,7 +73,7 @@ internal static class DarkroomPanes {
                 Lengths = [(StyleLength.Radius, new Metric.Points(2f)), (StyleLength.Extent, new Metric.Points(24f)), (StyleLength.Inset, Gap.Inner)],
                 States = [
                     (StyleState.Primary, ViewStyle.Unpainted with { Text = s_ink, Shadows = Seq(new Shadow(s_ink, 0f) { Inside = true, Y = -1f }) }),
-                    (StyleState.Hovered, new ViewStyle { Fills = Seq<Material>(new Material.Solid(s_ink with { Alpha = Fraction.Create(0.16f) })) }),
+                    (StyleState.Hovered, ViewStyle.Unpainted),
                 ],
             })],
         }),

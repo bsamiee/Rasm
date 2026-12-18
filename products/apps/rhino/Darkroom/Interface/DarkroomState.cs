@@ -57,7 +57,7 @@ internal sealed record LookDraft(string Name, LookPlace Place) {
 
 internal sealed record DarkroomView {
     public Seq<Guid> Open { get; init; }
-    public StripContent Strip { get; init; } = new StripContent.Looks();
+    public bool ViewsStrip { get; init; }
     public Option<PictureTool> Tool { get; init; }
     public UnitPoint Spot { get; init; } = UnitPoint.Center;
     public Option<PicturePreview> Preview { get; init; }
@@ -150,6 +150,10 @@ internal sealed record DarkroomState(
 
     public DarkroomState ShutWall() => this with { View = View with { Wall = new WallState.Closed(Run.Work.Map(static item => item.Id) || View.Wall.Seen), Preview = None } };
 
+    public StripContent PictureStrip
+        => LastOpen.Bind(static effect => effect.Kind.Strength.Map<StripContent>(member => new StripContent.Strengths(new StripSource.Strengths(effect.Id, member.Key))))
+            .IfNone(static () => new StripContent.Looks());
+
     public Option<StripContent> Strip(SessionView session)
         => session switch {
             _ when session.Panel == PanelState.Closed || session.Hidden || MorningWall || session.Tool == DarkroomInterface.Files
@@ -159,9 +163,8 @@ internal sealed record DarkroomState(
             _ when session.Tool == DarkroomInterface.Views => Some<StripContent>(new StripContent.Views()),
             _ when Picture.Frame.IsNone => None,
             _ when View.Held<PictureTool.Stops>().IsSome => Some<StripContent>(new StripContent.Levels()),
-            _ when View.Strip is StripContent.Views => Some(View.Strip),
-            _ => Some(LastOpen.Filter(static effect => effect.Kind.Main.IsSome)
-                .Map(static StripContent (effect) => new StripContent.Strengths(effect.Id)).IfNone(static () => new StripContent.Looks())),
+            _ when View.ViewsStrip => Some<StripContent>(new StripContent.Views()),
+            _ => Some(PictureStrip),
         };
 
     public PictureKind Shown(SessionView session)
