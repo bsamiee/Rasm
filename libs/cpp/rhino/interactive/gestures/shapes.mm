@@ -87,12 +87,10 @@ auto configure(Target& target, std::optional<Wire&> requested, Decode decode, Se
         .value_or(std::expected<void, values::Rhino_error>{});
 }
 
+auto non_empty(const ON_wString& wide [[clang::lifetimebound]]) -> std::optional<const ON_wString&> { return wide.IsEmpty() ? std::nullopt : std::optional<const ON_wString&>{wide}; }
+
 auto prompt(const rhino_text& text, auto set) -> std::expected<void, values::Rhino_error> {
-    return values::wide_text(text).transform([&](const ON_wString& wide) {
-        const auto apply = [&] { std::invoke(set, wide.Array()); };
-        constexpr auto skip = [] static noexcept {};
-        wide.IsEmpty() ? skip() : apply();
-    });
+    return values::terminated_text(text).transform([&](const ON_wString& wide) { std::ranges::for_each(non_empty(wide), [&](const ON_wString& value) { std::invoke(set, value.Array()); }); });
 }
 
 auto vector(const rhino_vector& value) -> std::expected<ON_3dVector, values::Rhino_error> {

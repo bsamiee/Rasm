@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -26,6 +27,8 @@ auto sample(const Reader& reader, std::uint32_t rail, std::span<const double> va
 auto track_of(const Reader& reader, std::uint32_t index) -> std::optional<const Track&>;
 
 auto ruler_curve_of(const Reader& reader, const rhino_ruler& ruler, const Track& track) -> std::unique_ptr<ON_Curve>;
+
+auto rung_of(const Reader& reader, const rhino_ruler& ruler, const rhino_graduation& graduation) -> std::function<std::optional<double>(double)>;
 
 auto marks_of(const Reader& reader, std::uint32_t primitive, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks&;
 

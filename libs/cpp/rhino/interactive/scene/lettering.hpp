@@ -66,7 +66,6 @@ struct Run {
     std::vector<Line> lines;
     ON_2dPoint min;
     ON_2dPoint max;
-    double height;
 };
 
 struct Field {
@@ -136,13 +135,20 @@ struct Candidate {
     bool stands{};
 };
 
-constexpr auto text_key_of(const Candidate& held) noexcept -> std::uint64_t {
-    return (std::uint64_t{held.part} << 32U) | (held.claim == Claim::readout ? std::numeric_limits<std::uint32_t>::max() : held.primitive);
-}
+struct Candidate_key {
+    Claim claim;
+    std::uint32_t part;
+    std::uint32_t primitive;
+    std::uint32_t run;
+
+    auto operator==(const Candidate_key&) const -> bool = default;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline constexpr auto claim_of = [](const Candidate& held) static noexcept { return std::tuple{held.claim, held.part, held.primitive}; };
+
+constexpr auto candidate_key_of(const Candidate& held) noexcept -> Candidate_key { return {.claim = held.claim, .part = held.part, .primitive = held.primitive, .run = held.run}; }
 
 constexpr auto key_of(rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
 

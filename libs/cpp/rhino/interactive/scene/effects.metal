@@ -32,14 +32,7 @@ static inline auto dash_visible(const float distance, const float dash_on, const
     return dash_cycle <= 0.0F || folded(metal_wrap_mode_code_periodic, distance, dash_cycle, 0.0F).x <= dash_on;
 }
 
-static inline auto gradient_coordinate(const Gradient_mode mode, const float3 coord) -> float {
-    switch (mode) {
-    case gradient_mode_linear:
-        return coord.x;
-    case gradient_mode_radial:
-        return metal::length(coord);
-    }
-}
+static inline auto gradient_coordinate(const Gradient_mode mode, const float3 coord) -> float { return mode == gradient_mode_radial ? metal::length(coord) : coord.x; }
 
 static inline auto repeated_position(const float along, const float repeat) -> float {
     return metal::abs(repeat) > 1.0F ? folded(repeat > 0.0F ? metal_wrap_mode_code_mirror : metal_wrap_mode_code_periodic, along * metal::abs(repeat), 1.0F, 0.0F).x : along;

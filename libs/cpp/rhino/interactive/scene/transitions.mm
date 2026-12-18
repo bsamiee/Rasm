@@ -111,8 +111,9 @@ auto transition_of(const rhino_transition& transition) -> std::expected<rhino_tr
         values::Rhino_error::invalid)
         .and_then([&transition] { return values::enumerator_of(transition.easing); })
         .and_then([&transition](rhino_easing) {
-            return values::require(!physical(transition)
-                                       || (std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0 && ON_IsValidPositiveNumber(damping_of(transition))),
+            return values::require(
+                !physical(transition)
+                    || (std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0 && ON_IsValidPositiveNumber(damping_of(transition))),
                 values::Rhino_error::invalid);
         })
         .transform([&transition] { return transition; });

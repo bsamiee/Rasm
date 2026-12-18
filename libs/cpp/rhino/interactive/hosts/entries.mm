@@ -13,7 +13,6 @@
 #include <optional>
 #include <ranges>
 #include <utility>
-#include <vector>
 
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
@@ -77,6 +76,12 @@ Entry::Entry(std::weak_ptr<Overlay> overlay, Part part, gestures::Hold held, sce
 
 Entry::~Entry() { track_focus(*this, 0U, true, false); }
 
+auto Entry::place(const ON_BoundingBox& bounds) -> void {
+    const ON_4fRect box = scene::rectangle_of(bounds);
+    SetLocation(box.left, box.top);
+    SetSize(box.Width(), box.Height());
+}
+
 auto Entry::restyle(scene::Clock::time_point now) -> void {
     const std::shared_ptr<Overlay> shown = overlay_.lock();
     std::ranges::for_each(values::borrowed(shown.get()).and_then([this](const Overlay& owner) { return owner.part_of(target_); }), [&](const Held_row<rhino_part>& held) {
@@ -87,12 +92,7 @@ auto Entry::restyle(scene::Clock::time_point now) -> void {
         SetBackgroundColor(scene::with_opacity(look.fill, look.opacity));
         SetBorderColor(scene::with_opacity(look.stroke, look.opacity));
         SetSelectionColor(scene::with_opacity(look.halo, look.opacity));
-        const auto place = [&] {
-            const ON_4fRect box = scene::rectangle_of(field_.box);
-            SetLocation(box.left, box.top);
-            SetSize(box.Width(), box.Height());
-        };
-        field_.box.IsValid() ? place() : SetTrackingPoint(reader.placement().frame.origin);
+        field_.box.IsValid() ? place(field_.box) : SetTrackingPoint(reader.placement().frame.origin);
     });
 }
 
@@ -100,17 +100,13 @@ auto Entry::Draw(CRhinoDisplayPipeline& pipeline) -> void {
     const auto now = scene::Clock::now();
     values::contain([&] {
         const auto shown = [&] {
-            const auto update = [&](const Overlay& owner) {
-                const auto fields = fields_of(owner, target_);
-                const auto move = [&](const scene::Field& field) {
-                    const ON_4fRect box = scene::rectangle_of(field.box);
-                    SetLocation(box.left, box.top);
-                    SetSize(box.Width(), box.Height());
-                };
-                index_ && *index_ < fields.size() && fields[*index_].component == field_.component ? move(fields[*index_]) : skip();
-            };
             const auto owner = overlay_.lock();
-            index_&& owner != nullptr ? update(*owner) : skip();
+            const auto field = owner && index_ ? owner->field_at(target_, *index_) : std::nullopt;
+            const auto move = [&] {
+                field_.box = field->field.box;
+                place(field_.box);
+            };
+            field && field->field.component == field_.component ? move() : skip();
             CRhinoUserInterfaceTextBox::Draw(pipeline);
             refusal_.IsEmpty() ? skip() : refused_plate(pipeline, now);
         };
@@ -221,9 +217,9 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
         const auto walking = [&](Overlay& owner) {
             const auto document = document_of(*this);
             const bool backward = pressed.key == NSBackTabCharacter || (pressed.modifiers & NSEventModifierFlagShift) != 0U;
-            const std::size_t count = fields_of(owner, target_).size();
-            const auto adjacent = index_.and_then(
-                [&](std::size_t at) -> std::optional<std::size_t> { return backward ? (at > 0U ? std::optional{at - 1U} : std::nullopt) : (at + 1U < count ? std::optional{at + 1U} : std::nullopt); });
+            const auto adjacent = index_.and_then([&](std::size_t at) -> std::optional<std::size_t> {
+                return backward ? (at > 0U ? std::optional{at - 1U} : std::nullopt) : owner.field_at(target_, at + 1U).transform([](const Indexed_field& next) { return next.index; });
+            });
             const auto distinct = [&] {
                 const auto& rows = *held_->list->rows;
                 const auto step = [&](Part part) { return rows.parts[part.part].step; };
@@ -243,9 +239,13 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
             accepted ? close() : skip();
             const auto walk = [&](CRhinoDoc& model, Part part) {
                 const auto focus = [&] { take_focus(owner, model, part, CRhinoUserInterfaceObject::FocusReason::Navigation, now); };
-                const auto offered = fields_of(owner, part);
-                const auto position = adjacent.or_else([&] { return backward && !offered.empty() ? std::optional{offered.size() - 1U} : std::nullopt; });
-                enter_value(owner, model, part, std::nullopt, now, position) ? skip() : focus();
+                const auto last = [&] {
+                    const auto count = std::ranges::distance(owner.fields(part));
+                    return count > 0 ? std::optional{static_cast<std::size_t>(count - 1)} : std::nullopt;
+                };
+                const auto position = backward ? adjacent.or_else(last) : adjacent;
+                const auto selected = position.and_then([&](std::size_t index) { return owner.field_at(part, index); });
+                (!position || selected) && enter_value(owner, model, part, std::nullopt, now, selected) ? skip() : focus();
             };
             accepted && next && document ? walk(*document, *next) : skip();
             return true;
@@ -331,38 +331,19 @@ auto parse_value(const scene::List& list, std::uint32_t component, std::uint32_t
     return scene::parse(rows, share ? plain_number : format, share ? typed.Left(typed.Length() - 1) : typed, document).transform([&](double value) { return share ? relative(value) : value; });
 }
 
-auto fields_of(const Overlay& overlay, Part part) -> std::vector<scene::Field> {
-    const unsigned int viewport = overlay.pointer.transform(&Pointer_position::viewport).value_or(overlay.binding.viewport);
-    return overlay.part_of(part)
-        .and_then([&](const Held_row<rhino_part>& row) {
-            return row.list->evaluation(viewport).transform([&](const scene::Evaluation& evaluation) {
-                const auto visible = [&](const scene::Candidate& candidate) { return candidate.part == part.part && candidate.verdict == scene::Verdict::accepted; };
-                const auto unlocked = [&](const scene::Field& field) { return !scene::is_locked(*row.rows, field.component); };
-                const auto logical = [&](scene::Field field) {
-                    field.box.Transform(ON_Xform::DiagonalTransformation(1.0 / evaluation.dpi, 1.0 / evaluation.dpi, 1.0));
-                    return field;
-                };
-                return evaluation.candidates
-                       | std::views::filter(visible)
-                       | std::views::transform(&scene::Candidate::anchor)
-                       | std::views::transform(&scene::Anchor::fields)
-                       | std::views::join
-                       | std::views::filter(unlocked)
-                       | std::views::transform(logical)
-                       | std::ranges::to<std::vector>();
-            });
-        })
-        .value_or(std::vector<scene::Field>{});
+auto Overlay::field_at(Part part, std::size_t index) const -> std::optional<Indexed_field> {
+    auto offered = fields(part) | std::views::drop(static_cast<std::ptrdiff_t>(index));
+    const auto found = offered.begin();
+    return found == offered.end() ? std::nullopt : std::optional{*found};
 }
 
-auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now, std::optional<std::size_t> index) -> bool {
-    const auto fields = fields_of(overlay, part);
-    const auto selected = index.or_else([&] { return fields.empty() ? std::nullopt : std::optional{std::size_t{}}; });
+auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now, std::optional<Indexed_field> offered) -> bool {
+    const auto selected = offered.or_else([&] { return overlay.field_at(part, 0U); });
     const auto held = overlay.part_of(part);
     const auto step = held.transform([](const Held_row<rhino_part>& row) { return row.row.get().step; }).value_or(rhino_range{});
-    const bool ready = held && !held->list->pending && (selected ? *selected < fields.size() : step.count != 0U && !scene::is_locked(*held->rows, step.first));
+    const bool ready = held && !held->list->pending && (selected || (step.count != 0U && !scene::is_locked(*held->rows, step.first)));
     const auto open = [&](const Held_row<rhino_part>& row) {
-        const scene::Field field = selected ? fields[*selected] : scene::Field{.component = step.first, .format = row.rows->components[step.first].format, .box = {}};
+        const scene::Field field = selected ? selected->field : scene::Field{.component = step.first, .format = row.rows->components[step.first].format, .box = {}};
         const auto pressed = [&] {
             const std::uint32_t serial = document.RuntimeSerialNumber();
             return !selected && row.row.get().input.kind == rhino_input_kind_hold
@@ -375,7 +356,7 @@ auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional
         end_entry(overlay);
         return pressed()
             .transform([&](gestures::Hold editing) {
-                const auto made = std::make_shared<Entry>(overlay.weak_from_this(), part, std::move(editing), field, selected);
+                const auto made = std::make_shared<Entry>(overlay.weak_from_this(), part, std::move(editing), field, selected.transform([](const Indexed_field& choice) { return choice.index; }));
                 const bool adopted = adopt(overlay.binding, made);
                 const auto focus = [&] {
                     overlay.entry = made;

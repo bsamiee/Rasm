@@ -49,6 +49,8 @@ struct Pane {
     double value;
     bool distance;
     bool drawn;
+
+    static auto from_gumball(const CRhinoGumballFrame& base, const CRhinoGumballFrame& frame, int scale_mode, GUMBALL_MODE mode) -> std::optional<Pane>;
 };
 
 struct Movement {
@@ -196,7 +198,10 @@ auto step_of(const scene::List& list, std::uint32_t part) -> std::optional<std::
 template <std::invocable Step>
 auto settle(Step& step) -> std::invoke_result_t<Step&>::value_type {
     auto answer = std::invoke(step);
-    return answer ? *std::move(answer) : settle(step);
+    while (!answer) {
+        answer = std::invoke(step);
+    }
+    return *std::move(answer);
 }
 
 auto gizmo(scene::Scene& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;

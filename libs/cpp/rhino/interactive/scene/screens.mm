@@ -41,6 +41,7 @@ constexpr auto skip = [] static noexcept {};
 struct Layer {
     ON_Color border;
     float breadth;
+    float outset;
     ON_Color face;
     bool shown;
 };
@@ -62,22 +63,30 @@ auto text_xform_of(ON_2dPoint at, double angle) -> ON_Xform {
            * ON_Xform::DiagonalTransformation(1.0, -1.0, 1.0);
 }
 
-auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, ON_4fRect rectangle, double spread, const Look& look, const ON_Color& fill_color) -> void {
+auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, double spread, const Look& look, const ON_Color& fill_color) -> void {
     const auto outset = static_cast<float>(spread * look.dpi);
     const auto width = static_cast<float>(look.width * look.dpi);
     const auto halo_width = static_cast<float>(look.halo_width * look.dpi);
-    rectangle.InflateRect(outset, outset);
-    const auto radius = [&](std::size_t corner) { return std::max(0.0F, static_cast<float>(look.corners[corner] * look.dpi) + outset); };
     const ON_Color halo = with_opacity(look.halo, look.opacity);
     const ON_Color stroke = with_opacity(look.stroke, look.opacity);
     const bool stroked = visible(stroke) && width > 0.0F;
     const bool filled = visible(fill_color);
     const std::array layers{
-        Layer{.border = halo, .breadth = width + (2.0F * halo_width), .face = ON_Color::UnsetColor, .shown = visible(halo) && halo_width > 0.0F},
-        Layer{.border = stroke, .breadth = stroked ? width : 0.0F, .face = filled ? fill_color : ON_Color::UnsetColor, .shown = stroked || filled}
+        Layer{.border = halo, .breadth = width + (2.0F * halo_width), .outset = outset + halo_width, .face = ON_Color::UnsetColor, .shown = visible(halo) && halo_width > 0.0F},
+        Layer{.border = stroke, .breadth = stroked ? width : 0.0F, .outset = outset, .face = filled ? fill_color : ON_Color::UnsetColor, .shown = stroked || filled}
     };
     std::ranges::for_each(layers | std::views::filter(&Layer::shown), [&](const Layer& layer) {
-        pipeline.DrawRoundedRectangle(rectangle.CenterPoint(), rectangle.Width(), rectangle.Height(), radius(0U), radius(1U), radius(2U), radius(3U), layer.border, layer.breadth, layer.face);
+        const auto radius = [&](std::size_t corner) { return std::max(0.0F, static_cast<float>(look.corners[corner] * look.dpi) + layer.outset); };
+        pipeline.DrawRoundedRectangle(rectangle.CenterPoint(),
+            rectangle.Width() + (2.0F * layer.outset),
+            rectangle.Height() + (2.0F * layer.outset),
+            radius(0U),
+            radius(1U),
+            radius(2U),
+            radius(3U),
+            layer.border,
+            layer.breadth,
+            layer.face);
     });
 }
 
@@ -87,7 +96,7 @@ auto draw_plates(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Lo
 
 }
 
-auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, rhino_range rail) -> Run {
+auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed) -> Run {
     const double height = size * dpi;
     const double tracking = row.tracking * dpi;
     const bool uppercase = magic_enum::enum_flags_test(row.flags, rhino_style_flags_uppercase);
@@ -120,7 +129,7 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
             const bool laid = lines > 0 && box.IsSet();
             const bool paired = lines == 1 && laid && found.UnsignedCount() == shown.UnsignedLength();
             const bool spread =
-                rail.count != 0U || std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, is_numeral, [](const ON_FontGlyph* glyph) static -> const ON_FontGlyph& { return *glyph; }));
+                railed || std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, is_numeral, [](const ON_FontGlyph* glyph) static -> const ON_FontGlyph& { return *glyph; }));
             const std::span<const ON_FontGlyph* const> cells = std::span{found}.first(paired && spread ? found.UnsignedCount() : 0U);
             std::vector<ON_2dPoint> positions(cells.size());
             std::transform_inclusive_scan(
@@ -158,7 +167,7 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
         };
         return std::ranges::fold_left(terminated | std::views::chunk_by(joined), std::move(begun), add);
     };
-    return std::ranges::fold_left(words, Setting{.run = {.lines = {}, .min = ON_2dPoint::Origin, .max = ON_2dPoint::Origin, .height = height}, .along = 0.0, .baseline = 0.0}, set).run;
+    return std::ranges::fold_left(words, Setting{.run = {.lines = {}, .min = ON_2dPoint::Origin, .max = ON_2dPoint::Origin}, .along = 0.0, .baseline = 0.0}, set).run;
 }
 
 auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect { return {ON_2fPoint{box.m_min}, ON_2fPoint{box.m_max}}; }
@@ -213,9 +222,22 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
     std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
 }
 
-auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor {
+auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox {
     const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
-    ON_BoundingBox box{ON_3dPoint{run.min - inset}, ON_3dPoint{run.max + inset}};
+    return ON_BoundingBox{ON_3dPoint{run.min - inset}, ON_3dPoint{run.max + inset}};
+}
+
+auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint { return ON_2dPoint{text_xform_of(at, angle) * ON_3dPoint{shift.x, shift.y, 0.0}}; }
+
+auto view_in(View view, const ON_Xform& model) -> View {
+    view.device = view.device * model;
+    view.local = model.Inverse() * view.local;
+    view.projection.camera = view.projection.camera * model;
+    return view;
+}
+
+auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor {
+    ON_BoundingBox box = plate_of(run, row, dpi);
     const ON_Xform placed = text_xform_of(at, angle);
     box.Transform(placed);
     const auto field = [&](const Line& line) {

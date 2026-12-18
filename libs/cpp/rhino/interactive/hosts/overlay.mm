@@ -3,7 +3,6 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
 #include <boost/scope/scope_exit.hpp>
-#include <boost/scope/scope_fail.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -19,7 +18,6 @@
 #include <string_view>
 #include <utility>
 #include <variant>
-#include <vector>
 
 #include "rhino/interactive/gestures/monitors.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
@@ -77,13 +75,7 @@ auto on_pointer(
 
 auto focus_changed(Overlay& overlay, CRhinoDoc& document, bool focused, scene::Clock::time_point now) -> void {
     overlay.last_at = now;
-    const std::optional<Part> inside = overlay.focus.and_then([&](Part focus) {
-        const bool owned = std::ranges::any_of(overlay.targets, [&](const Target& target) {
-            const std::shared_ptr<scene::List> list = overlay.list_of(target.list);
-            return list != nullptr && target.list == focus.list && owns(*list->rows, target, focus.part);
-        });
-        return owned ? std::optional{focus} : std::nullopt;
-    });
+    const auto inside = overlay.focus.and_then([&](Part focus) { return overlay.part_of(focus) ? std::optional{focus} : std::nullopt; });
     const auto enter_stop = [&] {
         const Direction direction = (gestures::modifiers() & NSEventModifierFlagShift) == 0U ? Direction::forward : Direction::backward;
         std::ranges::for_each(next_of(stops_of(overlay), std::nullopt, direction), [&](Part part) { take_focus(overlay, document, part, CRhinoUserInterfaceObject::KeyboardFocusReason(), now); });
@@ -95,13 +87,6 @@ auto focus_changed(Overlay& overlay, CRhinoDoc& document, bool focused, scene::C
         });
     };
     focused ? (inside ? skip() : enter_stop()) : clear_stop();
-}
-
-auto layout(Overlay& overlay) -> void {
-    overlay.targets = overlay.lists | std::views::transform([](const std::shared_ptr<scene::List>& list) {
-        return Target{.list = list->handle, .parts = {.first = 0U, .count = static_cast<std::uint32_t>(list->rows->parts.size())}};
-    }) | std::ranges::to<std::vector>();
-    overlay.layout_revision += 1U;
 }
 
 auto binding_of(const rhino_overlay& overlay) -> std::expected<Binding, values::Rhino_error> {
@@ -164,13 +149,10 @@ auto Canvas::draw(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now)
     const std::shared_ptr<Overlay> owner = overlay_.lock();
     std::ranges::for_each(values::borrowed(owner.get()), [&](Overlay& shown) {
         shown.last_at = now;
-        const auto drawn = [&](const Target& target) {
-            const std::shared_ptr<scene::List> list = shown.list_of(target.list);
-            const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
-            return list != nullptr && (viewport == nullptr || !waits(shown, *list, *viewport));
-        };
-        std::ranges::for_each(shown.targets | std::views::filter(drawn), [&](const Target& target) {
-            std::ranges::for_each(scene::access_of(shown.display, target.list), [&](const scene::List_access& access) { access.draw(pipeline, selection_of(target), now); });
+        const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
+        const auto drawn = [&](const std::shared_ptr<scene::List>& list) { return viewport == nullptr || !waits(shown, *list, *viewport); };
+        std::ranges::for_each(shown.lists() | std::views::filter(drawn), [&](const std::shared_ptr<scene::List>& list) {
+            std::ranges::for_each(scene::access_of(shown.display, list->handle), [&](const scene::List_access& access) { access.draw(pipeline, {}, now); });
         });
     });
 }
@@ -183,8 +165,7 @@ auto Canvas::Draw(CRhinoDisplayPipeline& pipeline) -> void {
 auto Canvas::hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse) -> std::optional<Part> {
     const auto pick = [&] {
         const Mouse_key key{
-            .revision =
-                std::ranges::fold_left(owner.lists | std::views::transform([](const std::shared_ptr<scene::List>& list) static { return list->revision; }), owner.layout_revision, scene::mixed),
+            .revision = std::ranges::fold_left(owner.lists() | std::views::transform(&scene::List::revision), owner.layout_revision, scene::mixed),
             .viewport = values::borrowed(mouse.Viewport()).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); }).value_or(0U),
             .frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber(),
             .at = mouse.MousePositionDP()
@@ -231,11 +212,10 @@ auto Canvas::CameraDepth(const ON_Plane& camera) const -> double {
     return values::contain(ON_UNSET_VALUE, [&] {
         const std::shared_ptr<Overlay> owner = overlay_.lock();
         const auto depth = [&](const Overlay& shown) {
-            return std::ranges::fold_left(shown.targets, CRhinoUserInterfaceObject::CameraDepth(camera), [&](double nearest, const Target& target) {
-                const std::shared_ptr<scene::List> list = shown.list_of(target.list);
+            return std::ranges::fold_left(shown.lists(), CRhinoUserInterfaceObject::CameraDepth(camera), [&](double nearest, const std::shared_ptr<scene::List>& list) {
                 double closest = ON_UNSET_VALUE;
                 double farthest = ON_UNSET_VALUE;
-                const bool measured = list != nullptr && camera.GetDistanceToBoundingBox(scene::bounds_of(*list, std::nullopt, now), &closest, &farthest);
+                const bool measured = camera.GetDistanceToBoundingBox(scene::bounds_of(*list, std::nullopt, now), &closest, &farthest);
                 return measured && (!ON_IsValid(nearest) || closest < nearest) ? closest : nearest;
             });
         };
@@ -393,9 +373,8 @@ auto Canvas::on_key(Key_delivery delivery, unsigned int key, unsigned int flags,
                 return values::borrowed(mouse ? mouse->Document() : nullptr)
                     .transform([&](CRhinoDoc& document) {
                         shown.last_at = now;
-                        const bool navigated = std::ranges::any_of(shown.lists, [](const std::shared_ptr<scene::List>& list) { return list->interaction.focused.has_value(); });
-                        const bool blocked =
-                            stage_of(shown.gesture) == Stage::commanded || (stage_of(shown.gesture) == Stage::idle && (document.InGet() != nullptr || (document.InCommand() > 0 && !navigated)));
+                        const auto stage = stage_of(shown.gesture);
+                        const bool blocked = stage == Stage::commanded || (stage == Stage::idle && (document.InGet() != nullptr || (document.InCommand() > 0 && !shown.navigated())));
                         const auto typed = [&] {
                             const bool plain = (stroke.modifiers & ~static_cast<std::uint32_t>(NSEventModifierFlagShift)) == 0U;
                             const bool numeric = std::iswdigit(static_cast<wint_t>(key)) != 0 || std::wstring_view{L"-+.(="}.contains(static_cast<wchar_t>(key));
@@ -409,9 +388,9 @@ auto Canvas::on_key(Key_delivery delivery, unsigned int key, unsigned int flags,
                                     const auto runs = scene::slice(row.rows->readout_runs, row.row.get().readout);
                                     const auto found = std::ranges::find(runs, std::towupper(static_cast<wint_t>(key)), &rhino_readout_run::accelerator);
                                     const auto select = [&] {
-                                        const auto fields = fields_of(shown, part);
-                                        const auto at = std::ranges::find(fields, found->field.first, &scene::Field::component);
-                                        return at != fields.end() && enter_value(shown, document, part, std::nullopt, now, static_cast<std::size_t>(at - fields.begin()));
+                                        auto fields = shown.fields(part);
+                                        const auto at = std::ranges::find(fields, found->field.first, [](const Indexed_field& value) { return value.field.component; });
+                                        return at != fields.end() && enter_value(shown, document, part, std::nullopt, now, *at);
                                     };
                                     return found != runs.end() && found->field.count != 0U && select();
                                 };
@@ -452,9 +431,8 @@ auto Canvas::OnKeyboardFocusChanged(bool focused) -> void {
 auto Canvas::AcceptsKeyboardFocus() const -> bool {
     return values::contain(false, [&] {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
-        return CRhinoUserInterfaceObject::AcceptsKeyboardFocus() || (overlay != nullptr && std::ranges::any_of(overlay->targets, [&overlay](const Target& target) {
-            const std::shared_ptr<scene::List> list = overlay->list_of(target.list);
-            return list != nullptr && std::ranges::any_of(scene::indices_of(target.parts), [&](std::uint32_t part) { return eligible(*list, target, part); });
+        return CRhinoUserInterfaceObject::AcceptsKeyboardFocus() || (overlay != nullptr && std::ranges::any_of(overlay->lists(), [](const std::shared_ptr<scene::List>& list) {
+            return std::ranges::any_of(scene::indices_of(list->rows->parts), [&](std::uint32_t part) { return eligible(*list, part); });
         }));
     });
 }
@@ -472,45 +450,49 @@ Overlay::~Overlay() noexcept {
 }
 
 auto Overlay::attach(const std::shared_ptr<scene::List>& list) -> std::expected<void, values::Rhino_error> {
-    values::ensure_slot(lists);
-    const auto made = canvas == nullptr ? std::make_shared<Canvas>(weak_from_this()) : nullptr;
-    auto previous_targets = targets;
-    return values::require(made == nullptr || adopt(binding, made), values::Rhino_error::declined).transform([&] {
-        auto previous_canvas = canvas;
-        canvas = made == nullptr ? previous_canvas : made;
-        lists.push_back(list);
-        const auto rollback = boost::scope::make_scope_fail([&] {
-            lists.pop_back();
-            targets = std::move(previous_targets);
-            canvas = std::move(previous_canvas);
-            std::ranges::for_each(values::borrowed(made.get()), retire);
+    const auto existing = std::ranges::find(attached, list, &Attached::list);
+    const auto attach_new = [&] {
+        values::ensure_slot(attached);
+        const auto next = canvas ? canvas : std::make_shared<Canvas>(weak_from_this());
+        return values::require(canvas || adopt(binding, next), values::Rhino_error::declined).transform([&] {
+            canvas = next;
+            attached.push_back({.list = list, .count = 1U});
+            ++layout_revision;
         });
-        layout(*this);
-    });
+    };
+    const auto retain = [&] {
+        ++existing->count;
+        return std::expected<void, values::Rhino_error>{};
+    };
+    return existing == attached.end() ? attach_new() : retain();
 }
 
 auto Overlay::detach(rhino_handle list, std::optional<scene::Clock::time_point> now) -> void {
-    const scene::Clock::time_point timestamp = now.value_or(last_at);
-    const std::shared_ptr<scene::List> ended = list_of(list);
-    const bool concerned = gesture.visit(values::Overloaded{
-        [](const values::One_of<std::monostate, Running> auto&) { return false; },
-        [list](const Pressing& pressing) { return pressing.part.list == list; },
-        [&ended](const values::One_of<Solving, Stepping> auto& active) { return active.held->list == ended; },
-        [&](const Waiting& waiting) {
-            return waiting.visit(values::Overloaded{
-                [](const Raising&) { return false; },
-                [list](const Dragging& dragging) { return dragging.list == list; },
-                [&ended](const Committing& committing) { return committing.held->list == ended; }
-            });
-        }
-    });
-    const auto cancel = [&] { abandon(*this, gesture, timestamp); };
-    const auto close = [&] { end_entry(*this); };
-    concerned ? cancel() : skip();
-    focus = focus.and_then([list](Part held) { return held.list == list ? std::nullopt : std::optional{held}; });
-    entry != nullptr && entry->target().list == list ? close() : skip();
-    std::erase(lists, ended);
-    layout(*this);
+    const auto found = std::ranges::find(attached, list, [](const Attached& held) { return held.list->handle; });
+    const auto release = [&] {
+        const auto timestamp = now.value_or(last_at);
+        const auto ended = found->list;
+        const bool concerned = gesture.visit(values::Overloaded{
+            [](const values::One_of<std::monostate, Running> auto&) { return false; },
+            [list](const Pressing& pressing) { return pressing.part.list == list; },
+            [&ended](const values::One_of<Solving, Stepping> auto& active) { return active.held->list == ended; },
+            [&](const Waiting& waiting) {
+                return waiting.visit(values::Overloaded{
+                    [](const Raising&) { return false; },
+                    [list](const Dragging& dragging) { return dragging.list == list; },
+                    [&ended](const Committing& committing) { return committing.held->list == ended; }
+                });
+            }
+        });
+        const auto cancel = [&] { abandon(*this, gesture, timestamp); };
+        const auto close = [&] { end_entry(*this); };
+        concerned ? cancel() : skip();
+        focus = focus.and_then([list](Part held) { return held.list == list ? std::nullopt : std::optional{held}; });
+        entry != nullptr && entry->target().list == list ? close() : skip();
+        std::erase_if(attached, [](const Attached& held) { return held.count == 0U; });
+        ++layout_revision;
+    };
+    found != attached.end() && --found->count == 0U ? release() : skip();
 }
 
 auto Overlay::shows(const CRhinoViewport& viewport) const -> bool {
@@ -518,8 +500,9 @@ auto Overlay::shows(const CRhinoViewport& viewport) const -> bool {
 }
 
 auto Overlay::list_of(rhino_handle list) const -> std::shared_ptr<scene::List> {
-    const auto found = std::ranges::find(lists, list, [](const std::shared_ptr<scene::List>& held) { return held->handle; });
-    return found == lists.end() ? nullptr : *found;
+    const auto shown = lists();
+    const auto found = std::ranges::find(shown, list, &scene::List::handle);
+    return found == shown.end() ? nullptr : *found;
 }
 
 // --- [HOSTS]
@@ -575,7 +558,7 @@ auto Attachment::redefined() -> void {
         const auto close = [this] { end_entry(*overlay_); };
         stale ? close() : skip();
         std::ranges::for_each(values::borrowed(overlay_->entry.get()), [this](Entry& shown) { shown.restyle(overlay_->last_at); });
-        layout(*overlay_);
+        ++overlay_->layout_revision;
     });
 }
 

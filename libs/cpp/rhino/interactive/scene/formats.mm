@@ -43,6 +43,12 @@ struct Angle_unit {
     ON::AngleUnitSystem unit;
 };
 
+struct Length_display {
+    ON_DimStyle::LengthDisplay display;
+    ON::OBSOLETE_DistanceDisplayMode mode;
+    std::optional<ON::LengthUnitSystem> marked;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DOCUMENTS]
@@ -55,7 +61,10 @@ auto dimstyle_of(std::optional<const CRhinoDoc&> document) -> const ON_DimStyle&
     return document ? static_cast<const ON_DimStyle&>(document->m_dimstyle_table.CurrentDimStyle()) : ON_DimStyle::Default;
 }
 
-auto power_of(int dimension, const ON_UnitSystem& units) -> ON_wString { return ON_wString{L" "} + RhinoLocalizedUnitSystemName(false, false, true, units) + (dimension == 2 ? L"²" : L"³"); }
+auto power_of(int dimension, const ON_UnitSystem& units) -> ON_wString {
+    constexpr std::array exponents{L"", L"", L"²", L"³"};
+    return ON_wString{L" "} + RhinoLocalizedUnitSystemName(false, false, true, units) + exponents[static_cast<std::size_t>(std::clamp(dimension, 1, 3))];
+}
 
 // --- [DIGITS]
 
@@ -78,48 +87,49 @@ auto digits_of(double value, int deepest, double (&place)(int)) -> int {
 
 // --- [WRITING]
 
-auto decimal_of(const Stated& stated, int digits) {
+auto measure_of(const Stated& stated, int digits, ON_DimStyle::LengthDisplay display) {
     return [places = digits >= 0 ? digits : units_of(stated.document).DistanceDisplayPrecision(),
                zeros = digits >= 0 ? ON_DimStyle::suppress_zero::None : ON_DimStyle::suppress_zero::SuppressTrailing,
-               separator = dimstyle_of(stated.document).DecimalSeparator()](double value) {
+               separator = dimstyle_of(stated.document).DecimalSeparator(),
+               display](double value) {
         ON_wString text;
-        ON_TextContent::FormatLength(value, ON_DimStyle::LengthDisplay::ModelUnits, 0.0, places, zeros, false, separator, text);
-        return text;
+        const bool written = ON_TextContent::FormatLength(std::fabs(value), display, 0.0, places, zeros, false, separator, text);
+        text.TrimLeft();
+        return written ? std::optional{ON_wString{value < 0.0 ? L"-" : L""} + text} : std::nullopt;
     };
 }
 
-auto angle_text(ON_DimStyle style, int resolution, double value) -> ON_wString {
+auto angle_text(ON_DimStyle style, int resolution, double value) -> std::optional<ON_wString> {
     style.SetAngleResolution(style.AngleFormat() == ON_DimStyle::angle_format::DegMinSec ? digits_of(value * ON_RADIANS_TO_DEGREES, resolution, sexagesimal) : resolution);
     ON_wString text;
-    ON_TextContent::FormatAngleMeasurement(value, &style, nullptr, text);
-    return text;
+    return ON_TextContent::FormatAngleMeasurement(value, &style, nullptr, text) ? std::optional{text} : std::nullopt;
 }
 
 auto length_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
-    ON_3dmUnitsAndTolerances units = units_of(stated.document);
-    units.SetDistanceDisplayPrecision(stated.digits >= 0 ? stated.digits : units.DistanceDisplayPrecision());
-    const auto plain = decimal_of(stated, stated.digits);
-    const auto powered = decimal_of(stated, units.DistanceDisplayPrecision());
-    const auto power = power_of(stated.format.get().dimension, units.m_unit_system);
-    return [document = stated.document.has_value(), dimension = stated.format.get().dimension, units, plain, powered, power](double value) -> std::optional<ON_wString> {
-        const auto linear = [&] {
-            ON_wString text;
-            RhinoFormatNumber(value, units, text, true);
-            return text;
-        };
-        return !document ? plain(value) : dimension > 1 ? powered(value) + power : linear();
+    constexpr std::array displays{
+        Length_display{.display = ON_DimStyle::LengthDisplay::ModelUnits, .mode = ON::OBSOLETE_DistanceDisplayMode::Decimal, .marked = std::nullopt},
+        Length_display{.display = ON_DimStyle::LengthDisplay::InchesFractional, .mode = ON::OBSOLETE_DistanceDisplayMode::Fractional, .marked = std::nullopt},
+        Length_display{.display = ON_DimStyle::LengthDisplay::FeetAndInches, .mode = ON::OBSOLETE_DistanceDisplayMode::FeetInches, .marked = ON::LengthUnitSystem::Feet}
     };
+    static_assert(indexed(displays, &Length_display::mode));
+    const ON_3dmUnitsAndTolerances& units = units_of(stated.document);
+    const int dimension = stated.format.get().dimension;
+    const Length_display& shown = displays[std::to_underlying(dimension > 1 ? ON::OBSOLETE_DistanceDisplayMode::Decimal : units.DistanceDisplayMode())];
+    return [write = measure_of(stated, stated.document && stated.digits < 0 ? units.DistanceDisplayPrecision() : stated.digits, shown.display),
+               scale = shown.marked.transform([&units](ON::LengthUnitSystem unit) { return ON::UnitScale(units.m_unit_system, unit); }).value_or(1.0),
+               named = stated.document && !shown.marked ? power_of(dimension, units.m_unit_system) : ON_wString{}](
+               double value) { return write(value * scale).transform([&named](const ON_wString& text) { return text + named; }); };
 }
 
 auto angle_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
-    ON_DimStyle angled{dimstyle_of(stated.document)};
-    angled.SetAngleFormat(ON_DimStyle::AngleFormatFromUnsigned(stated.format.get().angle));
-    const int resolution = stated.digits >= 0 ? stated.digits : angled.AngleResolution();
-    return [angled, resolution](double value) { return angle_text(angled, resolution, value); };
+    ON_DimStyle style{dimstyle_of(stated.document)};
+    style.SetAngleFormat(ON_DimStyle::AngleFormatFromUnsigned(stated.format.get().angle));
+    const int resolution = stated.digits >= 0 ? stated.digits : style.AngleResolution();
+    return [style, resolution](double value) { return angle_text(style, resolution, value); };
 }
 
 auto number_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
-    return [write = decimal_of(stated, stated.digits), factor = stated.format.get().factor](double value) { return write(value * factor); };
+    return [write = measure_of(stated, stated.digits, ON_DimStyle::LengthDisplay::ModelUnits), factor = stated.format.get().factor](double value) { return write(value * factor); };
 }
 
 auto split_writer(const Stated& stated) -> std::function<std::optional<ON_wString>(double)> {
@@ -306,16 +316,17 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
         const std::size_t across = (axis + 1U) % from.size();
         const double angle = std::atan2(ON_CrossProduct(from[across], to[across]) * from[axis], from[across] * to[across]);
         const double by = equal(angle, 0.0) ? 0.0 : angle;
-        const ON_DimStyle style{dimstyle_of(document)};
-        return signed_text(by, angle_text(style, style.AngleResolution(), by));
+        const ON_DimStyle& style = dimstyle_of(document);
+        return angle_text(style, style.AngleResolution(), by).transform([&](const ON_wString& shown) { return signed_text(by, shown); });
     };
     const auto joined = [](ON_wString text, const ON_wString& part) {
         text += text.IsEmpty() ? L"Δ " : L", ";
         text += part;
         return text;
     };
-    return std::ranges::fold_left(
-        motions | std::views::filter(turns) | std::views::transform(turned), std::ranges::fold_left(written | std::views::filter(listed) | std::views::transform(slid), ON_wString{}, joined), joined);
+    return std::ranges::fold_left(motions | std::views::filter(turns) | std::views::transform(turned) | std::views::join,
+        std::ranges::fold_left(written | std::views::filter(listed) | std::views::transform(slid), ON_wString{}, joined),
+        joined);
 }
 
 }
@@ -366,23 +377,18 @@ auto parse(const Rows& rows, const rhino_format& format, const ON_wString& text,
 
 // --- [GRADUATIONS]
 
-auto graduation_digits(const rhino_format& stated, const rhino_graduation& graduation, ON::OBSOLETE_DistanceDisplayMode mode) -> int {
-    const bool angular = stated.kind == rhino_format_kind_angle;
-    const bool fractional = stated.kind == rhino_format_kind_length && stated.dimension <= 1 && mode != ON::OBSOLETE_DistanceDisplayMode::Decimal;
-    auto& place = fractional ? positional<2.0> : angular && ON_DimStyle::AngleFormatFromUnsigned(stated.angle) == ON_DimStyle::angle_format::DegMinSec ? sexagesimal : positional<10.0>;
-    return stated.digits >= 0 || graduation.marks.count != 0U || stated.kind == rhino_format_kind_item ? stated.digits : digits_of(graduation.step * scale_of(stated), angular ? 6 : 7, place);
-}
-
 auto tick_writer_of(const Rows& rows, const rhino_graduation& graduation, std::optional<const CRhinoDoc&> document) -> std::function<ON_wString(const Major&)> {
     const rhino_format& stated = rows.formats[graduation.format];
-    const double items = stated.items.count;
+    const bool angular = stated.kind == rhino_format_kind_angle;
     const bool itemized = stated.kind == rhino_format_kind_item;
+    const bool fractional = stated.kind == rhino_format_kind_length && stated.dimension <= 1 && units_of(document).DistanceDisplayMode() != ON::OBSOLETE_DistanceDisplayMode::Decimal;
+    auto& place = fractional ? positional<2.0> : angular && ON_DimStyle::AngleFormatFromUnsigned(stated.angle) == ON_DimStyle::angle_format::DegMinSec ? sexagesimal : positional<10.0>;
+    const int digits = stated.digits >= 0 || graduation.marks.count != 0U || itemized ? stated.digits : digits_of(graduation.step * scale_of(stated), angular ? 6 : 7, place);
+    const double items = stated.items.count;
     const bool wraps = graduation.marks.count == 0U && stated.items.count > 0U;
-    return
-        [write = writer_of({.rows = rows, .format = stated, .document = document, .digits = graduation_digits(stated, graduation, units_of(document).DistanceDisplayMode())}), items, itemized, wraps](
-            const Major& major) {
-            return write(!itemized ? major.value : wraps ? major.index - (items * std::floor(major.index / items)) : major.index);
-        };
+    return [write = writer_of({.rows = rows, .format = stated, .document = document, .digits = digits}), items, itemized, wraps](const Major& major) {
+        return write(!itemized ? major.value : wraps ? major.index - (items * std::floor(major.index / items)) : major.index);
+    };
 }
 
 // --- [READOUTS]

@@ -88,7 +88,11 @@ class Drawing final {
 public:
     // --- [LIFETIME]
 
-    Drawing(Scene& state [[clang::lifetimebound]], Evaluation& evaluation [[clang::lifetimebound]], const Frame& frame [[clang::lifetimebound]], CRhinoDisplayPipeline& pipeline [[clang::lifetimebound]], Pass pass)
+    Drawing(Scene& state [[clang::lifetimebound]],
+        Evaluation& evaluation [[clang::lifetimebound]],
+        const Frame& frame [[clang::lifetimebound]],
+        CRhinoDisplayPipeline& pipeline [[clang::lifetimebound]],
+        Pass pass)
         : state_{state}, evaluation_{evaluation}, frame_{frame}, pipeline_{pipeline}, pass_{pass} {}
 
 private:

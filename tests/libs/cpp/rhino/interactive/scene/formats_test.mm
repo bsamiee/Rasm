@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "catch2/string_makers.hpp"
+#include "rhino/headless_document.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
@@ -168,13 +169,30 @@ TEST_CASE("Sexagesimal tick precision follows degree, minute and second graduati
             == std::wstring{expected.Array()});
 }
 
-TEST_CASE("Fractional-inch labels retain the denominator of a binary step", "[rhino][format]") {
-    const auto [step, precision] = GENERATE(table<double, int>({{1.0 / 8.0, 3}, {0.2, 6}}));
-    const rhino_format shown{
-        .factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = static_cast<rhino_angle_format>(0), .reserved = {}
+TEST_CASE_METHOD(test::Headless_document, "Fractional-inch labels retain the denominator of a binary step", "[rhino][format]") {
+    REQUIRE(ready());
+    const auto [step, value, fraction] = GENERATE(table<double, double, const wchar_t*>({{1.0 / 8.0, 11.0 / 8.0, L"1 3/8"}, {0.2, 0.6, L"19/32"}}));
+    ON_3dmUnitsAndTolerances units{document->Properties().ModelUnitsAndTolerances()};
+    units.m_unit_system = ON_UnitSystem{ON::LengthUnitSystem::Inches};
+    units.SetDistanceDisplayMode(ON::OBSOLETE_DistanceDisplayMode::Fractional);
+    document->Properties().SetModelUnitsAndTolerances(units);
+    Rows rows{};
+    rows.formats = {
+        {.factor = 1.0,
+            .items = {},
+            .pieces = {},
+            .suffix = {},
+            .unset = {},
+            .digits = -1,
+            .dimension = 1,
+            .kind = rhino_format_kind_length,
+            .angle = static_cast<rhino_angle_format>(0),
+            .reserved = {}}
     };
-    CAPTURE(step, precision);
-    REQUIRE(graduation_digits(shown, {step, {}, 0U, 0U}, ON::OBSOLETE_DistanceDisplayMode::Fractional) == precision);
+    rows.strings = {{key_of({}), ON_wString{}}};
+    const std::wstring label{tick_writer_of(rows, {.step = step, .marks = {}, .format = 0U, .reserved = 0U}, *document)({.value = value, .index = 0.0}).Array()};
+    CAPTURE(step, value, label);
+    REQUIRE(label.starts_with(std::wstring{fraction} + L" "));
 }
 
 TEST_CASE("Only regularly spaced item labels wrap at the ends of the scale", "[rhino][format]") {

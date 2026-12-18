@@ -100,7 +100,7 @@ struct Part_facts {
 
     auto strokes_on(std::uint32_t copy) const -> std::span<const std::uint32_t> { return copy == 0U ? strokes : repeated; }
 
-    auto primitives_on(std::uint32_t copy) const { return std::array{std::span<const std::uint32_t>{points}, strokes_on(copy)} | std::views::join; }
+    auto primitives_on(std::uint32_t copy) const { return std::views::concat(std::span<const std::uint32_t>{points}, strokes_on(copy)); }
 };
 
 struct Refusal {

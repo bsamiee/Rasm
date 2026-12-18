@@ -8,6 +8,8 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -15,7 +17,9 @@
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/hosts/interactions.hpp"
+#include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
+#include "rhino/interactive/scene/lettering.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/callbacks.hpp"
@@ -25,6 +29,11 @@
 namespace rhino::interactive::hosts {
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+struct Indexed_field {
+    scene::Field field;
+    std::size_t index;
+};
 
 struct Binding {
     ON_UUID owner;
@@ -142,6 +151,8 @@ private:
         ON_wString refusal{};
     };
 
+    auto place(const ON_BoundingBox& bounds) -> void;
+
     auto refused_plate(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void;
 
     auto read() const -> std::expected<Reading, ON_wString>;
@@ -176,20 +187,53 @@ public:
 
     auto shows(const CRhinoViewport& viewport) const -> bool;
 
+    auto lists() const [[clang::lifetimebound]] { return attached | std::views::transform(&Attached::list); }
+
     auto list_of(rhino_handle list) const -> std::shared_ptr<scene::List>;
 
+    auto navigated() const -> bool {
+        return std::ranges::any_of(lists(), [](const std::shared_ptr<scene::List>& list) { return list->interaction.focused.has_value(); });
+    }
+
     auto part_of(Part part) const -> std::optional<Held_row<rhino_part>> { return row_of(list_of(part.list), &scene::Rows::parts, part.part); }
+
+    auto fields(Part part) const [[clang::lifetimebound]] {
+        const auto held = part_of(part);
+        const auto view = held.and_then([this](const Held_row<rhino_part>& row) { return row.list->evaluation(pointer.transform(&Pointer_position::viewport).value_or(binding.viewport)); });
+        const auto labels = view ? std::span<const scene::Candidate>{view->candidates} : std::span<const scene::Candidate>{};
+        const auto visible = [part](const scene::Candidate& candidate) { return candidate.part == part.part && candidate.verdict == scene::Verdict::accepted; };
+        return labels
+               | std::views::filter(visible)
+               | std::views::transform(&scene::Candidate::anchor)
+               | std::views::transform(&scene::Anchor::fields)
+               | std::views::join
+               | std::views::filter([held](const scene::Field& field) { return !scene::is_locked(*held->rows, field.component); })
+               | std::views::enumerate
+               | std::views::transform([dpi = view ? view->dpi : 1.0](const auto& indexed) {
+                     const auto& [index, field] = indexed;
+                     const ON_Xform unscaled = ON_Xform::DiagonalTransformation(1.0 / dpi, 1.0 / dpi, 1.0);
+                     return Indexed_field{
+                         .field = {.component = field.component, .format = field.format, .box = ON_BoundingBox{unscaled * field.box.m_min, unscaled * field.box.m_max}},
+                         .index = static_cast<std::size_t>(index)
+                     };
+                 });
+    }
+
+    auto field_at(Part part, std::size_t index) const -> std::optional<Indexed_field>;
 
     auto with_list(rhino_handle list, std::invocable<scene::List&> auto work) const -> void {
         const std::shared_ptr<scene::List> held = list_of(list);
         std::ranges::for_each(values::borrowed(held.get()), std::move(work));
     }
 
+    struct Attached {
+        std::shared_ptr<scene::List> list;
+        std::size_t count;
+    };
+
     std::weak_ptr<scene::Scene> display;
     std::weak_ptr<const Overlays> siblings;
     Binding binding;
-    std::vector<std::shared_ptr<scene::List>> lists;
-    std::vector<Target> targets;
     std::uint64_t layout_revision{};
     std::shared_ptr<Canvas> canvas;
     std::shared_ptr<Entry> entry;
@@ -199,6 +243,7 @@ public:
     __weak NSEvent* _Nullable consumed_key{};
     scene::Clock::time_point last_at{};
     unsigned int focus_document{};
+    std::vector<Attached> attached;
 };
 
 // --- [HOSTS]
@@ -237,9 +282,7 @@ auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObje
 
 auto retire(CRhinoUserInterfaceObject& object) -> bool;
 
-auto fields_of(const Overlay& overlay, Part part) -> std::vector<scene::Field>;
-
-auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now, std::optional<std::size_t> index = std::nullopt) -> bool;
+auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now, std::optional<Indexed_field> offered = std::nullopt) -> bool;
 
 auto end_entry(Overlay& overlay) -> void;
 

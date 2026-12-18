@@ -61,7 +61,8 @@ struct Located_ruler {
 struct Candidate {
     double value;
     std::optional<std::uint32_t> landmark{};
-    std::optional<Located_ruler> ruler{};
+    std::optional<std::uint32_t> ruler{};
+    ON_2dPoint point{};
 };
 
 struct Sample {
@@ -121,7 +122,7 @@ struct Anchor_key {
 
 struct Anchors {
     Anchor_key key;
-    std::vector<ON_2dPoint> points;
+    std::vector<Candidate> points;
 };
 
 struct Caption_key {
@@ -148,7 +149,7 @@ struct Drag {
     std::vector<rhino_range> frames;
     std::vector<std::uint32_t> order;
     std::vector<rhino_join> joins;
-    std::vector<Candidate> candidates{};
+    std::vector<std::uint32_t> candidates{};
     std::optional<Anchors> anchors{};
     std::optional<Capture> capture{};
     ON_Xform inverse;

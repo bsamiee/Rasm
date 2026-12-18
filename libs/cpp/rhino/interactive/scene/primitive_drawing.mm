@@ -295,7 +295,7 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
     const auto halo = halo_of(look);
     const auto fill = built.fill ? painted(look.fill, look.opacity) : std::nullopt;
     const bool patterned = built.hatch != nullptr && pipeline.Engine() != nullptr;
-    const auto gradient = fill && !patterned ? std::nullopt : active_gradient(built.stroke_gradient);
+    const auto gradient = fill && !patterned ? std::nullopt : active_gradient(built.gradient);
     const auto base_stroke = painted(look.stroke, look.opacity).or_else([&] {
         return gradient.and_then([&](const Primitive_cache::Gradient& grad) -> std::optional<ON_Color> {
             const bool shown = std::ranges::any_of(std::span{grad.stops}, [&](const ON_ColorStop& stop) { return visible(with_opacity(stop.m_color, look.opacity)); });

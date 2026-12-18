@@ -26,8 +26,6 @@ auto format(const Rows& rows, const rhino_format& format, double value, std::opt
 
 auto parse(const Rows& rows, const rhino_format& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Parse_error>;
 
-auto graduation_digits(const rhino_format& stated, const rhino_graduation& graduation, ON::OBSOLETE_DistanceDisplayMode mode) -> int;
-
 auto tick_writer_of(const Rows& rows [[clang::lifetimebound]], const rhino_graduation& graduation, std::optional<const CRhinoDoc&> document) -> std::function<ON_wString(const Major&)>;
 
 auto readout_digest_of(const Reader& reader, rhino_range readout) -> std::uint64_t;

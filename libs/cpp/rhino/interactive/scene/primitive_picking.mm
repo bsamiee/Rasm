@@ -464,7 +464,7 @@ auto part_bounds(const Reader& reader, std::optional<const CRhinoViewport&> view
                                 return std::optional<double>{};
                             }
                         });
-        const auto drawn = std::views::indices(placement.copies) | std::views::filter([&](std::uint32_t copy) { return std::ranges::contains(facts.primitives_on(copy), primitive); });
+        auto drawn = std::views::indices(placement.copies) | std::views::filter([&](std::uint32_t copy) { return std::ranges::contains(facts.primitives_on(copy), primitive); });
         return std::ranges::fold_left(drawn, joined, [&](ON_BoundingBox box, std::uint32_t copy) {
             ON_BoundingBox placed = local;
             double pixels = 0.0;

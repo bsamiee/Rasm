@@ -14,12 +14,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <numeric>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -29,7 +31,9 @@
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.h"
+#include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/viewport/frames.h"
@@ -116,6 +120,259 @@ auto screen_of(const View& view, ON_2dPoint at) -> simd_float2 {
     };
 }
 
+auto screen_point(const ON_Xform& screen, const ON_3dPoint& point) -> std::optional<ON_2dPoint> {
+    const ON_4dPoint homogeneous = point.IsValid() ? screen * ON_4dPoint{point} : ON_4dPoint::Zero;
+    const auto divided = [&] {
+        const ON_2dPoint at{ON_3dPoint{homogeneous}};
+        return at.IsValid() ? std::optional{at} : std::nullopt;
+    };
+    return homogeneous.w > 0.0 ? divided() : std::nullopt;
+}
+
+auto accumulate_plane_equation(ON_SHA1& digest, const ON_PlaneEquation& equation) -> void {
+    digest.AccumulateDouble(equation.x);
+    digest.AccumulateDouble(equation.y);
+    digest.AccumulateDouble(equation.z);
+    digest.AccumulateDouble(equation.d);
+}
+
+auto accumulate_section_style(ON_SHA1& digest, const ON_SectionStyle& style) -> void {
+    digest.AccumulateUnsigned8(std::to_underlying(style.BackgroundFillMode()));
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(style.BackgroundFillColor(false)));
+    digest.AccumulateBool(style.BoundaryVisible());
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(style.BoundaryColor(false)));
+    digest.AccumulateDouble(style.BoundaryWidthScale());
+    digest.AccumulateUnsigned8(std::to_underlying(style.SectionFillRule()));
+    digest.AccumulateInteger32(style.HatchIndex());
+    digest.AccumulateDouble(style.HatchScale());
+    digest.AccumulateDouble(style.HatchRotation());
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(style.HatchColor(false)));
+    digest.AccumulateInteger32(style.BoundaryLinetypeIndex());
+}
+
+auto accumulate_layer(ON_SHA1& digest, const ON_Layer& layer, const ON_UUID& viewport_id) -> void {
+    digest.AccumulateId(layer.Id());
+    digest.AccumulateBool(layer.IsVisible());
+    digest.AccumulateBool(layer.PerViewportIsVisible(viewport_id));
+    digest.AccumulateBool(layer.IsLocked());
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(layer.Color()));
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(layer.PerViewportColor(viewport_id)));
+    digest.AccumulateInteger32(layer.RenderMaterialIndex());
+    digest.AccumulateInteger32(layer.LinetypeIndex());
+    digest.AccumulateInteger32(layer.SectionStyleIndex());
+    const auto section_style = values::borrowed(layer.CustomSectionStyle());
+    digest.AccumulateBool(section_style.has_value());
+    std::ranges::for_each(section_style, [&digest](const ON_SectionStyle& style) { accumulate_section_style(digest, style); });
+}
+
+auto accumulate_object_state(ON_SHA1& digest, const CRhinoObject& object, const ON_UUID& viewport_id) -> void {
+    digest.AccumulateUnsigned32(object.RuntimeSerialNumber());
+    digest.AccumulateBool(object.IsDeleted());
+    digest.AccumulateBool(object.IsHidden());
+    digest.AccumulateBool(object.IsLocked());
+    digest.AccumulateInteger32(object.IsSelected(true));
+    digest.AccumulateInteger32(object.IsHighlighted(BOOL32{1}));
+    ON_SimpleArray<ON_COMPONENT_INDEX> components;
+    digest.AccumulateInteger32(object.GetSelectedSubObjects(components));
+    std::ranges::for_each(components, [&digest](const ON_COMPONENT_INDEX& component) {
+        digest.AccumulateInteger32(static_cast<std::int32_t>(component.m_type));
+        digest.AccumulateInteger32(component.m_index);
+    });
+    digest.AccumulateBool(object.PerViewportIsVisible(viewport_id));
+    const CRhinoObjectAttributes& attributes = object.Attributes();
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(attributes.m_color));
+    digest.AccumulateInteger32(static_cast<std::int32_t>(attributes.ColorSource()));
+    digest.AccumulateInteger32(attributes.m_layer_index);
+    digest.AccumulateInteger32(attributes.m_linetype_index);
+    digest.AccumulateInteger32(attributes.SectionStyleIndex());
+    const auto section_style = values::borrowed(attributes.CustomSectionStyle());
+    digest.AccumulateBool(section_style.has_value());
+    std::ranges::for_each(section_style, [&digest](const ON_SectionStyle& style) { accumulate_section_style(digest, style); });
+    const auto layer = values::borrowed(object.ObjectLayerPtr());
+    digest.AccumulateBool(layer.has_value());
+    std::ranges::for_each(layer, [&](const CRhinoLayer& held) { accumulate_layer(digest, held, viewport_id); });
+    const CRhinoMaterial& material = object.ObjectMaterial();
+    digest.AccumulateUnsigned32(material.m_material_sn);
+    digest.AccumulateId(material.RdkMaterialInstanceId());
+    digest.AccumulateInteger32(material.m_textures.Count());
+    std::ranges::for_each(material.m_textures, [&digest](const ON_Texture& texture) { digest.AccumulateSubHash(texture.ContentHash()); });
+}
+
+auto accumulate_light(ON_SHA1& digest, const CRhinoLight& entry, const ON_UUID& viewport_id) -> void {
+    digest.AccumulateUnsigned32(entry.RuntimeSerialNumber());
+    digest.AccumulateBool(entry.IsHidden());
+    digest.AccumulateBool(entry.IsLocked());
+    digest.AccumulateInteger32(entry.IsSelected(true));
+    digest.AccumulateBool(entry.PerViewportIsVisible(viewport_id));
+    ON_Light dynamic;
+    const ON_Light& light = entry.GetDynamicLightLocation(dynamic) ? dynamic : entry.Light();
+    digest.AccumulateId(light.m_light_id);
+    digest.AccumulateBool(light.IsEnabled());
+    digest.AccumulateInteger32(static_cast<std::int32_t>(light.Style()));
+    digest.AccumulateInteger32(static_cast<std::int32_t>(light.CoordinateSystem()));
+    digest.Accumulate3dPoint(light.Location());
+    digest.Accumulate3dVector(light.Direction());
+    digest.Accumulate3dVector(light.PerpindicularDirection());
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(light.Ambient()));
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(light.Diffuse()));
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(light.Specular()));
+    digest.AccumulateDouble(light.Intensity());
+    digest.AccumulateDouble(light.PowerWatts());
+    digest.AccumulateDouble(light.ShadowIntensity());
+    digest.AccumulateDouble(light.SpotAngleRadians());
+    digest.AccumulateDouble(light.SpotExponent());
+    digest.AccumulateDouble(light.HotSpot());
+    digest.Accumulate3dVector(light.Attenuation());
+    digest.Accumulate3dVector(light.Length());
+    light.IsPointLight() || light.IsSpotLight() ? digest.AccumulateDouble(light.Radius()) : digest.Accumulate3dVector(light.Width());
+}
+
+auto source_hash_of(const CRhinoViewport& source, unsigned int document) -> ON_SHA1_Hash {
+    ON_SHA1 digest;
+    const ON_UUID viewport_id = source.ViewportId();
+    const ON_3dmView& view = source.View();
+    digest.AccumulateUnsigned32(source.DocumentRuntimeSerialNumber());
+    digest.AccumulateId(viewport_id);
+    digest.AccumulateUnsigned32(source.ChangeCounter());
+    digest.AccumulateBool(source.FlatShade());
+    digest.AccumulateBool(source.SelectedShade());
+    digest.AccumulateId(view.m_display_mode_id);
+    digest.AccumulateBool(view.m_bShowConstructionGrid);
+    digest.AccumulateBool(view.m_bShowConstructionAxes);
+    digest.AccumulateBool(view.m_bShowConstructionZAxis);
+    digest.Accumulate3dPoint(view.m_cplane.m_plane.origin);
+    digest.Accumulate3dVector(view.m_cplane.m_plane.xaxis);
+    digest.Accumulate3dVector(view.m_cplane.m_plane.yaxis);
+    digest.AccumulateDouble(view.m_cplane.m_grid_spacing);
+    digest.AccumulateInteger32(view.m_cplane.m_grid_line_count);
+    digest.AccumulateInteger32(view.m_cplane.m_grid_thick_frequency);
+    digest.AccumulateBool(view.m_cplane.m_bDepthBuffer);
+    digest.AccumulateFileReference(view.m_wallpaper_image.m_image_file_reference);
+    digest.AccumulateBool(view.m_wallpaper_image.m_bGrayScale);
+    digest.AccumulateBool(view.m_wallpaper_image.m_bHidden);
+    digest.Accumulate3dPoint(view.m_trace_image.m_plane.origin);
+    digest.Accumulate3dVector(view.m_trace_image.m_plane.xaxis);
+    digest.Accumulate3dVector(view.m_trace_image.m_plane.yaxis);
+    digest.AccumulateDouble(view.m_trace_image.m_width);
+    digest.AccumulateDouble(view.m_trace_image.m_height);
+    digest.AccumulateFileReference(view.m_trace_image.m_image_file_reference);
+    digest.AccumulateBool(view.m_trace_image.m_bGrayScale);
+    digest.AccumulateBool(view.m_trace_image.m_bHidden);
+    digest.AccumulateBool(view.m_trace_image.m_bFiltered);
+    digest.AccumulateDouble(view.FocalBlurDistance());
+    digest.AccumulateDouble(view.FocalBlurAperture());
+    digest.AccumulateDouble(view.FocalBlurJitter());
+    digest.AccumulateUnsigned32(view.FocalBlurSampleCount());
+    digest.AccumulateUnsigned32(std::to_underlying(view.FocalBlurMode()));
+    digest.AccumulateInteger32(view.m_clipping_planes.Count());
+    std::ranges::for_each(view.m_clipping_planes, [&](const ON_ClippingPlaneInfo& info) {
+        accumulate_plane_equation(digest, info.m_plane_equation);
+        digest.AccumulateId(info.m_plane_id);
+        digest.AccumulateBool(info.m_bEnabled);
+        digest.AccumulateBool(info.DepthEnabled());
+        digest.AccumulateDouble(info.Depth());
+        const auto plane_object = values::borrowed(CRhinoClippingPlaneObject::Cast(CRhinoObject::FromId(document, info.m_plane_id)));
+        digest.AccumulateBool(plane_object.has_value());
+        std::ranges::for_each(plane_object, [&](const CRhinoClippingPlaneObject& clip_object) {
+            accumulate_object_state(digest, clip_object, viewport_id);
+            digest.AccumulateBool(clip_object.IsDynamicDisplayEnabled());
+            digest.AccumulateUnsigned32(clip_object.ClippingPlaneSurface().DataCRC(0U));
+            const ON_ClippingPlane clip = clip_object.ClippingPlane();
+            accumulate_plane_equation(digest, clip.m_plane.plane_equation);
+            digest.AccumulateBool(clip.m_bEnabled);
+            digest.AccumulateBool(clip.DepthEnabled());
+            digest.AccumulateDouble(clip.Depth());
+            digest.AccumulateBool(clip.ParticipationListsEnabled());
+            digest.AccumulateBool(clip.ClipParticipationListsAreExclusionLists());
+            const auto object_ids = values::borrowed(clip.ObjectClipParticipationList());
+            digest.AccumulateBool(object_ids.has_value());
+            std::ranges::for_each(object_ids, [&digest](const ON_UuidList& ids) {
+                const auto span = values::elements_of(ids.Array(), static_cast<std::size_t>(std::max(0, ids.Count()))).value_or(std::span<const ON_UUID>{});
+                digest.AccumulateUnsigned64(static_cast<ON__UINT64>(span.size()));
+                std::ranges::for_each(span, [&digest](const ON_UUID& id) { digest.AccumulateId(id); });
+            });
+            const auto layer_ids = values::borrowed(clip.LayerClipParticipationList());
+            digest.AccumulateBool(layer_ids.has_value());
+            std::ranges::for_each(layer_ids, [&digest](const ON_SimpleArray<int>& ids) {
+                digest.AccumulateInteger32(ids.Count());
+                std::ranges::for_each(ids, [&digest](int id) { digest.AccumulateInteger32(id); });
+            });
+        });
+    });
+    return digest.Hash();
+}
+
+auto environment_hash_of(const CRhinoDoc& document, const ON_UUID& viewport_id) -> ON_SHA1_Hash {
+    ON_SHA1 digest;
+    const CRhinoDocProperties& properties = document.Properties();
+    const CRhinoAnnotationSettingsEx annotations = properties.GetAnnotationSettings();
+    const ON_3dmRenderSettings& render = properties.RenderSettings();
+    const ON_Skylight& skylight = render.Skylight();
+    const ON_GroundPlane& ground = render.GroundPlane();
+    digest.AccumulateSubHash(properties.RenderMeshParameters().GeometrySettingsHash());
+    digest.AccumulateSubHash(properties.AnalysisMeshSettings().GeometrySettingsHash());
+    digest.AccumulateDouble(annotations.ModelSpaceTextScale());
+    digest.AccumulateDouble(annotations.ModelSpaceHatchScale());
+    digest.AccumulateBool(annotations.IsModelSpaceAnnotationScalingEnabled());
+    digest.AccumulateBool(annotations.IsLayoutSpaceAnnotationScalingEnabled());
+    digest.AccumulateBool(annotations.IsHatchScalingEnabled());
+    digest.AccumulateDouble(document.m_linetype_table.LinetypeScale());
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(render.m_ambient_light));
+    digest.AccumulateInteger32(render.m_background_style);
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(render.m_background_color));
+    digest.AccumulateUnsigned32(static_cast<unsigned int>(render.m_background_bottom_color));
+    digest.AccumulateString(render.m_background_bitmap_filename);
+    digest.AccumulateId(render.m_embedded_image_file_id);
+    digest.AccumulateBool(render.m_bUseHiddenLights);
+    digest.AccumulateBool(render.m_bDepthCue);
+    digest.AccumulateBool(render.m_bFlatShade);
+    digest.AccumulateBool(render.m_bRenderBackfaces);
+    digest.AccumulateBool(render.m_bRenderPoints);
+    digest.AccumulateBool(render.m_bRenderCurves);
+    digest.AccumulateBool(render.m_bRenderIsoparams);
+    digest.AccumulateBool(render.m_bRenderMeshEdges);
+    digest.AccumulateBool(render.m_bRenderAnnotation);
+    digest.AccumulateBool(render.m_bScaleBackgroundToFit);
+    digest.AccumulateBool(render.m_bTransparentBackground);
+    digest.AccumulateInteger32(render.m_antialias_style);
+    digest.AccumulateInteger32(render.m_shadowmap_style);
+    digest.AccumulateInteger32(render.m_shadowmap_width);
+    digest.AccumulateInteger32(render.m_shadowmap_height);
+    digest.AccumulateDouble(render.m_shadowmap_offset);
+    digest.AccumulateBool(render.m_bUsesAmbientAttr);
+    digest.AccumulateBool(render.m_bUsesBackgroundAttr);
+    digest.AccumulateBool(render.m_bUsesBackfaceAttr);
+    digest.AccumulateBool(render.m_bUsesPointsAttr);
+    digest.AccumulateBool(render.m_bUsesCurvesAttr);
+    digest.AccumulateBool(render.m_bUsesIsoparmsAttr);
+    digest.AccumulateBool(render.m_bUsesMeshEdgesAttr);
+    digest.AccumulateBool(render.m_bUsesAnnotationAttr);
+    digest.AccumulateBool(render.m_bUsesHiddenLightsAttr);
+    digest.AccumulateUnsigned32(render.Sun().DataCRC(0U));
+    digest.AccumulateUnsigned32(render.LinearWorkflow().DataCRC(0U));
+    digest.AccumulateUnsigned32(render.Dithering().DataCRC(0U));
+    digest.AccumulateBool(skylight.Enabled());
+    digest.AccumulateDouble(skylight.ShadowIntensity());
+    digest.AccumulateBool(ground.Enabled());
+    digest.AccumulateBool(ground.ShowUnderside());
+    digest.AccumulateDouble(ground.Altitude());
+    digest.AccumulateBool(ground.AutoAltitude());
+    digest.AccumulateBool(ground.ShadowOnly());
+    digest.AccumulateId(ground.MaterialInstanceId());
+    digest.Accumulate2dVector(ground.TextureOffset());
+    digest.AccumulateBool(ground.TextureOffsetLocked());
+    digest.Accumulate2dVector(ground.TextureSize());
+    digest.AccumulateBool(ground.TextureSizeLocked());
+    digest.AccumulateDouble(ground.TextureRotation());
+    constexpr std::array usages{ON_3dmRenderSettings::EnvironmentUsage::Background, ON_3dmRenderSettings::EnvironmentUsage::Reflection, ON_3dmRenderSettings::EnvironmentUsage::Skylighting};
+    std::ranges::for_each(usages, [&](ON_3dmRenderSettings::EnvironmentUsage usage) {
+        digest.AccumulateBool(render.RenderEnvironmentOverride(usage));
+        digest.AccumulateId(render.RenderEnvironmentId(usage, ON_3dmRenderSettings::EnvironmentPurpose::ForRendering));
+    });
+    std::ranges::for_each(values::live_rows<&CRhinoLightTable::LightCount>(document.m_light_table), [&](const CRhinoLight& entry) { accumulate_light(digest, entry, viewport_id); });
+    return digest.Hash();
+}
+
 auto bind_bytes(id<MTLRenderCommandEncoder> encoder, Stage stage, std::span<const std::byte> bytes, NSUInteger index) -> bool {
     const auto attach_inline = [&] {
         switch (stage) {
@@ -149,29 +406,110 @@ auto bind_bytes(id<MTLRenderCommandEncoder> encoder, Stage stage, std::span<cons
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Capture {
+    struct Staging {
+        id<MTLBuffer> buffer{};
+        std::uint64_t ticket{};
+    };
+
+    struct Shot {
+        std::shared_ptr<const CDisplayPipelineAttributes> display{};
+        std::shared_ptr<const ON_PostEffects> post_effects{};
+        std::shared_ptr<const CRhinoAppAppearanceSettings> appearance{};
+        std::vector<ON_3dmObjectAttributes> object_attributes{};
+        std::vector<ON_Material> object_materials{};
+        ON_3dmUnitsAndTolerances model_units{};
+        ON_3dmUnitsAndTolerances page_units{};
+        CRhinoAppGridSettings grid{};
+        std::optional<ON_PlaneEquation> section{};
+        ON_SHA1_Hash projection{};
+        ON_SHA1_Hash source{};
+        ON_SHA1_Hash environment{};
+        ON_SHA1_Hash objects{};
+    };
+
+    struct Slot {
+        std::variant<std::monostate, rhino_handle, Shot> shown{};
+        id<MTLTexture> texture{};
+        unsigned int frame{};
+    };
+
     std::unique_ptr<CRhinoViewport> port{};
     std::unique_ptr<CRhinoDisplayPipeline> pipeline{};
     std::unique_ptr<CRhinoDib> bitmap{};
-    id<MTLTexture> texture{};
-    rhino_handle image{};
-    ON_SHA1_Hash projection{};
-    std::uint64_t definition{};
-    unsigned int changes{};
-    unsigned int frame{};
+    id<MTLSharedEvent> transferred{};
+    std::uint64_t next_ticket{};
+    std::vector<Staging> staging{};
+    std::vector<Slot> slots{};
 
-    auto upload(id<MTLDevice> device, MTLPixelFormat format, int width, int height, NSUInteger stride, std::span<const std::byte> bytes) -> id<MTLTexture> {
-        MTLTextureDescriptor* const description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
-                                                                                                     width:static_cast<NSUInteger>(width)
-                                                                                                    height:static_cast<NSUInteger>(height)
-                                                                                                 mipmapped:NO];
-        description.storageMode = MTLStorageModeShared;
-        description.usage = MTLTextureUsageShaderRead;
-        texture = [device newTextureWithDescriptor:description];
-        [texture replaceRegion:MTLRegionMake2D(0U, 0U, description.width, description.height) mipmapLevel:0U withBytes:bytes.data() bytesPerRow:stride];
-        return texture;
+    auto slot_at(std::uint32_t run, std::uint32_t copies) -> Slot& {
+        slots.resize(std::max<std::size_t>(copies, std::size_t{run} + 1U));
+        return slots[run];
     }
 
-    auto pixels(id<MTLDevice> device, const viewport::Bitmap& picture, rhino_handle handle) -> id<MTLTexture> {
+    auto upload(Slot& slot, CRhinoDisplayPipeline& target, MTLPixelFormat format, int width, int height, NSUInteger stride, std::span<const std::byte> bytes) -> id<MTLTexture> {
+        const id<MTLDevice> device = target.GetMetalDevice();
+        const id<MTLCommandQueue> queue = target.GetMetalCommandQueue();
+        const auto run = [&] -> id<MTLTexture> {
+            const auto columns = static_cast<NSUInteger>(width);
+            const auto rows = static_cast<NSUInteger>(height);
+            const auto size = static_cast<std::size_t>(stride) * static_cast<std::size_t>(rows);
+            const auto reset_device = [&] {
+                staging.clear();
+                next_ticket = 0U;
+                transferred = [device newSharedEvent];
+                return transferred != nil;
+            };
+            const bool tracked = (transferred != nil && transferred.device == device) || reset_device();
+            const auto allocate_texture = [&] {
+                MTLTextureDescriptor* const description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:columns height:rows mipmapped:NO];
+                description.storageMode = MTLStorageModePrivate;
+                description.usage = MTLTextureUsageShaderRead;
+                slot.texture = [device newTextureWithDescriptor:description];
+                return slot.texture != nil;
+            };
+            const bool textured =
+                (slot.texture != nil && slot.texture.device == device && slot.texture.pixelFormat == format && slot.texture.width == columns && slot.texture.height == rows) || allocate_texture();
+            const auto transfer = [&] -> id<MTLTexture> {
+                const std::uint64_t done = transferred.signaledValue;
+                const auto idle = std::ranges::find_if(staging, [done](const Staging& entry) { return entry.ticket <= done; });
+                Staging& stage = idle != staging.end() ? *idle : staging.emplace_back();
+                const auto grow = [&] {
+                    stage.buffer = [device newBufferWithLength:static_cast<NSUInteger>(size) options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
+                    return stage.buffer != nil;
+                };
+                const bool buffered = (stage.buffer != nil && stage.buffer.device == device && stage.buffer.length >= size) || grow();
+                const auto blit = [&](std::span<std::byte> destination) -> id<MTLTexture> {
+                    const id<MTLCommandBuffer> command = [queue commandBuffer];
+                    const id<MTLBlitCommandEncoder> copy = command != nil ? [command blitCommandEncoder] : nil;
+                    const auto commit = [&] -> id<MTLTexture> {
+                        std::ranges::copy(bytes.first(size), destination.begin());
+                        [copy copyFromBuffer:stage.buffer
+                                   sourceOffset:0U
+                              sourceBytesPerRow:stride
+                            sourceBytesPerImage:static_cast<NSUInteger>(size)
+                                     sourceSize:MTLSizeMake(columns, rows, 1U)
+                                      toTexture:slot.texture
+                               destinationSlice:0U
+                               destinationLevel:0U
+                              destinationOrigin:MTLOriginMake(0U, 0U, 0U)];
+                        [copy endEncoding];
+                        const std::uint64_t ticket = ++next_ticket;
+                        stage.ticket = ticket;
+                        [command encodeSignalEvent:transferred value:ticket];
+                        [command commit];
+                        return slot.texture;
+                    };
+                    return copy != nil ? commit() : nil;
+                };
+                return buffered ? values::elements_of(static_cast<std::byte*>(stage.buffer.contents), size).transform(blit).value_or(nil) : nil;
+            };
+            return tracked && textured ? transfer() : nil;
+        };
+        return device != nil && queue != nil && width > 0 && height > 0 && stride > 0U && stride <= bytes.size() / static_cast<std::size_t>(height) ? run() : nil;
+    }
+
+    auto pixels(CRhinoDisplayPipeline& target, const viewport::Bitmap& picture, rhino_handle handle, std::uint32_t run, std::uint32_t copies) -> id<MTLTexture> {
+        Slot& slot = slot_at(run, copies);
         const auto format = [](CRhinoDisplayEngine::PixelFormat layout) static {
             switch (layout) {
             case CRhinoDisplayEngine::PixelFormat::RGBA32F:
@@ -184,19 +522,27 @@ struct Capture {
                 return MTLPixelFormatBGRA8Unorm;
             }
         };
-        const auto load = [&] {
-            image = handle;
-            return upload(device, format(picture.format), picture.width, picture.height, static_cast<NSUInteger>(picture.row_stride), picture.pixels);
+        const auto load = [&] -> id<MTLTexture> {
+            const id<MTLTexture> uploaded = upload(slot, target, format(picture.format), picture.width, picture.height, static_cast<NSUInteger>(picture.row_stride), picture.pixels);
+            const auto record = [&] {
+                slot.shown = handle;
+                return uploaded;
+            };
+            return uploaded != nil ? record() : nil;
         };
-        return image == handle && texture.device == device ? texture : load();
+        const bool matched =
+            slot.shown.visit(values::Overloaded{[handle](rhino_handle held) { return held == handle; }, [](const values::One_of<std::monostate, Shot> auto&) static { return false; }});
+        return matched && slot.texture != nil && slot.texture.device == target.GetMetalDevice() ? slot.texture : load();
     }
 
-    auto model(const Reader& reader, const rhino_inset& inset, CRhinoDisplayPipeline& parent, const ON_3dPoint& center, double scale, int side) -> id<MTLTexture> {
+    auto model(const Reader& reader, const rhino_inset& inset, CRhinoDisplayPipeline& parent, const ON_3dPoint& center, double scale, int side, std::uint32_t run, std::uint32_t copies)
+        -> id<MTLTexture> {
+        Slot& slot = slot_at(run, copies);
         const auto target = std::bit_cast<ON_UUID>(inset.viewport);
         const CRhinoViewport* const source = ON_UuidIsNil(target) ? parent.GetRhinoVP() : CRhinoViewport::FromViewportId(target);
         const auto& current = reader.evaluation().frame;
         const bool available =
-            source != nullptr && current && current->view.viewport && current->view.document && source->DocumentRuntimeSerialNumber() == current->view.document->RuntimeSerialNumber();
+            side > 0 && source != nullptr && current && current->view.viewport && current->view.document && source->DocumentRuntimeSerialNumber() == current->view.document->RuntimeSerialNumber();
         const auto framed = [&] -> std::optional<ON_Viewport> {
             ON_Viewport camera = ON_UuidIsNil(target) ? *current->view.viewport : source->VP();
             const ON_3dVector offset = center - camera.CameraLocation();
@@ -215,68 +561,114 @@ struct Capture {
                        ? std::optional{camera}
                        : std::nullopt;
         };
+        const auto sectioned = [&] -> std::optional<ON_PlaneEquation> {
+            const auto points = places_of(reader, inset.section);
+            ON_PlaneEquation equation = ON_PlaneEquation::CreateFromPointAndNormal(points.front(), ON_3dVector{points.back()});
+            const ON_PlaneEquation unit = equation.Transform(parent.ModelTransform()) ? equation.UnitizedPlaneEquation() : ON_PlaneEquation::NanPlaneEquation;
+            return unit.IsSet() ? std::optional{unit} : std::nullopt;
+        };
+        const bool cut = inset.section.count != 0U;
+        const auto section = cut ? sectioned() : std::nullopt;
         const auto render = [&](const ON_Viewport& camera) -> id<MTLTexture> {
             const auto mode = std::bit_cast<ON_UUID>(inset.mode);
             const ON_UUID display = ON_UuidIsNil(mode) && !ON_UuidIsNil(target) ? source->View().m_display_mode_id : mode;
             const auto* const attributes = ON_UuidIsNil(display) ? parent.DisplayAttrs() : CRhinoDisplayAttrsMgr::FindDisplayAttrs(display);
-            const auto hash = camera.ViewProjectionContentHash();
+            const CRhinoDoc& document = *current->view.document;
+            const unsigned int document_serial = document.RuntimeSerialNumber();
+            const ON_UUID viewport_id = source->ViewportId();
+            const CRhinoViewport* const host = parent.GetRhinoVP();
+            const bool same_viewport = host != nullptr && viewport_id == host->ViewportId();
             const bool same = pipeline && pipeline->ClonedFrom() == parent.RuntimeSerialNumber();
             const auto* const channel = parent.ChannelAttrs();
-            const bool fresh = same && texture.device == parent.GetMetalDevice() && image == rhino_handle{} && projection == hash && definition == reader.list().defined
-                               && changes == source->ChangeCounter() && (frame == current->serial || (channel && !channel->m_bFramebufferCleared));
-            const auto draw = [&](const ObjectArray& objects) -> id<MTLTexture> {
-                CRhinoViewport& destination = port ? *port : *(port = std::make_unique<CRhinoViewport>());
-                destination.CopyFrom(*source, false, true);
-                const auto sectioned = [&] {
-                    const auto points = places_of(reader, inset.section);
-                    ON_Plane plane{points.front(), ON_3dVector{points.back()}};
-                    const auto clipped = [&] {
+            const bool regenerated = slot.frame != current->serial && (!same_viewport || channel == nullptr || channel->m_bFramebufferCleared);
+            const auto capture = [&](const auto& found) -> std::expected<id<MTLTexture>, values::Rhino_error> {
+                const CRhinoDocProperties& properties = document.Properties();
+                const ON_3dmRenderSettings& render_settings = properties.RenderSettings();
+                const CRhinoAppSettings& app_settings = RhinoApp().AppSettings();
+                const ON_SHA1_Hash projection = camera.ViewProjectionContentHash();
+                const ON_SHA1_Hash source_hash = source_hash_of(*source, document_serial);
+                const ON_SHA1_Hash environment_hash = environment_hash_of(document, viewport_id);
+                ON_SHA1 drawn;
+                std::ranges::for_each(found, [&](const CRhinoObject& object) { accumulate_object_state(drawn, object, viewport_id); });
+                const ON_SHA1_Hash objects_hash = drawn.Hash();
+                const auto object_attributes_of = [](const CRhinoObject& object) static -> const ON_3dmObjectAttributes& { return object.Attributes(); };
+                const auto object_material_of = [](const CRhinoObject& object) static -> const ON_Material& { return object.ObjectMaterial(); };
+                const auto matches = [&](const Shot& held) {
+                    return held.projection == projection && held.source == source_hash && held.environment == environment_hash && held.objects == objects_hash && held.section == section
+                           && held.display != nullptr && *held.display == *attributes && held.model_units == properties.ModelUnitsAndTolerances()
+                           && held.page_units == properties.PageUnitsAndTolerances() && held.post_effects != nullptr && *held.post_effects == render_settings.PostEffects()
+                           && held.grid == app_settings.GridSettings() && held.appearance != nullptr && *held.appearance == app_settings.AppearanceSettings()
+                           && std::ranges::equal(held.object_attributes, found, std::equal_to{}, std::identity{}, object_attributes_of)
+                           && std::ranges::equal(held.object_materials, found, std::equal_to{}, std::identity{}, object_material_of);
+                };
+                const auto matched = [&] {
+                    return slot.shown.visit(values::Overloaded{[&](const Shot& held) { return matches(held); }, [](const values::One_of<std::monostate, rhino_handle> auto&) static { return false; }});
+                };
+                const bool fresh = same && !regenerated && slot.texture != nil && slot.texture.device == parent.GetMetalDevice() && matched();
+                const auto build_shot = [&] {
+                    return Shot{
+                        .display = std::make_shared<const CDisplayPipelineAttributes>(*attributes),
+                        .post_effects = std::make_shared<const ON_PostEffects>(render_settings.PostEffects()),
+                        .appearance = std::make_shared<const CRhinoAppAppearanceSettings>(app_settings.AppearanceSettings()),
+                        .object_attributes = found | std::views::transform(object_attributes_of) | std::ranges::to<std::vector>(),
+                        .object_materials = found | std::views::transform(object_material_of) | std::ranges::to<std::vector>(),
+                        .model_units = properties.ModelUnitsAndTolerances(),
+                        .page_units = properties.PageUnitsAndTolerances(),
+                        .grid = app_settings.GridSettings(),
+                        .section = section,
+                        .projection = projection,
+                        .source = source_hash,
+                        .environment = environment_hash,
+                        .objects = objects_hash
+                    };
+                };
+                const auto draw = [&](const ObjectArray& objects) -> id<MTLTexture> {
+                    CRhinoViewport& destination = port ? *port : *(port = std::make_unique<CRhinoViewport>());
+                    destination.CopyFrom(*source, false, true);
+                    std::ranges::for_each(section, [&destination](const ON_PlaneEquation& equation) {
                         ON_ClippingPlaneInfo clip;
-                        clip.m_plane_equation = plane.plane_equation;
+                        clip.m_plane_equation = equation;
                         clip.m_plane_id = destination.ViewportId();
                         clip.m_bEnabled = true;
-                        ON_3dmView section = destination.View();
-                        section.m_clipping_planes.Append(clip);
-                        destination.SetView(section);
-                        return true;
+                        ON_3dmView view = destination.View();
+                        view.m_clipping_planes.Append(clip);
+                        destination.SetView(view);
+                    });
+                    const auto raster = [&] -> id<MTLTexture> {
+                        auto* const copy = same ? pipeline.get() : (pipeline = std::unique_ptr<CRhinoDisplayPipeline>{parent.ClonePipeline(destination)}).get();
+                        CRhinoDib& buffer = bitmap && bitmap->Width() == side && bitmap->Height() == side ? *bitmap : *(bitmap = std::make_unique<CRhinoDib>(side, side, 32));
+                        CDisplayPipelineAttributes style{*attributes};
+                        style.m_bDisableConduits = true;
+                        const auto sample = [&](CRhinoDisplayPipeline& cloned) {
+                            cloned.SetCustomDrawList(objects);
+                            const auto restore = boost::scope::make_scope_exit([&cloned] noexcept { values::contain([&cloned] { cloned.SetCustomDrawList(ObjectArray{}); }); });
+                            return values::require(cloned.DrawToDib(buffer, side, side, style), values::Rhino_error::failed).and_then([&] {
+                                return values::elements_of(buffer.FindDIBBits(CRhinoDib::ComponentOrders::BGRA), std::size_t{buffer.ScanWidth()} * static_cast<std::size_t>(side));
+                            });
+                        };
+                        const auto store = [&](std::span<const BYTE> bytes) -> id<MTLTexture> {
+                            const id<MTLTexture> uploaded = upload(slot, parent, MTLPixelFormatBGRA8Unorm, side, side, buffer.ScanWidth(), std::as_bytes(bytes));
+                            const auto record = [&] {
+                                slot.shown = build_shot();
+                                slot.frame = current->serial;
+                                return uploaded;
+                            };
+                            return uploaded != nil ? record() : nil;
+                        };
+                        return values::present(copy, values::Rhino_error::missing).and_then(sample).transform(store).value_or(nil);
                     };
-                    return plane.Transform(parent.ModelTransform()) && plane.IsValid() && clipped();
+                    return destination.SetVP(camera, BOOL32{1}, BOOL32{0}) ? raster() : nil;
                 };
-                const auto raster = [&] -> id<MTLTexture> {
-                    auto* const copy = same ? pipeline.get() : (pipeline = std::unique_ptr<CRhinoDisplayPipeline>{parent.ClonePipeline(destination)}).get();
-                    CRhinoDib& buffer = bitmap && bitmap->Width() == side ? *bitmap : *(bitmap = std::make_unique<CRhinoDib>(side, side, 32));
-                    CDisplayPipelineAttributes style{*attributes};
-                    style.m_bDisableConduits = true;
-                    const auto sample = [&](CRhinoDisplayPipeline& cloned) {
-                        cloned.SetCustomDrawList(objects);
-                        const auto restore = boost::scope::make_scope_exit([&cloned] noexcept { values::contain([&cloned] { cloned.SetCustomDrawList(ObjectArray{}); }); });
-                        return values::require(cloned.DrawToDib(buffer, side, side, style), values::Rhino_error::failed).and_then([&] {
-                            return values::elements_of(buffer.FindDIBBits(CRhinoDib::ComponentOrders::BGRA), std::size_t{buffer.ScanWidth()} * static_cast<std::size_t>(side));
-                        });
-                    };
-                    const auto store = [&](std::span<const BYTE> bytes) {
-                        image = {};
-                        projection = hash;
-                        definition = reader.list().defined;
-                        changes = source->ChangeCounter();
-                        frame = current->serial;
-                        return upload(parent.GetMetalDevice(), MTLPixelFormatBGRA8Unorm, side, side, buffer.ScanWidth(), std::as_bytes(bytes));
-                    };
-                    return values::present(copy, values::Rhino_error::missing).and_then(sample).transform(store).value_or(nil);
-                };
-                return (inset.section.count == 0U || sectioned()) && destination.SetVP(camera, BOOL32{1}, BOOL32{0}) ? raster() : nil;
+                return fresh ? std::expected<id<MTLTexture>, values::Rhino_error>{slot.texture}
+                             : values::simple_array_of(found, [](const CRhinoObject& object) -> const CRhinoObject* { return &object; }).transform(draw);
             };
-            const auto capture = [&] {
-                const unsigned int document = source->DocumentRuntimeSerialNumber();
-                return values::traverse(
-                    slice(reader.rows().objects, inset.objects), [document](ON_UUID object) { return values::present(CRhinoObject::FromId(document, object), values::Rhino_error::missing); })
-                    .and_then([](const auto& found) { return values::simple_array_of(found, [](const CRhinoObject& object) -> const CRhinoObject* { return &object; }); })
-                    .transform(draw)
-                    .value_or(nil);
-            };
-            return !attributes ? nil : fresh ? texture : capture();
+            return attributes == nullptr ? nil
+                                         : values::traverse(slice(reader.rows().objects, inset.objects),
+                                               [document_serial](ON_UUID object) { return values::present(CRhinoObject::FromId(document_serial, object), values::Rhino_error::missing); })
+                                               .and_then(capture)
+                                               .value_or(nil);
         };
-        return available ? framed().transform(render).value_or(nil) : nil;
+        return available && (!cut || section) ? framed().transform(render).value_or(nil) : nil;
     }
 };
 
@@ -324,7 +716,7 @@ struct Render_pass {
     id<MTLDepthStencilState> depth;
     rhino_frame frame;
 
-    auto bound(id<MTLFunction> vertex, id<MTLFunction> fragment, MTLBlendFactor destination, id<MTLDepthStencilState> depth) const -> std::optional<id<MTLRenderCommandEncoder>> {
+    auto bound(id<MTLFunction> vertex, id<MTLFunction> fragment, MTLBlendFactor destination, id<MTLDepthStencilState> depth_test) const -> std::optional<id<MTLRenderCommandEncoder>> {
         const auto resolve = [&] -> std::optional<id<MTLRenderCommandEncoder>> {
             const Pipeline_format format{
                 .raster_sample_count = frame.raster_sample_count,
@@ -358,13 +750,13 @@ struct Render_pass {
             const id<MTLRenderPipelineState> program = found != entries.end() ? found->state : build_state();
             const auto activate = [&] -> std::optional<id<MTLRenderCommandEncoder>> {
                 [encoder setRenderPipelineState:program];
-                [encoder setDepthStencilState:depth];
+                [encoder setDepthStencilState:depth_test];
                 [encoder setCullMode:MTLCullModeNone];
                 return encoder;
             };
             return program != nil ? activate() : std::nullopt;
         };
-        return vertex != nil && fragment != nil && depth != nil && fragment.device == device ? resolve() : std::nullopt;
+        return vertex != nil && fragment != nil && depth_test != nil && fragment.device == device ? resolve() : std::nullopt;
     }
 };
 
@@ -430,20 +822,21 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, c
                               : std::nullopt;
     const auto active = progress.and_then([](float elapsed) { return elapsed < 1.0F ? std::optional{elapsed} : std::nullopt; });
     std::ranges::for_each(active, [&](float elapsed) {
-        const ON_2dPoint origin{view.device * pipeline.ModelTransform() * place_of(reader, burst.at)};
-        const simd_float2 center = screen_of(view, origin);
-        const double radius = std::max(look.extent, look.width) * look.dpi;
-        const simd_float2 extent = screen_of(view, origin + ON_2dVector{radius, -radius}) - center;
-        const Burst_uniforms uniforms{.center = center, .extent = extent, .seed = burst.seed, .progress = elapsed, .weight = static_cast<float>(look.dpi)};
-        const simd_float4 color = rgba(with_opacity(look.stroke, look.opacity * (1.0 - double{elapsed})));
-        const auto ready = render_pass_of(state, pipeline).and_then([](const Render_pass& pass) {
-            const Shaders& shaders = pass.shaders.get();
-            return pass.bound(shaders.scatter, shaders.dust, MTLBlendFactorOneMinusSourceAlpha, shaders.depth_always);
-        });
-        std::ranges::for_each(ready, [&](id<MTLRenderCommandEncoder> encoder) {
-            [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
-            [encoder setFragmentBytes:&color length:sizeof(color) atIndex:0U];
-            [encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:0U vertexCount:burst.count];
+        std::ranges::for_each(screen_point(view.device, pipeline.ModelTransform() * place_of(reader, burst.at)), [&](const ON_2dPoint& origin) {
+            const simd_float2 center = screen_of(view, origin);
+            const double radius = std::max(look.extent, look.width) * look.dpi;
+            const simd_float2 extent = screen_of(view, origin + ON_2dVector{radius, -radius}) - center;
+            const Burst_uniforms uniforms{.center = center, .extent = extent, .seed = burst.seed, .progress = elapsed, .weight = static_cast<float>(look.dpi)};
+            const simd_float4 color = rgba(with_opacity(look.stroke, look.opacity * (1.0 - double{elapsed})));
+            const auto ready = render_pass_of(state, pipeline).and_then([](const Render_pass& pass) {
+                const Shaders& shaders = pass.shaders.get();
+                return pass.bound(shaders.scatter, shaders.dust, MTLBlendFactorOneMinusSourceAlpha, shaders.depth_always);
+            });
+            std::ranges::for_each(ready, [&](id<MTLRenderCommandEncoder> encoder) {
+                [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
+                [encoder setFragmentBytes:&color length:sizeof(color) atIndex:0U];
+                [encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:0U vertexCount:burst.count];
+            });
         });
     });
 }
@@ -473,8 +866,8 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
     const double scale = measured ? pixels * candidate.zoom : 0.0;
     const id<MTLTexture> image = !active                           ? nil
                                  : inset.texture != nullptr        ? (__bridge id<MTLTexture>)inset.texture
-                                 : picture                         ? captured().pixels(device, *picture, inset.image)
-                                 : ON_IsValidPositiveNumber(scale) ? captured().model(reader, inset, pipeline, center, scale, ON_Round(2.0 * radius))
+                                 : picture                         ? captured().pixels(pipeline, *picture, inset.image, candidate.run, reader.placement().copies)
+                                 : ON_IsValidPositiveNumber(scale) ? captured().model(reader, inset, pipeline, center, scale, ON_Round(2.0 * radius), candidate.run, reader.placement().copies)
                                                                    : nil;
     const auto show = [&](id<MTLTexture> surface) {
         const bool flipped = model || (picture && picture->bottom_up);
@@ -549,7 +942,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
         };
         ready && model && look.font_size > 0.0 ? label_scale(length) : skip();
     };
-    active&& image.device == device ? show(image) : skip();
+    active&& image != nil&& image.device == device ? show(image) : skip();
 }
 
 auto draw_stroke(Scene& state,
@@ -609,12 +1002,12 @@ auto draw_stroke(Scene& state,
             std::vector<Stroke_vertex> vertices;
             vertices.reserve(6U * lines.size());
             const double peak = double{style.taper_position} * total_screen;
-            std::ranges::for_each(stations | std::views::pairwise | std::views::filter([](const auto& pair) {
-                const auto& [start, finish] = pair;
+            std::ranges::for_each(stations | std::views::pairwise | std::views::filter([](const auto& segment) {
+                const auto& [start, finish] = segment;
                 return finish.distance > start.distance && start.clip.w > 0.0F && finish.clip.w > 0.0F;
             }),
-                [&](const auto& pair) {
-                    const auto& [start, finish] = pair;
+                [&](const auto& segment) {
+                    const auto& [start, finish] = segment;
                     const ON_2dVector along = (finish.screen - start.screen) / (finish.distance - start.distance);
                     const auto edge = [&](const Station& station) {
                         const auto width = static_cast<float>(breadth(station.distance / total_screen) * look.dpi);

@@ -242,7 +242,7 @@ struct Primitive_cache {
     std::vector<Stroke> strokes{};
     std::optional<Text> text{};
     std::unique_ptr<ON_Hatch, std::default_delete<ON_Object>> fill{};
-    std::optional<Gradient> stroke_gradient{};
+    std::optional<Gradient> gradient{};
     std::unique_ptr<ON_HatchPattern> hatch{};
     std::unique_ptr<Solid> solid{};
     CRhinoCacheHandle filled{};
@@ -323,6 +323,22 @@ struct Refresh_key {
     Projection view;
 };
 
+struct Label_key {
+    std::uint64_t refreshes;
+    ON_Xform model;
+
+    auto operator==(const Label_key&) const -> bool = default;
+};
+
+struct Candidate_hash {
+    using is_avalanching = void;
+
+    static auto operator()(const Candidate_key& key) noexcept -> std::uint64_t {
+        return ankerl::unordered_dense::hash<std::tuple<std::uint64_t, std::uint64_t>>{}(
+            {(std::uint64_t{std::to_underlying(key.claim)} << 32U) | key.part, (std::uint64_t{key.primitive} << 32U) | key.run});
+    }
+};
+
 struct Evaluation {
     std::vector<Memo> memos;
     std::vector<double> stack;
@@ -333,7 +349,7 @@ struct Evaluation {
     std::vector<std::optional<Text>> readouts{};
     std::vector<Candidate> candidates{};
     std::vector<Cover> covers{};
-    ankerl::unordered_dense::map<std::uint64_t, std::uint32_t> chosen{};
+    ankerl::unordered_dense::map<Candidate_key, std::uint32_t, Candidate_hash> chosen{};
     std::vector<ON_3dPoint> points{};
     std::vector<double> components{};
     std::optional<Frame> frame{};
@@ -342,7 +358,7 @@ struct Evaluation {
     ON_Xform unproject{};
     Clock::time_point at{};
     std::optional<Refresh_key> refreshed{};
-    std::optional<std::uint64_t> labeled{};
+    std::optional<Label_key> labeled{};
     std::uint64_t refreshes{};
     std::uint64_t revision{};
     std::uint64_t sampled_revision{};
@@ -356,7 +372,8 @@ struct Evaluation {
     bool fading{};
 
     auto remember() -> void {
-        std::ranges::for_each(candidates, [this](const Candidate& held) { std::ranges::for_each(held.chosen, [&](std::uint32_t option) { chosen.insert_or_assign(text_key_of(held), option); }); });
+        std::ranges::for_each(
+            candidates, [this](const Candidate& held) { std::ranges::for_each(held.chosen, [&](std::uint32_t option) { chosen.insert_or_assign(candidate_key_of(held), option); }); });
         candidates.clear();
     }
 
@@ -473,7 +490,7 @@ inline constexpr auto pick_rank = [](const auto& pick) static noexcept { return 
 inline constexpr auto nearer = [](const auto& left, const auto& right) static noexcept { return right && (!left || pick_rank(*right) < pick_rank(*left)) ? right : left; };
 
 auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
-    auto candidates = std::views::transform(elements, std::move(sample));
+    auto candidates = std::views::transform(std::forward<decltype(elements)>(elements), std::move(sample));
     return std::ranges::fold_left(candidates, std::ranges::range_value_t<decltype(candidates)>{}, nearer);
 }
 

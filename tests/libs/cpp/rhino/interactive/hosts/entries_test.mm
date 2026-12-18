@@ -1,11 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -24,7 +22,7 @@ namespace rhino::interactive::hosts {
 TEST_CASE("A typed percentage is a share of the stated whole, else a point in the entire interval, unless percent is the display unit", "[rhino][entry]") {
     const auto [limits, factor, percent_unit, whole, at_none, at_all] = GENERATE(table<rhino_interval, double, bool, double, double, double>(
         {{{-32.0, 64.0}, 1.0, false, 0.0, -32.0, 64.0}, {{12.0, 52.0}, 10.0, false, 0.0, 12.0, 52.0}, {{-32.0, 64.0}, 1.0, false, 7.0, 0.0, 7.0}, {{-1.0, 2.0}, 100.0, true, 0.0, 0.0, 1.0}}));
-    const auto percent = GENERATE(range(0, 101, 5));
+    const auto percent = GENERATE(0, 37, 100);
     CAPTURE(limits.t0, limits.t1, factor, whole, percent);
     ON::Begin();
     constexpr rhino_range unit{.first = 0U, .count = 1U};

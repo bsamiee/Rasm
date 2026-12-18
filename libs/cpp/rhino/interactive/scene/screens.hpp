@@ -41,6 +41,8 @@ inline constexpr values::Correspondence point_styles{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto view_in(View view, const ON_Xform& model) -> View;
+
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
 
 auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board, std::span<const Cover> covers, const View& view) -> void;
@@ -49,7 +51,7 @@ auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhino
 
 auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, viewport::Displays& drawings, const Selection& selection, Clock::time_point now) -> void;
 
-auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, rhino_range rail = {}) -> Run;
+auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, bool railed = false) -> Run;
 
 inline auto dpi_of(const CRhinoDisplayPipeline& pipeline) -> double { return static_cast<double>(pipeline.DpiScale()); }
 
@@ -60,6 +62,10 @@ auto pixels_of(std::array<double, 4> edges) -> std::optional<ON_4iRect>;
 auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect;
 
 auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look) -> void;
+
+auto plate_of(const Run& run, const rhino_style& row, double dpi) -> ON_BoundingBox;
+
+auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint;
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor;
 

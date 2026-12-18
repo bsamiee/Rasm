@@ -40,11 +40,6 @@ enum class Scroll_phase : std::uint8_t { unphased, began, changed, ended, cancel
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Target {
-    rhino_handle list;
-    rhino_range parts;
-};
-
 struct Part {
     rhino_handle list;
     std::uint32_t part;
@@ -176,23 +171,16 @@ auto row_of(std::shared_ptr<scene::List> list, std::vector<Element> scene::Rows:
                                                                       : std::nullopt;
 }
 
-auto owns(const scene::Rows& rows, const Target& target, std::uint32_t part) -> bool;
-
-auto selection_of(const Target& target) -> scene::Selection;
-
 auto stops_of(const Overlay& overlay) -> std::vector<Part>;
 
-inline auto eligible(const scene::List& list, const Target& target, std::uint32_t part) -> bool {
-    return owns(*list.rows, target, part) && list.rows->parts[part].input.kind != rhino_input_kind_passive && scene::state_of(list, part, list.interaction) != rhino_style_state_disabled;
+inline auto eligible(const scene::List& list, std::uint32_t part) -> bool {
+    return part < list.rows->parts.size() && list.rows->parts[part].input.kind != rhino_input_kind_passive && !scene::is_disabled(list, part);
 }
 
-inline auto choices_of(const scene::List& list, const Target& target, std::uint32_t component) {
-    return scene::indices_of(target.parts) | std::views::filter([&list, target, component](std::uint32_t part) {
-        const auto choice = [&] {
-            const rhino_input& input = list.rows->parts[part].input;
-            return input.kind == rhino_input_kind_choose && input.component == component;
-        };
-        return eligible(list, target, part) && choice();
+inline auto choices_of(const scene::List& list, std::uint32_t component) {
+    return scene::indices_of(list.rows->parts) | std::views::filter([&list, component](std::uint32_t part) {
+        const rhino_input& input = list.rows->parts[part].input;
+        return input.kind == rhino_input_kind_choose && input.component == component && !scene::is_disabled(list, part);
     });
 }
 
@@ -215,9 +203,9 @@ auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int fl
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> std::optional<Scroll_phase>;
 
-auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Activate keyed) -> std::optional<Key_action>;
+auto key_action_of(const scene::List& list, std::uint32_t part, Activate keyed) -> std::optional<Key_action>;
 
-auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Adjust keyed) -> std::optional<Key_action>;
+auto key_action_of(const scene::List& list, std::uint32_t part, Adjust keyed) -> std::optional<Key_action>;
 
 auto announce(const ON_wString& text) -> void;
 

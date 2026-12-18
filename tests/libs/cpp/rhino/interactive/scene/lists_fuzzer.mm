@@ -87,6 +87,7 @@ constexpr auto parse = [](this const auto& self, std::span<const Token> tokens) 
         case Token::unknown:
             return std::nullopt;
         }
+        __builtin_verbose_trap("display list fuzzer", "unknown token");
     });
 };
 

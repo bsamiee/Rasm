@@ -17,7 +17,7 @@ namespace rhino::interactive::scene {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A ramp follows an open rail while a closed path keeps its gradient inside the outline", "[rhino][display]") {
+TEST_CASE("A fill gradient reaches the strokes of every outline and also grades the hatch of a closed one", "[rhino][display]") {
     const auto [kind, degree, closed] = GENERATE(table<rhino_primitive_kind, int, bool>(
         {{rhino_primitive_kind_geometry, 1, false},
             {rhino_primitive_kind_path, 1, false},
@@ -62,23 +62,47 @@ TEST_CASE("A ramp follows an open rail while a closed path keeps its gradient in
     evaluation.built.resize(list.rows->primitives.size());
     const auto& built = build(Reader{list, evaluation, 0U}, 0U);
     REQUIRE(built.strokes.size() == 1U);
-    CHECK(built.stroke_gradient.has_value() == !closed);
-    std::ranges::for_each(built.stroke_gradient, [&](const auto& ramp) {
-        CHECK(ramp.type == type);
-        CHECK_THAT(ramp.repeat, Catch::Matchers::WithinAbs(2.5, ON_ZERO_TOLERANCE));
-        const auto& curve = *built.strokes.front().curve;
-        CHECK_THAT(ramp.from.DistanceTo(curve.PointAtStart()), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
-        CHECK_THAT(ramp.to.DistanceTo(curve.PointAtEnd()), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
-        REQUIRE(ramp.stops.Count() == 2);
-        const std::array expected{ON_Color{0, 32, 64, 0}, ON_Color{255, 128, 0, 191}};
-        std::ranges::for_each(std::views::enumerate(expected), [&](const auto& item) {
-            const auto& [index, color] = item;
-            const auto& stop = ramp.stops[static_cast<int>(index)];
-            CHECK(stop.m_color == color);
-            CHECK_THAT(stop.m_position, Catch::Matchers::WithinAbs(static_cast<double>(index), ON_ZERO_TOLERANCE));
-        });
+    REQUIRE(built.gradient.has_value());
+    const auto& ramp = *built.gradient;
+    CHECK(ramp.type == type);
+    CHECK_THAT(ramp.repeat, Catch::Matchers::WithinAbs(2.5, ON_ZERO_TOLERANCE));
+    CHECK_THAT(ramp.from.DistanceTo(ON_3dPoint{-2.0, 0.0, 0.0}), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
+    CHECK_THAT(ramp.to.DistanceTo(ON_3dPoint{4.0, 0.0, 0.0}), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
+    REQUIRE(ramp.stops.Count() == 2);
+    const std::array expected{ON_Color{0, 32, 64, 0}, ON_Color{255, 128, 0, 191}};
+    std::ranges::for_each(std::views::enumerate(expected), [&](const auto& item) {
+        const auto& [index, color] = item;
+        const auto& stop = ramp.stops[static_cast<int>(index)];
+        CHECK(stop.m_color == color);
+        CHECK_THAT(stop.m_position, Catch::Matchers::WithinAbs(static_cast<double>(index), ON_ZERO_TOLERANCE));
     });
     CHECK((built.fill && built.fill->GetGradientType() == type) == closed);
+}
+
+TEST_CASE("A label moved to another place keeps the run measured under its unchanged text key", "[rhino][display]") {
+    const auto moved = GENERATE(-3.0, 4.0);
+    CAPTURE(moved);
+    const auto rows_at = [](double x) {
+        rhino_label label{};
+        label.at.x.constant = x;
+        Rows rows{};
+        rows.primitives = {Primitive{.shape = label}};
+        return List_snapshot{.rows = std::make_shared<const Rows>(std::move(rows))};
+    };
+    const List_snapshot placed = rows_at(1.0);
+    const List_snapshot replaced = rows_at(moved);
+    Text measured{};
+    measured.key.values = 5U;
+    measured.key.sizes = {12.0, 2.0};
+    Evaluation evaluation{};
+    evaluation.built.resize(1U);
+    const auto placed_key = build(Reader{placed, evaluation, 0U}, 0U).key;
+    REQUIRE(placed_key.has_value());
+    evaluation.built.front().text = measured;
+    const auto& rebuilt = build(Reader{replaced, evaluation, 0U}, 0U);
+    REQUIRE(rebuilt.key != placed_key);
+    REQUIRE(rebuilt.text.has_value());
+    CHECK(rebuilt.text->key == measured.key);
 }
 
 }

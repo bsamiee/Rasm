@@ -1,6 +1,8 @@
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <cstdint>
 #include <memory>
 #include <thread>
 
@@ -30,21 +32,34 @@ TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only
     REQUIRE(box->HasKeyboardFocus());
     auto flags = rhino_input_state_flags_none;
     REQUIRE(rhino_input_state_read(ownership.get(), &flags) == rhino_status_done);
-    CHECK((flags & rhino_input_state_flags_overlay_entering) != 0U);
+    CHECK((flags & (rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused)) == (rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused));
     REQUIRE(rhino_input_state_read(other.ownership.get(), &flags) == rhino_status_done);
     CHECK((flags & (rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused)) == 0U);
     CRhinoUserInterfaceObject::ClearKeyboardFocus(document);
     REQUIRE_FALSE(box->HasKeyboardFocus());
     REQUIRE(rhino_input_state_read(ownership.get(), &flags) == rhino_status_done);
-    CHECK((flags & rhino_input_state_flags_overlay_entering) == 0U);
+    CHECK((flags & (rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused)) == 0U);
 }
 
-TEST_CASE_METHOD(test::Headless_document, "A worker cannot claim a key from stale input state", "[rhino][input]") {
+TEST_CASE_METHOD(test::Headless_document, "Input entries refuse workers before reading their arguments and reset what they publish", "[rhino][input]") {
     REQUIRE(ready());
-    auto flags = rhino_input_state_flags_overlay_focused;
-    auto result = rhino_status_done;
+    CRhinoGetPoint getter;
+    rhino_getter_guide guide{};
+    guide.flags = rhino_guide_flags_ignores_history_dependents;
+    double value{};
+    rhino_number_option option{};
+    option.value = &value;
+    option.english.count = 1U;
     const auto serial = ownership.get();
-    std::jthread{[&] { result = rhino_input_state_read(serial, &flags); }}.join();
-    CHECK(result == rhino_status_declined);
+    std::int32_t index = -1;
+    auto flags = rhino_input_state_flags_overlay_focused;
+    const auto enter = [&] {
+        return std::array{rhino_getter_guide_set(&getter, &guide), rhino_number_option_add(&getter, &option, &index), rhino_work_run(serial, {}, -1, nullptr, 0U), rhino_input_state_read(0U, &flags)};
+    };
+    std::array<rhino_status, 4> refused{};
+    std::jthread{[&] { refused = enter(); }}.join();
+    CHECK(refused == std::array{rhino_status_declined, rhino_status_declined, rhino_status_declined, rhino_status_declined});
+    CHECK(index == 0);
     CHECK(flags == rhino_input_state_flags_none);
+    CHECK(enter() == std::array{rhino_status_mismatched, rhino_status_invalid, rhino_status_out_of_range, rhino_status_missing});
 }

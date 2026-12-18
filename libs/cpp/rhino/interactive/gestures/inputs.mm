@@ -121,7 +121,7 @@ auto guide_point(CRhinoGetPoint& getter, const rhino_getter_guide& guide) -> std
             });
         },
         settings_of(guide),
-        values::wide_text(guide.preview));
+        values::terminated_text(guide.preview));
 }
 
 // --- [OBJECTS]
@@ -235,14 +235,12 @@ auto create(const Geometry& source, std::span<const std::int32_t> edges, std::sp
     -> std::expected<std::unique_ptr<rhino_edge_slider>, values::Rhino_error> {
     return values::require(has_components(source, edges, vertices), values::Rhino_error::out_of_range).and_then([&] {
         return values::build_from(
-            [&source, minimum_edge_length](
-                const ON_SimpleArray<std::int32_t>& edge_ids, const ON_SimpleArray<std::int32_t>& vertex_ids) -> std::expected<std::unique_ptr<rhino_edge_slider>, values::Rhino_error> {
+            [&source, minimum_edge_length](const ON_SimpleArray<std::int32_t>& edge_ids, const ON_SimpleArray<std::int32_t>& vertex_ids) {
                 auto geometry = std::make_unique<const Geometry>(source);
                 auto slider = std::make_unique<Slider>(*geometry, edge_ids, vertex_ids, minimum_edge_length);
-                Geometry unmoved;
-                return values::require(slider->Slide(unmoved, true, true, 0.0, 0.0), values::Rhino_error::declined).transform([&] {
-                    return std::make_unique<rhino_edge_slider>(Edge_slider<Geometry, Slider>{.geometry = std::move(geometry), .slider = std::move(slider)});
-                });
+                Geometry primed;
+                static_cast<void>(slider->Slide(primed, true, true, 0.0, 0.0));
+                return std::make_unique<rhino_edge_slider>(Edge_slider<Geometry, Slider>{.geometry = std::move(geometry), .slider = std::move(slider)});
             },
             values::simple_array_of(edges),
             values::simple_array_of(vertices));
@@ -319,8 +317,8 @@ extern "C" rhino_status rhino_number_option_add(void* getter, const rhino_number
                             CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, stated.range.t0, stated.range.t1, static_cast<int>(format));
                         return values::require(added > 0, values::Rhino_error::declined).transform([added] { return added; });
                     },
-                    values::wide_text(stated.english),
-                    values::wide_text(stated.localized),
+                    values::terminated_text(stated.english),
+                    values::terminated_text(stated.localized),
                     values::present(stated.value, values::Rhino_error::invalid),
                     values::enumerator_of(stated.format));
             });

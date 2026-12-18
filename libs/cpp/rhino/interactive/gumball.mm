@@ -157,10 +157,6 @@ struct Drag_state : std::variant<Resting, Pressed, Moving> {
     }
 };
 
-struct End : std::variant<rhino_gumball_drag, values::Rhino_error> {
-    using variant::variant;
-};
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 // --- [MODES]
@@ -254,13 +250,7 @@ public:
     auto prompt() const -> ON_wString override { return {}; }
 
     auto pane() const -> std::optional<gestures::Pane> override {
-        const GUMBALL_MODE mode = m_pick_result.m_gumball_mode;
-        const CRhinoGumballFrame& base = BaseGumball().m_frame;
-        const CRhinoGumballFrame& frame = Gumball().m_frame;
-        const double value = mode > gb_mode_extrudez ? base.Center().DistanceTo(frame.Center()) : CRhinoGumballFrame::StatusValue(base, frame, m_drag_settings.m_scale_mode, mode);
-        const bool turned = within(mode, gb_mode_rotatex, gb_mode_rotatez);
-        const bool scaled = within(mode, gb_mode_scalex, gb_mode_scalezx);
-        return ON_IsValid(value) ? std::optional{gestures::Pane{.value = turned ? ON_DegreesFromRadians(value) : value, .distance = !turned && !scaled, .drawn = false}} : std::nullopt;
+        return gestures::Pane::from_gumball(BaseGumball().m_frame, Gumball().m_frame, m_drag_settings.m_scale_mode, m_pick_result.m_gumball_mode);
     }
 
     // --- [DRAGGING]
@@ -568,30 +558,26 @@ auto direction_at(const CRhinoGumballPickResult& picked) -> int {
                                                                                   : picked.m_gumball_mode - gb_mode_uvn_east;
 }
 
-auto end_of(Dragger& dragger, const gestures::Drag_result& answer) -> std::optional<End> {
+auto end_of(Dragger& dragger, const gestures::Drag_result& answer) -> std::optional<std::expected<rhino_gumball_drag, values::Rhino_error>> {
     const GUMBALL_MODE mode = dragger.m_pick_result.m_gumball_mode;
-    const auto again = [&] -> std::optional<End> {
-        dragger.repick(dragger.relocates());
+    const auto again = [&](bool menu) {
+        menu ? dragger.choose(answer.view) : dragger.repick(dragger.relocates());
         return std::nullopt;
     };
-    const auto choose = [&] -> std::optional<End> {
-        dragger.choose(answer.view);
-        return std::nullopt;
-    };
-    const auto relocate = [&] {
+    const auto relocate = [&] -> std::optional<std::expected<rhino_gumball_drag, values::Rhino_error>> {
         const auto moved = dragger.relocate();
-        return moved ? std::nullopt : std::optional{End{moved.error()}};
+        return moved ? std::nullopt : std::optional{std::unexpected{moved.error()}};
     };
-    const auto dragged = [](const CRhinoGumball& gumball, const ON_Xform& xform, GUMBALL_MODE ended, int direction) static {
-        return std::optional{End{rhino_gumball_drag{.frame = encode(gumball.m_frame), .xform = std::bit_cast<rhino_xform>(xform), .mode = ended, .direction = direction}}};
+    const auto dragged = [](const CRhinoGumball& gumball, const ON_Xform& xform, GUMBALL_MODE ended, int direction) static -> std::expected<rhino_gumball_drag, values::Rhino_error> {
+        return rhino_gumball_drag{.frame = encode(gumball.m_frame), .xform = std::bit_cast<rhino_xform>(xform), .mode = ended, .direction = direction};
     };
     const bool typed = answer.number.has_value();
     const auto placed = typed ? answer.number.and_then([&](double number) { return dragger.place(number) ? std::optional{dragger.TotalTransform()} : std::nullopt; }) : answer.transform;
     const bool resting = answer.result == CRhinoGet::nothing || (answer.result == CRhinoGet::point && mode != gb_mode_nothing && mode != gb_mode_menu && !placed);
     return resting                                         ? dragged(dragger.BaseGumball(), ON_Xform::IdentityTransformation, gb_mode_nothing, -1)
-           : !typed && answer.result != CRhinoGet::point   ? std::optional{End{gestures::refusal_of(answer.command)}}
-           : mode == gb_mode_nothing || (typed && !placed) ? again()
-           : mode == gb_mode_menu                          ? choose()
+           : !typed && answer.result != CRhinoGet::point   ? std::unexpected{gestures::refusal_of(answer.command)}
+           : mode == gb_mode_nothing || (typed && !placed) ? again(false)
+           : mode == gb_mode_menu                          ? again(true)
            : dragger.m_drag_settings.m_bRelocateGumball    ? relocate()
                                                            : dragged(dragger.Gumball(), *placed, mode, direction_at(dragger.m_pick_result));
 }
@@ -629,10 +615,9 @@ auto drag_gumball(CRhinoDoc& document, Drag_options options, CRhinoGumballFrame 
                         return shown(dragger, base, [&] {
                             const auto step = [&] {
                                 const auto answer = gestures::Defined_drag::run(dragger, document.RuntimeSerialNumber());
-                                return answer ? end_of(dragger, *answer) : std::optional{End{answer.error()}};
+                                return answer ? end_of(dragger, *answer) : std::optional{std::unexpected{answer.error()}};
                             };
-                            return gestures::settle(step).visit<std::expected<rhino_gumball_drag, values::Rhino_error>>(
-                                values::Overloaded{[](const rhino_gumball_drag& drag) static { return drag; }, [](values::Rhino_error refusal) static { return std::unexpected{refusal}; }});
+                            return gestures::settle(step);
                         });
                     },
                     [&](magic_enum::enum_constant<rhino_gumball_drag_kind_whole>) -> std::expected<rhino_gumball_drag, values::Rhino_error> {
@@ -702,6 +687,25 @@ extern "C" rhino_status rhino_gumball_drag_run(const rhino_gumball* gumball, rhi
                 });
         },
         values::borrowed(gumball));
+}
+
+}
+
+namespace rhino::interactive::gestures {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto Pane::from_gumball(const CRhinoGumballFrame& base, const CRhinoGumballFrame& frame, int scale_mode, GUMBALL_MODE mode) -> std::optional<Pane> {
+    constexpr std::array frame_axes{&ON_Plane::xaxis, &ON_Plane::yaxis, &ON_Plane::zaxis};
+    const bool turned = gumball::within(mode, gb_mode_rotatex, gb_mode_rotatez);
+    const bool scaled = gumball::within(mode, gb_mode_scalex, gb_mode_scalezx);
+    const auto stretch = [&] {
+        const ON_3dVector& axis = base.m_plane.*frame_axes[static_cast<std::size_t>(gumball::axis_of(mode))];
+        ON_Xform xform;
+        return CRhinoGumballFrame::GetXform(base, frame, scale_mode, xform) ? (xform * axis) * axis : ON_UNSET_VALUE;
+    };
+    const double value = mode > gb_mode_extrudez ? base.Center().DistanceTo(frame.Center()) : scaled ? stretch() : CRhinoGumballFrame::StatusValue(base, frame, scale_mode, mode);
+    return ON_IsValid(value) ? std::optional{Pane{.value = turned ? ON_DegreesFromRadians(value) : value, .distance = !turned && !scaled, .drawn = false}} : std::nullopt;
 }
 
 }

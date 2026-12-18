@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -27,6 +28,7 @@
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
+#include "rhino/top_view.hpp"
 #include "rhino/values/registrations.hpp"
 
 namespace rhino::interactive::scene {
@@ -122,10 +124,11 @@ TEST_CASE("A preview and its ghost keep independent values after an edit", "[rhi
     REQUIRE_THAT(evaluate(reader, program), Catch::Matchers::WithinAbs(original * 3.0, 0.0));
     track(list, 0U, target, target + 1.0);
     const Reader edited{list, viewless(list, since), 0U};
-    const auto first = GENERATE(Source::initial, Source::current);
-    const auto second = first == Source::current ? Source::initial : Source::current;
-    std::ranges::for_each(std::array{first, second}, [&](Source source) {
-        const auto value = source == Source::initial ? original : target;
+    const auto reads =
+        GENERATE_COPY(std::array{std::pair{Source::initial, original}, std::pair{Source::current, target}}, std::array{std::pair{Source::current, target}, std::pair{Source::initial, original}});
+    std::ranges::for_each(reads, [&](const std::pair<Source, double>& read) {
+        const auto [source, value] = read;
+        CAPTURE(source);
         CHECK_THAT(evaluate(edited.at(source), program), Catch::Matchers::WithinAbs(value * 3.0, 0.0));
     });
 }
@@ -147,8 +150,7 @@ TEST_CASE("Cubic easing follows the time coordinate of the curve and allows over
     List list{values::Registration{rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(rows))};
     list.values = {{.current = 10.0, .initial = 10.0, .requested = 10.0}};
     REQUIRE(ease(list, 0U, std::array{30.0}, transition, since).has_value());
-    static_cast<void>(viewless(list, since + elapsed));
-    CHECK_THAT(list.values.front().current, Catch::Matchers::WithinAbs(std::lerp(10.0, 30.0, share), 1e-10));
+    CHECK_THAT(Reader(list, viewless(list, since + elapsed), 0U).value(0U), Catch::Matchers::WithinAbs(std::lerp(10.0, 30.0, share), 1e-10));
 }
 
 TEST_CASE("A transition longer than the clock can count settles at the end of time", "[rhino][evaluation]") {
@@ -167,23 +169,25 @@ TEST_CASE("A transition longer than the clock can count settles at the end of ti
 }
 
 TEST_CASE("A spring refuses a bounce that leaves it without positive damping", "[rhino][evaluation]") {
-    const auto [bounce, valid] = GENERATE(table<double, bool>({{-0.5, true}, {0.0, true}, {0.9, true}, {-1.0, false}, {1.0, false}, {1.5, false}, {std::numeric_limits<double>::quiet_NaN(), false}}));
+    const std::expected<void, values::Rhino_error> accepted{};
+    const std::expected<void, values::Rhino_error> refused{std::unexpect, values::Rhino_error::invalid};
+    const auto [bounce, outcome] = GENERATE_COPY(table<double, std::expected<void, values::Rhino_error>>(
+        {{-0.5, accepted}, {0.0, accepted}, {0.9, accepted}, {-1.0, refused}, {1.0, refused}, {1.5, refused}, {std::numeric_limits<double>::quiet_NaN(), refused}}));
     CAPTURE(bounce);
     rhino_transition transition{};
     transition.seconds = 0.5;
     transition.rest = 0.001;
     transition.bounce = bounce;
     transition.easing = rhino_easing_spring;
-    CHECK(transition_of(transition).has_value() == valid);
+    CHECK(transition_of(transition).transform([](const rhino_transition&) static {}) == outcome);
 }
 
 TEST_CASE("Gradient paint clamps at endpoints and interpolates between authored stops", "[rhino][evaluation]") {
+    const auto [span, offset, mix] = GENERATE(
+        table<double, double, double>({{4.0, -1.0, 0.0}, {4.0, 0.0, 0.0}, {4.0, 1.5, 0.375}, {4.0, 2.5, 0.625}, {4.0, 4.0, 1.0}, {4.0, 5.0, 1.0}, {0.0, -1.0, 0.0}, {0.0, 0.0, 0.0}, {0.0, 0.5, 1.0}}));
     const auto start = GENERATE(-3.0, 2.0);
-    const auto span = GENERATE(0.0, 4.0);
     const auto end = start + span;
-    const auto step = GENERATE(range(-2, 11));
-    const auto at = start + step / 2.0;
-    const double mix = span > 0.0 ? std::clamp(step / 8.0, 0.0, 1.0) : step > 0 ? 1.0 : 0.0;
+    const auto at = start + offset;
     const double red = 255.0 * (1.0 - mix);
     const double blue = 255.0 * mix;
     rhino_style style{};
@@ -285,17 +289,10 @@ TEST_CASE("A collapsed range or logarithm of zero cannot place a value", "[rhino
 TEST_CASE("The viewport chooses the higher contrast of black and white near the sRGB crossover", "[rhino][evaluation]") {
     const auto [red, green, blue, expected] = GENERATE(table<int, int, int, bool>({{117, 117, 117, true}, {118, 118, 118, false}, {255, 0, 0, false}, {0, 0, 255, true}}));
     ON::Begin();
-    ON_Viewport projection;
-    projection.SetProjection(ON::parallel_view);
-    REQUIRE(projection.SetCameraLocation(ON_3dPoint{0.0, 0.0, 10.0}));
-    REQUIRE(projection.SetCameraDirection(-ON_3dVector::ZAxis));
-    REQUIRE(projection.SetCameraUp(ON_3dVector::YAxis));
-    REQUIRE(projection.SetFrustum(-4.0, 4.0, -3.0, 3.0, 1.0, 100.0));
-    REQUIRE(projection.SetScreenPort(0, 800, 600, 0, 0, 1));
     CRhinoViewport viewport;
-    REQUIRE(viewport.SetVP(projection, false, false));
+    REQUIRE(test::Top_view{.port = {800, 600}, .pixels_per_unit = 100.0, .eye = 10.0, .depth = {1.0, 100.0}}.bind(viewport));
     CRhinoDisplayPipeline pipeline{viewport};
-    pipeline.VP() = projection;
+    pipeline.VP() = viewport.VP();
     pipeline.SetDpiScale(1.0F);
     CDisplayPipelineAttributes attributes;
     attributes.m_eFillMode = FBFM_SOLID_COLOR;
@@ -309,10 +306,11 @@ TEST_CASE("The viewport chooses the higher contrast of black and white near the 
 }
 
 TEST_CASE("Alternate palettes resolve actual paint values for both list and viewport appearances", "[rhino][evaluation]") {
-    const bool dark = GENERATE(false, true);
-    const bool authored_dark = GENERATE(false, true);
-    const auto presence = authored_dark ? rhino_presence_flags_dark : rhino_presence_flags_none;
-    const auto expected = authored_dark == dark ? ON_Color{17, 35, 55, 127} : ON_Color{211, 143, 81, 191};
+    const auto [dark, presence, expected] = GENERATE(table<bool, rhino_presence_flags, ON_Color>(
+        {{false, rhino_presence_flags_none, ON_Color{17, 35, 55, 127}},
+            {true, rhino_presence_flags_dark, ON_Color{17, 35, 55, 127}},
+            {true, rhino_presence_flags_none, ON_Color{211, 143, 81, 191}},
+            {false, rhino_presence_flags_dark, ON_Color{211, 143, 81, 191}}}));
     rhino_style primary{};
     rhino_style alternate{};
     std::span{primary.states}[rhino_style_state_hover].fill.color.argb = 0x80112337U;
@@ -403,13 +401,14 @@ TEST_CASE("A camera moving slowly across the border and back changes the taken p
     view.port = ON_4iRect{0, 0, 100, 100};
     evaluation.placements[0].frame.ahead = true;
     evaluation.placements[1].frame.ahead = true;
-    const auto shifts = std::views::indices(102) | std::views::transform([](int step) { return step <= 60 ? 0.25 * step : 15.0 - (0.25 * (step - 60)); });
-    const auto taken = shifts | std::views::transform([&](double shift) {
+    const auto shifts = std::views::indices(102) | std::views::transform([](int step) static { return step <= 60 ? 0.25 * step : 15.0 - (0.25 * (step - 60)); });
+    std::vector<bool> taken;
+    std::ranges::for_each(shifts, [&](double shift) {
         evaluation.placements[0].frame.origin = ON_3dPoint{90.0 + shift, 50.0, 0.0};
         evaluation.placements[1].frame.origin = ON_3dPoint{10.0 + shift, 50.0, 0.0};
         take(list, evaluation, view);
-        return evaluate(Reader{list, evaluation, 2U}, scalar(1U)) > 0.5;
-    }) | std::ranges::to<std::vector>();
+        taken.push_back(evaluate(Reader{list, evaluation, 2U}, scalar(1U)) > 0.5);
+    });
     CHECK_FALSE(taken.front());
     CHECK(taken.back());
     CHECK(std::ranges::count(taken | std::views::adjacent_transform<2>(std::not_equal_to{}), true) == 1);

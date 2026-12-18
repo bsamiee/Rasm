@@ -454,9 +454,14 @@ auto snaps_of(const rhino_shape& shape) noexcept -> eRhSnapGeom {
 }
 
 auto image_box_of(const Reader& reader, const rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox {
-    const ON_2dPoint at{screen * place_of(reader, image.at)};
-    const ON_2dVector half = 0.5 * reader.evaluation().dpi * ON_2dVector{evaluate(reader, image.width), evaluate(reader, image.height)};
-    return ON_BoundingBox{at - half, at + half};
+    const ON_3dPoint anchor = place_of(reader, image.at);
+    const ON_4dPoint projected = anchor.IsValid() ? screen * ON_4dPoint{anchor} : ON_4dPoint::Zero;
+    const auto boxed = [&] {
+        const ON_2dPoint at{ON_3dPoint{projected}};
+        const ON_2dVector half = 0.5 * reader.evaluation().dpi * ON_2dVector{evaluate(reader, image.width), evaluate(reader, image.height)};
+        return at.IsValid() ? ON_BoundingBox{at - half, at + half} : ON_BoundingBox::EmptyBoundingBox;
+    };
+    return projected.w > 0.0 ? boxed() : ON_BoundingBox::EmptyBoundingBox;
 }
 
 auto curve_of(const Reader& reader, rhino_range places, int degree, rhino_path_flags flags) -> std::unique_ptr<ON_Curve> { return curve_through(places_of(reader, places), degree, flags); }
@@ -499,7 +504,7 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
             pattern->AddHatchLine(line);
             return pattern;
         };
-        built.stroke_gradient = std::move(gradient);
+        built.gradient = std::move(gradient);
         built.hatch = built.fill && stated.hatch_pitch > 0.0 ? hatch_pattern() : nullptr;
         built.bounds = extent_of(reader, primitive, built);
         built.marks = std::move(held.marks);
