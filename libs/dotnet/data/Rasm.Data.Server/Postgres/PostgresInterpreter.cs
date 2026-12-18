@@ -442,7 +442,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                     from token in IO.token
                     select new PostgresFeed(connection, publication, slot, token))))
             .Map(connect => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
-                .liftIO<IO, Atom<Option<PostgresFeed>>>(PostgresFeed.Held)
+                .liftIO<IO, Ref<Option<PostgresFeed>>>(PostgresFeed.Held)
                 .Bind(open => SourceT.foreverM(PostgresFeed.Next(open, connect).MapFail(Faulted).Map(Routed))
                     .Filter(static notices => !notices.IsEmpty)
                     .Bind(static notices => notices.FoldMap(Source.pure).runSource))))));
@@ -558,13 +558,13 @@ file sealed class PostgresFeed(LogicalReplicationConnection connection, string c
         .GetAsyncEnumerator(token);
     private readonly Atom<Instant> _committed = Atom(Instant.MinValue);
 
-    internal static IO<Atom<Option<PostgresFeed>>> Held { get; } = use(static () => Atom(Option<PostgresFeed>.None), Closed);
+    internal static IO<Ref<Option<PostgresFeed>>> Held { get; } = use(static () => Ref(Option<PostgresFeed>.None), Closed);
 
-    internal static IO<Option<ChangeNotice>> Next(Atom<Option<PostgresFeed>> open, IO<PostgresFeed> connect)
+    internal static IO<Option<ChangeNotice>> Next(Ref<Option<PostgresFeed>> open, IO<PostgresFeed> connect)
         => (from held in open.ValueIO
             from feed in held.Match(
                 Some: IO.pure,
-                None: () => connect.Transferring(created => open.SwapIO(_ => Some(created)).Map(_ => created)))
+                None: () => connect.Transferring(created => atomicIO(() => open.Swap(_ => Some(created))).Map(_ => created)))
             from notice in feed.Read()
             select notice)
             .IfFail(error => Closed(open).Bind(_ => IO.fail<Option<ChangeNotice>>(error)))
@@ -596,9 +596,8 @@ file sealed class PostgresFeed(LogicalReplicationConnection connection, string c
         await _messages.DisposeAsync().ConfigureAwait(false);
     }
 
-    private static IO<Unit> Closed(Atom<Option<PostgresFeed>> open)
-        => (from held in open.ValueIO
-            from detached in open.SwapIO(static _ => None)
+    private static IO<Unit> Closed(Ref<Option<PostgresFeed>> open)
+        => (from held in atomicIO(() => (Held: open.Value, Detached: open.Swap(static _ => None)).Held)
             from closed in held.Traverse(static feed => IO.liftVAsync(() => feed.DisposeAsync().ToUnit())).As()
             select unit).Uninterrupted;
 }

@@ -107,23 +107,19 @@ public static partial class FilePublication {
             : IO.pure(unit);
 
     internal static IO<Unit> Flushed(FolderPath folder, Durability durability)
-        => durability is not Durability.ContentAndDirectory || OperatingSystem.IsWindows()
-            ? IO.pure(unit)
-            : use(IO.lift(Fin<SafeFileHandle> () => Retried(
+        => when(durability is Durability.ContentAndDirectory && !OperatingSystem.IsWindows(), use(IO.lift(Fin<SafeFileHandle> () => Retried(
                         () => Native.Open(folder, OperatingSystem.IsMacOS() ? Native.DarwinCloseOnExec : Native.LinuxCloseOnExec)) switch {
                             (not -1 and var fd, _) => new SafeFileHandle(fd, ownsHandle: true),
                             (_, var code) => Refusal(code, folder),
                         }))
-                .Bind(handle => IO.lift(Fin<Unit> () => {
-                    (int Result, int Error) first = OperatingSystem.IsMacOS()
-                        ? Retried(() => Native.Fcntl(handle, Native.DarwinFullFsync))
-                        : (-1, Native.InvalidArgument);
-                    (int Result, int Error) outcome = first is (-1, Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.InvalidArgument or Native.NotTty)
-                        ? Retried(() => Native.Fsync(handle))
-                        : first;
-                    return outcome.Result is -1 ? Refusal(outcome.Error, folder) : unit;
+                .Bind(handle => IO.lift(Fin<Unit> () => (OperatingSystem.IsMacOS() ? Retried(() => Native.Fcntl(handle, Native.DarwinFullFsync)) : (-1, Native.InvalidArgument)) switch {
+                    (-1, Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.InvalidArgument or Native.NotTty) => Retried(() => Native.Fsync(handle)),
+                    var first => first,
+                } switch {
+                    (-1, var code) => Refusal(code, folder),
+                    _ => unit,
                 }))
-                .Bracket();
+                .Bracket()).As();
 
     internal static IO<Unit> Flushed(FilePath file, Durability durability)
         => durability switch {

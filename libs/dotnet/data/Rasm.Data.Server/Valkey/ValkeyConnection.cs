@@ -62,9 +62,9 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                     (from resets in IO.lift(static () => Channel.CreateUnbounded<Unit>(new UnboundedChannelOptions { SingleReader = true }))
                      let restored = new EventHandler<ConnectionFailedEventArgs>((_, _) => ignore(resets.Writer.TryWrite(unit)))
                      from reconnecting in use(
-                         IO.lift(() => Multiplexer.ConnectionRestored += restored),
-                         subscription => IO.lift(() => {
-                             Multiplexer.ConnectionRestored -= restored;
+                         IO.lift(() => Multiplexer.ConnectionRestored += restored).Map(_ => restored),
+                         held => IO.lift(() => {
+                             Multiplexer.ConnectionRestored -= held;
                              _ = resets.Writer.TryComplete();
                          }))
                      from queue in use(
@@ -84,11 +84,11 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
     // --- [FAULTS]
 
     internal static Error Faulted(Error error)
-        => Error.Many(error.AsIterable().Map(static leaf => leaf switch {
+        => Error.Many(error.FoldM(static leaf => Seq(leaf switch {
             Fault<DataReason> => leaf,
             _ when leaf.Is(Errors.TimedOut) => Fault.Of(DataReason.Unavailable, typeof(ValkeyAddress), inner: leaf),
             _ => leaf.Exception.Bind(Classified).Map<Error>(reason => Fault.Of(reason, typeof(ValkeyAddress), inner: leaf)).IfNone(leaf),
-        }).ToSeq());
+        })).As());
 
     private static Option<DataReason> Classified(Exception thrown)
         => (thrown, new FaultContext(thrown).ErrorKind) switch {

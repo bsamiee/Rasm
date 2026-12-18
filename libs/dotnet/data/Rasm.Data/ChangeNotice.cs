@@ -82,7 +82,7 @@ public sealed class LiveView<T> : IAsyncDisposable {
 
     // --- [LIFECYCLE]
 
-    public ValueTask DisposeAsync() => new(_watch.Value.Traverse(static watch => watch.Cancel).As().Ensuring(IO.lift(fun(_ticks.Dispose))).RunAsync().AsTask());
+    public ValueTask DisposeAsync() => new(_watch.Value.Traverse(static watch => watch.Cancel).As().Ensuring(IO.lift(_ticks.Dispose)).RunAsync().AsTask());
 
     internal IO<LiveView<T>> Watching(Source<ChangeNotice> notices)
         => notices

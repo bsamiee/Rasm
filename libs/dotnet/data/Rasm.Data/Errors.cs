@@ -28,5 +28,5 @@ public sealed partial class DataReason : IFaultReason {
 
     public bool IsCauseOf(Error error) => Any(error, reason => reason == this);
 
-    internal static bool Any(Error error, Func<DataReason, bool> predicate) => error.AsIterable().Exists(leaf => leaf is Fault<DataReason> fault && fault.Reason.Exists(predicate));
+    internal static bool Any(Error error, Func<DataReason, bool> predicate) => error.FoldM(static leaf => leaf is Fault<DataReason> fault ? fault.Reason.ToSeq() : []).As().Exists(predicate);
 }

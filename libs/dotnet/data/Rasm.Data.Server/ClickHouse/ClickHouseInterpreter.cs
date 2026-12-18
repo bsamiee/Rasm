@@ -205,11 +205,11 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     // --- [FAULTS]
 
     internal static Error Faulted(Type subject, Error error)
-        => Error.Many(error.AsIterable().Map(leaf => leaf switch {
+        => Error.Many(error.FoldM(leaf => Seq(leaf switch {
             Fault<DataReason> => leaf,
             _ when leaf.Is(Errors.TimedOut) => Fault.Of(DataReason.Unavailable, subject, inner: leaf),
             _ => leaf.Exception.Bind(Classified).Map<Error>(held => Fault.Of(held.Reason, subject, held.Row, leaf)).IfNone(leaf),
-        }).ToSeq());
+        })).As());
 
     private static Option<(DataReason Reason, Option<int> Row)> Classified(Exception thrown)
         => thrown switch {

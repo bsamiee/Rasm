@@ -121,10 +121,10 @@ internal closed record StreamRequest {
 
 internal sealed record Refusal(DataReason Reason, string Subject, Option<int> Index) {
     internal static Seq<Refusal> Of(Error error)
-        => toSeq(error.AsIterable()).Map(static leaf => leaf.Filter<Fault<DataReason>>().Head switch {
+        => error.FoldM(static leaf => Seq(leaf switch {
             Fault<DataReason> fault => new Refusal(fault.Reason.IfNone(DataReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{fault.Subject}"), fault.Index),
             _ => new Refusal(leaf.Exception.Bind(Transport).IfNone(DataReason.Unavailable), leaf.Message, None),
-        }) switch {
+        })).As() switch {
             { IsEmpty: true } => [new Refusal(DataReason.Unavailable, error.Message, None)],
             var refusals => refusals,
         };
