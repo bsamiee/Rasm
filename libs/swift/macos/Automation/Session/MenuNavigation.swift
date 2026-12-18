@@ -6,8 +6,10 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
+internal import Encoding
 internal import OrderedCollections
 internal import Processes
+internal import Tagged
 internal import WindowServer
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -31,7 +33,7 @@ extension ApplicationSession {
 
     func level(of ref: Int) async throws(AutomationError) -> InterfaceTree {
         let item: Control? = handleStore.controls[ref]?.control
-        let menu: AXUIElement? = try await resolve(ref).elements(.children).first { child in child.role == .menu }
+        let menu: AXUIElement? = try await menu(of: resolve(ref))
         return switch menu {
         case let menu?:
             switch try await track(menu, openedBy: item) {
@@ -39,6 +41,37 @@ extension ApplicationSession {
             case nil: throw stale(ref)
             }
         case nil: throw stale(ref)
+        }
+    }
+
+    private func menu(of element: AXUIElement) async throws(AutomationError) -> AXUIElement? {
+        let worker = try worker(for: element)
+        let found: (menu: AXElementHandle?, children: [AXElementHandle]) = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+            try await worker.access(element) { target throws(WindowServerError) in
+                let batch = target.attributeBatch([.role, .children])
+                let values = try batch.answer.answered(batch.values, process: target.process)
+                let role = values?[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
+                let children = (values?[.children]?.elements ?? []).map { id in batch.handles[id.rawValue] }
+                return switch (role, children.count) {
+                case (.menu?, _): (AXElementHandle(target), [])
+                case (_, 1): (children[0].role == .menu ? AXElementHandle(children[0]) : nil, [])
+                default: (nil, children.map(AXElementHandle.init))
+                }
+            }
+        }
+        switch (found.menu, found.children.isEmpty) {
+        case (let menu?, _): return menu.element
+        case (nil, true): return nil
+        case (nil, false):
+            let roles = await axWorkers.readAttributes(of: found.children.map(\.element), attributes: [.role])
+            let menus = try zip(found.children, roles).map { handle, outcome throws(AutomationError) -> AXUIElement? in
+                switch outcome {
+                case .success(let read): read.values[.role]?.text == NSAccessibility.Role.menu.rawValue ? handle.element : nil
+                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+                case .failure(let failure): throw AutomationError(failure)
+                }
+            }
+            return menus.lazy.compactMap(\.self).first
         }
     }
 
@@ -52,25 +85,43 @@ extension ApplicationSession {
         switch root {
         case nil: return nil
         case let root?:
-            let row: InstanceState.Window? = menu.drawingWindow(using: connection.windows()).flatMap { number in InstanceState.Window.described(number, in: connection) }.flatMap { row in
+            let records = root.window != nil && menu.isRemoteWebContent ? connection.windows() : []
+            let windowID: CGWindowID?
+            switch (root.window, records.isEmpty) {
+            case (let number?, true): windowID = number
+            case (_?, false):
+                let worker = try worker(for: menu)
+                windowID = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+                    try await worker.access(menu) { target in target.drawingWindow(using: records) }
+                }
+            case (nil, _): windowID = nil
+            }
+            let row: InstanceState.Window? = windowID.flatMap { number in InstanceState.Window.described(number, in: connection) }.flatMap { row in
                 row.onScreen && row.owner == instance.process.pid ? row : nil
+            }
+            switch row.map({ row in reconciliation.rows.contains { held in held.number == row.number } }) {
+            case false?: refresh()
+            case true?, nil: ()
             }
             let listing: Int? = handleStore.owners[root.id].flatMap { ref in handleStore.locators.firstIndex(of: Locator(steps: Array(handleStore.locators[ref].steps.dropLast()))) }
             let opener: (control: Control, container: Int)? = [control?.ref, listing, root.values[.parent]?.element.flatMap { parent in handleStore.owners[parent] }].firstNonNil { ref in
                 ref.flatMap { ref in handleStore.controls[ref] }
             }
-            let (elements, truncated) = try await walk([(id: root.id, reach: .menu, depth: policy.menuWalkDepth)], page: nil)
-            let framed: AccessibilityElement? = row.flatMap { row in
-                elements[root.id].map { element in
+            let childStarts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] =
+                policy.menuWalkDepth > 0 ? root.elementChildren.map { child in (id: child, reach: .menu, depth: policy.menuWalkDepth - 1) } : []
+            let walked = try await walk(childStarts, page: nil)
+            reconciliation.walked[root.id] = .now
+            let headed: AccessibilityElement =
+                row.map { row in
                     AccessibilityElement(
-                        id: element.id, values: element.merging([.position: .point(value: row.frame.origin), .size: .size(value: row.frame.size)]).values, actions: element.actions, window: row.number,
-                        descriptions: element.descriptions, settable: element.settable, rows: element.rows)
-                }
-            }
+                        id: root.id, values: root.merging([.position: .point(value: row.frame.origin), .size: .size(value: row.frame.size)]).values, actions: root.actions, window: row.number,
+                        descriptions: root.descriptions, settable: root.settable, rows: root.rows)
+                } ?? root
+            let elements = walked.elements.merging([headed.id: headed]) { _, latest in latest }
             let tree = InterfaceTree(
                 AccessibilitySnapshot(
-                    elements: Array(elements.merging(framed.map { framed in [framed.id: framed] } ?? [:]) { _, framed in framed }.values), roots: [root.id], windows: windows(blocking: false),
-                    documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: nil, truncated: truncated, bars: [:], full: [root.id],
+                    elements: Array(elements.values), roots: [root.id], windows: windows(blocking: false), documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular,
+                    focused: nil, truncated: walked.truncated, bars: [:], full: [root.id],
                     anchors: opener.map { entry in
                         [
                             root.id: AccessibilitySnapshot.Anchor(
@@ -100,7 +151,9 @@ extension ApplicationSession {
     }
 
     func drawnMenus() async throws(AutomationError) -> [InterfaceTree] {
-        let menus = open.values.filter { held in held.kind == .menu && held.parent == nil && drawn(held) }
+        let candidates = open.values.filter { held in held.kind == .menu && held.parent == nil }
+        let frames = await menuFrames(for: candidates)
+        let menus = candidates.filter { held in frames[held.ref]?.isEmpty == false }
         return try await Array(menus.async.map { menu in await Result { () async throws(AutomationError) in try await self.tracked(menu) } }).map { read throws(AutomationError) in try read.get() }
             .compactMap(\.self)
     }
@@ -109,7 +162,7 @@ extension ApplicationSession {
 
     var hasTransientSurface: Bool {
         open.values.contains { container in
-            container.kind != .menu && usable(container)
+            container.kind != .menu && (container.window.map { number in InstanceState.Window.described(number, in: connection)?.onScreen == true } ?? true)
                 && (container.kind == .popover || container.window.flatMap { number in connection.window(id: number, reading: [])?.isTransientSurface } == true)
         }
     }
@@ -121,6 +174,9 @@ extension ApplicationSession {
         case let back?:
             activation.active = true
             let activations = messages()
+            let frontChanges = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
+                try connection.notifications(for: [.frontmostApplicationChanged])
+            }
             let backWindow = InstanceState.Window.front(among: InstanceState.Window.listed(in: connection, of: back.process.pid), in: connection)
             let restored: Bool =
                 switch ProcessSerial.of(back.process.pid).map({ target in Result { () throws(WindowServerError) in try target.bringForward(showing: backWindow) } }) {
@@ -134,7 +190,23 @@ extension ApplicationSession {
                 return switch try ProcessSerial.frontPID != process ? ActivationState.restored(back: true) : nil {
                 case let restored?: restored
                 case nil:
-                    switch try await next({ change in change[case: \.frontmost] == false ? true : nil }, in: activations, clock: clock) {
+                    switch try await Task.race(
+                        { () async throws(AutomationError) -> Bool? in
+                            try await self.next({ change in change[case: \.frontmost] == false ? true : nil }, in: activations, clock: clock)
+                        },
+                        until: { () async -> Result<Bool?, AutomationError>? in
+                            var others = frontChanges.filter { event in
+                                switch event {
+                                case .frontmostApplicationChanged(let active): active != process
+                                default: false
+                                }
+                            }.makeAsyncIterator()
+                            return switch await Result(catching: { () async throws(WindowServerError) -> WindowServerEvent? in try await others.next(isolation: #isolation) }) {
+                            case .success(.some): .success(true)
+                            case .success(nil), .failure: nil
+                            }
+                        })
+                    {
                     case .some: .restored(back: true)
                     case nil: .restored(back: try ProcessSerial.frontPID != process)
                     }
@@ -206,7 +278,12 @@ extension ApplicationSession {
             }
         default: ()
         }
-        return switch (open[ref].flatMap { held in usable(held) ? held : nil }, handleStore.locator(ref)) {
+        let held: Container? =
+            switch open[ref] {
+            case let container?: await usable(container, frames: menuFrames(for: [container])) ? container : nil
+            case nil: nil
+            }
+        return switch (held, handleStore.locator(ref)) {
         case (let held?, _): [.held(held)]
         case (nil, let locator?) where locator.steps.indices.contains(where: { index in opener(along: locator.steps, at: index, by: opening) != nil }):
             locator.steps.indices.map { index in .step(ref: ref, index: index) }
@@ -222,9 +299,12 @@ extension ApplicationSession {
         case .unreachable(let failure): throw failure
         case .step(let ref, let index):
             let steps = handleStore.locators[ref].steps
+            let matchedOpener = opener(along: steps, at: index, by: opening)
+            let anchored = matchedOpener.map { opener in open.values.filter { held in held.anchored(under: opener.control) } } ?? []
+            let frames = await menuFrames(for: anchored)
             return
-                switch opener(along: steps, at: index, by: opening).map({ opener in
-                    (opener, open.values.first { held in held.anchored(under: opener.control) && (opener.terminal || validating ? drawn(held) : usable(held)) })
+                switch matchedOpener.map({ opener in
+                    (opener, anchored.first { held in opener.terminal || validating ? drawn(held, frames: frames) : usable(held, frames: frames) })
                 })
             {
             case nil: []
@@ -249,7 +329,7 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> Level {
         let element: AXUIElement = try await resolve(control.ref)
         let barKind = bars.values.first { bar in control.locator.steps.starts(with: bar.locator.steps) }?.kind
-        switch try !validating && barKind == .menuBar && !terminal ? element.elements(.children).first(where: { child in child.role == .menu }) : nil {
+        switch try await !validating && barKind == .menuBar && !terminal ? menu(of: element) : nil {
         case let menu?:
             switch try await track(menu, openedBy: control)?.containers.first {
             case let container?
@@ -272,9 +352,17 @@ extension ApplicationSession {
         case (false, true, nil), (false, false, _): ()
         }
         let events = live.stream()
-        let existing = Set(open.filter { _, held in drawn(held) }.keys)
+        let existingFrames = await menuFrames(for: open.values)
+        let existing = Set(open.filter { _, held in drawn(held, frames: existingFrames) }.keys)
         let collapsed: Bool = shown.flag(.expanded) == false
-        let standing: Set<Int> = try await terminal ? Set(presented(by: control, collapsed: collapsed).filter { held in drawn(held) }.map(\.ref)) : []
+        let standing: Set<Int>
+        switch terminal {
+        case false: standing = []
+        case true:
+            let shownNow = try await presented(by: control, collapsed: collapsed)
+            let standingFrames = await menuFrames(for: shownNow)
+            standing = Set(shownNow.filter { held in drawn(held, frames: standingFrames) }.map(\.ref))
+        }
         let (replies, reply) = AsyncStream<Result<AXError, AutomationError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         func pressAndWait() async throws(AutomationError) -> ([Container]?, Result<AXError, AutomationError>) {
             async let pressed = { () async -> Result<AXError, AutomationError> in
@@ -344,11 +432,21 @@ extension ApplicationSession {
             }
         let children: [AccessibilityElement.ID] = shown?.elementChildren ?? []
         let related = OrderedSet(children + (shown?.values[.linkedUIElements]?.elements ?? []))
-        let menus = related.compactMap { id in handleStore.handles[id] }.filter { element in element.role == .menu || (collapsed && shown?.flag(.expanded) == true && element.role == .popover) }
+        let relatedElements = related.compactMap { id in handleStore.handles[id] }
+        let relatedRoles = relatedElements.isEmpty ? [] : await axWorkers.readAttributes(of: relatedElements, attributes: [.role])
+        let expandedPopover = collapsed && shown?.flag(.expanded) == true
+        let menus: [AXUIElement] = zip(relatedElements, relatedRoles).compactMap { element, outcome in
+            switch outcome[case: \.success]?.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)) {
+            case .menu?: element
+            case .popover? where expandedPopover: element
+            default: nil
+            }
+        }
         try await menus.async.forEach { menu async throws(AutomationError) in _ = try await track(menu, openedBy: opener) }
         let presenting: Bool = bars.values.contains { bar in bar.kind == .statusItem && opener.locator.steps.starts(with: bar.locator.steps) }
+        let frames = await menuFrames(for: open.values)
         return open.values.filter { held in
-            usable(held) && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true || (presenting && held.kind != .menu && held.parent == nil))
+            usable(held, frames: frames) && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true || (presenting && held.kind != .menu && held.parent == nil))
         }
     }
 
@@ -362,15 +460,21 @@ extension ApplicationSession {
         }
     }
 
-    private func usable(_ container: Container) -> Bool {
+    private func menuFrames(for containers: some Collection<Container>) async -> [Int: CGRect] {
+        let entries = containers.compactMap { container in container.kind == .menu ? handleStore.element(container.ref).map { element in (ref: container.ref, element: element) } : nil }
+        let reads = entries.isEmpty ? [] : await axWorkers.readAttributes(of: entries.map(\.element), attributes: [.position, .size])
+        return Dictionary(zip(entries, reads).compactMap { entry, read in read[case: \.success]?.values.frame.map { frame in (entry.ref, frame) } }) { first, _ in first }
+    }
+
+    private func usable(_ container: Container, frames: [Int: CGRect]) -> Bool {
         switch container.kind {
-        case .menu: handleStore.element(container.ref)?.frame != nil
+        case .menu: frames[container.ref] != nil
         case .window, .dialog, .panel, .sheet, .popover, .drawer, .prompt, .menuBar, .statusItem, .toolbar, .web:
             container.window.map { number in InstanceState.Window.described(number, in: connection)?.onScreen == true } ?? true
         }
     }
 
-    private func drawn(_ container: Container) -> Bool { container.kind == .menu ? handleStore.element(container.ref)?.frame?.isEmpty == false : usable(container) }
+    private func drawn(_ container: Container, frames: [Int: CGRect]) -> Bool { container.kind == .menu ? frames[container.ref]?.isEmpty == false : usable(container, frames: frames) }
 
     private func opener(along steps: [Locator.Step], at index: Int, by opening: NSAccessibility.Action?) -> (control: Control, action: NSAccessibility.Action, terminal: Bool)? {
         let next: Locator.Step.Role? = steps.dropFirst(index + 1).first?.role
@@ -387,10 +491,13 @@ extension ApplicationSession {
 
     private func cancel(_ menu: Int?, clock: some Clock<Duration>) async throws(AutomationError) -> Int? {
         let events = messages()
-        return switch menu.flatMap({ menu in handleStore.element(menu).map { element in (menu, element, element.performAction(.cancel)) } }) {
-        case nil: nil
-        case (let menu, _, .success)?: try await next({ change in change[case: \.closed]?.container == menu ? menu : nil }, in: events, clock: clock)
-        case (_, _, let answer)?: throw .init(answer, process: instance.process, call: .action)
+        switch menu.flatMap({ menu in handleStore.element(menu).map { element in (menu, element) } }) {
+        case nil: return nil
+        case (let menu, let element)?:
+            return switch try await press(element, action: .cancel) {
+            case .success: try await next({ change in change[case: \.closed]?.container == menu ? menu : nil }, in: events, clock: clock)
+            case let answer: throw .init(answer, process: instance.process, call: .action)
+            }
         }
     }
 
@@ -423,23 +530,30 @@ extension ApplicationSession {
                 handleStore.lists[row.ref].flatMap { (list: Int) -> AXUIElement? in handleStore.controls[list]?.control.role == .list ? nil : handleStore.element(list) }.map { list in (index, list) }
             }
         }
-        let reached: AXUIElement? =
-            switch (locator, handleStore.located[ref], handleStore.element(ref), listed, opening) {
-            case (nil, _, _, _, _): throw stale(ref)
-            case (_?, _, let element?, _, _): element
-            case (_?, _?, nil, (let index, let list)?, _):
-                switch try list.elements(.rows, in: index..<(index + 1)).first?.performAction(.scrollToVisibleAction) {
-                case .success, nil: try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
-                case let answer?: throw list.failure(answer)
-                }
-            case (_?, _?, nil, nil, _): try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
-            case (_?, nil, nil, _, false): throw stale(ref)
-            case (_?, nil, nil, _, true):
-                switch await reach([ref], by: nil, keeping: false, validating: false, foreground: nil, clock: SuspendingClock()).reached {
-                case .failure(let failure) where !failure.reason.is(\.notOpen): throw failure
-                case .success, .failure: handleStore.element(ref)
+        let reached: AXUIElement?
+        switch (locator, handleStore.located[ref], handleStore.element(ref), listed, opening) {
+        case (nil, _, _, _, _): throw stale(ref)
+        case (_?, _, let element?, _, _): reached = element
+        case (_?, _?, nil, (let index, let list)?, _):
+            let worker = try worker(for: list)
+            let scrolled: AXError? = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+                try await worker.access(list) { target throws(WindowServerError) in
+                    let page: (answer: AXError, elements: [AXUIElement]) = target.elements(.rows, in: index..<(index + 1))
+                    return try page.answer.answered(page.elements, process: target.process)?.first?.performAction(.scrollToVisibleAction)
                 }
             }
+            switch scrolled {
+            case .success, nil: reached = try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
+            case let answer?: throw list.failure(answer)
+            }
+        case (_?, _?, nil, nil, _): reached = try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
+        case (_?, nil, nil, _, false): throw stale(ref)
+        case (_?, nil, nil, _, true):
+            switch await reach([ref], by: nil, keeping: false, validating: false, foreground: nil, clock: SuspendingClock()).reached {
+            case .failure(let failure) where !failure.reason.is(\.notOpen): throw failure
+            case .success, .failure: reached = handleStore.element(ref)
+            }
+        }
         return switch reached {
         case let element?: element
         case nil: throw stale(ref)
@@ -447,11 +561,17 @@ extension ApplicationSession {
     }
 
     func frame(of ref: Int) async throws(AutomationError) -> (window: CGWindowID?, frame: CGRect) {
-        let placed: (window: CGWindowID?, frame: CGRect)? =
-            switch handleStore.drawn[ref] {
-            case let drawn?: (drawn.window, drawn.frame)
-            case nil: try await Optional(resolve(ref)).flatMap { element in element.frame.map { frame in (element.drawingWindow(using: connection.windows()), frame) } }
+        let placed: (window: CGWindowID?, frame: CGRect)?
+        switch handleStore.drawn[ref] {
+        case let drawn?: placed = (drawn.window, drawn.frame)
+        case nil:
+            let element = try await resolve(ref)
+            let worker = try worker(for: element)
+            let records = connection.windows()
+            placed = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+                try await worker.access(element) { target in target.frame.map { frame in (target.drawingWindow(using: records), frame) } }
             }
+        }
         return switch placed {
         case let placed?: placed
         case nil: throw stale(ref)
