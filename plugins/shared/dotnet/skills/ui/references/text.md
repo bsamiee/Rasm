@@ -57,12 +57,10 @@ Native HarfBuzz objects reference-count, and a scene owns them for its lifetime:
 internal sealed class Shapers : IDisposable {
     private readonly AtomHashMap<(SKTypeface Typeface, Seq<Variation> Axes), Font> fonts = AtomHashMap<(SKTypeface Typeface, Seq<Variation> Axes), Font>();
 
-    public HarfBuzzSharp.Buffer Buffer { get; } = new();
-
     public IO<Font> Shaper(SKTypeface typeface) =>
         Shaper(typeface, toSeq(typeface.VariationDesignPosition).Map(static at => new Variation { Tag = at.Axis, Value = at.Value }).Strict());
 
-    public void Dispose() => (toSeq<IDisposable>(fonts.Values) + Buffer).Iter(static held => held.Dispose());
+    public void Dispose() => fonts.Values.Iter(static held => held.Dispose());
 
     private IO<Font> Shaper(SKTypeface typeface, Seq<Variation> axes) =>
         fonts.Find((typeface, axes)).Map(static font => IO.pure(font)).IfNone(() =>
@@ -70,9 +68,14 @@ internal sealed class Shapers : IDisposable {
              from face in use(() => new Face(opened.Blob, opened.Index))
              from font in IO.lift(() => new Font(face))
              from varied in IO.lift(() => font.SetVariations([.. axes]))
-             select fonts.FindOrAdd((typeface, axes), font)).Bracket());
+             let kept = fonts.FindOrAdd((typeface, axes), font)
+             from released in ReferenceEquals(kept, font) ? IO.pure(unit) : IO.lift(font.Dispose)
+             select kept).Bracket());
 }
 ```
+
+- A creation losing the `FindOrAdd` race owns a native font, which it disposes as the map keeps the winner
+- Each shaping worker holds its own `HarfBuzzSharp.Buffer`, as shaping writes the buffer in place
 
 ## [03]-[BUFFER_PROTOCOL]
 
