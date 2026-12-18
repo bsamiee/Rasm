@@ -132,9 +132,18 @@ public actor ApplicationSession {
         var rows: [InstanceState.Window] = []
         var notifiedWindows: OrderedDictionary<CGWindowID, AXUIElement> = [:]
         var scrolled: Set<AccessibilityElement.ID> = []
-        var unanswered: ContinuousClock.Instant?
+        var accessibility: (asked: ContinuousClock.Instant, silence: (since: ContinuousClock.Instant, checked: ContinuousClock.Instant)?)?
         var walked: [AccessibilityElement.ID: ContinuousClock.Instant] = [:]
         var listedWindows: Set<AccessibilityElement.ID> = []
+
+        func accessibilityStalled(after timeout: Duration) -> Bool { accessibility?.silence.map { range in range.since.duration(to: range.checked) >= timeout } == true }
+
+        mutating func recordAccessibilityReply(_ answered: Bool, asked: ContinuousClock.Instant, checked: ContinuousClock.Instant) {
+            switch accessibility?.asked {
+            case let latest? where asked < latest: ()
+            case .some, nil: accessibility = (asked, answered ? nil : (accessibility?.silence?.since ?? asked, checked))
+            }
+        }
     }
 
     struct ArrangementState {

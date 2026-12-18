@@ -347,6 +347,12 @@ extension ApplicationSession {
 
     // --- [STATE]
 
+    func recordAccessibilityReply(_ answered: Bool, asked: ContinuousClock.Instant) {
+        let stalled = reconciliation.accessibilityStalled(after: policy.messagingTimeout)
+        reconciliation.recordAccessibilityReply(answered, asked: asked, checked: .now)
+        _ = stalled != reconciliation.accessibilityStalled(after: policy.messagingTimeout) ? updates.continuation.yield() : nil
+    }
+
     func update(reconciling: Bool = true) async -> InstanceState {
         func run() async -> InstanceState {
             switch reconciling {
@@ -401,22 +407,17 @@ extension ApplicationSession {
                     let thread = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process) }
                     let currentSerial = serial ?? ProcessSerial.of(instance.process.pid)
                     let pending = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try currentSerial?.pendingEventAge() }
-                    let asked = [reconciliation.unanswered, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
+                    let asked = [reconciliation.accessibility?.silence?.since, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
                     let paused = [.stopped, .traced].contains(thread.state)
                     let held = paused || pending != nil
-                    let stalled = pending.map { age in asked.map { elapsed in elapsed < age } ?? true || state.running?.status.is(\.unresponsive) == true } ?? false
-                    let usage: Result<ResourceUsage.Interval, Errno>? =
-                        stalled
-                        ? (state.running?.usage?[case: \.success]?.start.map(Result.success) ?? Result { () throws(Errno) in try ResourceUsage(of: instance.process) }).flatMap { start in
-                            Result { () throws(Errno) in try ResourceUsage.Interval(since: start) }
-                        } : nil
+                    let pendingInput = pending.map { age in asked.map { elapsed in elapsed < age } ?? true || state.running?.status.is(\.unresponsive) == true } ?? false
                     switch held {
                     case true:
                         switch reconciling {
                         case true: reconciliation.deferredNotifications = marked
                         case false: ()
                         }
-                        return activity(.init(unresponsive: stalled ? thread.state : nil, ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting)), usage: usage)
+                        return activity(thread.state, pendingInput: pendingInput)
                     case false: await register()
                     }
                     let (deferred, again): ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) =
@@ -450,7 +451,7 @@ extension ApplicationSession {
                         _ = again ? updates.continuation.yield() : nil
                     case false: ()
                     }
-                    return activity(.init(unresponsive: nil, ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting)), usage: nil)
+                    return activity(thread.state, pendingInput: pendingInput)
                 }
             let next: InstanceState? =
                 switch (state, read) {
@@ -508,8 +509,15 @@ extension ApplicationSession {
         send(.state(next))
     }
 
-    private func activity(_ status: InstanceState.Activity.Status, usage: Result<ResourceUsage.Interval, Errno>?) -> InstanceState.Activity {
-        InstanceState.Activity(status: status, active: activation.active, windows: windows(blocking: status.is(\.unresponsive)), usage: usage, statusItems: nil)
+    private func activity(_ thread: MainThread.Status, pendingInput: Bool) -> InstanceState.Activity {
+        let stalled = pendingInput || reconciliation.accessibilityStalled(after: policy.messagingTimeout)
+        let status = InstanceState.Activity.Status(unresponsive: stalled ? thread : nil, ready: instance.isFinishedLaunching || open.values.contains(where: \.prompting))
+        let usage =
+            stalled
+            ? (state.running?.usage?[case: \.success]?.start.map(Result.success) ?? Result { () throws(Errno) in try ResourceUsage(of: instance.process) }).flatMap { start in
+                Result { () throws(Errno) in try ResourceUsage.Interval(since: start) }
+            } : nil
+        return InstanceState.Activity(status: status, active: activation.active, windows: windows(blocking: stalled), usage: usage, statusItems: nil)
     }
 
     // --- [ASSISTANCE]

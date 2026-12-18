@@ -606,7 +606,15 @@ extension ApplicationSession {
 
     func press(_ element: AXUIElement, action: NSAccessibility.Action) async throws(AutomationError) -> AXError {
         let worker = try worker(for: element)
-        return try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in try await worker.access(element) { target in target.performAction(action) } }
+        let asked = ContinuousClock.now
+        let outcome = await Result { () async throws(WindowServerError) in try await worker.access(element) { target in target.performAction(action) } }
+        switch (element.process == instance.process.pid, outcome) {
+        case (true, .success(.success)): recordAccessibilityReply(true, asked: asked)
+        case (true, .success(.cannotComplete)): recordAccessibilityReply(false, asked: asked)
+        case (true, .failure(let error)) where error.reason.isUnanswered: recordAccessibilityReply(false, asked: asked)
+        case (_, _): ()
+        }
+        return try outcome.mapError(AutomationError.init).get()
     }
 
     func step<Value: Sendable>(_ body: @concurrent @Sendable () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {

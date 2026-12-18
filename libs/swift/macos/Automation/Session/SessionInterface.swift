@@ -97,9 +97,12 @@ extension ApplicationSession {
         let profile = Dictionary(requests.map { item in (item.element, item.request) }) { first, _ in first }
         let outcomes = await axWorkers.readElements(requests.map(\.element), requesting: { element in profile[element] ?? .tree })
         let mapped = zip(ids, outcomes).map { id, outcome in outcome.map { observation in remap(observation.element, source: observation.handles, to: id) } }
-        let answered = mapped.contains { read in read[case: \.success] != nil }
-        let unanswered = mapped.contains { read in read[case: \.failure]?.reason.isUnanswered == true }
-        reconciliation.unanswered = answered ? nil : unanswered ? (reconciliation.unanswered ?? asked) : reconciliation.unanswered
+        let owned = zip(requests, mapped).compactMap { request, outcome in request.element.process == instance.process.pid ? outcome : nil }
+        let answered = owned.contains { read in read[case: \.success] != nil }
+        switch answered || owned.contains(where: { read in read[case: \.failure]?.reason.isUnanswered == true }) {
+        case true: recordAccessibilityReply(answered, asked: asked)
+        case false: ()
+        }
         return mapped
     }
 

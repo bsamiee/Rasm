@@ -32,6 +32,22 @@ private struct RenderedTree: Decodable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 struct InterfaceSnapshotTests {
+    @Test func prolongedAccessibilitySilenceClearsOnANewReply() {
+        let started = ContinuousClock.now
+        let timeout = Duration.seconds(1)
+        let halfway = started.advanced(by: timeout / 2)
+        let deadline = started.advanced(by: timeout)
+        var state = ApplicationSession.ReconciliationState()
+
+        state.recordAccessibilityReply(false, asked: started, checked: halfway)
+        #expect(!state.accessibilityStalled(after: timeout))
+        state.recordAccessibilityReply(false, asked: halfway, checked: deadline)
+        #expect(state.accessibilityStalled(after: timeout))
+        state.recordAccessibilityReply(true, asked: deadline, checked: deadline)
+        state.recordAccessibilityReply(false, asked: halfway, checked: deadline.advanced(by: timeout))
+        #expect(!state.accessibilityStalled(after: timeout))
+    }
+
     @Test func applicationRootDoesNotBecomeAWindow() {
         let application = AccessibilityElement(id: 1, values: [.role: .text(value: NSAccessibility.Role.application.rawValue)], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
         let window = AccessibilityElement(id: 2, values: [.role: .text(value: NSAccessibility.Role.window.rawValue)], actions: [], window: nil, descriptions: [:], settable: nil, rows: nil)
