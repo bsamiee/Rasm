@@ -688,7 +688,6 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             const ownNames = Array.dedupe(own.map(Struct.get('name')));
             return {
                 installPrefix,
-                projectRoots: Array.dedupe(projects.map(Struct.get('root'))),
                 fixesDirs: Array.dedupe(tidy.filter(({ fixesDir, language }) => fixesDir !== undefined && (languages.size === 0 || languages.has(language))).flatMap(({ fixesDir = '' }) => (isAbsolute(fixesDir) ? [fixesDir] : members.map((dir) => resolve(dir, fixesDir))))),
                 build: (held: readonly string[], forwarded: readonly string[]) =>
                     Array.isReadonlyArrayNonEmpty(ownNames) ? run(['cmake', '--build', ...held, '--target', ...ownNames, ...forwarded], { cwd, stdout: 'inherit', stderr: 'inherit' }) : Effect.fail(new Cause.NoSuchElementError(`${folder}: configure adds no target of ${root}`)),

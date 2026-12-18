@@ -17,7 +17,6 @@
         },
         "commands": { "type": "array", "description": "Argument lists run in order after each preset configure and optional build", "items": { "type": "array", "minItems": 1, "items": { "type": "string" } } },
         "installDirectory": { "type": "string", "minLength": 1, "description": "Configured build subdirectory whose install rules define the package" },
-        "graphed": { "type": "boolean", "enum": [true], "description": "Fails when configuring adds a project to the graph that this run did not select" },
         "outputs": { "type": "array", "description": "Paths declared as task outputs via {options.outputs.<n>}", "items": { "type": "string" } },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },

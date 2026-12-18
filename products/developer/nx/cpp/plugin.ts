@@ -259,13 +259,14 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, listFile: string,
             ),
             ...Array.match(configuring ? configures : [], {
                 onEmpty: () => [],
-                onNonEmpty: (held) => {
-                    const base = { inputs: configuredInputs, options: { tree, presets: held.map((preset) => ({ configure: preset })) } };
-                    return [
-                        rowOf('check', { ...base, options: { ...base.options, graphed: true }, cache: true, metadata: describe(`Validates CMake configure presets of ${name} and verifies no ungraphed projects were added`, 'cmake --help', '--fresh') }, { tool: 'cpp' }),
-                        rowOf('configure', { ...base, configurations: configurePresets, metadata: { ...describe(`Configures CMake preset trees of ${name} and records File API replies`, 'cmake --help', '--fresh'), lineage: Record.fromIterableWith(held, (preset) => [preset, presets.lineage(preset)] as const) } }),
-                    ];
-                },
+                onNonEmpty: (held) => [
+                    rowOf('configure', {
+                        inputs: configuredInputs,
+                        options: { tree, presets: held.map((preset) => ({ configure: preset })) },
+                        configurations: configurePresets,
+                        metadata: { ...describe(`Configures CMake preset trees of ${name} and records File API replies`, 'cmake --help', '--fresh'), lineage: Record.fromIterableWith(held, (preset) => [preset, presets.lineage(preset)] as const) },
+                    }),
+                ],
             }),
             ...tidy(linted, 'check', { cache: true, metadata: describe(`Checks ${name} with clang-tidy through CMake lint presets`, 'cmake --build', '--verbose') }, configuring ? 'clang-tidy' : undefined),
             ...tidy(fixing, 'fix', { parallelism: false, metadata: describe(`Applies clang-tidy fixes exported by CMake fix presets to ${name}`, 'clang-apply-replacements --help', '--ignore-insert-conflict') }),

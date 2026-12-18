@@ -25,7 +25,7 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Changed files matching a `createNodes` glob reconfigure their owner (`rasm` if unowned); deleted or renamed matches select every task
 - `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
 - The .NET build executor uses SDK scheduling defaults and keeps a failed batch log in `<ArtifactsPath>/logs/<task>.binlog`
-- C++ projects join graph creation after `configure`; `check--cpp` fails when a project joins late so the next run selects its tasks
+- CMake configuration writes File API replies. Nx uses those replies to find projects and infer their `check` targets
 - Stale CMake trees (an input vanished, changed, or newly globbed) warn with those paths and `nx run rasm:configure`, as an error stops it too
 - Plugin `include` and `exclude` rows in `nx.json` filter graph creation, and root `.gitignore` filters `nx affected`
 - `targetDefaults` rows accept `filter.projects` (`tag:release`) and merge into inferred targets without creating missing ones

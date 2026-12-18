@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
-import { matchError } from '@rasm/testing-nx/match-error';
 import { describe, expect } from 'vitest';
 import { test } from '#/configured-tree';
 
@@ -24,13 +23,6 @@ describe('cmake executor', () => {
         const { success } = await workspace.execute(runCmake, { graph, project: 'core', target: 'build' });
 
         expect([success, existsSync(join(workspace.root, 'build/default/core/libcore.a'))]).toStrictEqual([true, true]);
-    });
-
-    test('refuses a check whose configure adds a project the graph lacks, naming its folder', async ({ workspace, configured }) => {
-        const graph = await configured(TREE);
-        workspace.write({ 'CMakeLists.txt': `${TREE['CMakeLists.txt']}add_subdirectory(added)\n`, 'added/CMakeLists.txt': 'project(added LANGUAGES CXX)\nadd_library(added STATIC ../core/core.cpp)\n' });
-
-        await expect(workspace.execute(runCmake, { graph, project: 'kit', target: 'check--cpp' })).rejects.toSatisfy(matchError(/added projects to the graph[\s\S]*added/v));
     });
 
     test('applies the fixes the fix preset exports to the sources, for a language it learned to check since the graph', async ({ workspace, configured }) => {

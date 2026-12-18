@@ -260,17 +260,16 @@ Executables are classified once from the link graph:
 | [INDEX] | [TARGET]     | [PROJECT]                     | [RUNS]                                                                           |
 | :-----: | :----------- | :---------------------------- | :------------------------------------------------------------------------------- |
 |  [01]   | `configure`  | `rasm`                        | Every configure preset, `-c <preset>` one                                        |
-|  [02]   | `check--cpp` | `rasm`                        | Every configure preset, failing when the configure adds a project                |
-|  [03]   | `build`      | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                         |
-|  [04]   | `check`      | Member                        | Build in each lint preset holding it, `-c <preset>` one                          |
-|  [05]   | `fix`        | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`          |
-|  [06]   | `test`       | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds                |
-|  [07]   | `test-host`  | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                    |
-|  [08]   | `bench`      | Member with benchmarks        | Google Benchmark executables of `Release` presets                                |
-|  [09]   | `install`    | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
-|  [10]   | `pack`       | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
-|  [11]   | `upgrade`    | `rasm`                        | `vcpkg x-update-baseline`, then empties the binary cache and `git-trees`         |
-|  [12]   | `clean`      | `rasm`                        | Build trees and installed ports, `-c cache` adding port staging and vcpkg caches |
+|  [02]   | `build`      | Member, port                  | `cmake --build --preset <preset> --target <own targets>`                         |
+|  [03]   | `check`      | Member                        | Build in each lint preset holding it, `-c <preset>` one                          |
+|  [04]   | `fix`        | Member                        | Build in `fix` or `xcode-fix`, then `clang-apply-replacements --format`          |
+|  [05]   | `test`       | Member with CTest tests       | `ctest --preset <preset> --test-dir <member folder>` after builds                |
+|  [06]   | `test-host`  | Member with hosted tests      | `test` uncached, with `metadata.host` `metal`                                    |
+|  [07]   | `bench`      | Member with benchmarks        | Google Benchmark executables of `Release` presets                                |
+|  [08]   | `install`    | Executable with install rules | `cmake --install` of it and the members it links into a prefix                   |
+|  [09]   | `pack`       | Packaged member               | `cpack --preset xcode` to `cpack/` as `TXZ`                                      |
+|  [10]   | `upgrade`    | `rasm`                        | `vcpkg x-update-baseline`, then empties the binary cache and `git-trees`         |
+|  [11]   | `clean`      | `rasm`                        | Build trees and installed ports, `-c cache` adding port staging and vcpkg caches |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
 - `bench` tags its project `bench:host` or `bench:headless` by the hosted classification
