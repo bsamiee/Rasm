@@ -82,8 +82,7 @@ public sealed class Operation : Applicative<Operation> {
 
     public static K<Operation, TResult> Apply<TSource, TResult>(K<Operation, Func<TSource, TResult>> mf, Memo<Operation, TSource> ma) => Apply(mf, ma.Value);
 
-    internal static Operation<T> Write<T>(Replay replay, Func<StoreInterpreter, Fin<IO<IO<T>>>> plan)
-        => new(replay, (target, scope, _) => Scope.Writable(scope).Bind(_ => plan(target)));
+    internal static Operation<T> Write<T>(Replay replay, Func<StoreInterpreter, Fin<IO<IO<T>>>> plan) => new(replay, (target, scope, _) => Scope.Writable(scope).Bind(_ => plan(target)));
 
     public static Operation<T> For<TEngine, T>(Replay replay, Func<TEngine, Option<Scope>, Fin<IO<IO<T>>>> plan) where TEngine : StoreInterpreter
         => new(replay, (target, scope, _) => target is TEngine engine
@@ -111,7 +110,6 @@ public static class Operations {
         internal Operation<TResult> Writing<TResult>(Replay replay, Func<StoreInterpreter, TValue, Fin<IO<IO<TResult>>>> hook)
             => new(replay, (target, scope, _) => Scope.Writable(scope).Bind(_ => held).Bind(value => hook(target, value)));
 
-        internal Operation<TResult> Reading<TResult>(Func<StoreInterpreter, TValue, Fin<IO<IO<TResult>>>> hook)
-            => new(Replay.Idempotent, (target, _, _) => held.Bind(value => hook(target, value)));
+        internal Operation<TResult> Reading<TResult>(Func<StoreInterpreter, TValue, Fin<IO<IO<TResult>>>> hook) => new(Replay.Idempotent, (target, _, _) => held.Bind(value => hook(target, value)));
     }
 }

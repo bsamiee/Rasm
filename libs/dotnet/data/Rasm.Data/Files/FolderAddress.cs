@@ -33,14 +33,12 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
 
     internal Fin<T> Resolved<T>(string key) where T : DomainType<T, string> => Segments(key).Bind(segments => T.From(Path.Join([Root.To(), .. segments])));
 
-    internal Fin<T> Staged<T>(string key) where T : DomainType<T, string>
-        => Segments(key).Bind(segments => T.From(Path.Join([Root.To(), FilePublication.Temporary.To(), .. segments])));
+    internal Fin<T> Staged<T>(string key) where T : DomainType<T, string> => Segments(key).Bind(segments => T.From(Path.Join([Root.To(), FilePublication.Temporary.To(), .. segments])));
 
     internal Fin<Seq<(CodecKind Kind, FilePath Path)>> Documents(string collection, string key)
         => Resolved<FilePath>($"{collection}/{key}").Bind(static stem => toSeq(CodecKind.Items).Traverse(kind => Document(stem, kind)).As());
 
-    private static Fin<(CodecKind Kind, FilePath Path)> Document(FilePath stem, CodecKind kind)
-        => FilePath.From($"{stem.To()}{FileExtension.Mark}{kind.Key}").Map(path => (Kind: kind, Path: path));
+    private static Fin<(CodecKind Kind, FilePath Path)> Document(FilePath stem, CodecKind kind) => FilePath.From($"{stem.To()}{FileExtension.Mark}{kind.Key}").Map(path => (Kind: kind, Path: path));
 
     internal Fin<Unit> Confined(string path)
         => (Path.GetRelativePath(Root, path) is var relative && relative is "." ? Seq<string>() : toSeq(relative.Split(Path.DirectorySeparatorChar)))

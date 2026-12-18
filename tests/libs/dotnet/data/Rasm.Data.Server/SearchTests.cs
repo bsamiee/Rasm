@@ -15,7 +15,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
     private sealed record Passage(int Id, string Body, ReadOnlyMemory<float> Embedding);
 
     private static StoreSchema Points(VectorIndexKind index, VectorMetric metric = VectorMetric.Cosine)
-        => StoreSchema.Empty.Entity<Point>(static map => map.HasAttribute(new TableAttribute("points") { IsColumnAttributeRequired = false }).HasPrimaryKey(static p => p.Id),
+        => StoreSchema.Empty.Entity(static map => map.HasAttribute(new TableAttribute("points") { IsColumnAttributeRequired = false }).HasPrimaryKey(static p => p.Id),
             [new SchemaSpec<Point>.Vector("directions", ColumnRef.Of(static (Point p) => p.Embedding), 2, metric, index, VectorQuantization.Float32)]);
 
     [Fact]
@@ -72,7 +72,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
     [InlineData(HybridFusion.ReciprocalRank)]
     public async Task HybridScoresKeepTheVectorContributionWhenOnlyOnePassageContainsThePhrase(HybridFusion fusion) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        StoreSchema schema = StoreSchema.Empty.Entity<Passage>(static map => map
+        StoreSchema schema = StoreSchema.Empty.Entity(static map => map
             .HasAttribute(new TableAttribute("passages") { IsColumnAttributeRequired = false }).HasPrimaryKey(static p => p.Id), [
                 new SchemaSpec<Passage>.Bm25("body_words", [(ColumnRef.Of(static (Passage p) => p.Body), 1d)], "english"),
                 new SchemaSpec<Passage>.Vector("meaning", ColumnRef.Of(static (Passage p) => p.Embedding), 2, VectorMetric.Cosine,
@@ -126,7 +126,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
     [Fact]
     public async Task PhrasesUseTheIndexLanguageAndExclusionsApplyAcrossAllFields() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        StoreSchema schema = StoreSchema.Empty.Entity<PageText>(static map => map
+        StoreSchema schema = StoreSchema.Empty.Entity(static map => map
             .HasAttribute(new TableAttribute("pages") { IsColumnAttributeRequired = false }).HasPrimaryKey(static p => p.Id), [
                 new SchemaSpec<PageText>.Bm25("words", [(ColumnRef.Of(static (PageText p) => p.Title), 2d), (ColumnRef.Of(static (PageText p) => p.Body), 1d)], "english"),
             ]);

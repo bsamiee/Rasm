@@ -168,7 +168,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                : IO.pure(unit)
            from revision in Single
                ? Whole() | @catch(PreconditionFailed, Conflict)
-               : Multipart(Initiated)
+               : Multipart()
            select revision;
 
     private IO<Revision> Conflict(Error error) => Store.Tested(Key, None).Bind(found => IO.fail<Revision>(found.IsSome ? error : Fault.Of(DataReason.NotFound, Key, inner: error)));
@@ -185,7 +185,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
            select result;
 
     private IO<WriteOutcome<FileReceipt>> Created(ContentDigest digest) {
-        return (Single ? Whole() : Multipart(Resumed))
+        return (Single ? Whole() : Multipart(Optional(Body as UploadBody.Local)))
             .Map(revision => Outcome(digest, revision))
             | @catch(error => DataReason.Taken.IsCauseOf(error) || (!Single && DataReason.NotFound.IsCauseOf(error)), Winner);
 
@@ -203,69 +203,53 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 select receipt).Map<WriteOutcome<FileReceipt>>(static receipt => new WriteOutcome<FileReceipt>.Deduplicated(receipt));
     }
 
-    private WriteOutcome<FileReceipt> Outcome(ContentDigest digest, Revision revision)
-        => new WriteOutcome<FileReceipt>.Created(new FileReceipt(Key, Body.Length, digest, Revision: revision));
+    private WriteOutcome<FileReceipt> Outcome(ContentDigest digest, Revision revision) => new WriteOutcome<FileReceipt>.Created(new FileReceipt(Key, Body.Length, digest, Revision: revision));
 
     // --- [MULTIPART]
 
-    private IO<Revision> Multipart(Func<Seq<(int Number, long Offset, long Length)>, IO<Revision>> send)
+    private IO<Revision> Multipart(Option<UploadBody.Local> resume = default)
         => Body.Length > MaximumPartSize * MaximumParts
             ? IO.fail<Revision>(Fault.Of(DataReason.Invalid, (Key, Body.Length)))
-            : send(Parts);
-
-    private IO<Revision> Initiated(Seq<(int Number, long Offset, long Length)> parts)
-        => use(Started(), upload => Store.Abort(Key, upload.UploadId).IfFail(unit).Uninterrupted)
-            .Bind(upload => Parted(parts, upload))
-            .BracketFail();
-
-    private IO<Revision> Resumed(Seq<(int Number, long Offset, long Length)> parts)
-        => Body is UploadBody.Local local
-            ? (from token in IO.token
-               from upload in use(
-                   Candidate(local, parts),
-                   held => when(token.IsCancellationRequested && held.Held.IsEmpty, Store.Abort(Key, held.UploadId).IfFail(unit)).As().Uninterrupted)
-               from revision in Parted(parts, upload) | @catch(DataReason.Taken.IsCauseOf, error => Lost(upload.UploadId, error))
-               select revision).BracketFail()
-            : Initiated(parts);
-
-    private IO<Revision> Lost(string uploadId, Error error) => Store.Abort(Key, uploadId).Uninterrupted.MapFail(refused => error + refused).Bind(_ => IO.fail<Revision>(error));
+            : from token in IO.token
+              let parts = Parts
+              from revision in resume.Match(Some: local => Candidate(local, parts), None: Started).Using(
+                  upload => Parted(parts, upload),
+                  (upload, result) => result.Match(
+                      Succ: static _ => IO.pure(unit),
+                      Fail: error => when(upload.Held.IsEmpty, resume.IsNone || token.IsCancellationRequested
+                          ? Store.Abort(Key, upload.UploadId).IfFail(unit)
+                          : when(DataReason.Taken.IsCauseOf(error), Store.Abort(Key, upload.UploadId)).As()).As()))
+              select revision;
 
     private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Candidate(
-        UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts)
-        => from pending in Store.Uploads(Key)
-           let latest = Optional(pending
-               .Filter(upload => string.Equals(upload.Key, Key, StringComparison.Ordinal) && upload.ChecksumAlgorithm == Store.Algorithm
-                   && (Store.Algorithm is null || upload.ChecksumType is null || upload.ChecksumType == ChecksumType.FULL_OBJECT))
-               .MaxBy(static upload => upload.Initiated))
-           from selected in latest.Match(Some: upload => Resume(local, parts, upload.UploadId, upload.ChecksumType), None: Started)
-           select selected;
-
-    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Resume(
-        UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts, string uploadId, ChecksumType? checksumType) {
-        return from listed in Bucket.Found(Store.Pages(
-                   uploadId,
-                   pages => pages.ListParts(new ListPartsRequest { BucketName = Store.Name, Key = Key, UploadId = uploadId }).Parts))
-               let held = listed.IfNone(Seq<PartDetail>())
-               let fitting = held.Choose(part => part is { PartNumber: int number, Size: { } size, ETag: { } etag }
-                       && number > 0 && number <= parts.Count && parts[number - 1] is var spec && spec.Length == size
-                   ? Some((Number: number, Detail: part, spec.Offset, Size: size, ETag: etag))
-                   : None).Strict()
-               let layout = fitting.Count == held.Count
-               from verified in Store.Bounded(layout ? fitting : [], Verify)
-               let valid = verified.Somes().Strict()
-               from selected in (layout, held.Count, valid.Count) switch {
-                   (true, > 0, var same) when same == held.Count => IO.pure((UploadId: uploadId, ChecksumType: Optional(checksumType), Held: toHashMap(valid))),
-                   (true, > 0, _) => Store.Abort(Key, uploadId).Bind(_ => Started()),
-                   _ => Started(),
-               }
+        UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts) {
+        return from pending in Store.Uploads(Key)
+               let latest = Optional(pending
+                   .Filter(upload => string.Equals(upload.Key, Key, StringComparison.Ordinal) && upload.ChecksumAlgorithm == Store.Algorithm
+                       && (Store.Algorithm is null || upload.ChecksumType is null || upload.ChecksumType == ChecksumType.FULL_OBJECT))
+                   .MaxBy(static upload => upload.Initiated))
+               from selected in latest.Match(
+                   Some: upload =>
+                       from listed in Bucket.Found(Store.Pages(upload.UploadId, pages => pages.ListParts(new ListPartsRequest {
+                           BucketName = Store.Name, Key = Key, UploadId = upload.UploadId,
+                       }).Parts))
+                       from verified in Store.Bounded(listed.IfNone(Seq<PartDetail>()), Verify)
+                       from candidate in !verified.IsEmpty && verified.ForAll(static item => item.IsSome)
+                           ? IO.pure((upload.UploadId, ChecksumType: Optional(upload.ChecksumType), Held: toHashMap(verified.Somes())))
+                           : Started()
+                       select candidate,
+                   None: Started)
                select selected;
 
-        IO<Option<(int Number, PartDetail Detail)>> Verify((int Number, PartDetail Detail, long Offset, long Size, string ETag) part)
-            => (from content in local.Open(part.Offset)
-                from slice in use(() => new PartialWrapperStream(content, part.Size))
-                from md5 in IO.liftVAsync(env => MD5.HashDataAsync(slice, env.Token))
-                select Some((part.Number, part.Detail))
-                    .Filter(_ => string.Equals(Convert.ToHexStringLower(md5), part.ETag.Trim('"'), StringComparison.OrdinalIgnoreCase))).Bracket();
+        IO<Option<(int Number, PartDetail Detail)>> Verify(PartDetail part)
+            => part is { PartNumber: int number, Size: { } size, ETag: { } etag }
+                && number > 0 && number <= parts.Count && parts[number - 1] is var spec && spec.Length == size
+                ? (from content in local.Open(spec.Offset)
+                   from slice in use(() => new PartialWrapperStream(content, size))
+                   from md5 in IO.liftVAsync(env => MD5.HashDataAsync(slice, env.Token))
+                   select Some((Number: number, Detail: part))
+                       .Filter(_ => string.Equals(Convert.ToHexStringLower(md5), etag.Trim('"'), StringComparison.OrdinalIgnoreCase))).Bracket()
+                : IO.pure(Option<(int Number, PartDetail Detail)>.None);
     }
 
     // --- [WRITES]
@@ -328,11 +312,8 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 from path in use(
                     IO.lift(static () => FilePath.From(Path.Join(Path.GetTempPath(), Guid.CreateVersion7().ToString("N")))),
                     static path => IO.lift(() => File.Delete(path)).IfFail(unit).Uninterrupted)
-                from written in Bucket.Answered(path, (
-                    from file in useAsync(() => new FileStream(path, s_create))
-                    from hashing in useAsync(() => new DigestStream(file, digest))
-                    from encoded in encode(hashing)
-                    select (hashing.Digest, ByteCount: hashing.Position)).Bracket())
+                from written in Bucket.Answered(path, IO.lift(() => new DigestStream(new FileStream(path, s_create), digest))
+                    .Using(hashing => encode(hashing).Map(_ => (hashing.Digest, ByteCount: hashing.Position))))
                 from outcome in sent(new UploadBody.Local(written.ByteCount, offset => Opened(path, offset)), headers, HashMap((digest, written.Digest)))
                 select outcome).Bracket(),
             BlobSource.Stored { Key: var key } => store.Head(key)
@@ -344,6 +325,5 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     private static IO<Stream> Opened(FilePath path, long offset)
         => useAsync(Bucket.Answered(path, IO.lift(Stream () => offset > 0 ? new FileStream(path, s_sequential) { Position = offset } : new FileStream(path, s_sequential))));
 
-    private static IO<(long Length, DateTime Written)> Stat(FilePath path)
-        => Bucket.Answered(path, IO.lift(() => (new FileInfo(path).Length, Written: File.GetLastWriteTimeUtc(path))));
+    private static IO<(long Length, DateTime Written)> Stat(FilePath path) => Bucket.Answered(path, IO.lift(() => (new FileInfo(path).Length, Written: File.GetLastWriteTimeUtc(path))));
 }

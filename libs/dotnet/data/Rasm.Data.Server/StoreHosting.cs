@@ -16,6 +16,7 @@ using Rasm.Data.Server.ClickHouse;
 using Rasm.Data.Server.Postgres;
 using Rasm.Data.Server.TieredCache;
 using Rasm.Data.Server.Valkey;
+using Rasm.Traversals;
 using ZiggyCreatures.Caching.Fusion.MicrosoftHybridCache;
 
 namespace Rasm.Data.Server;
@@ -51,10 +52,7 @@ file sealed class StoreHost(IO<Store> open, Func<Store> service) : IHostedLifecy
 
     internal Fin<Store> Opened => _opened.Value.ToFin(Fault.Of(DataReason.Unavailable, typeof(StoreHost)));
 
-    public Task StartingAsync(CancellationToken cancellationToken)
-        => (from store in useAsync(open)
-            from held in _opened.SwapIO(_ => Some(store))
-            select service()).BracketFail().RunAsync(cancellationToken).AsTask();
+    public Task StartingAsync(CancellationToken cancellationToken) => open.Transferring(store => _opened.SwapIO(_ => Some(store)).Map(_ => service())).RunAsync(cancellationToken).AsTask();
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 

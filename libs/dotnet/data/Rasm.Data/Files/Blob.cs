@@ -76,8 +76,7 @@ internal sealed class BlobStream(Stream content, long length = long.MaxValue, Op
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         => _remaining is 0 ? 0 : Consumed(await content.ReadAsync(buffer[..(int)long.Min(_remaining, buffer.Length)], cancellationToken).ConfigureAwait(false));
 
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override void Flush() => throw new NotSupportedException();
 
@@ -118,7 +117,12 @@ public static class Blob {
                 (Key: key, Read: read))
             let chosen = read.IfNone(static () => new BlobRead.Full())
             from plan in target.ReadBlob(key, chosen)
-            select IO.pure(plan.Flatten().Bind(found => Consumed(found, consume, chosen))));
+            select IO.pure(plan.Flatten().Using(
+                found => found.Traverse(held =>
+                    from value in consume(held.Meta, held.Content)
+                    from verified in when(chosen is BlobRead.Verified, IO.liftAsync(env => held.Content.CopyToAsync(Stream.Null, env.Token).ToUnit()))
+                    select value).As(),
+                static found => found.Traverse(static held => IO.liftVAsync(() => held.Content.DisposeAsync().ToUnit())).As().Map(static _ => unit))));
 
     public static Operation<WriteOutcome<FileReceipt>> Write(BlobTarget target, BlobSource source, Option<BlobHeaders> headers = default, Option<Precondition> when = default)
         => new(
@@ -149,8 +153,4 @@ public static class Blob {
                 || (scope.Exists(static held => held is Scope.Batch) && target.Capabilities.HasFlag(StoreCapabilities.BatchStreams)),
             DataReason.Unsupported,
             (Engine: target.GetType(), Scope: scope));
-
-    private static IO<Option<T>> Consumed<T>(Option<(BlobMeta Meta, Stream Content)> found, Func<BlobMeta, Stream, IO<T>> consume, BlobRead read)
-        => found.Traverse(held => IO.pure(held.Content).Using(content => consume(held.Meta, content)
-            .Bind(value => when(read is BlobRead.Verified, IO.liftAsync(env => content.CopyToAsync(Stream.Null, env.Token).ToUnit())).As().Map(_ => value)))).As();
 }

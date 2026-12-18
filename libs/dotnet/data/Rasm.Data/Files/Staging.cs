@@ -56,8 +56,7 @@ public abstract class StageBackend {
 
     protected virtual IO<T> Gate<T>(Guid stageId, string prefix, StageGate mode, IO<T> body) => body;
 
-    protected virtual IO<Option<StageManifest>> Recovering(Guid stageId, string prefix, Option<Instant> cutoff, IO<Option<StageManifest>> body)
-        => Gate(stageId, prefix, StageGate.Release, body);
+    protected virtual IO<Option<StageManifest>> Recovering(Guid stageId, string prefix, Option<Instant> cutoff, IO<Option<StageManifest>> body) => Gate(stageId, prefix, StageGate.Release, body);
 
     protected abstract IO<Option<StageRecord>> Read(Guid stageId, string prefix);
 
@@ -186,8 +185,7 @@ public abstract class StageBackend {
 
     // --- [MANIFESTS]
 
-    private IO<StageRecord> Required(Guid stageId, string prefix)
-        => Read(stageId, prefix).Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, (Stage: stageId, Prefix: prefix)))));
+    private IO<StageRecord> Required(Guid stageId, string prefix) => Read(stageId, prefix).Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, (Stage: stageId, Prefix: prefix)))));
 
     protected Fin<Seq<StageEntry>> Entries(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
         => (Fault.Unless(!entries.IsEmpty, DataReason.Invalid, (Stage: stageId, Prefix: prefix)),
@@ -202,8 +200,7 @@ public abstract class StageBackend {
         => !receipts.IsEmpty && receipts.Count == manifest.Entries.Count && manifest.Entries.Zip(receipts)
             .ForAll(static pair => pair.Second.ByteCount >= 0 && string.Equals(pair.First.DestinationKey, pair.Second.Key, StringComparison.Ordinal));
 
-    private static Fault<DataReason> Rejected(Guid stageId, string prefix, StageRecord record)
-        => Fault.Of(DataReason.PreconditionFailed, (Stage: stageId, Prefix: prefix, Record: record));
+    private static Fault<DataReason> Rejected(Guid stageId, string prefix, StageRecord record) => Fault.Of(DataReason.PreconditionFailed, (Stage: stageId, Prefix: prefix, Record: record));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

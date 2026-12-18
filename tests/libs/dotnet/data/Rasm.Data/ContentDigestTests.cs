@@ -65,10 +65,12 @@ public sealed class ContentDigestTests {
         Assert.Equal(SHA256.HashData("ab"u8), stream.Digest.Bytes.ToArray());
     }
 
-    [Fact]
-    public async Task ConcurrentSynchronousAndAsynchronousDisposalReleasesTheUnderlyingLeaseOnce() {
-        LeaseStream lease = new();
-        await using (DigestStream stream = new(lease, DigestKind.Sha256)) {
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task ConcurrentDisposalsReleaseOnlyAnOwnedLease(bool leaveOpen, int releases) {
+        await using LeaseStream lease = new();
+        await using (DigestStream stream = new(lease, DigestKind.Sha256, leaveOpen: leaveOpen)) {
             _ = await Fixtures.TogetherAsync(
                 () => IO.lift(stream.Dispose).RunAsync(TestContext.Current.CancellationToken).AsTask(),
                 async () => {
@@ -77,7 +79,7 @@ public sealed class ContentDigestTests {
                 });
         }
 
-        Assert.Equal(1, lease.Releases);
+        Assert.Equal(releases, lease.Releases);
     }
 
     [Fact]

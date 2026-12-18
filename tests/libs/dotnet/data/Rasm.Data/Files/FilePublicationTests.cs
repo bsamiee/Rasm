@@ -27,8 +27,11 @@ public sealed class FilePublicationTests(Fixtures fixtures) {
         IO<Unit> write = FilePublication.Write(target, stream =>
             IO.liftAsync(env => stream.WriteAsync("buffered"u8.ToArray(), env.Token).AsTask().ToUnit()) >> IO.fail<Unit>(Fault.Of(DataReason.Invalid, target)));
 
-        Fin<Unit> outcome = await Task.Factory.StartNew(() => new JoinableTaskContext().Factory.Run(() => Expect.RunSafeAsync(write)),
-            TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Fin<Unit> outcome = await Task.Factory.StartNew(() => {
+            using JoinableTaskContext context = new(Thread.CurrentThread, new SingleThreadedSynchronizationContext());
+            return context.Factory.Run(() => Expect.RunSafeAsync(write));
+        }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default).WaitAsync(token);
         _ = Expect.FailedReason(outcome, DataReason.Invalid);
         Assert.Empty(Directory.EnumerateFiles(target.Folder.To(), "*", SearchOption.AllDirectories));
     }
@@ -68,16 +71,26 @@ public sealed class FilePublicationTests(Fixtures fixtures) {
         Assert.False(File.Exists(At("third")));
     }
 
-    [Fact]
-    public async Task TargetsDifferingOnlyByCaseAreRefusedBeforeEitherIsWritten() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PublicationDistinguishesIndependentCaseVariantsFromAliasedDestinations(bool linked) {
         CancellationToken token = TestContext.Current.CancellationToken;
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         FilePath At(string name) => FilePath.From(Path.Join(folder.FullName, name)).ThrowIfFail();
-        await File.WriteAllTextAsync(At("upper"), "first", token);
-        await File.WriteAllTextAsync(At("lower"), "second", token);
+        string live = Directory.CreateDirectory(Path.Join(folder.FullName, "live")).FullName;
+        string other = linked ? Directory.CreateSymbolicLink(Path.Join(folder.FullName, "alias"), live).FullName : live;
+        FilePath original = At("live/A.txt");
+        FilePath second = FilePath.From(Path.Join(other, linked ? "A.txt" : "a.txt")).ThrowIfFail();
+        await File.WriteAllTextAsync(At("one"), "first", token);
+        await File.WriteAllTextAsync(At("two"), "second", token);
+        await File.WriteAllTextAsync(original, "old", token);
 
-        _ = await Expect.FailReasonAsync(FilePublication.Together([(At("upper"), At("A.txt")), (At("lower"), At("a.txt"))], FileWriteMode.Overwrite), DataReason.Invalid);
-        Assert.False(File.Exists(At("A.txt")));
-        Assert.False(File.Exists(At("a.txt")));
+        bool aliases = File.Exists(second);
+        Fin<Unit> result = await Expect.RunSafeAsync(FilePublication.Together([(At("one"), original), (At("two"), second)], FileWriteMode.Overwrite));
+        Assert.True(result.Match(Succ: _ => !aliases, Fail: error => aliases && DataReason.Invalid.IsCauseOf(error)));
+        Assert.Equal(aliases ? "old" : "first", await File.ReadAllTextAsync(original, token));
+        Assert.Equal("first", await File.ReadAllTextAsync(aliases ? At("one") : original, token));
+        Assert.Equal("second", await File.ReadAllTextAsync(aliases ? At("two") : second, token));
     }
 }

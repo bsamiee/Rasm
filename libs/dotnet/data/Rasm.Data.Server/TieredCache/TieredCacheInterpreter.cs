@@ -48,11 +48,9 @@ internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered,
                 .Map(IO.pure));
     }
 
-    protected override Fin<IO<IO<Unit>>> EvictKey(string region, string key)
-        => Evicted(CacheTiers.Scoped(region, key), (name, token) => tiered.Cache.RemoveAsync(name, token: token));
+    protected override Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Evicted(CacheTiers.Scoped(region, key), (name, token) => tiered.Cache.RemoveAsync(name, token: token));
 
-    protected override Fin<IO<IO<Unit>>> EvictTag(string region, string tag)
-        => Evicted(CacheTiers.Scoped(region, tag), (name, token) => tiered.Cache.RemoveByTagAsync(name, token: token));
+    protected override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Evicted(CacheTiers.Scoped(region, tag), (name, token) => tiered.Cache.RemoveByTagAsync(name, token: token));
 
     private IO<IO<Unit>> Evicted(string name, Func<string, CancellationToken, ValueTask> remove) {
         IO<Unit> evict = IO.liftVAsync(env => remove(name, env.Token).ToUnit()).MapFail(ValkeyConnection.Faulted);
@@ -65,7 +63,7 @@ internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered,
         => tiered.Valkey.Match(Some: connection => connection.Watch(Now, channel, prefix), None: () => base.Watch(channel, prefix));
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
-        => tiered.Valkey.Match<Fin<IO<IO<Option<long>>>>>(
+        => tiered.Valkey.Match(
             Some: connection => ValkeyConnection.Publish(batch.Map(static held => held.Target).IfNone(connection.Database), channel, message),
             None: () => base.Publish(channel, message));
 }

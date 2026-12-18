@@ -117,7 +117,7 @@ file sealed class DeclaredTable(string name, Seq<(string Name, string Definition
             ? []
             : [new SchemaStep.Alter(name, $"RENAME TABLE {ClickHouseTypes.Quoted(live.Name)} TO {table}")];
         return hazards + rename + (live.Declares(target.Clauses, "SETTINGS"), live.Declares(target.Structure, "TTL", "SETTINGS")) switch {
-            (false, false) => Seq<SchemaStep>(Rebuilt(table, target.Temporary, shared)),
+            (false, false) => Seq(Rebuilt(table, target.Temporary, shared)),
             (var same, _) => renames.Map(pair => Alter($"RENAME COLUMN {ClickHouseTypes.Quoted(pair.From)} TO {ClickHouseTypes.Quoted(pair.To)}"))
                 + columns.Filter(column => !present.Contains(column.Name)).Map(column => Alter($"ADD COLUMN {ClickHouseTypes.Quoted(column.Name)} {column.Definition}"))
                 + shared.Filter(pair => retyped.Contains(pair.Declared.Name) || string.Equals(pair.Declared.Type, pair.Live.Type, StringComparison.Ordinal))
@@ -275,8 +275,7 @@ internal static class ClickHouseTypes {
     private static Func<MappingSchema, MappingSchema> Literal<TValue, TBound>(Func<TValue, TBound> bind, Action<StringBuilder, TBound> write)
         => schema => schema.SetValueToSqlConverter(typeof(TValue), (sql, _, _, value) => write(sql, bind((TValue)value)));
 
-    private static Func<MappingSchema, MappingSchema> Scalar(DbDataType type)
-        => schema => fun(() => schema.AddScalarType(type.SystemType, new SqlDataType(type)))().Return(() => schema);
+    private static Func<MappingSchema, MappingSchema> Scalar(DbDataType type) => schema => fun(() => schema.AddScalarType(type.SystemType, new SqlDataType(type)))().Return(() => schema);
 
     private static Func<MappingSchema, MappingSchema> Stored<TValue, TBound, TRead>(
         DataType kind, string name, Func<TValue, TBound> bind, Func<TRead, TValue> read, Action<StringBuilder, TValue> write)
@@ -294,9 +293,7 @@ internal static class ClickHouseSchema {
                 SchemaStep.Create create => Execute(create.Sql),
                 SchemaStep.Alter alter => Execute(alter.Sql),
                 SchemaStep.Rebuild { Sql: [var create, .., var drop] } rebuild =>
-                    use(Execute(create).Map(_ => drop), statement => Execute(statement).Uninterrupted)
-                        .Bind(_ => rebuild.Sql.Tail.Init.MapM(Execute))
-                        .Bracket()
+                    Execute(create).Using(_ => rebuild.Sql.Tail.Init.MapM(Execute), _ => Execute(drop))
                         .Map(static _ => unit),
                 SchemaStep.Rebuild rebuild => rebuild.Sql.MapM(Execute).Map(static _ => unit),
                 SchemaStep.Hazard => IO.fail<Unit>(Fault.Of(DataReason.SchemaBlocked, step)),

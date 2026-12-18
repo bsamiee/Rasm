@@ -63,31 +63,29 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     protected override IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body) {
         SqlAccess route = (access, isolation.Exists(static level => level is IsolationLevel.Serializable)) is (SqlAccess.Read, true) ? SqlAccess.Write : access;
         NpgsqlTransactionOptions options = access is SqlAccess.Read ? NpgsqlTransactionOptions.ReadOnly | NpgsqlTransactionOptions.Deferrable : NpgsqlTransactionOptions.None;
-        return (from connection in useAsync(IO.liftVAsync(env => Sources[route].OpenConnectionAsync(env.Token)))
-                from db in useAsync(IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false))))
-                let written = Sources.Written.Value
+        return IO.liftVAsync(env => Sources[route].OpenConnectionAsync(env.Token)).Using(connection =>
+            IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false))).Using(db =>
+                from written in Sources.Written.ValueIO
                 from caught in when(
                     route is SqlAccess.Read && Sources.Replicated && written > default(NpgsqlLogSequenceNumber),
                     Reached(db, written, Sources.Address.Limits.Statement, TargetSessionAttributes.PreferStandby))
-                from value in isolation.Match(
-                    Some: level => (from transaction in useAsync(IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)))
-                                    from scoped in useAsync(IO.lift(() => new DataConnection(Sources.Options.UseTransaction(PostgresSources.Provider, transaction))))
-                                    from result in body(scoped)
-                                    from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
-                                    select result).Bracket(),
-                    None: () => body(db))
+                from value in isolation.Match(Some: level => Transacted(connection, level, options, body), None: () => body(db))
                 from noted in when(access is SqlAccess.Write, Noted(db))
-                select value).Bracket();
+                select value));
     }
+
+    private IO<T> Transacted<T>(NpgsqlConnection connection, IsolationLevel level, NpgsqlTransactionOptions options, Func<DataConnection, IO<T>> body)
+        => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(transaction =>
+            from result in IO.lift(() => new DataConnection(Sources.Options.UseTransaction(PostgresSources.Provider, transaction))).Using(body)
+            from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
+            select result);
 
     internal Fin<IO<IO<T>>> Evented<T>(SqlAccess access, Func<DataConnection, IDocumentSession, IO<T>> run, Option<StreamKey> stream, Option<Scope> scope = default)
         => stream.Traverse(Sources.Address.Identified).As().Bind(_ => Session(
             access,
-            (db, _) => (from transaction in IO.lift(Optional(db.Transaction as NpgsqlTransaction)
-                            .ToFin(Fault.Of(DataReason.Unsupported, (Engine: typeof(IDocumentStore), Access: access))))
-                        from session in useAsync(IO.lift(() => Sources.Events.LightweightSession(SessionOptions.ForTransaction(transaction))))
-                        from value in run(db, session)
-                        select value).Bracket(),
+            (db, _) => IO.lift(Optional(db.Transaction as NpgsqlTransaction).ToFin(Fault.Of(DataReason.Unsupported, (Engine: typeof(IDocumentStore), Access: access))))
+                .Map(transaction => Sources.Events.LightweightSession(SessionOptions.ForTransaction(transaction)))
+                .Using(session => run(db, session)),
             Some(IsolationLevel.ReadCommitted),
             scope));
 
@@ -100,12 +98,12 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 from direct in guard<Error>(backend == connection.ProcessID, () => Fault.Of(DataReason.Unsupported, (Backend: backend, Client: connection.ProcessID)))
                 from bounded in Run(db, $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0")
                 let key = unchecked((int)ContentKeys.Of("schema", hash => hash.Text(Sources.Address.DatabaseSchema)))
-                from locked in use(
-                    IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Map(_ => key),
-                    held => IO.liftAsync(() => connection.ReleaseGlobalLock(held, CancellationToken.None).ToUnit()).Uninterrupted)
-                from value in run(db, at)
-                from noted in Noted(db)
-                select value).Bracket(),
+                from value in IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
+                    _ => from result in run(db, at)
+                         from noted in Noted(db)
+                         select result,
+                    _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit()))
+                select value),
             scope: scope);
 
     // --- [POSITIONS]
@@ -212,8 +210,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 from saved in IO.liftAsync(env => session.SaveChangesAsync(env.Token).ToUnit())
                 select Receipt(built[^1]), stream));
 
-        IO<StreamAction> Append(IDocumentSession session, IEvent[] built)
-            => IO.lift(() => stream.Switch(id => session.Events.Append(id, built), key => session.Events.Append(key, built)));
+        IO<StreamAction> Append(IDocumentSession session, IEvent[] built) => IO.lift(() => stream.Switch(id => session.Events.Append(id, built), key => session.Events.Append(key, built)));
 
         return when.Match(
             Some: stated => stated switch {
@@ -257,7 +254,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                .Fold(Selected<TEvent>(session, stream), static (rows, tag) => rows.Where(recorded => recorded.HasTag(tag)))
                .Where(recorded => recorded.Sequence > fromSequence && recorded.Sequence <= mark)
                .OrderBy(static recorded => recorded.Sequence)
-           from found in IO.liftAsync(env => Marten.QueryableExtensions.ToListAsync(
+           from found in IO.liftAsync(env => QueryableExtensions.ToListAsync(
                limit.Fold(ordered.AsQueryable(), static (rows, count) => rows.Take(count)), env.Token))
            from marked in found.Count is 0
                ? IO.pure<(long Sequence, TextTag Tag)[]>([])
@@ -439,12 +436,11 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 .Map(channel => notice with { Channel = channel }));
 
         return Sources.Address.Connections.Subscriber($"{Sources.Address.DatabaseSchema} {subscriber}")
-            .Map(settings => (
-                from slot in prepared
-                from connection in useAsync(IO.lift(() => new LogicalReplicationConnection(settings) { WalReceiverStatusInterval = TimeSpan.FromSeconds(1) }))
-                from opened in IO.liftAsync(env => connection.Open(env.Token).ToUnit())
-                from feed in IO.lift(env => new PostgresFeed(connection, publication, slot, env.Token))
-                select feed).BracketFail())
+            .Map(settings => prepared.Bind(slot => IO.lift(() => new LogicalReplicationConnection(settings) { WalReceiverStatusInterval = TimeSpan.FromSeconds(1) })
+                .Transferring(connection =>
+                    from opened in IO.liftAsync(env => connection.Open(env.Token).ToUnit())
+                    from token in IO.token
+                    select new PostgresFeed(connection, publication, slot, token))))
             .Map(connect => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
                 .liftIO<IO, Atom<Option<PostgresFeed>>>(PostgresFeed.Held)
                 .Bind(open => SourceT.foreverM(PostgresFeed.Next(open, connect).MapFail(Faulted).Map(Routed))
@@ -511,15 +507,14 @@ internal sealed class PostgresListener : IAsyncDisposable {
         _now = now;
         _notices = new LanguageExt.Event<string>(ref _raise);
         _listening = new Microsoft.VisualStudio.Threading.AsyncLazy<Unit>(
-            () => (from connection in useAsync(IO.liftVAsync(env => direct.OpenConnectionAsync(env.Token)))
-                   from heard in IO.lift(() => connection.Notification += (_, notice) => _raise(notice.Payload))
-                   from command in useAsync(IO.lift(() => new NpgsqlCommand($"LISTEN {PostgresSources.Quote(channel)}", connection)))
-                   from listened in IO.liftAsync(env => command.ExecuteNonQueryAsync(env.Token))
-                   from first in IO.lift(_ready.TrySetResult)
-                   from missed in unless(first, IO.lift(() => _raise(""))).As()
-                   from waited in IO.liftAsync(env => connection.WaitAsync(env.Token).ToUnit()).Repeat(Schedule.Forever)
-                   select unit)
-                .Bracket()
+            () => IO.liftVAsync(env => direct.OpenConnectionAsync(env.Token)).Using(connection =>
+                    from heard in IO.lift(() => connection.Notification += (_, notice) => _raise(notice.Payload))
+                    from listened in IO.lift(() => new NpgsqlCommand($"LISTEN {PostgresSources.Quote(channel)}", connection))
+                        .Using(command => IO.liftAsync(env => command.ExecuteNonQueryAsync(env.Token)))
+                    from first in IO.lift(_ready.TrySetResult)
+                    from missed in unless(first, IO.lift(() => _raise(""))).As()
+                    from waited in IO.liftAsync(env => connection.WaitAsync(env.Token).ToUnit()).Repeat(Schedule.Forever)
+                    select unit)
                 .RetryWhile(Reconnecting, static error => !error.Is(Errors.Cancelled))
                 .RunAsync(_stop.Token)
                 .AsTask(),
@@ -569,9 +564,7 @@ file sealed class PostgresFeed(LogicalReplicationConnection connection, string c
         => (from held in open.ValueIO
             from feed in held.Match(
                 Some: IO.pure,
-                None: () => from created in connect
-                            from kept in open.SwapIO(_ => Some(created))
-                            select created)
+                None: () => connect.Transferring(created => open.SwapIO(_ => Some(created)).Map(_ => created)))
             from notice in feed.Read()
             select notice)
             .IfFail(error => Closed(open).Bind(_ => IO.fail<Option<ChangeNotice>>(error)))

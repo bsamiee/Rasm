@@ -83,9 +83,7 @@ public abstract partial class SqlInterpreter {
                     stated.pinned)
                 from revision in count > 0
                     ? IO.pure(next)
-                    : when.Match<IO<Revision>>(
-                        Some: rule => Unmet<TCell, Revision>(db, scope, key, at, rule),
-                        None: () => IO.fail<Revision>(Fault.Of(DataReason.Conflict, (Scope: scope, Key: key, When: when))))
+                    : Unmet<TCell, Revision>(db, scope, key, at, when, IO.fail<Revision>(Fault.Of(DataReason.Conflict, (Scope: scope, Key: key, When: when))))
                 select revision));
 
     private static IO<int> Stored<TCell>(DataConnection db, CellRow<TCell> row, Option<Precondition> when, Option<Revision> pinned)
@@ -115,18 +113,23 @@ public abstract partial class SqlInterpreter {
                SqlAccess.Write,
                (db, at) => IO.liftAsync(env => Cells<TCell>(db, scope, at, pinned).Where(row => row.Key == key).DeleteAsync(env.Token))
                    .Bind(count => count is 0
-                       ? when.Match(Some: rule => Unmet<TCell, bool>(db, scope, key, at, rule), None: static () => IO.pure(value: false))
+                       ? Unmet<TCell, bool>(db, scope, key, at, when, IO.pure(value: false))
                        : IO.pure(value: true)))
            select plan;
 
-    private static IO<T> Unmet<TCell, T>(DataConnection db, string scope, string key, Instant at, Precondition rule)
-        => (rule switch {
+    private static IO<T> Unmet<TCell, T>(DataConnection db, string scope, string key, Instant at, Option<Precondition> when, IO<T> unconditioned)
+        => when.Match(
+            Some: rule => Violation<TCell>(db, scope, key, at, rule).Bind(reason => IO.fail<T>(Fault.Of(reason, (Scope: scope, Key: key, When: when)))),
+            None: () => unconditioned);
+
+    private static IO<DataReason> Violation<TCell>(DataConnection db, string scope, string key, Instant at, Precondition rule)
+        => rule switch {
             Precondition.Absent => IO.pure(DataReason.Taken),
             Precondition.Exists => IO.pure(DataReason.NotFound),
             Precondition.AtVersion => IO.pure(DataReason.Unsupported),
             Precondition.Matching => IO.liftAsync(env => Cells<TCell>(db, scope, at).AnyAsync(row => row.Key == key, env.Token))
                 .Map(static present => present ? DataReason.Conflict : DataReason.NotFound),
-        }).Bind(reason => IO.fail<T>(Fault.Of(reason, (Scope: scope, Key: key, When: Some(rule)))));
+        };
 
     private static Fin<Option<Revision>> Pinned(Option<Precondition> when)
         => Precondition.Revisioned(when).Map(_ => when.Bind(static rule => rule is Precondition.Matching match ? Some(match.Revision) : None));

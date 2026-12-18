@@ -95,8 +95,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
 
     private Fin<IO<IO<long>>> Counted(StoreCapabilities required, Command command) => Parsed(required, command, (Reply.Count count) => One(count.Value));
 
-    protected internal override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
-        => Unary(StoreCapabilities.Rows, new Command.Reconcile(mode), static (Reply.SchemaSteps steps) => steps.Value);
+    protected internal override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => Unary(StoreCapabilities.Rows, new Command.Reconcile(mode), static (Reply.SchemaSteps steps) => steps.Value);
 
     protected internal override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention)
         => Unary(StoreCapabilities.Maintain, new Command.Maintain(mode, retention), static (Reply.MaintenanceSteps steps) => steps.Value);
@@ -143,8 +142,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
 
     // --- [BLOBS]
 
-    protected internal override Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key)
-        => Parsed(StoreCapabilities.Blobs, new Command.HeadBlob(key), (Reply.Blobs blobs) => Solo(blobs.Value));
+    protected internal override Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key) => Parsed(StoreCapabilities.Blobs, new Command.HeadBlob(key), (Reply.Blobs blobs) => Solo(blobs.Value));
 
     protected internal override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
         => Streamed(StoreCapabilities.Blobs, new StreamRequest.ReadBlob(key, read)).Map(stream => (
@@ -180,8 +178,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
     protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when)
         => Unary(StoreCapabilities.Blobs, new Command.DeleteBlob(key, when), static (Reply.Flag flag) => flag.Value);
 
-    protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page)
-        => Unary(StoreCapabilities.Blobs, new Command.ListBlobs(page), static (Reply.Blobs blobs) => blobs.Value);
+    protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Unary(StoreCapabilities.Blobs, new Command.ListBlobs(page), static (Reply.Blobs blobs) => blobs.Value);
 
     protected internal override Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry)
         => Unary(StoreCapabilities.PresignBlob, new Command.PresignBlob(key, method, expiry), static (Reply.Link link) => link.Value);
@@ -216,19 +213,15 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
 
     // --- [CACHE]
 
-    protected internal override Fin<IO<IO<Unit>>> EvictKey(string region, string key)
-        => Unary(StoreCapabilities.Cache, new Command.EvictKey(region, key), static (Reply.Void _) => unit);
+    protected internal override Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Unary(StoreCapabilities.Cache, new Command.EvictKey(region, key), static (Reply.Void _) => unit);
 
-    protected internal override Fin<IO<IO<Unit>>> EvictTag(string region, string tag)
-        => Unary(StoreCapabilities.Cache, new Command.EvictTag(region, tag), static (Reply.Void _) => unit);
+    protected internal override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Unary(StoreCapabilities.Cache, new Command.EvictTag(region, tag), static (Reply.Void _) => unit);
 
     // --- [NOTICES]
 
-    protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => Notices(StoreCapabilities.Watch, new StreamRequest.Watch(channel, prefix));
+    protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix) => Notices(StoreCapabilities.Watch, new StreamRequest.Watch(channel, prefix));
 
-    protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels)
-        => Notices(StoreCapabilities.Follow, new StreamRequest.Follow(subscriber, channels));
+    protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) => Notices(StoreCapabilities.Follow, new StreamRequest.Follow(subscriber, channels));
 
     protected internal override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
         => Unary(StoreCapabilities.Publish, new Command.Publish(channel, message), static (Reply.Count count) => count.Value);
@@ -290,8 +283,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
 
     private Fin<StageManifest> Manifest(Reply.Manifests manifests) => One(manifests.Value.Count is 1 ? manifests.Value.Head : None);
 
-    private Fin<Option<BlobMeta>> Solo(Seq<BlobMeta> blobs)
-        => Fault.Unless(blobs.Count <= 1, DataReason.Unreadable, (connection.Endpoint, Blobs: blobs.Count)).Map(_ => blobs.Head);
+    private Fin<Option<BlobMeta>> Solo(Seq<BlobMeta> blobs) => Fault.Unless(blobs.Count <= 1, DataReason.Unreadable, (connection.Endpoint, Blobs: blobs.Count)).Map(_ => blobs.Head);
 
     private Fin<StoreCodec<T>> Typed<T>() where T : class
         => connection.Catalog.Codec<T>()

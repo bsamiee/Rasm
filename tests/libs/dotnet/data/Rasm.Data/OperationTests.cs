@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Threading.Channels;
 using System.Linq.Expressions;
 using CsCheck;
 using LinqToDB.Mapping;
@@ -54,56 +53,43 @@ public sealed class OperationTests {
         Assert.Equal(-3, await store.Run(plan).RunAsync(token));
     }
 
-    [Fact]
-    public async Task PartialSuccessOutsideATransactionPreventsReplayOfANonIdempotentChange() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await new MemoryAddress(8).Open(s_now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2)))).RunAsync(token);
-        Atom<int> applied = Atom(0);
-        Operation<bool> first = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => applied.SwapIO(static count => count + 1).Map(static _ => IO.pure(value: true)));
-        Operation<bool> second = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => IO.pure(IO.fail<bool>(Fault.Of(DataReason.Contended, 2))));
-        Operation<bool> changes = Operation.Apply(first.Map<Func<bool, bool>>(static a => b => a && b), second).As();
-        _ = await Expect.FailReasonAsync(store.Run(changes), DataReason.Contended);
-        Assert.Equal(1, applied.Value);
-    }
-
-    [Fact]
-    public async Task AFallibleIdempotentReadAfterACommittedChangePreventsReplayOfTheChange() {
+    [Theory]
+    [InlineData(Replay.Atomic)]
+    [InlineData(Replay.Idempotent)]
+    [InlineData(Replay.Once)]
+    public async Task AFallibleSiblingCannotReplayACommittedChange(Replay replay) {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new MemoryAddress(8).Open(s_now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2)))).RunAsync(token);
         Atom<int> applied = Atom(0);
         Operation<bool> change = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => applied.SwapIO(static count => count + 1).Map(static _ => IO.pure(value: true)));
-        Operation<bool> read = Operation.For<StoreInterpreter, bool>(Replay.Idempotent, (_, _) => IO.pure(IO.fail<bool>(Fault.Of(DataReason.Contended, 2))));
+        Operation<bool> read = Operation.For<StoreInterpreter, bool>(replay, (_, _) => IO.pure(IO.fail<bool>(Fault.Of(DataReason.Contended, 2))));
         Operation<bool> plan = Operation.Apply(change.Map<Func<bool, bool>>(static a => b => a && b), read).As();
         _ = await Expect.FailReasonAsync(store.Run(plan), DataReason.Contended);
         Assert.Equal(1, applied.Value);
     }
 
     [Fact(Timeout = 15000)]
-    public async Task AReloadPublishedDuringAnEditSurvivesTheEditorsOwnPublication() {
+    public async Task AnEditReloadsAllCommittedRowsAndAnOlderWatchReadCannotRevertThem() {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new MemoryAddress(8).Open(s_now).RunAsync(token);
-        Atom<Seq<(string Key, int Value)>> backing = Atom(Seq(("a", 0), ("b", 0)));
-        Atom<int> reads = Atom(0);
-        Channel<ChangeNotice> notices = Channel.CreateUnbounded<ChangeNotice>();
+        Seq<(string Key, int Value)> initial = [("a", 0), ("b", 0)];
+        Seq<(string Key, int Value)> committed = [("a", 1), ("b", 1)];
         ChangeNotice notice = new("rows", "a", ChangeKind.Upserted, None, Instant.FromUnixTimeSeconds(1));
-        TaskCompletionSource reloaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<Seq<(string Key, int Value)>> stalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<Seq<(string Key, int Value)>> stale = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Operation<Seq<(string Key, int Value)>> read = Operation.For<StoreInterpreter, Seq<(string Key, int Value)>>(Replay.Idempotent, (_, _) => IO.pure(
-            reads.SwapIO(static count => count + 1).Bind(count => count is 2
-                ? IO.lift(() => reloaded.TrySetResult()).Bind(_ => IO.liftAsync(env => stalled.Task.WaitAsync(env.Token)))
-                : backing.ValueIO)));
-        Operation<Unit> write = Operation.For<StoreInterpreter, Unit>(Replay.Atomic, (_, _) => IO.pure(
-            from stored in backing.SwapIO(static rows => rows.Map(static held => (held.Key, held.Value + 1)))
-            from first in IO.lift(() => notices.Writer.TryWrite(notice))
-            from second in IO.lift(() => notices.Writer.TryWrite(notice))
-            from published in IO.liftAsync(() => reloaded.Task.ToUnit())
-            select published));
-        await using LiveView<(string Key, int Value)> view = await new LiveView<(string Key, int Value)>(store, read, static row => row.Key, _ => write, Seq(("a", 0), ("b", 0)))
-            .Watching(Source.lift(notices))
-            .RunAsync(token);
+            IO.lift(() => started.TrySetResult()).Bind(first => first ? IO.liftAsync(env => stale.Task.WaitAsync(env.Token)) : IO.pure(committed))));
+        await using LiveView<(string Key, int Value)> view = new(store, read, static row => row.Key, static _ => Operation.Pure(unit).As(), initial);
+        Source<ChangeNotice> end = new(SourceT.liftIO<IO, Unit>(IO.lift(drained.SetResult)).Bind(static _ => SourceT.empty<IO, ChangeNotice>()));
+        _ = await view.Watching(Source.pure(notice).Combine(end)).RunAsync(token);
+        await started.Task.WaitAsync(token);
 
         await view.Apply(static row => (row.Key, row.Value + 1), "a").RunAsync(token);
-        Assert.Equal(Seq(("a", 1), ("b", 1)), await view.Read.RunAsync(token));
+        Assert.Equal(committed, await view.Read.RunAsync(token));
+        stale.SetResult(initial);
+        await drained.Task.WaitAsync(token);
+        Assert.Equal(committed, await view.Read.RunAsync(token));
     }
 
     [Fact]
@@ -121,7 +107,7 @@ public sealed class OperationTests {
     [Fact]
     public async Task ACustomRetryFindsALaterCauseAndStopsOnAnUnselectedTransientFailure() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(2)), RetryWhen: Some<Func<Error, bool>>(DataReason.TimedOut.IsCauseOf));
+        ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(2)), RetryWhen: Some(DataReason.TimedOut.IsCauseOf));
         await using Store store = await new MemoryAddress(8).Open(s_now, policy).RunAsync(token);
         Atom<int> attempts = Atom(0);
         Operation<int> read = Operation.For<StoreInterpreter, int>(Replay.Idempotent, (_, _) => attempts.SwapIO(static value => value + 1)
@@ -133,14 +119,16 @@ public sealed class OperationTests {
     }
 
     [Fact]
-    public void AFilterNestedFarDeeperThanTheCallStackLowersEveryNegationAroundItsComparison() {
-        int depth = 1 << 17;
-        Filter<Lot> nested = Enumerable.Range(0, depth).Aggregate(Filter.Compare(static (Lot row) => row.Number, 7), static (filter, _) => !filter);
-        Expression body = nested.Predicate(new MappingSchema()).ThrowIfFail().Body;
-        Expression innermost = Enumerable.Range(0, depth).Aggregate(body, static (held, _) => Assert.IsType<UnaryExpression>(held) is { NodeType: ExpressionType.Not } negation
-            ? negation.Operand
-            : held);
-        Assert.Equal(ExpressionType.Equal, innermost.NodeType);
+    public void ADeepFilterPreservesTheComparisonAndTheParityOfItsNegations() {
+        const int Depth = (1 << 17) + 1;
+        Filter<Lot> nested = Enumerable.Range(0, Depth).Aggregate(Filter.Compare(static (Lot row) => row.Number, 7), static (filter, _) => !filter);
+        Expression<Func<Lot, bool>> predicate = nested.Predicate(new MappingSchema()).ThrowIfFail();
+        (bool negated, Expression leaf) = Enumerable.Range(0, Depth).Aggregate(
+            (Negated: false, Leaf: predicate.Body),
+            static (held, _) => held.Leaf is UnaryExpression { NodeType: ExpressionType.Not, Operand: var inner } ? (!held.Negated, inner) : held);
+        Func<Lot, bool> matches = predicate.Update(negated ? Expression.Not(leaf) : leaf, predicate.Parameters).Compile();
+        Assert.False(matches(new Lot(7)));
+        Assert.True(matches(new Lot(8)));
     }
 
     [Theory]

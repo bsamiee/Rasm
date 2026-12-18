@@ -51,7 +51,7 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
     [Fact]
     public async Task ASearchableTableRefusesARowWithoutItsTextKey() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        StoreSchema labels = StoreSchema.Empty.Entity<Label>(static map => map
+        StoreSchema labels = StoreSchema.Empty.Entity(static map => map
                 .HasAttribute(new TableAttribute("labels") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Code),
             [new SchemaSpec<Label>.Bm25("label_words", [(ColumnRef.Of(static (Label row) => row.Body), 1d)], "unicode61")]);
         await using Store store = await new SqliteAddress(Schema: labels).Open(Now).RunAsync(token);
@@ -62,7 +62,7 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
     [Fact]
     public async Task ChangingTheSourceOfAGeneratedIndexedColumnReindexesTheRow() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        StoreSchema memos = StoreSchema.Empty.Entity<Memo>(static map => map
+        StoreSchema memos = StoreSchema.Empty.Entity(static map => map
                 .HasAttribute(new TableAttribute("memos") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id), [
                 new SchemaSpec<Memo>.Stored("lowered", ColumnRef.Of(static (Memo row) => row.Title), "lower(Body)"),
                 new SchemaSpec<Memo>.Bm25("memo_words", [(ColumnRef.Of(static (Memo row) => row.Title), 1d)], "unicode61"),

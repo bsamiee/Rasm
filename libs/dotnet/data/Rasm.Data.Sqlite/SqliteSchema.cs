@@ -224,7 +224,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
         string events = $"{dialect.TablePrefix}events";
         string tags = $"{dialect.TablePrefix}event_tags";
         StoreSchema schema = declared
-            .Entity<EventRow>(
+            .Entity(
                 map => map.HasTableName(events).HasPrimaryKey(static row => row.Sequence).HasIdentity(static row => row.Sequence),
                 [
                     new SchemaSpec<EventRow>.Index(
@@ -236,7 +236,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                         IndexKind.BTree,
                         [ColumnRef.Of(static (EventRow row) => row.Type), ColumnRef.Of(static (EventRow row) => row.Sequence)]),
                 ])
-            .Entity<EventTagRow>(
+            .Entity(
                 map => map
                     .HasTableName(tags)
                     .HasPrimaryKey(static row => row.Kind, 0)
@@ -403,7 +403,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                    .Select(static table => (table.Key, toHashSet(table)))));
 
     private IO<Seq<SchemaStep>> Applied(DataConnection db, SchemaMode mode)
-        => IO.liftAsync(env => db.BeginTransactionAsync(env.Token)).Using(_ =>
+        => IO.liftAsync(env => db.BeginTransactionAsync(env.Token)).Using(transaction =>
                 from plan in Planned(db)
                 from steps in IO.lift(StoreSchema.Gate(mode, plan.Steps.Map(static row => row.Step).Strict()))
                 from ran in steps
@@ -419,7 +419,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                     : IO.pure<string[]>([])
                 from sound in IO.lift(Fault.Unless(orphans is [], DataReason.SchemaBlocked, toSeq(orphans)))
                 from recorded in when(!steps.IsEmpty, Record(db, plan.Recorded))
-                from committed in IO.liftAsync(env => db.CommitTransactionAsync(env.Token).ToUnit())
+                from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
                 select steps);
 
     private static IO<Unit> Record(DataConnection db, Seq<SqliteObject> ledger)
@@ -489,8 +489,7 @@ internal static class SqliteStorage {
         Stored(StrictType.Blob, static vector => Bytes(vector), static (byte[] bytes) => Coordinates(bytes)),
         Stored(StrictType.Integer, static instant => instant.ToUnixTimeTicks(), static (long ticks) => Instant.FromUnixTimeTicks(ticks)),
         Stored(StrictType.Integer, static span => span.ToInt64Nanoseconds(), static (long nanoseconds) => NodaTime.Duration.FromNanoseconds(nanoseconds)),
-        Stored(StrictType.Text, static (LocalDate date) => LocalDatePattern.Iso.Format(date.WithCalendar(CalendarSystem.Iso)),
-            static (string text) => LocalDatePattern.Iso.Parse(text).Value),
+        Stored(StrictType.Text, static date => LocalDatePattern.Iso.Format(date.WithCalendar(CalendarSystem.Iso)), static (string text) => LocalDatePattern.Iso.Parse(text).Value),
         Stored(StrictType.Text, static exact => exact.ToString("G29", CultureInfo.InvariantCulture),
             static (string text) => decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)),
         Stored(StrictType.Text, static whole => whole.ToString(CultureInfo.InvariantCulture), static (string text) => ulong.Parse(text, CultureInfo.InvariantCulture)),
@@ -524,7 +523,7 @@ internal static class SqliteStorage {
 
     private static Option<StrictType> Typed(Type stored)
         => (Nullable.GetUnderlyingType(stored) ?? stored) switch {
-            { IsEnum: true } => StrictType.Integer,
+            { IsEnum: true } choice => Typed(choice.GetEnumUnderlyingType()),
             var leaf => s_types.TryGetValue(leaf, out StrictType? type) ? Some(type) : None,
         };
 
@@ -623,8 +622,7 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
 
         static Fin<(ColumnDescriptor Column, StrictType Type)> Declared(ColumnDescriptor column) => SqliteStorage.Declared(column).Map(type => (Column: column, Type: type));
 
-        Fin<(ColumnDescriptor Column, string Former)> Renamed((string Former, string MemberName) rename)
-            => table.Described(rename.MemberName).Map(column => (Column: column, rename.Former));
+        Fin<(ColumnDescriptor Column, string Former)> Renamed((string Former, string MemberName) rename) => table.Described(rename.MemberName).Map(column => (Column: column, rename.Former));
     }
 
     private static SqliteColumn Column<T>(ColumnDescriptor column, StrictType type, Option<ColumnDescriptor> alias, bool unique,

@@ -34,11 +34,11 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
 
     protected override IO<T> Gate<T>(Guid stageId, string prefix, StageGate mode, IO<T> body) {
         string key = Folder(prefix, stageId) + LeaseSuffix;
-        IO<T> acquired = use(Acquire(key), Released).Bind(lease => lease.Run(body));
         return Tracked(key)
             .Bind(existing => existing.Match(
                 Some: lease => lease.Run(body, mode is StageGate.Release ? Released(lease) : null),
-                None: () => mode is StageGate.Release ? acquired.Bracket() : acquired.BracketFail()));
+                None: () => Acquire(key).Using(lease => lease.Run(body),
+                    (lease, result) => when(mode is StageGate.Release || result.IsFail, Released(lease)))));
     }
 
     protected override IO<Option<StageManifest>> Recovering(Guid stageId, string prefix, Option<Instant> cutoff, IO<Option<StageManifest>> body) {
@@ -53,9 +53,9 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
                     || !(meta.Key.StartsWith($"{folder}/", StringComparison.Ordinal) || IsMarker(folder, meta.Key)))
                 ? recover
                 : IO.pure(Option<StageManifest>.None)));
-        return use(acquired, lease => lease.Traverse(Released).As().Map(static _ => unit))
-            .Bind(owned => owned.Match(Some: lease => lease.Run(work), None: static () => IO.pure(Option<StageManifest>.None)))
-            .Bracket();
+        return acquired.Using(
+            owned => owned.Match(Some: lease => lease.Run(work), None: static () => IO.pure(Option<StageManifest>.None)),
+            owned => owned.Traverse(Released).As().Map(static _ => unit));
     }
 
     private IO<Option<StageLease>> Tracked(string key)
@@ -248,17 +248,15 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
 
     private static string Folder(string prefix, Guid stageId) => $"{prefix.TrimEnd('/')}/{stageId:N}";
 
-    private static bool IsMarker(string folder, string key)
-        => key.StartsWith(folder, StringComparison.Ordinal) && key.AsSpan(folder.Length) is PreparedSuffix or SealedSuffix or DecisionSuffix;
+    private static bool IsMarker(string folder, string key) => key.StartsWith(folder, StringComparison.Ordinal) && key.AsSpan(folder.Length) is PreparedSuffix or SealedSuffix or DecisionSuffix;
 
     private IO<T> ReadJson<T>(string key)
-        => (from found in owner.Read(key, new BlobRead.Full())
-            from opened in IO.lift(found.ToFin(Fault.Of(DataReason.PreconditionFailed, key)))
-            from content in useAsync(IO.pure(opened.Content))
-            from decoded in IO.liftVAsync(env => JsonSerializer.DeserializeAsync<T>(content, s_json, env.Token))
+        => owner.Read(key, new BlobRead.Full())
+            .Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.PreconditionFailed, key))))
+            .Map(static opened => opened.Content)
+            .Using(content => IO.liftVAsync(env => JsonSerializer.DeserializeAsync<T>(content, s_json, env.Token))
                 .MapFail(error => error.HasException<JsonException>() ? Fault.Of(DataReason.Unreadable, (Key: key, Type: typeof(T)), inner: error) : error)
-            from value in IO.lift(Optional(decoded).ToFin(Fault.Of(DataReason.Unreadable, (Key: key, Type: typeof(T)))))
-            select value).Bracket();
+                .Bind(decoded => IO.lift(Optional(decoded).ToFin(Fault.Of(DataReason.Unreadable, (Key: key, Type: typeof(T)))))));
 
     private IO<Unit> WriteJson<T>(string key, T value)
         => IO.lift(() => UploadBody.Of(JsonSerializer.SerializeToUtf8Bytes(value, s_json)))
@@ -275,8 +273,7 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
     private IO<StageRecord> Written(Guid stageId, string prefix, IO<StageRecord> write) {
         return write | @catch(DataReason.Taken.IsCauseOf, Winner);
 
-        IO<StageRecord> Winner(Error error)
-            => Read(stageId, prefix).Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.PreconditionFailed, (Stage: stageId, Prefix: prefix), inner: error))));
+        IO<StageRecord> Winner(Error error) => Read(stageId, prefix).Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.PreconditionFailed, (Stage: stageId, Prefix: prefix), inner: error))));
     }
 
     private IO<FileReceipt> CopyEntry(StageEntry entry, FileReceipt receipt, Option<Precondition> when) {
@@ -309,8 +306,7 @@ internal sealed class S3StageBackend(Bucket owner) : StageBackend {
         private readonly Atom<(Revision Revision, Instant Expires)> _held;
         private int _busy;
 
-        internal StageLease(Bucket owner, string key, Revision revision, Instant expires)
-            => (_owner, Key, _held, _lifetime) = (owner, key, Atom((Revision: revision, Expires: expires)), _stop.Token);
+        internal StageLease(Bucket owner, string key, Revision revision, Instant expires) => (_owner, Key, _held, _lifetime) = (owner, key, Atom((Revision: revision, Expires: expires)), _stop.Token);
 
         internal string Key { get; }
 

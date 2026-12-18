@@ -70,8 +70,7 @@ public closed record Precondition {
             DataReason.Unsupported,
             (Engine: target.GetType(), Scope: scope, When: when));
 
-    internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> delete)
-        => Change(when, () => Deleting(when), (target, _) => delete(target));
+    internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> delete) => Change(when, () => Deleting(when), (target, _) => delete(target));
 
     internal static Fin<Unit> Deleting(Option<Precondition> when) => Fault.Unless(when.ForAll(static stated => stated is not Absent), DataReason.Invalid, when);
 }

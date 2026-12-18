@@ -132,9 +132,7 @@ internal sealed partial class FusionCacheMsgPackSerializer : IFusionCacheSeriali
 
     public T? Deserialize<T>(byte[] data) => s_serializer.Deserialize(data, GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), s_serializer.StartingContext.CancellationToken);
 
-    public ValueTask<byte[]> SerializeAsync<T>(T? obj, CancellationToken token = default)
-        => new(s_serializer.Serialize(in obj, GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
+    public ValueTask<byte[]> SerializeAsync<T>(T? obj, CancellationToken token = default) => new(s_serializer.Serialize(in obj, GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
 
-    public ValueTask<T?> DeserializeAsync<T>(byte[] data, CancellationToken token = default)
-        => new(s_serializer.Deserialize(data, GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
+    public ValueTask<T?> DeserializeAsync<T>(byte[] data, CancellationToken token = default) => new(s_serializer.Deserialize(data, GeneratedTypeShapeProvider.GetTypeShapeOrThrow<T>(), token));
 }

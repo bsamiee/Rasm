@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using NodaTime;
 using OpenTelemetry.Instrumentation.StackExchangeRedis;
 using Rasm.Data.Server.TieredCache;
+using Rasm.Traversals;
 using StackExchange.Redis;
 using StackExchange.Redis.Availability;
 
@@ -27,27 +28,27 @@ public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string
     internal Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> Telemetry { get; init; }
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => (from valid in IO.lift(Fault.Unless(Mode is not ValkeyMode.DurableKeyValue { PageSize: < 1 }, DataReason.Invalid, Mode))
-            from connection in useAsync(ValkeyConnection.Open(Configuration, static parsed => parsed.AllowAdmin = true, Telemetry, KeyPrefix))
-            from policies in toSeq(connection.Multiplexer.GetServers())
-                .Filter(static server => server is { IsConnected: true, IsReplica: false })
-                .Traverse(Eviction)
-                .As()
-            let observed = policies.Somes()
-            from accepted in IO.lift(Fault.Unless(
-                observed.ForAll(policy => policy.Evicts == (Mode is ValkeyMode.Cache)),
-                DataReason.Invalid,
-                (Mode, Policies: observed)))
-            from interpreter in Mode switch {
-                ValkeyMode.Cache mode => IO.lift(CacheTiers.Create(
-                        new TieredCacheAddress(nameof(ValkeyMode.Cache), (Configuration, KeyPrefix), Configuration, mode.DefaultPolicy) { Telemetry = Telemetry },
-                        connection)
-                    .Map<StoreInterpreter>(tiered => new TieredCacheInterpreter(now, tiered, Some<Func<ValueTask>>(tiered.DisposeAsync)))),
-                ValkeyMode.DurableKeyValue durable => IO.pure<StoreInterpreter>(
-                    new ValkeyInterpreter(now, connection, durable.PageSize, new CommandScope.Direct(connection.Database))),
-            }
-            select interpreter)
-            .BracketFail()
+        => IO.lift(Fault.Unless(Mode is not ValkeyMode.DurableKeyValue { PageSize: < 1 }, DataReason.Invalid, Mode))
+            .Bind(_ => ValkeyConnection.Open(Configuration, static parsed => parsed.AllowAdmin = true, Telemetry, KeyPrefix))
+            .Transferring(connection =>
+                from policies in toSeq(connection.Multiplexer.GetServers())
+                    .Filter(static server => server is { IsConnected: true, IsReplica: false })
+                    .Traverse(Eviction)
+                    .As()
+                let observed = policies.Somes()
+                from accepted in IO.lift(Fault.Unless(
+                    observed.ForAll(policy => policy.Evicts == (Mode is ValkeyMode.Cache)),
+                    DataReason.Invalid,
+                    (Mode, Policies: observed)))
+                from interpreter in Mode switch {
+                    ValkeyMode.Cache mode => IO.lift(CacheTiers.Create(
+                            new TieredCacheAddress(nameof(ValkeyMode.Cache), (Configuration, KeyPrefix), Configuration, mode.DefaultPolicy) { Telemetry = Telemetry },
+                            connection)
+                        .Map<StoreInterpreter>(tiered => new TieredCacheInterpreter(now, tiered, Some(tiered.DisposeAsync)))),
+                    ValkeyMode.DurableKeyValue durable => IO.pure<StoreInterpreter>(
+                        new ValkeyInterpreter(now, connection, durable.PageSize, new CommandScope.Direct(connection.Database))),
+                }
+                select interpreter)
             .MapFail(ValkeyConnection.Faulted);
 
     private static IO<Option<(string Policy, bool Evicts)>> Eviction(IServer server)

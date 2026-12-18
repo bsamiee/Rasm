@@ -30,6 +30,22 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
         return await Wire.ServeAsync(fixtures, address, Now, RemoteCatalog.Empty);
     }
 
+    [Fact]
+    public async Task TheHandshakeDistinguishesWatchingFromFollowingAndReadingFromPresigning() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        StoreAddress folder = await AddressAsync();
+        RemoteAddress memory = await Wire.ServeAsync(fixtures, new MemoryAddress(8), Now, RemoteCatalog.Empty);
+        await using Store files = await folder.Open(Now).RunAsync(token);
+        await using Store cache = await memory.Open(Now).RunAsync(token);
+        Operation<Source<ChangeNotice>> watch = ChangeNotice.Watch("drafts");
+
+        _ = files.Check(watch).ThrowIfFail();
+        _ = Expect.FailedReason(cache.Check(watch), DataReason.Unsupported);
+        _ = Expect.FailedReason(files.Check(ChangeNotice.Follow("observer", ["drafts"])), DataReason.Unsupported);
+        _ = Expect.FailedReason(files.Check(ChangeNotice.Publish("drafts", "change")), DataReason.Unsupported);
+        _ = Expect.FailedReason(files.Check(Blob.Presign("item", PresignMethod.Get, NodaTime.Duration.FromMinutes(1))), DataReason.Unsupported);
+    }
+
     [Fact(Timeout = 15000)]
     public async Task EvenAnEmptyFileRequiresTheEndOfStreamFrameAfterAcknowledgement() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -125,15 +141,6 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
         Operation<Seq<Option<BlobMeta>>> batch = Seq("two", "missing", "one").Traverse(Blob.Head).As().In(new Scope.Batch());
         Seq<Option<BlobMeta>> result = await client.Run(batch).RunAsync(token);
         Assert.Equal(Seq(Some(2L), Option<long>.None, Some(1L)), result.Map(static item => item.Map(static meta => meta.ByteCount)));
-    }
-
-    [Fact]
-    public async Task AWatchableFolderDoesNotAdvertiseDurableSubscriptionsPublishingOrPresigning() {
-        StoreAddress endpoint = await AddressAsync();
-        await using Store client = await endpoint.Open(Now).RunAsync(TestContext.Current.CancellationToken);
-        _ = Expect.FailedReason(client.Check(ChangeNotice.Follow("observer", ["drafts"])), DataReason.Unsupported);
-        _ = Expect.FailedReason(client.Check(ChangeNotice.Publish("drafts", "change")), DataReason.Unsupported);
-        _ = Expect.FailedReason(client.Check(Blob.Presign("item", PresignMethod.Get, NodaTime.Duration.FromMinutes(1))), DataReason.Unsupported);
     }
 
     public static TheoryData<HttpStatusCode, DataReason> Statuses

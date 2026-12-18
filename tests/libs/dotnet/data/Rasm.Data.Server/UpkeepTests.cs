@@ -16,18 +16,18 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
     private sealed record Reservation(int Id, int Room, Interval During);
 
     private static StoreSchema Readings(Seq<SchemaSpec<Reading>> specs, Seq<Retirement<Reading>> retirements = default)
-        => StoreSchema.Empty.Entity<Reading>(static map => map.HasAttribute(new TableAttribute("readings") { IsColumnAttributeRequired = false })
+        => StoreSchema.Empty.Entity(static map => map.HasAttribute(new TableAttribute("readings") { IsColumnAttributeRequired = false })
             .HasPrimaryKey(static row => row.Id, 0).HasPrimaryKey(static row => row.CapturedAt, 1), specs, retirements);
 
     [Fact]
     public async Task AReservationMaySpanAdjacentPeriodsButCannotOutliveEvenOneMicrosecondOfCoverage() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreSchema schema = StoreSchema.Empty
-            .Entity<Coverage>(map => map.HasAttribute(new TableAttribute("coverage") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id), [
+            .Entity(map => map.HasAttribute(new TableAttribute("coverage") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id), [
                 new SchemaSpec<Coverage>.TemporalUnique("room_hours", [ColumnRef.Of((Coverage row) => row.Room)], ColumnRef.Of((Coverage row) => row.During)),
             ])
-            .Entity<Reservation>(map => map.HasAttribute(new TableAttribute("reservations") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id), [
-                SchemaSpec.ForeignKey<Reservation, Coverage>("reserved_hours",
+            .Entity(map => map.HasAttribute(new TableAttribute("reservations") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id), [
+                SchemaSpec.ForeignKey("reserved_hours",
                     [(ColumnRef.Of((Reservation row) => row.Room), ColumnRef.Of((Coverage row) => row.Room))], DeleteAction.NoAction,
                     (ColumnRef.Of((Reservation row) => row.During), ColumnRef.Of((Coverage row) => row.During))),
             ]);
@@ -127,53 +127,37 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         Assert.True(Assert.IsType<bool>(await access.ExecuteScalarAsync(token)));
     }
 
-    [Fact]
-    public async Task SubscriberRetentionCannotDropAnotherDatabasesSlotWithTheSameSchemaPrefix() {
+    [Theory(Timeout = 60_000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RetentionDropsOnlyItsOwnSubscriberAcrossDatabasesAndOverlappingSchemas(bool sameDatabase) {
         CancellationToken token = TestContext.Current.CancellationToken;
         (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
-        (string other, PostgresAddress _) = await cluster.DatabaseAsync(token);
-        PostgresAddress owned = address with { DatabaseSchema = $"subscriptions_{Guid.NewGuid():N}" };
-        await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
-        await using NpgsqlDataSource neighbor = NpgsqlDataSource.Create(other);
-        await using NpgsqlCommand ownName = db.CreateCommand($"SELECT {PostgresSources.Slot(owned, "expired")}");
-        await using NpgsqlCommand foreignName = neighbor.CreateCommand($"SELECT {PostgresSources.Slot(owned, "live")}");
-        string local = Assert.IsType<string>(await ownName.ExecuteScalarAsync(token));
-        string remote = Assert.IsType<string>(await foreignName.ExecuteScalarAsync(token));
-        await using NpgsqlCommand own = db.CreateCommand($"SELECT pg_create_logical_replication_slot('{local}', 'pgoutput')");
-        await using NpgsqlCommand foreign = neighbor.CreateCommand($"SELECT pg_create_logical_replication_slot('{remote}', 'pgoutput')");
-        _ = await own.ExecuteNonQueryAsync(token);
-        _ = await foreign.ExecuteNonQueryAsync(token);
-        await using Store store = await owned.Open(PostgresCluster.Now.Map(static at => at + NodaTime.Duration.FromDays(2))).RunAsync(token);
-        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
-        Retention retention = new(SilentSubscribers: NodaTime.Duration.FromDays(1));
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, retention)).RunAsync(token);
-        await using NpgsqlCommand remaining = db.CreateCommand($"""
-            SELECT array_agg(slot_name::text) FROM pg_replication_slots WHERE slot_name IN ('{local}', '{remote}')
-            """);
-        Assert.Equal([remote], Assert.IsType<string[]>(await remaining.ExecuteScalarAsync(token)));
-    }
-
-    [Fact(Timeout = 60_000)]
-    public async Task SubscriberRetentionKeepsTheSlotOfASchemaWhoseNameExtendsItsOwn() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        (string other, PostgresAddress neighbor) = sameDatabase ? (direct, address) : await cluster.DatabaseAsync(token);
         PostgresAddress owner = address with { DatabaseSchema = $"sales_{Guid.NewGuid():N}" };
-        PostgresAddress extended = owner with {
-            DatabaseSchema = $"{owner.DatabaseSchema}_east",
-            Connections = owner.Connections with { Replication = new NpgsqlConnectionStringBuilder(direct) { Password = "refused" }.ConnectionString },
-        };
-        await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
-        await using NpgsqlCommand slots = db.CreateCommand("SELECT count(*) FROM pg_replication_slots WHERE database = current_database()");
-        await using (Store neighbor = await extended.Open(PostgresCluster.Now).RunAsync(token)) {
-            Source<ChangeNotice> feed = await neighbor.Run(ChangeNotice.Follow("sync", ["edits"])).RunAsync(token);
+        PostgresAddress foreign = neighbor with { DatabaseSchema = sameDatabase ? $"{owner.DatabaseSchema}_east" : owner.DatabaseSchema };
+
+        async Task SubscribeAsync(string connection, PostgresAddress target) {
+            string refused = new NpgsqlConnectionStringBuilder(connection) { Password = "refused" }.ConnectionString;
+            await using Store store = await (target with { Connections = target.Connections with { Replication = refused } }).Open(PostgresCluster.Now).RunAsync(token);
+            Source<ChangeNotice> feed = await store.Run(ChangeNotice.Follow("sync", ["edits"])).RunAsync(token);
             _ = await feed.ReduceIO(unit, static (held, _) => Reduced.DoneIO(held)).RequireFailureAsync();
         }
 
-        Assert.Equal(1L, await slots.ExecuteScalarAsync(token));
-        await using Store store = await owner.Open(PostgresCluster.Now.Map(static at => at + NodaTime.Duration.FromDays(2))).RunAsync(token);
-        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention(SilentSubscribers: NodaTime.Duration.FromDays(1)))).RunAsync(token);
-        Assert.Equal(1L, await slots.ExecuteScalarAsync(token));
+        await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
+        await using NpgsqlCommand slots = db.CreateCommand("""
+            SELECT array_agg(slot_name::text) FROM pg_replication_slots WHERE database IN (current_database(), @other)
+            """);
+        _ = slots.Parameters.AddWithValue("other", Assert.IsType<string>(new NpgsqlConnectionStringBuilder(other).Database));
+        await SubscribeAsync(other, foreign);
+        string retained = Assert.Single(Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token)));
+        await SubscribeAsync(direct, owner);
+        _ = Assert.Single(Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token)), name => !string.Equals(name, retained, StringComparison.Ordinal));
+
+        await using Store managed = await owner.Open(PostgresCluster.Now.Map(static at => at + NodaTime.Duration.FromDays(2))).RunAsync(token);
+        _ = await managed.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        _ = await managed.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention(SilentSubscribers: NodaTime.Duration.FromDays(1)))).RunAsync(token);
+        Assert.Equal([retained], Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token)));
     }
 
     [Fact]

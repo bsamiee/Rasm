@@ -162,6 +162,8 @@ public sealed record ColumnRef<T> where T : class {
                 FilterValue.Binary { Value: var bytes } when Unwrapped == typeof(ImmutableArray<byte>) => bytes.IsDefault ? [] : bytes,
                 FilterValue.Binary { Value: var bytes } when Unwrapped == typeof(ReadOnlyMemory<byte>)
                     => new ReadOnlyMemory<byte>(ImmutableCollectionsMarshal.AsArray(bytes) ?? []),
+                FilterValue.Choice { Name: var name } when Unwrapped.IsEnum && Unwrapped.GetEnumUnderlyingType() == typeof(ulong)
+                    => Enum.Parse(Unwrapped, name),
                 FilterValue.Binary or FilterValue.Flag or FilterValue.Integer or FilterValue.Real or FilterValue.Exact or FilterValue.Text
                     or FilterValue.Uuid or FilterValue.Timestamp or FilterValue.CalendarDate or FilterValue.Choice or FilterValue.Span
                     => mapping.ChangeType(value.Clr, Unwrapped),
@@ -261,7 +263,7 @@ public closed record Filter<T> where T : class {
 
     public Fin<Expression<Func<T, bool>>> Predicate(MappingSchema mapping) {
         ParameterExpression row = Expression.Parameter(typeof(T), "row");
-        return Fold<Fin<Expression>>(
+        return Fold(
                 static bodies => bodies.Traverse(identity).As()
                     .Map(static held => held.Head.Map(first => held.Tail.Fold(first, Expression.AndAlso)).IfNone(static () => Expression.Constant(true))),
                 static bodies => bodies.Traverse(identity).As()

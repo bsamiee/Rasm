@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Nerdbank.MessagePack;
 using NodaTime;
 using OpenTelemetry.Instrumentation.StackExchangeRedis;
+using Rasm.Traversals;
 using StackExchange.Redis;
 using StackExchange.Redis.Availability;
 using StackExchange.Redis.KeyspaceIsolation;
@@ -28,12 +29,10 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     internal static IO<ValkeyConnection> Open(string configuration, Action<ConfigurationOptions> configure,
         Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> telemetry, string keyPrefix = "")
-        => useAsync(IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(configuration, options => {
+        => IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(configuration, options => {
             configure(options);
             _ = telemetry.Iter(stated => options.LoggerFactory = stated.Loggers);
-        })))
-            .Map(connection => new ValkeyConnection(connection, telemetry.Map(stated => stated.Tracing.AddConnection(connection)), keyPrefix))
-            .BracketFail();
+        })).Transferring(connection => IO.lift(() => new ValkeyConnection(connection, telemetry.Map(stated => stated.Tracing.AddConnection(connection)), keyPrefix)));
 
     public ValueTask DisposeAsync() => _traced.Iter(static held => held.Dispose()).Return(Multiplexer.DisposeAsync);
 

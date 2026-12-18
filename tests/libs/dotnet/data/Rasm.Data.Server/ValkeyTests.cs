@@ -123,6 +123,7 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
             _ => Reduced.ContinueIO(seen.Add(notice.Key)),
         }).RunAsync(token);
         Assert.Equal(Seq("accepted"), keys);
+        Assert.Equal(Some(0L), await writer.Run(ChangeNotice.Publish("orders", "after")).RunAsync(token));
     }
 
     [Fact(Timeout = 30_000)]

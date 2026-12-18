@@ -56,7 +56,7 @@ public abstract class RecordTests {
             _ = await store.Run(Tables.Delete(new Filter<Position>.All([]))).RunAsync(token);
             _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(rows[0]))).RunAsync(token);
             long affected = await store.Run(Tables.Write(WriteMode.Upsert, batch)).RunAsync(token);
-            Seq<Position> actual = await store.Run(Tables.Select<Position>(order: [
+            Seq<Position> actual = await store.Run(Tables.Select(order: [
                 (ColumnRef.Of(static (Position row) => row.Book), SortOrder.Ascending),
                 (ColumnRef.Of(static (Position row) => row.Lot), SortOrder.Descending),
             ])).RunAsync(token);
@@ -72,7 +72,7 @@ public abstract class RecordTests {
         await using Store store = await address.Open(Now).RunAsync(token);
         _ = await store.Run(Tables.Write<Position>(WriteMode.Insert, [new(1, 3, 1, 7), new(2, 3, 2, 9)])).RunAsync(token);
         _ = await store.Run(Tables.Write<Position>(WriteMode.Merge, [new(1, 3, -3, None), new(1, 4, 8, 11)])).RunAsync(token);
-        Seq<Position> top = await store.Run(Tables.Select<Position>(order: [(ColumnRef.Of(static (Position row) => row.Quantity), SortOrder.Descending)], limit: 2)).RunAsync(token);
+        Seq<Position> top = await store.Run(Tables.Select(order: [(ColumnRef.Of(static (Position row) => row.Quantity), SortOrder.Descending)], limit: 2)).RunAsync(token);
         Assert.Equal(Seq(new Position(1, 4, 8, 11), new Position(2, 3, 2, 9)), top);
         Assert.Equal(new Position(1, 3, -3, None), Assert.Single(await store.Run(Tables.Select<Position>(
             Filter.Compare(static (Position row) => row.Quantity, 0, CompareOp.Lt))).RunAsync(token)));
@@ -85,11 +85,11 @@ public abstract class RecordTests {
         await using Store store = await address.Open(Now).RunAsync(token);
         Seq<Position> original = [new(1, 1, 4, 3), new(1, 2, 5, 3), new(2, 1, 6, 3)];
         _ = await store.Run(Tables.Write(WriteMode.BulkCopy, original)).RunAsync(token);
-        _ = await store.Run(Tables.Write<Position>(WriteMode.Delete, [original[0]])).RunAsync(token);
+        _ = await store.Run(Tables.Write(WriteMode.Delete, [original[0]])).RunAsync(token);
         Seq<Position> stale = original.Take(2).Map(static row => row with { Quantity = row.Quantity * 2 });
 
         Assert.Equal(1L, await store.Run(Tables.Write(WriteMode.Update, stale)).RunAsync(token));
-        Seq<Position> live = await store.Run(Tables.Select<Position>(order: [(ColumnRef.Of(static (Position row) => row.Book), SortOrder.Ascending)])).RunAsync(token);
+        Seq<Position> live = await store.Run(Tables.Select(order: [(ColumnRef.Of(static (Position row) => row.Book), SortOrder.Ascending)])).RunAsync(token);
         Assert.Equal(Seq(stale[1], original[2]), live);
     }
 

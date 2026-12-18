@@ -27,14 +27,11 @@ internal sealed record SqliteDatabase(SqliteAddress Address, SqlDialect Dialect,
         .UseBulkCopyMaxParametersForBatch(raw.sqlite3_limit(Writer.Handle, raw.SQLITE_LIMIT_VARIABLE_NUMBER, -1));
 
     public ValueTask DisposeAsync()
-        => new((
-                from entered in use(IO.liftAsync(env => Gate.EnterAsync(env.Token)))
-                from closed in IO.lift(() => new DataConnection(Options.UseConnection(Dialect.Provider, Writer, disposeConnection: true))).Using(db =>
-                    from readers in use(() => new SqliteConnection(Reader))
-                    from cleared in IO.lift(() => SqliteConnection.ClearPool(readers))
-                    from optimized in db.Executed("PRAGMA optimize;")
-                    select optimized)
-                select closed)
+        => new(use(IO.liftAsync(env => Gate.EnterAsync(env.Token)))
+            .Bind(_ => IO.lift(() => new DataConnection(Options.UseConnection(Dialect.Provider, Writer, disposeConnection: true))).Using(db =>
+                use(() => new SqliteConnection(Reader))
+                    .Bind(readers => IO.lift(() => SqliteConnection.ClearPool(readers)))
+                    .Bind(_ => db.Executed("PRAGMA optimize;"))))
             .Bracket()
             .Ensuring(IO.lift(Gate.Dispose))
             .RunSafeAsync()
@@ -84,15 +81,13 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
            let writerSource = new SqliteConnectionStringBuilder(source) { Pooling = false }.ConnectionString
            let json = address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()))
            from opened in (
-               from writer in Connected(writerSource, schema.Vec0, busyMs).MapFail(s_dialect.MapFault)
-               from interpreter in IO.lift(() => new SqliteInterpreter(
-                   now,
-                   new SqliteDatabase(address, s_dialect, schema, json, writer, reader, busyMs),
-                   None))
+               from writer in use(Connected(writerSource, schema.Vec0, busyMs).MapFail(s_dialect.MapFault))
+               let database = new SqliteDatabase(address, s_dialect, schema, json, writer, reader, busyMs)
+               from gate in use(() => database.Gate)
+               let interpreter = new SqliteInterpreter(now, database, None)
                from prepared in interpreter.Opened(SqlAccess.Direct, None, interpreter.Prepared).MapFail(interpreter.Faulted)
-                   | @catch(error => IO.liftVAsync(() => interpreter.DisposeAsync().ToUnit()).Uninterrupted >> IO.fail<Unit>(error))
-               select interpreter)
-           select (StoreInterpreter)opened;
+               select (StoreInterpreter)interpreter).BracketFail()
+           select opened;
 
     private IO<Unit> Prepared(DataConnection db)
         => from configured in (Seq("PRAGMA auto_vacuum = INCREMENTAL;")
@@ -131,24 +126,21 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             SqlAccess.Read => use(Connected(Database.Reader, Database.Schema.Vec0, Database.BusyTimeoutMs)),
             SqlAccess.Write or SqlAccess.Direct => use(IO.liftAsync(env => Database.Gate.EnterAsync(env.Token))).Map(_ => Database.Writer),
         };
-        return connection.Bind(Run).Bracket();
-
-        IO<T> Run(SqliteConnection open) {
-            return (
-                from transaction in isolation.Traverse(Begin).As()
-                from db in use(IO.lift(() => new DataConnection(transaction
-                    .Map(held => Database.Options.UseTransaction(Dialect.Provider, held))
-                    .IfNone(() => Database.Options.UseConnection(Dialect.Provider, open, disposeConnection: false)))))
-                from interrupt in use(env => env.Token.Register(() => Optional(open.Handle).Iter(raw.sqlite3_interrupt)))
-                from result in body(db)
-                from committed in transaction.Traverse(Commit).As()
-                select result).Bracket();
-
-            IO<SqliteTransaction> Begin(IsolationLevel level) => use(IO.lift(() => open.BeginTransaction(level, deferred: access is SqlAccess.Read)));
-        }
-
-        static IO<Unit> Commit(SqliteTransaction transaction) => IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit());
+        return connection.Bind(open => isolation.Traverse(level => use(() => open.BeginTransaction(level, deferred: access is SqlAccess.Read))).As()
+            .Bind(transaction => Attached(open, transaction, body))
+            .Bracket()).Bracket();
     }
+
+    private IO<T> Attached<T>(SqliteConnection open, Option<SqliteTransaction> transaction, Func<DataConnection, IO<T>> body)
+        => IO.lift(() => new DataConnection(transaction.Map(held => Database.Options.UseTransaction(Dialect.Provider, held))
+                .IfNone(() => Database.Options.UseConnection(Dialect.Provider, open, disposeConnection: false))))
+            .Using(db =>
+                from interrupt in use(env => env.Token.Register(() => Optional(open.Handle).Iter(raw.sqlite3_interrupt)))
+                from value in body(db)
+                from committed in transaction.Traverse(Committed).As()
+                select value);
+
+    private static IO<Unit> Committed(SqliteTransaction transaction) => IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit());
 
     private static Option<SqliteException> Unwrapped(Exception thrown)
         => thrown switch {
@@ -162,16 +154,14 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
         return Fault.Unless(scope.IsNone, DataReason.Unsupported, (Operation: nameof(Backup), Scope: scope)).Bind(_ => Session(SqlAccess.Read, Snapshot));
 
         IO<Unit> Snapshot(DataConnection db, Instant at)
-            => from live in Database.Address.Path.Traverse(FilePublication.Identity).As()
-               from target in FilePublication.Identity(destination)
-               from distinct in IO.lift(Fault.Unless(
-                   target.IsNone || target != live.Bind(static held => held),
-                   DataReason.Invalid,
-                   (Operation: nameof(Backup), Destination: destination)))
+            => from live in Database.Address.Path.Traverse(static path => FilePublication.Identity(path, follow: true)).As()
+               from target in FilePublication.Identity(destination, follow: true)
+               from distinct in guard<Error>(!live.Exists(source => source.IsSome && source == target),
+                   () => Fault.Of(DataReason.Invalid, (Operation: nameof(Backup), Destination: destination)))
                from staged in IO.lift(FilePath.From($"{destination.To()}.{Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()):N}.tmp"))
                from published in IO.liftAsync(env => db.ExecuteAsync("VACUUM INTO @path", env.Token, new DataParameter("path", staged.To())))
                    .Bind(_ => FilePublication.Publish(staged, destination))
-                   .Ensuring(IO.lift(() => File.Exists(staged)).Bind(exists => when(exists, IO.lift(() => File.Delete(staged)))))
+                   .Ensuring(IO.lift(() => File.Delete(staged)))
                select published;
     }
 
@@ -250,12 +240,10 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                .Map(static _ => unit))
            select new StreamReceipt(stream, start + sequences.Count, sequences.Max(0L));
 
-    private static IO<long[]> Sequences(DataConnection db, (string Sql, DataParameter[] Cells) statement)
-        => IO.liftAsync(env => db.QueryToArrayAsync<long>(statement.Sql, env.Token, statement.Cells));
+    private static IO<long[]> Sequences(DataConnection db, (string Sql, DataParameter[] Cells) statement) => IO.liftAsync(env => db.QueryToArrayAsync<long>(statement.Sql, env.Token, statement.Cells));
 
     protected override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
-        Option<int> limit)
-        => Codec<TEvent>().Bind(codec => Session(SqlAccess.Read, (db, _) => Read(db, codec, stream, tags, fromSequence, limit), Some(IsolationLevel.Serializable)));
+        Option<int> limit) => Codec<TEvent>().Bind(codec => Session(SqlAccess.Read, (db, _) => Read(db, codec, stream, tags, fromSequence, limit), Some(IsolationLevel.Serializable)));
 
     private static IO<Seq<RecordedEvent<TEvent>>> Read<TEvent>(DataConnection db, StoreCodec<TEvent> codec, Option<StreamKey> stream, Seq<(string Kind, string Value)> tags,
         long fromSequence, Option<int> limit) where TEvent : class {
@@ -294,8 +282,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
             .As()
             .Map(static _ => unit);
 
-    private Fin<StoreCodec<TEvent>> Codec<TEvent>()
-        => Try.lift(() => StoreCodec.Json<TEvent>(Database.Json)).Run().MapFail(static error => Fault.Of(DataReason.Invalid, typeof(TEvent), inner: error));
+    private Fin<StoreCodec<TEvent>> Codec<TEvent>() => Try.lift(() => StoreCodec.Json<TEvent>(Database.Json)).Run().MapFail(static error => Fault.Of(DataReason.Invalid, typeof(TEvent), inner: error));
 
     // --- [SEARCH]
 

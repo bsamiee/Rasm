@@ -47,8 +47,7 @@ internal sealed class ClickHouseBatch(DataConnection connection) {
 
     internal DataConnection Rows { get; } = connection;
 
-    internal IO<IO<long>> Insert<TRow>(Seq<TRow> rows) where TRow : class
-        => _pending.SwapIO(held => held.Add((typeof(TRow), rows.AsEnumerable(), Copy<TRow>))).Map(_ => IO.pure((long)rows.Count));
+    internal IO<IO<long>> Insert<TRow>(Seq<TRow> rows) where TRow : class => _pending.SwapIO(held => held.Add((typeof(TRow), rows.AsEnumerable(), Copy<TRow>))).Map(_ => IO.pure((long)rows.Count));
 
     internal IO<Seq<long>> Flush()
         => toSeq(_pending.Value.GroupBy(static entry => entry.Row))
@@ -72,19 +71,19 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     private IO<IO<TResult>> Run<TResult>(Type subject, Func<DataConnection, IO<TResult>> body)
         => batch.Match(
             Some: held => IO.pure(body(held.Rows).MapFail(error => Faulted(subject, error))),
-            None: () => useAsync(database.Rows).Bind(body).Bracket().MapFail(error => Faulted(subject, error)).Map(IO.pure));
+            None: () => database.Rows.Using(body).MapFail(error => Faulted(subject, error)).Map(IO.pure));
 
     // --- [SCOPES]
 
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
         => scope switch {
-            Scope.Batch => (from connection in useAsync(database.Rows)
-                            let pending = new ClickHouseBatch(connection)
-                            from read in IO.lift(() => plan(new ClickHouseInterpreter(Now, database, pending))).Flatten()
-                            from copied in pending.Flush()
-                            from value in read
-                            select value)
-                .Bracket()
+            Scope.Batch => database.Rows.Using(connection => {
+                ClickHouseBatch pending = new(connection);
+                return from read in IO.lift(() => plan(new ClickHouseInterpreter(Now, database, pending))).Flatten()
+                       from copied in pending.Flush()
+                       from value in read
+                       select value;
+            })
                 .MapFail(static error => Faulted(typeof(ClickHouseAddress), error)),
             Scope.ReadTransaction or Scope.WriteTransaction => IO.fail<TResult>(Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Scope: scope))),
         };
@@ -105,14 +104,12 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         }));
 
     protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
-        => Unbatched<StoreSchema>(mode, None).Map(_ => (
-                from client in use(IO.lift(() => new ClickHouseClient(
-                    new ClickHouseClientSettings(database.Source.Settings) { UseSession = true, SessionId = Guid.NewGuid().ToString() })))
-                from session in useAsync(IO.lift(() => new DataConnection(new DataOptions()
+        => Unbatched<StoreSchema>(mode, None).Map(_ => use(() => new ClickHouseClient(
+                new ClickHouseClientSettings(database.Source.Settings) { UseSession = true, SessionId = Guid.NewGuid().ToString() }))
+            .Bind(client => IO.lift(() => new DataConnection(new DataOptions()
                     .UseMappingSchema(database.Mapping)
-                    .UseConnection(ClickHouseTypes.Provider, new ClickHouseConnection(client), disposeConnection: true))))
-                from steps in ClickHouseSchema.Reconcile(database, session, mode)
-                select steps)
+                    .UseConnection(ClickHouseTypes.Provider, new ClickHouseConnection(client), disposeConnection: true)))
+                .Using(session => ClickHouseSchema.Reconcile(database, session, mode)))
             .Bracket()
             .MapFail(static error => Faulted(typeof(StoreSchema), error))
             .Map(IO.pure));
@@ -120,8 +117,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     protected override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
         Option<Scope> scope) => SqlTables.Select(database.Mapping, where, order, limit).Map(body => Run(typeof(TRow), body));
 
-    protected override Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope)
-        => Run(typeof(TResult), SqlTables.Query(build));
+    protected override Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope) => Run(typeof(TResult), SqlTables.Query(build));
 
     // --- [WRITES]
 

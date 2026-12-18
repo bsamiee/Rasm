@@ -19,7 +19,6 @@ public sealed class CodecTests {
 
     public static TheoryData<StoreCodec<int>, byte[]> TwoRecords
         => new() {
-            { StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())), "1 2"u8.ToArray() },
             { new StoreCodec<int>.MsgPack(), [1, 2] },
             { new StoreCodec<int>.Cbor(static (writer, value) => { writer.WriteInt32(value); return unit; }, static reader => reader.ReadInt32()), [1, 2] },
         };

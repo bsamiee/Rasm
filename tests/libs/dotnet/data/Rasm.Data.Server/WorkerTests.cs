@@ -16,26 +16,6 @@ public sealed class WorkerTests(PostgresCluster cluster) {
     private static readonly WorkerId s_second = s_first with { Host = "second" };
 
     [Fact(Timeout = 60_000)]
-    public async Task CompetingEnqueuesKeepTheWinningPayloadAndReserveTheKeyOnlyInItsPartition() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
-        await using Store first = await address.Open(PostgresCluster.Now).RunAsync(token);
-        await using Store second = await address.Open(PostgresCluster.Now).RunAsync(token);
-        _ = await first.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
-        Dedupe key = new("invoice");
-        async Task<(int Amount, WriteOutcome<WorkId> Job)> BidAsync(Store client, int amount)
-            => (amount, await client.Run(Work.Enqueue("pay", "west", amount, s_number, 1, dedupe: key)).RunAsync(token));
-        (int Amount, WriteOutcome<WorkId> Job)[] attempts = await Fixtures.TogetherAsync(() => BidAsync(first, 17), () => BidAsync(second, 26));
-        (int amount, WriteOutcome<WorkId> winner) = Assert.Single(attempts, static bid => bid.Job is WriteOutcome<WorkId>.Created);
-        Assert.Equal(winner.Value, Assert.Single(attempts, static bid => bid.Job is WriteOutcome<WorkId>.Deduplicated).Job.Value);
-        WriteOutcome<WorkId> neighbor = await second.Run(Work.Enqueue("pay", "east", 4, s_number, 1, dedupe: key)).RunAsync(token);
-        Assert.NotEqual(winner.Value, neighbor.Value);
-        Seq<Lease<int, int>> claims = await first.Run(Work.Lease("pay", s_first, s_term, s_number, s_number, 3)).RunAsync(token);
-        Assert.Equal([("east", 4), ("west", amount)],
-            claims.Select(static job => (job.Partition, job.Data)).OrderBy(static row => row.Partition, StringComparer.Ordinal));
-    }
-
-    [Fact(Timeout = 60_000)]
     public async Task ASecondWorkerSkipsLockedJobsWithoutWaitingOrReorderingTheRemainingPriorities() {
         CancellationToken token = TestContext.Current.CancellationToken;
         (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);

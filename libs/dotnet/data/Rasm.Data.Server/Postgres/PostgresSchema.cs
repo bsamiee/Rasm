@@ -582,8 +582,7 @@ internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress addr
             VectorQuantization.Int8 => Fault.Of(DataReason.Unsupported, (Index: spec.Name, spec.Quantization)),
         };
 
-    internal static string Trained(string index)
-        => $"COALESCE((SELECT option_value::bigint FROM pg_class, pg_options_to_table(reloptions) WHERE oid = {index} AND option_name = 'lists'), 100)";
+    internal static string Trained(string index) => $"COALESCE((SELECT option_value::bigint FROM pg_class, pg_options_to_table(reloptions) WHERE oid = {index} AND option_name = 'lists'), 100)";
 
     private static string Rows(string table) => $"SELECT greatest(reltuples, pg_stat_get_live_tuples(oid), 0)::float8 FROM pg_class WHERE oid = {table}";
 

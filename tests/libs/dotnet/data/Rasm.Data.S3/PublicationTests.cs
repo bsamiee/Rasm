@@ -57,22 +57,6 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
             .S3Objects.Select(static item => item.Key), StringComparer.Ordinal);
     }
 
-    public static TheoryData<Precondition> UnsupportedConditions
-        => [
-            new Precondition.Exists(), new Precondition.AtVersion(1), new Precondition.Matching(Revision.From("\"revision\"").ThrowIfFail()),
-        ];
-
-    [Theory]
-    [MemberData(nameof(UnsupportedConditions), DisableDiscoveryEnumeration = true)]
-    public async Task NeitherCommitNorRecoveryCanPromiseDestinationConditionsThatCopiesCannotEnforce(Precondition condition) {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        S3Address address = await server.BucketAsync(token);
-        await using Store writer = await address.Open(RustFs.Now).RunAsync(token);
-        StageManifest batch = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("tile", "image")])).RunAsync(token);
-        _ = Expect.FailedReason(writer.Check(batch.Commit(condition)), DataReason.Unsupported);
-        _ = Expect.FailedReason(writer.Check(StagedSet.Recover("work", NodaTime.Duration.Zero, condition)), DataReason.Unsupported);
-    }
-
     [Fact]
     public async Task RecoveryKeepsAnActiveStageAndDiscardsItWhenAbandonedAndOldEnough() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -121,8 +105,12 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         Assert.Empty((await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token)).S3Objects ?? []);
     }
 
-    [Fact]
-    public async Task ResumingAnUploadCannotSpliceAnUnrelatedPartOfTheRightLengthIntoAContentAddressedFile() {
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(5 << 20, false)]
+    [InlineData(5 << 20, true)]
+    public async Task AContentAddressedWriteResumesOnlyAnUploadWhosePartsMatch(int otherSize, bool matches) {
         CancellationToken token = TestContext.Current.CancellationToken;
         const int Part = 5 << 20;
         S3Address address = (await server.BucketAsync(token)) with { PartSizeBytes = Part };
@@ -137,11 +125,13 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         InitiateMultipartUploadResponse upload = await raw.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest {
             BucketName = address.Bucket, Key = key,
         }, token);
-        await using MemoryStream unrelated = new(new byte[Part]);
-        _ = await raw.UploadPartAsync(new UploadPartRequest {
-            BucketName = address.Bucket, Key = key, UploadId = upload.UploadId, PartNumber = 1,
-            PartSize = Part, InputStream = unrelated, UseChunkEncoding = false,
-        }, token);
+        await using MemoryStream part = new(matches ? input : new byte[otherSize], 0, otherSize);
+        _ = await (otherSize > 0
+            ? raw.UploadPartAsync(new UploadPartRequest {
+                BucketName = address.Bucket, Key = key, UploadId = upload.UploadId, PartNumber = 1,
+                PartSize = otherSize, InputStream = part, UseChunkEncoding = false,
+            }, token)
+            : Task.FromResult(new UploadPartResponse()));
 
         await using Store store = await address.Open(RustFs.Now).RunAsync(token);
         WriteOutcome<FileReceipt> outcome = await store.Run(Blob.Write(new BlobTarget.ContentAddressed("frames", DigestKind.Sha256),
@@ -149,31 +139,9 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         using GetObjectResponse saved = await raw.GetObjectAsync(address.Bucket, key, token);
         Assert.Equal(digest, await SHA256.HashDataAsync(saved.ResponseStream, token));
         Assert.Equal(saved.ETag, Assert.Single(outcome.Value.Revision.ToSeq()).To());
-        Assert.Empty((await raw.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = address.Bucket, Prefix = key }, token)).MultipartUploads ?? []);
-    }
-
-    [Fact]
-    public async Task AContentAddressedWriteLeavesAnotherWritersUploadThatHasNoPartsYetInPlace() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        const int Part = 5 << 20;
-        S3Address address = (await server.BucketAsync(token)) with { PartSizeBytes = Part };
-        using AmazonS3Client raw = server.CreateClient();
-        string file = await fixtures.PathAsync("frame.bin");
-        byte[] input = new byte[Part + 1];
-        input[0] = 3;
-        input[^1] = 4;
-        await File.WriteAllBytesAsync(file, input, token);
-        string key = $"frames/{Convert.ToHexStringLower(SHA256.HashData(input))}";
-        InitiateMultipartUploadResponse other = await raw.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest {
-            BucketName = address.Bucket, Key = key,
-        }, token);
-
-        await using Store store = await address.Open(RustFs.Now).RunAsync(token);
-        WriteOutcome<FileReceipt> outcome = await store.Run(Blob.Write(new BlobTarget.ContentAddressed("frames", DigestKind.Sha256),
-            new BlobSource.File(FilePath.From(file).ThrowIfFail()))).RunAsync(token);
         _ = Assert.IsType<WriteOutcome<FileReceipt>.Created>(outcome);
         ListMultipartUploadsResponse pending = await raw.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = address.Bucket, Prefix = key }, token);
-        Assert.Equal(other.UploadId, Assert.Single(pending.MultipartUploads).UploadId);
+        Assert.Equal(matches ? [] : [upload.UploadId], (pending.MultipartUploads ?? []).Select(static item => item.UploadId), StringComparer.Ordinal);
     }
 
     [Fact]

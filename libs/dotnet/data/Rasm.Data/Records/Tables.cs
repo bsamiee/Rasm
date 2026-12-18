@@ -33,8 +33,7 @@ public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Val
             static type => type,
             static type => StoreCodec.Closed<Func<ColumnRef<T>, Expression, Func<IUpdatable<T>, IUpdatable<T>>>>(s_assign, [type]));
 
-    internal Fin<Func<IUpdatable<T>, IUpdatable<T>>> Assignment(MappingSchema mapping)
-        => Column.Constant(Value, mapping).Map(value => s_setters[Column.Member.PropertyType](Column, value));
+    internal Fin<Func<IUpdatable<T>, IUpdatable<T>>> Assignment(MappingSchema mapping) => Column.Constant(Value, mapping).Map(value => s_setters[Column.Member.PropertyType](Column, value));
 
     private static Func<IUpdatable<T>, IUpdatable<T>> Assign<TValue>(ColumnRef<T> column, Expression value) {
         ParameterExpression row = column.Selector.Parameters[0];
@@ -47,8 +46,7 @@ public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Val
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class FieldUpdate {
-    public static FieldUpdate<T> Set<T, TValue>(Expression<Func<T, TValue>> member, TValue value) where T : class where TValue : notnull
-        => new(ColumnRef.Of(member), FilterValue.Optioned(value));
+    public static FieldUpdate<T> Set<T, TValue>(Expression<Func<T, TValue>> member, TValue value) where T : class where TValue : notnull => new(ColumnRef.Of(member), FilterValue.Optioned(value));
 
     public static FieldUpdate<T> Clear<T, TValue>(Expression<Func<T, Option<TValue>>> member) where T : class => new(ColumnRef.Of(member), None);
 }
@@ -57,8 +55,7 @@ public static class Tables {
     public static Operation<Seq<T>> Select<T>(Option<Filter<T>> where = default, Seq<(ColumnRef<T> Column, SortOrder Order)> order = default, Option<int> limit = default)
         where T : class => new(Replay.Idempotent, (target, scope, _) => target.SelectRows(where, order, limit, scope));
 
-    public static Operation<Seq<TResult>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build)
-        => new(Replay.Idempotent, (target, scope, _) => target.QueryRows(build, scope));
+    public static Operation<Seq<TResult>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build) => new(Replay.Idempotent, (target, scope, _) => target.QueryRows(build, scope));
 
     public static Operation<long> Write<T>(WriteMode mode, Seq<T> rows) where T : class
         => new(mode is WriteMode.Insert or WriteMode.BulkCopy ? Replay.Atomic : Replay.Idempotent,
@@ -67,6 +64,5 @@ public static class Tables {
     public static Operation<long> Update<T>(Filter<T> where, Seq<FieldUpdate<T>> updates) where T : class
         => new(Replay.Idempotent, (target, scope, _) => Scope.Writable(scope).Bind(_ => target.UpdateRows(where, updates, scope)));
 
-    public static Operation<long> Delete<T>(Filter<T> where) where T : class
-        => new(Replay.Idempotent, (target, scope, _) => Scope.Writable(scope).Bind(_ => target.DeleteRows(where, scope)));
+    public static Operation<long> Delete<T>(Filter<T> where) where T : class => new(Replay.Idempotent, (target, scope, _) => Scope.Writable(scope).Bind(_ => target.DeleteRows(where, scope)));
 }

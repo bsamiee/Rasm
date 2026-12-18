@@ -98,7 +98,7 @@ public static class Document {
         };
 
     public static Operation<Envelope<Stored<T>, Stored<EncodedBytes>>> Get<T>(string collection, string key, StoreCodec<T> codec, Option<int> maxSchemaVersion = default)
-        => new(Replay.Idempotent, (target, _, _) => target.GetDocument(collection, key).Then(found => IO.lift(found.Match<Fin<Envelope<Stored<T>, Stored<EncodedBytes>>>>(
+        => new(Replay.Idempotent, (target, _, _) => target.GetDocument(collection, key).Then(found => IO.lift(found.Match(
             Some: stored => Decode(
                 stored,
                 raw => codec.Decode(raw.Value).Map(value => new Stored<T>(raw.Key, value, raw.Revision, raw.UpdatedAt, raw.ByteCount, raw.SchemaVersion)),
@@ -112,11 +112,9 @@ public static class Document {
     public static Operation<Revision> Put(string collection, string key, EncodedBytes content, Option<Precondition> when = default, Option<int> schemaVersion = default)
         => Precondition.Change<EncodedBytes, Revision>(when, () => content, (target, bytes) => target.PutDocument(collection, key, bytes, schemaVersion, when));
 
-    public static Operation<bool> Delete(string collection, string key, Option<Precondition> when = default)
-        => Precondition.Delete(when, target => target.DeleteDocument(collection, key, when));
+    public static Operation<bool> Delete(string collection, string key, Option<Precondition> when = default) => Precondition.Delete(when, target => target.DeleteDocument(collection, key, when));
 
-    public static Operation<Seq<Stored<Unit>>> List(string collection, Option<Page> page = default)
-        => Page.Listed(page, (target, stated) => target.ListDocuments(collection, stated));
+    public static Operation<Seq<Stored<Unit>>> List(string collection, Option<Page> page = default) => Page.Listed(page, (target, stated) => target.ListDocuments(collection, stated));
 
     // --- [MERGES]
 
@@ -278,8 +276,7 @@ public static class KeyValue {
             () => Fault.Unless(expiry.ForAll(static span => span > NodaTime.Duration.Zero), DataReason.Invalid, (Key: key, Expiry: expiry)).Bind(_ => encode()),
             (target, bytes) => target.SetValue(keyspace, key, bytes, when, expiry));
 
-    public static Operation<bool> Remove(string keyspace, string key, Option<Precondition> when = default)
-        => Precondition.Delete(when, target => target.RemoveValue(keyspace, key, when));
+    public static Operation<bool> Remove(string keyspace, string key, Option<Precondition> when = default) => Precondition.Delete(when, target => target.RemoveValue(keyspace, key, when));
 
     public static Operation<Seq<string>> Scan(string keyspace, Option<Page> page = default) => Page.Listed(page, (target, stated) => target.ScanValues(keyspace, stated));
 }

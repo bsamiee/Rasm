@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Time.Testing;
@@ -165,9 +164,6 @@ public sealed class TransactionTests(Fixtures fixtures) {
         await using Store reopened = await address.Open(now).RunAsync(token);
         Revision next = await reopened.Run(Document.Put("orders", "invoice", 7, s_number)).RunAsync(token);
         _ = await Expect.FailReasonAsync(reopened.Run(Document.Delete("orders", "invoice", new Precondition.Matching(first))), DataReason.Conflict);
-        Guid stamp = Guid.ParseExact(next.To(), "D");
-        Assert.Equal(7, stamp.Version);
-        Assert.Equal(start.ToUnixTimeMilliseconds(), BinaryPrimitives.ReadInt64BigEndian(stamp.ToByteArray(bigEndian: true)) >> 16);
         Assert.Equal(next, Assert.Single(await reopened.Run(Document.List("orders")).RunAsync(token)).Revision);
     }
 

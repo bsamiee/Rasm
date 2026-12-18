@@ -47,11 +47,13 @@ public sealed class NoticeTests(PostgresCluster cluster) {
         CancellationToken token = TestContext.Current.CancellationToken;
         (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using NpgsqlDataSource borrowed = NpgsqlDataSource.Create(direct);
-        Assert.Null(new NpgsqlConnectionStringBuilder(borrowed.ConnectionString).Password);
         PostgresConnections connections = new(borrowed);
         Operation<Source<ChangeNotice>> follow = ChangeNotice.Follow("audit", ["edits"]);
         await using Store store = await (address with { Connections = connections }).Open(PostgresCluster.Now).RunAsync(token);
         _ = Expect.FailedReason(store.Check(follow), DataReason.Invalid);
+        PostgresConnections invalid = connections with { Replication = "missing delimiter" };
+        await using Store malformed = await (address with { Connections = invalid }).Open(PostgresCluster.Now).RunAsync(token);
+        _ = Expect.FailedReason(malformed.Check(follow), DataReason.Invalid);
         await using Store stated = await (address with { Connections = connections with { Replication = direct } }).Open(PostgresCluster.Now).RunAsync(token);
         Assert.True(stated.Check(follow).IsSucc);
     }

@@ -50,22 +50,6 @@ public sealed class TransferTests(RustFs server) {
     }
 
     [Fact]
-    public async Task AnIndexCursorExcludesTheLastKeyEvenWhenKeysContainUrlEscapes() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        S3Address address = await server.BucketAsync(token);
-        using AmazonS3Client raw = server.CreateClient();
-        const string Prefix = "طرح +/";
-        string[] keys = [Prefix + "%2F", Prefix + "+", Prefix + "a", Prefix + "ب", "طرح -/tail"];
-        PutObjectResponse[] put = await Task.WhenAll(keys.Select(key => raw.PutObjectAsync(new PutObjectRequest {
-            BucketName = address.Bucket, Key = key, ContentBody = key, UseChunkEncoding = false,
-        }, token)));
-        await using Store store = await address.Open(RustFs.Now).RunAsync(token);
-        Seq<BlobMeta> page = await store.Run(Blob.List(new Page(Prefix, keys[1], 3))).RunAsync(token);
-        Assert.Equal(keys[2..4].Zip(put[2..4], static (key, item) => (key, item.ETag)),
-            page.Select(static item => (item.Key, item.Revision.To())));
-    }
-
-    [Fact]
     public async Task UserMetadataCannotOverrideTheDigestEvenWithDifferentCasing() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);

@@ -5,6 +5,7 @@ using LinqToDB.Mapping;
 using Microsoft.Extensions.Logging;
 using NodaTime;
 using Rasm.Data.Records;
+using Rasm.Traversals;
 
 namespace Rasm.Data.Server.ClickHouse;
 
@@ -94,8 +95,7 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
 
     public ClickHouseAddress WithTable<T>(TableStorage<T> storage) where T : class => this with { Layouts = Layouts.AddOrUpdate(typeof(T), storage.Layout) };
 
-    public static Operation<Unit> Optimize<T>(OptimizeMode mode) where T : class
-        => Operation.For<ClickHouseInterpreter, Unit>(Replay.Idempotent, (engine, scope) => engine.Optimize<T>(mode, scope));
+    public static Operation<Unit> Optimize<T>(OptimizeMode mode) where T : class => Operation.For<ClickHouseInterpreter, Unit>(Replay.Idempotent, (engine, scope) => engine.Optimize<T>(mode, scope));
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => from valid in IO.lift(Fault.Unless(KeyBatchSize > 0, DataReason.Invalid, (Address: typeof(ClickHouseAddress), KeyBatchSize)))
@@ -110,11 +110,9 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
                    select parsed)
                .MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseAddress), inner: error))
            let reading = new ClickHouseClientSettings(settings) { JsonWriteMode = JsonWriteMode.None }
-           from access in (
-                   from probe in useAsync(IO.lift(() => new ClickHouseDataSource(reading)))
-                   from level in IO.liftAsync(env => probe.GetClient().ExecuteScalarAsync("SELECT toUInt64(getSetting('readonly'))", cancellationToken: env.Token))
-                   select level is 0UL ? new ClickHouseClientSettings(settings) { CustomSettings = { ["mutations_sync"] = 2 } } : reading)
-               .Bracket()
+           from access in IO.lift(() => new ClickHouseDataSource(reading))
+               .Using(probe => IO.liftAsync(env => probe.GetClient().ExecuteScalarAsync("SELECT toUInt64(getSetting('readonly'))", cancellationToken: env.Token)))
+               .Map(level => level is 0UL ? new ClickHouseClientSettings(settings) { CustomSettings = { ["mutations_sync"] = 2 } } : reading)
                .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
            select (StoreInterpreter)new ClickHouseInterpreter(
                now,

@@ -37,8 +37,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
     private static readonly StoreSchema s_samples = StoreSchema.Empty.Entity<Sample>(static map => map
         .HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
 
-    private static ClickHouseAddress Address(string connection, MergeEngine<Sample> engine)
-        => new ClickHouseAddress(connection, s_samples).WithTable(new TableStorage<Sample>(engine, [s_id]));
+    private static ClickHouseAddress Address(string connection, MergeEngine<Sample> engine) => new ClickHouseAddress(connection, s_samples).WithTable(new TableStorage<Sample>(engine, [s_id]));
 
     [Fact]
     public async Task ChangingEnginesRequiresConsentAndExchangesTheTableWithoutTruncatingFractionalSeconds() {
@@ -72,7 +71,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         _ = await create.ExecuteNonQueryAsync(token);
         await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (5), (8)");
         _ = await seed.ExecuteNonQueryAsync(token);
-        StoreSchema retiring = StoreSchema.Empty.Entity<Sample>(
+        StoreSchema retiring = StoreSchema.Empty.Entity(
             static map => map.HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
             retirements: [new Retirement<Sample>.DroppedColumn("Legacy")]);
         ClickHouseAddress address = new ClickHouseAddress(connection, retiring).WithTable(new TableStorage<Sample>(s_replacing, [s_id]));
@@ -90,7 +89,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         CancellationToken token = TestContext.Current.CancellationToken;
         string connection = await server.DatabaseAsync(token);
         await using Store store = await Address(connection, new MergeEngine<Sample>.MergeTree()).Open(s_now).RunAsync(token);
-        _ = Expect.FailedReason(store.Check(Tables.Write<Sample>(mode, [new Sample(1, 2, 9, s_at)])), DataReason.Unsupported);
+        _ = Expect.FailedReason(store.Check(Tables.Write(mode, [new Sample(1, 2, 9, s_at)])), DataReason.Unsupported);
     }
 
     [Theory]
@@ -139,7 +138,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (1, 1, 7, now())");
         _ = await seed.ExecuteNonQueryAsync(token);
         await using Store store = await Address(connection, s_replacing).Open(s_now).RunAsync(token);
-        _ = await Expect.FailReasonAsync(store.Run(Tables.Write<Sample>(mode, [new Sample(1, 2, -1, s_at)])), DataReason.Invalid);
+        _ = await Expect.FailReasonAsync(store.Run(Tables.Write(mode, [new Sample(1, 2, -1, s_at)])), DataReason.Invalid);
         await using DbCommand remaining = raw.CreateCommand("SELECT Value FROM samples FINAL WHERE Id = 1");
         Assert.Equal(7L, await remaining.ExecuteScalarAsync(token));
     }
@@ -238,7 +237,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
     }
 
     [Fact]
-    public Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush() => SeesFlushedWritesAsync(Tables.Select<Sample>(order: [(s_id, SortOrder.Ascending)]));
+    public Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush() => SeesFlushedWritesAsync(Tables.Select(order: [(s_id, SortOrder.Ascending)]));
 
     [Fact]
     public Task AQueryPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush()

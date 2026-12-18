@@ -39,22 +39,20 @@ public static partial class FilePublication {
 
     public static IO<Unit> Together(Seq<(FilePath Staged, FilePath Target)> files, FileWriteMode mode = FileWriteMode.CreateNew,
         Durability durability = Durability.ContentAndDirectory)
-        => (from valid in IO.lift(Independent(files))
-            from claims in files.FoldM(Seq<(IO<Unit> Undo, IO<Unit> Clear)>(), (held, file) => Claim(held, file, mode, durability))
+        => (from inputs in files.MapM(static file => Identity(file.Staged))
+            let present = inputs.Somes()
+            let staged = toHashSet(present)
+            from valid in guard<Error>(staged.Count == present.Count, () => Fault.Of(DataReason.Invalid, files))
+            from claims in files.FoldM(Seq<(IO<Unit> Undo, IO<Unit> Clear)>(), (held, file) => Claim(held, file, staged, mode, durability))
             from cleared in Completed(claims.Map(static claim => claim.Clear))
                 .Ensuring(Flushed(files.Bind(static file => Seq(file.Staged.Folder, file.Target.Folder)), durability))
             select unit).Uninterrupted;
 
-    private static Fin<Unit> Independent(Seq<(FilePath Staged, FilePath Target)> files)
-        => toSeq(files.Bind(static file => Seq(file.Staged.To(), file.Target.To()))
-                .CountBy(identity, StringComparer.OrdinalIgnoreCase))
-            .Traverse(static count => Fault.Unless(count.Value is 1, DataReason.Invalid, (Path: count.Key, Uses: count.Value)))
-            .As()
-            .Map(static _ => unit);
-
     private static IO<Seq<(IO<Unit> Undo, IO<Unit> Clear)>> Claim(Seq<(IO<Unit> Undo, IO<Unit> Clear)> held, (FilePath Staged, FilePath Target) file,
-        FileWriteMode mode, Durability durability)
+        HashSet<(ulong VolumeId, ulong FileId)> staged, FileWriteMode mode, Durability durability)
         => Answered(file.Target,
+                from target in Identity(file.Target)
+                from distinct in guard<Error>(!target.Exists(staged.Contains), () => Fault.Of(DataReason.Invalid, file.Target))
                 from flushed in Flushed(file.Staged, durability)
                 from backup in mode switch {
                     FileWriteMode.Overwrite => IO.lift(() => Scratch(file.Target.Folder)).Map(Some),
@@ -93,16 +91,15 @@ public static partial class FilePublication {
                 Share = FileShare.None,
                 Options = FileOptions.Asynchronous,
             }))
-                .Using(stream => Encoded(stream, durability, encode))
-                .Bind(value => publish(path, value))
-                .Ensuring(IO.lift(() => File.Delete(path)))
+                .Using(
+                    stream => (from encoded in encode(stream)
+                               from flushed in IO.liftAsync(env => stream.FlushAsync(env.Token).ToUnit())
+                               from synced in when(durability is not Durability.Atomic, IO.lift(() => RandomAccess.FlushToDisk(stream.SafeFileHandle))).As()
+                               select encoded)
+                        .Ensuring(IO.liftVAsync(() => stream.DisposeAsync().ToUnit()))
+                        .Bind(value => publish(path, value)),
+                    _ => IO.lift(() => File.Delete(path)))
             select result);
-
-    private static IO<T> Encoded<T>(FileStream stream, Durability durability, Func<Stream, IO<T>> encode)
-        => from encoded in encode(stream)
-           from flushed in IO.liftAsync(env => stream.FlushAsync(env.Token).ToUnit())
-           from synced in when(durability is not Durability.Atomic, IO.lift(() => RandomAccess.FlushToDisk(stream.SafeFileHandle))).As()
-           select encoded;
 
     internal static IO<Unit> Flushed(Seq<FolderPath> folders, Durability durability)
         => durability is Durability.ContentAndDirectory
@@ -142,10 +139,10 @@ public static partial class FilePublication {
                     .Bracket()),
         };
 
-    public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path)
+    public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path, bool follow = false)
         => OperatingSystem.IsWindows()
-            ? IO.lift(() => WindowsIdentity(path))
-            : IO.lift(Fin<Option<(ulong VolumeId, ulong FileId)>> () => StatUnix(path, follow: false) switch {
+            ? IO.lift(() => WindowsIdentity(path, follow))
+            : IO.lift(Fin<Option<(ulong VolumeId, ulong FileId)>> () => StatUnix(path, follow) switch {
                 (0, _, var device, var inode, var mode) when (mode & Native.FileTypeMask) is Native.RegularFile => Some((VolumeId: device, FileId: inode)),
                 (0, _, _, _, _) => Option<(ulong VolumeId, ulong FileId)>.None,
                 (_, Native.NoEntry or Native.NotDirectory, _, _, _) => Option<(ulong VolumeId, ulong FileId)>.None,
@@ -158,8 +155,7 @@ public static partial class FilePublication {
             : IO.lift(() => Some((long)Native.PathConf(Mounted(folder), OperatingSystem.IsMacOS() ? Native.DarwinNameMax : Native.LinuxNameMax))
                 .Filter(static held => held > 0));
 
-    internal static bool Missing(Error error)
-        => DataReason.NotFound.IsCauseOf(error) || error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>();
+    internal static bool Missing(Error error) => DataReason.NotFound.IsCauseOf(error) || error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>();
 
     internal static IO<T> Answered<T>(object subject, IO<T> access)
         => access.MapFail(error => error.Exception
@@ -203,14 +199,14 @@ public static partial class FilePublication {
             .Map(_ => (Undo: Answered(target, IO.lift(() => File.Replace(backup, target, staged))), Clear: Answered(backup, IO.lift(() => File.Delete(backup)))))
             | @catch(static error => error.HasException<FileNotFoundException>(), _ => Created(staged, target));
 
-    private static Fin<Option<(ulong VolumeId, ulong FileId)>> WindowsIdentity(FilePath path) {
+    private static Fin<Option<(ulong VolumeId, ulong FileId)>> WindowsIdentity(FilePath path, bool follow) {
         using SafeFileHandle handle = Native.CreateFile(
             path,
             Native.FileReadAttributes,
             FileShare.ReadWrite | FileShare.Delete,
             0,
             FileMode.Open,
-            Native.FileFlagBackupAndReparse,
+            follow ? 0u : Native.FileFlagBackupAndReparse,
             0);
         if (handle.IsInvalid) {
             int openError = Marshal.GetLastPInvokeError();

@@ -12,8 +12,7 @@ public sealed class ValkeyServers : IAsyncLifetime {
     public ValkeyAddress Durable => new(_durable.GetConnectionString(), new ValkeyMode.DurableKeyValue(), $"{Guid.NewGuid():N}:");
     public ValkeyAddress Evicting => new(_evicting.GetConnectionString(), new ValkeyMode.Cache(), $"{Guid.NewGuid():N}:");
 
-    public ValueTask InitializeAsync()
-        => new(Task.WhenAll(_durable.StartAsync(TestContext.Current.CancellationToken), _evicting.StartAsync(TestContext.Current.CancellationToken)));
+    public ValueTask InitializeAsync() => new(Task.WhenAll(_durable.StartAsync(TestContext.Current.CancellationToken), _evicting.StartAsync(TestContext.Current.CancellationToken)));
 
     public ValueTask DisposeAsync() => new(Task.WhenAll(_durable.DisposeAsync().AsTask(), _evicting.DisposeAsync().AsTask()));
 }

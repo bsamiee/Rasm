@@ -29,17 +29,14 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
 
     public Fin<string> ToSql<T>(EntityDescriptor entity, Filter<T> filter) where T : class
         => Provider is PostgreSQLDataProvider or SQLiteDataProvider
-            ? Predicate(entity, filter)
+            ? filter.Fold(
+                parts => parts.IsEmpty ? Boolean(value: true) : parts.Traverse(identity).As().Map(static held => $"({string.Join(" AND ", held)})"),
+                parts => parts.IsEmpty ? Boolean(value: false) : parts.Traverse(identity).As().Map(static held => $"({string.Join(" OR ", held)})"),
+                static inner => inner.Map(static held => $"NOT ({held})"),
+                comparison => entity.Described(comparison.Column.MemberName).Bind(held => Compared(held, comparison)),
+                members => entity.Described(members.Column.MemberName).Bind(held => Membership(held, members.Values)),
+                absent => entity.Described(absent.Column.MemberName).Map(static held => $"{Quoted(held.ColumnName)} IS NULL"))
             : Fault.Of(DataReason.Unsupported, (Provider: Provider.GetType(), Row: typeof(T)));
-
-    private Fin<string> Predicate<T>(EntityDescriptor entity, Filter<T> filter) where T : class
-        => filter.Fold<Fin<string>>(
-            parts => parts.IsEmpty ? Boolean(value: true) : parts.Traverse(identity).As().Map(static held => $"({string.Join(" AND ", held)})"),
-            parts => parts.IsEmpty ? Boolean(value: false) : parts.Traverse(identity).As().Map(static held => $"({string.Join(" OR ", held)})"),
-            static inner => inner.Map(static held => $"NOT ({held})"),
-            comparison => entity.Described(comparison.Column.MemberName).Bind(held => Compared(held, comparison)),
-            members => entity.Described(members.Column.MemberName).Bind(held => Membership(held, members.Values)),
-            absent => entity.Described(absent.Column.MemberName).Map(static held => $"{Quoted(held.ColumnName)} IS NULL"));
 
     private Fin<string> Membership(ColumnDescriptor column, Seq<FilterValue> values)
         => values.IsEmpty
@@ -86,6 +83,8 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
             FilterValue.Binary { Value: var bytes } => IsPostgres
                 ? $"E'\\\\x{Convert.ToHexString(bytes.AsSpan())}'::bytea"
                 : $"X'{Convert.ToHexString(bytes.AsSpan())}'",
+            FilterValue.Choice { Ordinal: var ordinal } when !IsPostgres && StoreSchema.Underlying(column.GetConvertedDbDataType().SystemType) == typeof(ulong)
+                => $"'{ordinal.ToString(CultureInfo.InvariantCulture)}'",
             FilterValue.Choice { Name: var name, Ordinal: var ordinal } => !column.IsText
                 && column.GetDbDataType(completeDataType: true).DataType is DataType.SByte or DataType.Byte or DataType.Int16 or DataType.UInt16
                     or DataType.Int32 or DataType.UInt32 or DataType.Int64 or DataType.UInt64

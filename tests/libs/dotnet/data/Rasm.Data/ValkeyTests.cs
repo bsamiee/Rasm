@@ -130,7 +130,7 @@ public sealed class ValkeyCacheTests(ValkeyServers servers, Fixtures fixtures) :
         StoreAddress address = Address;
         IO<Instant> now = IO.pure(Instant.FromUnixTimeSeconds(1));
         await using (Store producer = await address.Open(now).RunAsync(token))
-            _ = await producer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(1), new StoreCodec<int>.MsgPack())).RunAsync(token);
+            _ = await producer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(49), new StoreCodec<int>.MsgPack())).RunAsync(token);
 
         await using Store consumer = await address.Open(now).RunAsync(token);
         _ = await Expect.FailReasonAsync(consumer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(2), Json)), DataReason.Unreadable);

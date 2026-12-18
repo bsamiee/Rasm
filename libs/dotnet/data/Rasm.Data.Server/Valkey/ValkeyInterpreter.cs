@@ -394,11 +394,9 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page) {
         Keyspace space = new Keyspace.Documents(collection);
-        IO<(string Key, RedisValue[] Fields)> Read(string key, CommandScope.Transaction open)
-            => Held(open, space, key, DataReason.Contended).Map(fields => (Key: key, Fields: fields));
+        IO<(string Key, RedisValue[] Fields)> Read(string key, CommandScope.Transaction open) => Held(open, space, key, DataReason.Contended).Map(fields => (Key: key, Fields: fields));
 
-        static IO<(string Key, RedisValue[] Fields)> Received((string Key, Task<RedisValue[]> Read) row)
-            => IO.liftAsync(env => row.Read.WaitAsync(env.Token)).Map(fields => (row.Key, Fields: fields));
+        static IO<(string Key, RedisValue[] Fields)> Received((string Key, Task<RedisValue[]> Read) row) => IO.liftAsync(env => row.Read.WaitAsync(env.Token)).Map(fields => (row.Key, Fields: fields));
 
         IO<(Seq<Stored<Unit>> Live, Seq<RedisValue> Ghosts)> Listed(Seq<string> candidates)
             => commands is CommandScope.Transaction open
@@ -419,8 +417,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
     }
 
     private static Fin<(Seq<Stored<Unit>> Live, Seq<RedisValue> Ghosts)> DocumentsOf(Seq<(string Key, RedisValue[] Fields)> rows) {
-        static Fin<(string Key, Option<Stored<Unit>> Row)> Parsed((string Key, RedisValue[] Fields) row)
-            => Opened<Unit>(row.Key, row.Fields, static _ => unit).Map(held => (row.Key, Row: held));
+        static Fin<(string Key, Option<Stored<Unit>> Row)> Parsed((string Key, RedisValue[] Fields) row) => Opened<Unit>(row.Key, row.Fields, static _ => unit).Map(held => (row.Key, Row: held));
 
         return rows.Traverse(Parsed)
             .As()

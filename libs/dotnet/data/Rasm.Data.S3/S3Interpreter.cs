@@ -141,8 +141,7 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
 
     // --- [BLOBS]
 
-    protected override Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key)
-        => Plan(Key(key).Map(valid => Objects.Head(valid).Map(static found => found.Map(static held => held.Blob))));
+    protected override Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key) => Plan(Key(key).Map(valid => Objects.Head(valid).Map(static found => found.Map(static held => held.Blob))));
 
     protected override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
         => Plan(Key(key).Map(valid => Objects.Read(valid, read).Map(static found => found.Map(static opened => (Meta: opened.Metadata.Blob, opened.Content)))));
@@ -390,15 +389,15 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal IO<ObjectMetadata> Digested(ObjectMetadata held, DigestKind kind)
         => held.Digests.ContainsKey(kind)
             ? IO.pure(held)
-            : (from found in Read(held.Blob.Key, new BlobRead.Full())
-               from opened in IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, held.Blob.Key)))
-               from content in useAsync(IO.pure(opened.Content))
-               from same in IO.lift(Fault.Unless(opened.Metadata.Blob.Revision == held.Blob.Revision, DataReason.Corrupt, held.Blob.Key))
-               from digest in Digest(content, kind, held.Blob.ByteCount)
-               select held with { Digests = held.Digests.Add(kind, digest) }).Bracket();
+            : Read(held.Blob.Key, new BlobRead.Full())
+                .Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, held.Blob.Key))))
+                .Using(opened => IO.lift(Fault.Unless(opened.Metadata.Blob.Revision == held.Blob.Revision, DataReason.Corrupt, held.Blob.Key))
+                        .Bind(_ => Digest(opened.Content, kind, held.Blob.ByteCount)),
+                    static opened => IO.liftVAsync(() => opened.Content.DisposeAsync().ToUnit()))
+                .Map(digest => held with { Digests = held.Digests.Add(kind, digest) });
 
     internal static IO<ContentDigest> Digest(Stream content, DigestKind kind, long length)
-        => (from hashing in useAsync(() => new DigestStream(content, kind))
+        => (from hashing in use(() => new DigestStream(content, kind, leaveOpen: true))
             from copied in IO.liftAsync(env => hashing.CopyToAsync(Stream.Null, env.Token).ToUnit())
             from complete in IO.lift(Fault.Unless(hashing.Position == length, DataReason.Corrupt, (Expected: length, Actual: hashing.Position)))
             select hashing.Digest).Bracket();
@@ -426,7 +425,6 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
         return (
             from stale in IO.lift(Revision.From("\"0\"").Map<Precondition>(static revision => new Precondition.Matching(revision)))
             let replace = create with { When = Some(stale) }
-            from cleanup in use(IO.pure(probe), held => Remove(held, None).Map(static _ => unit).IfFail(unit).Uninterrupted)
             let fallback = (create with { When = None }).Whole().Map(static _ => false)
             from ready in create.Whole().Map(static _ => true) | @catch(DataReason.Unsupported.IsCauseOf, _ => fallback)
             from absent in ready ? Refused(create.Whole(), DataReason.Taken) : IO.pure(value: false)
@@ -435,7 +433,8 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             select (
                 Create: Fault.Unless(absent, DataReason.Unsupported, (Name, address.Endpoint, HttpMethod.Put, Header: nameof(PutObjectRequest.IfNoneMatch))),
                 Replace: Fault.Unless(matching, DataReason.Unsupported, (Name, address.Endpoint, HttpMethod.Put, Header: nameof(PutObjectRequest.IfMatch))),
-                Delete: Fault.Unless(deletion, DataReason.Unsupported, (Name, address.Endpoint, HttpMethod.Delete, Header: nameof(DeleteObjectRequest.IfMatch))))).Bracket();
+                Delete: Fault.Unless(deletion, DataReason.Unsupported, (Name, address.Endpoint, HttpMethod.Delete, Header: nameof(DeleteObjectRequest.IfMatch)))))
+            .Ensuring(Remove(probe, None).IfFail(Fail: false));
     }
 
     private static IO<bool> Refused<T>(IO<T> request, DataReason expected)
@@ -475,8 +474,7 @@ file sealed class ObjectStream(Stream content, string key) : Stream {
         }
     }
 
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override void Flush() => throw new NotSupportedException();
 

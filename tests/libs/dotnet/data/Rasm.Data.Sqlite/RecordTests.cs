@@ -26,8 +26,7 @@ public sealed class RemoteValueTests(Fixtures fixtures) : ValueTests {
 }
 
 public sealed class SqliteRecordTests(Fixtures fixtures) : RecordTests {
-    protected override async ValueTask<StoreAddress> AddressAsync()
-        => new SqliteAddress(FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail(), Schema, NodaTime.Duration.FromSeconds(5));
+    protected override async ValueTask<StoreAddress> AddressAsync() => new SqliteAddress(FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail(), Schema, NodaTime.Duration.FromSeconds(5));
 }
 
 public sealed class RemoteRecordTests(Fixtures fixtures) : RecordTests {

@@ -22,6 +22,6 @@ public sealed record TieredCacheAddress(
         => Shared.Match(
             Some: held => IO.pure<StoreInterpreter>(new TieredCacheInterpreter(now, held)),
             None: () => IO.lift(() => CacheTiers.Create(this)
-                    .Map<StoreInterpreter>(built => new TieredCacheInterpreter(now, built, Some<Func<ValueTask>>(built.DisposeAsync))))
+                    .Map<StoreInterpreter>(built => new TieredCacheInterpreter(now, built, Some(built.DisposeAsync))))
                 .MapFail(ValkeyConnection.Faulted));
 }

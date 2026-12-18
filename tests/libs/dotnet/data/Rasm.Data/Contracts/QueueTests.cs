@@ -35,6 +35,18 @@ public abstract class QueueTests {
     }
 
     [Fact]
+    public async Task ADedupeKeyIsReservedOnlyInsideItsOwnPartition() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using Store store = await (await AddressAsync()).Open(Now).RunAsync(token);
+        Dedupe key = new("invoice");
+        WorkId west = (await store.Run(Work.Enqueue("jobs", "west", 17, Number, 1, dedupe: key)).RunAsync(token)).Value;
+        WriteOutcome<WorkId> east = await store.Run(Work.Enqueue("jobs", "east", 4, Number, 1, dedupe: key)).RunAsync(token);
+        Assert.NotEqual(west, Assert.IsType<WriteOutcome<WorkId>.Created>(east).Value);
+        Seq<Lease<int, int>> claims = await store.Run(Work.Lease("jobs", Worker, Minute, Number, Number, 2)).RunAsync(token);
+        Assert.Equal([("east", 4), ("west", 17)], claims.Select(static job => (job.Partition, job.Data)).OrderBy(static row => row.Partition, StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task TwoWorkersCannotBothClaimTheLastJob() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();

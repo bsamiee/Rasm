@@ -33,8 +33,7 @@ public static class Cache {
 
     public static Operation<Unit> EvictTag(string region, string tag) => Operation.Write(Replay.Idempotent, target => target.EvictTag(region, tag));
 
-    public static Operation<Unit> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull
-        => Operation.Write(Replay.Idempotent, target => target.Retain(region, keep));
+    public static Operation<Unit> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull => Operation.Write(Replay.Idempotent, target => target.Retain(region, keep));
 
     private static Operation<T> Fill<T>(string region, Option<CacheEntryPolicy> policy, Func<StoreInterpreter, Fin<IO<IO<T>>>> fill)
         => new(Replay.Idempotent, (target, scope, _) =>

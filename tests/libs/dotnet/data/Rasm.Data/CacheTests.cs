@@ -16,8 +16,7 @@ public abstract class CacheTests {
     public async Task TagEvictionIsOrdinalAndCannotCrossARegionBoundary() {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await Address.Open(Now).RunAsync(token);
-        Operation<int> Entry(string region, string key, string tag, int generation)
-            => Cache.GetOrAdd(region, key, () => IO.pure(generation), Json, new CacheEntryPolicy(Tags: [tag]));
+        Operation<int> Entry(string region, string key, string tag, int generation) => Cache.GetOrAdd(region, key, () => IO.pure(generation), Json, new CacheEntryPolicy(Tags: [tag]));
         Operation<Seq<int>> Load(int generation)
             => Seq(Entry("mine", "a", "open", generation), Entry("mine", "b", "Open", generation), Entry("other", "a", "open", generation))
                 .Traverse(static op => op).As();

@@ -301,20 +301,15 @@ file sealed class LanguageExtJson : IJsonTypeInfoResolver {
             ? StoreCodec.Closed<Func<JsonSerializerOptions, JsonTypeInfo>>(family, type.GenericTypeArguments)(options)
             : null;
 
-    private static JsonTypeInfo<Option<TItem>> Optional<TItem>(JsonSerializerOptions options)
-        => JsonMetadataServices.CreateValueInfo<Option<TItem>>(options, new OptionJson<TItem>());
+    private static JsonTypeInfo<Option<TItem>> Optional<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateValueInfo<Option<TItem>>(options, new OptionJson<TItem>());
 
-    private static JsonTypeInfo<Seq<TItem>> Sequence<TItem>(JsonSerializerOptions options)
-        => JsonMetadataServices.CreateImmutableEnumerableInfo<Seq<TItem>, TItem>(options, new(), toSeq);
+    private static JsonTypeInfo<Seq<TItem>> Sequence<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateImmutableEnumerableInfo<Seq<TItem>, TItem>(options, new(), toSeq);
 
-    private static JsonTypeInfo<Lst<TItem>> Listed<TItem>(JsonSerializerOptions options)
-        => JsonMetadataServices.CreateImmutableEnumerableInfo<Lst<TItem>, TItem>(options, new(), toList);
+    private static JsonTypeInfo<Lst<TItem>> Listed<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateImmutableEnumerableInfo<Lst<TItem>, TItem>(options, new(), toList);
 
-    private static JsonTypeInfo<Arr<TItem>> Arrayed<TItem>(JsonSerializerOptions options)
-        => JsonMetadataServices.CreateImmutableEnumerableInfo<Arr<TItem>, TItem>(options, new(), toArray);
+    private static JsonTypeInfo<Arr<TItem>> Arrayed<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateImmutableEnumerableInfo<Arr<TItem>, TItem>(options, new(), toArray);
 
-    private static JsonTypeInfo<Set<TItem>> Ordered<TItem>(JsonSerializerOptions options)
-        => JsonMetadataServices.CreateImmutableEnumerableInfo<Set<TItem>, TItem>(options, new(), toSet);
+    private static JsonTypeInfo<Set<TItem>> Ordered<TItem>(JsonSerializerOptions options) => JsonMetadataServices.CreateImmutableEnumerableInfo<Set<TItem>, TItem>(options, new(), toSet);
 
     private static JsonTypeInfo<LanguageExt.HashSet<TItem>> Hashed<TItem>(JsonSerializerOptions options)
         => JsonMetadataServices.CreateImmutableEnumerableInfo<LanguageExt.HashSet<TItem>, TItem>(options, new(), toHashSet);

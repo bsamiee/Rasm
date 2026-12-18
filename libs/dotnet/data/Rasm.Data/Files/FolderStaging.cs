@@ -26,8 +26,7 @@ internal sealed partial class FolderInterpreter {
            from gate in Beside(path, FolderAddress.Lock)
            select new StageFiles(Path.GetRelativePath(_address.Root, path).Replace(Path.DirectorySeparatorChar, '/'), folder, manifest, gate);
 
-    private IO<T> Held<T>(StageFiles stage, IO<T> body)
-        => iff(IO.lift(() => _stages.ContainsKey(stage.Lock) || !stage.Exists), body, use(stage.Acquire).Bind(_ => body).Bracket()).As();
+    private IO<T> Held<T>(StageFiles stage, IO<T> body) => iff(IO.lift(() => _stages.ContainsKey(stage.Lock) || !stage.Exists), body, use(stage.Acquire).Bind(_ => body).Bracket()).As();
 
     private IO<Unit> Unlocked(StageFiles stage)
         => IO.lift(() => _stages.Find(stage.Lock).Iter(static gate => gate.Dispose()))

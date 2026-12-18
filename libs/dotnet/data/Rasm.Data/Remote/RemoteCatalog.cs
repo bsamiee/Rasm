@@ -47,8 +47,7 @@ public sealed class RemoteCatalog {
 
     private static Frame.Ran Ack(Reply value) => new([value]);
 
-    private static IO<bool> Acknowledged(Option<bool> found, PipeWriter output)
-        => found.Match(Some: static sent => IO.pure(sent), None: () => Ack(new Reply.Blobs([])).Written(output));
+    private static IO<bool> Acknowledged(Option<bool> found, PipeWriter output) => found.Match(Some: static sent => IO.pure(sent), None: () => Ack(new Reply.Blobs([])).Written(output));
 
     private static IO<bool> Notices(IO<Source<ChangeNotice>> notices, PipeWriter output) {
         return notices.Bind(Send);
@@ -188,15 +187,14 @@ public sealed class RemoteCatalog {
                     rows => rows.Traverse(Codec.Encode).As().Map<Reply>(static encoded => new Reply.Encoded(encoded))))
                 .As());
 
-        internal override Operation<Reply> Plan(Command.WriteRows write)
-            => Lift(write.Rows.Traverse(Codec.Decode).As().Map(decoded => Tables.Write(write.Mode, decoded).Map<Reply>(Count)));
+        internal override Operation<Reply> Plan(Command.WriteRows write) => Lift(write.Rows.Traverse(Codec.Decode).As().Map(decoded => Tables.Write(write.Mode, decoded).Map(Count)));
 
         internal override Operation<Reply> Plan(Command.UpdateRows update)
             => Lift((update.Where.Bind<T>(), update.Updates.Traverse(Field).As())
-                .Apply(static (bound, fields) => Tables.Update(bound, fields).Map<Reply>(Count))
+                .Apply(static (bound, fields) => Tables.Update(bound, fields).Map(Count))
                 .As());
 
-        internal override Operation<Reply> Plan(Command.DeleteRows delete) => Lift(delete.Where.Bind<T>().Map(static bound => Tables.Delete(bound).Map<Reply>(Count)));
+        internal override Operation<Reply> Plan(Command.DeleteRows delete) => Lift(delete.Where.Bind<T>().Map(static bound => Tables.Delete(bound).Map(Count)));
 
         internal override Operation<Reply> Plan(Command.AppendEvents append)
             => Lift(append.Events.Traverse(Codec.Decode).As()
@@ -214,11 +212,9 @@ public sealed class RemoteCatalog {
 
         internal override Operation<Reply> Plan(Command.RebuildIndex rebuild) => SearchIndex.Rebuild<T>().Map<Reply>(static _ => new Reply.Void());
 
-        private static Fin<(ColumnRef<T> Column, SortOrder Order)> Order((string Column, SortOrder Order) item)
-            => ColumnRef<T>.Named(item.Column).Map(column => (Column: column, item.Order));
+        private static Fin<(ColumnRef<T> Column, SortOrder Order)> Order((string Column, SortOrder Order) item) => ColumnRef<T>.Named(item.Column).Map(column => (Column: column, item.Order));
 
-        private static Fin<FieldUpdate<T>> Field((string Column, Option<FilterValue> Value) item)
-            => ColumnRef<T>.Named(item.Column).Map(column => new FieldUpdate<T>(column, item.Value));
+        private static Fin<FieldUpdate<T>> Field((string Column, Option<FilterValue> Value) item) => ColumnRef<T>.Named(item.Column).Map(column => new FieldUpdate<T>(column, item.Value));
 
         private static Reply Count(long rows) => new Reply.Count(Some(rows));
     }

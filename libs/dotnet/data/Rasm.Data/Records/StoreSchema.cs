@@ -217,8 +217,7 @@ public sealed class StoreSchema {
         return Nullable.GetUnderlyingType(held) ?? held;
     }
 
-    private static Option<Type> Optioned(Type column)
-        => column.IsGenericType && column.GetGenericTypeDefinition() == typeof(Option<>) ? Some(column.GenericTypeArguments[0]) : None;
+    private static Option<Type> Optioned(Type column) => column.IsGenericType && column.GetGenericTypeDefinition() == typeof(Option<>) ? Some(column.GenericTypeArguments[0]) : None;
 
     private static MappingSchema Keyed<TValue, TKey, TError>(MappingSchema mapping)
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>
@@ -241,9 +240,14 @@ public sealed class StoreSchema {
 
     private static Seq<Type> Stages(Type column) {
         Option<Type> optioned = Optioned(column);
-        Type item = optioned.IfNone(column);
-        return column.Cons((optioned.ToSeq() + StoreCodec.KeyedBy(Nullable.GetUnderlyingType(item) ?? item).Map(static arguments => arguments[1]).ToSeq())
+        Type item = Underlying(column);
+        Option<Type> key = StoreCodec.KeyedBy(item).Map(static arguments => arguments[1]);
+        Seq<Type> stages = column.Cons((optioned.ToSeq() + key.ToSeq())
             .Map(static stage => stage.IsValueType && Nullable.GetUnderlyingType(stage) is null ? typeof(Nullable<>).MakeGenericType(stage) : stage));
+        Type leaf = key.IfNone(item);
+        return leaf.IsEnum && leaf.GetEnumUnderlyingType() == typeof(ulong)
+            ? stages.Add(column == leaf ? typeof(ulong) : typeof(ulong?))
+            : stages;
     }
 
     private sealed record Conversion(LambdaExpression ToProviderExpression, LambdaExpression FromProviderExpression) : IValueConverter, IStorageTransparentConverter {

@@ -86,10 +86,8 @@ internal closed partial record Frame {
     }
 
     internal static IO<T> Completed<T>(PipeWriter writer, IO<T> send)
-        => use(IO.pure(writer), static pipe => IO.lift(() => pipe.Complete()))
-            .Bind(held => send.IfFail(error => IO.liftVAsync(() => held.CompleteAsync(error.ToException()).ToUnit())
-                .Uninterrupted.Bind(_ => IO.fail<T>(error))))
-            .Bracket();
+        => IO.pure(writer).Using(_ => send, (pipe, result) => IO.liftVAsync(() =>
+            pipe.CompleteAsync(result.Match<Exception?>(Succ: static _ => null, Fail: static error => error.ToException())).ToUnit()));
 
     private static Next<TState, bool> Continue<TState>(TState state, bool open) => open ? Next.Loop<TState, bool>(state) : Next.Done<TState, bool>(value: false);
 
@@ -271,8 +269,7 @@ internal closed record Reply {
             : Fault.Of(DataReason.Unreadable, (Expected: typeof(T), Index: index, Received: values.Count));
 
     internal static Fin<RecordedEvent<TResult>> Convert<T, TResult>(RecordedEvent<T> recorded, Func<T, Fin<TResult>> convert)
-        where T : class where TResult : class
-        => convert(recorded.Data).Map(data => new RecordedEvent<TResult>(recorded.Stream, recorded.Version, recorded.Sequence, recorded.At, data, recorded.Tags));
+        where T : class where TResult : class => convert(recorded.Data).Map(data => new RecordedEvent<TResult>(recorded.Stream, recorded.Version, recorded.Sequence, recorded.At, data, recorded.Tags));
 
     internal static Fin<Hit<TResult>> Convert<T, TResult>(Hit<T> hit, Func<T, Fin<TResult>> convert) where T : class where TResult : class
         => convert(hit.Value).Map(value => new Hit<TResult>(value, hit.Score, hit.Highlights));

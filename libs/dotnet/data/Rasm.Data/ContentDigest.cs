@@ -47,8 +47,7 @@ public sealed partial class DigestKind {
     [UseDelegateFromConstructor]
     internal partial (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Start();
 
-    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Incremental(XxHash128 hash)
-        => (hash.Append, hash.GetCurrentHash, Thinktecture.Empty.Disposable());
+    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Incremental(XxHash128 hash) => (hash.Append, hash.GetCurrentHash, Thinktecture.Empty.Disposable());
 
     private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Incremental(IncrementalHash hash) => (hash.AppendData, hash.GetCurrentHash, hash);
 }
@@ -103,7 +102,7 @@ internal sealed class ByteSequence : IEqualityComparerAccessor<ImmutableArray<by
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> limit = default, Option<ContentDigest> expected = default) : Stream {
+public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> limit = default, Option<ContentDigest> expected = default, bool leaveOpen = false) : Stream {
     private readonly (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) _hash = kind.Start();
 
     private long _passed;
@@ -133,8 +132,7 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
             ? Passed(await inner.ReadAsync(buffer[..allowed], cancellationToken).ConfigureAwait(false), buffer.Span)
             : Passed(0, buffer.Span);
 
-    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override void Write(ReadOnlySpan<byte> buffer) {
         Admitted(buffer.Length);
@@ -150,8 +148,7 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
         _ = Appended(buffer.Span);
     }
 
-    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override void Flush() => inner.Flush();
 
@@ -163,16 +160,13 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
 
     public override async ValueTask DisposeAsync() {
         using IDisposable? release = Interlocked.Exchange(ref _disposed, 1) is 0 ? _hash.Release : null;
-        await (release is null ? ValueTask.CompletedTask.ConfigureAwait(false) : inner.DisposeAsync().ConfigureAwait(false));
+        await (release is null || leaveOpen ? Null : inner).DisposeAsync().ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
     protected override void Dispose(bool disposing) {
-        if (disposing && Interlocked.Exchange(ref _disposed, 1) is 0) {
-            _hash.Release.Dispose();
-            inner.Dispose();
-        }
-
+        using IDisposable? release = disposing && Interlocked.Exchange(ref _disposed, 1) is 0 ? _hash.Release : null;
+        using Stream owned = release is null || leaveOpen ? Null : inner;
         base.Dispose(disposing);
     }
 

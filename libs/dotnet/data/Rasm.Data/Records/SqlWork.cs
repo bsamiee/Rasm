@@ -24,11 +24,9 @@ internal sealed record WorkRow(string Queue, WorkId Id, string Partition, WorkSt
 
     internal Option<EncodedBytes> Resume => (Checkpoint, CheckpointCodec) is ( { } bytes, { } codec) ? new EncodedBytes(codec, bytes) : None;
 
-    internal Option<WorkerId> Owner
-        => (Status, OwnerHost, OwnerProcess, OwnerStart) is (WorkStatus.Leased, { } host, { } process, { } start) ? new WorkerId(host, process, start) : None;
+    internal Option<WorkerId> Owner => (Status, OwnerHost, OwnerProcess, OwnerStart) is (WorkStatus.Leased, { } host, { } process, { } start) ? new WorkerId(host, process, start) : None;
 
-    internal bool Holds(Instant at)
-        => Status is WorkStatus.Ready or WorkStatus.Leased || (DedupeFor is { } duration && duration > NodaTime.Duration.Zero && at - UpdatedAt < duration);
+    internal bool Holds(Instant at) => Status is WorkStatus.Ready or WorkStatus.Leased || (DedupeFor is { } duration && duration > NodaTime.Duration.Zero && at - UpdatedAt < duration);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -236,8 +234,7 @@ public abstract partial class SqlInterpreter {
                 at),
         };
 
-    private static IQueryable<WorkRow> Items(DataConnection db, string queue, [CallerMemberName] string operation = "")
-        => db.GetTable<WorkRow>().TagQuery(operation).Where(row => row.Queue == queue);
+    private static IQueryable<WorkRow> Items(DataConnection db, string queue, [CallerMemberName] string operation = "") => db.GetTable<WorkRow>().TagQuery(operation).Where(row => row.Queue == queue);
 
     private static Expression<Func<WorkRow, bool>> Matches(WorkId id, DeliveryToken token) => row => row.Id == id && row.Fence == token.Fence && row.Token == token.Token;
 }
