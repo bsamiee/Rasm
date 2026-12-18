@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 using Arches.Masonry;
 using Arches.Profiles;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing;
@@ -229,7 +230,7 @@ internal static class ArchParts {
             ? ArchGuides.JointGuides(arch, section, scale)
             .Map(row => {
                 int stone = row.Index <= section.Ring.Count / 2 ? row.Index - 1 : row.Index;
-                var (start, end) = section.StoneEnds(stone);
+                (Joint start, Joint end) = section.StoneEnds(stone);
                 double inside = System.Numerics.Complex.Abs(end.Intrados - start.Intrados) * arch.Length;
                 double outside = System.Numerics.Complex.Abs(end.Extrados - start.Extrados) * arch.Length;
                 Handle handle = BedGrip(count, row.Rail, row.Bed, 7, section.Ring.Crown * arch.Length).Gripped(grip => grip with {

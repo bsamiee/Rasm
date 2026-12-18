@@ -149,13 +149,15 @@ internal static class ArchMenu {
             Actions(state, reason, close, note, control, gap, pad),
         ];
         WidgetStyle captionStyle = new() { FontSize = Some<Scalar>(note), Ink = Some<WidgetPaint>(s_quiet), Weight = Font.FontWeight.Normal };
-        Readout measures = Readout.Of($"{Readout.Length(current.Span)} span · {Readout.Length(current.Rise)} rise");
-        Readout detail = Readout.Of($"{current.Type.Title} · {measures}");
-        double Width(Readout text) => state.Width(text.Written(theme.Host.Format, ScalarScope.Still), note, captionStyle);
-        Readout caption = Seq(detail, measures).Find(text => Width(text) + 2d * pad <= room).IfNone((Readout)current.Type.Title);
-        double content = double.Max(Width(caption) + 2d * pad,
-            rows.Max(row => (row.Uniform ? row.Tiles.Max(static tile => tile.Width) * row.Tiles.Count : row.Tiles.Sum(static tile => tile.Width))
-                + row.Gap * double.Max(0d, row.Tiles.Count - 1)));
+        QuantityFormat format = theme.Host.Format;
+        Notation.Spatial length = new();
+        string measures = $"{format.Write(length, current.Span)} span · {format.Write(length, current.Rise)} rise";
+        double Width(string text) => state.Width(text, note, captionStyle);
+        string caption = Seq($"{current.Type.Title} · {measures}", measures).Find(text => Width(text) + 2d * pad <= room).IfNone(current.Type.Title);
+        double content = double.Max(Width(caption) + 2d * pad, rows.Map(static row => {
+            Seq<double> widths = row.Tiles.Map(static tile => tile.Width);
+            return (row.Uniform ? widths.Max(0d) * widths.Count : widths.Sum()) + row.Gap * double.Max(0d, widths.Count - 1);
+        }).Max(0d));
         WidgetStyle surface = new() {
             Fill = GuideDrawing.Wash(s_surface, 0.94d, 0.93d),
             Width = Some<Scalar>(1d), Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Corners = Corners.Round(8f).ThrowIfFail(),
