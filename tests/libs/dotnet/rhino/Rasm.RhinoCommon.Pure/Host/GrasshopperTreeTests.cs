@@ -27,18 +27,9 @@ public sealed class GrasshopperTreeTests {
             Assert.Equal(left.GetHashCode(), reparsed.GetHashCode());
             Assert.Equal(leftSegments.Length, left.Depth);
 
-            int shared = int.Min(leftSegments.Length, rightSegments.Length);
-            int expected = leftSegments.Length.CompareTo(rightSegments.Length);
-            for (int i = 0; i < shared; i++) {
-                int comparison = leftSegments[i].CompareTo(rightSegments[i]);
-                if (comparison is not 0) {
-                    expected = comparison;
-                    break;
-                }
-            }
-
+            int expected = leftSegments.AsSpan().SequenceCompareTo(rightSegments);
             Assert.Equal(int.Sign(expected), int.Sign(left.CompareTo(right)));
-            Assert.Equal(expected == 0, left == right);
+            Assert.Equal(expected is 0, left == right);
             Assert.Equal(expected < 0, left < right);
         });
 
@@ -86,7 +77,7 @@ public sealed class GrasshopperTreeTests {
         GrasshopperPath sparseBranch = GrasshopperPath.From(9, 1).ThrowIfFail();
         GrasshopperPath missingBranch = GrasshopperPath.From(9, 2).ThrowIfFail();
 
-        GrasshopperTree<int> tree = GrasshopperTree<int>.OfBranches([
+        GrasshopperTree<int> tree = GrasshopperTree.OfBranches<int>([
             (emptyBranch, []),
             (sparseBranch, [None, Some(4), None, Some(8)]),
         ]).ThrowIfFail();
@@ -109,7 +100,7 @@ public sealed class GrasshopperTreeTests {
         GrasshopperPath branch = GrasshopperPath.From(0, 1).ThrowIfFail();
 
         _ = Expect.FailedReason(
-            GrasshopperTree<int>.OfBranches([(branch, [Some(1)]), (branch, [Some(2)])]),
+            GrasshopperTree.OfBranches<int>([(branch, [Some(1)]), (branch, [Some(2)])]),
             RhinoReason.Repeated);
     }
 
@@ -117,7 +108,7 @@ public sealed class GrasshopperTreeTests {
     public void TreeTraverseAccumulatesFailuresAcrossBranchesAndPreservesEmptyBranchesWhenGrafting() {
         GrasshopperPath p0 = GrasshopperPath.From(0).ThrowIfFail();
         GrasshopperPath p1 = GrasshopperPath.From(1).ThrowIfFail();
-        GrasshopperTree<int> tree = GrasshopperTree<int>.OfBranches([
+        GrasshopperTree<int> tree = GrasshopperTree.OfBranches<int>([
             (p0, []),
             (p1, [None, Some(-2), Some(5), Some(-7)]),
         ]).ThrowIfFail();
@@ -204,7 +195,7 @@ public sealed class GrasshopperTreeTests {
     public void TreeEncodingAndDecodingPreserveSparseShapeAndTagFailuresWithBranchAndIndex() {
         GrasshopperPath p0 = GrasshopperPath.From(0, 0).ThrowIfFail();
         GrasshopperPath p1 = GrasshopperPath.From(0, 1).ThrowIfFail();
-        GrasshopperTree<Point3d> source = GrasshopperTree<Point3d>.OfBranches([
+        GrasshopperTree<Point3d> source = GrasshopperTree.OfBranches<Point3d>([
             (p0, []),
             (p1, [None, Some(new Point3d(1d, 2d, 3d))]),
         ]).ThrowIfFail();
@@ -213,7 +204,7 @@ public sealed class GrasshopperTreeTests {
         GrasshopperTree<Point3d> decoded = GrasshopperCodecs.DecodeTree(encoded, GrasshopperCodecs.Point).ThrowIfFail();
         Assert.Equal(source, decoded);
 
-        GrasshopperTree<GrasshopperItem> corrupt = GrasshopperTree<GrasshopperItem>.OfBranches([
+        GrasshopperTree<GrasshopperItem> corrupt = GrasshopperTree.OfBranches<GrasshopperItem>([
             (p1, [Some(new GrasshopperItem("Rhino.Geometry.Point3d", "not-json"))]),
         ]).ThrowIfFail();
         Fault<RhinoReason> fault = Expect.FailedReason(GrasshopperCodecs.DecodeTree(corrupt, GrasshopperCodecs.Point), RhinoReason.Mismatched);
@@ -259,11 +250,10 @@ public sealed class GrasshopperTreeTests {
 
     private static byte[] Compress(byte[] payload, bool gzip, CompressionLevel level) {
         using MemoryStream output = new();
-        using Stream stream = gzip
+        using (Stream stream = gzip
             ? new GZipStream(output, level, leaveOpen: true)
-            : new DeflateStream(output, level, leaveOpen: true);
-        stream.Write(payload.AsSpan());
-        stream.Flush();
+            : new DeflateStream(output, level, leaveOpen: true))
+            stream.Write(payload.AsSpan());
         return output.ToArray();
     }
 }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -7,7 +8,7 @@ namespace Rasm.Testing.Tests;
 public sealed class ContainerImagesTests {
     private const string Digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-    private static IReadOnlyDictionary<string, string> ReadPins(string entries) {
+    private static FrozenDictionary<string, string> ReadPins(string entries) {
         using MemoryStream manifest = new(Encoding.UTF8.GetBytes("""{"nx":{"metadata":{"docker":{"images":{ """ + entries + "}}}}}"));
         return ContainerImages.ReadManifest(manifest);
     }
@@ -15,14 +16,14 @@ public sealed class ContainerImagesTests {
     [Fact]
     public void ResolvesTheEmbeddedImageByItsExactAlias() {
         Assert.StartsWith("rustfs/rustfs:", ContainerImages.Pinned("rustfs"), StringComparison.Ordinal);
-        Assert.Throws<KeyNotFoundException>(() => ContainerImages.Pinned("RustFs"));
+        Assert.Throws<KeyNotFoundException>(static () => ContainerImages.Pinned("RustFs"));
     }
 
     [Fact]
     public void PreservesBothTaggedAndDigestOnlyReferencesAfterTheStreamCloses() {
         string tagged = $"registry.example:5000/team/image:preview@sha256:{Digest}";
         string digestOnly = $"image@sha256:{Digest}";
-        IReadOnlyDictionary<string, string> pins = ReadPins($$""" "api":"{{tagged}}","Api":"{{digestOnly}}" """);
+        FrozenDictionary<string, string> pins = ReadPins($$""" "api":"{{tagged}}","Api":"{{digestOnly}}" """);
         Assert.Equal(tagged, pins["api"]);
         Assert.Equal(digestOnly, pins["Api"]);
     }
@@ -47,5 +48,5 @@ public sealed class ContainerImagesTests {
 
     [Fact]
     public void RejectsAnAliasDeclaredTwice()
-        => Assert.ThrowsAny<JsonException>(() => ReadPins($$""" "api":"first@sha256:{{Digest}}","api":"second@sha256:{{Digest}}" """));
+        => Assert.ThrowsAny<JsonException>(static () => ReadPins($$""" "api":"first@sha256:{{Digest}}","api":"second@sha256:{{Digest}}" """));
 }

@@ -615,6 +615,7 @@
     "Layers.Inspect": "Inspect {layer} in the viewport",
     "Layers.LeaveInspection": "Return from {layer} to the picture",
     "Rail.Loupe": "Loupe",
+    "Rail.LoupeSingle": "Return to a single image to use the loupe.",
     "Rail.Plain": "As Rhino made it",
     "Rail.ReturnPicture": "Return to render",
     "Strip.Loading": "Preparing…",

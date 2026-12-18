@@ -1,4 +1,4 @@
-"""Published chart data, perspective chart sampling, Cheung 2004 3×3 and 14-term color correction fits, and Oklab residual reporting."""
+"""Published chart data, perspective chart sampling, Cheung 2004 3x3 and 14-term color correction fits, and Oklab residual reporting."""
 
 from collections.abc import Callable
 from enum import IntEnum
@@ -273,7 +273,9 @@ class CalibrationReport(Frozen, frozen=True, kw_only=True, eq=False):
     max_delta_e: float
 
     @classmethod
-    def of(cls, config: PyOpenColorIO.Config, working: WorkingSpace, predicted: NDArray[numpy.float64], reference: NDArray[numpy.float64], *, terms: CheungTerms, condition: float) -> Outcome[Self]:
+    def of(
+        cls, config: PyOpenColorIO.Config, working: WorkingSpace | str, predicted: NDArray[numpy.float64], reference: NDArray[numpy.float64], *, terms: CheungTerms, condition: float
+    ) -> Outcome[Self]:
         """Evaluates per-patch Oklab and Euclidean ΔE residuals between `predicted` and `reference` RGB rows in `working`."""
 
         def measured(space_basis: NDArray[numpy.float64], report: type[Self] = cls) -> Self:
@@ -332,7 +334,7 @@ class PolynomialCalibration(Frozen, frozen=True, kw_only=True, eq=False):
 
 
 class Calibration(msgspec.Struct, frozen=True, kw_only=True):
-    """Invertible 3×3 output-channel RGB rows with factored exposure in stops."""
+    """Invertible 3x3 output-channel RGB rows with factored exposure in stops."""
 
     color_matrix: tuple[Rgb, Rgb, Rgb] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
     exposure: Stops = 0.0
@@ -345,7 +347,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def fit(cls, samples: tuple[tuple[Rgb, Rgb], ...]) -> Outcome[Self]:
-        """Returns the Cheung 2004 3×3 linear fit via `scipy.linalg.lstsq`, refusing rank-deficient or ill-conditioned fits with `RANK_DEFICIENT`."""
+        """Returns the Cheung 2004 3x3 linear fit via `scipy.linalg.lstsq`, refusing rank-deficient or ill-conditioned fits with `RANK_DEFICIENT`."""
         return PolynomialCalibration.fit(samples, terms=3).bind(
             lambda poly: (
                 Error(Fault.of(ImagingReason.RANK_DEFICIENT, cls, f"matrix condition {float(numpy.linalg.cond(poly.coefficients)):.3g} exceeds ceiling {CEILING:.3g}"))
@@ -388,7 +390,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         return paired(basis(config, source_space), basis(config, target_space)).map(factored)
 
     def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[CalibrationReport]:
-        """Evaluates per-patch Oklab residuals of this 3×3 calibration against `(measured, reference)` pairs in `working`."""
+        """Evaluates per-patch Oklab residuals of this 3x3 calibration against `(measured, reference)` pairs in `working`."""
         source, target = numpy.unstack(numpy.array(samples, dtype=numpy.float64).reshape(-1, 2, 3), axis=1)
         predicted = source @ numpy.array(self.color_matrix, dtype=numpy.float64).T
         return CalibrationReport.of(config, working, predicted, target, terms=3, condition=self.condition)

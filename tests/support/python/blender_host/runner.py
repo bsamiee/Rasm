@@ -224,7 +224,12 @@ def _wait_process(command: subprocess.Popen[bytes], timeout: int, /) -> int:
         case False:
             raise subprocess.TimeoutExpired(command.args, timeout)
         case True:
-            _stop_group(command)
+            try:
+                _stop_group(command)
+            except PermissionError:
+                if (status := command.poll()) is not None:
+                    return status
+                raise
             return command.wait(timeout=_TERMINATION_TIMEOUT)
 
 
@@ -339,7 +344,7 @@ def _install_archive(source: Path, profile: Path, log: Path, environment: Mappin
         with log.open("rb") as output:
             output.seek(max(output.seek(0, os.SEEK_END) - _INSTALL_DIAGNOSTIC_LIMIT, 0))
             tail = output.read(_INSTALL_DIAGNOSTIC_LIMIT).decode("utf-8", errors="replace").rstrip()
-        detail = "\n".join(entry for entry in (failure if failure is not None and failure not in tail else None, tail) if entry is not None and entry != "")
+        detail = "\n".join(filter(None, (failure if failure is not None and failure not in tail else None, tail)))
         raise RuntimeError(f"Blender extension install failed (exit {status}): {log}\n{detail}")
     return copied
 

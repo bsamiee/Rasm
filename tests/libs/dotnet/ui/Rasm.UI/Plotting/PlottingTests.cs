@@ -7,6 +7,7 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Input;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Mounting;
@@ -262,9 +263,12 @@ public sealed class PlottingTests(RasterFixture ui) {
     [InlineData(new[] { 2f, 5f, float.NaN, float.NaN }, 1, 0, 1, 12f)]
     [InlineData(new[] { float.NaN, float.NaN, 5f, 2f }, -1, 1, 2, 14f)]
     public void SteppingPastAFiniteRunSettlesBackOnItsEdge(float[] values, int sign, int start, int index, float x) {
-        Figure curve = new Figure.Curve(AxisRange.Validated(10f, 16f).ThrowIfFail(), new Samples(values));
+        AxisRange domain = AxisRange.Validated(10f, 16f).ThrowIfFail();
+        Figure curve = new Figure.Curve(domain, new Samples(values));
+        PlotPlane plane = PlotPlane.Cartesian.Unit with { X = new Axis.Linear(domain) };
 
-        (int Index, Vector2 Value) settled = Assert.Single(curve.Stepped(Some((start, Vector2.Zero)), Some(3), sign).ToSeq());
+        (int Index, Vector2 Value) settled = Assert.Single(curve.Walked(plane,
+            new Bearing(PhysicalAxis.Horizontal, sign, Granularity.Page), Some((start, Vector2.Zero))).ToSeq());
 
         Assert.Equal((index, new Vector2(x, 5f)), settled);
     }

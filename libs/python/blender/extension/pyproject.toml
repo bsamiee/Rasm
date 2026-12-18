@@ -30,9 +30,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-render   = ["colour-science", "rasm-imaging", "rasm-rendering", "opencolorio", "openimageio", "psdtags", "portalocker", "networkx", "tzdata"]
+render   = ["blender-asset-tracer", "colour-science", "rasm-imaging", "rasm-rendering", "opencolorio", "openimageio", "psdtags", "portalocker", "networkx", "tzdata"]
 lighting = ["rasm-rendering", "rasm-imaging"]
-pack     = ["blender-asset-tracer"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

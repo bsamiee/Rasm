@@ -39,7 +39,7 @@ from ...ui._layout.sections import Section
 from ...ui._layout.values import Listing, Store
 from .._outputs.exports import Layering
 from .._outputs.formats import FileItems
-from .._outputs.paths import file_output_path, OutputPath, Outputs, Pathed, ScenePaths, today
+from .._outputs.paths import file_output_path, OutputPath, Pathed, ScenePaths, today
 from .._outputs.results import Written
 from .layers import LAYER_TAG, LayerTag, Role
 from .passes import CryptomatteKind, Derived, EMISSION, ENVIRONMENT, Family, layer_listing, layer_of, OCCLUSION, PassFlags, PassRequest, required, synced, used
@@ -191,7 +191,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
 
     def watched(self) -> tuple[Subscription, ...]:
         """Builds subscriptions refreshing routing, one per pass flag, watched setting, and runtime attachment member."""
-        groups = tuple((form, prop) for form in (Routing, Outputs, LayerTag) for prop in form.bl_rna.properties if prop.is_runtime)
+        groups = tuple((form, prop) for form in (self.routing.form, self.pathed.attached.form, self.layers.form) for prop in form.bl_rna.properties if prop.is_runtime)
         return tuple(
             Subscription(owner=owner, setting=prop, body=lambda: self.refreshed(bpy.context, today()))
             for owner, prop in (*((owner, flag.prop) for owner, flag in PassFlags.of().every), *_WATCHED, *groups)
@@ -219,7 +219,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         def stock(enabled: frozenset[Descriptor], totals: tuple[Family, ...], derived: tuple[Derived, ...]) -> PassPreset:
             return PassPreset(
                 flags=Snapshot.of(bpy.types.ViewLayer, {flag.path: flag in enabled for _, flag in flags.every}),
-                routing=Snapshot.of(Routing, {("totals",): tuple(sorted(str(member.name) for member in totals)), ("derived",): tuple(sorted(str(member.name) for member in derived))}),
+                routing=Snapshot.of(self.routing.form, {("totals",): tuple(sorted(str(member.name) for member in totals)), ("derived",): tuple(sorted(str(member.name) for member in derived))}),
             )
 
         def captured(layer: bpy.types.ViewLayer) -> Outcome[PassPreset]:

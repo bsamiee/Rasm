@@ -271,7 +271,7 @@ public sealed record EffectCatalog {
         EffectKind.Of<ColorLut>(new Guid(0xd8948345, 0xe067, 0x46c3, 0x9e, 0x56, 0x52, 0x22, 0x9c, 0x54, 0x0f, 0x9c), EffectStage.Display, EffectFamily.Grading) with {
             Synonyms = ["display lut", "cube", "print lut"],
         },
-        EffectKind.Of<GradientMapping>(new Guid("a6ed1fc0-61f1-416d-91a9-0a618b178d9a"), EffectStage.Display, EffectFamily.Print) with {
+        EffectKind.Of<GradientMapping>(new Guid(0xa6ed1fc0, 0x61f1, 0x416d, 0x91, 0xa9, 0x0a, 0x61, 0x8b, 0x17, 0x8d, 0x9a), EffectStage.Display, EffectFamily.Print) with {
             Preset = "Print Toning",
             Synonyms = ["paper", "inking", "cyanotype", "duotone", "luminance ramp"],
         },

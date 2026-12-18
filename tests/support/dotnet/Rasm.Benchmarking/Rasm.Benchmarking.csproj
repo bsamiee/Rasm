@@ -32,7 +32,4 @@
         <PackageReference Include="BenchmarkDotNet" />
     </ItemGroup>
 
-    <ItemGroup Label="Fixtures">
-        <Compile Include="../Rasm.Testing/TemporaryFolder.cs" Link="TemporaryFolder.cs" />
-    </ItemGroup>
 </Project>

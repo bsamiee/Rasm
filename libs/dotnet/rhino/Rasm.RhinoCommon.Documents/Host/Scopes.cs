@@ -83,16 +83,10 @@ public static class Scopes {
                         .Map(unit).Ensuring(IO.lift(run.Scope.Dispose)).Uninterrupted))
             .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterrupted)).Uninterrupted);
 
-    public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open)
-        => Acquired(Transfer(static () => new AsyncSemaphore(1), gate =>
+    public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open) {
+        return Acquired(Transfer(static () => new AsyncSemaphore(1), gate =>
                 Transfer(static () => new CancellationTokenSource(), closing =>
-                    Transfer(static () => EnvIO.New(token: CancellationToken.None), scope =>
-                        from token in IO.lift(() => closing.Token)
-                        from opened in open(body => IO.env.Bind(caller => caller.Token.CanBeCanceled
-                            ? Transfer(() => CancellationTokenSource.CreateLinkedTokenSource(token, caller.Token), linked =>
-                                Acquired(IO.liftAsync(() => gate.EnterAsync(linked.Token))).Bind(_ => body.Scoped(scope.Resources))).Bracket()
-                            : Acquired(IO.liftAsync(() => gate.EnterAsync(token))).Bind(_ => body.Scoped(scope.Resources)).Bracket())).Scoped(Some(scope))
-                        select (opened.Value, opened.Close, Scope: scope, Gate: gate, Closing: closing)))),
+                    Transfer(static () => EnvIO.New(token: CancellationToken.None), scope => Opened(gate, closing, scope)))),
                 static held => Calls.Each(Seq(
                         IO.liftAsync(() => held.Closing.CancelAsync().ToUnit()),
                         (from entered in Acquired(IO.liftAsync(() => held.Gate.EnterAsync(CancellationToken.None)))
@@ -104,6 +98,19 @@ public static class Scopes {
                     .Ensuring(IO.lift(held.Closing.Dispose))
                     .Uninterrupted)
             .Map(static held => held.Value).Uninterrupted;
+
+        IO<(T Value, IO<Unit> Close, EnvIO Scope, AsyncSemaphore Gate, CancellationTokenSource Closing)> Opened(
+            AsyncSemaphore gate, CancellationTokenSource closing, EnvIO scope) {
+            CancellationToken token = closing.Token;
+            return open(body => IO.env.Bind(caller => caller.Token.CanBeCanceled
+                    ? Transfer(() => CancellationTokenSource.CreateLinkedTokenSource(token, caller.Token), linked => Entered(body, linked.Token)).Bracket()
+                    : Entered(body, token))).Scoped(Some(scope))
+                .Map(opened => (opened.Value, opened.Close, scope, gate, closing));
+
+            IO<Unit> Entered(IO<Unit> body, CancellationToken cancellation)
+                => Acquired(IO.liftAsync(() => gate.EnterAsync(cancellation))).Bind(_ => body.Scoped(scope.Resources)).Bracket();
+        }
+    }
 
     public static IO<TOut> Transfer<T, TOut>(
         Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable

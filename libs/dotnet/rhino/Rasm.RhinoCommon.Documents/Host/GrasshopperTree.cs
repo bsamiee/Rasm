@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json;
@@ -49,7 +50,7 @@ public sealed record GrasshopperPath : IComparable<GrasshopperPath> {
     public int CompareTo(GrasshopperPath? other)
         => other switch {
             null => 1,
-            { Indices: var theirs } => Indices.Zip(theirs).Map(static pair => pair.Item1.CompareTo(pair.Item2)).Filter(static order => order is not 0).Head
+            { Indices: var theirs } => Indices.Zip(theirs, static (left, right) => left.CompareTo(right)).Find(static order => order is not 0)
                 .IfNone(() => Indices.Count.CompareTo(theirs.Count)),
         };
 
@@ -79,9 +80,21 @@ public sealed record GrasshopperItem(string Type, string Data) {
 
 public sealed record GrasshopperCodec<T>(Func<T, string> Kind, Func<T, Fin<string>> Encode, Func<string, Fin<T>> Decode) where T : notnull;
 
-public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Branches) where T : notnull {
-    public static GrasshopperTree<T> Empty { get; } = new(Map<GrasshopperPath, Seq<Option<T>>>.Empty);
+public static class GrasshopperTree {
+    public static GrasshopperTree<T> Empty<T>() where T : notnull => new([]);
 
+    public static GrasshopperTree<T> OfItem<T>(T value) where T : notnull => OfList(Seq(Some(value)));
+
+    public static GrasshopperTree<T> OfValues<T>(Seq<T> items) where T : notnull => OfList(items.Map(static value => Some(value)));
+
+    public static GrasshopperTree<T> OfList<T>(Seq<Option<T>> items) where T : notnull => new(Map((GrasshopperPath.Root, items.Strict())));
+
+    public static Fin<GrasshopperTree<T>> OfBranches<T>(Seq<(GrasshopperPath Path, Seq<Option<T>> Items)> branches) where T : notnull
+        => Conversions.Unique(branches.Strict(), static row => row.Path)
+            .Map(static rows => new GrasshopperTree<T>(toMap(rows.Map(static row => (row.Path, row.Items.Strict())))));
+}
+
+public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Branches) where T : notnull {
     public Seq<GrasshopperPath> Paths => toSeq(Branches.Keys);
 
     public int BranchCount => Branches.Count;
@@ -91,15 +104,6 @@ public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Bra
     public int ItemCount => Branches.Values.Sum(static items => items.Somes().Count);
 
     public Seq<T> Values => toSeq(Branches.Values).Bind(static items => items.Somes());
-
-    public static GrasshopperTree<T> OfItem(T value) => OfList([Some(value)]);
-
-    public static GrasshopperTree<T> OfValues(Seq<T> items) => OfList(items.Map(static item => Some(item)));
-
-    public static GrasshopperTree<T> OfList(Seq<Option<T>> items) => Empty.WithBranch(GrasshopperPath.Root, items);
-
-    public static Fin<GrasshopperTree<T>> OfBranches(Seq<(GrasshopperPath Path, Seq<Option<T>> Items)> branches)
-        => Conversions.Unique(branches.Strict(), static row => row.Path).Map(static rows => new GrasshopperTree<T>(toMap(rows.Map(static row => (row.Path, row.Items.Strict())))));
 
     public Option<Seq<Option<T>>> Branch(GrasshopperPath path) => Branches.Find(path);
 
@@ -123,7 +127,7 @@ public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Bra
     public Seq<Option<T>> Flatten() => toSeq(Branches.Values).Bind(static items => items);
 
     public Fin<GrasshopperTree<T>> Graft()
-        => OfBranches(toSeq(Branches.Pairs).Bind(static pair => pair.Value switch {
+        => GrasshopperTree.OfBranches<T>(toSeq(Branches.Pairs).Bind(static pair => pair.Value switch {
             { IsEmpty: true } => Seq((pair.Key, Seq<Option<T>>())),
             var items => items.Map((item, index) => (pair.Key.Child(index), Seq(item))),
         }));
@@ -159,10 +163,10 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
             .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
             .Bind(static value => Calls.Checked<T>(value, typeof(T)));
 
-    public bool Equals(RhinoArchive? other)
+    public bool Equals([NotNullWhen(true)] RhinoArchive? other)
         => other is not null && Version == other.Version && OpenNurbs == other.OpenNurbs && Digest == other.Digest && _data.AsSpan().SequenceEqual(other._data);
 
-    public override bool Equals(object? obj) => obj is RhinoArchive other && Equals(other);
+    public override bool Equals([NotNullWhen(true)] object? obj) => obj is RhinoArchive other && Equals(other);
 
     public override int GetHashCode() => HashCode.Combine(Version, OpenNurbs, Digest);
 
@@ -201,22 +205,30 @@ public sealed class GrasshopperArchive : IEquatable<GrasshopperArchive> {
     public string ToBase64() => Convert.ToBase64String(_data);
 
     public Fin<ReadOnlyMemory<byte>> Inflate(int limit)
-        => (IO.lift(Fault.Unless(limit > 0, RhinoReason.OutOfRange, limit)).Bind(_ => use(Decompressor).Bind(source => use(static () => new MemoryStream()).Bind(sink =>
-                    use(static () => MemoryPool<byte>.Shared.Rent()).Bind(chunk => +Monad.recur(0L, total =>
-                        from read in IO.lift(() => source.Read(chunk.Memory.Span))
-                        from bounded in IO.lift(Fault.Unless(total + read <= limit, RhinoReason.OutOfRange, (Limit: limit, Read: total + read)))
-                        from written in IO.lift(() => sink.Write(chunk.Memory.Span[..read]))
-                        select read is 0 ? Next.Done<long, ReadOnlyMemory<byte>>(sink.ToArray()) : Next.Loop<long, ReadOnlyMemory<byte>>(total + read)))))
-                .Bracket())
-            | @catch(static error => error.IsExceptional, static error => IO.fail<ReadOnlyMemory<byte>>(Fault.Of(RhinoReason.Unreadable, typeof(GrasshopperArchive), inner: error))))
-            .As()
-            .RunSafe();
+        => Fault.Unless(limit > 0, RhinoReason.OutOfRange, limit)
+            .Bind(_ => Decompressed(limit).RunSafe())
+            .MapFail(static error => error.IsExceptional ? Fault.Of(RhinoReason.Unreadable, typeof(GrasshopperArchive), inner: error) : error);
+
+    private IO<ReadOnlyMemory<byte>> Decompressed(int limit)
+        => (from source in use(Decompressor)
+            from target in use(static () => new MemoryStream())
+            from scratch in use(static () => MemoryPool<byte>.Shared.Rent())
+            from bytes in Monad.recur<IO, Unit, ReadOnlyMemory<byte>>(unit, _ => ReadChunk(source, target, scratch.Memory, limit)).As()
+            select bytes).Bracket();
+
+    private static IO<Next<Unit, ReadOnlyMemory<byte>>> ReadChunk(Stream source, MemoryStream target, Memory<byte> scratch, int limit)
+        => from count in IO.lift(() => source.Read(scratch.Span[..(int)long.Min(scratch.Length, limit - target.Length + 1L)]))
+           let total = target.Length + count
+           from validated in IO.lift(Fault.Unless(total <= limit, RhinoReason.OutOfRange, (Limit: limit, Read: total)))
+           from written in IO.lift(() => target.Write(scratch.Span[..count]))
+           select count is 0 ? Next.Done<Unit, ReadOnlyMemory<byte>>(target.ToArray()) : Next.Loop<Unit, ReadOnlyMemory<byte>>(unit);
 
     public Fin<ContentDigest> InflatedDigest(int limit) => Inflate(limit).Map(static bytes => ContentDigest.Compute(DigestKind.Sha256, bytes.Span));
 
-    public bool Equals(GrasshopperArchive? other) => other is not null && CompressedDigest == other.CompressedDigest && _data.AsSpan().SequenceEqual(other._data);
+    public bool Equals([NotNullWhen(true)] GrasshopperArchive? other)
+        => other is not null && CompressedDigest == other.CompressedDigest && _data.AsSpan().SequenceEqual(other._data);
 
-    public override bool Equals(object? obj) => obj is GrasshopperArchive other && Equals(other);
+    public override bool Equals([NotNullWhen(true)] object? obj) => obj is GrasshopperArchive other && Equals(other);
 
     public override int GetHashCode() => CompressedDigest.GetHashCode();
 
@@ -233,6 +245,8 @@ public sealed class GrasshopperArchive : IEquatable<GrasshopperArchive> {
 public static class ComputeJson {
     public static JsonSerializerOptions Options { get; } = new() {
         PropertyNameCaseInsensitive = true,
+        RespectNullableAnnotations = true,
+        RespectRequiredConstructorParameters = true,
         Converters = {
             new FieldsJson<Point3d>(
                 static (node, _) => node is { ValueKind: JsonValueKind.Array } && node.GetArrayLength() is 3
@@ -399,7 +413,7 @@ file sealed class FieldsJson<T>(Func<JsonElement, JsonSerializerOptions, T> read
     public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => read(JsonElement.ParseValue(ref reader), options);
 
     public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, fields(value).ToDictionary(static field => field.Name, static field => field.Value), options);
+        => JsonSerializer.Serialize(writer, fields(value).ToDictionary(static field => field.Name, static field => field.Value, StringComparer.Ordinal), options);
 }
 
 file sealed class RhinoArchiveJson : JsonConverter<RhinoArchive> {

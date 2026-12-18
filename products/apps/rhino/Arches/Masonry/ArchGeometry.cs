@@ -23,10 +23,10 @@ internal static class ArchGeometry {
             None: () => Soffits(conditions, arch).Bind(static made => made.Only).Map(static GeometryBase (curve) => curve));
 
     private static IO<Curve> SoffitOf(Conditions conditions, Arch arch) {
-        IO<Shapes<Curve>> profile = arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length);
+        IO<Curve> profile = arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length);
         return arch.Stilt > 0d
             ? Joined(conditions, profile, curve => [new(arch.Span.Start, curve.PointAtStart), new(curve.PointAtEnd, arch.Span.End)])
-            : profile.Bind(static drawn => drawn.Only);
+            : profile;
     }
 
     internal static IO<Shapes<Curve>> Soffits(Conditions conditions, Arch arch)
@@ -37,7 +37,7 @@ internal static class ArchGeometry {
     public static IO<Shapes<Brep>> Stones(Conditions conditions, Arch arch)
         => Bays(conditions, arch,
             (from section in IO.lift(arch.Section.ToFin(Fault.Of(ArchReason.Line, subject: null)))
-             from intrados in Scopes.Acquired(arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length)).Bind(static made => made.Only)
+             from intrados in Scopes.Acquired(arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length))
              let courses = toSeq(Range(0, section.Ring.Count).GroupBy(section.Raised))
                  .Map(static course => (Raised: course.Key, Stones: toSeq(course).Strict())).Strict()
              let cuts = courses.Map(course => Course(conditions, arch, section, intrados, course.Raised, course.Stones))
@@ -67,7 +67,7 @@ internal static class ArchGeometry {
         Seq<Joint> joints = toSeq(ends.Bind(static pair => Seq(pair.Start, pair.End)).Distinct()).Strict();
         FrozenDictionary<Joint, int> indices = joints.Map(static (at, index) => (At: at, Index: index)).ToFrozenDictionary(static row => row.At, static row => row.Index);
         Seq<(int From, int To)> spans = ends.Map(pair => (From: indices[pair.Start], To: indices[pair.End])).Strict();
-        return (from extrados in Scopes.Acquired(Extrados(conditions, arch, section, raised, span)).Bind(static made => made.Only)
+        return (from extrados in Scopes.Acquired(Extrados(conditions, arch, section, raised, span))
                 from cuts in IO.lift(() => Calls.Each(joints, (joint, index) =>
                     from inner in Parameter(conditions, intrados, arch.At(joint.Intrados), index)
                     from outer in Parameter(conditions, extrados, arch.At(joint.Extrados), index)
@@ -110,26 +110,25 @@ internal static class ArchGeometry {
 
     // --- [EDGES]
 
-    private static IO<Shapes<Curve>> Extrados(Conditions conditions, Arch arch, RingSection section, double raised, Option<(double From, double To)> span = default) {
+    private static IO<Curve> Extrados(Conditions conditions, Arch arch, RingSection section, double raised, Option<(double From, double To)> span = default) {
         (Option<ArcChain> arcs, Func<double, Complex> at, double end, Seq<double> breaks) = section.Rim(raised);
         (double start, double stop) = span.Map(range => (section.RimStation(range.From, raised), section.RimStation(range.To, raised))).IfNone((0d, end));
-        return section.Aim.IsSome
+        return (section.Aim.IsSome
             ? new CurveFit.Polygonal().Run(conditions, [arch.At(at(start)), arch.At(at(stop))])
             : arcs.Match(
                 Some: chain => IO.lift(start is 0d && stop == end ? Fin.Succ(chain) : chain.SubChain(start / end, stop / end))
                     .Bind(trimmed => new CurveForm.Arcs(trimmed) { Scale = arch.Length }.Run(conditions, arch.Facing)),
                 None: () => new CurveForm.Function(along => arch.At(at(along)), new Interval(start, stop)) {
                     Breaks = breaks.Filter(station => station > start && station < stop).Strict(),
-                }.Run(conditions, Rhino.Geometry.Plane.WorldXY));
+                }.Run(conditions, Rhino.Geometry.Plane.WorldXY))).Bind(static made => made.Only);
     }
 
-    private static IO<Curve> Joined(Conditions conditions, IO<Shapes<Curve>> edge, Func<Curve, Seq<Line>> sides)
-        => (from drawn in Scopes.Acquired(edge).Bind(static made => made.Only)
+    private static IO<Curve> Joined(Conditions conditions, IO<Curve> edge, Func<Curve, Seq<Line>> sides)
+        => (from drawn in Scopes.Acquired(edge)
             from legs in Scopes.Acquired(Calls.Many<Curve>(() => sides(drawn).Filter(leg => leg.Length > conditions.Tolerances.Absolute)
                 .Map(static leg => new LineCurve(leg)), minimum: 0))
-            from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, drawn.Cons(legs))
-            from only in joined.Only
-            select only).Bracket();
+            from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, drawn.Cons(legs)).Bind(static made => made.Only)
+            select joined).Bracket();
 
     // --- [SOLIDS]
 
@@ -142,14 +141,12 @@ internal static class ArchGeometry {
                let extrusion = (back - front) * (arch.Inward * arch.Span.Frame.ZAxis)
                from extruded in Scopes.Acquired(new ProfileExtrusion(arch.Span.Frame with { Origin = arch.Span.Frame.Origin + arch.Inward * front }, extrusion)
                    .Run(conditions, [outline])).Bind(static made => made.Only)
-               from solid in new BrepConversion { SplitKinkyFaces = true }.Run(conditions, extruded)
-               from only in solid.Only
-               select only).Bracket()
+               from solid in new BrepConversion { SplitKinkyFaces = true }.Run(conditions, extruded).Bind(static made => made.Only)
+               select solid).Bracket()
             : (from faces in Scopes.Acquired(Scopes.Transfer(Seq(front, back).Map(face)))
                from sides in Scopes.Acquired(new Loft.Ruled().Run(conditions, faces)).Bind(static made => made.Only)
-               from solid in new Recipe<Brep>(new BrepEdit.SplitKinks(), new BrepEdit.Cap()).Run(conditions, sides)
-               from only in solid.Only
-               select only).Bracket());
+               from solid in new Recipe<Brep>(new BrepEdit.SplitKinks(), new BrepEdit.Cap()).Run(conditions, sides).Bind(static made => made.Only)
+               select solid).Bracket());
 
     private static IO<Curve> Placed(Func<Curve?> made, Transform motion) => Scopes.Transfer(made, curve => Calls.Accepted(() => curve.Transform(motion)).Map(_ => curve));
 
@@ -164,28 +161,28 @@ internal static class ArchGeometry {
     private static IO<Brep> Void(Conditions conditions, Arch arch, Interval through)
         => (from outline in Scopes.Acquired(arch.Section.Match(
                 Some: section => Roof(conditions, arch, section),
-                None: () => arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length))).Bind(static made => made.Only)
+                None: () => arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length)))
              from bay in Solid(conditions, arch, depth => OpeningFace(conditions, arch, outline, depth), through.T0, through.T1)
              select bay).Bracket();
 
     private static IO<Curve> OpeningFace(Conditions conditions, Arch arch, Curve roof, double depth)
-        => Joined(conditions, Placed(roof.DuplicateCurve, arch.Deep(depth)).Map(curve => new Shapes<Curve>([curve])), curve => {
+        => Joined(conditions, Placed(roof.DuplicateCurve, arch.Deep(depth)), curve => {
             Point3d floor = arch.Span.Frame.Origin + arch.Inward * depth - arch.Up * (2d * conditions.Tolerances.Absolute);
             Point3d Floor(Point3d at) => at - arch.Up * ((at - floor) * arch.Up);
             Line sill = new(Floor(curve.PointAtEnd), Floor(curve.PointAtStart));
             return [new(curve.PointAtEnd, sill.From), sill, new(sill.To, curve.PointAtStart)];
         });
 
-    private static IO<Shapes<Curve>> Roof(Conditions conditions, Arch arch, RingSection section)
+    private static IO<Curve> Roof(Conditions conditions, Arch arch, RingSection section)
         => section.RoofParts switch {
             [_] => Extrados(conditions, arch, section, 0d),
             var parts => (from profiles in Scopes.Acquired(Scopes.Transfer(parts.Map(part =>
-                              Extrados(conditions, arch, section, part.Raised, Some((part.From, part.To))).Bind(static made => made.Only))))
+                              Extrados(conditions, arch, section, part.Raised, Some((part.From, part.To))))))
                           from steps in Scopes.Acquired(Calls.Many<Curve>(() => profiles.Zip(profiles.Tail)
                               .Map(static pair => new Line(pair.First.PointAtEnd, pair.Second.PointAtStart))
                               .Filter(line => line.Length > conditions.Tolerances.Absolute)
                               .Map(static line => new LineCurve(line)), minimum: 0))
-                          from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, profiles + steps)
+                          from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, profiles + steps).Bind(static made => made.Only)
                           select joined).Bracket(),
         };
 }

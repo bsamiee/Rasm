@@ -2,6 +2,7 @@ using System.Text;
 using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
@@ -78,14 +79,6 @@ public static unsafe partial class DocumentEvents {
 
     private static readonly SerializationOptions s_attributesArchive = new();
 
-    private const ulong NativeTouchKinds =
-        (1UL << (int)rhino_event_kind.update_object_mesh)
-        | (1UL << (int)rhino_event_kind.user_data_transformed)
-        | (1UL << (int)rhino_event_kind.decal_changed)
-        | (1UL << (int)rhino_event_kind.object_texture_mapping_changed)
-        | (1UL << (int)rhino_event_kind.custom_render_meshes_changed)
-        | (1UL << (int)rhino_event_kind.rendering_settings_changed);
-
     private static readonly FrozenSet<rhino_rendering_info> s_sceneSettings = [
         rhino_rendering_info.dithering,
         rhino_rendering_info.custom_reflective_environment,
@@ -97,6 +90,15 @@ public static unsafe partial class DocumentEvents {
         rhino_rendering_info.sun,
         rhino_rendering_info.skylight,
         rhino_rendering_info.ground_plane,
+    ];
+
+    private static readonly HashMap<rhino_event_kind, Func<uint, uint, Option<Refresh>>> s_nativeTouches = [
+        (rhino_event_kind.update_object_mesh, static (serial, _) => NativeObject(serial)),
+        (rhino_event_kind.user_data_transformed, static (serial, _) => NativeObject(serial)),
+        (rhino_event_kind.decal_changed, static (serial, _) => NativeObject(serial)),
+        (rhino_event_kind.object_texture_mapping_changed, static (serial, _) => Some(NativeObject(serial).IfNone(Refresh.Full))),
+        (rhino_event_kind.custom_render_meshes_changed, static (serial, _) => Some(NativeObject(serial).IfNone(Refresh.Full))),
+        (rhino_event_kind.rendering_settings_changed, static (_, value) => Conversions.Present(s_sceneSettings.Contains((rhino_rendering_info)value), Refresh.SceneOnly)),
     ];
 
     private sealed record Refresh(HashSet<Guid> Objects, bool Rescan, bool Scene, bool BoundsChanged) {
@@ -188,24 +190,19 @@ public static unsafe partial class DocumentEvents {
         return new(nameof(NativeTouches), deliver => unitIO.Bind(_ => Native.Available
             ? EventWatches.Register(
                 nameof(NativeTouches),
-                new rhino_watch { kinds = NativeTouchKinds, headless = (rhino_headless_flags)HeadlessSources.All, answers = false },
-                raised => {
-                    if (raised->document != serial) return rhino_status.done;
-                    Option<Refresh> next = raised->kind switch {
-                        rhino_event_kind.update_object_mesh or rhino_event_kind.user_data_transformed or rhino_event_kind.decal_changed
-                            => RaisedEvent.Found(raised->serial).Bind(static owner => Touched(owner, owner.Id, boundsChanged: false)),
-                        rhino_event_kind.object_texture_mapping_changed or rhino_event_kind.custom_render_meshes_changed
-                            => Some(RaisedEvent.Found(raised->serial).Bind(static owner => Touched(owner, owner.Id, boundsChanged: false)).IfNone(Refresh.Full)),
-                        rhino_event_kind.rendering_settings_changed when s_sceneSettings.Contains((rhino_rendering_info)raised->value)
-                            => Some(Refresh.SceneOnly),
-                        _ => None,
-                    };
-                    return next.Iter(deliver).Return(rhino_status.done);
-                })
+                new rhino_watch {
+                    kinds = s_nativeTouches.Keys.Aggregate(0UL, static (mask, kind) => mask | (1UL << (int)kind)),
+                    headless = (rhino_headless_flags)HeadlessSources.All,
+                },
+                raised => Conversions.Present(raised->document == serial, raised->kind).Bind(s_nativeTouches.Find)
+                    .Bind(read => read(raised->serial, raised->value)).Iter(deliver).Return(rhino_status.done))
             : Monoid.combine(s_renderPropertyEvents.Filter(static row => s_sceneSettings.Contains(row.Setting))
                     .Map(row => row.Changed.Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber == serial, Refresh.SceneOnly))))
                 .Subscribe(deliver)));
     }
+
+    private static Option<Refresh> NativeObject(uint serial)
+        => RaisedEvent.Found(serial).Bind(static owner => Touched(owner, owner.Id, boundsChanged: false));
 
     private static Option<Refresh> Touched(RhinoObject? item, Guid id, bool boundsChanged) => item switch {
         LightObject => Refresh.SceneOnly,
@@ -278,16 +275,9 @@ public static unsafe partial class DocumentEvents {
 
         (uint Crc, BoundingBox Bounds) ReadDefinition(InstanceDefinition definition) {
             try {
-                RhinoObject[] children = definition.GetObjects();
-                Array.Sort(children, static (left, right) => left.Id.CompareTo(right.Id));
-                uint crc = 0u;
-                BoundingBox bounds = BoundingBox.Empty;
-                foreach (RhinoObject child in children) {
-                    (uint childCrc, BoundingBox childBounds) = Placed(child);
-                    crc = RhinoMath.CRC32(crc, unchecked((int)childCrc));
-                    bounds = BoundingBox.Union(bounds, childBounds);
-                }
-                (uint Crc, BoundingBox Bounds) found = (crc, bounds);
+                (uint Crc, BoundingBox Bounds) found = definition.GetObjects().OrderBy(static item => item.Id).Select(Placed)
+                    .Aggregate((Crc: 0u, Bounds: BoundingBox.Empty), static (held, next) =>
+                        (RhinoMath.CRC32(held.Crc, unchecked((int)next.Crc)), BoundingBox.Union(held.Bounds, next.Bounds)));
                 definitions.Add(definition.Id, found);
                 return found;
             } finally {

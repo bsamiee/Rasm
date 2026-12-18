@@ -81,14 +81,16 @@ internal sealed partial class NoticeSender(HttpClient client) {
 
     public IO<Unit> Notify(NoticeSettings settings, QueueNotice notice, Option<(string Caption, IO<Unit> Run)> action = default,
         Option<RhinoDoc> document = default)
-        => (from culture in IO.lift(static () => LocalText.Culture)
+        => Reported(from culture in IO.lift(static () => LocalText.Culture)
             let title = notice.Title(culture)
             let description = notice.Description(DarkroomPlugIn.Zone, culture)
             from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, title, description)))
-            from shown in when(settings.Here, Posted(notice, title, description, action, document)).As()
+            from shown in when(settings.Here, Reported(Posted(notice, title, description, action, document))).As()
             from sent in settings.Topic.Filter(_ => settings.Phone).Traverse(topic => Sent(settings, topic, notice, title, description)).As()
-            select unit)
-            | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)));
+            select unit);
+
+    private static IO<Unit> Reported(IO<Unit> delivery)
+        => delivery | @catch(static error => !error.Is(Errors.Cancelled) && !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)));
 
     private static IO<Unit> Posted(QueueNotice notice, string title, string description, Option<(string Caption, IO<Unit> Run)> action, Option<RhinoDoc> document)
         => from posted in new Notice.Posted(raised => {
@@ -126,7 +128,7 @@ internal sealed partial class NoticeSender(HttpClient client) {
                     _ => "default",
                 });
             })
-            from response in use(IO.liftAsync(environment => client.SendAsync(request, environment.Token)))
+            from response in use(IO.liftAsync(environment => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, environment.Token)))
             from accepted in IO.lift(Fault.Unless(response.IsSuccessStatusCode, DarkroomReason.Refused, (settings.Server, response.StatusCode)))
             select unit).Bracket().Timeout(settings.Wait.ToTimeSpan())
             .MapFail(error => error.Is(Errors.Cancelled) || error.IsType<Fault<DarkroomReason>>() ? error : Fault.Of(DarkroomReason.Request, settings.Server, inner: error));

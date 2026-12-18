@@ -7,6 +7,7 @@ using Xunit;
 
 namespace Rasm.Data.S3.Tests;
 
+[Collection<RustFsFixture>]
 public sealed class TransferTests(RustFs server) {
     [Fact(Timeout = 30_000)]
     public async Task CancellationInsideTheEncoderCannotPublishAPartialReplacement() {

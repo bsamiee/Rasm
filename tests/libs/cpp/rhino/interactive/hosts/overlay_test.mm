@@ -52,9 +52,11 @@ auto grips_at(const CRhinoViewport& viewport, std::span<const test::Placed_primi
 
 auto choices(const CRhinoViewport& viewport, double current, bool press_enabled) -> std::shared_ptr<scene::List> {
     const std::array grips{
-        test::Placed_primitive{.origin = ON_3dPoint::Origin, .input = {.kind = rhino_input_kind_choose}},
-        test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}, .input = {.choice = 1.0, .kind = rhino_input_kind_choose}},
-        test::Placed_primitive{.origin = ON_3dPoint{2.0, 0.0, 0.0}, .input = {.kind = rhino_input_kind_press}, .flags = press_enabled ? rhino_part_flags_none : rhino_part_flags_disabled}
+        test::Placed_primitive{.origin = ON_3dPoint::Origin, .input = test::Placed_primitive::command(rhino_input_kind_choose)},
+        test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}, .input = test::Placed_primitive::command(rhino_input_kind_choose, 1.0)},
+        test::Placed_primitive{
+            .origin = ON_3dPoint{2.0, 0.0, 0.0}, .input = test::Placed_primitive::command(rhino_input_kind_press), .flags = press_enabled ? rhino_part_flags_none : rhino_part_flags_disabled
+        }
     };
     return grips_at(viewport, grips, {.components = std::vector<rhino_component>(1U), .values = {current}});
 }
@@ -73,7 +75,7 @@ TEST_CASE("Releasing one of two attachments keeps the focused list and its press
     REQUIRE(overlay->attach(list).has_value());
     const Part chosen{.list = list->handle, .part = 1U};
     list->interaction.pressed = scene::Press{.part = chosen.part, .faulted = false};
-    overlay->gesture = Pressing{.part = chosen, .down = {}};
+    overlay->gesture = Pressing{.part = chosen, .defined = list->defined, .viewport = viewport.RuntimeSerialNumber(), .down = {}};
     overlay->focus = chosen;
     overlay->detach(list->handle, since);
     CHECK(overlay->focus == chosen);
@@ -108,7 +110,9 @@ TEST_CASE("Entry positions count only editable fields on accepted labels and fol
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
     const std::array grips{test::Placed_primitive{.origin = ON_3dPoint::Origin}, test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}}};
-    const auto list = grips_at(viewport, grips, {.components = {{}, {.flags = rhino_component_flags_locked}, {}}});
+    rhino_component locked{};
+    locked.flags = rhino_component_flags_locked;
+    const auto list = grips_at(viewport, grips, {.components = {{}, locked, {}}});
     auto& layout = list->evaluations.front();
     layout.candidates.resize(4U);
     std::ranges::for_each(layout.candidates, [](scene::Candidate& candidate) {
@@ -133,7 +137,9 @@ TEST_CASE("Entry positions count only editable fields on accepted labels and fol
     CHECK_FALSE(overlay.field_at(part, 2U));
     layout.candidates.back().verdict = scene::Verdict::refused;
     CHECK_FALSE(overlay.field_at(part, 1U));
-    auto removed = scene::prepare_list_parts(scene::Rows{.scale = 1.0});
+    scene::Rows empty{};
+    empty.scale = 1.0;
+    auto removed = scene::prepare_list_parts(std::move(empty));
     REQUIRE(removed.has_value());
     scene::define(*list, std::move(*removed), since);
     CHECK_FALSE(overlay.field_at(part, 0U));
@@ -143,7 +149,7 @@ TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns n
     REQUIRE(ready());
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    const auto list = grips_at(viewport, std::array{test::Placed_primitive{.origin = ON_3dPoint::Origin, .input = {.kind = rhino_input_kind_press}}});
+    const auto list = grips_at(viewport, std::array{test::Placed_primitive{.origin = ON_3dPoint::Origin, .input = test::Placed_primitive::command(rhino_input_kind_press)}});
     const Binding binding{.owner = ON_CreateId(), .document = serial(), .viewport = 0U};
     const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, binding, since);
     REQUIRE(overlay->attach(list).has_value());
@@ -165,8 +171,8 @@ TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
     const std::array grips{
-        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .input = {.kind = rhino_input_kind_press}, .secondary = {.first = 0U, .count = secondary ? 1U : 0U}},
-        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 2.0}, .input = {.kind = rhino_input_kind_press}, .secondary = {.first = 0U, .count = secondary ? 0U : 1U}}
+        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .input = test::Placed_primitive::command(rhino_input_kind_press), .secondary = {.first = 0U, .count = secondary ? 1U : 0U}},
+        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 2.0}, .input = test::Placed_primitive::command(rhino_input_kind_press), .secondary = {.first = 0U, .count = secondary ? 0U : 1U}}
     };
     const auto list = grips_at(viewport, grips);
     const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, Binding{}, since);

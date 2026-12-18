@@ -64,13 +64,10 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
             .Map(static sent => IO.liftAsync(env => sent.WaitAsync(env.Token)).Map(static count => Some(count)).MapFail(Faulted));
     }
 
-    internal Fin<IO<IO<WatchSubscription>>> OpenWatch(IO<Instant> now, string channel, Option<string> prefix)
-        => WatchSubscription.FromSource(channel, prefix, Listen(now, channel)).Map(IO.pure);
-
-    private IO<Source<ChangeNotice>> Listen(IO<Instant> now, string channel)
-        => (from resets in IO.lift(static () => Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) {
-                SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite,
-            }))
+    internal Fin<IO<IO<WatchSubscription>>> OpenWatch(IO<Instant> now, string channel, Option<string> prefix) {
+        IO<Source<ChangeNotice>> open =
+            from resets in IO.lift(static () => Channel.CreateBounded<Unit>(
+                new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropWrite }))
             let restored = new EventHandler<ConnectionFailedEventArgs>((_, _) => ignore(resets.Writer.TryWrite(unit)))
             from reconnecting in use(
                 IO.lift(() => Multiplexer.ConnectionRestored += restored).Map(_ => restored),
@@ -88,8 +85,9 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                 select new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at),
                 from message in Source.lift(queue).runSource
                 from at in now
-                select NoticePayload.Decoded(channel, message.Message.ToString(), at))))
-            .MapFail(Faulted);
+                select NoticePayload.Decoded(channel, message.Message.ToString(), at)));
+        return WatchSubscription.FromSource(channel, prefix, open.MapFail(Faulted)).Map(IO.pure);
+    }
 
     // --- [FAULTS]
 

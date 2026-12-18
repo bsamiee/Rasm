@@ -106,7 +106,7 @@ public closed record DocumentSource {
                from turns in IO.lift(static () => new AsyncAutoResetEvent())
                from viewsReady in atomIO(HashSet<uint>())
                from watch in Scopes.Owned(
-                   DocumentEvents.ViewsReady.Within(args => viewsReady.SwapIO(held => held.Add(args.DocumentSerialNumber)) >> IO.lift(turns.Set))
+                   DocumentEvents.ViewsReady.Within(args => viewsReady.SwapIO(held => held.Add(args.DocumentSerialNumber)).Map(unit) >> IO.lift(turns.Set))
                    >> (HostEvent.Of<ViewEventArgs>(static h => RhinoView.Create += h, static h => RhinoView.Create -= h).Signal()
                        + DocumentEvents.Closing.Signal()).Within(_ => IO.lift(turns.Set)))
                from opened in Claim(window, session
@@ -163,7 +163,8 @@ public closed record DocumentSource {
                 | @catch(error => IO.lift(() => completion.TrySetCanceled(caller.Token))
                     .Bind(cancelled => cancelled
                         ? unitIO
-                        : IO.liftAsync(() => completion.Task).Map(static late => late.Map(static held => Abandoned(held.Window, held.Reused)).IfFail(unit)))
+                        : IO.liftAsync(environment => completion.Task.WaitAsync(environment.Token))
+                            .Map(static late => late.Map(static held => Abandoned(held.Window, held.Reused)).IfFail(unit)))
                     .OnMainThread.Uninterrupted >> IO.fail<Fin<(NSDocument Window, bool Reused)>>(error))
             from opened in IO.lift(outcome)
             from document in IO.lift(() => Conversions.Required(RhinoDoc.FromFilePath(opened.Window.FileUrl?.Path ?? path.To()), subject: path))

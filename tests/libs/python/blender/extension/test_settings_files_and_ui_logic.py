@@ -139,9 +139,9 @@ def test_interface_contrast_solver_and_keymap_macos_mirroring(registered: Regist
         assert installed_path.is_file()
         assert bpy.context.preferences is not None
         outliner = bpy.context.preferences.themes[0].outliner.space
-        background = ColorAll("srgb", tuple(outliner.back))
+        background = ColorAll("srgb", outliner.back[:])
         assert background.coords() == pytest.approx(ColorAll(ground).coords(), abs=1 / 255)
-        assert ColorAll("srgb", tuple(outliner.text)).contrast(background) >= 4.5
+        assert ColorAll("srgb", outliner.text[:]).contrast(background) >= 4.5
 
     @Operator.of(Empty)
     def _km_op(_call: Call[Empty]) -> Outcome[Answer]:

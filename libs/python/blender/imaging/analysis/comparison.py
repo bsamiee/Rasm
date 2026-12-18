@@ -95,7 +95,7 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
         def measured(parts: tuple[OpenImageIO.CompareResults, NDArray[numpy.float32], NDArray[numpy.float32]]) -> Comparison:
             signal, difference, flip = parts
             reference_color, test_color = reference[..., :3].astype(numpy.float64), test[..., :3].astype(numpy.float64)
-            normalized = float(normalized_root_mse(reference_color, test_color, normalization="euclidean"))
+            normalized = float(normalized_root_mse(reference_color, test_color))
             side = min(cls.structural_window, height, width)
             window = side - 1 + side % 2
             structural = Some(structural_similarity(reference_color, test_color, data_range=data_range, channel_axis=-1, win_size=window, full=True)) if window >= 3 else NOTHING

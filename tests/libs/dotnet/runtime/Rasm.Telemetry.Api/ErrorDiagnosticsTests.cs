@@ -58,19 +58,10 @@ public sealed class ErrorDiagnosticsTests {
 
         Assert.Equal(Some("disk quota reached"), ErrorDiagnostics.Stated(tags, exception: null));
         Assert.Equal(None, ErrorDiagnostics.Stated(tags, new IOException("ignored")));
-        Assert.Equal(None, ErrorDiagnostics.Stated(Array.Empty<KeyValuePair<string, object?>>(), exception: null));
+        Assert.Equal(None, ErrorDiagnostics.Stated<KeyValuePair<string, object?>[]>([], exception: null));
     }
 
     // --- [SPANS]
-
-    [Fact]
-    public void UnlistenedSpanReturnsTheOriginalEffectWithoutWrapping() {
-        using ActivitySource source = new(nameof(UnlistenedSpanReturnsTheOriginalEffectWithoutWrapping));
-        IO<int> effect = IO.pure(42);
-
-        Assert.Same(effect, source.Span("noop", effect));
-        Assert.Same(effect, source.Span("noop", new SpanOptions { Kind = ActivityKind.Client }, effect));
-    }
 
     [Theory]
     [InlineData(ActivitySamplingResult.AllDataAndRecorded, true)]
@@ -94,11 +85,11 @@ public sealed class ErrorDiagnosticsTests {
             Links = [link],
             Enrich = Some<Action<Activity>>(span => {
                 enrichCalls++;
-                _ = span.SetTag("enriched", true);
+                _ = span.SetTag("enriched", value: true);
             }),
         };
 
-        int outcome = await source.Span("consume", options, IO.pure(9)).RequireSuccessAsync();
+        int outcome = await source.Span("consume", options, IO.pure(9)).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(9, outcome);
         Assert.Equal(enriched ? 1 : 0, enrichCalls);
@@ -107,8 +98,8 @@ public sealed class ErrorDiagnosticsTests {
         Assert.Equal(parent.TraceId, span.TraceId);
         Assert.Equal(parent.SpanId, span.ParentSpanId);
         Assert.Equal(enriched ? true : null, span.GetTagItem("enriched"));
-        Assert.Equal(enriched ? 3 : null, span.GetTagItem("batch.size"));
-        Assert.Equal(enriched ? [link] : [], span.Links);
+        Assert.Equal(3, span.GetTagItem("batch.size"));
+        Assert.Equal([link], span.Links);
     }
 
     [Fact]

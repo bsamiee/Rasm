@@ -16,8 +16,8 @@ import PyOpenColorIO
 
 from rasm.imaging.color.authoring import ConfigBuild
 from rasm.imaging.color.colorimetry import WhitePoint
-from rasm.imaging.color.processors import called, DisplayView, hdr, pq
-from rasm.records import accumulated, committed, Fault, files_copied, folder_made, joined, Name, Outcome, Reason
+from rasm.imaging.color.processors import called, color_space, DisplayView, hdr, pq, WorkingSpace
+from rasm.records import accumulated, combined, committed, Fault, files_copied, folder_made, joined, Name, Outcome, Reason
 
 from ...commands.operators import Call, Done, Empty, Operator
 from ...data.lifecycle.identity import Identity
@@ -100,21 +100,23 @@ class ConfigView(msgspec.Struct, frozen=True, kw_only=True):
     name: str
     description: str
     transform: Callable[[], Outcome[PyOpenColorIO.Transform]]
-    space: Name = PyOpenColorIO.ROLE_SCENE_LINEAR
+    space: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR
 
-    def view_transform(self) -> Outcome[PyOpenColorIO.ViewTransform]:
-        """Scene-referred operation entered from scene interchange and left to display interchange through its process space."""
-        return self.transform().map(
-            lambda transform: PyOpenColorIO.ViewTransform(
+    def view_transform(self, config: PyOpenColorIO.Config) -> Outcome[PyOpenColorIO.ViewTransform]:
+        """Builds a scene-referred view around the operation's working space."""
+        return combined(
+            lambda transform, space: PyOpenColorIO.ViewTransform(
                 referenceSpace=PyOpenColorIO.REFERENCE_SPACE_SCENE,
                 name=self.name,
                 description=self.description,
                 fromReference=PyOpenColorIO.GroupTransform([
-                    PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_INTERCHANGE_SCENE, dst=self.space),
+                    PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_INTERCHANGE_SCENE, dst=space),
                     transform,
-                    PyOpenColorIO.ColorSpaceTransform(src=self.space, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY),
+                    PyOpenColorIO.ColorSpaceTransform(src=space, dst=PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY),
                 ]),
-            )
+            ),
+            self.transform(),
+            color_space(config, self.space).map(PyOpenColorIO.ColorSpace.getName),
         )
 
 
@@ -141,7 +143,7 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return called(PyOpenColorIO.Config.CreateFromFile, base, base).bind(
             lambda config: joined(
                 partial(kept, config),
-                accumulated(view.view_transform() for view in self.views),
+                accumulated(view.view_transform(config) for view in self.views),
                 Some(earlier).filter(lambda path: Path(path).is_file()).map(lambda path: called(PyOpenColorIO.Config.CreateFromFile, path, path).map(Some)).default_value(Ok(NOTHING)),
             )
         )

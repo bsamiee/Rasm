@@ -199,6 +199,7 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
     nodes = owned(tree, identity)
     menu_node = nodes["menu"]
     assert isinstance(menu_node, bpy.types.GeometryNodeMenuSwitch)
+    assert menu_node.outputs is not None
     ids_before = {socket.name: socket.identifier for socket in menu_node.outputs if isinstance(socket, bpy.types.NodeSocketBool)}
     assert tuple(ids_before) == tuple(item.name for item in original_order)
 
@@ -215,6 +216,8 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
 
     settled(made(build_group(reordered, ramp_v1, curves_v1), identity))
     expected_sockets = tuple((item.name, ids_before[item.name]) for item in reordered)
+    assert menu_node.outputs is not None
+    assert menu_node.inputs is not None
     assert tuple((socket.name, socket.identifier) for socket in menu_node.outputs if isinstance(socket, bpy.types.NodeSocketBool)) == expected_sockets
     assert tuple((socket.name, socket.identifier) for socket in menu_node.inputs if isinstance(socket, bpy.types.NodeSocketFloat)) == expected_sockets
     menu_input = menu_node.inputs["Menu"]

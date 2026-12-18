@@ -8,8 +8,8 @@ project(rasm-shading-math-tests LANGUAGES C CXX OBJCXX)
 
 set_source_files_properties(math.metal PROPERTIES LANGUAGE C)
 set(rasm-shading-math-tests_options "")
-set(rasm-shading-math-relaxed-tests_options -fmetal-math-mode=relaxed -fmetal-math-fp32-functions=fast)
-foreach(tests IN ITEMS rasm-shading-math-tests rasm-shading-math-relaxed-tests)
+set(rasm-shading-math-fast-tests_options -fmetal-math-fp32-functions=fast)
+foreach(tests IN ITEMS rasm-shading-math-tests rasm-shading-math-fast-tests)
     add_executable(
         ${tests}
         ../vector/bezier_test.mm

@@ -66,7 +66,7 @@ internal static class ArchMotion {
     public static TimingCurve Leaving { get; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(220d), Easing.EaseOut);
 
     public static Widget Echo(ArchState before, ArchState after)
-        => before.Arch != after.Arch && after.Relatives.IsNone
+        => before.Arch != after.Arch && after.Menu.IsNone
             ? Changes(before, after).Find(row => row.When(before, after)).Map(row => Echoed(before, after, row.Name, row.Value, row.At)).IfNone(Widget.Empty)
             : Widget.Empty;
 

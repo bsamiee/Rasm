@@ -420,7 +420,7 @@ TEST_CASE("Bitmap capture accepts the engine's packed and padded rows and reject
         .length = bytes,
         .stride = stride,
         .region = {.x = 0, .y = 0, .width = 2, .height = 2},
-        .format = std::to_underlying(CRhinoDisplayEngine::PixelFormat::BGRA8),
+        .format = rhino_pixel_format_bgra8,
         .pixel_size = sizeof(std::uint32_t),
         .bottom_up = false,
         .reserved = {}

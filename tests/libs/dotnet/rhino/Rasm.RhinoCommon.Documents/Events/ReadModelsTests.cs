@@ -18,10 +18,10 @@ public sealed class ReadModelsTests {
                 .Bind(_ => marks.SwapIO(_ => doc.RuntimeSerialNumber)).Map(unit)).As()
             select count);
 
-        (int expected, int visible) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+        (int expected, Option<int> visible) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             model.In(doc).Map(live => (doc.Objects.Count, live.Value)))));
         Assert.Equal(1, expected);
-        Assert.Equal(expected, visible);
+        Assert.Equal(Some(expected), visible);
     }
 
     [Fact]
@@ -30,7 +30,7 @@ public sealed class ReadModelsTests {
         Atom<uint> marks = Atom(0u);
         Atom<int> reads = Atom(0);
         ReadModel<int> model = new(HostEvent.Of(marks), doc => reads.SwapIO(static n => n + 1).Map(_ => doc.Objects.Count));
-        (int foreign, int refreshed, int hidden, int reopened, int total) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+        (Option<int> foreign, Option<int> refreshed, Option<int> hidden, Option<int> reopened, int total) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from first in Scopes.Owned(model.In(doc))
             from second in Scopes.Owned(model.In(doc))
             from dropped in first.Release
@@ -48,7 +48,7 @@ public sealed class ReadModelsTests {
             let retained = second.Value.Value
             from next in model.In(doc)
             select (prior, changed, retained, next.Value, reads.Value))));
-        Assert.Equal((0, 1, 1, 2, 3), (foreign, refreshed, hidden, reopened, total));
+        Assert.Equal((Some(0), Some(1), Some(1), Some(2), 3), (foreign, refreshed, hidden, reopened, total));
     }
 
     [Fact]
@@ -61,11 +61,11 @@ public sealed class ReadModelsTests {
             from nested in when(ordinal is 2, marks.SwapIO(_ => doc.RuntimeSerialNumber).Map(unit) >> MainLoop.Turn).As()
             select ordinal);
 
-        int visible = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+        Option<int> visible = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from initial in model.In(doc).Bracket()
             from reopened in model.In(doc)
             select reopened.Value)));
-        Assert.Equal((3, 3), (reads.Value, visible));
+        Assert.Equal((3, Some(3)), (reads.Value, visible));
     }
 
     [Fact]

@@ -43,7 +43,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, config: PyOpenColorIO.Config, space: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Self]:
         """Resolves `space` (by interop ID first, then canonical name/alias/role) into a `WorkingSpace`, or `INVALID_SPACE` fault."""
-        return color_space(config, space).map(lambda cs: cls(name=cs.getName(), interop_id=option.of_optional(cs.getInteropID()).filter(bool).to_optional()))
+        return color_space(config, space).map(lambda cs: cls(name=cs.getName(), interop_id=Some(cs.getInteropID()).filter(bool).to_optional()))
 
     def resolved(self, config: PyOpenColorIO.Config) -> Outcome[PyOpenColorIO.ColorSpace]:
         """Resolves this working space against `config`, matching `interop_id` before canonical name fallback, or `INVALID_SPACE` fault."""

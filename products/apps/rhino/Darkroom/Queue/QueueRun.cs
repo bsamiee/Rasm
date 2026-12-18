@@ -253,15 +253,15 @@ internal static partial class QueueRun {
            from retries in work.Filter(item => busy && item.Checkpoint.ForAll(static progress => !progress.RetrySealed))
                .Traverse(item => Stored(settings, store => store.Run(RetryRequests(item.Id)))
                    .Map(static pending => toHashSet(pending.Map(static request => request.Data)))).As()
-           from kept in KeptFrames.Held((queue.Entries + work.Map(static row => row.Data.Entries).IfNone([])).Map(static entry => entry.Id).Distinct().Strict())
-           from prints in KeptFrames.Available(work.Bind(static row => row.Checkpoint.Map(progress => progress.Committed(row.Data.Entries))).IfNone([]))
+           let entries = (queue.Entries + work.Map(static row => row.Data.Entries).IfNone([])).Map(static entry => entry.Id).Distinct().Strict()
+           from index in KeptFrames.ReadIndex(entries, work.Bind(static row => row.Checkpoint.Map(progress => progress.Committed(row.Data.Entries))).IfNone([]))
            select new RunReading(work, busy, work.Bind(item => item.Checkpoint.Map(progress => QueueEstimate.Of(item.Data, progress, now, sampled: false))),
                planned.Findings, job.Entries.Map(static entry => entry.Id).Strict()) {
                Retrying = retries,
                PlannedFrames = job.Entries.Sum(static entry => (long)entry.Frames),
                PlannedBytes = planned.RequiredBytes,
-               Kept = kept,
-               AvailablePrints = prints,
+               Kept = index.Kept,
+               RunPrints = index.RunPrints,
                Settings = settings,
                OtherDocument = other,
                Paused = state.Exists(static held => held.Status is RenderStatus.Paused) || local.Exists(static held => held.Paused),

@@ -96,9 +96,9 @@ public sealed class LayoutTests(RasterFixture ui) {
             Assert.Equal(1f, spans[^1].End);
             Assert.All(spans, span => Assert.InRange(span.End, span.Start, 1f));
             Assert.All(spans.Zip(spans.Tail), pair => {
-                Assert.Equal(pair.Item1.End, pair.Item2.Start);
-                float edge = pair.Item1.End * pixels + Origin;
-                if (pair.Item1.End is > 0f and < 1f) Assert.Equal(float.Round(edge, MidpointRounding.ToEven), edge, 3);
+                Assert.Equal(pair.First.End, pair.Second.Start);
+                float edge = pair.First.End * pixels + Origin;
+                if (pair.First.End is > 0f and < 1f) Assert.Equal(float.Round(edge, MidpointRounding.ToEven), edge, 3);
             });
         });
 

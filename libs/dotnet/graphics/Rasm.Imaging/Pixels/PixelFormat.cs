@@ -4,7 +4,7 @@ namespace Rasm.Imaging.Pixels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum PixelPrecision : uint {
+public enum PixelPrecision {
     UInt8 = 0,
     UInt16 = 1,
     UInt32 = 2,
@@ -14,7 +14,7 @@ public enum PixelPrecision : uint {
     SInt32 = 6,
 }
 
-public enum ChannelLayout : uint {
+public enum ChannelLayout {
     R = 0,
     Rg = 1,
     Rgb = 2,
@@ -22,7 +22,7 @@ public enum ChannelLayout : uint {
     Bgra = 4,
 }
 
-public enum AlphaMode : uint {
+public enum AlphaMode {
     None = 0,
     Straight = 1,
     Premultiplied = 2,

@@ -236,7 +236,7 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(dark
 
     def framed() -> object:
         with bpy.context.temp_override(window=manager.windows[0], scene=camera_scene):
-            return settled(charts.read(darkroom.identity, lambda _: True, lambda _switches, frame: Ok(Some(frame))))
+            return settled(charts.read(darkroom.identity, lambda _: True, lambda _switches, frame: Ok(Some(frame.source.pixels))))
 
     assert framed() == NOTHING
 
@@ -249,7 +249,10 @@ def test_frame_charts_capture_and_history_view_includes_scene_exposure_gain(dark
     consumer = settled(charts.captured(darkroom.identity, camera_scene, ocio_config))
     settled(consumer(completed))
 
-    assert_pixels_close(framed().value.source.pixels, plane, rtol=0.0, atol=0.0, label="captured-frame")
+    capture = framed()
+    assert isinstance(capture, Some)
+    assert isinstance(capture.value, numpy.ndarray)
+    assert_pixels_close(capture.value, plane, rtol=0.0, atol=0.0, label="captured-frame")
 
     base_view = settled(darkroom.results.history.view(darkroom.identity, camera_scene))
     darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.5})

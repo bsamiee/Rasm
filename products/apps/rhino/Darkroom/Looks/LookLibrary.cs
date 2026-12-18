@@ -182,19 +182,19 @@ internal sealed record LookLibrary {
             LookEdit.Saved { Look: var look } =>
                 from allowed in Fault.Unless(look.Place.Writable && !StandardLooks.All.Exists(stock => stock.Id == look.Id), DarkroomReason.Included, look.Id)
                 select looks.Filter(held => held.Id != look.Id).Add(look with { Name = look.Name.Trim() }),
-            LookEdit.Updated { Look: var id, Effects: var effects } => looks.Find(look => look.Id == id).ToFin(Fault.Of(DarkroomReason.MissingLook, id))
-                .Bind(found => found is Look.Stack target
-                    ? Edited(looks, id, _ => Some(target with { Effects = effects }))
-                    : Fault.Of(DarkroomReason.MissingLook, id)),
-            LookEdit.Renamed { Look: var id, Name: var name } => Edited(looks, id, held => Some(held with { Name = name.Trim() })),
-            LookEdit.Moved { Look: var id, Place: var place } => Edited(looks, id, held => Some(held with { Place = place })),
-            LookEdit.Deleted { Look: var id } => Edited(looks, id, static _ => None),
+            LookEdit.Updated { Look: var id, Effects: var effects } => Edited(looks, id, held => held is Look.Stack target
+                ? Fin.Succ(Some<Look>(target with { Effects = effects }))
+                : Fault.Of(DarkroomReason.MissingLook, id)),
+            LookEdit.Renamed { Look: var id, Name: var name } => Edited(looks, id, held => Fin.Succ(Some(held with { Name = name.Trim() }))),
+            LookEdit.Moved { Look: var id, Place: var place } => Edited(looks, id, held => Fin.Succ(Some(held with { Place = place }))),
+            LookEdit.Deleted { Look: var id } => Edited(looks, id, static _ => Fin.Succ(Option<Look>.None)),
         }).As().Bind(looks => Validated(looks, HasStudioFolder));
 
-    private static Fin<Seq<Look>> Edited(Seq<Look> looks, Guid id, Func<Look, Option<Look>> change)
+    private static Fin<Seq<Look>> Edited(Seq<Look> looks, Guid id, Func<Look, Fin<Option<Look>>> change)
         => from found in looks.Find(look => look.Id == id).ToFin(Fault.Of(DarkroomReason.Missing, id))
            from allowed in Fault.Unless(found.Place.Writable, DarkroomReason.Included, id)
-           select looks.Choose(look => look.Id == id ? change(look) : Some(look));
+           from replaced in change(found)
+           select looks.Choose(look => look.Id == id ? replaced : Some(look));
 
     // --- [STORAGE]
 
@@ -225,10 +225,10 @@ internal sealed record LookLibrary {
     private static readonly Atom<long> s_fileChanges = Atom(0L);
     private static readonly Channel<Unit> s_gate = Channel.CreateBounded<Unit>(1);
     private static readonly Atom<HashMap<PresetTier.Stored, Seq<FileLook>>> s_seen = Atom(HashMap<PresetTier.Stored, Seq<FileLook>>());
+    private static readonly Ref<Option<Owned<HashMap<PresetTier.Stored, Atom<bool>>>>> s_watch =
+        Ref(Option<Owned<HashMap<PresetTier.Stored, Atom<bool>>>>.None);
     private static readonly Ref<Claims> s_writing = Ref(new Claims([], []));
     private static readonly Atom<HashMap<(uint Document, Guid Look), PendingMove>> s_moving = Atom(HashMap<(uint Document, Guid Look), PendingMove>());
-    private static readonly Ref<Seq<(LookPlace Place, Seq<(string Message, string Name)> Changes)>> s_notices =
-        Ref(Seq<(LookPlace Place, Seq<(string Message, string Name)> Changes)>());
 
     private sealed record FileLook(string Key, Revision Revision, Look Look);
     private sealed record TierLooks(LookPlace Place, PresetTier.Stored Tier, Seq<FileLook> Files);
@@ -258,20 +258,19 @@ internal sealed record LookLibrary {
                Some: tier => Seq((LookPlace.Library, user), (LookPlace.Studio, tier)),
                None: () => Seq((LookPlace.Library, user)));
 
-    public static StateSource<LookLibrary> Of(RhinoDoc doc) {
-        Atom<HashMap<PresetTier.Stored, Atom<bool>>> watching = Atom(HashMap<PresetTier.Stored, Atom<bool>>());
-        return new(
+    public static StateSource<LookLibrary> Of(RhinoDoc doc)
+        => new(
             Read: from tiers in Tiers
                   from documented in Documented(doc)
                   from cache in s_seen.ValueIO
-                  from observed in watching.ValueIO
-                  from files in tiers.MapM(row => (observed.Find(row.Tier).Exists(static live => live.Value) ? cache.Find(row.Tier) : None)
+                  from observed in IO.lift(static () => s_watch.Value)
+                  from files in tiers.MapM(row => (observed.Exists(watch => watch.Value.Find(row.Tier).Exists(static live => live.Value))
+                          ? cache.Find(row.Tier) : None)
                       .Map(static rows => IO.pure(rows)).IfNone(() => AvailableFiles(
-                          Serialized(Recorded(row.Place, row.Tier, []).Map(static result => result.Files)), cache, row.Tier)))
+                          Serialized(Filed(row.Place, row.Tier).Bind(rows => Retained(row.Tier, rows, []))), cache, row.Tier)))
                   select Seq(Collected(tiers, documented, files.Flatten().Map(static row => row.Look))),
-            Changed: Source.merge(Documents(doc), HostEvent.Of(s_fileChanges).Signal().Feed, Noticed(watching).Feed),
+            Changed: Source.merge(Documents(doc), HostEvent.Of(s_fileChanges).Signal().Feed),
             Write: commit => Written(doc, commit));
-    }
 
     private static LookLibrary Collected(Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, Seq<Look> documented, Seq<Look> filed)
         => new(toSeq((StandardLooks.All + documented + filed).DistinctBy(static look => look.Id)).Strict(),
@@ -301,29 +300,25 @@ internal sealed record LookLibrary {
            select unit;
 
     private static IO<(Look Look, Seq<string> Findings)> Available(RhinoDoc doc, Look.Stack look)
-        => Ready(doc, look).Map(_ => (Look: (Look)look, Findings: Seq<string>()))
-            | @catch(static error => !error.IsCancellation, _ =>
-                IO.lift(look.Readable) >> Available(doc, look, new StackRun(Some(doc), look.Effects).Files));
-
-    private static IO<(Look Look, Seq<string> Findings)> Available(RhinoDoc doc, Look.Stack look, EffectFiles files)
-        => from owners in IO.lift(() => look.Needs.Owners.Filter(id => DarkroomWords.OwnerName(doc, id).IsNone).Distinct().Strict()).OnMainThread
-           from images in Missing(look.Needs.Images, path => files.Resolve(path).Bind(files.Images.Read).Map(unit))
-           from luts in Missing(look.Needs.Luts, path => files.Resolve(path).Bind(files.Luts.Read).Map(unit))
+        => from readable in IO.lift(look.Readable)
+           let needs = look.Needs
+           let files = new StackRun(Some(doc), look.Effects).Files
+           from owners in needs.Owners.IsEmpty ? IO.pure(Seq<Guid>()) :
+               IO.lift(() => needs.Owners.Distinct().Filter(id => DarkroomWords.OwnerName(doc, id).IsNone).Strict()).OnMainThread
+           from images in Missing(needs.Images, path => files.Resolve(path).Bind(files.Images.Read).Map(unit))
+           from luts in Missing(needs.Luts, path => files.Resolve(path).Bind(files.Luts.Read).Map(unit))
            let absent = new EffectNeeds { Owners = owners, Images = images, Luts = luts }
-           from usable in absent == EffectNeeds.None ? Ready(doc, look).Map(_ => look.Effects) :
-               IO.lift(EffectChain.Validated(look.Effects.Effects.Map(effect => Available(effect, absent)), look.Effects.Unread))
+           from usable in IO.lift(absent == EffectNeeds.None ? Fin.Succ(look.Effects) :
+               EffectChain.Validated(look.Effects.Effects.Map(effect => Available(effect.Needs, absent) ? effect : effect with { On = false }), look.Effects.Unread))
            select (Look: (Look)(look with { Effects = usable }), Findings: toSeq((images + luts).Distinct(StringComparer.Ordinal).Select(Path.GetFileName)
                .OfType<string>()) + owners.Map(static id => id.ToString("D", CultureInfo.InvariantCulture)));
-
-    private static Effect Available(Effect effect, EffectNeeds absent)
-        => Available(effect.Needs, absent) ? effect : effect with { On = false };
 
     private static bool Available(EffectNeeds needed, EffectNeeds absent)
         => !needed.Owners.Exists(absent.Owners.Contains) && !needed.Images.Exists(absent.Images.Contains) && !needed.Luts.Exists(absent.Luts.Contains);
 
     private static IO<Seq<string>> Missing(Seq<string> paths, Func<string, IO<Unit>> read)
         => toSeq(paths.Distinct(StringComparer.Ordinal)).MapM(path => read(path).Map(static _ => Option<string>.None)
-                | @catch(static error => !error.IsCancellation, _ => IO.pure(Some(path))))
+                | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), _ => IO.pure(Some(path))))
             .Map(static rows => rows.Somes().Strict());
 
     public static IO<Unit> Apply(RhinoDoc doc, Look.Single look, Guid target, string commitName)
@@ -413,18 +408,14 @@ internal sealed record LookLibrary {
                     from latest in Listed(affected)
                     from planned in IO.lift(FilesToChange(baseline, latest.Filter(row => destinations.Exists(target => target.Tier == row.Tier)), serial, pending, changes))
                     from retired in IO.lift(returning.Traverse(move => Retired(latest, move)).As())
-                    from observed in latest.MapM(row => Retained(row.Place, row.Tier, row.Files, claimed.Ids, announce: true))
                     from applied in Publish(planned + retired.Somes())
                     select applied)
                 from committed in (WriteDocument(doc, serial, name, kept, changes, baseline)
                     | @catch(error => Serialized(Revert(staged, error)).Bind(IO.fail<bool>)))
                 select committed)
-                .Ensuring(when(!affected.IsEmpty,
-                    Serialized(Calls.Each(affected.Map(row => Recorded(row.Place, row.Tier, claimed.Ids, announce: true))).Map(unit))
-                        .Ensuring(MainLoop.Post(Announced) >> s_fileChanges.SwapIO(static revision => revision + 1).Map(unit))
-                        .IfFail(SessionFailure)).As())
+                .Ensuring(when(!affected.IsEmpty, Refreshed(affected, claimed.Ids, signal: true)).As())
             from changed in Changed(serial)
-            from echoed in when(written, Announced >> IO.lift(() => RhinoApp.WriteLine(name)).OnMainThread).As()
+            from echoed in when(written, IO.lift(() => RhinoApp.WriteLine(name)).OnMainThread).As()
             select unit).Uninterrupted;
 
     private static IO<Claims> Claim(Claims wanted)
@@ -555,94 +546,101 @@ internal sealed record LookLibrary {
 
     // --- [DOCUMENT PUBLICATION]
 
-    internal static IO<Unit> FollowSaves
-        => from channel in Scopes.Acquired(IO.lift(static () => Channel.CreateUnbounded<(FilePath Path, Seq<PendingMove> Moves)>()),
+    private closed record Publication(uint Serial) {
+        internal sealed record Saved(uint Serial, FilePath Path, Seq<PendingMove> Moves) : Publication(Serial);
+        internal sealed record Closed(uint Serial) : Publication(Serial);
+    }
+
+    internal static IO<Unit> Follow
+        => from channel in Scopes.Acquired(IO.lift(static () => Channel.CreateUnbounded<Publication>()),
                static saves => IO.lift(() => ignore(saves.Writer.TryComplete())))
            from saved in DocumentEvents.Saved.Choose(static save => save is {
                    Automatic: false, Selected: false, State: var state, Destination: SaveDestination.Document document,
                } && state == Some(WriteState.Succeeded) ? Some((save.Document, document.Path)) : None)
                .Subscribe(save => Some(s_moving.Value.Filter((key, _) => key.Document == save.Document).Values.ToSeq().Strict())
-                   .Filter(static moves => !moves.IsEmpty).Iter(moves => ignore(channel.Writer.TryWrite((save.Path, moves)))))
-           from closed in DocumentEvents.Closing.WithHeadless().Marks().Within(serial =>
-               s_moving.SwapIO(held => held.Filter((key, _) => key.Document != serial)).Map(unit))
+                   .Filter(static moves => !moves.IsEmpty).Iter(moves => ignore(channel.Writer.TryWrite(new Publication.Saved(save.Document, save.Path, moves)))))
+           from closed in DocumentEvents.Closing.WithHeadless().Marks().Subscribe(serial => ignore(channel.Writer.TryWrite(new Publication.Closed(serial))))
            from released in Scopes.Released(Calls.Each(Seq(
                s_moving.SwapIO(static _ => HashMap<(uint, Guid), PendingMove>()).Map(unit),
-               s_seen.SwapIO(static _ => HashMap<PresetTier.Stored, Seq<FileLook>>()).Map(unit),
-               s_notices.Exchange(static _ => []).Map(unit))).Map(unit))
-           from worker in Scopes.Forked(new Source<(FilePath Path, Seq<PendingMove> Moves)>(SourceT.lift<IO, (FilePath Path, Seq<PendingMove> Moves)>(channel))
-               .ReduceIO(unit, (_, save) => (AfterSave(save.Path, save.Moves) | @catch(static error => !error.IsCancellation, SessionFailure))
+               s_seen.SwapIO(static _ => HashMap<PresetTier.Stored, Seq<FileLook>>()).Map(unit))).Map(unit))
+           from watches in Scopes.Released(Scopes.Clear(s_watch))
+           from folders in IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1)))
+           from settings in DarkroomSettings.Stored.Changed(_ => folders.Post(unit))
+           from watching in Scopes.Forked(folders.Source.ReduceIO(unit, static (_, _) => WatchFolders.Map(static _ => Reduced.Continue(unit))))
+           from needed in folders.Post(unit)
+           from worker in Scopes.Forked(new Source<Publication>(SourceT.lift<IO, Publication>(channel))
+               .ReduceIO(unit, (_, notice) => (Published(notice) | @catch(static error => !error.IsCancellation, SessionFailure))
                    .Map(static _ => Reduced.Continue(unit))))
            select unit;
 
-    private static IO<Unit> AfterSave(FilePath path, Seq<PendingMove> candidates)
-        => from saved in new ArchiveHeader(path).Settings(settings => use(IO.lift(() => settings.RenderSettings))
-               .Bind(render => RenderSettingsSource.Dictionary(new RenderSettingsSource.Detached(render)).Load(s_document)).Bracket())
-           let persisted = saved.IfNone([])
-           from completed in Calls.Each(candidates.Filter(move => persisted.Exists(move.Target.Matches)).Map(FinishMove))
-           select unit;
+    private static IO<Unit> Published(Publication notice)
+        => notice switch {
+            Publication.Closed { Serial: var serial } => s_moving.SwapIO(held => held.Filter((key, _) => key.Document != serial)).Map(unit),
+            Publication.Saved save =>
+                from persisted in new ArchiveHeader(save.Path).Settings(settings => use(IO.lift(() => settings.RenderSettings))
+                    .Bind(render => RenderSettingsSource.Dictionary(new RenderSettingsSource.Detached(render)).Load(s_document)).Bracket())
+                from completed in Calls.Each(save.Moves.Filter(move => persisted.Exists(looks => looks.Exists(move.Target.Matches)))
+                    .Map(move => FinishMove(save.Serial, move)))
+                select unit,
+        };
 
-    private static IO<Unit> FinishMove(PendingMove move)
+    private static IO<Unit> FinishMove(uint serial, PendingMove move)
         => (from claimed in Claim(new Claims([move.Target.Id], [(move.Tier, move.Source.Look.Name)]))
-            from completed in Serialized(Delete(move.Tier, move.Source.Key, move.Source.Revision)
-                | @catch(static error => DataReason.NotFound.IsCauseOf(error), static _ => unitIO)
-                | @catch(static error => DataReason.Conflict.IsCauseOf(error), SessionFailure))
-            from refreshed in Serialized(Recorded(move.Source.Look.Place, move.Tier, claimed.Ids, announce: true)).Map(unit).IfFail(SessionFailure)
-            from removed in s_moving.SwapIO(held => held.Filter((_, active) => active != move))
-            from posted in MainLoop.Post(Announced)
-            from changed in s_fileChanges.SwapIO(static revision => revision + 1)
+            let key = (serial, move.Target.Id)
+            from pending in s_moving.ValueIO.Map(moves => moves.Find(key) == Some(move))
+            from retired in when(pending,
+                from completed in Serialized(Delete(move.Tier, move.Source.Key, move.Source.Revision)
+                    | @catch(static error => DataReason.NotFound.IsCauseOf(error), static _ => unitIO)
+                    | @catch(static error => DataReason.Conflict.IsCauseOf(error), SessionFailure))
+                from refreshed in Refreshed(Seq((move.Source.Look.Place, move.Tier)), claimed.Ids, signal: true)
+                from removed in s_moving.SwapIO(held => held.Remove(key))
+                select unit).As()
             select unit).Bracket();
 
     private static IO<Unit> SessionFailure(Error error) => IO.lift(() => Session.Failed(error));
 
     // --- [OBSERVATION]
 
-    private static HostEvent<Unit> Noticed(Atom<HashMap<PresetTier.Stored, Atom<bool>>> watching)
-        => new(nameof(LookLibrary), deliver =>
-            from scope in IO.env
-            let notify = IO.lift(() => deliver(unit))
-            let watched = Ref(Option<Owned<HashMap<PresetTier.Stored, Atom<bool>>>>.None)
-            let watch = Scopes.Replace(watched, Watching).Bind(holds => watching.SwapIO(_ => holds)).Map(unit)
-            from first in watch
-            from settings in DarkroomSettings.Stored.Changed(_ => (watch >> notify).Scoped(Some(scope)))
-            select unit);
+    private static IO<Unit> FolderChanged => s_fileChanges.SwapIO(static revision => revision + 1).Map(unit);
 
-    private static IO<HashMap<PresetTier.Stored, Atom<bool>>> Watching
-        => Tiers.Bind(tiers => tiers.MapM(row =>
+    private static IO<Unit> WatchFolders
+        => from tiers in Tiers
+           let current = s_watch.Value
+           from watched in when(!current.Exists(held => held.Value.Count == tiers.Count
+                   && tiers.ForAll(row => held.Value.Find(row.Tier).Exists(static live => live.Value))),
+               Scopes.Replace(s_watch, tiers.MapM(row =>
                 WatchingTier(row.Place, row.Tier).Map(live => Some((row.Tier, live)))
-                | @catch(static error => !error.IsCancellation, error => SessionFailure(error).Map(static _ => Option<(PresetTier.Stored, Atom<bool>)>.None))))
-            .Map(static rows => toHashMap(rows.Somes()));
+                | @catch(static error => !error.IsCancellation, static error => SessionFailure(error).Map(static _ => Option<(PresetTier.Stored, Atom<bool>)>.None))))
+                .Map(static rows => toHashMap(rows.Somes()))) >> FolderChanged).As()
+           select unit;
 
     private static IO<Atom<bool>> WatchingTier(LookPlace place, PresetTier.Stored tier)
         => (from store in Scopes.Acquired(tier.Address.Open(Now), static store => IO.liftVAsync(() => store.DisposeAsync().ToUnit()))
             from wanted in Scopes.Acquired(store.Run(ChangeNotice.Subscribe(tier.Collection)), static subscription => IO.liftVAsync(() => subscription.DisposeAsync().ToUnit()))
-            from started in Serialized(Observe(place, tier, announce: false))
+            from started in Serialized(Filed(place, tier).Bind(files => Retained(tier, files, [])))
             from live in atomIO(value: true)
             from watched in Scopes.Forked(wanted.Notices.ReduceIO(unit, (_, _) =>
-                (from changed in Serialized(Observe(place, tier, announce: true))
-                 from posted in when(changed, MainLoop.Post(Announced >> s_fileChanges.SwapIO(static revision => revision + 1).Map(unit))).As()
-                 select Reduced.Continue(unit))
-                | @catch(static error => !error.IsCancellation, error => SessionFailure(error).Map(static _ => Reduced.Continue(unit))))
+                Refreshed(Seq((place, tier)), []).Map(static _ => Reduced.Continue(unit)))
                 .Ensuring(live.SwapIO(static _ => false).Map(unit)))
             select live).BracketFail();
 
-    private static IO<(Seq<FileLook> Files, bool Changed)> Recorded(LookPlace place, PresetTier.Stored tier, HashSet<Guid> settled, bool announce = false)
-        => Filed(place, tier).Bind(files => Retained(place, tier, files, settled, announce));
+    private static IO<Unit> Refreshed(Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, HashSet<Guid> settled, bool signal = false)
+        => Serialized(tiers.MapM(tier =>
+                from before in IO.lift(() => s_seen.Value.Find(tier.Tier))
+                from current in Filed(tier.Place, tier.Tier)
+                from after in Retained(tier.Tier, current, settled)
+                select (tier.Place, Notices: before.Map(prior => Notices(
+                    prior.Filter(row => !settled.Contains(row.Look.Id)), after.Filter(row => !settled.Contains(row.Look.Id)))).IfNone([]))))
+            .Bind(rows => when(signal || rows.Exists(static row => !row.Notices.IsEmpty), MainLoop.Post(
+                IO.lift(() => rows.Iter(row => WriteNotices(LocalText.Culture, row.Place, row.Notices))) >> FolderChanged)).As())
+            .IfFail(error => SessionFailure(error) >> when(signal, MainLoop.Post(FolderChanged)).As());
 
-    private static IO<bool> Observe(LookPlace place, PresetTier.Stored tier, bool announce)
-        => Recorded(place, tier, [], announce).Map(static view => view.Changed);
-
-    private static IO<(Seq<FileLook> Files, bool Changed)> Retained(
-        LookPlace place, PresetTier.Stored tier, Seq<FileLook> current, HashSet<Guid> settled, bool announce)
+    private static IO<Seq<FileLook>> Retained(PresetTier.Stored tier, Seq<FileLook> current, HashSet<Guid> settled)
         => from writing in IO.lift(() => s_writing.Value.Ids.Except(settled))
-           from before in s_seen.ValueIO
-           let prior = before.Find(tier).IfNone([])
            let visible = writing.IsEmpty ? current : toSeq((current.Filter(row => !writing.Contains(row.Look.Id))
-               + prior.Filter(row => writing.Contains(row.Look.Id))).OrderBy(static row => row.Key, StringComparer.Ordinal)).Strict()
-           let changes = announce && before.ContainsKey(tier)
-               ? Notices(prior.Filter(row => !settled.Contains(row.Look.Id)), visible.Filter(row => !settled.Contains(row.Look.Id))) : []
+               + s_seen.Value.Find(tier).IfNone([]).Filter(row => writing.Contains(row.Look.Id))).OrderBy(static row => row.Key, StringComparer.Ordinal)).Strict()
            from tracked in s_seen.SwapIO(held => held.AddOrUpdate(tier, visible))
-           from queued in when(!changes.IsEmpty, s_notices.Exchange(held => held.Add((place, changes))).Map(unit)).As()
-           select (visible, !changes.IsEmpty);
+           select visible;
 
     private static Seq<(string Message, string Name)> Notices(Seq<FileLook> prior, Seq<FileLook> current)
         => Notices(toHashMap(prior.Map(static row => (row.Look.Id, row))), toHashMap(current.Map(static row => (row.Look.Id, row))), prior, current);
@@ -656,14 +654,8 @@ internal sealed record LookLibrary {
                         ? "Notice.Look.ExternalRen" : "Notice.Look.ExternalUpd", row.Look.Name)),
                 None: () => Some(("Notice.Look.ExternalAdd", row.Look.Name))))).Strict();
 
-    private static IO<Unit> Announced
-        => (from rows in s_notices.Exchange(static _ => [])
-            from culture in IO.lift(static () => LocalText.Culture)
-            from printed in IO.lift(() => rows.Iter(row => WriteNotices(culture, DarkroomWords.Place(row.Place, culture), row.Changes)))
-            select unit).OnMainThread;
-
-    private static Unit WriteNotices(CultureInfo culture, string location, Seq<(string Message, string Name)> notices)
-        => notices.Iter(notice => RhinoApp.WriteLine(DarkroomWords.Write(culture, notice.Message, ("name", notice.Name), ("place", location))));
+    private static Unit WriteNotices(CultureInfo culture, LookPlace place, Seq<(string Message, string Name)> notices)
+        => notices.Iter(notice => RhinoApp.WriteLine(DarkroomWords.Write(culture, notice.Message, ("name", notice.Name), ("place", DarkroomWords.Place(place, culture)))));
 
     private static IO<T> Serialized<T>(IO<T> work)
         => IO.liftVAsync(static scope => s_gate.Writer.WriteAsync(unit, scope.Token).ToUnit())

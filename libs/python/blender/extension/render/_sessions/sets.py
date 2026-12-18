@@ -1,7 +1,7 @@
 """Render sets, commands, menus, settings, and conversion between copied scenes and view layers."""
 
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager, ExitStack, nullcontext
 from functools import cached_property, partial
 from itertools import starmap
 from types import MappingProxyType
@@ -19,7 +19,7 @@ from ...commands.invocations import Popup, Suppressible
 from ...commands.operators import Answer, BoundBody, Call, confirmed, Done, Empty, Operator, PopupKind, PopupTarget, Unchanged
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Registrable
+from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Registrable, Resource
 from ...data.rna.descriptors import Descriptor, written
 from ...data.rna.paths import parsed_path, rooted
 from ...data.rna.properties import enum_choices
@@ -213,22 +213,27 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         return Section(
             key=self.key,
             header=(Opens(target=PopupTarget(menu_key(self.capture.preset), PopupKind.MENU), keywords={"text": ""}, icon=Some("PRESET")),),
-            rows=(Layout(builder=Some(lambda identity: self.bound(identity).map(self.rows)), prerequisites=(self,)),),
+            rows=(Layout(builder=Some(lambda identity: self.controls[identity].map(lambda built: built[1])), prerequisites=(self,)),),
         )
 
     # --- [REGISTRATION]
 
+    @cached_property
+    def controls(self) -> Resource[Outcome[tuple[Members, tuple[RowContent, ...]]]]:
+        """Holds the same bound controls during registration and drawing."""
+        return Resource(made=lambda identity: nullcontext(self.bound(identity).map(lambda members: (members, self.rows(members)))), prerequisites=(self.record, self.scenes, self.layers))
+
     @property
     def prerequisites(self) -> tuple[Registrable, ...]:
-        """Set, scene, and layer stores binding reads."""
-        return self.record, self.scenes, self.layers
+        """Bound controls over the set, scene, and layer stores."""
+        return (self.controls,)
 
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Outcome[Acquisitions]]:
         """Holds deferred edit transfer while registered, with the commands, the rows the section draws, and the preset menus over the extension's members."""
         with ExitStack() as stack:
 
-            def acquired(members: Members) -> Acquisitions:
+            def acquired(members: Members, rows: tuple[RowContent, ...]) -> Acquisitions:
                 deferred = stack.enter_context(identity.scheduler.deferred(partial(propagated, members)))
 
                 def edited(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
@@ -248,7 +253,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     SETTING_LOCKS.operator,
                     *self.commands.values(),
                     *self.syncs,
-                    Layout(rows=self.rows(members)),
+                    Layout(rows=rows),
                     PresetMenu(source=listing),
                     DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.Scene,), edited)),
                     Menu(
@@ -274,7 +279,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                     ),
                 )
 
-            yield self.bound(identity).map(acquired)
+            yield self.controls[identity].map(lambda built: acquired(*built))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -283,6 +283,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     [JsonIgnore]
     public Option<RingSection> Section => Ring.Map(SectionOf);
 
+    internal Seq<System.Numerics.Complex> OpeningRoof => Section.Map(static section => section.Roof).IfNone(() => Shape.Profile.Line.Sampled());
+
     private RingSection SectionOf(ArchRing ring)
         => s_sections.GetOrAdd((Shape, ring.Facing(), Length), static key => {
             double scale = 1d / key.Span;
@@ -486,6 +488,8 @@ internal sealed record ArchDraft(ArchSpan Span, Func<Arch, Arch> Dressed, Option
     public bool Faces(ArchSpan span) => Eye.ForAll(eye => span.Normal * eye <= 0d);
 }
 
+internal sealed record ProfileMenu(ArchFamily Family, Option<Guid> Viewport = default, int Row = 0);
+
 internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arch Placed) {
     public ArchState(Arch arch, Seq<Arch> beside, double metres) : this(arch, beside, metres, arch) { }
 
@@ -495,9 +499,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     [Display(Name = "Thrust line")]
     public bool Thrust { get; init; }
-    public Option<ArchFamily> Relatives { get; init; }
-    public int MenuRow { get; init; }
-    public Option<Guid> MenuViewport { get; init; }
+    public Option<ProfileMenu> Menu { get; init; }
     public Option<(Guid Owner, ArchFamily Family)> Primary { get; init; }
     public ArchIncrements Increments { get; init; } = ArchIncrements.Current;
 
@@ -514,7 +516,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
     public ArchType Type => Arch.Shape.Type;
     public ArchCrown Crown => Arch.Shape.Crown;
     public int Lobes => Arch.Shape.Lobes;
-    public ArchFamily Family => Relatives.IfNone(Arch.Shape.Type.Family);
+    public ArchFamily Family => Menu.Map(static menu => menu.Family).IfNone(Arch.Shape.Type.Family);
 
     public double Metre => 1d / Metres;
 
@@ -530,7 +532,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     // --- [CHANGES]
 
-    public ArchState With(Arch arch) => this with { Arch = arch, Relatives = None };
+    public ArchState With(Arch arch) => this with { Arch = arch, Menu = None };
 
     public Fin<ArchState> Fitted(Arch arch)
         => (arch.Row.Rail.IsSome && (arch.Length, arch.Pier) != (Span, Pier) ? arch.Rowed(arch.Row) : Fin.Succ(arch))
@@ -586,14 +588,14 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
                       from changed in pinned.SwapIO(current => visible ? current.AddRange(ids) : current.RemoveRange(ids))
                       select unit);
         return StateSource.Join(
-            StateSource.Join(arches, thrust, StateSource.Held((Family: Option<ArchFamily>.None, Row: 0, Viewport: Option<Guid>.None)),
+            StateSource.Join(arches, thrust, StateSource.Held(Option<ProfileMenu>.None),
                 static (owned, shown, menu) => (Owned: owned, Thrust: shown, Menu: menu), static held => held),
             new StateReading<(Seq<Arch> All, double Metres, Option<(Guid Owner, ArchFamily Family)> Primary)>(Read(doc), nearby.Feed),
             (one, read) => new ArchState(one.Owned.State, Nearest(one.Owned.State, read.All), read.Metres) {
-                Owner = one.Owned.Owner, Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Menu.Family, MenuRow = one.Menu.Row, MenuViewport = one.Menu.Viewport,
+                Owner = one.Owned.Owner, Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Menu = one.Menu,
                 Primary = read.Primary, Increments = ArchIncrements.Current,
             },
-            static state => ((state.Owner, state.Arch), state.Thrust, (state.Relatives, state.MenuRow, state.MenuViewport)));
+            static state => ((state.Owner, state.Arch), state.Thrust, state.Menu));
     }
 
     public static Seq<Arch> Nearest(Arch arch, Seq<Arch> all) {
@@ -632,11 +634,11 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     public static IO<(Seq<Arch> All, double Metres, Option<(Guid Owner, ArchFamily Family)> Primary)> Read(RhinoDoc doc, bool includeSelected = false)
         => (from view in IO.lift(() => Optional(doc.Views.ActiveView))
+           from viewport in view.Traverse(active => Scopes.Acquired(Calls.Of(() => active.ActiveViewport))).As()
            from all in Index(doc).Value.Match(
                Some: rows => IO.lift(() => toSeq(rows.AsIterable()).Choose(row => Optional(doc.Objects.FindId(row.Key))
                    .Filter(static found => !found.IsDeleted && !Arch.Definition.IsDetached(found)).Map(found => (Object: found, Arch: row.Value))).Strict()),
                None: () => Arch.Found(doc))
-           let viewport = view.Map(static active => active.ActiveViewport)
            let selected = all.Filter(static row => row.Object.IsSelected(checkSubObjects: false) is not 0)
            let neighbours = all.Filter(row => (includeSelected || row.Object.IsSelected(checkSubObjects: false) is 0)
                && viewport.ForAll(seen => seen.IsVisible(row.Object.Geometry.GetBoundingBox(accurate: false))
@@ -644,7 +646,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
            select (
                All: neighbours.Map(row => WallOpening.Current(doc, row.Object.Id, row.Arch)).Strict(),
                Metres: LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters),
-               Primary: selected.Head.Map(static row => (row.Object.Id, row.Arch.Shape.Type.Family)))).OnMainThread;
+               Primary: selected.Head.Map(static row => (row.Object.Id, row.Arch.Shape.Type.Family)))).Bracket().OnMainThread;
 
 }
 

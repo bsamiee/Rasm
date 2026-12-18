@@ -1,4 +1,3 @@
-using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -125,12 +124,10 @@ public class ComponentSolveBenchmarks {
     public void Verify()
         => RhinoBenchHost.CloseSession(ref _scope,
             from last in IO.lift(() => _last ?? throw new InvalidOperationException("Grasshopper produced no measured solution."))
-            from duration in Validated(DigestValidator.Required(_case).Component, last.Load, last.Report)
-            from written in IO.lift(() => Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"Grasshopper last solve ({Dispatch}, {Items} items, {Branches} branches): {duration.TotalMilliseconds:F3} ms component, {last.Report.Age.TotalMilliseconds - duration.TotalMilliseconds:F3} ms remaining")))
+            from verified in Validated(DigestValidator.Required(_case).Component, last.Load, last.Report)
             select unit);
 
-    private IO<TimeSpan> Validated(ModularComponent component, LoadCase load, SolutionReport report)
+    private IO<Unit> Validated(ModularComponent component, LoadCase load, SolutionReport report)
         => IO.lift(environment => {
             _ = report.Valid.ThrowIfFail();
             SolutionData data = DigestValidator.Required(component.State.Data);
@@ -147,7 +144,7 @@ public class ComponentSolveBenchmarks {
                     && tree.AllTwigs.All(twig => twig.LeafCount == Items / Branches));
                 DigestValidator.Require($"{port.Item.Name} matched the current load", tree.NonNullItems.SequenceEqual(load.Expected.Select(port.Item.Read)));
             });
-            return data.Duration;
+            return unit;
         }).OnMainThread;
 
     private Tree<double> TreeOf(ImmutableArray<StructuralBay> bays, Func<StructuralBay, double> select)

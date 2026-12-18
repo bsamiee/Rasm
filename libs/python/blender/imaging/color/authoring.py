@@ -162,9 +162,7 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
                 *((path.parent / folder, stage / folder) for path, source in zip(self.sources, configs, strict=True) for folder in source.getSearchPaths()),
             )
             return tuple(
-                pair
-                for source, target in folders
-                for pair in (((entry, target / entry.name) for entry in source.iterdir() if entry.name != name) if target == stage else ((source, target),))
+                pair for source, target in folders for pair in (((entry, target / entry.name) for entry in source.iterdir() if entry.name != name) if target == stage else ((source, target),))
             )
 
         return joined(
@@ -218,7 +216,7 @@ def collect_interop_ids(*configs: PyOpenColorIO.Config) -> dict[str, str]:
 def restore_interop_ids(config: PyOpenColorIO.Config, interop_ids: dict[str, str]) -> None:
     """Restores any missing `interop_id` metadata on merged colorspaces in `config`."""
     for space in config.getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL):
-        if not space.getInteropID() and (identifier := interop_ids.get(space.getName())):
+        if not space.getInteropID() and (identifier := interop_ids.get(space.getName())) is not None:
             updated = copy.deepcopy(space)
             updated.setInteropID(identifier)
             config.addColorSpace(updated)

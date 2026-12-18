@@ -1,6 +1,8 @@
 #pragma once
 
-#include <algorithm>
+#include <opennurbs.h>
+#include <rhinoSdkViewport.h>
+
 #include <array>
 #include <cmath>
 #include <optional>
@@ -39,10 +41,12 @@ struct Top_view {
 
     auto bind(CRhinoViewport& viewport) const -> bool {
         const auto camera = projection();
-        const bool installed = camera && viewport.SetVP(*camera, BOOL32{false}, BOOL32{false});
         const auto [width, height] = port;
-        std::ranges::for_each(installed ? std::optional<CRhinoViewport&>{viewport} : std::nullopt, [&](CRhinoViewport& held) { held.SetScreenSize(width, height, true); });
-        return installed && viewport.VP().IsValid();
+        const auto size = [&] {
+            viewport.SetScreenSize(width, height, true);
+            return viewport.VP().IsValid();
+        };
+        return camera && viewport.SetVP(*camera, BOOL32{false}, BOOL32{false}) && size();
     }
 };
 

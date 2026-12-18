@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
 

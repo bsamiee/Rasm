@@ -5,21 +5,31 @@ namespace Rasm.Imaging.Color;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ColorMetadata(
-    ColorEncoding Encoding,
-    AlphaMode Alpha = AlphaMode.Premultiplied,
-    float EdrHeadroom = 1f,
-    Option<float> ContentAverageLightLevel = default,
-    Option<float> MasteringPeakNits = default) {
+public sealed record ColorMetadata {
+    private ColorMetadata(ColorEncoding encoding, AlphaMode alpha = AlphaMode.Premultiplied, float edrHeadroom = 1f,
+        Option<float> contentAverageLightLevel = default, Option<float> masteringPeakNits = default)
+        => (Encoding, Alpha, EdrHeadroom, ContentAverageLightLevel, MasteringPeakNits)
+            = (encoding, alpha, edrHeadroom, contentAverageLightLevel, masteringPeakNits);
+
+    public ColorEncoding Encoding { get; }
+    public AlphaMode Alpha { get; }
+    public float EdrHeadroom { get; }
+    public Option<float> ContentAverageLightLevel { get; }
+    public Option<float> MasteringPeakNits { get; }
+
     public static ColorMetadata LinearSrgb { get; } = new(new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
     public static ColorMetadata Srgb { get; } = new(ColorEncoding.Srgb, AlphaMode.Straight);
     public static ColorMetadata LinearDisplayP3 { get; } = new(new ColorEncoding(Gamut.DisplayP3, new Transfer.Linear()));
     public static ColorMetadata DisplayP3 { get; } = new(new ColorEncoding(Gamut.DisplayP3, Transfer.Gamma.Srgb), AlphaMode.Straight);
     public static ColorMetadata LinearRec2020 { get; } = new(new ColorEncoding(Gamut.Rec2020, new Transfer.Linear()));
     public static ColorMetadata Acescg { get; } = new(new ColorEncoding(Gamut.Acescg, new Transfer.Linear()));
-    public static ColorMetadata HdrPq { get; } = new(new ColorEncoding(Gamut.Rec2020, Transfer.Pq.High), AlphaMode.Premultiplied, EdrHeadroom: 10f, MasteringPeakNits: Some(1000f));
-    public static ColorMetadata HdrHlg { get; } = new(new ColorEncoding(Gamut.Rec2020, Transfer.Hlg.High), AlphaMode.Premultiplied, EdrHeadroom: 5f, MasteringPeakNits: Some(1000f));
+    public static ColorMetadata HdrPq { get; } = High(Transfer.Pq.High);
+    public static ColorMetadata HdrHlg { get; } = High(Transfer.Hlg.High);
     public static ColorMetadata Data { get; } = new(new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()), AlphaMode.None);
+
+    private static ColorMetadata High(Transfer transfer)
+        => new(new ColorEncoding(Gamut.Rec2020, transfer), edrHeadroom: (float)(transfer.Range.MaxLuminance / transfer.Range.WhiteLuminance),
+            masteringPeakNits: Some((float)transfer.Range.MaxLuminance));
 
     public static Fin<ColorMetadata> Validated(
         ColorEncoding encoding,

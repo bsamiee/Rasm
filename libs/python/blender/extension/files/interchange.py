@@ -15,7 +15,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, files_copied, Outcome, paired, Reason, label
+from rasm.records import accumulated, Fault, files_copied, label, Outcome, paired, Reason
 
 from ..commands.operators import called, Operation, Operator, Setting
 from ..data.ids.ownership import retained, tracked
@@ -203,10 +203,7 @@ def reconciled_importer(collection: bpy.types.Collection, importer: CollectionIm
     def configured_item(item: bpy.types.CollectionImport) -> Outcome[bpy.types.CollectionImport]:
         writes = assigned(item, {("filepath",): importer.path})
         props = (
-            option
-            .of_optional(item.import_properties)
-            .map(lambda properties: assigned(properties, {(key,): value for key, value in importer.values.items()}))
-            .default_value(Ok(None))
+            option.of_optional(item.import_properties).map(lambda properties: assigned(properties, {(key,): value for key, value in importer.values.items()})).default_value(Ok(None))
             if importer.values
             else Ok(None)
         )

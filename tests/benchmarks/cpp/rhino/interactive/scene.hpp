@@ -8,10 +8,8 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <numeric>
-#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -19,7 +17,6 @@
 
 #include "bench/deterministic_lcg.hpp"
 #include "bench/oracle.hpp"
-#include "rhino/geometry_kernel.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/library_session.hpp"
@@ -193,31 +190,31 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
 }
 
 inline auto with_registered_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino_session*, rhino_handle> auto work) -> void {
-    const auto session = open_session(state);
-    const auto spec = fixture.spec();
-    std::ranges::for_each(session, [&](const auto& opened) {
-        auto* const held = opened.held.get();
-        const auto registered = test::Display_list_registration::add(held, spec);
-        verify_oracle(state, rhino_status_done, registered ? rhino_status_done : registered.error());
-        std::ranges::for_each(registered ? std::optional<const test::Display_list_registration&>{*registered} : std::nullopt, [&](const test::Display_list_registration& list) {
-            work(held, list.handle());
-            const auto released = rhino_release(held, list.handle());
-            verify_oracle(state, released == rhino_status_done && list.await_release() == 1U, "display-list registration was not released exactly once");
+    with_geometry_kernel(state, [&] {
+        with_session(state, [&](const auto& session) {
+            const auto registered = test::Display_list_registration::add(session, fixture.spec());
+            verify_oracle(state, rhino_status_done, registered ? rhino_status_done : registered.error());
+            const auto exercise = [&] {
+                const auto handle = registered->handle();
+                work(session.get(), handle);
+                const auto released = rhino_release(session.get(), handle);
+                verify_oracle(state, released == rhino_status_done && registered->await_release() == 1U, "display-list registration was not released exactly once");
+            };
+            registered ? exercise() : void();
         });
     });
 }
 
 inline auto with_scene_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino::interactive::scene::List&> auto work) -> void {
-    const test::Geometry_kernel kernel;
-    const rhino_display_callbacks callbacks{
-        .on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr
-    };
-    constexpr unsigned first_pool = 1U;
-    constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
-    const auto scene = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
-    const auto list = add_list(*scene, fixture.spec(), callbacks, rhino::interactive::scene::Clock::time_point{}).and_then([&](rhino_handle handle) { return scene->lists.find(handle); });
-    verify_oracle(state, list.has_value(), "Rhino refused the native display list");
-    std::ranges::for_each(list ? std::optional<rhino::interactive::scene::List&>{*list->get()} : std::nullopt, std::ref(work));
+    with_geometry_kernel(state, [&] {
+        const rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
+        constexpr unsigned first_pool = 1U;
+        constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
+        const auto scene = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
+        const auto list = add_list(*scene, fixture.spec(), callbacks, rhino::interactive::scene::Clock::time_point{}).and_then([&](rhino_handle handle) { return scene->lists.find(handle); });
+        verify_oracle(state, list.has_value(), "Rhino refused the native display list");
+        list ? work(*list->get()) : void();
+    });
 }
 
 auto display_list_define(benchmark::State& state) -> void;

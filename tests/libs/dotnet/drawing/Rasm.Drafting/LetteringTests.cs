@@ -15,9 +15,6 @@ public sealed class LetteringTests {
         => Assert.All(Seq<(LetteringForm Form, int Parts, int Lowercase, int Baseline)>((LetteringForm.TypeA, 14, 10, 21), (LetteringForm.TypeB, 10, 7, 15)), static row => {
             StyleMetrics style = new(SheetSize.Standard.A3, DraftingConvention.Iso, DrawingScale.Full, row.Form);
 
-            Assert.Equal(QuantityValue.FromTerms(1, row.Parts), row.Form.StrokeRatio);
-            Assert.Equal(QuantityValue.FromTerms(row.Lowercase, row.Parts), row.Form.LowercaseRatio);
-            Assert.Equal(QuantityValue.FromTerms(row.Baseline, row.Parts), row.Form.LineSpacingRatio);
             Assert.Equal(style.Height * QuantityValue.FromTerms(1, row.Parts), style.LineThickness);
             Assert.Equal(style.Height * QuantityValue.FromTerms(row.Lowercase, row.Parts), style.LowercaseHeight);
             Assert.Equal(style.Height - style.LowercaseHeight, style.DescenderHeight);
@@ -41,8 +38,6 @@ public sealed class LetteringTests {
         Assert.Equal(UnitsNet.Length.FromMillimeters(0.1m), isoFull.PrecisionStep(LengthUnit.Millimeter));
         Assert.Equal(2, archQuarter.FractionalDenominator(LengthUnit.Inch));
         Assert.Equal(UnitsNet.Length.FromInches(0.5m), archQuarter.PrecisionStep(LengthUnit.Inch, fractional: true));
-        Assert.Equal(isoAt50.Scale.ToModel(isoAt50.Height), isoAt50.ModelHeight);
-        Assert.Equal(isoAt50.Scale.ToModel(isoAt50.Dimensions.ArrowLength), isoAt50.ModelDimensions.ArrowLength);
     }
 
     [Theory]

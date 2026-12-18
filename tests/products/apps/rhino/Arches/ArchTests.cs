@@ -119,7 +119,7 @@ public sealed class ArchTests {
                 Stones = true,
                 Plane = ArchPlane.CPlane,
                 Metres = conversion,
-                Ground = Some(new ArchGround(pick,
+                Site = new PlacementSite.Springing(new ArchGround(pick,
                     new ViewFrame(new ViewportTarget.Active(), Plane.WorldYZ) { Direction = -Vector3d.XAxis }, None)),
             };
             Arch placed = ArchGuides.BothFeet.Written(placing.Begun.ThrowIfFail(), metres).ThrowIfFail().Arch;
@@ -159,8 +159,10 @@ public sealed class ArchTests {
 
     [Fact]
     public void FacingTakesThePickedPlaneEvenInTopViewAndPointsTheStonesAwayFromTheEye() {
-        ArchGround ground = new(Point3d.Origin, Plane.WorldXY, new Vector3d(-1d, 0d, -4d)) { Face = new Plane(Point3d.Origin, -Vector3d.YAxis, Vector3d.ZAxis) };
-        Placing placing = Placing.First(ArchFamily.Circular) with { Ground = ground, Stones = true };
+        Plane face = new(Point3d.Origin, -Vector3d.YAxis, Vector3d.ZAxis);
+        ViewFrame view = new(new ViewportTarget.Active(), Plane.WorldXY) { Direction = new Vector3d(-1d, 0d, -4d) };
+        ArchGround ground = new(Point3d.Origin, view, new FaceHit(new ArchSolidObject(), ComponentIndex.Unset, face) { Plane = face });
+        Placing placing = Placing.First(ArchFamily.Circular) with { Site = new PlacementSite.Springing(ground), Stones = true };
         Arch arch = ArchGuides.Span.Written(placing.Begun.ThrowIfFail(), 4d).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(0d, 4d, 0d), arch.Span.End, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(0d, 2d, 2d), arch.Top, ModelGrid.Model.Absolute);
@@ -183,7 +185,8 @@ public sealed class ArchTests {
             Ring = new ArchRing(700d, 2500d) { Joint = 12d, Foot = 980d, Count = 7 },
         };
         Placing again = first.Remembered(prior) with {
-            Ground = Some(new ArchGround(Point3d.Origin, new ViewFrame(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis }, None)),
+            Site = new PlacementSite.Springing(new ArchGround(Point3d.Origin,
+                new ViewFrame(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis }, None)),
             Metres = 1d,
         };
         ArchRing stone = ArchGuides.Span.Written(again.Begun.ThrowIfFail(), 8d).ThrowIfFail().Stone;

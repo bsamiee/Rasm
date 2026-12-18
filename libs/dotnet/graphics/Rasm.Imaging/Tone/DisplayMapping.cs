@@ -84,7 +84,7 @@ public closed record DisplayMapping {
 
     private static Func<Vector4, Vector4> PositionSignal(Coordinates coordinates, PixelFrame frame) {
         bool Valid(Vector4 sample) => Finite(sample.AsVector3()) && (!coordinates.UseAlpha || sample.W > 0f);
-        (double Low, double High)[] ranges = coordinates.Interval.Match(
+        (double Low, double High)[] ranges = coordinates.Interval.Match<(double Low, double High)[]>(
             Some: static held => [.. Enumerable.Range(0, 3).Select(axis => ((double)held.Low[axis], (double)held.High[axis]))],
             None: () => {
                 Vector3[] valid = [.. Samples(frame).Where(Valid).Select(static sample => sample.AsVector3())];
@@ -142,7 +142,7 @@ public closed record DisplayMapping {
                 return Enumerable.Range(0, grid.Height).SelectMany(row => Enumerable.Range(0, grid.Width).Select(column =>
                     frame.View.Span[top + At(row, grid.Height, visible.Height), left + At(column, grid.Width, visible.Width)]));
             },
-            Fail: static _ => Enumerable.Empty<Vector4>());
+            Fail: static _ => []);
     }
 
     private static int At(int index, int count, int size) => (int)((2L * index + 1L) * size / (2L * count));

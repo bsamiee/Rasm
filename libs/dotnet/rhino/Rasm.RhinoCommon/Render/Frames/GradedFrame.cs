@@ -306,8 +306,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            select combined.Converted(linear, target);
 
     public IO<TextureLease> Shown(RenderChannel channel, PixelExtent size, MTLPixelFormat format = MTLPixelFormat.RGBA16Float,
-        Option<ColorEncoding> output = default)
-        => Targeted(Pictured(channel, size, output), size, [], Leased(size, format), None).Map(static run => run.Picture);
+        Option<ColorEncoding> output = default, Option<Rectangle> crop = default)
+        => Targeted(Pictured(channel, crop.IsSome ? Extent : size, output), size, [], Leased(size, format), crop).Map(static run => run.Picture);
 
     internal IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(StackRun run, Option<PixelExtent> size)
         => Stable(from source in _source.ValueIO

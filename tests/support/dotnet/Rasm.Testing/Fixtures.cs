@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Runtime.CompilerServices;
 using Xunit;
 using Xunit.Sdk;
@@ -9,7 +8,6 @@ namespace Rasm.Testing;
 public sealed record Fixture<T>(T Value, Func<TestResult, IO<Unit>> Settle);
 
 public sealed class Fixtures : INotifyTestLifecycleAsync {
-    private static readonly SearchValues<char> s_invalidFileNameCharacters = SearchValues.Create(Path.GetInvalidFileNameChars());
     private readonly ConditionalWeakTable<ITest, Scope> _scopes = [];
 
     public ValueTask OnTestStartingAsync(IXunitTest test) {
@@ -43,6 +41,7 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
                 } catch (Exception failure) {
                     throw new InvalidOperationException($"{typeof(T).Name} fixture opened after its test finished and could not be released", failure);
                 }
+
                 throw new InvalidOperationException($"{typeof(T).Name} fixture opened after its test finished");
             },
             None: () => cancellation.IsCancellationRequested ? ValueTask.FromCanceled<T>(cancellation) : ValueTask.FromResult(opened.Value)).ConfigureAwait(false);
@@ -77,26 +76,29 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
                 .RunAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
-    public static ValueTask<Fixture<DirectoryInfo>> Folder(CancellationToken cancellation) {
-        cancellation.ThrowIfCancellationRequested();
-        TemporaryFolder folder = new();
-        return ValueTask.FromResult(new Fixture<DirectoryInfo>(folder.Root, _ => IO.lift(folder.Dispose)));
-    }
+    public static IO<Fixture<DirectoryInfo>> Folder { get; } = IO.lift(static env => {
+        env.Token.ThrowIfCancellationRequested();
+        (string path, Action release) = TemporaryFolder.Created();
+        return new Fixture<DirectoryInfo>(new DirectoryInfo(path), _ => IO.lift(release));
+    });
 
-    public async ValueTask<string> PathAsync(string fileName) {
-        ArgumentException.ThrowIfNullOrEmpty(fileName);
-        if (fileName is "." or ".." || fileName.AsSpan().ContainsAny(s_invalidFileNameCharacters)
-            || (OperatingSystem.IsWindows() && fileName[^1] is ' ' or '.'))
-            throw new ArgumentException("A single file name is required.", nameof(fileName));
+    public ValueTask<string> PathAsync(string fileName) {
+        return fileName switch {
+            null => ValueTask.FromException<string>(new ArgumentNullException(nameof(fileName))),
+            var valid when valid is not ("" or [.., ' ' or '.']) && !TemporaryFolder.HasReservedCharacters(valid)
+                => JoinAsync(valid),
+            _ => ValueTask.FromException<string>(new ArgumentException("A single file name is required.", nameof(fileName))),
+        };
 
-        return Path.Join((await TakeAsync(Folder).ConfigureAwait(false)).FullName, fileName);
+        async ValueTask<string> JoinAsync(string valid)
+            => Path.Join((await TakeAsync(Folder).ConfigureAwait(false)).FullName, valid);
     }
 
     public static Task<T[]> TogetherAsync<T>(params Func<Task<T>>[] actions) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<T[]> results = Task.WhenAll(actions.Select(async action => {
-            await start.Task.ConfigureAwait(false);
+            await start.Task.WaitAsync(cancellation).ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
             return await action().ConfigureAwait(false);
         }));

@@ -103,19 +103,16 @@ internal static class GuideDrawing {
                     Style = style with { Extent = Some<Scalar>(2.6d), Width = Some<Scalar>(1.4d), Opacity = Some<Scalar>(side > 0d ? 1d : 0.5d) },
                 }
                 + (side > 0d ? mark.Caption.Map(caption => (Widget)Label(caption, At(at), LabelPlace.Beside)).IfNone(Widget.Empty) : Widget.Empty),
-            Mark.Measure measure => Measured(arch, measure, style, side),
+            Mark.Measure measure when (measure.To - measure.From) is var direction && direction.Magnitude is > 0.004d and var length
+                => Measured(arch, measure, style, side, direction / length, length),
+            Mark.Measure => Widget.Empty,
             Mark.Angle angle => Opened(arch, angle, style, side),
         };
     }
 
-    private static Widget Measured(Arch arch, Mark.Measure mark, WidgetStyle style, double side) {
-        Complex direction = mark.To - mark.From;
-        double length = Complex.Abs(direction);
-        if (length <= 0.004d)
-            return Widget.Empty;
-
+    private static Widget Measured(Arch arch, Mark.Measure mark, WidgetStyle style, double side, Complex direction, double length) {
         WidgetPart start = WidgetPart.Anchored(arch.At(SettingOut.Reflect(mark.From, side)));
-        Complex normal = Complex.ImaginaryOne * direction / length;
+        Complex normal = Complex.ImaginaryOne * direction;
         double across = mark.Away < 0d ? normal.Imaginary : normal.Real;
         Complex tick = SettingOut.Reflect(double.CopySign(1d, across) * normal, side);
         Complex shift = mark.Away * tick;
@@ -230,7 +227,7 @@ internal static class GuideDrawing {
     }
 
     public static Widget Opening(Arch arch) => new(arch.Stood.Map(bay => {
-        Seq<Complex> roof = WallFit.Roof(bay);
+        Seq<Complex> roof = bay.OpeningRoof;
         double floor = -bay.Stilt / bay.Length;
         Seq<ScalarPoint> outline = roof.Add(new Complex(roof[^1].Real, floor)).Add(new Complex(roof[0].Real, floor))
             .Map(at => (ScalarPoint)bay.At(at)).Strict();

@@ -384,7 +384,7 @@ def spawned(argv: tuple[str, ...], *, detached: bool = False, owned: bool = Fals
     Returns:
         Ok(process handle for `poll`), `FAILED` fault for a refused launch.
     """
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if detached and hasattr(subprocess, "CREATE_NEW_PROCESS_GROUP") and hasattr(subprocess, "DETACHED_PROCESS") else 0
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS if detached and sys.platform == "win32" else 0
     environment = os.environ.copy()
     propagate.inject(environment, setter=EnvironmentSetter())
 

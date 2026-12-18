@@ -478,7 +478,7 @@ internal static class FileRows {
                     Conversions.Present(room.View.OutputProof.IsSome && Inspectable(room, proof.Print), Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.Open"),
                         held => Open(held, proof.Print.Destination, Some(proof.Plan.Key)))), Some(proof.Plan.Key))
                     .Cons(focused.Map(layer => Seq<Row<DarkroomState>>(PlannedFocus(room, proof.Plan, proof.Print, proof.Target, stack, layers, layer, culture)))
-                        .IfNone(() => ProofLayers(culture, layers, LayerIdentity, key => LayerTitle(proof.Target, stack, key, culture),
+                        .IfNone(() => ProofLayers(culture, layers, proof.Print.Extent, LayerIdentity, key => LayerTitle(proof.Target, stack, key, culture),
                             (held, key) => PlannedSheet(held, proof.Print, proof.Target, stack, key),
                             (held, key) => Some(FocusPlan(held, proof.Plan, proof.Print, Some(key))))));
             },
@@ -503,8 +503,8 @@ internal static class FileRows {
                     proof is OutputProof.Read { Result.IsSucc: true } && proof.Path == path), ViewRows.Button(DarkroomWords.Write(LocalText.Culture, "Files.ShowInFinder"),
                     FileViewer.Reveal([path]))).ToSeq(),
                 .. room.View.OutputProof.IsSome
-                    ? Seq(ViewRows.Button(DarkroomWords.Write(LocalText.Culture, "Pill.Done"), CancelInspection(room.Document)
-                        >> DarkroomState.Write(room.Document, static view => view with { OutputProof = None }))) : [],
+                    ? Seq(ViewRows.Button(DarkroomWords.Write(LocalText.Culture, "Pill.Done"),
+                        CancelInspection(room.Document) >> Close(change => DarkroomState.Write(room.Document, change)))) : [],
             ]) { Gap = Gap.Inner },
         ]) { Gap = Gap.Inner });
 
@@ -620,7 +620,7 @@ internal static class FileRows {
         LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage when target.BitDepth.Levels.IsNone
             || target is OutputTarget.Heic { Depth: var depth } && depth == OutputDepth.UInt10 || target is OutputTarget.GainMap
             => Some<DisplayMapping>(new DisplayMapping.Color(Some(ViewTransform.PbrNeutral)) { Unstated = Some(s_linear) }),
-        _ => None,
+        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage or LayerKey.Channel => None,
     };
 
     // --- [INSPECTION]
@@ -670,20 +670,24 @@ internal static class FileRows {
     }
 
     private static IO<Unit> Open(DarkroomState room, FilePath path, Option<Guid> delivery)
+        => Inspect(room, path, delivery, background: true);
+
+    internal static IO<Unit> Inspect(DarkroomState room, FilePath path, Option<Guid> delivery = default, bool background = false)
         => from scope in IO.env
            let doc = room.Document
            from inspector in IO.lift(() => s_inspectors.GetOrCreateValue(doc))
            from cancellation in IO.lift(() => inspector.Start(scope.Token))
            let pending = new OutputProof.Reading(path, Guid.CreateVersion7()) { Delivery = delivery }
            let release = IO.lift(() => inspector.Finish(cancellation))
-           from banner in DarkroomState.Write(doc, view => view with { OutputProof = Some<OutputProof>(pending) })
+           from banner in DarkroomState.Write(doc, view => cancellation.IsCancellationRequested
+                   ? view : view with { OutputProof = Some<OutputProof>(pending) })
                .Catch(error => release >> IO.fail<Unit>(error)).As()
            let decode = (from started in Session.Detached(IO.liftVAsync(_ => ReadInspection(path).RunAsync(cancellation.Token)))
                          from result in IO.liftAsync(environment => started.WaitAsync(environment.Token))
-                         from adopted in when(!cancellation.IsCancellationRequested, DarkroomState.Write(doc, view => view.OutputProof == Some<OutputProof>(pending)
-                             ? view with { OutputProof = Some<OutputProof>(new OutputProof.Read(path, pending.Request, result) { Delivery = delivery }) } : view)).As()
+                         from adopted in DarkroomState.Write(doc, view => !cancellation.IsCancellationRequested && view.OutputProof == Some<OutputProof>(pending)
+                             ? view with { OutputProof = Some<OutputProof>(new OutputProof.Read(path, pending.Request, result) { Delivery = delivery }) } : view)
                          select unit).Ensuring(release)
-           from queued in IO.lift(() => ignore(Session.StartAsync(decode, nameof(OutputProof))))
+           from queued in background ? IO.lift(() => ignore(Session.StartAsync(decode, nameof(OutputProof)))) : decode
            select unit;
 
     private static IO<OutputProof.Inspection> ReadInspection(FilePath path)
@@ -707,6 +711,9 @@ internal static class FileRows {
             inspector?.Cancel();
         });
 
+    internal static IO<Unit> Close(Func<Func<DarkroomView, DarkroomView>, IO<Unit>> write)
+        => write(static view => view with { OutputProof = None });
+
     internal static IO<Unit> Back(Func<Func<DarkroomView, DarkroomView>, IO<Unit>> write)
         => write(static view => view with { OutputProof = view.OutputProof.Bind(static proof => proof switch {
             OutputProof.Planned { Focus.IsSome: true } plan => Some<OutputProof>(plan with { Focus = None }),
@@ -719,9 +726,11 @@ internal static class FileRows {
             Succ: file => Header(room, proof.Path, string.Join(" · ",
                 Seq(DarkroomWords.Write(culture, "Files.FromFolder", ("folder", proof.Path.Folder.To())))
                 + file.Camera.Map(camera => PrintDescription(camera.Pixels.Width, camera.Pixels.Height, file.Density, file.PrintUnit, culture)).ToSeq()),
-                file.Camera.Map(camera => Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.RestoreCamera"), held => ViewRows.Stand(held.Document, camera))), proof.Delivery)
+                file.Camera.Map(camera => Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.RestoreCamera"), held =>
+                    CameraRows.Start(held.Document, "Files.RestoreCamera", ViewRows.Stand(held.Document, camera)))), proof.Delivery)
                 .Cons(proof.Focus.Bind(focus => file.Sheets.At(focus.Sheet).Map(sheet => Focused(room, proof, file, sheet, focus, culture)))
                     .Map(static row => Seq(row)).IfNone(() => ProofLayers(culture, toSeq(Range(0, file.Sheets.Count)),
+                        file.Sheets.Choose(static sheet => sheet.Extent).Head,
                         static index => new Key.Ordinal((uint)index), index => file.Sheets[index].Label,
                         (_, index) => {
                             OutputProof.Sheet sheet = file.Sheets[index];
@@ -735,17 +744,26 @@ internal static class FileRows {
             Fail: error => Seq(Header(room, proof.Path, error.Message,
                 Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Files.Retry"), held => Open(held, proof.Path, proof.Delivery)), proof.Delivery)));
 
-    private static Seq<Row<DarkroomState>> ProofLayers<T>(CultureInfo culture, Seq<T> layers, Func<T, Key> identity,
+    private static Seq<Row<DarkroomState>> ProofLayers<T>(CultureInfo culture, Seq<T> layers, Option<PixelExtent> extent, Func<T, Key> identity,
         Func<T, string> name, Func<DarkroomState, T, Item<T>> face, Func<DarkroomState, T, Option<IO<Unit>>> inspect) where T : notnull {
         string label = DarkroomWords.Write(culture, "Files.Proof.Layer");
         string action = DarkroomWords.Write(culture, "Files.Proof.Inspect");
+        Arrangement.Sheets projected = DarkroomInterface.Sheets with {
+            Aspect = extent.Map(static size => Factor.Clamped((float)size.Width / size.Height)).IfNone(Factor.Unit),
+            Width = new Metric.Controls(30f), WidthShare = Fraction.Create(0.64f),
+            Rise = Some<Metric>(Gap.Row),
+        };
         return [
             Row.Show<DarkroomState>(nameof(OutputProof.Detail), room => ViewRows.Setting(label, Option<T>.None,
                 layers.Filter(layer => inspect(room, layer).IsSome).Map(Some),
                 layer => layer.Map(name).IfNone(() => DarkroomWords.Write(culture, "Files.Proof.AllLayers")),
                 layer => layer.Bind(value => inspect(room, value)).IfNone(unitIO))),
             new Items<DarkroomState, T>(new Property<DarkroomState, Seq<T>>(new Key.Named(nameof(OutputProof.Inspection.Sheets)), label, _ => Some(layers))) {
-                Arrangement = layers.Count > 8 ? ViewRows.Thumbnails(124f, 82f) with { Height = Sizing.Fill } : DarkroomInterface.Sheets,
+                Arrangement = layers.Count switch {
+                    1 => projected with { Tilt = SKMatrix.Identity, WidthShare = Fraction.Create(0.78f), Pitch = Limits.Open, Rise = None },
+                    > 8 => ViewRows.Thumbnails(124f, 82f) with { Height = Sizing.Fill },
+                    _ => projected,
+                },
                 Identity = Some(identity),
                 Face = (room, layer) => {
                     Item<T> row = face(room, layer);

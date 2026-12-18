@@ -125,7 +125,8 @@ class Homography(Frozen, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, quad: Quad) -> Outcome[Option[Self]]:
         """Returns map of `quad`, absent for a quad that is not strictly convex, `OUTSIDE` fault when its corners allow no projective map."""
-        match ProjectiveTransform.from_estimate(Quad().samples[:, :2], quad.samples[:, :2]) if quad.convex else None:
+        estimate: Callable[[NDArray[numpy.float64], NDArray[numpy.float64]], object] = ProjectiveTransform.from_estimate
+        match estimate(Quad().samples[:, :2], quad.samples[:, :2]) if quad.convex else None:
             case None:
                 return Ok(NOTHING)
             case ProjectiveTransform() as found:

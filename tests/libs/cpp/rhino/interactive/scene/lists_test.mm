@@ -26,8 +26,8 @@
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
-#include "rhino/viewport/drawings.h"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/viewport/drawings.h"
 
 namespace {
 
@@ -165,7 +165,7 @@ TEST_CASE_METHOD(Display, "Only a live bitmap can supply a shadow after a drawin
                 .length = sizeof(pixel),
                 .stride = sizeof(pixel),
                 .region = {.x = 0, .y = 0, .width = 1, .height = 1},
-                .format = static_cast<rhino_pixel_format>(CRhinoDisplayEngine::PixelFormat::BGRA8),
+                .format = rhino_pixel_format_bgra8,
                 .pixel_size = sizeof(pixel),
                 .bottom_up = false,
                 .reserved = {}
@@ -652,9 +652,7 @@ TEST_CASE("A bounds read resolves a list once after each value edit and reuses t
     constexpr unsigned first_pool = 1U;
     constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
     const auto editor = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);
-    const rhino_display_callbacks callbacks{
-        .on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr
-    };
+    const rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
     constexpr rhino::interactive::scene::Clock::time_point now{};
     const auto handle = add_list(*editor, spec, callbacks, now);
     REQUIRE(handle.has_value());

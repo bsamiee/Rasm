@@ -1,12 +1,8 @@
 #pragma once
 
-#ifdef __linux__
-#include <stddef.h>
-#include <stdint.h>
-#endif
-
 #include "bench/ledger.h"
 
+#ifdef __linux__
 #ifdef __cplusplus
 extern "C" {
 #define BENCH_TRACE_NOEXCEPT noexcept
@@ -14,16 +10,15 @@ extern "C" {
 #define BENCH_TRACE_NOEXCEPT
 #endif
 
-#ifdef __linux__
-void bench_register_interposer(const void* _Nonnull marker) BENCH_TRACE_NOEXCEPT;
-[[nodiscard]] uint64_t bench_trace_interval(void) BENCH_TRACE_NOEXCEPT;
-void bench_moved(uint64_t interval, void* _Nullable taken, size_t released) BENCH_TRACE_NOEXCEPT;
-void bench_trace_contended(uint64_t interval) BENCH_TRACE_NOEXCEPT;
-#endif
+[[gnu::nothrow]] void bench_register_interposer(const void* _Nonnull marker) BENCH_TRACE_NOEXCEPT;
+[[gnu::nothrow]] uint64_t bench_trace_interval() BENCH_TRACE_NOEXCEPT;
+[[gnu::nothrow]] void bench_moved(uint64_t interval, void* _Nullable taken, size_t released) BENCH_TRACE_NOEXCEPT;
+[[gnu::nothrow]] void bench_trace_contended(uint64_t interval) BENCH_TRACE_NOEXCEPT;
 
 #undef BENCH_TRACE_NOEXCEPT
 #ifdef __cplusplus
 }
+#endif
 #endif
 
 #ifdef __cplusplus
@@ -31,6 +26,8 @@ void bench_trace_contended(uint64_t interval) BENCH_TRACE_NOEXCEPT;
 #include <malloc/malloc.h>
 #include <pthread.h>
 #include <ptrauth.h>
+
+#define BENCH_INTERPOSER_SECTION "__bench_hooks"
 #endif
 
 #include <array>
@@ -59,7 +56,7 @@ struct Image {
 };
 
 #ifdef __APPLE__
-#if defined(__arm64e__)
+#ifdef __arm64e__
 #define BENCH_OBJC_REGISTER_HOOK(visit, reg) visit(objc_retain_x##reg, retain) visit(objc_release_x##reg, release)
 #define BENCH_OBJC_REGISTER_HOOKS(visit)     \
     BENCH_OBJC_REGISTER_HOOK(visit, 1)      \
@@ -122,7 +119,7 @@ class Resize_event final {
 public:
     static auto recording() noexcept -> bool;
 
-    Resize_event(const void* _Nullable original, std::size_t requested, malloc_zone_t* _Nullable zone) noexcept;
+    Resize_event(const void* _Nullable original, std::size_t requested, malloc_zone_t* _Nullable zone [[clang::lifetimebound]]) noexcept;
     Resize_event(Resize_event&&) = delete;
     auto operator=(Resize_event&&) -> Resize_event& = delete;
     ~Resize_event();

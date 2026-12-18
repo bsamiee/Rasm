@@ -1,6 +1,6 @@
 """Asset metadata, pure-stdlib catalog file codec, Blender 5.4 user and project asset libraries, imports, and publication."""
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
 from pathlib import Path
@@ -111,6 +111,7 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
         def applied(data: bpy.types.AssetMetaData) -> Outcome[T]:
             existing_tags = tuple((tag.name, tag) for tag in data.tags)
             seq.iter(data.tags.remove)(tag for name, tag in existing_tags if name not in self.tags)
+
             def added(name: str) -> None:
                 data.tags.new(name)
 
@@ -204,6 +205,7 @@ class _Publishing(msgspec.Struct, frozen=True, kw_only=True):
                 return Error(Fault.of(HostReason.LOCKED, self.target, "RENDER_PREVIEW job blocked in background mode"))
             return Ok(Some(self))
         with ExitStack() as clearing:
+
             def clear_after_write(block: bpy.types.ID) -> None:
                 clearing.callback(block.asset_clear)
 
@@ -271,12 +273,7 @@ def asset_libraries() -> tuple[AssetLibraryInfo, ...]:
         for row in preferences.filepaths.asset_libraries
         if isinstance(row, bpy.types.PreferencesAssetLibrary)
     )
-    project_rows = tuple(
-        AssetLibraryInfo.of(row)
-        for project in option.of_optional(bpy.data.project).to_list()
-        for row in project.asset_libraries
-        if isinstance(row, bpy.types.ProjectAssetLibrary)
-    )
+    project_rows = tuple(AssetLibraryInfo.of(row) for project in option.of_optional(bpy.data.project).to_list() for row in project.asset_libraries if isinstance(row, bpy.types.ProjectAssetLibrary))
     return (*preference_rows, *project_rows)
 
 
@@ -313,7 +310,11 @@ def published(identity: Identity, folder: Path, stem: str, entries: tuple[tuple[
         added = {path: str(uuid5(NAMESPACE_URL, f"{identity.manifest.id}/{path}")) for path in sorted({mark.catalog for _, mark in entries} - held.keys())}
         if not added:
             return Ok(held)
-        simple = {path: name if not limit or len(encoded := name.encode("utf-8")) < limit - 1 else f"...{encoded[4 - limit :].decode(errors='ignore')}" for path in added for name in (path.replace("/", "-"),)}
+        simple = {
+            path: name if not limit or len(encoded := name.encode("utf-8")) < limit - 1 else f"...{encoded[4 - limit :].decode(errors='ignore')}"
+            for path in added
+            for name in (path.replace("/", "-"),)
+        }
         merged = (*existing_rows, *(CatalogEntry(uuid=uid, path=path, simple_name=simple[path]) for path, uid in added.items()))
         rendered_text = format_catalogs(merged)
 

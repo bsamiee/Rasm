@@ -287,7 +287,7 @@ template <typename Scalar>
 auto all_finite(std::span<const std::byte> bytes) noexcept -> bool {
     const std::size_t count = bytes.size() / sizeof(Scalar);
     return bytes.size() % sizeof(Scalar) == 0U && std::ranges::all_of(std::views::indices(count), [bytes](std::size_t at) {
-        std::array<std::byte, sizeof(Scalar)> field;
+        std::array<std::byte, sizeof(Scalar)> field{};
         std::ranges::copy(bytes.subspan(at * sizeof(Scalar), sizeof(Scalar)), field.begin());
         return std::isfinite(static_cast<float>(std::bit_cast<Scalar>(field)));
     });

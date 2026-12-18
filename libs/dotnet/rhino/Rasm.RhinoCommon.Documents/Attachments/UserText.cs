@@ -90,10 +90,11 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
                     or InstanceDefinitionGeometry or File3dmNamedSnapshot
                     => Fault.Of(DataReason.Unsupported, (owner, Channel: channel)),
             };
-            return changes.Map(source => WatchSubscription.FromSource(channel, prefix, source.OpenFeed().Map(feed => feed.Bind(rows => MonadIO.liftIO<Source, Instant>(Now)
-                    .Bind(at => Source.lift(rows.Filter(row => row.Key.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                        .Map(row => new ChangeNotice(channel, row.Key[root.Length..], row.Kind, None, at))))), comparison: StringComparison.OrdinalIgnoreCase)
-                .Map(IO.pure));
+            return changes.Map(source => WatchSubscription.FromSource(channel, prefix,
+                source.OpenFeed().Map(feed => feed.Bind(rows => MonadIO.liftIO<Source, Instant>(Now).Bind(at =>
+                    Source.lift(rows.Filter(row => row.Key.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                        .Map(row => new ChangeNotice(channel, row.Key[root.Length..], row.Kind, None, at)))))),
+                comparison: StringComparison.OrdinalIgnoreCase).Map(IO.pure));
 
             static Seq<(string Key, ChangeKind Kind)> Changed(HashMap<EqStringOrdinalIgnoreCase, string, string> before, HashMap<EqStringOrdinalIgnoreCase, string, string> after)
                 => toSeq(Enumerable.Union(before.Keys, after.Keys, StringComparer.OrdinalIgnoreCase))

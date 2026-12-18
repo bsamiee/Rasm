@@ -33,8 +33,7 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<FaceHit>
         => from view in pick.View.ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View)))
            from model in Fault.Unless(view.Space == Space.Model, ArchReason.ModelViewport, view.Viewport)
            select new ArchGround(pick.Resolved, view, pick.Face) {
-               Wall = pick.Face.Filter(static hit => WallOpening.Walled(hit.Object, hit.Plane))
-                   .Bind(static hit => WallOpening.Thickness(hit.Object, hit.Frame).Map(depth => (hit.Object, depth))),
+               Wall = pick.Face.Bind(WallFit.At),
            };
 
     private const ObjectType Surfaces = ObjectType.Surface | ObjectType.Brep | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.SubD;
@@ -95,7 +94,12 @@ internal abstract record PlacementEdit(Key Key) {
     }
 }
 
-internal sealed record PlacementReview(ArchState Snapshot, StateSource<ArchState> Source, Seq<PlacementRefusal> Refusals);
+internal closed record PlacementSite(ArchGround Ground) {
+    internal sealed record Springing(ArchGround Ground) : PlacementSite(Ground);
+    internal sealed record Span(ArchGround Ground, ArchState State, ArchDraft Draft) : PlacementSite(Ground);
+    internal sealed record Review(ArchGround Ground, ArchState Snapshot, StateSource<ArchState> Source, Seq<PlacementRefusal> Refusals)
+        : PlacementSite(Ground);
+}
 
 internal sealed record PlacedArch(Placing Settings, Arch Arch, Seq<PlacementRefusal> Refusals) {
     public Option<RhinoObject> Wall => Settings.Wall.Filter(_ => Settings.Opening);
@@ -118,9 +122,7 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
 
     public bool Named { get; init; }
     public HashMap<Key, PlacementEdit> Edits { get; init; }
-    public Option<ArchGround> Ground { get; init; }
-    public Option<ArchState> Spanned { get; init; }
-    public Option<PlacementReview> Review { get; init; }
+    public Option<PlacementSite> Site { get; init; }
 
     public ArchType Type => Shape.Type;
     public ArchCrown Crown => Shape.Crown;
@@ -130,6 +132,8 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
         ArchShape shape = ArchShape.First(family.Types[0]);
         return new Placing(shape, ArchRing.Shares(shape));
     }
+
+    private Option<ArchGround> Ground => Site.Map(static site => site.Ground);
 
     private Option<(RhinoObject Object, double Depth)> PickedWall => Ground.Filter(_ => Plane == ArchPlane.Facing).Bind(static ground => ground.Wall);
     public Option<RhinoObject> Wall => PickedWall.Map(static wall => wall.Object);
@@ -155,11 +159,13 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
     private ArchShape Standing => Shape.Oriented(Flip ? -1d : 1d);
 
     public Option<ArchState> Shown
-        => s_shown.GetValue(this, static placing => new(() => placing.Spanned.Map(state => placing.Proportioned(new Arch(placing.Standing,
-            state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span))).State))).Value;
+        => s_shown.GetValue(this, static placing => new(() => placing.AtSpan.Map(site =>
+            placing.Proportioned(new Arch(placing.Standing, site.Draft.Span)).State))).Value;
+
+    internal Option<PlacementSite.Span> AtSpan => Site.Bind(static site => Optional(site as PlacementSite.Span));
 
     public Placing Taking(ArchType type) {
-        ArchShape shape = Spanned.IsSome ? Shape.Taking(type)
+        ArchShape shape = AtSpan.IsSome ? Shape.Taking(type)
             : ArchShape.First(type).Crowned(Crown).Lobed(Type.Lobes.IsSome ? Lobes : type.Lobes.IfNone(1));
         return this with {
             Named = true,
@@ -199,17 +205,17 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
                },
            };
 
-    public Placing Reached(ArchState state) => this with { Spanned = Some(state) };
+    public Fin<Placing> Reached(ArchState state)
+        => from ground in Ground.ToFin(Fault.Of(RhinoReason.Missing, nameof(Ground)))
+           from draft in state.Draft.ToFin(Fault.Of(RhinoReason.Missing, nameof(ArchDraft)))
+           select this with { Site = new PlacementSite.Span(ground, state with { Draft = None }, draft) };
 
-    public Placing Rewind(Placing previous) => this with { Ground = previous.Ground, Spanned = previous.Spanned, Review = previous.Review };
-
-    public Option<ArchState> Rising
-        => from state in Spanned
-           from draft in state.Draft
-           select state with {
-               Arch = Dressed(state.Arch with { Shape = Standing, Span = draft.Span }),
-               Draft = draft with { Picks = draft.Picks.Add(draft.Turned ? draft.Span.Start : draft.Span.End), Named = Named, Dressed = Dressed },
-           };
+    public ArchState Risen(PlacementSite.Span site) => site.State with {
+        Arch = Dressed(site.State.Arch with { Shape = Standing, Span = site.Draft.Span }),
+        Draft = site.Draft with {
+            Picks = site.Draft.Picks.Add(site.Draft.Turned ? site.Draft.Span.Start : site.Draft.Span.End), Named = Named, Dressed = Dressed,
+        },
+    };
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -289,16 +295,16 @@ internal static class ArchPlacement {
         (Type, static _ => true),
         (s_crown, static placing => placing.Type.Crowns.Count > 1),
         (s_lobes, static placing => placing.Type.Lobes.IsSome),
-        (BothSides, static placing => placing.Ground.IsNone),
-        (s_plane, static placing => placing.Spanned.IsNone),
-        (Property.Of(static (Placing placing) => placing.Flip), static placing => placing.Ground.IsSome),
+        (BothSides, static placing => placing.Site.IsNone),
+        (s_plane, static placing => placing.AtSpan.IsNone),
+        (Property.Of(static (Placing placing) => placing.Flip), static placing => placing.Site.IsSome),
         (s_stones, static _ => true),
     ];
 
     internal static Seq<Key> DimensionOrder { get; } = s_dimensions.Map(static option => option.Value.Key).Strict();
 
     private static readonly Seq<(Property<Placing> Value, Func<Placing, bool> Offered)> s_options =
-        s_setup + s_dimensions + Seq<(Property<Placing>, Func<Placing, bool>)>((s_opening, static placing => placing.Ground.IsNone || placing.Wall.IsSome));
+        s_setup + s_dimensions + Seq<(Property<Placing>, Func<Placing, bool>)>((s_opening, static placing => placing.Site.IsNone || placing.Wall.IsSome));
 
     private static readonly Seq<Property<Placing>> s_remembered = [
         Type, s_crown, s_lobes, s_plane, s_stones,
@@ -316,15 +322,19 @@ internal static class ArchPlacement {
     // --- [PROMPTS]
 
     private static Prompt<StageStep<Placing, PlacedArch>> Next(CommandRun run, Placing stage)
-        => stage.Review.Match(
-            Some: review => Reviewing(run.Document, stage, review),
-            None: () => stage.Rising.Match(
-                Some: rising => Held("Crown of arch or rise", ArchGuides.Rise, rising, state => Prepare(run, stage, state)),
-                None: () => stage.Begun.Match(
-                    Succ: begun => Held("End of span", stage.BothSides ? ArchGuides.BothFeet : ArchGuides.Span, begun, state => Spanned(run, stage, state)),
-                    Fail: _ => Started(run, stage, stage.BothSides ? "Middle of span" : "Start of span"))));
+        => stage.Site.Match(
+            Some: site => site switch {
+                PlacementSite.Review review => Reviewing(run.Document, stage, review),
+                PlacementSite.Span span => Held("Crown of arch or rise", ArchGuides.Rise, stage.Risen(span),
+                    state => Prepare(run, stage, span.Ground, state)),
+                PlacementSite.Springing springing => stage.Begun.Match(
+                    Succ: begun => Held("End of span", stage.BothSides ? ArchGuides.BothFeet : ArchGuides.Span, begun,
+                        state => Spanned(run, stage, springing.Ground, state)),
+                    Fail: _ => Started(run, stage)),
+            },
+            None: () => Started(run, stage));
 
-    private static IO<StageStep<Placing, PlacedArch>> Prepare(CommandRun run, Placing stage, ArchState state) {
+    private static IO<StageStep<Placing, PlacedArch>> Prepare(CommandRun run, Placing stage, ArchGround ground, ArchState state) {
         Arch candidate = state.Arch with { Span = state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span) };
         (ArchState final, Seq<PlacementRefusal> refusals) = stage.Proportioned(candidate);
         QuantityFormat format = RhinoQuantities.Of(run.Document);
@@ -334,7 +344,7 @@ internal static class ArchPlacement {
                 Error.New(string.Join(Environment.NewLine, refusals.Map(refusal => refusal.Written(format)))))),
             (false, true) => Finished(run.Document, stage, final.Arch, refusals),
             (true, true) => IO.pure<StageStep<Placing, PlacedArch>>(new StageStep<Placing, PlacedArch>.Next(stage with {
-                Review = Some(new PlacementReview(final, StateSource.Held(final), refusals)),
+                Site = new PlacementSite.Review(ground, final, StateSource.Held(final), refusals),
             })),
         };
     }
@@ -345,7 +355,7 @@ internal static class ArchPlacement {
             None: () => IO.lift(() => (candidate with { Wall = None }).Accepted(doc.ModelAbsoluteTolerance)))
             .Map(arch => (StageStep<Placing, PlacedArch>)new StageStep<Placing, PlacedArch>.Done(new PlacedArch(stage, arch, notes)));
 
-    private static Prompt<StageStep<Placing, PlacedArch>> Reviewing(RhinoDoc doc, Placing stage, PlacementReview review) {
+    private static Prompt<StageStep<Placing, PlacedArch>> Reviewing(RhinoDoc doc, Placing stage, PlacementSite.Review review) {
         bool opening = stage.Opening && stage.Wall.IsSome;
         Seq<Property<ArchState>> properties = toSeq(ArchParts.All.Filter(handle => handle.Offered(review.Snapshot)).Map(static handle => handle.Value)
             .Filter(property => !opening || property.Key != ArchGuides.Depth.Key)
@@ -353,7 +363,7 @@ internal static class ArchPlacement {
         IO<StageStep<Placing, PlacedArch>> Reopened()
             => from snapshot in review.Source.Read
                select (StageStep<Placing, PlacedArch>)new StageStep<Placing, PlacedArch>.Next(stage with {
-                   Review = Some(review with { Snapshot = snapshot.Head.IfNone(review.Snapshot) }),
+                   Site = Some<PlacementSite>(review with { Snapshot = snapshot.Head.IfNone(review.Snapshot) }),
                }) { Undoable = false };
         IO<StageStep<Placing, PlacedArch>> Changed(Commit<ArchState> change) => review.Source.Write(change).Bind(_ => Reopened());
         WidgetDefinition<ArchState> drawing = ArchParts.Review;
@@ -365,18 +375,18 @@ internal static class ArchPlacement {
         };
     }
 
-    private static IO<StageStep<Placing, PlacedArch>> Spanned(CommandRun run, Placing stage, ArchState state)
+    private static IO<StageStep<Placing, PlacedArch>> Spanned(CommandRun run, Placing stage, ArchGround ground, ArchState state)
         => state.Type.Own.IsSome
-            ? IO.pure<StageStep<Placing, PlacedArch>>(new StageStep<Placing, PlacedArch>.Next(stage.Reached(state)))
-            : Prepare(run, stage, state);
+            ? IO.lift(stage.Reached(state)).Map(static StageStep<Placing, PlacedArch> (reached) => new StageStep<Placing, PlacedArch>.Next(reached))
+            : Prepare(run, stage, ground, state);
 
-    private static Prompt<StageStep<Placing, PlacedArch>> Started(CommandRun run, Placing stage, string prompt)
-        => Prompt.Of(prompt, new PointRequest {
+    private static Prompt<StageStep<Placing, PlacedArch>> Started(CommandRun run, Placing stage)
+        => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest {
             Faces = Conversions.Present<Func<FaceHit, bool>>(stage.Plane == ArchPlane.Facing, ArchGround.Surface),
             Preview = Some<Func<PointMove, Widget>>(move => move.View.Space == Space.Model
                 ? GuideDrawing.Aimed(move, new ArchGround(move.Resolved, move.View, move.Face), stage.Plane) : Widget.Empty),
         }, pick => IO.lift(ArchGround.Of(pick))
-            .Map(ground => stage with { Ground = Some(ground) })
+            .Map(ground => stage with { Site = Some<PlacementSite>(new PlacementSite.Springing(ground)) })
             .Bind(grounded => IO.lift(grounded.Begun).Map(StageStep<Placing, PlacedArch> (_) => new StageStep<Placing, PlacedArch>.Next(grounded)))) with {
                 Options = PromptOptions.Choose("FromLine", _ => FromLine(run, stage)),
             };
@@ -390,15 +400,15 @@ internal static class ArchPlacement {
             }, picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Map(curve =>
                 (Line: new Line(curve.PointAtStart, curve.PointAtEnd), View: Optional(picks[0].SelectionView()))))
                 .Ask(run.Document)
-            from port in IO.lift(() => (baseline.View || Optional(run.Document.Views.ActiveView))
-                .Map(static view => view.ActiveViewport).ToFin(Fault.Of(RhinoReason.Missing, nameof(RhinoView))))
+            from view in IO.lift(() => (baseline.View || Optional(run.Document.Views.ActiveView)).ToFin(Fault.Of(RhinoReason.Missing, nameof(RhinoView))))
+            from port in Scopes.Acquired(Calls.Of(() => view.ActiveViewport))
             let anchor = stage.BothSides ? baseline.Line.PointAt(0.5) : baseline.Line.From
             from ground in IO.lift(() => ArchGround.Of(new PointPick(anchor, run.Document.ModelUnits, Some(ViewFrame.Of(port)))))
-            let placed = stage with { Ground = Some(ground) }
+            let placed = stage with { Site = Some<PlacementSite>(new PlacementSite.Springing(ground)) }
             from seed in IO.lift(placed.Begun)
             from length in IO.lift(() => ArchGuides.Span.Domain(seed).Admitted(baseline.Line.Length * stage.Metres, RhinoQuantities.Of(run.Document)))
             from span in IO.lift(() => seed.Spanned(0d, (draft, _) => ArchSpan.Validated(baseline.Line.From, baseline.Line.To, draft.Normal)))
-            from next in Spanned(run, placed, span)
+            from next in Spanned(run, placed, ground, span)
             select next).Bracket();
 
     private static Prompt<StageStep<Placing, PlacedArch>> Held(
@@ -426,10 +436,10 @@ internal static class ArchPlacement {
                RunMode.Interactive => memory.Read,
            }
            from placed in new Stages<Placing, PlacedArch>(start with { Named = false, Metres = read.Metres, Beside = read.All }, stage => Next(run, stage)) {
-               PropertiesAt = Some<Func<Placing, Seq<Property<Placing>>>>(stage => stage.Review.IsSome
+               PropertiesAt = Some<Func<Placing, Seq<Property<Placing>>>>(stage => stage.Site.Exists(static site => site is PlacementSite.Review)
                    ? Conversions.Present<Property<Placing>>(stage.Wall.IsSome, s_opening).ToSeq()
                    : s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value)),
-               Rewind = static (current, previous) => current.Rewind(previous),
+               Rewind = static (current, previous) => current with { Site = previous.Site },
            }.Ask(run.Document)
            from added in run.Commit($"{family.Title} arch", EditTransaction.Run(transaction =>
                from id in Arch.Definition.Add(run.Document, placed.Arch, transaction)

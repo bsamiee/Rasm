@@ -2,7 +2,6 @@ module ShadingLayout {
     header "aperture.h"
     header "brdf.h"
     header "color.h"
-    header "density.h"
     header "distortion.h"
     header "fields.h"
     header "flow.h"

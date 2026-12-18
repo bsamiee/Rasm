@@ -33,20 +33,17 @@ internal static class ArchMenu {
         new ConcurrentLruBuilder<ArchShape, Seq<Complex>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
     private static readonly ConditionalWeakTable<Arch, Widget> s_numbers = [];
 
-    private static Fin<ArchState> Open(ArchFamily family, Option<Guid> viewport, ArchState state)
-        => state with { Relatives = Some(family), MenuRow = 0, MenuViewport = viewport };
-
-    private static Fin<ArchState> Close(ArchState state) => state with { Relatives = None, MenuRow = 0, MenuViewport = None };
+    private static Fin<ArchState> Close(ArchState state) => state with { Menu = None };
 
     private static Fin<Arch> Form(ArchState state, ArchType type)
         => state.Type == type ? state.Arch : s_forms.GetOrAdd((state.Arch, type), proposal =>
-            ArchGuides.Type.Written(state with { Relatives = Some(proposal.Type.Family) }, proposal.Type).Map(static next => next.Arch));
+            state.Shaped(proposal.Arch.Shape.Taking(proposal.Type)).Map(static next => next.Arch));
 
     private static Fin<ArchState> Choose(ArchState state, ArchType type)
         => Form(state, type).Bind(arch => Close(state with { Arch = arch }));
 
-    private static Fin<Seq<(Arch Before, Arch After)>> Proposed(WidgetState<ArchState> state, ArchType type)
-        => state.Targets.Traverse(target => Form(target, type).Map(next => (Before: target.Arch, After: next))).As();
+    private static Fin<Seq<(Arch Before, Arch After)>> Proposed(WidgetState<ArchState> state, Func<ArchState, Fin<Arch>> form)
+        => state.Targets.Traverse(target => form(target).Map(next => (Before: target.Arch, After: next))).As();
 
     private static Widget Outline(Seq<(Arch Before, Arch After)> arches, Scalar progress)
         => Monoid.combine(arches.Map(pair => ArchMotion.Proposed(pair.Before, pair.After, progress)));
@@ -54,10 +51,10 @@ internal static class ArchMenu {
     public static StateEdit Toggle(WidgetState<ArchState> state, Option<Guid> viewport = default) {
         ArchFamily family = state.Value.Type.Family;
         Option<Guid> origin = viewport || state.PointerViewport || Optional(state.Document.Views.ActiveView).Map(static view => view.ActiveViewportID);
-        return state.Value.Relatives.IsSome ? state.Press("Close", Close) : state.Press("Family", held => Open(family, origin, held));
+        return state.Value.Menu.IsSome ? state.Press("Close", Close) : state.Press("Family", held => held with { Menu = new ProfileMenu(family, origin) });
     }
 
-    private static readonly Property<ArchState, int> s_scroll = Property.Of(static (ArchState state) => state.MenuRow);
+    private static readonly Property<ArchState, int> s_scroll = Property.Of(static (ArchState state) => state.Menu, static menu => menu.Row);
 
     private static readonly ColorBinding s_active = GuideDrawing.Active;
     private static readonly ColorBinding s_ink = GuideDrawing.Ink;
@@ -66,7 +63,7 @@ internal static class ArchMenu {
     private static readonly ColorBinding s_surface = GuideDrawing.Ground.With(new ColorModifier.Mix(s_ink, 0.055d));
     private static readonly TimingCurve s_choiceMotion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(170d), Easing.EaseOut);
 
-    private static readonly Key.Named s_trigger = new(nameof(ArchState.Relatives));
+    private static readonly Key.Named s_trigger = new(nameof(ArchState.Menu));
     private static readonly WidgetStyle s_divider = new() { Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d };
 
     public static Widget At(WidgetState<ArchState> state, RhinoViewport viewport) {
@@ -85,7 +82,7 @@ internal static class ArchMenu {
         Vector2d away = up.IsTiny() ? new Vector2d(0d, 24d) : new Vector2d(up.X, -up.Y) * (24d / up.Length);
         Vector2d position = new(double.Clamp(screen.X / dpi + away.X, 20d, double.Max(20d, viewport.Size.Width / dpi - 20d)) - screen.X / dpi,
             screen.Y / dpi - double.Clamp(screen.Y / dpi - away.Y, 30d, double.Max(30d, viewport.Size.Height / dpi - 35d)));
-        bool open = current.Relatives.IsSome;
+        bool open = current.Menu.IsSome;
         float shown = (float)state.Sampled(s_trigger, open ? Fraction.MaxValue : Fraction.MinValue, s_choiceMotion);
         WidgetPart mark = Handles.Plate(top, position, new Vector2d(34d, 20d)) with {
             Rank = 0,
@@ -127,7 +124,7 @@ internal static class ArchMenu {
         string Measure(double distance) => state.Units.Format(distance, appendUnit: true);
         Seq<(StripTile Tile, Seq<Complex> Profile)> choices = current.Family.Types.Map(type => {
             bool selected = type == current.Type;
-            Fin<Seq<(Arch Before, Arch After)>> proposed = Proposed(state, type);
+            Fin<Seq<(Arch Before, Arch After)>> proposed = Proposed(state, target => Form(target, type));
             ArchShape shape = proposed.Match(static next => next[0].After.Shape, _ => arch.Shape.Taking(type));
             Seq<Complex> profile = s_profiles.GetOrAdd(shape, static held => held.Profile.Line.Sampled());
             WidgetStyle style = Lettered(selected ? s_active : s_quiet, size, selected);
@@ -165,7 +162,7 @@ internal static class ArchMenu {
         StripRow families = new(control, gap, toSeq(ArchFamily.Items).Map(family => {
             bool selected = current.Family == family;
             WidgetStyle style = Lettered(selected ? s_active : s_quiet, note, selected);
-            Option<Func<Scalar, Widget>> preview = selected ? None : Proposed(state, family.Types[0]).ToOption()
+            Option<Func<Scalar, Widget>> preview = selected ? None : Proposed(state, target => Form(target, family.Types[0])).ToOption()
                 .Map<Func<Scalar, Widget>>(arches => at => Outline(arches, at));
             return Choice(2d * pad + state.Width(family.Title, note, style), family.Title, family.Forms,
                 state.Press(ArchGuides.Family, _ => family), preview, style, selected) with { Key = new Key.Named(family.Key).Under(ArchGuides.Family.Key) };
@@ -191,16 +188,17 @@ internal static class ArchMenu {
 
     private static StripRow Options(WidgetState<ArchState> state, double size, double height, double gap, double pad) {
         ArchState current = state.Value;
-        ArchFamily family = current.Family;
         WidgetStyle style = Lettered(s_quiet, size, selected: false);
         Fin<ArchState> Keep(ArchState held, Func<ArchState, Fin<ArchState>> change)
-            => change(held).Map(next => next with { Relatives = Some(family), MenuViewport = held.MenuViewport });
+            => change(held).Map(next => next with { Menu = held.Menu });
 
-        StripTile Edit(Key key, string label, string help, Func<ArchState, Fin<ArchState>> change)
-            => change(current).Match(
-                Succ: next => Choice(2d * pad + state.Width(label, size, style), label, help,
-                    state.Press(help, held => Keep(held, change)), Some<Func<Scalar, Widget>>(at => ArchMotion.Proposed(current.Arch, next.Arch, at)), style) with { Key = key },
-                Fail: error => Choice(2d * pad + state.Width(label, size, style), label, error.Message, None, None, style) with { Key = key });
+        StripTile Edit(Key key, string label, string help, Func<ArchState, Fin<ArchState>> change) {
+            Fin<Seq<(Arch Before, Arch After)>> proposal = Proposed(state, target => change(target).Map(static next => next.Arch));
+            Option<Seq<(Arch Before, Arch After)>> available = proposal.ToOption();
+            return Choice(2d * pad + state.Width(label, size, style), label, proposal.Match(_ => help, static error => error.Message),
+                available.Map(_ => state.Press(help, held => Keep(held, change))),
+                available.Map<Func<Scalar, Widget>>(arches => at => Outline(arches, at)), style) with { Key = key };
+        }
 
         Seq<StripTile> crowns = current.Type.Crowns.Filter(crown => crown != current.Crown).Map(crown => {
             string name = Item.Named(unit, crown).Name;

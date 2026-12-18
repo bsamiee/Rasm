@@ -61,8 +61,8 @@ internal sealed class PictureCache : IDisposable {
         new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
-    private readonly Atom<(Seq<(Guid Entry, Option<long> Revision)> Entries, Option<NodaTime.Instant> Updated, HashMap<Guid, KeptCamera> Cameras)> _prints =
-        Atom((Seq<(Guid, Option<long>)>(), Option<NodaTime.Instant>.None, HashMap<Guid, KeptCamera>()));
+    private readonly Atom<(HashMap<Guid, KeptGeneration> Entries, HashMap<Guid, KeptCamera> Cameras)> _prints
+        = Atom((HashMap<Guid, KeptGeneration>(), HashMap<Guid, KeptCamera>()));
     private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
         Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
@@ -118,23 +118,22 @@ internal sealed class PictureCache : IDisposable {
                 _ => IO.lift(() => ignore(_displaying.Reader.TryRead(out _))))
             .Scoped(Some(Lifetime));
 
-    internal IO<DarkroomState> Standing(DarkroomState room)
-        => Displaying(room.Document) >> ((!room.Walking && !room.MorningWall) || room.Run.Kept.IsEmpty
+    internal IO<DarkroomState> Standing(DarkroomState room) {
+        HashMap<Guid, KeptGeneration> entries = room.MorningWall ? room.Run.AvailablePrints : room.Run.Kept;
+        return Displaying(room.Document) >> ((!room.Walking && !room.MorningWall) || entries.IsEmpty
             ? IO.pure(room)
             : from prior in _prints.ValueIO
-              let updated = room.Run.Work.Map(static work => work.UpdatedAt)
-              let entries = room.Run.Kept.Map(static entry => (Entry: entry, Revision: KeptFrames.Revision(entry))).Strict()
-              from prints in prior.Entries == entries && prior.Updated == updated
+              from prints in prior.Entries == entries
                   ? IO.pure(prior.Cameras)
-                  : room.Run.Kept.MapM(static entry => (KeptFrames.At(entry, 0).Bind(found => found.Match(
-                          Some: kept => KeptFrames.Metadata(kept, KeptSize.Picture, static file => KeptFrames.Field<CameraView>(file, nameof(CameraView)))
-                              .Map(camera => camera.Flatten().Map(view => (entry, new KeptCamera(kept, view)))),
-                          None: () => IO.pure(Option<(Guid, KeptCamera)>.None)))
+                  : toSeq(entries.Values).MapM(static kept => KeptFrames.Metadata(kept, KeptSize.Picture,
+                          static file => KeptFrames.Field<CameraView>(file, nameof(CameraView)))
+                      .Map(camera => camera.Flatten().Map(view => (kept.Entry, new KeptCamera(kept, view))))
                           | @catch(static error => !error.Is(Errors.Cancelled),
-                              static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, KeptCamera)>.None))))
-                      .Bind(found => _prints.SwapIO(_ => (entries, updated, toHashMap(found.Somes()))))
+                              static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, KeptCamera)>.None)))
+                      .Bind(found => _prints.SwapIO(_ => (entries, toHashMap(found.Somes()))))
                       .Map(static next => next.Cameras)
               select room with { Picture = room.Picture with { Prints = prints } });
+    }
 
     internal HashMap<Guid, MeasuredValue.Reach> Reaches(Guid sourceId, long revision, EffectChain stack)
         => toHashMap(toSeq(_pictures.Keys).Choose(key => {
@@ -247,26 +246,30 @@ internal static class RenderPicture {
     private static readonly DifferenceAlpha s_filmAlpha = new(58f / byte.MaxValue, 248f / byte.MaxValue, 1.7f);
 
     public static Func<Size, IO<CameraFrame>> Shown(PictureCache cache, DarkroomState room, GradedFrame frame, PictureKind kind)
-        => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent =>
-            kind switch {
-                PictureKind.Graded graded => Displayed(frame, graded.Stack, extent),
-                PictureKind.Plain => Displayed(frame, EffectChain.Empty, extent),
-                PictureKind.Stops stops => IO.lift(AvailableGrade(frame, stops.Stack)).Bind(grade => frame.Run(graph => Contours(graph, stops),
-                    grade, extent))
-                    .Map(static ran => new CameraFrame(ran.Picture)),
-                PictureKind.Keyed keyed => IO.lift(AvailableGrade(frame, keyed.Stack)).Bind(grade => frame.Run(grade, extent, keyed.Key, keyed.Against switch {
-                    CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
-                    CompareSide.Prior => room.Picture.RegisteredPrevious.Map<FramePicture>(static prior => prior),
-                    CompareSide.Channel channel => Some<FramePicture>(channel.Source),
-                    CompareSide.Model => None,
-                }, output: Some(ColorEncoding.Srgb))).Map(static ran => new CameraFrame(ran.Picture)),
-                PictureKind.Isolated isolated => IO.lift(AvailableGrade(frame, isolated.Stack)).Bind(grade => frame.Run(graph => Isolated(graph, isolated),
-                    grade, extent, needs: isolated.Mask.Needs)).Map(static ran => new CameraFrame(ran.Picture)),
-                PictureKind.Film film => Differenced(cache, room.Picture, frame, film, extent,
-                    static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))).Map(static texture => new CameraFrame(texture)),
-                PictureKind.Channel channel => frame.Shown(channel.Source, extent, output: Some(ColorEncoding.Srgb)).Map(static texture => new CameraFrame(texture)),
-                PictureKind.ModelCapture model => Model(cache, room, room.Picture.SourceId, model, extent).Map(static texture => new CameraFrame(texture)),
-            }).Map(picture => picture with { Tones = kind is PictureKind.Channel ? None : room.Picture.Tones, ColorSpace = Some(s_srgb) });
+        => size => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+                   from texture in Render(cache, room, frame, kind, extent)
+                   select new CameraFrame(texture) { Tones = kind is PictureKind.Channel ? None : room.Picture.Tones, ColorSpace = Some(s_srgb) };
+
+    private static IO<TextureLease> Render(PictureCache cache, DarkroomState room, GradedFrame frame, PictureKind kind, PixelExtent extent,
+        Option<Rectangle> crop = default)
+        => kind switch {
+            PictureKind.Graded graded => Displayed(frame, graded.Stack, extent, crop),
+            PictureKind.Plain => Displayed(frame, EffectChain.Empty, extent, crop),
+            PictureKind.Stops stops => IO.lift(AvailableGrade(frame, stops.Stack)).Bind(grade =>
+                frame.Run(graph => Contours(graph, stops), grade, extent, crop: crop)).Map(static ran => ran.Picture),
+            PictureKind.Keyed keyed => IO.lift(AvailableGrade(frame, keyed.Stack)).Bind(grade => frame.Run(grade, extent, keyed.Key, keyed.Against switch {
+                CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
+                CompareSide.Prior => room.Picture.RegisteredPrevious.Map<FramePicture>(static prior => prior),
+                CompareSide.Channel channel => Some<FramePicture>(channel.Source),
+                CompareSide.Model => None,
+            }, crop: crop, output: Some(ColorEncoding.Srgb))).Map(static ran => ran.Picture),
+            PictureKind.Isolated isolated => IO.lift(AvailableGrade(frame, isolated.Stack)).Bind(grade =>
+                frame.Run(graph => Isolated(graph, isolated), grade, extent, crop: crop, needs: isolated.Mask.Needs)).Map(static ran => ran.Picture),
+            PictureKind.Film film => Differenced(cache, room.Picture, frame, film, extent,
+                static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))),
+            PictureKind.Channel channel => frame.Shown(channel.Source, extent, output: Some(ColorEncoding.Srgb), crop: crop),
+            PictureKind.ModelCapture model => Model(cache, room, room.Picture.SourceId, model, extent),
+        };
 
     internal static Func<Size, IO<CameraFrame>> Compared(PictureCache cache, DarkroomState room, GradedFrame frame, CompareSide side)
         => side switch {
@@ -294,15 +297,12 @@ internal static class RenderPicture {
         => from bound in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            let extent = frame.Extent.Fitted(bound)
            let key = new PictureKey(room.Picture.SourceId, room.Picture.Revision, new PictureKind.Graded(stack), s_whole, extent) { Comparison = Some(page) }
-           from texture in PictureCache.Of(room.Document).GetOrRender(key, () =>
-               from grade in IO.lift(AvailableGrade(frame, stack))
-               from ran in frame.Run(grade, extent, output: Some(ColorEncoding.Srgb))
-               select ran.Picture)
+           from texture in PictureCache.Of(room.Document).GetOrRender(key, () => Displayed(frame, stack, extent))
            select new CameraFrame(texture) { Tones = room.Picture.Tones, ColorSpace = Some(s_srgb) };
 
-    private static IO<CameraFrame> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent)
-        => IO.lift(AvailableGrade(frame, stack)).Bind(grade => frame.Run(grade, extent,
-            output: Some(ColorEncoding.Srgb))).Map(static ran => new CameraFrame(ran.Picture));
+    private static IO<TextureLease> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent, Option<Rectangle> crop = default)
+        => IO.lift(AvailableGrade(frame, stack)).Bind(grade => frame.Run(grade, extent, crop: crop,
+            output: Some(ColorEncoding.Srgb))).Map(static ran => ran.Picture);
 
     internal static IO<CameraFrame> Styled(DarkroomState room, CameraView camera, ViewportComparison comparison, ViewportStyleChoice choice, Size size)
         => from extent in IO.lift(
@@ -383,13 +383,11 @@ internal static class RenderPicture {
                    .Bind(camera => Backed(Model(cache, room, entry.Id, new PictureKind.ModelCapture(camera, DisplayModeDescription.WireframeId), extent))))
            select picture;
 
-    public static IO<Rasm.UI.Media.ImageSource> Loupe(PictureCache cache, DarkroomState room, GradedFrame frame, EffectChain stack, UnitPoint center)
-        => IO.lift(PixelExtent.Validated(LoupeSide, LoupeSide)).Bind(extent => {
-            UnitRect crop = Window(frame.Extent, center, LoupeSide, LoupeSide);
-            return Backed(cache.GetOrRender(new PictureKey(room.Picture.SourceId, room.Picture.Revision,
-                new PictureKind.Graded(stack), crop, extent) { Scale = EffectScale.Fine },
-                () => Native(frame, stack, crop, extent)));
-        });
+    public static IO<Rasm.UI.Media.ImageSource> Loupe(DarkroomState room, GradedFrame frame, PictureKind kind, UnitPoint center)
+        => from extent in IO.lift(PixelExtent.Validated(LoupeSide, LoupeSide))
+           let area = Pixels(frame.Extent, Window(frame.Extent, center, LoupeSide, LoupeSide))
+           from image in Backed(Render(PictureCache.Of(room.Document), room, frame, kind, extent, Some(area)))
+           select image;
 
     // --- [RENDERING]
 

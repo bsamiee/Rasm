@@ -44,8 +44,8 @@ class RegionBounds(Protocol):
     def height(self) -> float:
         """Vertical extent."""
 
-    def intersection(self, other: Self, /) -> Self:
-        """Returns the overlapping rectangle with `other`."""
+    def located(self, x: float, y: float, width: float, height: float, /) -> Self:
+        """Returns a rectangle at the given origin and extent."""
 
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -62,6 +62,10 @@ class FrameBounds(msgspec.Struct, frozen=True, kw_only=True):
     y: float
     width: float
     height: float
+
+    def located(self, x: float, y: float, width: float, height: float, /) -> Self:
+        """Returns a rectangle at the given origin and extent."""
+        return type(self)(x=x, y=y, width=width, height=height)
 
     def intersection(self, other: Self, /) -> Self:
         """Returns the clipped overlap with `other`."""
@@ -102,11 +106,7 @@ def view_cameras(scene: bpy.types.Scene, cameras: tuple[bpy.types.Object, ...]) 
                 for view in views
             )
             wanted = frozenset(key for _, _, request in requests for key in request.to_list() if key)
-            matches = (
-                dict(reversed(tuple((key, item) for layer in scene.view_layers for item in layer.objects if (key := item.name.encode()) in wanted)))
-                if wanted
-                else {}
-            )
+            matches = dict(reversed(tuple((key, item) for layer in scene.view_layers for item in layer.objects if (key := item.name.encode()) in wanted))) if wanted else {}
             return Ok({(camera, view): request.map(lambda key: matches.get(key, camera)).default_value(camera) for camera, view, request in requests})
         case _:
             return Ok({(camera, view): camera for camera in cameras for view in views})
@@ -197,7 +197,9 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
     )
     return joined(
         lambda camera, points: (
-            catch(item.camera_fit_coords, exception=RuntimeError)(depsgraph, points.ravel().tolist()).map_error(partial(Fault.of, HostReason.REFUSED, item)).bind(lambda fit: fitted(camera, points, fit))
+            catch(item.camera_fit_coords, exception=RuntimeError)(depsgraph, points.ravel().tolist())
+            .map_error(partial(Fault.of, HostReason.REFUSED, item))
+            .bind(lambda fit: fitted(camera, points, fit))
         ),
         typed(bpy.types.Camera, f"{item!r}.data", item.data),
         points,
@@ -205,14 +207,7 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
 
 
 def camera_frame[R: RegionBounds](
-    scene: bpy.types.Scene,
-    region: bpy.types.Region,
-    view: bpy.types.RegionView3D,
-    bounds: R,
-    /,
-    *,
-    space: bpy.types.SpaceView3D | None = None,
-    depsgraph: bpy.types.Depsgraph | None = None,
+    scene: bpy.types.Scene, region: bpy.types.Region, view: bpy.types.RegionView3D, bounds: R, /, *, space: bpy.types.SpaceView3D | None = None, depsgraph: bpy.types.Depsgraph | None = None
 ) -> Option[R]:
     """Returns the region pixels the camera's frame covers inside `bounds`, preserving the caller's rectangle type."""
     camera = viewport_camera(scene, space) if space is not None else option.of_optional(scene.camera)
@@ -233,8 +228,7 @@ def camera_frame[R: RegionBounds](
                 width, height = x1 - x0, y1 - y0
                 if width <= 0.0 or height <= 0.0:
                     return NOTHING
-                clipped: R = msgspec.structs.replace(bounds, x=x0, y=y0, width=width, height=height) if isinstance(bounds, msgspec.Struct) else bounds.intersection(type(bounds)(x=x0, y=y0, width=width, height=height))  # ty: ignore[invalid-argument-type]
-                return Some(clipped)
+                return Some(bounds.located(x0, y0, width, height))
             case _:
                 return NOTHING
 

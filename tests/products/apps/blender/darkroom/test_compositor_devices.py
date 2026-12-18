@@ -74,7 +74,11 @@ def test_metalrt_selects_compatible_devices_and_restores_settings(scene: bpy.typ
     def device_preferences() -> tuple[object, ...]:
         devices = cycles_preferences.path_resolve("devices")
         assert isinstance(devices, bpy.types.bpy_prop_collection)
-        return (cycles_preferences.path_resolve("compute_device_type"), cycles_preferences.path_resolve("metalrt"), tuple((entry.type, entry.id, entry.name, entry.use) for entry in devices))
+        return (
+            cycles_preferences.path_resolve("compute_device_type"),
+            cycles_preferences.path_resolve("metalrt"),
+            tuple(tuple(entry.path_resolve(name) for name in ("type", "id", "name", "use")) for entry in devices if isinstance(entry, bpy.types.PropertyGroup)),
+        )
 
     before = device_preferences()
     scene_device = scene.path_resolve("cycles.device")

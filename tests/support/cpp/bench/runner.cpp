@@ -44,8 +44,6 @@
 
 namespace bench {
 
-namespace {
-
 enum class Defect : std::uint8_t { efficiency_core, host_stopped_counting, thermal_change };
 
 struct Call_site {
@@ -58,8 +56,6 @@ struct Note {
     std::vector<Defect> defects;
     std::vector<Call_site> sites;
 };
-
-}
 
 }
 
@@ -181,18 +177,16 @@ auto call_sites(double iterations) -> std::vector<Call_site> {
         }
         return required;
     };
-    std::unique_ptr<bench_site[]> storage;
-    std::size_t capacity{};
-    auto required = copy_sites(nullptr, capacity);
-    while (required > capacity) {
-        capacity = capacity == 0U ? required : std::size_t{bench_site_capacity};
-        storage = std::make_unique_for_overwrite<bench_site[]>(capacity);
-        required = copy_sites(storage.get(), capacity);
+    std::vector<bench_site> storage;
+    auto required = copy_sites(nullptr, 0U);
+    while (required > storage.size()) {
+        storage.resize(storage.empty() ? required : std::size_t{bench_site_capacity});
+        required = copy_sites(storage.data(), storage.size());
     }
     if (required == 0U) {
         return {};
     }
-    const std::span sites{storage.get(), required};
+    const auto sites = std::span{storage}.first(required);
     const auto addresses_of = [](const bench_site& site) static {
         return std::span{site.stack} | std::views::take_while([](const void* address) static { return address != nullptr; }) | std::views::transform([](const void* address) static {
             return std::bit_cast<cpptrace::frame_ptr>(address) - 1U;
@@ -264,12 +258,12 @@ struct Measurement::Session {
             return reset ? baseline : baseline.with(Quantity::footprint_bytes, std::numeric_limits<double>::quiet_NaN());
         }
 
-        auto accumulate(const Reading& total, const Reading& began) noexcept -> Reading {
+        auto accumulate(const Reading& previous, const Reading& baseline) noexcept -> Reading {
             bench_ledger_stop();
             const auto ended = ledger_reading();
-            const auto growth = ended[Quantity::footprint_bytes] - began[Quantity::footprint_bytes];
+            const auto growth = ended[Quantity::footprint_bytes] - baseline[Quantity::footprint_bytes];
             footprint_complete = footprint_complete && std::isfinite(growth);
-            const auto next = total.after(began, ended.with(Quantity::footprint_bytes, growth), Reading::none());
+            const auto next = previous.after(baseline, ended.with(Quantity::footprint_bytes, growth), Reading::none());
             constexpr auto unavailable = std::numeric_limits<double>::quiet_NaN();
             return next.with(Quantity::footprint_bytes, footprint_complete ? next[Quantity::footprint_bytes] : unavailable)
                 .with(Quantity::peak_bytes, std::isfinite(next[Quantity::live_bytes]) ? next[Quantity::peak_bytes] : unavailable);
@@ -284,16 +278,16 @@ struct Measurement::Session {
 
         auto begin() const -> Reading { return sample(); }
 
-        auto accumulate(const Reading& total, const Reading& began) -> Reading {
+        auto accumulate(const Reading& previous, const Reading& baseline) -> Reading {
             constexpr std::array counters{
                 Quantity::instructions, Quantity::cycles, Quantity::performance_instructions, Quantity::performance_cycles,
                 Quantity::energy_nj, Quantity::branch_misses, Quantity::cache_misses
             };
             const auto ended = sample();
-            const auto next = total.after(began, ended, overhead);
+            const auto next = previous.after(baseline, ended, overhead);
             interrupted = interrupted || std::ranges::any_of(counters, [&](Quantity counter) {
-                const bool present = std::isfinite(overhead[counter]) || std::isfinite(began[counter]) || std::isfinite(ended[counter]);
-                return present && (!std::isfinite(next[counter]) || ended[counter] < began[counter]);
+                const bool present = std::isfinite(overhead[counter]) || std::isfinite(baseline[counter]) || std::isfinite(ended[counter]);
+                return present && (!std::isfinite(next[counter]) || ended[counter] < baseline[counter]);
             });
             return next;
         }
@@ -412,13 +406,9 @@ auto run(std::span<char*> arguments, const std::function<void(std::string_view)>
     auto count = static_cast<int>(arguments.size());
     benchmark::MaybeReenterWithoutASLR(count, argv.data());
     benchmark::Initialize(&count, argv.data());
-    struct Shutdown {
-        Shutdown() = default;
-        Shutdown(const Shutdown&) = delete;
-        auto operator=(const Shutdown&) -> Shutdown& = delete;
+    const struct Shutdown {
         ~Shutdown() { benchmark::Shutdown(); }
-    };
-    const Shutdown shutdown{};
+    } shutdown{};
     if (benchmark::ReportUnrecognizedArguments(count, argv.data())) {
         return EXIT_FAILURE;
     }

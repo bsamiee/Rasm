@@ -1,12 +1,10 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
-using ModelContextProtocol.Client;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -92,7 +90,7 @@ public sealed class ComputeSessionTests {
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
 
         ComputeCapabilities caps = (await Expect.RunSafeAsync(
-            ComputeSession.Use(address, clock, static session => session.Probe(ComputeProbe.Proxy)))).ThrowIfFail();
+            ComputeSession.Use(address, clock, static session => session.Probe(ComputeProbe.None)))).ThrowIfFail();
 
         Assert.True(caps.Proxy.Healthy);
         Assert.False(caps.Proxy.KeyAccepted);
@@ -104,7 +102,7 @@ public sealed class ComputeSessionTests {
     }
 
     [Fact]
-    public async Task FullNegotiationHandlesNullGitShaProbesMcpAndAccumulatesAllUnmetRequirements() {
+    public async Task FullNegotiationHandlesNullGitShaAndAccumulatesAllUnmetRequirements() {
         FakeTimeProvider clock = new();
         using StubHandler handler = new(static (request, _) => {
             string path = request.RequestUri?.AbsolutePath ?? "";
@@ -118,7 +116,6 @@ public sealed class ComputeSessionTests {
                 ("GET", "/plugins/rhino/installed") => JsonResponse(HttpStatusCode.OK, "{\"Hops\":\"9.0.2\"}"),
                 ("GET", "/plugins/gh/installed") => JsonResponse(HttpStatusCode.OK, "{\"Kangaroo2\":\"2.5.0\"}"),
                 ("GET", "/script/languages") => JsonResponse(HttpStatusCode.OK, "{\"enabled\":false,\"disabledReason\":\"disabled\",\"runtime\":\"ready\",\"languages\":[{\"name\":\"python3\",\"started\":false}]}"),
-                ("DELETE", "/mcp") => TextResponse(HttpStatusCode.BadRequest, "Missing Mcp-Session-Id"),
                 _ => TextResponse(HttpStatusCode.NotFound, "not found"),
             };
             return Task.FromResult(response);
@@ -131,7 +128,6 @@ public sealed class ComputeSessionTests {
 
         Assert.Equal(new Version(9, 4, 26352, 2002), caps.Version.IfNone(() => throw new InvalidOperationException()).Rhino);
         Assert.True(caps.Version.IfNone(() => throw new InvalidOperationException()).Commit.IsNone);
-        Assert.Equal(Some(true), caps.Mcp);
         Assert.False(caps.Scripting.Exists(static runtime => runtime.Supports(ScriptLanguage.Python3)));
         Assert.All(handler.Requests, static recorded => Assert.Equal(Some("secret-key"), recorded.ApiKey));
 
@@ -295,13 +291,13 @@ public sealed class ComputeSessionTests {
         DefinitionSolveResult solved = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
             from contract in session.InspectDefinition(new DefinitionSource.Inline(definitionBytes, Some("panel.ghx")), Some(identity))
             from rejectedUnknown in IO.lift(() => {
-                Error bad = contract.ValidateInputs(Map(("bogus", GrasshopperTree<GrasshopperItem>.Empty))).RequireFailure();
+                Error bad = contract.ValidateInputs(Map(("bogus", GrasshopperTree.Empty<GrasshopperItem>()))).RequireFailure();
                 Seq<Fault<RhinoReason>> faults = bad.Failures<Fault<RhinoReason>>();
                 Assert.Contains(faults, static fault => fault.Reason == Some(RhinoReason.Unknown));
                 Assert.Contains(faults, static fault => fault.Reason == Some(RhinoReason.Missing));
                 return unit;
             })
-            from encodedWidth in IO.lift(GrasshopperCodecs.EncodeTree(GrasshopperTree<double>.OfItem(4.5d), GrasshopperCodecs.Number))
+            from encodedWidth in IO.lift(GrasshopperCodecs.EncodeTree(GrasshopperTree.OfItem(4.5d), GrasshopperCodecs.Number))
             from result in session.SolveDefinition(
                 new DefinitionSolveRequest(new DefinitionSource.Cached(contract.CacheKey.IfNone(""), definitionBytes, Some("panel.ghx")), context, Map(("width", encodedWidth))) {
                     Contract = Some(contract),
@@ -383,8 +379,8 @@ public sealed class ComputeSessionTests {
             from ok in session.EvaluateScript(ScriptEvaluationRequest.From(ScriptLanguage.Python3, "area = 12.5", outputs: ["area"]).ThrowIfFail())
             from verifiedOk in IO.lift(() => {
                 Assert.Equal(12.5d, ok.Output<double>("area").ThrowIfFail());
-                Assert.Equal("ok", ok.Stdout);
-                Assert.Equal(NodaTime.Duration.FromMilliseconds(14.2d), ok.Elapsed);
+                Assert.Equal(Some("ok"), ok.Stdout);
+                Assert.Equal(Some(NodaTime.Duration.FromMilliseconds(14.2d)), ok.Elapsed);
                 return unit;
             })
             from disabled in IO.liftAsync(() => Expect.FailReasonAsync(
@@ -465,59 +461,6 @@ public sealed class ComputeSessionTests {
         Assert.Equal(HttpStatusCode.OK, afterClose.StatusCode);
     }
 
-    // --- [DOCUMENTS]
-
-    [Fact]
-    public async Task DocumentClientsForwardIdentityReleaseOnceAndCascadeOnParentClose() {
-        FakeTimeProvider clock = new();
-        int nextId = 0;
-        ConcurrentDictionary<string, int> deleteCounts = new(StringComparer.Ordinal);
-
-        using StubHandler handler = new(async (request, token) => {
-            string? sessionId = request.Headers.TryGetValues("Mcp-Session-Id", out IEnumerable<string>? values) ? values.FirstOrDefault() : null;
-            if (request.Method == HttpMethod.Delete) {
-                _ = deleteCounts.AddOrUpdate(sessionId ?? string.Empty, 1, static (_, count) => count + 1);
-                return new HttpResponseMessage(HttpStatusCode.OK);
-            }
-
-            Assert.NotNull(request.Content);
-            JsonElement message = JsonElement.Parse(await request.Content.ReadAsStringAsync(token));
-            if (!message.TryGetProperty("id", out JsonElement id))
-                return new HttpResponseMessage(HttpStatusCode.Accepted);
-
-            string result = message.GetProperty("method").GetString() switch {
-                "initialize" => $$"""{"protocolVersion":{{message.GetProperty("params").GetProperty("protocolVersion").GetRawText()}},"capabilities":{"tools":{}},"serverInfo":{"name":"stub","version":"1.0.0"}}""",
-                _ => """{"tools":[{"name":"create_box","inputSchema":{"type":"object"}}]}""",
-            };
-            HttpResponseMessage response = JsonResponse(HttpStatusCode.OK, $$"""{"jsonrpc":"2.0","id":{{id.GetRawText()}},"result":{{result}}}""");
-            _ = response.Headers.TryAddWithoutValidation("Mcp-Session-Id", sessionId ?? string.Create(CultureInfo.InvariantCulture, $"sess-{Interlocked.Increment(ref nextId)}"));
-            return response;
-        });
-        using HttpClient client = new(handler, disposeHandler: false);
-        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
-        RequestIdentity identity = RequestIdentity.Create(clock);
-
-        await using ComputeSession compute = (await Expect.RunSafeAsync(ComputeSession.Open(address, clock))).ThrowIfFail();
-        McpClient first = (await Expect.RunSafeAsync(compute.OpenDocument(identity: Some(identity)))).ThrowIfFail();
-        Assert.Equal("sess-1", first.SessionId);
-
-        IList<McpClientTool> tools = await first.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal("create_box", Assert.Single(tools).Name);
-        Assert.All(handler.Requests, static recorded => Assert.True(recorded.Metadata.IsSome));
-
-        _ = (await Expect.RunSafeAsync(compute.ReleaseDocument(first))).ThrowIfFail();
-        _ = (await Expect.RunSafeAsync(compute.ReleaseDocument(first))).ThrowIfFail();
-        Assert.Equal(1, deleteCounts["sess-1"]);
-
-        _ = await Expect.FailReasonAsync(compute.UseDocument<Unit>(static _ => IO.fail<Unit>(Fault.Of(RhinoReason.Failed, "boom"))), RhinoReason.Failed);
-        Assert.Equal(1, deleteCounts["sess-2"]);
-
-        McpClient cascaded = (await Expect.RunSafeAsync(compute.OpenDocument())).ThrowIfFail();
-        _ = (await Expect.RunSafeAsync(compute.Close)).ThrowIfFail();
-        Assert.Equal(1, deleteCounts[cascaded.SessionId ?? string.Empty]);
-        _ = await Expect.FailReasonAsync(compute.OpenDocument(), RhinoReason.Unavailable);
-    }
-
     // --- [LOCAL_HOST]
 
     [Fact]
@@ -545,7 +488,7 @@ public sealed class ComputeSessionTests {
     }
 }
 
-file sealed record RecordedRequest(string Method, string Path, string PathAndQuery, Option<string> ApiKey, Option<string> Metadata, Option<string> McpSessionId);
+file sealed record RecordedRequest(string Method, string Path, string PathAndQuery, Option<string> ApiKey, Option<string> Metadata);
 
 file sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler {
     private readonly ConcurrentQueue<RecordedRequest> _requests = new();
@@ -558,8 +501,7 @@ file sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<H
             request.RequestUri?.AbsolutePath ?? "",
             request.RequestUri?.PathAndQuery ?? "",
             Header(request, "RhinoComputeKey"),
-            Header(request, "Rhino-Compute-Metadata"),
-            Header(request, "Mcp-Session-Id")));
+            Header(request, "Rhino-Compute-Metadata")));
         return respond(request, cancellationToken);
     }
 

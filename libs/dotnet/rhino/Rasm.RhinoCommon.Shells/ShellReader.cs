@@ -29,25 +29,24 @@ internal sealed record Quota(string Metadata, int Least, int Most) {
             .. items.Select(item => (Item: item, Hosting: hosting(item)))
                 .Select(row => (row.Item, row.Hosting, row.Hosting.Exposed ? null : quotas.FirstOrDefault(quota => quota.Holds(compilation, row.Hosting.Host)))),
         ];
-        ImmutableArray<(Quota Quota, ImmutableArray<Hosting> Held)> counted = [
-            .. quotas.Select(quota => (quota, rows.Where(row => quota.Equals(row.Quota)).Select(static row => row.Hosting).ToImmutableArray())),
-        ];
-        ImmutableHashSet<Quota> exceeded = counted.Where(static count => count.Held.Length > count.Quota.Most).Select(static count => count.Quota).ToImmutableHashSet();
+        ILookup<Quota?, Hosting> held = rows.ToLookup(static row => row.Quota, static row => row.Hosting);
+        ImmutableArray<(Quota Role, int Count)> census = [.. quotas.Select(quota => (quota, held[quota].Count()))];
+        ImmutableArray<Quota> exceeded = [.. census.Where(static row => row.Count > row.Role.Most).Select(static row => row.Role)];
         return (
             [.. rows.Where(row => row.Quota is null ? !exclusive : !exceeded.Contains(row.Quota)).Select(static row => row.Item)],
             [
                 .. rows.Where(row => exclusive && row.Quota is null)
                     .Select(row => new ShellFinding.OutputContract(kind, row.Hosting.Label,
                         $"{Roles(quotas)} are the only shells this output emits, not {Spelling.Name(row.Hosting.Host)}", row.Hosting.Site)),
-                .. counted.Where(static count => count.Held.Length < count.Quota.Least)
-                    .Select(count => new ShellFinding.OutputContract(kind, subject, count.Quota.Counted(count.Held), SourceSite.None)),
-                .. counted.Where(static count => count.Held.Length > count.Quota.Most)
-                    .SelectMany(count => count.Held.Select(held => new ShellFinding.OutputContract(kind, held.Label, count.Quota.Counted(count.Held), held.Site))),
+                .. census.Where(static row => row.Count < row.Role.Least)
+                    .Select(row => new ShellFinding.OutputContract(kind, subject, row.Role.Counted(held[row.Role]), SourceSite.None)),
+                .. exceeded.SelectMany(quota => held[quota].Select(row => new ShellFinding.OutputContract(kind, row.Label, quota.Counted(held[quota]), row.Site))),
             ]);
     }
 
-    private string Counted(ImmutableArray<Hosting> held)
-        => FormattableString.Invariant($"{Metadata} shells must number {Least} to {Most}, found {held.Length}: {string.Join(", ", held.Select(static row => row.Label).OrderBy(static label => label, StringComparer.Ordinal))}");
+    private string Counted(IEnumerable<Hosting> held)
+        => FormattableString.Invariant(
+            $"{Metadata} shells must number {Least} to {Most}, found {held.Count()}: {string.Join(", ", held.Select(static row => row.Label).OrderBy(static label => label, StringComparer.Ordinal))}");
 
     private static string Roles(ImmutableArray<Quota> quotas) => string.Join(", ", quotas.Select(static quota => quota.Metadata));
 }
@@ -92,10 +91,10 @@ internal static class ShellReader {
 
     private static ShellPlan Bodied(Compilation compilation, ShellOptions options, CancellationToken token) {
         ImmutableArray<ShellRow> rows = options is { Body.Length: 0, Kind: HostOutputKind.None } ? [] : options.Shells.Items;
-        ImmutableDictionary<string, ImmutableArray<IMethodSymbol>?> owners = rows.Select(static row => row.TypeId)
+        ImmutableDictionary<string, ImmutableArray<INamedTypeSymbol>> owners = rows.Select(static row => row.TypeId)
             .Concat(options.Registrations.Items)
             .Distinct(StringComparer.Ordinal)
-            .ToImmutableDictionary(static id => id, id => Operations(compilation, id), StringComparer.Ordinal);
+            .ToImmutableDictionary(static id => id, id => Owners(compilation, id), StringComparer.Ordinal);
         ImmutableArray<INamedTypeSymbol> types = owners.IsEmpty ? [] : [
             .. Declared(compilation.Assembly.GlobalNamespace)
                 .Where(static type => type is { IsImplicitlyDeclared: false, IsGenericType: false, IsStatic: false, TypeKind: TypeKind.Class or TypeKind.Struct })
@@ -106,7 +105,7 @@ internal static class ShellReader {
         token.ThrowIfCancellationRequested();
         ImmutableArray<Shell> shells = [
             .. from row in rows
-               let binds = (owners[row.TypeId] ?? []).Where(static method => !method.Parameters.IsEmpty).ToImmutableArray()
+               let binds = Operations(owners[row.TypeId]).RemoveAll(static method => method.Parameters.IsEmpty)
                where !binds.IsEmpty
                from type in types
                let specific = Constraints.MostSpecific(compilation, type, binds)
@@ -115,7 +114,7 @@ internal static class ShellReader {
         ];
         (ImmutableArray<Shell> kept, ImmutableArray<ShellFinding> contract) = Quota.Checked(
             compilation, options.Kind, compilation.AssemblyName ?? Entry, [.. shells.Where(static shell => shell.Specific.Length is 1)], static shell => shell.Hosting);
-        ImmutableArray<Family> families = Families(compilation, options.Registrations.Items.SelectMany(id => owners[id] ?? []), types);
+        ImmutableArray<Family> families = Families(compilation, options.Registrations.Items.SelectMany(id => Operations(owners[id])), types);
         token.ThrowIfCancellationRequested();
         ImmutableHashSet<INamedTypeSymbol> unreachable = kept.Select(static shell => shell.Definition)
             .Concat(families.SelectMany(static family => family.Matched.Where(static row => row.Specific.Length is 1).Select(static row => row.Type)))
@@ -143,7 +142,7 @@ internal static class ShellReader {
         return new(
             entries.IsEmpty && sets.IsEmpty ? new ShellOutput.Nothing() : new ShellOutput.Body([.. entries], [.. sets]),
             ShellFinding.Sorted([
-                .. owners.Where(static owner => owner.Value is null).Select(static owner => new ShellFinding.MissingType(owner.Key)),
+                .. owners.Where(static owner => owner.Value.IsEmpty).Select(static owner => new ShellFinding.MissingType(owner.Key)),
                 .. shells.Where(static shell => shell.Specific.Length > 1)
                     .Select(static shell => new ShellFinding.AmbiguousRegistration(Spelling.Name(shell.Definition), Spelling.Listed(shell.Specific), shell.Site)),
                 .. families.SelectMany(static family => family.Matched.Where(static row => row.Specific.Length > 1)
@@ -156,14 +155,15 @@ internal static class ShellReader {
             ]));
     }
 
-    private static ImmutableArray<IMethodSymbol>? Operations(Compilation compilation, string id)
-        => DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation).OfType<INamedTypeSymbol>().ToImmutableArray() switch {
-            { IsEmpty: true } => null,
-            var owners => owners.SelectMany(static owner => owner.GetMembers().OfType<IMethodSymbol>())
+    private static ImmutableArray<INamedTypeSymbol> Owners(Compilation compilation, string id)
+        => [.. DocumentationCommentId.GetSymbolsForDeclarationId(id, compilation).OfType<INamedTypeSymbol>()];
+
+    private static ImmutableArray<IMethodSymbol> Operations(ImmutableArray<INamedTypeSymbol> owners)
+        => [
+            .. owners.SelectMany(static owner => owner.GetMembers().OfType<IMethodSymbol>())
                 .Where(static method => method is { MethodKind: MethodKind.Ordinary, IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: false })
-                .OrderBy(Spelling.Described, StringComparer.Ordinal)
-                .ToImmutableArray(),
-        };
+                .OrderBy(Spelling.Described, StringComparer.Ordinal),
+        ];
 
     private static IEnumerable<INamedTypeSymbol> Declared(INamespaceSymbol space)
         => space.GetNamespaceMembers().SelectMany(Declared).Concat(space.GetTypeMembers().SelectMany(Nested));
@@ -239,13 +239,15 @@ internal static class ShellReader {
             : (null, findings);
     }
 
-    private static Argument Argued(Compilation compilation, Boundary boundary, IParameterSymbol parameter, ImmutableArray<Family> families)
-        => (families.FirstOrDefault(family => Enumerates(parameter.Type, family.Element)), Constructor(parameter.Type)) switch {
-            ({ } family, _) when compilation.ClassifyCommonConversion(family.Container, parameter.Type).IsImplicit => new([], family.Access, []),
-            ({ } family, _) => new([], $"[.. {family.Access}]", []),
-            (null, { } constructor) => Lowered(boundary, constructor.Parameters, values => $"new {Spelling.Name(parameter.Type)}({values})"),
+    private static Argument Argued(Compilation compilation, Boundary boundary, IParameterSymbol parameter, ImmutableArray<Family> families) {
+        Family? registered = families.FirstOrDefault(family => Enumerates(parameter.Type, family.Element));
+        return (registered, Constructor(parameter.Type)) switch {
+            (Family family, _) when compilation.ClassifyCommonConversion(family.Container, parameter.Type).IsImplicit => new([], family.Access, []),
+            (Family family, _) => new([], $"[.. {family.Access}]", []),
+            (null, IMethodSymbol constructor) => Lowered(boundary, constructor.Parameters, values => $"new {Spelling.Name(parameter.Type)}({values})"),
             _ => Lowered(boundary, [parameter], static values => values),
         };
+    }
 
     private static Argument Lowered(Boundary boundary, ImmutableArray<IParameterSymbol> inputs, Func<string, string> value) {
         ImmutableArray<(string Declaration, string Value)> parts = [.. inputs.Select(boundary.Lowered)];
@@ -326,12 +328,12 @@ internal static class ShellReader {
             { Arity: > 0 } => "Body entry methods must be closed",
             { Parameters.IsEmpty: true } => "Body entry methods must accept a host as the first parameter",
             { Parameters.Length: > 16 } => "Body entry methods can accept at most sixteen parameters",
-            { ReturnsByRef: true } or { ReturnsByRefReadonly: true } => "Body entry methods must return by value",
+            _ when method.ReturnsByRef || method.ReturnsByRefReadonly => "Body entry methods must return by value",
             _ when method.Parameters.Any(static parameter => parameter.RefKind is not RefKind.None) => "Body entry methods must accept arguments by value",
             _ when method.Parameters.Select(static parameter => parameter.Type).Prepend(method.ReturnType).Any(static type => type is IPointerTypeSymbol or IFunctionPointerTypeSymbol)
                 => "Body entry methods must use types representable by System.Func or System.Action",
             _ when exposed => null,
-            { ReturnsVoid: true } or { ReturnType.IsRefLikeType: true } => "Hosted body entry methods must return storable callbacks",
+            _ when method.ReturnsVoid || method.ReturnType.IsRefLikeType => "Hosted body entry methods must return storable callbacks",
             _ => method.Parameters[0].Type switch {
                 not INamedTypeSymbol { TypeKind: TypeKind.Class, IsSealed: false, IsStatic: false, IsRecord: false } => $"Host {Spelling.Name(method.Parameters[0].Type)} must be an inheritable class",
                 INamedTypeSymbol host when !Public(host) => $"Host {Spelling.Name(host)} must be publicly accessible",

@@ -14,12 +14,11 @@ public enum GrasshopperDataFormat {
 
 [Flags]
 public enum ComputeProbe {
-    Proxy = 0,
+    None = 0,
     Version = 1 << 0,
     PlugIns = 1 << 1,
     Scripting = 1 << 2,
-    Mcp = 1 << 3,
-    All = Version | PlugIns | Scripting | Mcp,
+    All = Version | PlugIns | Scripting,
 }
 
 [SmartEnum<string>]
@@ -91,7 +90,7 @@ public sealed record RequestIdentity {
     public Option<NodaTime.Duration> Timeout { get; private init; }
 
     public Fin<RequestMetadata> Header
-        => RequestMetadata.From(toSeq(Metadata.Map(static held => held.Fields).IfNone(Map<string, MetadataValue>.Empty)
+        => RequestMetadata.From(toSeq(Metadata.Map(static held => held.Fields).IfNone(Map<string, MetadataValue>())
             .AddOrUpdate(nameof(CorrelationId), CorrelationId.ToString()).Pairs));
 
     public static RequestIdentity Create(TimeProvider clock) => new(Guid.CreateVersion7(clock.GetUtcNow()));
@@ -121,7 +120,7 @@ public sealed record ComputeTimings(Map<string, NodaTime.Duration> Metrics) {
                     [var name, .. var parameters] => toSeq(parameters).Choose(Milliseconds).Head.Map(span => (Name: name, Span: span)),
                     _ => None,
                 })
-                .Fold(Map<string, NodaTime.Duration>.Empty, static (metrics, row) => metrics.AddOrUpdate(row.Name, row.Span)))
+                .Fold(Map<string, NodaTime.Duration>(), static (metrics, row) => metrics.AddOrUpdate(row.Name, row.Span)))
             .Filter(static metrics => !metrics.IsEmpty)
             .Map(static metrics => new ComputeTimings(metrics));
 
@@ -154,8 +153,7 @@ public sealed record ComputeCapabilities(
     Option<Instant> ServerTime,
     Option<ScriptRuntime> Scripting,
     Option<Map<string, string>> RhinoPlugIns,
-    Option<Map<string, string>> GrasshopperPlugIns,
-    Option<bool> Mcp) {
+    Option<Map<string, string>> GrasshopperPlugIns) {
     public Fin<ComputeCapabilities> Supports(Seq<ComputeRequirement> requirements)
         => Calls.Each(requirements, (requirement, _) => requirement.Check(this)).Map(_ => this);
 }
@@ -175,15 +173,12 @@ public closed record ComputeRequirement {
 
     public sealed record GrasshopperPlugIn(string Name) : ComputeRequirement;
 
-    public sealed record Mcp : ComputeRequirement;
-
     internal ComputeProbe Probe
         => this switch {
-            Healthy or KeyAccepted => ComputeProbe.Proxy,
+            Healthy or KeyAccepted => ComputeProbe.None,
             RhinoRelease or ComputeRelease => ComputeProbe.Version,
             Language => ComputeProbe.Scripting,
             RhinoPlugIn or GrasshopperPlugIn => ComputeProbe.PlugIns,
-            Mcp => ComputeProbe.Mcp,
         };
 
     public Fin<Unit> Check(ComputeCapabilities held)
@@ -196,10 +191,9 @@ public closed record ComputeRequirement {
             Language { Script: var script } => Probed(held.Scripting).Bind(runtime => Fault.Unless(runtime.Supports(script), RhinoReason.Unsupported, (this, runtime))),
             RhinoPlugIn { Name: var name } => Probed(held.RhinoPlugIns).Bind(installed => Fault.Unless(Installed(installed, name), RhinoReason.Missing, this)),
             GrasshopperPlugIn { Name: var name } => Probed(held.GrasshopperPlugIns).Bind(installed => Fault.Unless(Installed(installed, name), RhinoReason.Missing, this)),
-            Mcp => Probed(held.Mcp).Bind(enabled => Fault.Unless(enabled, RhinoReason.Unsupported, this)),
         };
 
-    internal static ComputeProbe Probes(Seq<ComputeRequirement> requirements) => requirements.Fold(ComputeProbe.Proxy, static (probe, requirement) => probe | requirement.Probe);
+    internal static ComputeProbe Probes(Seq<ComputeRequirement> requirements) => requirements.Fold(ComputeProbe.None, static (probe, requirement) => probe | requirement.Probe);
 
     private Fin<T> Probed<T>(Option<T> value) => value.ToFin(Fault.Of(RhinoReason.Unfinished, this));
 

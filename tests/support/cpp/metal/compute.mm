@@ -872,30 +872,25 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
                 [command_buffer endCommandBuffer];
                 return encoded.transform([&] {
                     report->residency = residency;
-                    const auto retained = state_;
+                    const auto delivery = report;
+                    const auto device = held.device;
                     const auto recorded = std::move(timeline);
                     const std::uint64_t mark = held.submitted + 1U;
                     MTL4CommitOptions* const options = [MTL4CommitOptions new];
                     [options addFeedbackHandler:^(id<MTL4CommitFeedback> _Nonnull feedback) {
-                        const Gpu_interval interval{.start = feedback.GPUStartTime, .end = feedback.GPUEndTime};
-                        const bool valid = feedback.error == nil && interval.start > 0.0 && interval.end > interval.start && std::isfinite(interval.end);
-                        auto outcome =
-                            require(valid, Compute_failure::command, std::format("{} reported a failed Metal 4 commit or missing GPU interval", retained->device.name.UTF8String), feedback.error)
-                                .and_then([&] {
-                                    return require(
-                                        recorded.used == 0U || [retained->written waitUntilSignaledValue:mark timeoutMS:std::chrono::duration<std::uint64_t, std::milli>{completion_timeout}.count()],
-                                        Compute_failure::timestamp,
-                                        std::format("Metal 4 signalled no counter writes within {}", completion_timeout));
-                                })
-                                .and_then([&] { return resolved_spans(recorded, retained->device); })
+                        @autoreleasepool {
+                            const Gpu_interval interval{.start = feedback.GPUStartTime, .end = feedback.GPUEndTime};
+                            const bool valid = feedback.error == nil && interval.start > 0.0 && interval.end > interval.start && std::isfinite(interval.end);
+                            auto outcome =
+                                require(valid, Compute_failure::command, std::format("{} reported a failed Metal 4 commit or missing GPU interval", device.name.UTF8String), feedback.error)
+                                .and_then([&] { return resolved_spans(recorded, device); })
                                 .transform([&](std::vector<Pass_timing> spans) { return Commit_timing{.gpu = interval, .encode_ns = 0.0, .cpu_wait_ns = 0.0, .spans = std::move(spans)}; });
-                        {
-                            const std::scoped_lock guard{report->lock};
-                            report->residency.reset();
-                            report->retained_objects.clear();
-                            report->outcome = std::move(outcome);
+                            const std::scoped_lock guard{delivery->lock};
+                            delivery->residency.reset();
+                            delivery->retained_objects.clear();
+                            delivery->outcome = std::move(outcome);
                         }
-                        report->landed.notify_all();
+                        delivery->landed.notify_all();
                     }];
                     const std::array<id<MTL4CommandBuffer>, 1> submitted{command_buffer};
                     if (held.written.signaledValue < held.submitted) {

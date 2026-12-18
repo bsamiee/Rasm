@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO.Hashing;
 using Rasm.Imaging.Color;
 
@@ -6,7 +7,7 @@ namespace Rasm.Imaging.Pixels;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum PlaneKind : uint {
+public enum PlaneKind {
     Beauty = 0,
     Raw = 1,
     Depth = 2,
@@ -116,7 +117,7 @@ public sealed record PlaneRole : IComparable<PlaneRole> {
                 or PlaneKind.GainMap or PlaneKind.Custom => None,
         };
 
-    public bool Equals(PlaneRole? other)
+    public bool Equals([NotNullWhen(true)] PlaneRole? other)
         => other is not null && (ReferenceEquals(this, other) || (Kind == other.Kind && string.Equals(Name, other.Name, StringComparison.Ordinal)));
 
     public override int GetHashCode() => HashCode.Combine(Kind, StringComparer.Ordinal.GetHashCode(Name));
@@ -169,30 +170,24 @@ public sealed class FrameSet : IDisposable {
 
     public Fin<ImageBuffer> Required(PlaneRole role) => Plane(role).ToFin(Fault.Of(ImagingReason.Missing, role));
 
-    public bool Contains(PlaneRole role) {
-        ObjectDisposedException.ThrowIf(IsDisposed, this);
-        return Planes.ContainsKey(role);
-    }
+    public bool Contains(PlaneRole role) => Plane(role).IsSome;
 
     public Fin<FrameSet> Clone() {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-        Map<PlaneRole, ImageBuffer> copies = Map<PlaneRole, ImageBuffer>();
-        foreach ((PlaneRole role, ImageBuffer buffer) in Planes) {
-            Fin<ImageBuffer> cloned = buffer.Clone();
-            if (cloned.IsFail) {
-                foreach (ImageBuffer held in copies.Values) held.Dispose();
-                return Fin.Fail<FrameSet>(cloned.Swap().ThrowIfFail());
-            }
-
-            copies = copies.Add(role, cloned.ThrowIfFail());
-        }
-
-        return new FrameSet(Extent, copies, Color, FrameRevision.Next());
+        return Planes.ToSeq().FoldWhile(Fin.Succ(Map<PlaneRole, ImageBuffer>()), static (held, item) => held.Bind(copied =>
+            item.Value.Clone().Match<Fin<Map<PlaneRole, ImageBuffer>>>(
+                Succ: copy => copied.Add(item.Key, copy),
+                Fail: error => {
+                    Release(copied);
+                    return error;
+                })), static step => step.State.IsSucc).Map(planes => new FrameSet(Extent, planes, Color, FrameRevision.Next()));
     }
 
     public void Dispose() {
         if (Interlocked.Exchange(ref _disposed, 1) is not 0) return;
 
-        foreach (ImageBuffer plane in Planes.Values) plane.Dispose();
+        Release(Planes);
     }
+
+    private static void Release(Map<PlaneRole, ImageBuffer> planes) => toSeq(planes.Values).Iter(static plane => plane.Dispose());
 }

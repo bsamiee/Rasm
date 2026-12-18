@@ -25,14 +25,18 @@ from rasm.testing import refused, settled
 @pytest.mark.parametrize("coding", list(Coding))
 @given(data=strategies.data())
 def test_half_steps_round_to_the_even_code(depth: Depth, levels_int: int, coding: Coding, data: strategies.DataObject) -> None:
-    """Every float32 midpoint code across the full integer range rounds to its even neighbor."""
+    """Midpoints round to even where noise is absent, with dithered colors within the two adjacent codes."""
     lower = data.draw(strategies.integers(min_value=0, max_value=levels_int - 1))
     levels = numpy.float32(levels_int)
     halfway = numpy.float32(lower + 0.5) / levels
     assert float(halfway * levels) == lower + 0.5
     expected = lower + (lower & 1)
     pixel = numpy.full((1, 1, 4), halfway, dtype=numpy.float32)
-    numpy.testing.assert_array_equal(settled(depth.coded(pixel, coding)), [[[expected] * 4]])
+    coded = settled(depth.coded(pixel, coding))
+    bounded = coded[..., :3] if coding is Coding.BLUE_NOISE else coded[..., :0]
+    assert numpy.all((lower <= bounded) & (bounded <= lower + 1))
+    rounded = coded[..., 3:] if coding is Coding.BLUE_NOISE else coded
+    numpy.testing.assert_array_equal(rounded, numpy.full_like(rounded, expected))
 
 
 def test_diffusion_carries_only_color_error_to_the_four_unvisited_neighbors() -> None:

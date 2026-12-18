@@ -93,9 +93,9 @@ _nodes: Final = NodePreview()
 entry_editor: Final = EntryEditor(rows=chain, header=(ENTRY_LOCKS.row(WHOLE),), leading=(EntryTile(tiles=tiles),), trailing=(EntryLocks(),))
 rows: Final = (
     chain,
+    stacks,
     render,
     tiles,
-    stacks,
     Strips(rows=chain),
     _nodes,
     entry_editor,

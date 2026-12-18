@@ -20,7 +20,7 @@ internal closed record ProfileLine {
 
     public virtual Seq<double> Stations => [];
 
-    public abstract IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span);
+    public abstract IO<Curve> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span);
 
     // --- [PLACES]
 
@@ -88,10 +88,10 @@ internal closed record ProfileLine {
                 });
         }
 
-        public override IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span)
+        public override IO<Curve> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span)
             => Whole.Match(
                 Some: whole => IO.lift(whole).Bind(chain => new CurveForm.Arcs(chain) { Scale = span }.Run(conditions, frame)),
-                None: () => Joined(conditions, frame, span));
+                None: () => Joined(conditions, frame, span)).Bind(static drawn => drawn.Only);
 
         private IO<Shapes<Curve>> Joined(Conditions conditions, Rhino.Geometry.Plane frame, double span)
             => (from near in Scopes.Acquired(new CurveForm.Arcs(Half) { Scale = span }.Run(conditions, frame)).Bind(static made => made.Only)
@@ -114,7 +114,8 @@ internal closed record ProfileLine {
             return (point, tangent / Complex.Abs(tangent), None);
         }
 
-        public override IO<Shapes<Curve>> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span) => Form(conditions, frame, span);
+        public override IO<Curve> Drawn(Conditions conditions, Rhino.Geometry.Plane frame, double span)
+            => Form(conditions, frame, span).Bind(static drawn => drawn.Only);
     }
 }
 
@@ -215,23 +216,21 @@ internal static class Strokes {
 
     public static Seq<ArcTurn> FiveCentered(double rise) {
         double width = -Foot.Real;
-        if (rise.AlmostEqualRelative(width, ArchProfile.Tolerance))
-            return Centered(0d, width);
+        return rise.AlmostEqualRelative(width, ArchProfile.Tolerance) ? Centered(0d, width) : TangentArcs(width - rise);
 
-        double difference = width - rise;
-        double sum = width + rise;
-        double foot = rise * (rise / width);
-        double middle = sum / 2d;
-        Complex spring = -sum / width;
-        Complex top = new(0d, -sum / rise);
-        PlanarCircle springing = new(spring, (width + 2d * rise) / (2d * width));
-        PlanarCircle crowning = new(top, (2d * width + rise) / (2d * rise));
-        Complex center = springing.Crossings(crowning, ArchProfile.Tolerance).MaxBy(static at => at.Imaginary);
-        return [
-            new ArcTurn.To(spring * difference, Beyond(spring, center, foot / difference) * difference),
-            new ArcTurn.To(center * difference, Beyond(center, top, middle / difference) * difference),
-            new ArcTurn.To(top * difference, new(0d, rise)),
-        ];
+        Seq<ArcTurn> TangentArcs(double difference) {
+            double sum = width + rise;
+            Complex spring = -sum / width;
+            Complex top = new(0d, -sum / rise);
+            PlanarCircle springing = new(spring, (width + 2d * rise) / (2d * width));
+            PlanarCircle crowning = new(top, (2d * width + rise) / (2d * rise));
+            Complex center = springing.Crossings(crowning, ArchProfile.Tolerance).MaxBy(static at => at.Imaginary);
+            return [
+                new ArcTurn.To(spring * difference, Beyond(spring, center, rise * (rise / width) / difference) * difference),
+                new ArcTurn.To(center * difference, Beyond(center, top, sum / (2d * difference)) * difference),
+                new ArcTurn.To(top * difference, new(0d, rise)),
+            ];
+        }
     }
 
     // --- [FOILS]
@@ -335,28 +334,28 @@ internal static class Strokes {
             return (new(-cosine / 2d, rise * sine), new Complex(sine / 2d, rise * cosine) * (double.Pi / 2d));
         }
 
-        if (rise is 0.5)
-            return new(new ProfileLine.Traced(double.Pi / 4d, AtParameter, Form));
+        return new(rise is 0.5 ? new ProfileLine.Traced(double.Pi / 4d, AtParameter, Form) : ArcLength());
 
-        double Speed(double t) => Complex.Abs(AtParameter(t).Tangent);
-        double[] at = Generate.LinearSpaced(33, 0d, 1d);
-        double[] reached = [.. toSeq(at).Zip(toSeq(at).Tail).Scan(0d, (length, panel) =>
-            length + Integrate.GaussKronrod(Speed, panel.First, panel.Second))];
-        double total = reached[^1];
-        CubicSpline station = CubicSpline.InterpolatePchipSorted(reached, at);
-        return new(new ProfileLine.Traced(total, share => {
-            double target = double.Clamp(share, 0d, 1d) * total;
-            int located = System.Array.BinarySearch(reached, target);
-            if (located >= 0)
-                return AtParameter(at[located]);
+        ProfileLine.Traced ArcLength() {
+            double Speed(double t) => Complex.Abs(AtParameter(t).Tangent);
+            double[] at = Generate.LinearSpaced(33, 0d, 1d);
+            double[] reached = [.. toSeq(at).Zip(toSeq(at).Tail).Scan(0d, (length, panel) =>
+                length + Integrate.GaussKronrod(Speed, panel.First, panel.Second))];
+            double total = reached[^1];
+            CubicSpline station = CubicSpline.InterpolatePchipSorted(reached, at);
+            return new(total, share => {
+                double target = double.Clamp(share, 0d, 1d) * total;
+                int located = System.Array.BinarySearch(reached, target);
+                return AtParameter(located >= 0 ? at[located] : Between(~located, target));
+            }, Form);
 
-            int high = ~located;
-            double first = at[high - 1];
-            double last = at[high];
-            double wanted = target - reached[high - 1];
-            double Corrected(double guess) => double.Clamp(guess - (Integrate.GaussKronrod(Speed, first, guess) - wanted) / Speed(guess), first, last);
-            double estimate = station.Interpolate(target);
-            return AtParameter(Corrected(Corrected(estimate)));
-        }, Form));
+            double Between(int high, double target) {
+                double first = at[high - 1];
+                double last = at[high];
+                double wanted = target - reached[high - 1];
+                double Corrected(double guess) => double.Clamp(guess - (Integrate.GaussKronrod(Speed, first, guess) - wanted) / Speed(guess), first, last);
+                return Corrected(Corrected(station.Interpolate(target)));
+            }
+        }
     }
 }

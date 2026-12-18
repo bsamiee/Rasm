@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from contextlib import nullcontext
 from enum import Enum
 from functools import partial
+from types import MappingProxyType
 from typing import Annotated, Final
 
 import bpy
@@ -13,14 +14,13 @@ from rasm.blender.commands import Answer, Call, Done, Empty, Operator, Unchanged
 from rasm.blender.data import enum_choices, Identity, Resource, RnaPath, Struct, Value, written
 from rasm.blender.scene import viewport_camera
 from rasm.blender.ui import EditorState, Layout, Located, OperatorButton
-from rasm.blender.ui._layout.rows import FUNCTIONS
 from rasm.records import Fault, Outcome, Reason
 
 
 class Style(Enum):
     """Viewport-only Workbench recipes."""
 
-    CLAY = {
+    CLAY = MappingProxyType({
         "type": "SOLID",
         "light": "STUDIO",
         "color_type": "SINGLE",
@@ -30,8 +30,8 @@ class Style(Enum):
         "cavity_type": "BOTH",
         "show_object_outline": False,
         "background_type": "THEME",
-    }
-    BLUEPRINT = {
+    })
+    BLUEPRINT = MappingProxyType({
         "type": "SOLID",
         "light": "FLAT",
         "color_type": "SINGLE",
@@ -45,10 +45,10 @@ class Style(Enum):
         "object_outline_color": (0.63, 0.8, 0.94),
         "background_type": "VIEWPORT",
         "background_color": (0.03, 0.075, 0.16),
-    }
-    WIREFRAME = {"type": "WIREFRAME", "wireframe_color_type": "THEME"}
-    MATERIAL = {"type": "MATERIAL"}
-    PREVIOUS = {}
+    })
+    WIREFRAME = MappingProxyType({"type": "WIREFRAME", "wireframe_color_type": "THEME"})
+    MATERIAL = MappingProxyType({"type": "MATERIAL"})
+    PREVIOUS = MappingProxyType({})
 
     @property
     def settings(self) -> Mapping[RnaPath, Value]:
@@ -142,7 +142,7 @@ def _styles(layout: bpy.types.UILayout) -> bpy.types.UILayout:
 
 
 styles: Final = Layout(
-    rows=(OperatorButton(target=set_view_style, function=FUNCTIONS["operator_enum"], keywords={"property": "style"}),), container=Some(_styles), prerequisites=(_STYLES,)
+    rows=(OperatorButton(target=set_view_style, function=bpy.types.UILayout.bl_rna.functions["operator_enum"], keywords={"property": "style"}),), container=Some(_styles), prerequisites=(_STYLES,)
 )
 camera_controls: Final = Layout(builder=Some(lambda identity: Ok((partial(_camera_controls, identity),))), prerequisites=(render_from_viewport_camera,))
 

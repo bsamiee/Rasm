@@ -142,7 +142,9 @@ def read_pixels_into(image: bpy.types.Image, buf: NDArray[numpy.float32]) -> Out
     """Copies image pixels directly into caller-owned float32 buffer via `image.pixels.foreach_get`.
 
     Primary host read path for all `bpy.types.Image` instances (packed, generated, painted, `//`-relative).
-    Refuses `MULTILAYER` images with `Reason.UNMET`.
+
+    Returns:
+        The caller's filled buffer, or a fault if the image or buffer cannot be read.
     """
     if image.type == "MULTILAYER":
         return Error(Fault.of(Reason.UNMET, image, member="single-layer image"))
@@ -152,7 +154,7 @@ def read_pixels_into(image: bpy.types.Image, buf: NDArray[numpy.float32]) -> Out
         return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
     expected = (height, width, channels)
     flat_size = height * width * channels
-    if buf.dtype != numpy.float32 or not buf.flags.c_contiguous or (buf.shape != expected and buf.shape != (flat_size,)):
+    if buf.dtype != numpy.float32 or not buf.flags.c_contiguous or buf.shape not in {expected, (flat_size,)}:
         return Error(Fault.of(Reason.OUTSIDE, image, (buf.shape, buf.dtype), member=f"contiguous float32 buffer of shape {expected}"))
     return catch(image.pixels.foreach_get, exception=TypeError)(buf.reshape(-1)).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: buf)
 

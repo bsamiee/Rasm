@@ -29,17 +29,15 @@ TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only
     const auto box = std::make_shared<CRhinoUserInterfaceTextBox>();
     box->BindToViewport(view->MainViewport().RuntimeSerialNumber());
     REQUIRE(document()->AddUserInterfaceObject(box, ON_CreateId()));
-    const auto remove = boost::scope::make_scope_exit([&] noexcept {
-        std::ranges::for_each(rhino::values::borrowed(document()), [&](CRhinoDoc& live) { live.RemoveUserInterfaceObject(box->RuntimeSerialNumber()); });
-    });
-    box->TakeKeyboardFocus(document());
+    const auto remove = boost::scope::make_scope_exit([&] noexcept { std::ranges::for_each(document(), [&](CRhinoDoc& live) { live.RemoveUserInterfaceObject(box->RuntimeSerialNumber()); }); });
+    box->TakeKeyboardFocus(&*document());
     REQUIRE(box->HasKeyboardFocus());
     auto flags = rhino_input_state_flags_none;
     REQUIRE(rhino_input_state_read(serial(), &flags) == rhino_status_done);
     CHECK((flags & (rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused)) == (rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused));
     REQUIRE(rhino_input_state_read(other.serial(), &flags) == rhino_status_done);
     CHECK((flags & (rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused)) == 0U);
-    CRhinoUserInterfaceObject::ClearKeyboardFocus(document());
+    CRhinoUserInterfaceObject::ClearKeyboardFocus(&*document());
     REQUIRE_FALSE(box->HasKeyboardFocus());
     REQUIRE(rhino_input_state_read(serial(), &flags) == rhino_status_done);
     CHECK((flags & (rhino_input_state_flags_overlay_entering | rhino_input_state_flags_overlay_focused)) == 0U);

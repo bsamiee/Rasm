@@ -272,9 +272,10 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from journal in atomIO(Seq<(int Done, int Total)>())
             from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare both views", _ => queue))
             from graded in StackEffect.Of<DarkroomEffect>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => room.Stack))
+            from index in KeptFrames.ReadIndex([chosen.Id, other.Id])
             from planned in DeliveryPlan.Of(room with {
                 Queue = queue,
-                Run = room.Run with { Kept = [chosen.Id, other.Id] },
+                Run = room.Run with { Kept = index.Kept },
                 View = new DarkroomView { LeftOut = [other.Id] },
             })
             from watching in HostEvent.Of(delivery.Changed).Within(_ =>
@@ -330,7 +331,8 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         RenderQueue queue = new([missing, ready], capture);
         (DeliveryPlan plan, Fin<Unit> sent, DeliveryReading report) = await RhinoHost.RunAsync((
             from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare floors", _ => queue))
-            from planned in DeliveryPlan.Of(room with { Queue = queue, Run = room.Run with { Kept = [missing.Id, ready.Id] } })
+            from index in KeptFrames.ReadIndex([missing.Id, ready.Id])
+            from planned in DeliveryPlan.Of(room with { Queue = queue, Run = room.Run with { Kept = index.Kept } })
             from lost in KeptFrames.Drop([missing.Id])
             from result in DeliveryReading.Deliver(doc, planned).Try().runFin.As()
             from status in DeliveryReading.Of(doc).Read

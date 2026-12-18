@@ -24,9 +24,7 @@ from .images import pixels, straight_alpha
 
 def read(image: bpy.types.Image, colorspace: str, /) -> Outcome[ImageFile]:
     """Returns associated pixels top row first with the producer's encoding."""
-    return pixels(image).map(lambda plane: numpy.ascontiguousarray(plane[::-1])).map(
-        lambda plane: ImageFile(pixels=premultiplied(plane) if straight_alpha(image) else plane, colorspace=colorspace)
-    )
+    return pixels(image).map(lambda plane: numpy.ascontiguousarray(plane[::-1])).map(lambda plane: ImageFile(pixels=premultiplied(plane) if straight_alpha(image) else plane, colorspace=colorspace))
 
 
 def normalized(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[ImageFile]:
@@ -38,17 +36,13 @@ def normalized(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outco
             with ExitStack() as lifetime:
                 lifetime.callback(bpy.data.scenes.remove, scene)
                 path = Path(lifetime.enter_context(TemporaryDirectory(dir=bpy.app.tempdir)), "image.exr")
-                return assigned(
-                    scene.render.image_settings,
-                    {
-                        ("color_management",): "OVERRIDE",
-                        ("file_format",): "OPEN_EXR",
-                        ("color_depth",): "32",
-                        ("color_mode",): "RGBA",
-                        ("linear_colorspace_settings", "name"): space,
-                    },
-                ).bind(lambda _: catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map_error(refused)).bind(
-                    lambda _: read_file(path, config, colorspace=Some(space))
+                return (
+                    assigned(
+                        scene.render.image_settings,
+                        {("color_management",): "OVERRIDE", ("file_format",): "OPEN_EXR", ("color_depth",): "32", ("color_mode",): "RGBA", ("linear_colorspace_settings", "name"): space},
+                    )
+                    .bind(lambda _: catch(image.save_render, exception=RuntimeError)(str(path), scene=scene).map_error(refused))
+                    .bind(lambda _: read_file(path, config, colorspace=Some(space)))
                 )
         except OSError as error:
             return Error(refused(error))
@@ -59,8 +53,11 @@ def normalized(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outco
         case bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True, name=name)):
             return read(image, name)
         case _:
-            return WorkingSpace.of(config).map(lambda space: space.name).bind(
-                lambda space: catch(bpy.data.scenes.new, exception=RuntimeError)("Image Read").map_error(refused).bind(partial(captured, space))
+            return (
+                WorkingSpace
+                .of(config)
+                .map(lambda space: space.name)
+                .bind(lambda space: catch(bpy.data.scenes.new, exception=RuntimeError)("Image Read").map_error(refused).bind(partial(captured, space)))
             )
 
 

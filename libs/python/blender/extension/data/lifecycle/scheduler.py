@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager, contextmanager, ExitStack
 from dataclasses import dataclass, field
 import functools
 from threading import Event, RLock
-from time import monotonic, sleep
+from time import monotonic
 from types import MappingProxyType
 from typing import Final, override, Protocol, Self
 
@@ -65,18 +65,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
     # --- [STATE]
 
-    __slots__ = (
-        "_backoff",
-        "_loaded",
-        "_lock",
-        "_max_background_seconds",
-        "_max_background_steps",
-        "_min_interval",
-        "_on_fault",
-        "_pending",
-        "_scope",
-        "ticked",
-    )
+    __slots__ = ("_backoff", "_loaded", "_lock", "_max_background_seconds", "_max_background_steps", "_min_interval", "_on_fault", "_pending", "_scope", "ticked")
 
     def __init__(
         self,
@@ -154,6 +143,8 @@ class Scheduler(AbstractContextManager["Scheduler"]):
     def _drained(self, request: WorkStep, /) -> Outcome[None]:
         """Drains a request synchronously in background mode, refusing with `HostReason.LOCKED` if blocked past step or wall-time bounds."""
         deadline = monotonic() + self._max_background_seconds
+        pause = Event().wait
+
         def advanced(state: tuple[WorkStep, int]) -> Option[tuple[Outcome[None], Option[tuple[WorkStep, int]]]]:
             work, steps = state
             remaining = deadline - monotonic()
@@ -161,7 +152,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
                 case (True, _):
                     return stopped(Fault.of(HostReason.LOCKED, work, f"background queue exceeded {steps} steps"))
                 case (False, True):
-                    sleep(min(self._backoff, remaining))
+                    pause(min(self._backoff, remaining))
                     return Some((Ok(None), Some((work, steps))))
                 case (False, False):
                     match work.advanced():

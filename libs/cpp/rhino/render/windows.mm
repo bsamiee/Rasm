@@ -372,7 +372,7 @@ auto start(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_out
                  });
 }
 
-auto frame_session(IRhinoSdkRenderFrame* frame) -> std::optional<IRhRdkRenderSession&> {
+auto frame_session(IRhinoSdkRenderFrame* const frame) -> std::optional<IRhRdkRenderSession&> {
     return values::borrowed(dynamic_cast<IRhinoSdkRenderFrameEx*>(frame)).and_then([](IRhinoSdkRenderFrameEx& held) static { return values::borrowed(held.RenderSession()); });
 }
 
@@ -388,7 +388,7 @@ auto unique_frame_session(const CRhinoDoc& document, auto matches) -> std::optio
 auto launched(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_output output, const rhino_render_request& request) -> std::expected<rhino_render_launch, values::Rhino_error> {
     const auto engine = renderer.PlugInID();
     const auto serial = doc.RuntimeSerialNumber();
-    constexpr unsigned int flags = frs_most_recent | frs_quiescent_ok | frs_initializing_ok;
+    constexpr unsigned int flags = static_cast<unsigned int>(frs_most_recent) | static_cast<unsigned int>(frs_quiescent_ok) | static_cast<unsigned int>(frs_initializing_ok);
     const auto matches = [&](const IRhRdkRenderSession& candidate) { return candidate.RhinoDocSerialNumber() == serial && candidate.RenderEngineId() == engine; };
     const auto latest = [&] { return values::borrowed(RhRdkFindRenderSession(engine, flags)); };
     const auto shown = IRhinoSdkRenderFrame::RenderFrames(doc);
@@ -538,10 +538,11 @@ extern "C" rhino_status rhino_render_window_finish(rhino_uuid session, rhino_ren
         return values::build_from(
             [](IRhRdkRenderSession& held, rhino_render_outcome result) static {
                 using enum IRhRdkRenderWindow::RenderResult;
-                std::ranges::for_each(result == rhino_render_outcome_canceled ? std::optional<IRhRdkRenderSession&>{held} : std::nullopt, [](IRhRdkRenderSession& active) static {
-                    active.SetWasCanceled();
-                });
-                held.RenderWindow().EndAsyncRender(result == rhino_render_outcome_failed ? Failed : Completed);
+                const auto canceled = [&held] {
+                    held.SetWasCanceled();
+                    return Completed;
+                };
+                held.RenderWindow().EndAsyncRender(result == rhino_render_outcome_canceled ? canceled() : result == rhino_render_outcome_failed ? Failed : Completed);
             },
             require_rdk(values::Rhino_error::missing).and_then([=] { return values::present(RhRdkFindRenderSession(std::bit_cast<ON_UUID>(session)), values::Rhino_error::missing); }),
             values::enumerator_of(outcome));

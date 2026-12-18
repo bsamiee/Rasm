@@ -297,7 +297,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
 
         using (Tiff tiff = Tiff.Open(path, "r"))
             Assert.Equal(["Caption: North: winter", "View: West"],
-                tiff.GetField(TiffTag.IMAGEDESCRIPTION)[0].ToString().TrimEnd('\0').Split('\n').Order(StringComparer.Ordinal));
+                tiff.GetField(TiffTag.IMAGEDESCRIPTION)[0].ToString().TrimEnd('\0').Split('\n').Order(StringComparer.Ordinal), StringComparer.Ordinal);
 
         Assert.Equal(written.Fields, (await ImageFile.Metadata(path).RunAsync(cancellation)).Fields);
     }

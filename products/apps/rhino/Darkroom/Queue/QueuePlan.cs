@@ -104,7 +104,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public static IO<QueueJob> Read(FilePath path) => FilePublication.Read(path, Codec).Bind(found => IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path))));
 
     internal HashMap<Guid, EncodedBytes> GradesAt(Option<QueueProgress> checkpoint)
-        => checkpoint.Fold(Grades, static (grades, progress) => grades.AddOrUpdateRange(progress.Grades.Pairs));
+        => checkpoint.Fold(Grades, static (grades, progress) => grades.AddOrUpdateRange(progress.Grades.AsIterable()));
 
     internal Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack, Option<QueueProgress> checkpoint = default)
         => (checkpoint.Bind(progress => progress.Grades.Find(entry.Id)) || Grades.Find(entry.Id))

@@ -1,4 +1,5 @@
-using System.Collections.Frozen;
+using System.Buffers;
+using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -7,7 +8,8 @@ namespace Rasm.Testing;
 public static class ContainerImages {
     private const string ManifestName = "package.json";
     private const string ImagePath = "nx.metadata.docker.images";
-    private static readonly Lazy<FrozenDictionary<string, string>> s_images = new(() => {
+    private static readonly SearchValues<char> s_hex = SearchValues.Create("0123456789abcdef");
+    private static readonly Lazy<FrozenDictionary<string, string>> s_images = new(static () => {
         using Stream stream = typeof(ContainerImages).Assembly.GetManifestResourceStream(ManifestName)
             ?? throw new InvalidOperationException($"Missing embedded {ManifestName} for container image pins.");
         return ReadManifest(stream);
@@ -20,23 +22,23 @@ public static class ContainerImages {
     internal static FrozenDictionary<string, string> ReadManifest(Stream manifest) {
         using JsonDocument document = JsonDocument.Parse(manifest, new JsonDocumentOptions { AllowDuplicateProperties = false });
         JsonElement images = ImagePath.Split('.').Aggregate(document.RootElement, static (element, property) =>
-            element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out JsonElement child) && child.ValueKind == JsonValueKind.Object
+            element.ValueKind is JsonValueKind.Object && element.TryGetProperty(property, out JsonElement child) && child.ValueKind is JsonValueKind.Object
                 ? child
                 : throw new InvalidDataException($"{ManifestName} must define the {ImagePath} object."));
         return images.EnumerateObject().ToFrozenDictionary(
             static image => image.Name,
-            static image => image.Value.ValueKind == JsonValueKind.String && image.Value.GetString() is { } reference && HasDigest(reference)
+            static image => image.Value.ValueKind is JsonValueKind.String && image.Value.GetString() is { } reference && HasDigest(reference)
                 ? reference
                 : throw new InvalidDataException($"{ManifestName} {ImagePath}.{image.Name} must specify an image with a SHA-256 digest."),
             StringComparer.Ordinal);
 
         static bool HasDigest(string reference) {
-            const string algorithm = "@sha256:";
-            int separator = reference.IndexOf('@');
+            const string Algorithm = "@sha256:";
+            int separator = reference.IndexOf('@', StringComparison.Ordinal);
             ReadOnlySpan<char> suffix = separator > 0 ? reference.AsSpan(separator) : [];
-            return suffix.Length == algorithm.Length + SHA256.HashSizeInBytes * 2 &&
-                suffix.StartsWith(algorithm, StringComparison.Ordinal) &&
-                suffix[algorithm.Length..].IndexOfAnyExcept("0123456789abcdef") < 0;
+            return suffix.Length == Algorithm.Length + SHA256.HashSizeInBytes * 2 &&
+                suffix.StartsWith(Algorithm, StringComparison.Ordinal) &&
+                !suffix[Algorithm.Length..].ContainsAnyExcept(s_hex);
         }
     }
 }

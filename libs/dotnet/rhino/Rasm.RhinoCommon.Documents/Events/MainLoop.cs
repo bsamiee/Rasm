@@ -1,9 +1,7 @@
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CoreFoundation;
 using Eto.Forms;
-using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
@@ -34,8 +32,7 @@ public static class MainLoop {
 
     // --- [TURNS]
 
-    private static readonly Lock s_postGate = new();
-    private static readonly List<IO<Unit>> s_posted = [];
+    private static readonly Ref<Seq<IO<Unit>>> s_posted = Ref(Seq<IO<Unit>>());
 
     public static HostEvent<Unit> Idle { get; } =
         HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static deliver => (_, args) => deliver(args)).Signal();
@@ -46,65 +43,37 @@ public static class MainLoop {
             .Bind(static turned => Post(IO.lift(() => ignore(turned.TrySetResult()))).Bind(_ => Session.Waited(token => turned.Task.WaitAsync(token).ToUnit())));
 
     public static IO<Unit> Post(IO<Unit> work)
-        => IO.lift(() => {
-            bool first;
-            lock (s_postGate) {
-                first = s_posted.Count is 0;
-                s_posted.Add(work);
-            }
-            if (first) ScheduleDrain();
-        }).Uninterrupted;
+        => s_posted.Exchange(batch => batch.Add(work)).Bind(static prior => prior.IsEmpty ? ScheduleDrain() : unitIO).Uninterrupted;
 
-    private static void ScheduleDrain() {
-        if (!RhinoApp.IsRunningHeadless) {
-            RhinoApp.Idle += Drained;
-            if (OperatingSystem.IsMacOS()) DispatchQueue.MainQueue.DispatchAsync(DrainPosted);
-            else if (Application.Instance is { } app) app.AsyncInvoke(DrainPosted);
-            else RhinoApp.InvokeOnUiThread(DrainPosted);
-            return;
-        }
-        if (Application.Instance is { } headlessApp) headlessApp.AsyncInvoke(DrainPosted);
-        else ignore(Session.StartAsync(Session.PostHeadless(IO.lift(DrainPosted)), nameof(Post)));
-    }
+    private static IO<Unit> ScheduleDrain()
+        => RhinoApp.IsRunningHeadless switch {
+            true when Application.Instance is { } app => IO.lift(() => app.AsyncInvoke(DrainPosted)),
+            true => IO.lift(static () => ignore(Session.StartAsync(Session.PostHeadless(IO.lift(DrainPosted)), nameof(Post)))),
+            false => IO.lift(static () => RhinoApp.Idle += Drained) >> (OperatingSystem.IsMacOS()
+                ? IO.lift(static () => DispatchQueue.MainQueue.DispatchAsync(DrainPosted))
+                : Application.Instance is { } app ? IO.lift(() => app.AsyncInvoke(DrainPosted)) : IO.lift(static () => RhinoApp.InvokeOnUiThread(DrainPosted))),
+        };
 
     private static void Drained(object? sender, EventArgs args) => DrainPosted();
 
-    private static void DrainPosted() {
-        if (!RhinoApp.IsRunningHeadless) RhinoApp.Idle -= Drained;
-        Seq<IO<Unit>> batch;
-        lock (s_postGate) {
-            if (s_posted.Count is 0) return;
-            batch = toSeq(s_posted).Strict();
-            s_posted.Clear();
-        }
-        ignore(Session.Run(Calls.Each(batch).Map(unit), nameof(Post)));
-    }
+    private static void DrainPosted()
+        => ignore(Session.Run(
+            (RhinoApp.IsRunningHeadless ? unitIO : IO.lift(static () => RhinoApp.Idle -= Drained))
+                >> s_posted.Exchange(static _ => []).Bind(static batch => Calls.Each(batch).Map(unit)), nameof(Post)));
 
     // --- [MAILBOXES]
 
     public static IO<Func<TKey, TValue, IO<Unit>>> Mailbox<TKey, TValue>(
         Func<HashMap<TKey, TValue>, IO<Unit>> drain, [CallerArgumentExpression(nameof(drain))] string label = "") where TKey : notnull
         => Scopes.Attached(
-            from gate in Scopes.Acquired(IO.lift(static () => new AsyncSemaphore(1)))
-            from latest in IO.lift(static () => Ref(Option<IO<Unit>>.None))
-            from drained in Scopes.Released(latest.Exchange(static _ => None).Bind(static join => join.IfNone(unitIO)))
+            from latest in IO.lift(static () => Atom(unitIO))
+            from drained in Scopes.Released(latest.ValueIO.Bind(static completion => completion))
             from post in Gathered(HashMap<TKey, TValue>(), static (HashMap<TKey, TValue> rows, (TKey Key, TValue Value) row) => rows.AddOrUpdate(row.Key, row.Value),
                 rows => IO.lift(() => {
-                    Task<AsyncSemaphore.Releaser> entered = gate.EnterAsync(CancellationToken.None);
-                    IO<Unit> join = Session.StartJoined(
-                        IO.liftVAsync(async environment => {
-                            using AsyncSemaphore.Releaser held = await entered.ConfigureAwait(false);
-                            return await drain(rows).RunAsync(environment).ConfigureAwait(false);
-                        }),
-                        () => ignore(ReleaseSkippedAsync(entered)),
-                        label);
-                    return ignore(latest.Swap(_ => Some(join)));
+                    IO<Unit> completion = Session.StartJoined(unitIO.Bind(_ => drain(rows)), latest.Value, label);
+                    return ignore(latest.Swap(_ => completion));
                 }))
             select fun((TKey key, TValue value) => post((key, value))));
-
-    private static async Task ReleaseSkippedAsync(Task<AsyncSemaphore.Releaser> entered) {
-        using AsyncSemaphore.Releaser held = await entered.ConfigureAwait(false);
-    }
 
     internal static IO<Func<TValue, IO<Unit>>> Gathered<TBatch, TValue>(TBatch empty, Func<TBatch, TValue, TBatch> add, Func<TBatch, IO<Unit>> drain)
         => from pending in IO.lift(static () => Ref((Rows: Option<TBatch>.None, Live: true)))

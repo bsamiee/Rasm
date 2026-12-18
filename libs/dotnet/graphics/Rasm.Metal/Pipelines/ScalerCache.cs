@@ -161,7 +161,7 @@ internal static class Upscaling {
             let scaler = held.Value.Scaler
             from encoded in Scaled(
                 scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture),
-                [(source, scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture)],
+                [(Some(source), scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture)],
                 () => (scaler.InputContentWidth, scaler.InputContentHeight) = ((nuint)input.Width, (nuint)input.Height), scaler.Encode)
             select encoded).Bracket();
 
@@ -170,9 +170,9 @@ internal static class Upscaling {
             from held in scope.Encoder.Scalers.Temporal(tracked.Key)
             let scaler = held.Value.Scaler
             from encoded in Scaled(scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture), [
-                (source, scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture),
-                (tracked.Depth, scaler.DepthTextureUsage, texture => scaler.DepthTexture = texture),
-                (tracked.Motion, scaler.MotionTextureUsage, texture => scaler.MotionTexture = texture),
+                (Some(source), scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture),
+                (Some(tracked.Depth), scaler.DepthTextureUsage, texture => scaler.DepthTexture = texture),
+                (Some(tracked.Motion), scaler.MotionTextureUsage, texture => scaler.MotionTexture = texture),
                 (tracked.Exposure, MTLTextureUsage.ShaderRead, texture => scaler.ExposureTexture = texture),
                 (tracked.Reactive, scaler.ReactiveTextureUsage, texture => scaler.ReactiveMaskTexture = texture),
             ], () => {
@@ -199,13 +199,13 @@ internal static class Upscaling {
                 hit.Map(static texture => texture.PixelFormat), strength.Map(static texture => texture.PixelFormat), transparency.Map(static texture => texture.PixelFormat)))
             let scaler = held.Value.Scaler
             from encoded in Scaled(scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture), [
-                (source, scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture),
-                (tracked.Depth, scaler.DepthTextureUsage, texture => scaler.DepthTexture = texture),
-                (tracked.Motion, scaler.MotionTextureUsage, texture => scaler.MotionTexture = texture),
-                (diffuse, scaler.DiffuseAlbedoTextureUsage, texture => scaler.DiffuseAlbedoTexture = texture),
-                (specular, scaler.SpecularAlbedoTextureUsage, texture => scaler.SpecularAlbedoTexture = texture),
-                (normal, scaler.NormalTextureUsage, texture => scaler.NormalTexture = texture),
-                (roughness, scaler.RoughnessTextureUsage, texture => scaler.RoughnessTexture = texture),
+                (Some(source), scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture),
+                (Some(tracked.Depth), scaler.DepthTextureUsage, texture => scaler.DepthTexture = texture),
+                (Some(tracked.Motion), scaler.MotionTextureUsage, texture => scaler.MotionTexture = texture),
+                (Some(diffuse), scaler.DiffuseAlbedoTextureUsage, texture => scaler.DiffuseAlbedoTexture = texture),
+                (Some(specular), scaler.SpecularAlbedoTextureUsage, texture => scaler.SpecularAlbedoTexture = texture),
+                (Some(normal), scaler.NormalTextureUsage, texture => scaler.NormalTexture = texture),
+                (Some(roughness), scaler.RoughnessTextureUsage, texture => scaler.RoughnessTexture = texture),
                 (hit, scaler.SpecularHitDistanceTextureUsage, texture => scaler.SpecularHitDistanceTexture = texture),
                 (strength, scaler.DenoiseStrengthMaskTextureUsage, texture => scaler.DenoiseStrengthMaskTexture = texture),
                 (transparency, scaler.TransparencyOverlayTextureUsage, texture => scaler.TransparencyOverlayTexture = texture),

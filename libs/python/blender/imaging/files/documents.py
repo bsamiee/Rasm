@@ -274,7 +274,7 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def typed_plane(array: NDArray[numpy.generic[object]]) -> NDArray[Coded] | None:
+def typed_plane(array: "NDArray[numpy.generic[object]]") -> NDArray[Coded] | None:
     """Narrows a decoded TIFF array to a supported `Coded` dtype or returns None."""
     if array.dtype == numpy.uint8:
         return numpy.asarray(array, dtype=numpy.uint8)
@@ -377,7 +377,7 @@ def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, i
             rgb = numpy.stack(tuple(place_channel(by_id.get(psdtags.PsdChannelId(index)), layer.rectangle, canvas, dtype) for index in range(3)), axis=-1)
             alpha = place_channel(by_id.get(psdtags.PsdChannelId.TRANSPARENCY_MASK), layer.rectangle, canvas, dtype, fill=opaque)
             mask_plane = by_id.get(psdtags.PsdChannelId.USER_LAYER_MASK)
-            mask: Option[NDArray[Coded]] = Some(place_channel(mask_plane, layer.mask.rectangle, canvas, dtype)) if mask_plane is not None else NOTHING
+            mask: Option[NDArray[Coded]] = Some(place_channel(mask_plane, rectangle, canvas, dtype)) if mask_plane is not None and (rectangle := layer.mask.rectangle) is not None else NOTHING
             stack[-1].append(
                 PixelLayer(
                     name=unicode_name(layer), color=rgb, alpha=alpha, mask=mask, mode=layer.blendmode, opacity=layer.opacity / 255.0, visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)

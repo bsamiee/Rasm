@@ -37,7 +37,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
         Activity? parent = Activity.Current;
         try {
             Environment.SetEnvironmentVariable(variable, folder.FullName);
-            int status = ProcessEntry.Run(TimeProvider.System, static _ => IO.fail<int>(Error.New(409, "sheet number taken")));
+            int status = await ProcessEntry.RunAsync(TimeProvider.System, static _ => IO.fail<int>(Error.New(409, "sheet number taken")));
 
             Assert.Equal(1, status);
             Assert.Same(parent, Activity.Current);
@@ -101,7 +101,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             await stop.CancelAsync();
             int status = await ProcessEntry.RunAsync(
                 TimeProvider.System,
-                static _ => IO.liftAsync(static environment => Task.Delay(Timeout.InfiniteTimeSpan, environment.Token).ToUnit()).Map(static _ => 0),
+                static context => IO.liftAsync(environment => Task.Delay(Timeout.InfiniteTimeSpan, context.Time, environment.Token).ToUnit()).Map(static _ => 0),
                 new ProcessOptions { Name = Some(Name), CancelOnSignals = false, CancellationToken = stop.Token });
 
             Assert.Equal(130, status);
@@ -113,7 +113,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
 
     [Fact]
     public void RunRejectsBlankNameAndNegativeCrashFlushBudgetWithoutInvokingProgram() {
-        Atom<bool> invoked = Atom(false);
+        Atom<bool> invoked = Atom(value: false);
         Func<ProcessContext, IO<int>> body = _ => invoked.SwapIO(static _ => true).Map(static _ => 0);
 
         Assert.Equal(1, ProcessEntry.Run(TimeProvider.System, body, new ProcessOptions { Name = Some("   "), CancelOnSignals = false }));

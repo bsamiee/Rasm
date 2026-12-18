@@ -135,12 +135,16 @@ internal static class ArchGuides {
 
     public static Property<ArchState, ArchType> Type { get; } =
         Property.Of(static (ArchState state) => state.Type, static (state, type) =>
-            state.Shaped(state.Arch.Shape.Taking(type)).Map(next => next with { Relatives = state.Relatives.Map(_ => type.Family) })) with {
+            state.Shaped(state.Arch.Shape.Taking(type)).Map(next => next with {
+                Menu = state.Menu.Map(menu => menu with { Family = type.Family }),
+            })) with {
             Domain = static state => new Domain<ArchType>.Offered(state.Family.Types),
         };
 
     public static Property<ArchState, ArchFamily> Family { get; } =
-        Property.Of(static (ArchState state) => state.Family, static (state, family) => state with { Relatives = Some(family), MenuRow = 0 });
+        Property.Of(static (ArchState state) => state.Family, static (state, family) => state with {
+            Menu = new ProfileMenu(family, state.Menu.Bind(static menu => menu.Viewport)),
+        });
 
     public static Property<ArchState, ArchCrown> Crown { get; } =
         Property.Of(static (ArchState state) => state.Crown, static (state, crown) => state.Shaped(state.Arch.Shape.Crowned(crown))) with {
@@ -377,11 +381,6 @@ internal static class ArchGuides {
                 Vector3d through = back(corner) - corner;
                 return (corner, new Ray3d(corner, through / through.Length), through.Length);
             }).Strict();
-    }
-
-    public static (Plane Plane, Point3d Back) JambGuide(Arch arch, Point3d front, double side, double depth, double angle) {
-        Vector3d away = side * arch.Span.Frame.XAxis;
-        return (new Plane(front, arch.Inward, away), front + arch.Inward * depth + away * (depth * double.Tan(angle)));
     }
 
     private static readonly ICache<(Arch Arch, RingSection Section, double From, double To), Seq<(int Index, Rail Rail, Line Bed)>> s_jointRails =

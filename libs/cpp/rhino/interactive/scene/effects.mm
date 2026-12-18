@@ -125,9 +125,7 @@ auto projected(const ON_Xform& clip, const ON_3dPoint& point) -> simd_float4 { r
 
 auto shifted(const Stroke_point& point, float along) -> Stroke_point { return {.clip = point.clip, .coord = point.coord, .along = point.along + along}; }
 
-auto ends_of(bool opens, bool closes) noexcept -> Stroke_ends {
-    return opens ? (closes ? stroke_ends_both : stroke_ends_start) : closes ? stroke_ends_finish : stroke_ends_joined;
-}
+auto ends_of(bool opens, bool closes) noexcept -> Stroke_ends { return opens ? (closes ? stroke_ends_both : stroke_ends_start) : closes ? stroke_ends_finish : stroke_ends_joined; }
 
 auto clip_xform_of(const View& view) -> std::optional<ON_Xform> {
     ON_Xform clip;
@@ -433,6 +431,11 @@ struct Capture {
         std::optional<std::size_t> layer;
     };
 
+    struct Detached_subject {
+        std::uint32_t index;
+        std::optional<std::size_t> layer;
+    };
+
     struct Staging {
         id<MTLBuffer> buffer{};
         id<MTLCommandBuffer> command{};
@@ -492,8 +495,8 @@ struct Capture {
             const auto edge = [point](const ON_3dPoint& from, const ON_3dPoint& to) {
                 return std::array{point(from.x, from.y), point(std::midpoint(from.x, to.x), std::midpoint(from.y, to.y)), point(to.x, to.y)};
             };
-            auto vertices = converted && polyline.IsClosed() ? polyline.m_pline | std::views::pairwise_transform(edge) | std::views::join | std::ranges::to<std::vector>()
-                                                              : std::vector<std::uint32_t>{};
+            auto vertices =
+                converted && polyline.IsClosed() ? polyline.m_pline | std::views::pairwise_transform(edge) | std::views::join | std::ranges::to<std::vector>() : std::vector<std::uint32_t>{};
             return Outline{.rows = reader.list().rows, .diameter = extent, .vertices = std::move(vertices)};
         };
         return contour && contour->diameter >= diameter && contour->rows.lock() == reader.list().rows ? *contour : contour.emplace(tessellate());
@@ -504,24 +507,25 @@ struct Capture {
             ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> objects;
             ankerl::unordered_dense::set<std::uint32_t> geometry;
             const auto fresh = [&](const Subject& subject) {
-                return std::visit(values::Overloaded{[&](const ON_UUID& id) { return objects.insert(id).second; },
-                                      [&](std::uint32_t at) { return geometry.insert(at).second; }},
-                    subject.item);
+                return subject.item.visit(values::Overloaded{[&](const ON_UUID& id) { return objects.insert(id).second; }, [&](std::uint32_t at) { return geometry.insert(at).second; }});
             };
             const auto subjects_at = [&](rhino_range ids, rhino_range shapes, std::optional<std::size_t> layer) {
                 return std::views::concat(slice(reader.rows().objects, ids) | std::views::transform([layer](const ON_UUID& id) { return Subject{.item = id, .layer = layer}; }),
                     slice(reader.rows().inset_geometry, shapes) | std::views::transform([layer](std::uint32_t at) { return Subject{.item = at, .layer = layer}; }));
             };
             const auto layers = slice(reader.rows().inset_layers, inset.layers);
-            auto styled = std::views::indices(layers.size()) | std::views::transform([&](std::size_t layer) {
-                return subjects_at(layers[layer].objects, layers[layer].geometry, layer);
-            }) | std::views::join | std::ranges::to<std::vector>();
+            auto styled = std::views::indices(layers.size())
+                          | std::views::transform([&](std::size_t layer) { return subjects_at(layers[layer].objects, layers[layer].geometry, layer); })
+                          | std::views::join
+                          | std::ranges::to<std::vector>();
             const auto ordered = [&] {
-                auto result = subjects_at(inset.objects, inset.geometry, std::nullopt) | std::views::filter(fresh) | std::ranges::to<std::vector>();
+                std::vector<Subject> result;
+                std::ranges::for_each(subjects_at(inset.objects, inset.geometry, std::nullopt), [&](Subject subject) { fresh(subject) ? result.push_back(std::move(subject)) : skip(); });
                 result.append_range(styled | std::views::as_rvalue);
                 return result;
             };
-            subjects = std::ranges::all_of(styled, fresh) ? std::optional{ordered()} : std::nullopt;
+            const auto unique = values::each(styled, [&](const Subject& subject) { return values::require(fresh(subject), values::Rhino_error::invalid); });
+            subjects = unique ? std::optional{ordered()} : std::nullopt;
             definition = reader.list().rows;
         };
         definition.lock() == reader.list().rows ? skip() : collect();
@@ -547,14 +551,17 @@ struct Capture {
                 return transformed(std::type_identity<CRhinoMeshObject>{}, std::make_unique<ON_Mesh>(*shape), [](auto& object, auto copy) static { object.SetMesh(copy.release()); });
             },
             [&](const std::shared_ptr<const ON_Curve>& shape) {
-                return transformed(std::type_identity<CRhinoCurveObject>{}, std::unique_ptr<ON_Curve>{shape->DuplicateCurve()}, [](auto& object, auto copy) static { object.SetCurve(copy.release()); });
+                return transformed(
+                    std::type_identity<CRhinoCurveObject>{}, std::unique_ptr<ON_Curve>{shape->DuplicateCurve()}, [](auto& object, auto copy) static { object.SetCurve(copy.release()); });
             },
             [&](const std::shared_ptr<const ON_Surface>& shape) {
-                const auto* extrusion = ON_Extrusion::Cast(shape.get());
-                return extrusion != nullptr ? transformed(std::type_identity<CRhinoExtrusionObject>{},
-                           std::make_unique<ON_Extrusion>(*extrusion), [](auto& object, auto copy) static { object.SetExtrusion(copy.release()); })
-                       : transformed(std::type_identity<CRhinoSurfaceObject>{},
-                           std::unique_ptr<ON_Surface>{shape->DuplicateSurface()}, [](auto& object, auto copy) static { object.SetSurface(copy.release()); });
+                const auto extrusion = values::borrowed(ON_Extrusion::Cast(shape.get()));
+                return extrusion
+                           ? transformed(
+                                 std::type_identity<CRhinoExtrusionObject>{}, std::make_unique<ON_Extrusion>(*extrusion), [](auto& object, auto copy) static { object.SetExtrusion(copy.release()); })
+                           : transformed(std::type_identity<CRhinoSurfaceObject>{}, std::unique_ptr<ON_Surface>{shape->DuplicateSurface()}, [](auto& object, auto copy) static {
+                                 object.SetSurface(copy.release());
+                             });
             },
             [&](const std::shared_ptr<const ON_SubD>& shape) {
                 return transformed(std::type_identity<CRhinoSubDObject>{}, std::make_unique<ON_SubD>(*shape), [](auto& object, auto copy) static { object.SetSubD(*copy); });
@@ -663,7 +670,7 @@ struct Capture {
         const ON_Xform model = parent.ModelTransform();
         const auto axes = places_of(reader, inset.camera_axes);
         const auto aligned = [&](const ON_BoundingBox& bounds) -> std::optional<ON_Viewport> {
-            ON_Plane plane{center, model * ON_3dVector{axes.front()}, model * ON_3dVector{axes.back()}};
+            const ON_Plane plane{center, model * ON_3dVector{axes.front()}, model * ON_3dVector{axes.back()}};
             ON_Viewport camera;
             const double half = 0.5 * side / (zoom * reader.evaluation().dpi);
             const double extent = bounds.IsValid() ? bounds.Center().DistanceTo(center) + 0.5 * bounds.Diagonal().Length() : 0.0;
@@ -671,10 +678,9 @@ struct Capture {
             const double near = distance - extent;
             const double far = distance + extent + near;
             const ON_3dVector shared = ON_CrossProduct(camera.CameraDirection(), plane.zaxis);
-            return plane.IsValid() && ON_IsValidPositiveNumber(half) && camera.SetCameraLocation(center + plane.zaxis * distance)
-                       && (shared.IsTiny() || camera.SetCameraUp(shared))
-                       && camera.SetCameraDirection(-plane.zaxis) && camera.SetCameraUp(plane.yaxis) && camera.SetTargetPoint(center)
-                       && camera.SetFrustum(-half, half, -half, half, near, far) && camera.SetScreenPort(0, side, side, 0)
+            return plane.IsValid() && ON_IsValidPositiveNumber(half) && camera.SetCameraLocation(center + plane.zaxis * distance) && (shared.IsTiny() || camera.SetCameraUp(shared))
+                           && camera.SetCameraDirection(-plane.zaxis) && camera.SetCameraUp(plane.yaxis) && camera.SetTargetPoint(center) && camera.SetFrustum(-half, half, -half, half, near, far)
+                           && camera.SetScreenPort(0, side, side, 0)
                        ? std::optional{camera}
                        : std::nullopt;
         };
@@ -683,21 +689,18 @@ struct Capture {
             ON_Xform clip;
             const int width = camera.ScreenPortWidth();
             const int height = camera.ScreenPortHeight();
-            const auto focus = width > 0 && height > 0 && camera.GetXform(ON::world_cs, ON::clip_cs, clip)
-                                   ? screen_point(camera.ClipModInverseXform() * clip, center)
-                                   : std::nullopt;
+            const auto focus = width > 0 && height > 0 && camera.GetXform(ON::world_cs, ON::clip_cs, clip) ? screen_point(camera.ClipModInverseXform() * clip, center) : std::nullopt;
             return focus.and_then([&](const ON_2dPoint& point) {
-                const auto* source_pipeline = source->DisplayPipeline();
-                const double source_dpi = same_viewport || source_pipeline == nullptr ? current->view.dpi : dpi_of(*source_pipeline);
+                const auto source_pipeline = values::borrowed(source->DisplayPipeline());
+                const double source_dpi = same_viewport || !source_pipeline ? current->view.dpi : dpi_of(*source_pipeline);
                 const double half = 0.5 * side / zoom * source_dpi / current->view.dpi;
                 const double across = half * camera.FrustumWidth() / width;
                 const double up = half * camera.FrustumHeight() / height;
                 const double x = std::lerp(camera.FrustumLeft(), camera.FrustumRight(), 0.5 * (point.x + 1.0));
                 const double y = std::lerp(camera.FrustumBottom(), camera.FrustumTop(), 0.5 * (point.y + 1.0));
                 camera.UnlockFrustumSymmetry();
-                return camera.SetFrustum(x - across, x + across, y - up, y + up, camera.FrustumNear(), camera.FrustumFar()) && camera.SetScreenPort(0, side, side, 0)
-                           ? std::optional{camera}
-                           : std::nullopt;
+                return camera.SetFrustum(x - across, x + across, y - up, y + up, camera.FrustumNear(), camera.FrustumFar()) && camera.SetScreenPort(0, side, side, 0) ? std::optional{camera}
+                                                                                                                                                                      : std::nullopt;
             });
         };
         const auto points = places_of(reader, inset.section);
@@ -720,9 +723,9 @@ struct Capture {
             const auto layers = slice(reader.rows().inset_layers, inset.layers);
             const auto& authored = subjects_of(reader, inset);
             const bool selection = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_selection);
-            const auto layer_mode = [](const rhino_inset_layer& layer) static -> const CDisplayPipelineAttributes* {
+            const auto layer_mode = [](const rhino_inset_layer& layer) static {
                 const auto id = std::bit_cast<ON_UUID>(layer.mode);
-                return ON_UuidIsNil(id) ? nullptr : CRhinoDisplayAttrsMgr::FindDisplayAttrs(id);
+                return ON_UuidIsNil(id) ? std::nullopt : values::borrowed(CRhinoDisplayAttrsMgr::FindDisplayAttrs(id));
             };
             const auto capture = [&](const ON_Viewport& camera, const auto& found, const auto& geometry) -> std::expected<id<MTLTexture>, values::Rhino_error> {
                 const auto object_of = [](const auto& row) -> const CRhinoObject& { return row.first.get(); };
@@ -745,13 +748,13 @@ struct Capture {
                 const auto object_material_of = [&](const auto& row) -> const ON_Material& { return object_of(row).ObjectMaterial(); };
                 const auto matches = [&](const Shot& held) {
                     return held.projection == projection && held.source == source_hash && held.environment == environment_hash && held.objects == objects_hash && held.sections == sections
-                           && (geometry.empty() ? !held.geometry : held.geometry && held.geometry->lock() == reader.list().rows && held.model == model)
-                           && held.display != nullptr && *held.display == *attributes && held.model_units == properties.ModelUnitsAndTolerances()
+                           && (geometry.empty() ? !held.geometry : held.geometry && held.geometry->lock() == reader.list().rows && held.model == model) && held.display != nullptr
+                           && *held.display == *attributes && held.model_units == properties.ModelUnitsAndTolerances()
                            && std::ranges::equal(held.layer_modes,
                                layers,
                                [&](const std::optional<CDisplayPipelineAttributes>& saved, const rhino_inset_layer& layer) {
-                                   const auto* const current_mode = layer_mode(layer);
-                                   return saved ? current_mode != nullptr && *saved == *current_mode : current_mode == nullptr;
+                                   const auto current_mode = layer_mode(layer);
+                                   return saved ? current_mode && *saved == *current_mode : !current_mode;
                                })
                            && held.page_units == properties.PageUnitsAndTolerances() && held.post_effects != nullptr && *held.post_effects == render_settings.PostEffects()
                            && held.grid == app_settings.GridSettings() && held.appearance != nullptr && *held.appearance == app_settings.AppearanceSettings()
@@ -766,7 +769,7 @@ struct Capture {
                     return Shot{
                         .display = std::make_shared<const CDisplayPipelineAttributes>(*attributes),
                         .layer_modes = layers | std::views::transform([&](const rhino_inset_layer& layer) {
-                            return values::borrowed(layer_mode(layer)).transform([](const CDisplayPipelineAttributes& skin) static { return skin; });
+                            return layer_mode(layer).transform([](const CDisplayPipelineAttributes& skin) static { return skin; });
                         }) | std::ranges::to<std::vector>(),
                         .post_effects = std::make_shared<const ON_PostEffects>(render_settings.PostEffects()),
                         .appearance = std::make_shared<const CRhinoAppAppearanceSettings>(app_settings.AppearanceSettings()),
@@ -784,37 +787,39 @@ struct Capture {
                         .model = model
                     };
                 };
-                const auto draw = [&]() -> std::expected<id<MTLTexture>, values::Rhino_error> {
+                const auto draw = [&] -> std::expected<id<MTLTexture>, values::Rhino_error> {
                     CRhinoViewport& destination = port ? *port : *(port = std::make_unique<CRhinoViewport>());
                     destination.CopyFrom(*source, false, true);
                     std::vector<std::unique_ptr<CRhinoObject>> duplicates;
-                    const auto styled = [&](std::unique_ptr<CRhinoObject> object, std::optional<const rhino_inset_layer&> appearance) -> std::expected<const CRhinoObject*, values::Rhino_error> {
+                    const auto styled = [&](std::unique_ptr<CRhinoObject> object, std::optional<const rhino_inset_layer&> appearance) {
                         return values::present(object.get(), values::Rhino_error::declined).and_then([&](CRhinoObject& preview) {
                             CRhinoObjectAttributes& settings = preview.Attributes();
                             const auto id = appearance.transform([](const rhino_inset_layer& layer) static { return std::bit_cast<ON_UUID>(layer.mode); }).value_or(ON_nil_uuid);
                             ON_DisplayMaterialRef reference;
                             reference.m_viewport_id = destination.ViewportId();
                             reference.m_display_material_id = id;
-                            return values::require(ON_UuidIsNil(id) || settings.AddDisplayMaterialRef(reference), values::Rhino_error::declined).transform([&]() -> const CRhinoObject* {
+                            return values::require(ON_UuidIsNil(id) || settings.AddDisplayMaterialRef(reference), values::Rhino_error::declined).transform([&] {
                                 std::ranges::for_each(appearance, [&](const rhino_inset_layer& layer) {
                                     const auto ink = layer.ink;
                                     ink.argb != 0U ? [&] {
                                         settings.SetColorSource(ON::color_from_object);
                                         settings.m_color = values::color_of(ink);
-                                    }() : skip();
+                                    }()
+                                                   : skip();
                                 });
-                                return duplicates.emplace_back(std::move(object)).get();
+                                duplicates.emplace_back(std::move(object));
+                                return std::cref(preview);
                             });
                         });
                     };
-                    const auto selected = [&](const auto& row) -> std::expected<const CRhinoObject*, values::Rhino_error> {
+                    const auto selected = [&](const auto& row) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
                         const CRhinoObject& object = object_of(row);
                         const auto layer = group(row);
                         return layer && (!ON_UuidIsNil(std::bit_cast<ON_UUID>(layer->mode)) || layer->ink.argb != 0U) ? styled(std::unique_ptr<CRhinoObject>{object.DuplicateRhinoObject()}, layer)
-                                                                                                                      : std::expected<const CRhinoObject*, values::Rhino_error>{&object};
+                                                                                                                      : std::cref(object);
                     };
-                    const auto preview = [&](const Subject& subject) {
-                        return styled(detached(reader.rows().geometries[std::get<std::uint32_t>(subject.item)], model, document.DefaultObjectAttributes()),
+                    const auto preview = [&](const Detached_subject& subject) {
+                        return styled(detached(reader.rows().geometries[subject.index], model, document.DefaultObjectAttributes()),
                             subject.layer.transform([&](std::size_t index) -> const rhino_inset_layer& { return layers[index]; }));
                     };
                     const auto add_sections = [&] {
@@ -850,26 +855,34 @@ struct Capture {
                         };
                         return values::present(copy, values::Rhino_error::missing).and_then(sample).transform(store).value_or(nil);
                     };
-                    return (sections.empty() ? std::expected<void, values::Rhino_error>{} : add_sections()).and_then([&] {
-                        return values::require(destination.SetVP(camera, BOOL32{1}, BOOL32{0}), values::Rhino_error::declined);
-                    }).and_then([&] {
-                        return values::traverse(found, selected).and_then([&](const auto& entries) {
-                            return values::traverse(geometry, preview).and_then([&](const auto& drafted) {
-                                return values::simple_array_of(std::views::concat(entries, drafted), std::identity{}).transform(raster);
+                    return (sections.empty() ? std::expected<void, values::Rhino_error>{} : add_sections())
+                        .and_then([&] { return values::require(destination.SetVP(camera, BOOL32{1}, BOOL32{0}), values::Rhino_error::declined); })
+                        .and_then([&] {
+                            return values::traverse(found, selected).and_then([&](const auto& entries) {
+                                return values::traverse(geometry, preview).and_then([&](const auto& drafted) {
+                                    const auto address = [](const CRhinoObject& object) static { return &object; };
+                                    return values::simple_array_of(std::views::concat(entries, drafted), address).transform(raster);
+                                });
                             });
                         });
-                    });
                 };
                 return fresh ? std::expected<id<MTLTexture>, values::Rhino_error>{slot.texture} : draw();
             };
             const auto draw = [&] {
                 const auto resolve = [document_serial](const Subject& subject) {
-                    const auto* id = std::get_if<ON_UUID>(&subject.item);
-                    return values::borrowed(id != nullptr ? CRhinoObject::FromId(document_serial, *id) : nullptr)
-                        .transform([&](const CRhinoObject& object) { return std::pair{std::cref(object), subject.layer}; });
+                    return subject.item.visit<std::optional<std::pair<std::reference_wrapper<const CRhinoObject>, std::optional<std::size_t>>>>(values::Overloaded{
+                        [&](const ON_UUID& id) {
+                            return values::borrowed(CRhinoObject::FromId(document_serial, id)).transform([&](const CRhinoObject& object) { return std::pair{std::cref(object), subject.layer}; });
+                        },
+                        [](std::uint32_t) static { return std::nullopt; }
+                    });
+                };
+                const auto detached_subject = [](const Subject& subject) static {
+                    return subject.item.visit<std::optional<Detached_subject>>(
+                        values::Overloaded{[](const ON_UUID&) static { return std::nullopt; }, [&](std::uint32_t index) { return Detached_subject{.index = index, .layer = subject.layer}; }});
                 };
                 auto found = *authored | std::views::transform(resolve) | std::views::join | std::ranges::to<std::vector>();
-                const auto geometry = *authored | std::views::filter([](const Subject& subject) static { return std::holds_alternative<std::uint32_t>(subject.item); }) | std::ranges::to<std::vector>();
+                const auto geometry = *authored | std::views::transform(detached_subject) | std::views::join | std::ranges::to<std::vector>();
                 const auto include_selection = [&] {
                     CRhinoObjectIterator selected{document, CRhinoObjectIterator::normal_or_locked_objects, CRhinoObjectIterator::active_and_reference_objects};
                     selected.SetViewportFilter(*source);
@@ -879,9 +892,7 @@ struct Capture {
                     explicit_ids.reserve(found.size());
                     std::ranges::for_each(found, [&](const auto& row) { explicit_ids.insert(row.first.get().ModelObjectId()); });
                     const auto addition = [&](const CRhinoObject& object) -> std::optional<std::ranges::range_value_t<decltype(found)>> {
-                        return !explicit_ids.contains(object.ModelObjectId())
-                                   ? std::optional{std::pair{std::cref(object), std::optional<std::size_t>{}}}
-                                   : std::nullopt;
+                        return !explicit_ids.contains(object.ModelObjectId()) ? std::optional{std::pair{std::cref(object), std::optional<std::size_t>{}}} : std::nullopt;
                     };
                     found.append_range(values::objects_in(selected) | std::views::transform(addition) | std::views::join);
                 };
@@ -889,22 +900,24 @@ struct Capture {
                 const bool restricted = selection || !authored->empty();
                 const auto camera = [&] {
                     const auto extent = std::ranges::fold_left(std::views::concat(found | std::views::transform([](const auto& row) static { return row.first.get().BoundingBox(); }),
-                        geometry | std::views::transform([&](const Subject& subject) {
-                            auto box = reader.rows().geometries[std::get<std::uint32_t>(subject.item)].visit([](const auto& shape) static { return shape->BoundingBox(); });
-                            box.Transform(model);
-                            return box;
-                        })), restricted ? ON_BoundingBox::EmptyBoundingBox : document.BoundingBox(false, false, true),
+                                                                   geometry | std::views::transform([&](const Detached_subject& subject) {
+                                                                       auto box = reader.rows().geometries[subject.index].visit([](const auto& shape) static { return shape->BoundingBox(); });
+                                                                       box.Transform(model);
+                                                                       return box;
+                                                                   })),
+                        restricted ? ON_BoundingBox::EmptyBoundingBox : document.BoundingBox(false, false, true),
                         [](ON_BoundingBox accumulated, const ON_BoundingBox& next) static {
                             accumulated.Union(next);
                             return accumulated;
                         });
                     return aligned(extent);
                 };
-                return restricted && found.empty() && geometry.empty() ? nil
-                    : (axes.empty() ? framed() : camera()).transform([&](const ON_Viewport& projection) { return capture(projection, found, geometry).value_or(nil); }).value_or(nil);
+                return restricted && found.empty() && geometry.empty()
+                           ? nil
+                           : (axes.empty() ? framed() : camera()).transform([&](const ON_Viewport& projection) { return capture(projection, found, geometry).value_or(nil); }).value_or(nil);
             };
             return attributes == nullptr || !authored
-                           || std::ranges::any_of(layers, [&](const rhino_inset_layer& layer) { return !ON_UuidIsNil(std::bit_cast<ON_UUID>(layer.mode)) && layer_mode(layer) == nullptr; })
+                           || std::ranges::any_of(layers, [&](const rhino_inset_layer& layer) { return !ON_UuidIsNil(std::bit_cast<ON_UUID>(layer.mode)) && !layer_mode(layer); })
                        ? nil
                        : draw();
         };
@@ -1103,26 +1116,21 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
     const bool model = inset.texture == nullptr && (inset.image == rhino_handle{} || annotated);
     const auto picture = reader.rows().drawing(inset.image).and_then([](const viewport::Drawing& drawing) static {
         return drawing.visit(values::Overloaded{
-            [](const viewport::Bitmap& bitmap) static { return std::optional<const viewport::Bitmap&>{bitmap}; },
-            [](const viewport::Path&) static { return std::optional<const viewport::Bitmap&>{}; }
+            [](const viewport::Bitmap& bitmap) static { return std::optional<const viewport::Bitmap&>{bitmap}; }, [](const viewport::Path&) static { return std::optional<const viewport::Bitmap&>{}; }
         });
     });
     const ON_3dPoint center = pipeline.ModelTransform() * place_of(reader, inset.center);
     const auto viewport_id = std::bit_cast<ON_UUID>(inset.viewport);
-    const auto* source = ON_UuidIsNil(viewport_id) ? nullptr : CRhinoViewport::FromViewportId(viewport_id);
-    const ON_Viewport* projection = source != nullptr ? &source->VP() : view.viewport ? &*view.viewport : nullptr;
+    const auto source = ON_UuidIsNil(viewport_id) ? std::nullopt : values::borrowed(CRhinoViewport::FromViewportId(viewport_id));
+    const auto projection = source.transform([](const CRhinoViewport& port) static -> const ON_Viewport& { return port.VP(); }).or_else([&] { return view.viewport; });
     double pixels{};
-    const bool measured = model && projection != nullptr && projection->GetWorldToScreenScale(center, &pixels);
+    const bool measured = model && projection && projection->GetWorldToScreenScale(center, &pixels);
     const double scale = !model ? 0.0 : inset.camera_axes.count != 0U ? reader.evaluation().dpi * candidate.zoom : measured ? pixels * candidate.zoom : 0.0;
     const bool available = active && (!clip || (outline && !outline->vertices.empty()));
-    const id<MTLTexture> scene = available && ON_IsValidPositiveNumber(scale)
-                                    ? captured().model(reader, inset, pipeline, center, candidate.zoom, ON_Round(diameter), candidate.run, reader.placement().copies)
-                                    : nil;
+    const id<MTLTexture> scene =
+        available && ON_IsValidPositiveNumber(scale) ? captured().model(reader, inset, pipeline, center, candidate.zoom, ON_Round(diameter), candidate.run, reader.placement().copies) : nil;
     const id<MTLTexture> bitmap = available && picture ? captured().pixels(pipeline, *picture, inset.image, candidate.run, reader.placement().copies) : nil;
-    const id<MTLTexture> image = !available                 ? nil
-                                 : model                    ? scene
-                                 : inset.texture != nullptr ? (__bridge id<MTLTexture>)inset.texture
-                                                             : bitmap;
+    const id<MTLTexture> image = !available ? nil : model ? scene : inset.texture != nullptr ? (__bridge id<MTLTexture>)inset.texture : bitmap;
     const auto show = [&](id<MTLTexture> surface) {
         const bool shaded = scene != nil;
         const bool bottom_up = picture && picture->bottom_up;
@@ -1199,8 +1207,9 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
                                    const std::span<const std::uint32_t> words = outline ? std::span<const std::uint32_t>{outline->vertices} : std::span<const std::uint32_t>{&empty, 1U};
                                    const auto bytes = std::as_bytes(words);
                                    const auto bind_outline = [&] {
-                                       outline->buffer = outline->buffer != nil && outline->buffer.device == device ? outline->buffer
-                                                                                                                  : [device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
+                                       outline->buffer = outline->buffer != nil && outline->buffer.device == device
+                                                             ? outline->buffer
+                                                             : [device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
                                        [encoder setFragmentBuffer:outline->buffer offset:0U atIndex:1U];
                                        return outline->buffer != nil;
                                    };
@@ -1282,15 +1291,10 @@ auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion o
             return lead < 0.0 && trail < 0.0 ? std::nullopt : std::optional{clipped(lead < 0.0 ? crossing() : 0.0, trail < 0.0 ? crossing() : 1.0)};
         };
         auto& pieces = shaders.pieces;
-        pieces.assign_range(trace.lines | std::views::transform(piece_of) | std::views::join
-                            | std::views::filter([resolution](const Piece& piece) { return double{piece.tail.along} > resolution; }));
+        pieces.assign_range(trace.lines | std::views::transform(piece_of) | std::views::join | std::views::filter([resolution](const Piece& piece) { return double{piece.tail.along} > resolution; }));
         std::partial_sum(pieces.begin(), pieces.end(), pieces.begin(), [](const Piece& held, const Piece& next) {
             return Piece{
-                .head = shifted(next.head, held.tail.along),
-                .tail = shifted(next.tail, held.tail.along),
-                .start = next.start,
-                .end = next.end,
-                .reach = {held.reach[1], held.reach[1] + next.reach[1]}
+                .head = shifted(next.head, held.tail.along), .tail = shifted(next.tail, held.tail.along), .start = next.start, .end = next.end, .reach = {held.reach[1], held.reach[1] + next.reach[1]}
             };
         });
         const double distance = pieces.empty() ? 0.0 : pieces.back().reach[1];

@@ -11,25 +11,26 @@ import-namespaces = ["rasm"]
 dependencies = [
     # --- [CORE]
 
-    "expression>=7.0", # Results, options, and collections of every module
-    "msgspec>=0.23.0", # Records, tagged unions, and field bounds
-    "optype",          # Native operator protocols with operand promotion and result types
-    "rasm-records",    # Fault model, field domains, and record files
+    "expression>=7.0",               # Results, options, and collections of every module
+    "msgspec>=0.23.0",               # Records, tagged unions, and field bounds
+    "optype",                        # Native operator protocols with operand promotion and result types
+    "rasm-records",                  # Fault model, field domains, and record files
 
     # --- [MATHEMATICS]
 
-    "numpy",           # Arrays for image planes and analysis
-    "scikit-image",    # Registration and structural image comparison
-    "scipy",           # Color algebra, vector quadrature, FFT sizing, filtering, and regression
+    "numpy",                         # Arrays for image planes and analysis
+    "scikit-image>=0.26,<0.27.0rc1", # The 0.27 prerelease deprecates SSIM before publishing the replacement namespace
+    "scipy",                         # Color algebra, vector quadrature, FFT sizing, filtering, and regression
 
     # --- [IMAGING]
 
-    "colour-science",  # CIE observer functions, transfer curves, and color appearance
-    "imagecodecs",     # In-memory JPEG encoding and decoding for compressed image generations
-    "opencolorio",     # Color processing, config authoring, and LUT baking
-    "openimageio",     # Image IO and analysis
-    "psdtags",         # Photoshop layer records for layered documents
-    "tifffile",        # Linear Raw DNG and TIFF containers for layered documents
+    "matplotlib",                    # Colour Science initializes its plotting integration on import
+    "colour-science",                # CIE observer functions, transfer curves, and color appearance
+    "imagecodecs",                   # In-memory JPEG encoding and decoding for compressed image generations
+    "opencolorio",                   # Color processing, config authoring, and LUT baking
+    "openimageio",                   # Image IO and analysis
+    "psdtags",                       # Photoshop layer records for layered documents
+    "tifffile",                      # Linear Raw DNG and TIFF containers for layered documents
 ]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------

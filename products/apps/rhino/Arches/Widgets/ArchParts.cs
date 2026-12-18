@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using Arches.Masonry;
 using Arches.Profiles;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -144,6 +145,7 @@ internal static class ArchParts {
     private static Handle Footed(Arch arch, WidgetState<ArchState> state, double still, double side) {
         (Property<ArchState, double> span, Property<ArchState, double> heading, Plane plan, Ray3d wallRay, double share) = ArchGuides.FootPlace(state.Value, still, side);
         Handle placed = arch.Wall.IsSome || arch.Row.Rail.IsSome || state.Value.Draft.Exists(static draft => draft.AlongFace)
+            || double.Abs(wallRay.Direction.Z) > Rhino.RhinoMath.SqrtEpsilon
             ? Handles.Along(state.Of(span), wallRay, share)
             : Handles.Reach(state.Of(span), state.Of(heading), plan, share);
         return placed.Gripped(grip => grip with {
@@ -252,10 +254,12 @@ internal static class ArchParts {
         Follows = static state => state.Arch.OutwardDepth != state.Placed.OutwardDepth ? "on the other side" : new Readout(),
     };
 
-    private static Handle<ArchState, double> Jambed(Expression<Func<ArchRing, double>> member, Func<ArchRing, double> opposite, Func<ArchSpan, Point3d> foot, double side) {
+    private static Handle<ArchState, double> Jambed(Expression<Func<ArchRing, double>> member, Func<ArchRing, double> opposite, double side) {
         (Property<ArchState, double> jamb, Property<ArchState, double> paired) = ArchGuides.Jamb(member, opposite);
         return RingPart(jamb, (value, arch, _, state) => {
-            (Plane plane, Point3d back) = ArchGuides.JambGuide(arch, foot(arch.Span), side, state.Value.Depth, jamb.Read(state.Value).IfNone(0d));
+            Point3d front = arch.Span.At((side + 1d) / 2d);
+            Plane plane = new(front, arch.Inward, side * arch.Span.Frame.XAxis);
+            Point3d back = arch.Deep(state.Value.Depth, belowSpringing: true) * front;
             Handle Grip(Bound<double> target)
                 => Handles.Of(new Motion.Rotate(target, plane)).Gripped(grip => grip with {
                     Frame = new PartFrame.Model(Plane.WorldXY with { Origin = back }), Motions = [],
@@ -355,16 +359,20 @@ internal static class ArchParts {
         Transform local = Transform.PlaneToPlane(plane, Plane.WorldXY);
         ScalarPoint Local(System.Numerics.Complex point) => local * arch.At(point);
         Primitive.Path face = new((inner + outer.Rev()).Map(Local).Strict()) { Closed = true };
+        Key key = new Key.Ordinal((uint)stone).Under(s_stone);
+        string name = middle && section.Ring.Keystone ? "Keystone"
+            : string.Create(CultureInfo.CurrentCulture, $"Stone {stone + 1} of {section.Ring.Count}");
+        Readout title = ((Readout)$"{name}\n").Weighted(Font.FontWeight.Semibold);
         Handle handle = Handles.Along(pull, new Ray3d(origin, plane.XAxis), pace).Gripped(grip => grip with {
             Role = WidgetRole.Edge,
             Frame = new PartFrame.Model(plane with { Origin = origin }),
             Input = grip.Input is PartInput.Hold hold ? hold with { Transverse = transverse } : grip.Input,
             Primitives = [face],
             Rank = middle ? 8 : 9,
-            HoverInstance = new Key.Ordinal((uint)stone).Under(s_stone),
+            HoverInstance = key,
             Style = s_face,
             Scroll = Some<Bound>(count),
-            Readout = grip.Readout.Map(readout => readout + new Readout(new ReadoutRun.Text("   "), StoneCount(count))),
+            Readout = grip.Readout.Map(readout => title + readout + new Readout(new ReadoutRun.Text("   "), StoneCount(count))),
             Step = middle ? None : Some<Bound>(state.Of(ArchGuides.Ring)),
             Click = Some(middle ? state.Press(ArchGuides.Keystone, static set => !set) : state.Press(ArchGuides.Thrust, static shown => !shown)),
             Shown = Some(Fits(grip, arch, section.Ring.Crown, 6d)),
@@ -386,12 +394,28 @@ internal static class ArchParts {
             Frame = new PartFrame.Sized(plane), Shown = Some(hot * Fits(held, arch, section.Ring.Crown, 23d)),
             Style = new WidgetStyle { Stroke = Some<WidgetPaint>(GuideDrawing.Ink), Width = Some<Scalar>(1.3d), Reveal = WidgetReveal.Always },
         };
-        Readout name = string.Create(CultureInfo.CurrentCulture, $"Stone {stone + 1} of {section.Ring.Count}");
-        Readout hint = state.Value.Thrust ? "Click to hide the thrust line" : "Click to keep the thrust line";
+        Readout edges = !state.Held && HoveredStone(state.Hovered) == Some(stone)
+            ? Measured() : new Readout();
+        Readout hint = (middle, section.Ring.Keystone, state.Value.Thrust) switch {
+            (true, true, _) => "Click to remove the keystone",
+            (true, false, _) => "Click to add a keystone",
+            (_, _, true) => "Click to hide thrust",
+            _ => "Click to pin thrust",
+        };
         return handle with {
             Beside = [lift, axes],
-            Follows = middle ? section.Ring.Keystone ? "Click to remove the keystone" : "Click to set a keystone" : name + "\n" + hint,
+            Follows = edges + hint,
         };
+
+        Readout Measured() {
+            (double inside, double outside) = section.EdgeLengths(stone);
+            Arch bay = arch.Stood[0];
+            Readout measured = Readout.Of($"Inside {Readout.Length(inside * bay.Length)}   Outside {Readout.Length(outside * bay.Length)}\n");
+            return state.Value.Thrust ? measured : measured + Standing.Known(bay).Map(result => result.Match(
+                Succ: solution => (Readout)(ThrustDrawing.Status(solution, bay) + "\n"),
+                Fail: error => (Readout)(Standing.Unavailable(bay, error) + "\n")))
+                .IfNone((Readout)"Calculating thrust\n");
+        }
     }
 
     // --- [ROW]
@@ -414,8 +438,8 @@ internal static class ArchParts {
 
     // --- [WIDGET]
 
-    internal static Handle<ArchState, double> Left { get; } = Jambed(static ring => ring.LeftJamb, static ring => ring.RightJamb, static span => span.Start, -1d);
-    internal static Handle<ArchState, double> Right { get; } = Jambed(static ring => ring.RightJamb, static ring => ring.LeftJamb, static span => span.End, 1d);
+    internal static Handle<ArchState, double> Left { get; } = Jambed(static ring => ring.LeftJamb, static ring => ring.RightJamb, -1d);
+    internal static Handle<ArchState, double> Right { get; } = Jambed(static ring => ring.RightJamb, static ring => ring.LeftJamb, 1d);
 
     public static Seq<Handle<ArchState>> All { get; } = [
         s_crown, s_springings, s_springingLine, s_ring, s_foot, s_slope, s_joints, s_depth,
@@ -434,7 +458,7 @@ internal static class ArchParts {
     private static readonly WidgetStyle s_old = new() {
         Width = Some<Scalar>(1d), Dash = (3d, 3d), Opacity = Some<Scalar>(0.42d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
         Depth = WidgetDepth.XRay, OccludedOpacity = 0.32d,
-        Leave = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(220d), Easing.EaseOut),
+        Leave = ArchMotion.Leaving,
     };
 
     private static readonly WidgetStyle s_live = new() {
@@ -519,7 +543,7 @@ internal static class ArchParts {
             (_, _, true) => [current],
             _ => [],
         };
-        bool diagram = !state.Held && current.Relatives.IsNone && targets.Exists(target => target.Owner == current.Owner && target.Thrust)
+        bool diagram = !state.Held && current.Menu.IsNone && targets.Exists(target => target.Owner == current.Owner && target.Thrust)
             && current.Primary.ForAll(primary => primary.Owner == current.Owner);
         return Monoid.combine(targets.Map(target => ThrustDrawing.Draw(target, state, diagram, comparing, inspect)))
             + (inspect && !diagram ? ArchDetail.Inspect(state) : Widget.Empty);
@@ -527,10 +551,14 @@ internal static class ArchParts {
 
     private static readonly WidgetStyleSheet s_figures = new(HashMap(
         ((WidgetRole.Readout, Option<uint>.None), new WidgetStyle {
-            Ink = Some<WidgetPaint>(GuideDrawing.Ink), Stroke = Some<WidgetPaint>(GuideDrawing.Active), Width = Some<Scalar>(0d), Reveal = WidgetReveal.Engaged,
-            Fill = GuideDrawing.Wash(GuideDrawing.Ground, 0.72d, 0.58d),
-            FontSize = Some<Scalar>(12d), Weight = Font.FontWeight.Normal, Inset = new Vector2d(5d, 3d), Gap = 24d, Shadow = new WidgetShadow(Vector2d.Zero, 0d, 0d),
-            States = HashMap((WidgetStyleState.Faulted, new WidgetStyle { Width = Some<Scalar>(0d), Stroke = Some<WidgetPaint>(GuideDrawing.Fault) })),
+            Ink = Some<WidgetPaint>(GuideDrawing.Ink), Stroke = WidgetStyleSheet.Tint(GuideDrawing.Ink, 0.25d), Width = Some<Scalar>(0.75d),
+            Fill = GuideDrawing.Wash(GuideDrawing.Ground.With(new ColorModifier.Mix(GuideDrawing.Ink, 0.045d)), 0.94d, 0.87d),
+            FontSize = Some<Scalar>(11.5d), Weight = Font.FontWeight.Normal, Inset = new Vector2d(9d, 5d), Gap = 20d,
+            Corners = Corners.Round(5f).ThrowIfFail(), Shadow = new WidgetShadow(new Vector2d(0d, -4d), 12d, 0.15d),
+            Reveal = WidgetReveal.Engaged, Leave = ArchMotion.Leaving,
+            States = HashMap(
+                (WidgetStyleState.Pressed, new WidgetStyle { Stroke = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.77d) }),
+                (WidgetStyleState.Faulted, new WidgetStyle { Stroke = Some<WidgetPaint>(GuideDrawing.Fault), Width = Some<Scalar>(1.35d) })),
         }),
         ((WidgetRole.Caught, Option<uint>.None), new WidgetStyle { Ink = Some<WidgetPaint>(GuideDrawing.Active), Stroke = Some<WidgetPaint>(GuideDrawing.Active) })));
 
@@ -541,8 +569,8 @@ internal static class ArchParts {
                 ? Contour(state.Value.Placed, s_old) + Monoid.combine(state.Targets.Map(static held => Preview(held.Arch)))
                 : proposed ? Preview(state.Value.Arch) : Widget.Empty);
             Widget menu = !state.Held && state.Value.Draft.IsNone
-                ? ArchDetail.InViewport(state, viewport => ArchMenu.At(state, viewport), Widget.Empty, state.Value.MenuViewport) : Widget.Empty;
-            return state.Value.Relatives.IsSome && !state.Held && !menu.Parts.IsEmpty
+                ? ArchDetail.InViewport(state, viewport => ArchMenu.At(state, viewport), Widget.Empty, state.Value.Menu.Bind(static menu => menu.Viewport)) : Widget.Empty;
+            return state.Value.Menu.IsSome && !state.Held && !menu.Parts.IsEmpty
                 ? (proposed ? outline : Widget.Empty) + menu + (state.Value.Thrust ? Pressure(state) : Widget.Empty)
                 : outline + parts.Of(state).Styled(s_figures) + menu + Pressure(state, state.Inspecting || state.Held || state.Hovered.IsSome)
                     + (state.Value is { Draft.IsNone: true, Touched: true } ? Standing.PreparePlaces(state.Value) : Widget.Empty);

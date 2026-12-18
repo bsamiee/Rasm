@@ -19,7 +19,6 @@ from opentelemetry.exporter.otlp.proto.http import Compression, trace_exporter
 from opentelemetry.sdk.environment_variables import OTEL_SDK_DISABLED
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-from opentelemetry.semconv._incubating.attributes.process_attributes import PROCESS_EXIT_CODE
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Status, StatusCode
 
@@ -226,9 +225,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
 
         def log(fault: Fault, /) -> None:
             cause = fault.cause
-            detail = (
-                {PROCESS_EXIT_CODE: cause.returncode, "output": cause.output} if isinstance(cause, subprocess.CalledProcessError) else {"exc_info": cause} if isinstance(cause, BaseException) else {}
-            )
+            detail = {"returncode": cause.returncode, "output": cause.output} if isinstance(cause, subprocess.CalledProcessError) else {"exc_info": cause} if isinstance(cause, BaseException) else {}
             self.logger.error("Callback failed", report=report_level(fault), message=fault.message, **detail)
 
         seq.iter(log)(fresh.values())

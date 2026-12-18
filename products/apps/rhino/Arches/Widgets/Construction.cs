@@ -60,7 +60,10 @@ internal static class Construction {
         WidgetPart right = WidgetPart.Anchored(face.PointAt(span / 2d, 0d));
         WidgetPart foot = WidgetPart.Anchored(face.Origin);
         WidgetPart head = WidgetPart.Anchored(face.PointAt(0d, span));
-        Option<DraftingAids> aids = Optional(state.Document.Views.ActiveView).Map(static view => DraftingAids.Current(view.ActiveViewport));
+        Option<DraftingAids> aids = Optional(state.Document.Views.ActiveView).Map(static view => {
+            using RhinoViewport viewport = view.ActiveViewport;
+            return DraftingAids.Current(viewport);
+        });
         ArchIncrements increments = held.Increments;
         Scalar width = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
         Scalar upright = ScalarPoint.OnScreen(foot).Distance(ScalarPoint.OnScreen(head));

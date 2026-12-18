@@ -427,7 +427,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 from retired in Retire(prior.Find(key).ToSeq())
                 from status in Status(drawn, resident.Value)
                 from loading in Scopes.Forked(Loading(key, drawn, page, RedrawFor(view, drawn[0].Projection))
-                    | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))))).Scoped(Some(attempt.Scope))
+                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
+                        static error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))))).Scoped(Some(attempt.Scope))
                 select resident.Value).Scoped(Some(scope));
 
         private IO<Resident> Captured(Option<SlotKey> key, Seq<CameraPicture> drawn, Request request)
@@ -510,7 +511,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         => (from resources in Scopes.Acquired(Resources.NewIO(parent: null), static held => held.DisposeIO())
             from depth in request.Depth.Match(
                 Some: read => Scopes.Acquired(read
-                    | @catch(static error => !error.Is(Errors.Cancelled), static _ => IO.pure(Option<TextureLease>.None))).Scoped(resources),
+                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<TextureLease>.None))).Scoped(resources),
                 None: static () => IO.pure(Option<TextureLease>.None))
             select new Resident(request, resources, depth))
             .Bind(static resident => Scopes.Acquired(IO.pure(resident), static held => IO.lift(() => held.Held.Value.Dispose())));
@@ -528,9 +529,9 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Load(CameraPicture picture, Resident resident, IO<Unit> progress)
         => (Rendered(picture, resident.Request).Scoped(resident.Resources)
-                .RetryWhile(picture.Retry, static error => !error.Is(Errors.Cancelled))
+                .RetryWhile(picture.Retry, static error => !error.IsCancellation && !error.Is(Errors.Cancelled))
                 .Bind(frame => resident.Changed(held => held.Stored(picture.Frame, frame)))
-            | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, nameof(CameraPicture)))
+            | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, nameof(CameraPicture)))
                 >> resident.Changed(held => held.Stored(picture.Frame, error))))
            >> progress;
 

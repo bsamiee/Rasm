@@ -50,7 +50,7 @@ public sealed class FixturesTests(Fixtures fixtures) {
         await own.OnTestStartingAsync(test);
         await own.TakeAsync(IO.pure(new Fixture<Unit>(unit, _ => IO.liftAsync<Unit>(async environment => {
             settling.SetResult(environment.Token.IsCancellationRequested);
-            await allowTeardown.Task;
+            await allowTeardown.Task.WaitAsync(runner);
             throw refused;
         }))));
         cancelled.CancelCurrentTest();
@@ -60,35 +60,37 @@ public sealed class FixturesTests(Fixtures fixtures) {
             Assert.False(finishing.IsCompleted);
         } finally {
             allowTeardown.SetResult();
-            Assert.Same(refused, await Record.ExceptionAsync(() => finishing));
+            Assert.Same(refused, await Record.ExceptionAsync(() => finishing.WaitAsync(runner)));
         }
     }
 
     [Fact]
     public async Task CancellationWhileOpeningStillDisposesTheReturnedResource() {
         IXunitTest test = Current;
-        TestContext.SetForTest(test, TestEngineStatus.Running, TestContext.Current.CancellationToken);
+        CancellationToken runner = TestContext.Current.CancellationToken;
+        TestContext.SetForTest(test, TestEngineStatus.Running, runner);
         using TestContext cancelled = Assert.IsType<TestContext>(TestContext.Current);
         Fixtures own = new();
         await own.OnTestStartingAsync(test);
         Atom<int> disposals = Atom(0);
-        TaskCompletionSource<Disposable> opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Disposable resource = new(() => {
-            _ = disposals.Swap(static count => count + 1);
-            return ValueTask.CompletedTask;
-        });
+        TaskCompletionSource opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         try {
-            Task<Disposable> taking = own.OwnAsync(token => {
+            Task<Disposable> taking = own.OwnAsync(async token => {
                 Assert.Equal(cancelled.CancellationToken, token);
-                return new ValueTask<Disposable>(opened.Task);
+                await opened.Task.WaitAsync(runner);
+                return new Disposable(() => {
+                    _ = disposals.Swap(static count => count + 1);
+                    return ValueTask.CompletedTask;
+                });
             }).AsTask();
             cancelled.CancelCurrentTest();
-            opened.SetResult(resource);
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => taking);
+            opened.SetResult();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => taking.WaitAsync(runner));
         } finally {
             await own.OnTestFinishedAsync(test);
         }
+
         Assert.Equal(1, disposals.Value);
     }
 
@@ -121,7 +123,7 @@ public sealed class FixturesTests(Fixtures fixtures) {
         using TestContext cleanup = Assert.IsType<TestContext>(TestContext.Current);
         await own.OnTestFinishedAsync(test);
 
-        Fixture<DirectoryInfo> folder = await Fixtures.Folder(cancellation);
+        Fixture<DirectoryInfo> folder = await Fixtures.Folder.RunAsync(cancellation);
         try {
             opened.SetResult(folder with {
                 Settle = result => IO.lift(() => Assert.Equal(TestResult.Failed, result)) >> folder.Settle(result),
@@ -171,11 +173,10 @@ public sealed class FixturesTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void TemporaryFolderRejectsInvalidPrefixCharactersBeforeCreatingTheDirectory() {
-        Assert.All(Path.GetInvalidFileNameChars(), character => Assert.Throws<ArgumentException>("prefix", () => {
+    public void TemporaryFolderRejectsInvalidPrefixCharactersBeforeCreatingTheDirectory()
+        => Assert.All("\0/\\:*?", static character => Assert.Throws<ArgumentException>("prefix", () => {
             using TemporaryFolder folder = new($"folder{character}prefix");
         }));
-    }
 
     [Fact]
     public void TemporaryFoldersWithTheSamePrefixAreIndependent() {
@@ -262,6 +263,7 @@ public sealed class FixturesTests(Fixtures fixtures) {
         } finally {
             await own.OnTestFinishedAsync(Current);
         }
+
         Assert.False(Directory.Exists(Path.GetDirectoryName(first)));
         Assert.False(Directory.Exists(Path.GetDirectoryName(second)));
     }

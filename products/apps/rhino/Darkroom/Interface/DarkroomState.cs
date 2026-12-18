@@ -168,12 +168,7 @@ internal sealed record DarkroomState(
 
     public bool Walled => View.Wall is WallState.Every || MorningWall;
 
-    public Seq<QueuedRender> Prints {
-        get {
-            HashSet<Guid> kept = toHashSet(Run.Kept);
-            return Queue.Entries.Filter(entry => kept.Contains(entry.Id) && Run.TakeOf(entry.Id).ForAll(static take => take.SkippedAt.IsNone));
-        }
-    }
+    public Seq<QueuedRender> Prints => Queue.Entries.Filter(entry => Run.Kept.ContainsKey(entry.Id) && Run.TakeOf(entry.Id).ForAll(static take => take.SkippedAt.IsNone));
 
     public Seq<QueuedRender> MorningPrints => Run.Work.IsSome ? Run.Entries.Filter(entry => Run.HasKept(entry.Id)).Strict() : Prints;
 
@@ -206,12 +201,11 @@ internal sealed record DarkroomState(
         };
 
     public PictureKind Shown(SessionView session)
-        => View.Plain ? new PictureKind.Plain() : StackFor(session).Match(
-            Succ: stack => Shown(session, stack),
-            Fail: static _ => new PictureKind.Plain());
+        => StackFor(session).Match(Succ: stack => Shown(session, stack), Fail: static _ => new PictureKind.Plain());
 
-    private PictureKind Shown(SessionView session, EffectChain stack)
+    internal PictureKind Shown(SessionView session, EffectChain stack)
         => session switch {
+            _ when View.Plain => new PictureKind.Plain(),
             _ when session.Hidden || View.CornerHeld || Walking => new PictureKind.Graded(stack),
             _ when session.Tool == DarkroomInterface.Views => Run.Findings.Found.Filter(static finding => finding.Asset.IsSome)
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {

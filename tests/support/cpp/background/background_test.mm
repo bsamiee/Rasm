@@ -11,7 +11,6 @@
 #include <CoreFoundation/CFPreferences.h>
 #include <CoreFoundation/CFRunLoop.h>
 #include <CoreFoundation/CFString.h>
-#include <dispatch/dispatch.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSDictionary.h>
@@ -20,10 +19,11 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSThread.h>
-#import <Foundation/NSUserDefaults.h>
 #import <Foundation/NSUUID.h>
+#import <Foundation/NSUserDefaults.h>
 #import <Foundation/NSValue.h>
 #include <catch2/catch_test_macros.hpp>
+#include <dispatch/dispatch.h>
 #include <objc/message.h>
 
 #include <algorithm>
@@ -59,16 +59,17 @@ struct Sheet_replies {
 
 }
 
-@interface SheetDelegate : NSObject
+@interface TSTSheetDelegate : NSObject
 - (void)sheetDidEnd:(id)sender returnCode:(NSInteger)response contextInfo:(void*)context;
 - (std::vector<Sheet_reply>)replies;
 @end
 
-@interface SheetDelegate ()
-@property(nonatomic) std::shared_ptr<Sheet_replies> observation;
+@interface TSTSheetDelegate ()
+@property (nonatomic) std::shared_ptr<Sheet_replies> observation;
 @end
 
-@implementation SheetDelegate
+@implementation TSTSheetDelegate
+
 - (instancetype)init {
     self = [super init];
     self.observation = self != nil ? std::make_shared<Sheet_replies>() : nullptr;
@@ -86,6 +87,7 @@ struct Sheet_replies {
     const std::scoped_lock lock{observation->mutex};
     return observation->values;
 }
+
 @end
 
 namespace {
@@ -112,18 +114,16 @@ struct Profile {
     auto log() const -> NSString* { return [NSString stringWithContentsOfFile:alerts encoding:NSUTF8StringEncoding error:nil]; }
 };
 
-auto make_window() -> NSWindow* {
-    return [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+auto make_window() -> NSWindow* { return [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES]; }
+
+auto begin_legacy_sheet(NSApplication* app, NSWindow* sheet, NSWindow* parent, id delegate, SEL completion, std::optional<const char&> context) -> void {
+    std::bit_cast<void (*)(NSApplication*, SEL, NSWindow*, NSWindow*, id, SEL, const void*)> (&objc_msgSend)(
+        app, @selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:), sheet, parent, delegate, completion, context ? std::addressof(*context) : nullptr);
 }
 
-auto begin_legacy_sheet(NSApplication* app, NSWindow* sheet, NSWindow* parent, id delegate, SEL completion, void* context) -> void {
-    std::bit_cast<void (*)(NSApplication*, SEL, NSWindow*, NSWindow*, id, SEL, void*)>(&objc_msgSend)(
-        app, @selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:), sheet, parent, delegate, completion, context);
-}
-
-auto begin_legacy_sheet(NSAlert* alert, NSWindow* parent, id delegate, SEL completion, void* context) -> void {
-    std::bit_cast<void (*)(NSAlert*, SEL, NSWindow*, id, SEL, void*)>(&objc_msgSend)(
-        alert, @selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:), parent, delegate, completion, context);
+auto begin_legacy_sheet(NSAlert* alert, NSWindow* parent, id delegate, SEL completion, std::optional<const char&> context) -> void {
+    std::bit_cast<void (*)(NSAlert*, SEL, NSWindow*, id, SEL, const void*)> (&objc_msgSend)(
+        alert, @selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:), parent, delegate, completion, context ? std::addressof(*context) : nullptr);
 }
 
 auto drain_main_queue() -> bool {
@@ -132,7 +132,7 @@ auto drain_main_queue() -> bool {
         reached = true;
         CFRunLoopStop(CFRunLoopGetMain());
     });
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 2.0, false);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 2.0, 0U);
     return reached;
 }
 
@@ -359,15 +359,22 @@ TEST_CASE("Refused sheets cancel once on the main thread without attaching", "[h
         critical.title = @"critical window";
         alert.messageText = @"alert text";
 
-        SheetDelegate* const ordinary_replies = [SheetDelegate new];
-        SheetDelegate* const critical_replies = [SheetDelegate new];
-        SheetDelegate* const alert_replies = [SheetDelegate new];
-        const auto complete = [](SheetDelegate* replies) {
-            return ^(NSModalResponse response) { [replies sheetDidEnd:nil returnCode:response contextInfo:nullptr]; };
+        TSTSheetDelegate* const ordinary_replies = [TSTSheetDelegate new];
+        TSTSheetDelegate* const critical_replies = [TSTSheetDelegate new];
+        TSTSheetDelegate* const alert_replies = [TSTSheetDelegate new];
+        const auto complete = [](TSTSheetDelegate* replies) {
+            return ^(NSModalResponse response) {
+                [replies sheetDidEnd:nil returnCode:response contextInfo:nullptr];
+            };
         };
         __block NSUInteger openings = 0;
         NSNotificationCenter* const notifications = NSNotificationCenter.defaultCenter;
-        const auto observer = [notifications addObserverForName:NSWindowWillBeginSheetNotification object:parent queue:nil usingBlock:^(NSNotification*) { ++openings; }];
+        const auto observer = [notifications addObserverForName:NSWindowWillBeginSheetNotification
+                                                         object:parent
+                                                          queue:nil
+                                                     usingBlock:^(NSNotification*) {
+                                                         ++openings;
+                                                     }];
 
         [parent beginSheet:ordinary completionHandler:complete(ordinary_replies)];
         [parent beginCriticalSheet:critical completionHandler:complete(critical_replies)];
@@ -380,7 +387,7 @@ TEST_CASE("Refused sheets cancel once on the main thread without attaching", "[h
         const bool drained = drain_main_queue();
         [notifications removeObserver:observer];
         REQUIRE(drained);
-        const std::vector cancelled{Sheet_reply{nil, NSModalResponseAbort, nullptr, true}};
+        const std::vector cancelled{Sheet_reply{.sender = nil, .response = NSModalResponseAbort, .context = nullptr, .main_thread = true}};
         CHECK([ordinary_replies replies] == cancelled);
         CHECK([critical_replies replies] == cancelled);
         CHECK([alert_replies replies] == cancelled);
@@ -408,17 +415,22 @@ TEST_CASE("Refused delegate sheets return their sender and borrowed context once
         NSAlert* const alert = [NSAlert new];
         sheet.title = @"delegate window";
         alert.messageText = @"delegate alert";
-        SheetDelegate* const sheet_delegate = [SheetDelegate new];
-        SheetDelegate* const alert_delegate = [SheetDelegate new];
+        TSTSheetDelegate* const sheet_delegate = [TSTSheetDelegate new];
+        TSTSheetDelegate* const alert_delegate = [TSTSheetDelegate new];
         char sheet_context = 0;
         char alert_context = 0;
         const auto completion = @selector(sheetDidEnd:returnCode:contextInfo:);
 
         __block NSUInteger attachments = 0;
         NSNotificationCenter* const notifications = NSNotificationCenter.defaultCenter;
-        const auto observer = [notifications addObserverForName:NSWindowWillBeginSheetNotification object:parent queue:nil usingBlock:^(NSNotification*) { ++attachments; }];
-        begin_legacy_sheet(app, sheet, parent, sheet_delegate, completion, &sheet_context);
-        begin_legacy_sheet(alert, parent, alert_delegate, completion, &alert_context);
+        const auto observer = [notifications addObserverForName:NSWindowWillBeginSheetNotification
+                                                         object:parent
+                                                          queue:nil
+                                                     usingBlock:^(NSNotification*) {
+                                                         ++attachments;
+                                                     }];
+        begin_legacy_sheet(app, sheet, parent, sheet_delegate, completion, sheet_context);
+        begin_legacy_sheet(alert, parent, alert_delegate, completion, alert_context);
         CHECK([sheet_delegate replies].empty());
         CHECK([alert_delegate replies].empty());
         CHECK(parent.sheets.count == 0U);
@@ -426,8 +438,8 @@ TEST_CASE("Refused delegate sheets return their sender and borrowed context once
         const auto drained = drain_main_queue();
         [notifications removeObserver:observer];
         REQUIRE(drained);
-        const std::vector sheet_replies{Sheet_reply{sheet, NSModalResponseAbort, &sheet_context, true}};
-        const std::vector alert_replies{Sheet_reply{alert, NSModalResponseAbort, &alert_context, true}};
+        const std::vector sheet_replies{Sheet_reply{.sender = sheet, .response = NSModalResponseAbort, .context = &sheet_context, .main_thread = true}};
+        const std::vector alert_replies{Sheet_reply{.sender = alert, .response = NSModalResponseAbort, .context = &alert_context, .main_thread = true}};
         CHECK([sheet_delegate replies] == sheet_replies);
         CHECK([alert_delegate replies] == alert_replies);
         CHECK(attachments == 0U);
@@ -450,13 +462,13 @@ TEST_CASE("Sheets without a completion callback are refused and recorded", "[hos
         NSWindow* const sheet = make_window();
         NSWindow* const critical = make_window();
         NSAlert* const alert = [NSAlert new];
-        SheetDelegate* const delegate = [SheetDelegate new];
+        TSTSheetDelegate* const delegate = [TSTSheetDelegate new];
         sheet.title = @"sheet without a delegate";
         alert.messageText = @"alert without a selector";
         critical.title = @"critical sheet without a handler";
 
-        begin_legacy_sheet(app, sheet, parent, nil, @selector(sheetDidEnd:returnCode:contextInfo:), nullptr);
-        begin_legacy_sheet(alert, parent, delegate, nullptr, nullptr);
+        begin_legacy_sheet(app, sheet, parent, nil, @selector(sheetDidEnd:returnCode:contextInfo:), std::nullopt);
+        begin_legacy_sheet(alert, parent, delegate, nullptr, std::nullopt);
         [parent beginCriticalSheet:critical completionHandler:nil];
         REQUIRE(drain_main_queue());
         CHECK([delegate replies].empty());

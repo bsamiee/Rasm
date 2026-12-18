@@ -203,13 +203,13 @@ internal static class SettingOut {
         Seq<Mark> RadialStones() {
             RingSection section = arch.Section.IfNone(() => new RingSection(arch.Shape, ArchRing.Shares(arch.Shape) with { Count = 1 }));
             return section.Aim.Map(aim =>
-            section.Beds.Map<Mark>((along, joint) => new Mark.Trace(section.Inner(along), aim) {
-                Opacity = joint > 0 && joint < section.Ring.Count ? Some(0.34d) : None, Whole = true,
-            })
-            + Seq<Mark>(
-                new Mark.Point(aim) { Caption = "Every joint aims here", Whole = true },
-                new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = Mark.Drawn, Whole = true },
-                new Mark.Angle(-Strokes.Foot, double.Pi, double.Pi + section.Ring.Slope) { Whole = true })).IfNone([]);
+                section.Beds.Map<Mark>((along, joint) => new Mark.Trace(section.Inner(along), aim) {
+                    Opacity = joint > 0 && joint < section.Ring.Count ? Some(0.34d) : None, Whole = true,
+                })
+                + Seq<Mark>(
+                    new Mark.Point(aim) { Caption = "Every joint aims here", Whole = true },
+                    new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = Mark.Drawn, Whole = true },
+                    new Mark.Angle(-Strokes.Foot, double.Pi, double.Pi + section.Ring.Slope) { Whole = true })).IfNone([]);
         }
     }
 
@@ -248,9 +248,13 @@ internal static class SettingOut {
             .Map(aim => (aim, section.Inner(along)))).Strict();
     }
 
-    public static Option<(Line Front, Line Back)> Footprint(Arch arch)
+    public static Option<(Line Front, Line Back)> Footprint(Arch arch, bool outsideRing = false)
         => arch.Ring.Map(ring => {
-            Line front = new(arch.Span.Start, arch.Span.End);
+            double span = arch.Length;
+            Vector3d extension = outsideRing
+                ? arch.Span.Frame.XAxis * arch.Section.Map(section => double.Max(0d, Strokes.Foot.Real - section.JambAt(-arch.Stilt / span).Real) * span).IfNone(0d)
+                : Vector3d.Zero;
+            Line front = new(arch.Span.Start - extension, arch.Span.End + extension);
             Transform deep = arch.Deep(ring.Depth, belowSpringing: true);
             return (front, new Line(deep * front.From, deep * front.To));
         });

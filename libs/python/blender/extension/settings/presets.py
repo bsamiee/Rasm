@@ -12,7 +12,7 @@ from expression import NOTHING, Ok, Option, option
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import Fault, Outcome, Reason, RecordFile, label
+from rasm.records import Fault, label, Outcome, Reason, RecordFile
 
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import PresetPath
@@ -165,11 +165,7 @@ def _dir_signature(folders: tuple[Path, ...], /) -> _DirSignature:
 
 def _file_signature(path: Path, /) -> _FileSignature | None:
     """Returns the file identity and timestamps used by the decode cache."""
-    try:
-        st = path.stat()
-        return (path, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
-    except OSError:
-        return None
+    return catch(path.stat, exception=OSError)().to_option().map(lambda stat: (path, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns)).to_optional()
 
 
 def _named(name: str) -> Outcome[str]:

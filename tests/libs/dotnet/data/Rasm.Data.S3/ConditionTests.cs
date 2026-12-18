@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Rasm.Data.S3.Tests;
 
+[Collection<RustFsFixture>]
 public sealed class ConditionTests(RustFs server) {
     [Fact]
     public async Task OnlyOneWriterCanReplaceTheSameObjectVersion() {

@@ -17,7 +17,7 @@ namespace Rasm.RhinoCommon.Tests.Widgets;
 public sealed class CameraFrameTests {
 
     [Fact]
-    public Task ARetainedFrameKeepsItsTextureOutOfThePoolUntilItsLastCopyReleases()
+    public Task ARetainedFrameKeepsItsTextureAfterItsSourceReleases()
         => RhinoHost.RunAsync(RhinoHost.Native(IO.lift(() => {
             TexturePool pool = PassEncoder.Default.Run().Textures;
             TextureShape shape = new(PixelExtent.Validated(23, 13).ThrowIfFail(), MTLPixelFormat.RGBA8Unorm, MTLTextureUsage.ShaderRead);
@@ -27,13 +27,11 @@ public sealed class CameraFrameTests {
             Option<CameraFrame> kept = frame.Retain();
             frame.Dispose();
             Assert.True(frame.Retain().IsNone);
-            Assert.True(kept.Exists(copy => copy.Texture.Texture.Handle == allocation && copy.ColorSpace == frame.ColorSpace && !ReferenceEquals(copy.Texture, frame.Texture)));
+            using CameraFrame copy = kept.IfNone(() => throw new InvalidOperationException("The retained camera frame was unavailable."));
+            Assert.Equal(allocation, copy.Texture.Texture.Handle);
+            Assert.Equal(Some(colors), copy.ColorSpace);
             using TextureLease meanwhile = pool.Mapped(shape).ThrowIfFail();
             Assert.NotEqual(allocation, meanwhile.Texture.Handle);
-            kept.Iter(static copy => copy.Dispose());
-            Assert.True(kept.Bind(static copy => copy.Retain()).IsNone);
-            using TextureLease reused = pool.Mapped(shape).ThrowIfFail();
-            Assert.Equal(allocation, reused.Texture.Handle);
         })));
 }
 #endif

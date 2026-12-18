@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <limits>
 #include <numbers>
@@ -146,9 +147,8 @@ TEST_CASE("A lone surrogate from managed text decodes to one replacement charact
 TEST_CASE("A refusal thrown inside a boundary reaches the caller as its own status", "[rhino][values]") {
     const auto refusal = GENERATE(rhino::values::Rhino_error::declined, rhino::values::Rhino_error::out_of_range, rhino::values::Rhino_error::out_of_memory);
     CAPTURE(refusal);
-    const auto status = rhino::values::boundary([refusal] {
-        return rhino::values::require(std::expected<int, rhino::values::Rhino_error>{std::unexpected{refusal}}.value() == 0, rhino::values::Rhino_error::failed);
-    });
+    const auto status = rhino::values::boundary(
+        [refusal] -> std::expected<void, rhino::values::Rhino_error> { std::rethrow_exception(std::make_exception_ptr(std::bad_expected_access<rhino::values::Rhino_error>{refusal})); });
     CHECK(status == rhino::values::status_of(refusal));
 }
 

@@ -111,12 +111,28 @@ auto joined(const Pipeline_metrics& held, const Pipeline_metrics& next) -> Pipel
 }
 
 struct Pipeline_inspector::State {
+private:
+    struct Entry {
+        std::once_flag capture;
+        std::optional<std::expected<std::uint64_t, Compute_error>> result;
+    };
+
+    mutable std::mutex mutex_;
+    mutable std::map<std::string, std::shared_ptr<Entry>, std::less<>> entries_ __attribute__((guarded_by(mutex_)));
+
+    [[clang::requires_capability(!&mutex_)]] auto entry_for(const std::string& key) const -> std::shared_ptr<Entry> {
+        const std::scoped_lock lock{mutex_};
+        const auto next = entries_.lower_bound(key);
+        return next != entries_.end() && next->first == key ? next->second : entries_.emplace_hint(next, key, std::make_shared<Entry>())->second;
+    }
+
+public:
     explicit State(const Compute_harness& owner) noexcept
         : harness{owner} {}
 
     const Compute_harness harness;
 
-    auto bytes_of(const std::string& key, std::invocable auto measure) const -> std::expected<std::uint64_t, Compute_error> {
+    [[clang::requires_capability(!&mutex_)]] auto bytes_of(const std::string& key, std::invocable auto measure) const -> std::expected<std::uint64_t, Compute_error> {
         const auto entry = entry_for(key);
         std::call_once(entry->capture, [&] {
             entry->result.emplace(std::invoke(measure));
@@ -127,21 +143,6 @@ struct Pipeline_inspector::State {
         });
         return *entry->result;
     }
-
-private:
-    struct Entry {
-        std::once_flag capture;
-        std::optional<std::expected<std::uint64_t, Compute_error>> result;
-    };
-
-    auto entry_for(const std::string& key) const [[clang::locks_excluded(mutex_)]] -> std::shared_ptr<Entry> {
-        const std::scoped_lock lock{mutex_};
-        const auto next = entries_.lower_bound(key);
-        return next != entries_.end() && next->first == key ? next->second : entries_.emplace_hint(next, key, std::make_shared<Entry>())->second;
-    }
-
-    mutable std::mutex mutex_;
-    mutable std::map<std::string, std::shared_ptr<Entry>, std::less<>> entries_;
 };
 
 auto Pipeline_inspector::open(const Compute_harness& harness) -> Pipeline_inspector { return Pipeline_inspector{harness}; }

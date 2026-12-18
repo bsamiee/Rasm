@@ -35,7 +35,7 @@ public sealed class ImageBuffer : IDisposable {
         PixelExtent size, PixelFormat format, int byteStride, Point origin = default, PixelExtent? extent = null, bool clear = false) {
         long rowBytes = (long)size.Width * format.BytesPerPixel;
         long totalBytes = (long)byteStride * size.Height;
-        return Fault.Unless(byteStride >= rowBytes && totalBytes is > 0L and <= System.Array.MaxLength, ImagingReason.Range, (size, format, byteStride))
+        return Fault.Unless(byteStride >= rowBytes && totalBytes > 0L && totalBytes <= System.Array.MaxLength, ImagingReason.Range, (size, format, byteStride))
             .Map(_ => new ImageBuffer(
                 MemoryOwner<byte>.Allocate((int)totalBytes, clear ? AllocationMode.Clear : AllocationMode.Default),
                 origin, size, extent ?? size, format, byteStride, FrameRevision.Next()));
@@ -163,8 +163,8 @@ public sealed class ImageBuffer : IDisposable {
 
     private int RequireSpan2DPitch<T>() where T : unmanaged {
         int elementSize = Unsafe.SizeOf<T>();
-        if (elementSize != Format.BytesPerPixel || ByteStride % elementSize is not 0)
-            throw new InvalidOperationException("Span2D element size must match BytesPerPixel and divide ByteStride.");
-        return (ByteStride - Format.RowBytes(Size.Width)) / elementSize;
+        return elementSize == Format.BytesPerPixel && ByteStride % elementSize is 0
+            ? (ByteStride - Format.RowBytes(Size.Width)) / elementSize
+            : throw new InvalidOperationException("Span2D element size must match BytesPerPixel and divide ByteStride.");
     }
 }

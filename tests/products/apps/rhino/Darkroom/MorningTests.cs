@@ -47,7 +47,8 @@ public sealed class MorningTests(Fixtures fixtures) {
         DarkroomState room = Studio.Room(doc);
         WorkItem<QueueJob, QueueProgress> night = Studio.Work(WorkStatus.Completed, [gate, roof, court, pool, missing], Some(checkpoint));
         RunReading morning = new(Some(night), Alive: false, None, new RenderFindings([]), [pool.Id, court.Id, gate.Id, missing.Id, roof.Id]) {
-            Kept = [gate.Id, roof.Id, court.Id, pool.Id],
+            Kept = toHashMap(Seq(gate, roof, court, pool).Map(shot =>
+                (shot.Id, new KeptGeneration(shot.Id, SequenceNumber.MinValue, 1L, end.ToDateTimeUtc())))),
         };
         DarkroomState reordered = room with {
             Run = morning,
@@ -69,7 +70,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         WorkItem<QueueJob, QueueProgress> work = Studio.Work(WorkStatus.Completed, [shot]);
         DarkroomState room = Studio.Room(doc);
-        RunReading run = room.Run with { Work = Some(work), Kept = [shot.Id] };
+        RunReading run = room.Run with { Work = Some(work), Kept = [(shot.Id, new KeptGeneration(shot.Id, SequenceNumber.MinValue, 1L, DateTime.UnixEpoch))] };
         DarkroomState morning = room with { Run = run, Queue = room.Queue.Added(shot) };
 
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);

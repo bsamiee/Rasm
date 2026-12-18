@@ -327,8 +327,8 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
 
         def completed(scene: bpy.types.Scene) -> Outcome[None]:
             match scene.render_image:
-                case bpy.types.Image() as image if scene.session_uid not in INTERMEDIATES[identity]:
-                    BACKLOG[identity].slots[scene.session_uid] = image.render_slots.active_index
+                case bpy.types.Image() as image if scene.session_uid not in INTERMEDIATES[identity] and (slot := image.render_slots.active_index) is not None:
+                    BACKLOG[identity].slots[scene.session_uid] = slot
             return Ok(None)
 
         yield (BACKLOG, INTERMEDIATES, self.preference, Timer(body=partial(self.ticked, identity)), SceneHandler(handlers=bpy.app.handlers.render_complete, body=completed))

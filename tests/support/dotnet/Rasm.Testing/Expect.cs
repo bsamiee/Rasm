@@ -58,17 +58,17 @@ public static class Expect {
     private static void CloseChannels(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance, int channels, string context) {
         RequireTolerance(tolerance);
         if (expected.Length != actual.Length)
-            Assert.Fail($"{context} expected {expected.Length / channels} elements, got {actual.Length / channels}");
+            Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"{context} expected {expected.Length / channels} elements, got {actual.Length / channels}"));
 
         int index = expected.CommonPrefixLength(actual, EqualityComparer<float>.Create((left, right) => WithinTolerance(left, right, tolerance)));
         if (index < expected.Length)
             Assert.Fail(string.Create(CultureInfo.InvariantCulture,
-                $"{context}[{index / channels}]{(channels == 1 ? "" : $"[{index % channels}]")} expected {expected[index]}, got {actual[index]}, tolerance {tolerance}"));
+                $"{context}[{index / channels}]{(channels is 1 ? "" : string.Create(CultureInfo.InvariantCulture, $"[{index % channels}]"))} expected {expected[index]}, got {actual[index]}, tolerance {tolerance}"));
     }
 
     private static bool WithinTolerance(float left, float right, double tolerance) {
         double distance = double.Abs((double)left - right);
-        return distance < tolerance || distance == tolerance && (distance == 0d || AtMost(double.Min(left, right), double.Max(left, right), tolerance));
+        return distance < tolerance || (distance.CompareTo(tolerance) is 0 && (distance is 0d || AtMost(double.Min(left, right), double.Max(left, right), tolerance)));
 
         static bool AtMost(double smaller, double larger, double limit)
             => larger - limit <= smaller && smaller + limit >= larger;
@@ -95,12 +95,11 @@ public static class Expect {
             };
 
         public Seq<TError> Failures<TError>() where TError : Error
-            => toSeq(FailureLeaves<TError>(failure)).Strict() is { IsEmpty: false } matches
+            => FailureLeaves<TError>(failure).Strict() is { IsEmpty: false } matches
                 ? matches : throw FailException.ForFailure($"expected {typeof(TError).Name}, the failure gave {failure}");
     }
 
-    private static IEnumerable<TError> FailureLeaves<TError>(Error failure) where TError : Error
-        => failure is ManyErrors aggregate
-            ? Enumerable.SelectMany(aggregate.Errors, FailureLeaves<TError>)
-            : failure.Filter<TError>() is TError { IsEmpty: false } matched ? [matched] : [];
+    private static Seq<TError> FailureLeaves<TError>(Error failure) where TError : Error
+        => failure.FoldM<Seq, TError>(static error => error.Filter<TError>() is TError { IsEmpty: false } matched
+            ? Seq(matched) : Seq<TError>()).As();
 }

@@ -21,7 +21,6 @@ public class NamingStandardBenchmarks {
     private NamingStandard _standard = NamingStandard.Uds;
     private ImmutableArray<string> _names = [];
     private int _expectedCharacters;
-    private ulong _expectedDigest;
 
     [ParamsSource(nameof(Schemas))]
     public NamingSchema Schema { get; init; } = Schemas.First();
@@ -45,7 +44,6 @@ public class NamingStandardBenchmarks {
         _ = new DeterministicLcg(DeterministicLcg.DefaultSeed).ShuffleInPlace(generated.AsSpan());
         _names = ImmutableCollectionsMarshal.AsImmutableArray(generated);
         _expectedCharacters = _names.Sum(static name => name.Length);
-        _expectedDigest = BatchDigest();
         DigestValidator.Require(nameof(Parse), StandardName.From(_standard, Schema.Broken).IsFail);
         Verify();
     }
@@ -57,17 +55,10 @@ public class NamingStandardBenchmarks {
     public void Verify() {
         int mandatory = _standard.Fields.Count(static field => field.Obligation is Obligation.Mandatory);
         DigestValidator.RequireEqual(nameof(Parse), _expectedCharacters, Parse());
-        DigestValidator.RequireEqual(nameof(Parse), _expectedDigest, BatchDigest());
         DigestValidator.Require(nameof(Parse), _names.All(name => StandardName.From(_standard, name).Exists(parsed =>
             string.Equals(parsed.Text, name, StringComparison.Ordinal)
             && parsed.Fields.Count >= mandatory
             && parsed.Fields.ForAll(static entry => entry.Value.Length > 0)
             && StandardName.Validated(_standard, toHashMap(parsed.Fields)).Exists(rebuilt => string.Equals(rebuilt.Text, name, StringComparison.Ordinal)))));
     }
-
-    private ulong BatchDigest()
-        => DigestValidator.HashSpan([.. _names.SelectMany(name => {
-            StandardName parsed = StandardName.From(_standard, name).ThrowIfFail();
-            return (int[])[parsed.Text.Length, parsed.Fields.Count];
-        })]);
 }

@@ -553,6 +553,11 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def spaced(layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
             layout.separator(type="SPACE")
 
+        def toggles(layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
+            layout.prop(holder, "visible", text="", icon="HIDE_OFF", toggle=1)
+            layout.prop(holder, "solo", text="", icon="SOLO_ON", toggle=1)
+            layout.prop(holder, "matte", text="", icon="MOD_MASK", toggle=1)
+
         return ItemList(
             key=f"{OWNERSHIP.key}_layers",
             collection=Member(
@@ -561,10 +566,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 reach=Some(lambda context: root_in(bpy.types.Scene, context).bind(lambda scene: stacking.head(scene).to_option()).map(lambda held: held[1])),
             ),
             active=Some(Member(root=bpy.types.Screen, path=(stacking.view.name, "active"), reach=Some(lambda context: option.of_optional(context.screen)))),
-            cells=tuple(
-                Property(target=Member(root=LayerRow, path=(member,)), keywords={"text": "", "icon": icon, "toggle": 1})
-                for member, icon in (("visible", "HIDE_OFF"), ("solo", "SOLO_ON"), ("matte", "MOD_MASK"))
-            ),
+            cells=(toggles,),
             keywords={"sort_reverse": True},
             side=(
                 Opens(target=PopupTarget(_ADD_LAYER, PopupKind.MENU), keywords={"text": ""}, icon=Some("ADD")),

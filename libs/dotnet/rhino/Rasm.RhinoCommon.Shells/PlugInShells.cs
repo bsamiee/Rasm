@@ -162,7 +162,7 @@ internal closed record ShellFinding(SourceSite Site) {
     internal static EquatableArray<ShellFinding> Sorted(IEnumerable<ShellFinding> findings)
         => [
             .. findings.Distinct()
-                .Select(static finding => (Finding: finding, Diagnostic: finding.Diagnostic))
+                .Select(static finding => (Finding: finding, finding.Diagnostic))
                 .OrderBy(static row => row.Diagnostic.Id, StringComparer.Ordinal)
                 .ThenBy(static row => row.Finding.Site.SortPath, StringComparer.Ordinal)
                 .ThenBy(static row => row.Finding.Site.Span.Start)

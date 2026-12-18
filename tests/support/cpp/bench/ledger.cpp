@@ -42,10 +42,12 @@ public:
 
     auto recording() const noexcept -> bool { return (state_.load(std::memory_order_relaxed) & accepting) != 0U; }
 
+#if defined(__linux__) && defined(BENCH_COUNTING_VARIABLE)
     auto interval() const noexcept -> std::uint64_t {
         const auto held = state_.load(std::memory_order_relaxed);
         return (held & accepting) != 0U ? held & ~writers : 0U;
     }
+#endif
 
     auto enter(std::optional<std::uint64_t> requested = std::nullopt) noexcept -> bool {
         auto held = state_.load(std::memory_order_relaxed);
@@ -276,7 +278,7 @@ extern "C" void bench_register_interposer(const void* marker) noexcept { interpo
 extern "C" bool bench_ledger_hooked() noexcept { return bench::trace_hooked(); }
 
 extern "C" void bench_ledger_clear() noexcept {
-    const std::lock_guard held{ledger.control};
+    const std::scoped_lock held{ledger.control};
     ledger.stop();
     ledger.sites.clear();
 #if defined(__APPLE__) && defined(BENCH_COUNTING_VARIABLE)
@@ -285,7 +287,7 @@ extern "C" void bench_ledger_clear() noexcept {
 }
 
 extern "C" void bench_ledger_start() noexcept {
-    const std::lock_guard held{ledger.control};
+    const std::scoped_lock held{ledger.control};
     ledger.stop();
     const auto live = ledger.live.load(std::memory_order_relaxed);
     ledger.base = live;
@@ -295,12 +297,12 @@ extern "C" void bench_ledger_start() noexcept {
 }
 
 extern "C" void bench_ledger_stop() noexcept {
-    const std::lock_guard held{ledger.control};
+    const std::scoped_lock held{ledger.control};
     ledger.stop();
 }
 
 extern "C" auto bench_ledger_read() noexcept -> bench_reading {
-    const std::lock_guard held{ledger.control};
+    const std::scoped_lock held{ledger.control};
     const auto total = [](const auto& counter) static noexcept { return static_cast<double>(counter.load(std::memory_order_relaxed)); };
     auto reading = bench::traced_events();
     reading.alloc_count += total(ledger.count);
@@ -314,7 +316,7 @@ extern "C" auto bench_ledger_read() noexcept -> bench_reading {
 }
 
 extern "C" auto bench_ledger_copy_sites(bench_site* output, std::size_t capacity) noexcept -> bench_site_extent {
-    const std::lock_guard held{ledger.control};
+    const std::scoped_lock held{ledger.control};
     const bool recording = ledger.admission.recording();
     return {.required = recording ? 0U : ledger.sites.copy(output, capacity), .recording = recording};
 }

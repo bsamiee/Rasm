@@ -95,6 +95,10 @@ class Rect(msgspec.Struct, frozen=True, kw_only=True):
         """Tests membership with shared edges owned by the region above or to the right."""
         return self.x <= x < self.right and self.y <= y < self.top
 
+    def located(self, x: float, y: float, width: float, height: float, /) -> Self:
+        """Returns a rectangle at the given origin and extent."""
+        return type(self)(x=x, y=y, width=width, height=height)
+
     def intersection(self, other: Self, /) -> Self:
         """Returns common coverage, with zero extent along a disjoint axis."""
         x, y = max(self.x, other.x), max(self.y, other.y)

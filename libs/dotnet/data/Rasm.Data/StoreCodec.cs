@@ -399,12 +399,20 @@ public sealed class HashMapMarshaler<TKey, TValue> : IMarshaler<HashMap<TKey, TV
 [GenerateShapeFor<ChangeNotice>]
 internal sealed partial class StoreShapes;
 
-file sealed class MarshaledConverter<T, TSurrogate>(IMarshaler<T, TSurrogate> marshaler, ITypeShape<TSurrogate> shape, ConverterContext converters) : MessagePackConverter<T> {
-    private readonly MessagePackConverter<TSurrogate> _surrogate = converters.GetConverter(shape);
+file sealed class MarshaledConverter<T, TSurrogate>(IMarshaler<T, TSurrogate> marshaler, ITypeShape<TSurrogate> shape) : MessagePackConverter<T> {
+    public override bool PreferAsyncSerialization => true;
 
-    public override T? Read(ref MessagePackReader reader, SerializationContext context) => marshaler.Unmarshal(_surrogate.Read(ref reader, context));
+    public override T? Read(ref MessagePackReader reader, SerializationContext context)
+        => marshaler.Unmarshal(context.GetConverter(shape).Read(ref reader, context));
 
-    public override void Write(ref MessagePackWriter writer, in T? value, SerializationContext context) => _surrogate.Write(ref writer, marshaler.Marshal(value), context);
+    public override void Write(ref MessagePackWriter writer, in T? value, SerializationContext context)
+        => context.GetConverter(shape).Write(ref writer, marshaler.Marshal(value), context);
+
+    public override async ValueTask<T?> ReadAsync(MessagePackAsyncReader reader, SerializationContext context)
+        => marshaler.Unmarshal(await context.GetConverter(shape).ReadAsync(reader, context).ConfigureAwait(false));
+
+    public override ValueTask WriteAsync(MessagePackAsyncWriter writer, T? value, SerializationContext context)
+        => context.GetConverter(shape).WriteAsync(writer, marshaler.Marshal(value), context);
 
     public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape) => context.GetJsonSchema(shape);
 }
@@ -416,22 +424,23 @@ file sealed class MarshaledConverterFactory(Func<Type, ITypeShape?, Option<Type>
         .Choose(static extension => Optional(extension.Marshaler).Map(marshaler => (extension.Target, Marshaler: marshaler)))
         .ToFrozenDictionary(static extension => extension.Target, static extension => extension.Marshaler);
 
-    internal static MarshaledConverterFactory Derived { get; } = new(static (type, shape) => Extension(type)
-        || (shape is null or ISurrogateTypeShape ? None : StoreCodec.KeyedBy(type).Map(Keyed)));
+    internal static MarshaledConverterFactory Derived { get; } = new(static (type, shape) => shape is ISurrogateTypeShape
+        ? None
+        : Extension(type) || (shape is null ? None : StoreCodec.KeyedBy(type).Map(Keyed)));
 
     internal static MarshaledConverterFactory Of(Type target, Type[] keyed) => new((type, _) => type == target ? Some(Keyed(keyed)) : None);
 
     public MessagePackConverter? CreateConverter(Type type, ITypeShape? shape, in ConverterContext context)
-        => Created(derive(type, shape), context.TypeShapeProvider ?? StoreCodec.Shapes, context);
+        => Created(derive(type, shape), context.TypeShapeProvider ?? StoreCodec.Shapes);
 
-    private static MessagePackConverter? Created(Option<Type> marshaler, ITypeShapeProvider provider, ConverterContext context)
+    private static MessagePackConverter? Created(Option<Type> marshaler, ITypeShapeProvider provider)
         => marshaler.Bind(Closing).Match<MessagePackConverter?>(
-            Some: arguments => StoreCodec.Closed<Func<ITypeShapeProvider, ConverterContext, MessagePackConverter>>(s_family, arguments)(provider, context),
+            Some: arguments => StoreCodec.Closed<Func<ITypeShapeProvider, MessagePackConverter>>(s_family, arguments)(provider),
             None: static () => null);
 
-    private static MarshaledConverter<T, TSurrogate> Marshaled<TMarshaler, T, TSurrogate>(ITypeShapeProvider provider, ConverterContext context)
+    private static MarshaledConverter<T, TSurrogate> Marshaled<TMarshaler, T, TSurrogate>(ITypeShapeProvider provider)
         where TMarshaler : IMarshaler<T, TSurrogate>, new()
-        => new(new TMarshaler(), provider.GetTypeShape<TSurrogate>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<TSurrogate>(), context);
+        => new(new TMarshaler(), provider.GetTypeShape<TSurrogate>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<TSurrogate>());
 
     private static Option<Type[]> Closing(Type marshaler)
         => toSeq(marshaler.GetInterfaces())

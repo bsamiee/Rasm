@@ -102,7 +102,7 @@ namespace {
 
 class Sessions {
 public:
-    static auto open(const ON_UUID& product) -> std::expected<rhino_session*, values::Rhino_error> {
+    static auto open(const ON_UUID& product) -> std::expected<std::uintptr_t, values::Rhino_error> {
         auto& sessions = registry();
         const auto reserved = sessions.gate_.run([&] -> std::expected<std::uint32_t, values::Rhino_error> {
             const auto next = sessions.next_pool_ + decltype(pools)::ends.back();
@@ -114,7 +114,7 @@ public:
             const auto owner = std::make_shared<rhino_session>(product, first);
             const auto identity = static_cast<std::uintptr_t>(first);
             sessions.gate_.run([&] { sessions.live_.emplace(identity, owner); });
-            return reinterpret_cast<rhino_session*>(identity);
+            return identity;
         });
     }
 
@@ -190,13 +190,15 @@ auto entry(std::optional<std::uintptr_t> key, std::optional<Out&> out, Work&& wo
 extern "C" rhino_status rhino_interface_verify(uint64_t digest) noexcept { return values::status_of(values::require(digest == RHINO_INTERFACE_DIGEST, values::Rhino_error::unsupported)); }
 
 extern "C" rhino_status rhino_open(rhino_uuid product, rhino_session* _Nullable* _Nonnull session) noexcept {
-    return values::boundary(values::borrowed(session), [id = std::bit_cast<ON_UUID>(product)] {
+    return values::boundary([id = std::bit_cast<ON_UUID>(product)](rhino_session*& opened) {
+        opened = nullptr;
         return values::require_main_thread()
             .and_then([] { return values::require(RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, values::Rhino_error::unsupported); })
             .and_then([&id] { return values::require(!ON_UuidIsNil(id), values::Rhino_error::invalid); })
             .and_then(values::Protected_region::prepare)
-            .and_then([&id] { return Sessions::open(id); });
-    });
+            .and_then([&id] { return Sessions::open(id); })
+            .transform([&opened](std::uintptr_t identity) noexcept { opened = std::bit_cast<rhino_session*>(identity); });
+    }, values::borrowed(session));
 }
 
 extern "C" void rhino_close(rhino_session* _Nullable session) noexcept {

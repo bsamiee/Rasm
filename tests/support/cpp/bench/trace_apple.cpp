@@ -14,12 +14,12 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <new>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <stdlib.h>
 #include <utility>
 
 #include "bench/ledger.h"
@@ -152,7 +152,7 @@ auto exchange_context(pthread_key_t key, const void* value) noexcept -> std::opt
 
 class Callback_scope final {
 public:
-    explicit Callback_scope(const pthread_key_t* context) noexcept
+    explicit Callback_scope(const pthread_key_t* context [[clang::lifetimebound]]) noexcept
         : previous{context == nullptr ? std::nullopt : exchange_context(*context, &callback_marker)}, context_{context} {}
     Callback_scope(Callback_scope&&) = delete;
     auto operator=(Callback_scope&&) -> Callback_scope& = delete;
@@ -239,7 +239,13 @@ auto bench::Resize_event::released(std::uintptr_t original, std::size_t requeste
 
 // --- [READING] -------------------------------------------------------------------------
 
-auto bench::interposer_address() noexcept -> const void* _Nullable { return dlsym(RTLD_DEFAULT, "bench_apple_interposer_anchor"); }
+auto bench::interposer_address() noexcept -> const void* _Nullable {
+    Dl_info binding{};
+    unsigned long extent{};
+    return dladdr(std::bit_cast<const void*>(function_address(&system_realloc)), &binding) == 0
+               ? nullptr
+               : getsectiondata(static_cast<const mach_header_64*>(binding.dli_fbase), "__TEXT", BENCH_INTERPOSER_SECTION, &extent);
+}
 
 auto bench::trace_hooked() noexcept -> bool {
     const auto held = std::atomic_ref{malloc_logger}.load(std::memory_order_acquire);
@@ -268,8 +274,9 @@ auto bench::stop_trace() noexcept -> void {
 auto bench::traced_events() noexcept -> bench_reading {
     const auto interposer = interposer_image(image_of);
     const auto total = [interposer](const std::atomic<std::uint64_t>& counter) noexcept {
-        const auto hooks = objc_bindings | std::views::filter([&counter](const Objc_binding& hook) noexcept { return hook.counter == &counter; });
-        const bool bound = std::ranges::all_of(hooks, [interposer](const Objc_binding& hook) noexcept { return interposer.holds(function_address(hook.entry)); });
+        const bool bound = std::ranges::all_of(objc_bindings, [&](const Objc_binding& hook) noexcept {
+            return hook.counter != &counter || interposer.holds(function_address(hook.entry));
+        });
         return bound ? static_cast<double>(counter.load(std::memory_order_relaxed)) : unavailable;
     };
     const bool collected = logger_complete && (active.load(std::memory_order_relaxed) == nullptr || std::atomic_ref{malloc_logger}.load(std::memory_order_acquire) == &logged);

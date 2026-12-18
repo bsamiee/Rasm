@@ -289,7 +289,7 @@ def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
     unique_meshes = dict.fromkeys(data for _, obj in objects if isinstance(data := obj.data, bpy.types.Mesh))
     meshes = {mesh: _id_reference(mesh) for mesh in unique_meshes}
 
-    def mesh_column[T](elements: bpy.types.bpy_prop_collection[T], member: str, length: int, dtype: type[numpy.float32] | type[numpy.int32], /) -> memoryview:
+    def mesh_column[T](elements: "bpy.types.bpy_prop_collection[T]", member: str, length: int, dtype: type[numpy.float32] | type[numpy.int32], /) -> memoryview:
         values = numpy.empty(length, dtype=dtype)
         elements.foreach_get(member, values)
         return memoryview(values.astype(values.dtype.newbyteorder("<"), copy=False))

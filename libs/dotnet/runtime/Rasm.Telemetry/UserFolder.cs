@@ -56,16 +56,19 @@ public sealed partial class UserFolder {
 
     // --- [DEFAULTS]
 
-    private static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    private static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
 
     private static string LinuxState => Based("XDG_STATE_HOME", Home(".local", "state"));
 
     private static string Cached(string name)
-        => OperatingSystem.IsMacOS() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.InternetCache), name)
+        => OperatingSystem.IsMacOS()
+            ? Path.Join(Optional(Environment.GetFolderPath(Environment.SpecialFolder.InternetCache, Environment.SpecialFolderOption.DoNotVerify))
+                .Filter(Path.IsPathFullyQualified).IfNone(static () => Home("Library", "Caches")), name)
         : OperatingSystem.IsWindows() ? Path.Join(Local, name, "Cache")
         : Path.Join(Based("XDG_CACHE_HOME", Home(".cache")), name);
 
     private static string Based(string variable, string fallback) => Optional(Environment.GetEnvironmentVariable(variable)).Filter(Path.IsPathFullyQualified).IfNone(fallback);
 
-    private static string Home(params ReadOnlySpan<string> segments) => Path.Join([Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), .. segments]);
+    private static string Home(params ReadOnlySpan<string> segments)
+        => Path.Join([Environment.GetFolderPath(Environment.SpecialFolder.UserProfile, Environment.SpecialFolderOption.DoNotVerify), .. segments]);
 }

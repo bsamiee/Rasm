@@ -7,10 +7,12 @@ using NodaTime;
 using Rasm.Testing;
 using Xunit;
 
-[assembly: AssemblyFixture<Rasm.Data.S3.Tests.RustFs>]
 [assembly: AssemblyFixture<Fixtures>]
 
 namespace Rasm.Data.S3.Tests;
+
+[CollectionDefinition]
+public sealed class RustFsFixture : ICollectionFixture<RustFs>;
 
 public sealed class RustFs : IAsyncLifetime {
     private const int Port = 9000;

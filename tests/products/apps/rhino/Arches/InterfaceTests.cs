@@ -30,7 +30,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from units in Scopes.Changed(() => doc.ModelUnitSystem, value => doc.ModelUnitSystem = value, UnitSystem.Millimeters)
             from view in Calls.Of(() => doc.Views.ActiveView)
             from framed in Calls.Accepted(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-span, -span, -span, span, span, span)))
-            let source = StateSource.Held(new ArchState(arch, [], RhinoMath.UnitScale(doc.ModelUnitSystem, UnitSystem.Meters)) { Relatives = Some(arch.Shape.Type.Family) })
+            let source = StateSource.Held(new ArchState(arch, [], RhinoMath.UnitScale(doc.ModelUnitSystem, UnitSystem.Meters)) { Menu = new ProfileMenu(arch.Shape.Type.Family) })
             from menu in atomIO(Widget.Empty)
             from shown in new WidgetDefinition<ArchState>(state => menu.Swap(_ => ArchParts.Definition.Of(state)))
                 .Show(new WidgetSource<ArchState>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
@@ -41,7 +41,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from targets in source.Read
             select Assert.Single(targets)));
         Assert.Equal(crown, changed.Arch.Ring.ToFin().ThrowIfFail().Crown, 1e-9);
-        Assert.True(changed.Relatives.IsNone);
+        Assert.True(changed.Menu.IsNone);
     }
 
     public static TheoryData<string, double, double, IFaultReason> Limits
@@ -97,11 +97,12 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     public void NamingALancetForbidsADropRiseThatTheFreeCrownCanReach() {
         Placing stage = ArchPlacement.Type.Written(Placing.First(ArchFamily.Gothic), ArchType.Lancet).ThrowIfFail() with {
             Plane = ArchPlane.CPlane,
-            Ground = Some(new ArchGround(Point3d.Origin,
+            Site = new PlacementSite.Springing(new ArchGround(Point3d.Origin,
                 new ViewFrame(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis }, None)),
         };
         ArchState across = ArchGuides.Span.Written(stage.Begun.ThrowIfFail(), 10d).ThrowIfFail();
-        ArchState named = stage.Reached(across).Rising.ToFin().ThrowIfFail();
+        Placing spanned = stage.Reached(across).ThrowIfFail();
+        ArchState named = spanned.Risen(spanned.AtSpan.ToFin().ThrowIfFail());
         double fifth = double.Sqrt(55d);
         Expect.FailedReason(ArchGuides.Rise.Written(named, fifth), ArchReason.ShortOfEquilateral);
         double equilateral = 5d * double.Sqrt(3d);
@@ -284,7 +285,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState lobed = ArchGuides.Type.Written(state, ArchType.LobedHorseshoe).ThrowIfFail();
         Assert.Equal(9, lobed.Lobes);
         RhinoHost.PointsClose(new(0d, -12d, 0d), lobed.Arch.At(lobed.Arch.Shape.Profile.Line.At(1d)), 1e-8);
-        ArchState trefoil = lobed with { Relatives = Some(ArchFamily.Multifoil) };
+        ArchState trefoil = lobed with { Menu = new ProfileMenu(ArchFamily.Multifoil) };
         ArchState chosen = ArchGuides.Type.Written(trefoil, ArchType.Trefoil).ThrowIfFail();
         ArchState pointed = ArchGuides.Crown.Written(chosen, ArchCrown.Pointed).ThrowIfFail();
         RhinoHost.PointsClose(new(0d, -2.5 * (1d + double.Sqrt(3d)), 0d), pointed.Arch.Top, 1e-8);

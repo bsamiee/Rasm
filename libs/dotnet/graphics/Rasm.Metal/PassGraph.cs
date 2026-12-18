@@ -132,7 +132,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
                 PixelPass pass => HashPass((written.Digest.Integer(binding.Offset).Integer(0), written.Edges), pass),
                 MPSImage => Fault.Of(ImagingReason.Unsupported, binding.Source),
                 Fin<PixelTable> table => table.Map(value => (written.Digest.Integer(binding.Offset).Integer(1).Integer(TexturePool.Digest(value)), written.Edges)),
-                Lut3D lattice => (written.Digest.Integer(binding.Offset).Integer(2).Integer(lattice.Digest), written.Edges),
+                Lut3D lattice => (written.Digest.Integer(binding.Offset).Integer(2).Integer(TexturePool.Digest(lattice)), written.Edges),
                 Lut1D curve => (written.Digest.Integer(binding.Offset).Integer(3).Integer(TexturePool.Digest(curve)), written.Edges),
             }).As();
 

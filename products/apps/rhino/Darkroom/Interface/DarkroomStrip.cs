@@ -370,7 +370,7 @@ internal static class DarkroomStrip {
         Seq<QueuedRender> entries = views.Member.Read(room).IfNone([]).Filter(entry => views.Holds(room, entry)).Strict();
         Option<Guid> active = views.Weight.IsSome ? room.Run.Rendering
             : room.View.Entry || entries.Find(entry => entry.Id == room.Picture.SourceId).Map(static entry => entry.Id)
-            || entries.Find(entry => entry.View is RenderView.Active && !room.Run.Kept.Exists(id => id == entry.Id)).Map(static entry => entry.Id);
+            || entries.Find(entry => entry.View is RenderView.Active && !room.Run.Kept.ContainsKey(entry.Id)).Map(static entry => entry.Id);
         HashMap<Guid, float> spans = views.Weight.Map(measure => toHashMap(entries.Map(entry => (entry.Id, measure(room, entry))))).IfNone([]);
         float total = Enumerable.Sum(spans.Values);
         Item<QueuedRender> Face(QueuedRender entry) {
@@ -390,7 +390,7 @@ internal static class DarkroomStrip {
         }
 
         Option<Queue.Series> finished = room.Chosen.Filter(entry => room.Run.TakeOf(entry.Id)
-            .Map(take => take.Frames.Count >= entry.Frames).IfNone(() => room.Run.Kept.Exists(id => id == entry.Id)))
+            .Map(take => take.Frames.Count >= entry.Frames).IfNone(() => room.Run.Kept.ContainsKey(entry.Id)))
             .Bind(static entry => entry.Series).Filter(static series => series.Count > 1);
         bool timed = views.Weight.IsSome || finished.IsSome || entries.Exists(entry => Excluded(room, entry) || room.Run.Time(entry).IsSome);
         Key frames = views.Member.Key;

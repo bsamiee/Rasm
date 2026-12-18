@@ -8,7 +8,6 @@
 #include <concepts>
 #include <expected>
 #include <format>
-#include <ostream>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -17,7 +16,7 @@ template <typename Enum>
     requires std::is_enum_v<Enum> && (!Catch::is_range<Enum>::value || Catch::Detail::IsStreamInsertable_v<Enum>)
 struct Catch::StringMaker<Enum> {
     static auto convert(const Enum value) -> std::string {
-        if constexpr (Catch::Detail::IsStreamInsertable_v<const Enum&> && requires(std::ostream& stream) { operator<<(stream, value); }) {
+        if constexpr (requires(Catch::ReusableStringStream& stream) { operator<<(stream.get(), value); }) {
             Catch::ReusableStringStream stream;
             stream.operator<<(value);
             return stream.str();
@@ -52,7 +51,7 @@ private:
         if constexpr (requires { magic_enum::customize::enum_range<Enum>::is_flags; }) {
             return magic_enum::customize::enum_range<Enum>::is_flags;
         }
-#if !defined(MAGIC_ENUM_NO_AUTO_IS_FLAGS)
+#ifndef MAGIC_ENUM_NO_AUTO_IS_FLAGS
         else if constexpr (requires {
                                { operator&(Enum{}, Enum{}) } -> std::same_as<Enum>;
                            }) {

@@ -274,7 +274,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         EffectCatalog updated = EffectCatalog.Validated(kind with { State = new SceneExposure(3f) }).ThrowIfFail();
         JsonElement rows = JsonSerializer.SerializeToElement(new object[] {
             new { omitted.Id, Kind = omitted.Kind.Id, State = new { } },
-            new { reset.Id, Kind = reset.Kind.Id, State = reset.State },
+            new { reset.Id, Kind = reset.Kind.Id, reset.State },
         });
 
         EffectChain loaded = Assert.IsType<EffectChain>(rows.Deserialize(updated.Info));
@@ -287,8 +287,8 @@ public sealed class EffectChainTests(Fixtures fixtures) {
 
     [Fact]
     public void AnUnnamedEffectAndItsNamedPresetFillOmittedSettingsFromTheirOwnDefaults() {
-        Guid noiseKind = new("77743df8-86ad-48bc-b60a-a08a5dc51818");
-        Guid fireKind = new("36ac0f92-c557-4d37-a728-cb2249510efe");
+        Guid noiseKind = new(0x77743df8, 0x86ad, 0x48bc, 0xb6, 0x0a, 0xa0, 0x8a, 0x5d, 0xc5, 0x18, 0x18);
+        Guid fireKind = new(0x36ac0f92, 0xc557, 0x4d37, 0xa7, 0x28, 0xcb, 0x22, 0x49, 0x51, 0x0e, 0xfe);
         Effect<NoiseTexture> noise = EffectSamples.Entry<NoiseTexture>();
         Effect<NoiseTexture> fire = EffectSamples.Entry<NoiseTexture>(stage: EffectStage.SceneLight, preset: nameof(NoiseTexture.Fire));
         JsonElement rows = JsonSerializer.SerializeToElement(new object[] {

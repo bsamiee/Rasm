@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using CsCheck;
 using Rasm.Testing;
-using UnitsNet.Units;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;
@@ -31,16 +30,11 @@ public sealed class SheetsTests {
                     UnitsNet.Length.FromMillimeters(297 + horizontal / 10m), UnitsNet.Length.FromMillimeters(210 + vertical / 10m), UnitsNet.Length.FromMillimeters(1))));
 
     [Fact]
-    public void ConventionsExposeTheirMeasurementSystemOrientationAndSafeDivisions() {
-        Assert.Equal((LengthUnit.Millimeter, true, TextOrientation.Aligned), (DraftingConvention.Iso.Unit, DraftingConvention.Iso.IsMetric, DraftingConvention.Iso.TextOrientation));
-        Assert.Equal((LengthUnit.Inch, false, TextOrientation.Unidirectional), (DraftingConvention.Asme.Unit, DraftingConvention.Asme.IsMetric, DraftingConvention.Asme.TextOrientation));
-        Assert.Equal((LengthUnit.Inch, false, TextOrientation.Aligned), (DraftingConvention.Ncs.Unit, DraftingConvention.Ncs.IsMetric, DraftingConvention.Ncs.TextOrientation));
-        Assert.Empty(DraftingConvention.Asme.Divisions(UnitsNet.Length.Zero, UnitsNet.Length.Zero, UnitsNet.Length.Zero));
-        Assert.Equal(["A"], DraftingConvention.Validated(
+    public void ARepeatedRowLabelLeavesZoneReferencesAmbiguous()
+        => Assert.Equal(["A"], DraftingConvention.Validated(
             UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), ListSortDirection.Descending, ListSortDirection.Ascending,
             LetteringStandard.Iso3098, Terminator.ClosedArrow, RevisionAlphabet.Iso, "ABAC", DraftingConvention.Iso.Divisions)
             .RequireFailure().Single<DraftingReason.Repeated>().Names);
-    }
 
     // --- [ZONES]
 

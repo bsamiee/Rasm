@@ -120,7 +120,7 @@ def _framing(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, co
     match context.scene, FrameSize().bound(identity):
         case bpy.types.Scene() as scene, Ok(framed):
             width, height = framed.read(scene).pixels()
-            layout.label(text=f"{width} × {height} px", translate=False)
+            layout.label(text=f"{width} x {height} px", translate=False)
             layout.prop(scene.render, "resolution_percentage", text="Scale", slider=True)
             line = layout.row(align=True)
             line.prop(scene.render, "resolution_x", text="Width")

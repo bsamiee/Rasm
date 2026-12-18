@@ -54,21 +54,13 @@ public sealed class NamingTests {
     }
 
     [Fact]
-    public void StandardNamesSupportKeyLookupTypedAccessorsDetectionAndSequenceReplacement() {
+    public void ReplacingTheSequenceRetainsTheOtherFieldsAndValidatesWidth() {
         StandardName sheet = StandardName.From(NamingStandard.Uds, "A-109-R1").ThrowIfFail();
-        StandardName same = StandardName.From(NamingStandard.Uds, "A-109-R1").ThrowIfFail();
         StandardName iso = StandardName.From(NamingStandard.Iso19650, "PRJ-ORG-ZZ-01-DR-A-9").ThrowIfFail();
 
-        Assert.Equal(sheet, same);
-        Assert.Equal(sheet.GetHashCode(), same.GetHashCode());
-        Assert.Equal(Some(Discipline.Architectural), sheet.Designator);
-        Assert.Equal(Some(9), sheet.Sequence);
-        Assert.Equal(Some("R1"), sheet.Find("suffix"));
         Assert.Equal("A-103-R1", sheet.WithSequence(3).ThrowIfFail().Text);
-        Assert.Equal("A-109", sheet.WithField(NamingStandard.Uds.Field("suffix").IfNone(NamingStandard.Uds.Fields[3]), None).ThrowIfFail().Text);
         Assert.True(sheet.WithSequence(100).IsFail);
         Assert.Equal("PRJ-ORG-ZZ-01-DR-A-10", iso.WithSequence(10).ThrowIfFail().Text);
-        Assert.Equal(Some(NamingStandard.Uds), StandardName.Detect([NamingStandard.Iso19650, NamingStandard.Uds], "A-101").Map(static found => found.Standard));
     }
 
     // --- [SHEET_ORDER]

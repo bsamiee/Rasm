@@ -221,25 +221,35 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
         forms = tuple((row, declaring(identity, row.form, {}, Some(changed), scope=row.key)) for row in preferred)
         pointers = {row.key: bpy.props.PointerProperty(type=form, name=bpy.path.display_name(row.key)) for row, (_, form) in forms}
         kind = type(identity.package, (bpy.types.AddonPreferences,), {"bl_idname": identity.package, "__annotations__": {**pointers, **flags}, "draw": draw})
-        sections = (
-            *(
-                Section(key=f"preferences_{row.key}", title=Some(bpy.path.display_name(row.key)), holder=Some(Member(root=kind, path=(row.key,))), rows=(*field_rows(row.form, row.key), *row.rows))
-                for row in preferred
-            ),
-            *self.sections,
-            *((Section(key="preferences_confirmations", title=Some("Confirmations"), rows=tuple(Property(target=Member(root=kind, path=(ask,))) for ask in flags)),) if flags else ()),
-            *((Section(key="preferences_shortcuts", title=Some("Shortcuts"), rows=tuple(binding.drawn for binding in bindings)),) if bindings else ()),
-            *((Section(key="preferences_stored", title=Some("Stored Settings"), rows=(OperatorButton(target=clear),)),) if stores else ()),
-        )
+
+        def sections(owner: type[bpy.types.AddonPreferences]) -> tuple[Section, ...]:
+            return (
+                *(
+                    Section(key=f"preferences_{row.key}", title=Some(bpy.path.display_name(row.key)), holder=Some(Member(root=owner, path=(row.key,))), rows=(*field_rows(form, row.key), *row.rows))
+                    for row, (_, form) in forms
+                ),
+                *self.sections,
+                *((Section(key="preferences_confirmations", title=Some("Confirmations"), rows=tuple(Property(target=Member(root=owner, path=(ask,))) for ask in flags)),) if flags else ()),
+                *((Section(key="preferences_shortcuts", title=Some("Shortcuts"), rows=tuple(binding.drawn for binding in bindings)),) if bindings else ()),
+                *((Section(key="preferences_stored", title=Some("Stored Settings"), rows=(OperatorButton(target=clear),)),) if stores else ()),
+            )
 
         @contextmanager
         def prepared() -> Generator[Outcome[None]]:
+            def registered(_: None) -> Outcome[RowDraw]:
+                return (
+                    identity
+                    .preferences(bpy.types.AddonPreferences)
+                    .to_result_with(lambda: Fault.of(Reason.ABSENT, identity.package, member="registered preferences"))
+                    .bind(lambda held: realized(sections(type(held)), identity))
+                )
+
             with ExitStack() as stack:
                 stack.callback(bodies.clear)
-                yield entered(identity, stack, (kind,)).bind(lambda _: realized(sections, identity)).map(bodies.append).bind(lambda _: logging())
+                yield entered(identity, stack, (kind,)).bind(registered).map(bodies.append).bind(lambda _: logging())
 
-        groups = tuple(group for _, (scoped, _) in forms for group in scoped)
-        yield (*groups, show_preferences, *((clear,) if stores else ()), *sections, *Panel.popovers(sections), (Tier.PREFERENCES, prepared()))
+        groups, declared_sections = tuple(group for _, (scoped, _) in forms for group in scoped), sections(kind)
+        yield (*groups, show_preferences, *((clear,) if stores else ()), *declared_sections, *Panel.popovers(declared_sections), (Tier.PREFERENCES, prepared()))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

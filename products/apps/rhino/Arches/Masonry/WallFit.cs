@@ -5,6 +5,7 @@ using MathNet.Numerics;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Input;
 using Rhino.DocObjects;
 using Rhino.Geometry.Intersect;
 using SuperLinq;
@@ -41,10 +42,14 @@ internal static class WallFit {
                     return read(brep);
             })));
 
-    public static Option<double> Thickness(RhinoObject found, Rhino.Geometry.Plane face)
-        => Units(found).Bind(tolerances => Read(found, wall => wall.GetBoundingBox(face) is { IsValid: true } box
-            ? Crossing(wall, new Line(face.Origin, face.Normal), new Interval(box.Min.Z, box.Max.Z), tolerances).Map(static depth => depth.Length)
-            : None));
+    public static Option<(RhinoObject Object, double Depth)> At(FaceHit hit)
+        => from tolerances in hit.Plane.Filter(static face => double.Abs(face.ZAxis.Z) < Vector3d.CrossProduct(Vector3d.ZAxis, face.ZAxis).Length)
+               .Bind(_ => Units(hit.Object))
+           let face = hit.Frame
+           from depth in Read(hit.Object, wall => wall.GetBoundingBox(face) is { IsValid: true } box
+               ? Crossing(wall, new Line(face.Origin, face.Normal), new Interval(box.Min.Z, box.Max.Z), tolerances).Map(static span => span.Length)
+               : None)
+           select (hit.Object, depth);
 
     public static Option<ArchWall> Around(RhinoObject source, Arch arch)
         => Units(source).Bind(tolerances => s_fits.GetOrAdd(
@@ -77,11 +82,8 @@ internal static class WallFit {
             : None;
     }
 
-    internal static Seq<Complex> Roof(Arch bay)
-        => bay.Section.Map(static section => section.Roof).IfNone(() => bay.Shape.Profile.Line.Sampled());
-
     private static Seq<Contact> Samples(Brep wall, Arch bay, Rhino.Geometry.Plane frame, BoundingBox bound, double floor, Interval depths, Tolerances tolerances) {
-        Seq<Complex> roof = Roof(bay);
+        Seq<Complex> roof = bay.OpeningRoof;
         double first = roof.Min(static point => point.Real);
         double last = roof.Max(static point => point.Real);
         double inset = tolerances.Absolute / bay.Length;

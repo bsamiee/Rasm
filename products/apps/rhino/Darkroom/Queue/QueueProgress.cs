@@ -106,14 +106,18 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     Seq<Guid> Planned) {
     public Option<HashSet<Guid>> Retrying { get; init; }
 
-    public Seq<Guid> Kept { get; init; }
-    internal HashSet<Guid> AvailablePrints { get; init; }
+    internal HashMap<Guid, KeptGeneration> Kept { get; init; }
+    internal HashMap<Guid, KeptGeneration> RunPrints { get; init; }
+    internal HashMap<Guid, KeptGeneration> AvailablePrints => Work.IsSome ? RunPrints : Kept;
     internal long PlannedFrames { get; init; }
     internal long PlannedBytes { get; init; }
 
-    public Option<Guid> Rendering => Work.Filter(_ => Running).Bind(static item => item.Checkpoint).Bind(static held => held.Rendering);
-    public Option<SequenceNumber> Position => Work.Filter(_ => Running).Bind(static item => item.Checkpoint).Bind(static held => held.Position);
-    public bool Delivering => Running && Work.Bind(static item => item.Checkpoint).Exists(static progress => progress.DeliveringAt.IsSome);
+    private Option<QueueProgress> Checkpoint => Work.Bind(static item => item.Checkpoint);
+    private Option<QueueProgress> ActiveCheckpoint => Checkpoint.Filter(_ => Running);
+
+    public Option<Guid> Rendering => ActiveCheckpoint.Bind(static held => held.Rendering);
+    public Option<SequenceNumber> Position => ActiveCheckpoint.Bind(static held => held.Position);
+    public bool Delivering => ActiveCheckpoint.Exists(static progress => progress.DeliveringAt.IsSome);
     public HashMap<string, Seq<Guid>> Affected => Checks.Affected;
     public bool Paused { get; init; }
     public bool CanPause { get; init; }
@@ -156,13 +160,13 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
     public Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
         => Work.Match(Some: item => item.Data.Grade(entry, looks, stack, item.Checkpoint), None: () => entry.Stack(looks, stack));
 
-    public bool HasKept(Guid entry) => AvailablePrints.Contains(entry);
+    public bool HasKept(Guid entry) => AvailablePrints.ContainsKey(entry);
 
-    public HashMap<Guid, HashMap<int, KeptGeneration>> Committed => Work.Bind(static item => item.Checkpoint.Map(progress => progress.Committed(item.Data.Entries))).IfNone([]);
+    public HashMap<Guid, HashMap<int, KeptGeneration>> Committed => Checkpoint.Map(progress => progress.Committed(Entries)).IfNone([]);
 
     public Option<KeptGeneration> Generation(Guid entry, int moment)
         => TakeOf(entry).Filter(take => take.CompletedPositions.Exists(position => position.To() == moment))
-            .Bind(_ => Work.Bind(static item => item.Checkpoint).Bind(progress => progress.Generations.Find(entry)).Bind(frames => frames.Find(moment)));
+            .Bind(_ => Checkpoint.Bind(progress => progress.Generations.Find(entry)).Bind(frames => frames.Find(moment)));
 
     public bool CanRetry(Guid entry)
         => Work.Exists(item => item.Status switch {
@@ -171,7 +175,6 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
             WorkStatus.Cancelled or WorkStatus.DeadLettered => Takes.Find(entry)
                 .Exists(held => held.Take.Exists(take => take.Pending.IsNone && take.Frames.Count < held.Entry.Frames)),
             WorkStatus.Ready => false,
-            _ => false,
         });
 
     // --- [ENTRIES]
@@ -405,10 +408,6 @@ internal static class KeptFrames {
         => Scanned(folder => Optional(Frames(folder, entry, moment).ElementAtOrDefault((slot ?? KeptSlot.Current).Index))
             .Bind(kept => Located(folder, kept, size)));
 
-    internal static IO<HashSet<Guid>> Available(HashMap<Guid, HashMap<int, KeptGeneration>> prints)
-        => prints.IsEmpty ? IO.pure(HashSet<Guid>()) : Scanned(folder => toHashSet(prints
-            .Filter((_, frames) => frames.Values.Any(frame => Located(folder, frame, KeptSize.Print).IsSome)).Keys));
-
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
         => Read(doc, Located(kept, size));
 
@@ -439,18 +438,25 @@ internal static class KeptFrames {
         => file.Fields.Find(key).Traverse(static text =>
             ((StoreCodec<T>)DictionaryCodec.Info<T>()).Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)))).As();
 
-    public static IO<Seq<Guid>> Held(Seq<Guid> entries)
-        => entries.IsEmpty ? IO.pure(Seq<Guid>()) :
+    internal static IO<(HashMap<Guid, KeptGeneration> Kept, HashMap<Guid, KeptGeneration> RunPrints)> ReadIndex(
+        Seq<Guid> entries, HashMap<Guid, HashMap<int, KeptGeneration>> committed = default)
+        => entries.IsEmpty && committed.IsEmpty ? IO.pure((Kept: HashMap<Guid, KeptGeneration>(), RunPrints: HashMap<Guid, KeptGeneration>())) :
            from cached in s_latest.ValueIO
-           from located in Scanned(folder => entries.Map(entry => (Entry: entry,
-               Frame: cached.Find(entry).Filter(frame => Located(folder, frame, KeptSize.Print).IsSome).IfNone(() =>
-                   toSeq(Rows(folder, entry)).Head.Map(row => Reference(entry, row.Moment, row.Generation, row.Folder))))).Strict())
+           from index in Scanned(folder => {
+               bool Present(KeptGeneration frame) => Located(folder, frame, KeptSize.Print).IsSome;
+               HashMap<Guid, KeptGeneration> kept = toHashMap(entries.Choose(entry => (cached.Find(entry).Filter(Present)
+                   || toSeq(Rows(folder, entry).OrderByDescending(static row => row.Generation)).Head.Map(row =>
+                       Reference(entry, row.Moment, row.Generation, row.Folder))).Map(frame => (entry, frame))));
+               HashMap<Guid, KeptGeneration> run = toHashMap(committed.AsIterable().Choose(row =>
+                   toSeq(row.Value.Values.OrderBy(static frame => frame.Moment.To())).Find(Present).Map(frame => (row.Key, frame))));
+               return (Kept: kept, RunPrints: run);
+           })
            from stored in s_latest.SwapMaybeIO(current => {
-               HashMap<Guid, KeptGeneration> next = located.Fold(current, (found, row) => found.Find(row.Entry) != cached.Find(row.Entry) ? found :
-                   row.Frame.Match(Some: frame => found.AddOrUpdate(row.Entry, frame), None: () => found.Remove(row.Entry)));
+               HashMap<Guid, KeptGeneration> next = entries.Filter(entry => current.Find(entry) == cached.Find(entry))
+                   .Fold(current, (found, entry) => index.Kept.Find(entry).Match(Some: frame => found.AddOrUpdate(entry, frame), None: () => found.Remove(entry)));
                return Conversions.Present(next != current, next);
            })
-           select located.Choose(static row => row.Frame.Map(_ => row.Entry)).Strict();
+           select index;
 
     public static IO<Unit> Drop(Seq<Guid> entries) => entries.IsEmpty ? unitIO : Folder.Bind(folder => entries.Distinct().IterM(entry =>
         FilePublication.Serialized(folder, EntryName(entry),

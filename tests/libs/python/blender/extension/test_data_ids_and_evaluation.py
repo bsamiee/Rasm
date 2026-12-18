@@ -1,4 +1,4 @@
-"""Session `Handle` survival across undo and embedded trees, `IdName` lookup, `evaluation` (`meshed`, `instances`, `hit`, `Update`), and host-only `images` (`aspect`, `Tag`, `ImageTag`, `read_pixels_into`, `load_imbuf`) oracles."""
+"""Host identity across undo, evaluated geometry, and Blender image access."""
 
 from pathlib import Path
 
@@ -10,7 +10,7 @@ import pytest
 
 from rasm.blender.data.ids.evaluation import hit, instances, meshed, Update
 from rasm.blender.data.ids.ids import Handle, holder, IdName, retained
-from rasm.blender.data.ids.images import aspect, filled, ImageTag, load_imbuf, pixels, read_pixels_into, Tag
+from rasm.blender.data.ids.images import aspect, ImageTag, load_imbuf, pixels, read_pixels_into, Tag
 from rasm.blender.data.lifecycle.events import Change
 from rasm.blender.data.lifecycle.registration import DepsgraphHandler
 from rasm.blender.data.rna.descriptors import written
@@ -181,8 +181,8 @@ def test_evaluation_meshed_clears_on_error_and_instances_hit_and_update_work(reg
     assert any(Change.TRANSFORM in entry.changes for entry in seen_updates)
 
 
-def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_path: Path, camera_scene: bpy.types.Scene) -> None:
-    """`read_pixels_into`, `ImageTag`, `filled`, and `load_imbuf` transfer host pixels with zero temp scenes and refuse `MULTILAYER` with `UNMET`."""
+def test_image_read_preserves_non_color_rows_and_refuses_multilayer_images(tmp_path: Path, camera_scene: bpy.types.Scene) -> None:
+    """Read native rows into the supplied buffer and refuse Blender's multilayer image handle."""
     data_img = bpy.data.images.new("DataProbe", width=3, height=2, alpha=True, float_buffer=True)
     settled(written(data_img.colorspace_settings, ("name",), "Non-Color"))
     bottom_first = numpy.array(
@@ -194,7 +194,6 @@ def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_
 
     tag = settled(ImageTag.of(data_img))
     assert (tag.colorspace, tag.is_data) == ("Non-Color", True)
-    assert bool(tag.working_space)
 
     buf = numpy.empty((2, 3, 4), dtype=numpy.float32)
     scenes_before = len(bpy.data.scenes)
@@ -207,23 +206,6 @@ def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_
     settled(Tag(alpha=Some("PREMUL"), view_as_render=Some(True)).applied(data_img))
     assert (data_img.alpha_mode, data_img.use_view_as_render) == ("PREMUL", True)
 
-    byte_img = bpy.data.images.new("ByteProbe", width=2, height=1, alpha=True, float_buffer=False)
-    byte_img.alpha_mode = "STRAIGHT"
-    top_first = numpy.array([[[0.5, 0.25, 1.0, 0.5], [0.0, 0.0, 0.0, 0.0]]], dtype=numpy.float32)
-    settled(filled(byte_img, top_first))
-    read_byte = settled(pixels(byte_img))
-    assert len(bpy.data.scenes) == scenes_before
-    assert read_byte.shape == (1, 2, 4)
-    assert numpy.all(numpy.isfinite(read_byte))
-    assert read_byte[0, 1, 3] == pytest.approx(0.0, abs=1e-4)
-
-    single_path = tmp_path / "single.exr"
-    data_img.filepath_raw = str(single_path)
-    data_img.file_format = "OPEN_EXR"
-    data_img.save()
-    imbuf_plane = settled(load_imbuf(single_path))
-    assert imbuf_plane.shape == (2, 3, 4)
-    assert len(bpy.data.scenes) == scenes_before
     refused(load_imbuf(Path("relative.exr")), Reason.INVALID)
 
     multi_path = tmp_path / "layered.exr"

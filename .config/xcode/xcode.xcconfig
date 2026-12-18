@@ -40,4 +40,3 @@ MTL_ENABLE_DEBUG_INFO[config=Debug] = INCLUDE_SOURCE
 MTL_MATH_FP32_FUNCTIONS = UseLanguageDefault
 MTL_MATH_FP32_FUNCTIONS[target=Effects] = FAST
 MTL_MATH_MODE = UseLanguageDefault
-MTL_MATH_MODE[target=Effects] = RELAXED

@@ -176,18 +176,10 @@ public static class DigestBuilder {
         }
 
         public XxHash128 Unordered<T>(Seq<T> items, Action<XxHash128, T> write) {
-            hash.Integer(items.Count);
-            if (items.IsEmpty) return hash;
-
-            using SpanOwner<UInt128> entries = SpanOwner<UInt128>.Allocate(items.Count);
-            int index = 0;
-            items.Iter(item => {
-                XxHash128 entry = new();
-                write(entry, item);
-                entries.Span[index++] = entry.GetCurrentHashAsUInt128();
-            });
-            entries.Span.Sort();
-            foreach (UInt128 entry in entries.Span) hash.Integer(entry);
+            UInt128[] entries = [.. items.Map(item => PassDigest.Of(seed => write(seed, item)).Value)];
+            entries.AsSpan().Sort();
+            hash.Integer(entries.Length);
+            System.Array.ForEach(entries, entry => hash.Integer(entry));
             return hash;
         }
 

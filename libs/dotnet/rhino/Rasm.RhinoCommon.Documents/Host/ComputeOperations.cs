@@ -20,7 +20,7 @@ public sealed record ReturnProjection {
     public static Fin<ReturnProjection> From(string typeName, params Seq<string> properties)
         => from named in Fault.Unless(!string.IsNullOrWhiteSpace(typeName), RhinoReason.Unqualified, typeName)
            from present in Fault.Unless(!properties.IsEmpty, RhinoReason.Invalid, typeName)
-           from valid in Calls.Each(properties, static (property, index) => Fault.Unless(!string.IsNullOrWhiteSpace(property) && !property.Contains(','), RhinoReason.Unqualified, property, index))
+           from valid in Calls.Each(properties, static (property, index) => Fault.Unless(!string.IsNullOrWhiteSpace(property) && !property.Contains(',', StringComparison.Ordinal), RhinoReason.Unqualified, property, index))
            from unique in Conversions.Unique(properties.Strict(), static property => property, StringComparer.Ordinal)
            select new ReturnProjection(typeName, unique);
 }
@@ -165,6 +165,17 @@ public sealed record DefinitionSolveRequest(DefinitionSource Source, SolveContex
     public Option<GrasshopperArchive> NativeInputs { get; init; }
 
     public Option<DefinitionContract> Contract { get; init; }
+
+    internal Option<GrasshopperDataFormat> Format => Context.DataFormat || NativeInputs.Map(static _ => GrasshopperDataFormat.Grasshopper);
+
+    internal Fin<Unit> ValidateInputs()
+        => Format.ToNullable() switch {
+            { } format when Contract.Exists(contract => !contract.SupportedDataFormats.Exists(supported => supported == format)) => Fault.Of(RhinoReason.Unsupported, format),
+            GrasshopperDataFormat.Grasshopper when !Inputs.IsEmpty => Fault.Of(RhinoReason.Mismatched, nameof(Inputs)),
+            GrasshopperDataFormat.Resthopper when NativeInputs.IsSome => Fault.Of(RhinoReason.Mismatched, nameof(NativeInputs)),
+            _ when NativeInputs.IsSome => unit,
+            _ => Contract.Traverse(contract => contract.ValidateInputs(Inputs)).As().Map(static _ => unit),
+        };
 }
 
 public sealed record DefinitionSolveResult(
@@ -172,6 +183,7 @@ public sealed record DefinitionSolveResult(
     Option<GrasshopperArchive> NativeArchive,
     Option<string> CacheKey,
     Option<UnitSystem> ReportedUnits,
+    SolveContext RequestedContext,
     Option<GrasshopperDataFormat> ReportedFormat,
     Seq<string> Warnings,
     Seq<string> Errors,
@@ -204,11 +216,11 @@ public sealed record ScriptEvaluationRequest {
             .As();
 }
 
-public sealed record ScriptEvaluationResult(ScriptLanguage Language, Map<string, JsonElement> Outputs, string Stdout, string Stderr, NodaTime.Duration Elapsed) {
+public sealed record ScriptEvaluationResult(ScriptLanguage Language, Map<string, JsonElement> Outputs, Option<string> Stdout, Option<string> Stderr, Option<NodaTime.Duration> Elapsed) {
     public Fin<T> Output<T>(string name) where T : notnull => Outputs.Find(name).ToFin(Fault.Of(RhinoReason.Missing, name)).Bind(ComputeJson.Deserialize<T>);
 }
 
-public sealed record ScriptFailure(Option<string> Type, string Message, Option<string> Traceback, string Stdout, string Stderr);
+public sealed record ScriptFailure(Option<string> Type, Option<string> Message, Option<string> Traceback, Option<string> Stdout, Option<string> Stderr);
 
 public closed record ChildPoolAction {
     public sealed record Fill : ChildPoolAction;

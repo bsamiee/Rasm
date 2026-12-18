@@ -66,7 +66,7 @@ public sealed record CustomObjectDefinition<T>(
             : member.Document is { } doc ? toSeq(member.GetGroupList() ?? []).Choose(index => {
                 string prefix = $"{Codec.Name} ";
                 string? name = doc.Groups.FindIndex(index)?.Name;
-                return name is not null && name.StartsWith(prefix, StringComparison.Ordinal) && Guid.TryParseExact(name.AsSpan(prefix.Length), "N", out Guid id)
+                return name?.StartsWith(prefix, StringComparison.Ordinal) is true && Guid.TryParseExact(name.AsSpan(prefix.Length), "N", out Guid id)
                     ? Optional(doc.Objects.FindId(id)).Filter(HasState) : None;
             }).Head : None);
 
@@ -115,14 +115,25 @@ public sealed record CustomObjectDefinition<T>(
     private Seq<RhinoObject> Members(RhinoDoc doc, Guid owner)
         => doc.Groups.FindName(GroupName(owner)) is { } group ? toSeq(doc.Groups.GroupMembers(group.Index)).Strict() : [];
 
-    private bool Intact(RhinoObject owner, ArchivableDictionary stored) => Count(stored) == 1 || owner.Document is { } doc
-        && Members(doc, owner.Id) is var members && members.Exists(member => member.Id == owner.Id)
-        && members.Count == Count(stored) && Companions(members, owner.Id) is var companions && companions.Count + 1 == members.Count
-        && companions.ForAll((row, index) => row.Index == index + 1 && Track(row.Stored) == Track(stored) && Current(row.Member.Geometry, row.Stored));
+    private bool Intact(RhinoObject owner, ArchivableDictionary stored) {
+        return (Count(stored), owner.Document) switch {
+            (1, _) => true,
+            ( > 1 and var count, { } doc) => Complete(Members(doc, owner.Id), count),
+            _ => false,
+        };
+
+        bool Complete(Seq<RhinoObject> members, int count) {
+            Seq<(RhinoObject Member, ArchivableDictionary Stored, int Index)> companions = Companions(members, owner.Id);
+            Transform movement = Track(stored);
+            return members.Count == count && members.Exists(member => member.Id == owner.Id) && companions.Count + 1 == count
+                && companions.AsEnumerable().Index().All(pair => pair.Item.Index == pair.Index + 1
+                    && Track(pair.Item.Stored) == movement && Current(pair.Item.Member.Geometry, pair.Item.Stored));
+        }
+    }
 
     private Seq<(RhinoObject Member, ArchivableDictionary Stored, int Index)> Companions(Seq<RhinoObject> members, Guid owner)
         => toSeq(members.Filter(member => member.Id != owner)
-            .Choose(member => Stored(member.Geometry).Filter(static stored => Count(stored) == 0).Map(stored => (Member: member, Stored: stored, Index: Index(stored))))
+            .Choose(member => Stored(member.Geometry).Filter(static stored => Count(stored) is 0).Map(stored => (Member: member, Stored: stored, Index: Index(stored))))
             .OrderBy(static row => row.Index)).Strict();
 
     private Fin<T> Decoded(ArchivableDictionary stored) => Codec.FromDictionary(stored).Bind(record => record.Present.ToFin(Codec.Refusal(stored)));
@@ -164,9 +175,9 @@ public sealed record CustomObjectDefinition<T>(
             })
             from ids in parts.MapM(part => Place(doc, part, edit, Some(attributes)))
             let name = GroupName(owner)
-            from group in IO.lift(() => Optional(doc.Groups.FindName(name)))
-            from joined in group.Match(
-                Some: held => Calls.Each(ids.Map(id => Calls.Accepted(() => doc.Groups.AddToGroup(held.Index, id)))).Map(unit),
+            from existing in IO.lift(() => Optional(doc.Groups.FindName(name)))
+            from joined in existing.Match(
+                Some: held => Calls.Accepted(() => doc.Groups.AddToGroup(held.Index, ids)),
                 None: () => edit.Apply(IO.lift(() => Conversions.Present(doc.Groups.Add(name, owner.Cons(ids)))
                     .ToFin(Fault.Of(RhinoReason.Declined, owner))), _ => IO.lift(() => doc.Groups.FindName(name)).Bind(made =>
                         made is null ? unitIO : Calls.Accepted(() => doc.Groups.Delete(made.Index)))).Map(unit))
@@ -211,40 +222,40 @@ public sealed record CustomObjectDefinition<T>(
         => use(() => new ObjRef(doc, id)).Bind(target => Calls.Accepted(() => doc.Objects.Replace(target, made))).Bracket();
 
     public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
-        => ConstructParts(doc, state, fidelity).Bind(built => IO.lift(() => Fault.Unless(built.Count == 1, RhinoReason.Mismatched, built.Count)
+        => ConstructParts(doc, state, fidelity).Bind(built => IO.lift(() => Fault.Unless(built.Count is 1, RhinoReason.Mismatched, built.Count)
             .Map(_ => built[0]).MapFail(error => Calls.Disposed(built).Return(error))));
 
     private IO<Seq<RhinoObject>> ConstructParts(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
         => (from tolerances in Tolerances.Read(doc, Space.Model)
             let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
-            from accepted in IO.lift(() => Accept.Match(Some: accept => accept(conditions, state), None: () => Fin.Succ(state)))
+            from accepted in IO.lift(() => Accept.Match<Fin<T>>(Some: accept => accept(conditions, state), None: () => state))
             from encoded in IO.lift(() => Codec.ToDictionary(accepted))
             from shapes in Scopes.Acquired(Parts.Match(Some: parts => parts(conditions, accepted), None: () => Build(conditions, accepted).Map(static shape => Seq(shape))))
             from present in IO.lift(Fault.Unless(!shapes.IsEmpty, RhinoReason.Missing, Codec.Name))
             from built in Scopes.Transfer(shapes.Map((geometry, index) => Scopes.Transfer(IO.lift(() => Shell(geometry)), owner =>
-                IO.lift(() => Write(owner.Geometry, index == 0 ? encoded : new ArchivableDictionary(), index == 0 ? shapes.Count : 0, index, Transform.Identity))
+                IO.lift(() => Write(owner.Geometry, index is 0 ? encoded : new ArchivableDictionary(), index is 0 ? shapes.Count : 0, index, Transform.Identity))
                     .Map(_ => owner))))
             select built).Bracket();
 
     // --- [CALLBACKS]
 
     internal Unit Moved(RhinoObject owner, Either<Transform, SpaceMorph> change)
-        => Stored(owner.Geometry).Filter(stored => !stored.ContainsKey(TransformRefusal) && (Count(stored) == 0 || stored.Version == Codec.Version)).Iter(stored => {
+        => Stored(owner.Geometry).Filter(stored => !stored.ContainsKey(TransformRefusal) && (Count(stored) is 0 || stored.Version == Codec.Version)).Iter(stored => {
             Fin<ArchivableDictionary> next = change.Match(
-                Left: transform => Count(stored) == 0 ? stored.Clone() : Decoded(stored).Bind(state => Transformed(state, transform)).Bind(Codec.ToDictionary),
-                Right: morph => Morphed.Filter(_ => Count(stored) == 1).ToFin(Fault.Of(RhinoReason.Unsupported, morph))
+                Left: transform => Count(stored) is 0 ? stored.Clone() : Decoded(stored).Bind(state => Transformed(state, transform)).Bind(Codec.ToDictionary),
+                Right: morph => Morphed.Filter(_ => Count(stored) is 1).ToFin(Fault.Of(RhinoReason.Unsupported, morph))
                     .Bind(move => Decoded(stored).Bind(state => move(state, morph))).Bind(Codec.ToDictionary));
             Transform prior = Track(stored);
             Transform movement = change.Match(Left: transform => transform * prior, Right: _ => prior);
-            next.Bind(encoded => Write(owner.Geometry, encoded, Count(stored), Index(stored), movement)).IfFail(error => {
+            ignore(next.Bind(encoded => Write(owner.Geometry, encoded, Count(stored), Index(stored), movement)).IfFail(error => {
                 ArchivableDictionary detached = stored.Clone();
-                Fault.Unless(detached.Set(TransformRefusal, error.Message) && owner.Geometry.UserDictionary.Set(Codec.Name, detached),
-                    RhinoReason.Unwritable, owner.Id).IfFail(static failure => Session.Failed(failure));
+                ignore(Fault.Unless(detached.Set(TransformRefusal, error.Message) && owner.Geometry.UserDictionary.Set(Codec.Name, detached),
+                    RhinoReason.Unwritable, owner.Id).IfFail(static failure => Session.Failed(failure)));
                 return (Count(stored) > 0
                     ? ignore(IO.lift(() => RhinoApp.WriteLine(
                         $"The transform changed the {Description.Singular} beyond its editable definition. Undo the transform to restore parametric editing.")).RunSafe())
                     : unit).Return(Session.Failed(error));
-            });
+            }));
         });
 
     internal string Named(bool plural) => plural ? Description.Plural : Description.Singular;

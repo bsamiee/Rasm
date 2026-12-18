@@ -15,7 +15,7 @@ from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_do
 from expression.collections import seq
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, Reason, label
+from rasm.records import accumulated, Fault, label, Outcome, Reason
 
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import acquired_rows, Acquisitions, Declaration, Tier
@@ -37,7 +37,7 @@ type Setting = Scalar | tuple[Scalar, ...]
 type Pairs = tuple[tuple[str, Setting], ...]
 type Draw[T] = Callable[[bpy.types.UILayout, bpy.types.Context, T, Identity], None]
 type Answer = Done | Unchanged
-type ReportEntry = tuple["rna_enums.WmReportItems", str]
+type ReportEntry = tuple[rna_enums.WmReportItems, str]
 
 
 class PopupKind(Enum):
@@ -101,13 +101,7 @@ class RuntimeOptions(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def of(cls, options: bpy.types.OperatorOptions, /) -> Self:
         """Copies runtime flags from a live `bpy.types.OperatorOptions` instance."""
-        return cls(
-            is_grab_cursor=options.is_grab_cursor,
-            is_invoke=options.is_invoke,
-            is_repeat=options.is_repeat,
-            is_repeat_last=options.is_repeat_last,
-            use_cursor_region=options.use_cursor_region,
-        )
+        return cls(is_grab_cursor=options.is_grab_cursor, is_invoke=options.is_invoke, is_repeat=options.is_repeat, is_repeat_last=options.is_repeat_last, use_cursor_region=options.use_cursor_region)
 
 
 class Command(msgspec.Struct, frozen=True, kw_only=True):
@@ -346,8 +340,10 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         return properties
 
     def derived(self, base: type[bpy.types.Operator], namespace: Mapping[str, object], /, *mixins: type) -> type:
-        """Returns the class an invoke form registers for base after mixins, restating `bl_property` in the subclass namespace."""
-        return type(base.__name__, (*mixins, base), {**self.command.bl_property.map(lambda member: {"bl_property": member}).default_value({}), **namespace})
+        """Builds the concrete operator with its inherited RNA fields declared for Blender registration."""
+        fields = {name: definition for form in (base, *reversed(mixins)) for name, definition in annotated(form).items()}
+        primary = self.command.bl_property.map(lambda member: {"bl_property": member}).default_value({})
+        return type(base.__name__, (*mixins, base), {"__annotations__": fields, **primary, **namespace})
 
     # --- [REPORTS]
 
@@ -373,8 +369,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     def performed(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Outcome[Answer]:
         """Runs the command over operator properties, chosen paths, and runtime options inside one telemetry span."""
         return self.identity.telemetry.spanned(
-            operator.bl_idname,
-            lambda: self.command.run(Call(identity=self.identity, context=context, properties=self.properties(operator), paths=paths, options=RuntimeOptions.of(operator.options))),
+            operator.bl_idname, lambda: self.command.run(Call(identity=self.identity, context=context, properties=self.properties(operator), paths=paths, options=RuntimeOptions.of(operator.options)))
         )
 
     def chose(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...], /) -> set["rna_enums.OperatorReturnItems"]:

@@ -262,7 +262,7 @@ def _bytes_written() -> int | None:
         case "linux", _:
             try:
                 with Path("/proc/self/io").open(encoding="utf-8") as counters:
-                    return next((int(value) for key, _, value in map(lambda line: line.partition(": "), counters) if key == "write_bytes"), None)
+                    return next((int(value) for line in counters for key, _, value in (line.partition(": "),) if key == "write_bytes"), None)
             except (FileNotFoundError, PermissionError):
                 return None
         case _:
@@ -406,7 +406,7 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
                 code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors).returncode, {}
             case _:
                 redirections = ((os.POSIX_SPAWN_DUP2, errors.fileno(), 2), (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0), (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0))
-                match executable if os.path.dirname(executable) else which(executable, path=os.pathsep.join(os.get_exec_path(env))):
+                match which(executable, path=os.pathsep.join(os.get_exec_path(env))):
                     case None:
                         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), executable)
                     case resolved:
@@ -443,9 +443,10 @@ def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], obj
             raise ValueError("Memory footprint budget must be nonnegative")
         case _:
             before = memory_footprint()
-    with ExitStack() as cleanup:
-        cleanup.callback(settle)
+    try:
         yield
+    finally:
+        settle()
     match memory_footprint() - before:
         case delta if delta > max_delta_bytes:
             pytest.fail(f"Memory footprint grew by {delta:,} bytes; budget {max_delta_bytes:,} bytes", pytrace=False)
@@ -455,7 +456,10 @@ def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], obj
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-pytest_plugins = () if sys.platform == "win32" else ("memray",)
+
+def pytest_addoption(pluginmanager: pytest.PytestPluginManager) -> None:
+    """Loads pytest-memray under its entry-point name when automatic discovery is disabled."""
+    pluginmanager.load_setuptools_entrypoints("pytest11", name="memray")
 
 
 def _tracked(config: pytest.Config, /) -> bool:

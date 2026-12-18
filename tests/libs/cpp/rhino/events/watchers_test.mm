@@ -82,7 +82,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     const auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
     REQUIRE(CRhinoDoc::CloseDocument(serial));
-    REQUIRE(document() == nullptr);
+    REQUIRE_FALSE(document());
     std::jthread{[&] { watcher->OnObjectReplaced(serial, first, third); }}.join();
     CHECK(kept.replacements.empty());
     const auto settled = std::make_shared<bool>(false);

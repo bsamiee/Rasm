@@ -290,7 +290,11 @@ private:
         Membership(Membership&&) = delete;
         auto operator=(Membership&&) -> Membership& = delete;
 
-        ~Membership() { [set endResidency]; }
+        ~Membership() {
+            [set endResidency];
+            [set removeAllAllocations];
+            [set commit];
+        }
     };
 
     Residency_scope(std::shared_ptr<Membership> membership, Residency_metrics metrics) noexcept

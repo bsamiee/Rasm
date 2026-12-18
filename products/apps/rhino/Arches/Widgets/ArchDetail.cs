@@ -76,15 +76,9 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
 
     // --- [INSPECTION]
 
-    internal static T InViewport<T>(WidgetState<ArchState> widget, Func<RhinoViewport, T> draw, T absent, Option<Guid> fixedViewport = default) where T : notnull {
-        Option<Guid> pointed = fixedViewport || widget.PointerViewport;
-        using RhinoViewport? activePort = widget.Document.Views.ActiveView?.ActiveViewport;
-        Option<RhinoViewport> active = Optional(activePort);
-        return pointed.Match(
-            Some: id => active.Filter(viewport => viewport.Id == id)
-                .Match(draw, () => Viewports.With(widget.Document, new ViewportTarget.Id(id), row => IO.lift(() => draw(row.Viewport))).RunSafe().IfFail(absent)),
-            None: () => active.Map(draw).IfNone(absent));
-    }
+    internal static T InViewport<T>(WidgetState<ArchState> widget, Func<RhinoViewport, T> draw, T absent, Option<Guid> fixedViewport = default) where T : notnull
+        => Viewports.With(widget.Document, ViewportTarget.Of(fixedViewport || widget.PointerViewport),
+            row => IO.lift(() => draw(row.Viewport))).RunSafe().IfFail(absent);
 
     public static Widget Inspect(WidgetState<ArchState> widget, Seq<SKRect> reserved = default, Option<(int Bay, Standing Solution)> solved = default)
         => InViewport(widget, viewport => new ArchDetail(widget.Value, viewport, reserved).In(widget, solved), Widget.Empty);
@@ -138,38 +132,31 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         double end = (side + 1d) / 2d;
         Arch bay = State.Arch.Stood.MinBy(candidate => cursor.DistanceTo(Viewport.WorldToClient(candidate.Span.At(end)))) ?? State.Arch;
         return (from ring in bay.Ring
-                from section in bay.Section
                 from plan in SettingOut.Footprint(bay)
-                select Draw(ring, section, plan.Front, plan.Back)).IfNone(Widget.Empty);
+                from outside in SettingOut.Footprint(bay, outsideRing: true)
+                select Draw(ring, plan, outside)).IfNone(Widget.Empty);
 
-        Widget Draw(ArchRing ring, RingSection section, Line frontEdge, Line backEdge) {
-            Point3d pivot = frontEdge.PointAt(end);
-            Vector3d along = bay.Facing.XAxis;
-            Vector3d inward = bay.Inward;
-            Point2d Project(Point3d at) => new((at - pivot) * along, (at - pivot) * inward);
-            double foot = side * (-section.Haunch.Real - 0.5d) * bay.Length;
-            Point3d outside = pivot + along * foot;
-            Point3d back = backEdge.PointAt(end);
+        Widget Draw(ArchRing ring, (Line Front, Line Back) plan, (Line Front, Line Back) outside) {
+            Point3d pivot = plan.Front.PointAt(end);
+            Point2d Project(Point3d at) => new((at - pivot) * bay.Facing.XAxis, (at - pivot) * bay.Inward);
+            Point3d back = plan.Back.PointAt(end);
             double depth = ring.Depth;
-            Point3d corner = back + along * (foot * bay.Widened(depth));
-            Point2d front = Project(outside);
+            Point2d front = Project(outside.Front.PointAt(end));
             Point2d rear = Project(back);
-            Point2d far = Project(corner);
-            Point2d square = Project(pivot + inward * depth);
-            double offset = rear.X - square.X;
-            double normal = double.CopySign(double.Pi / 2d, depth);
-            double turn = -side * (side < 0d ? ring.LeftJamb : ring.RightJamb);
+            Point2d far = Project(outside.Back.PointAt(end));
+            Point2d square = new(0d, depth);
+            double angle = side < 0d ? ring.LeftJamb : ring.RightJamb;
             return DetailProjection.Fit([Point2d.Origin, front, rear, far, square], Radius - 22d).Map(fit => {
                 double scale = fit.Scale;
                 (Point2d a, Point2d b, Point2d rightAngle) = (fit.Project(Point2d.Origin), fit.Project(front), fit.Project(square));
                 (Point2d c, Point2d d) = (fit.Project(rear), fit.Project(far));
                 ColorBinding turnInk = depthActive ? s_ink : s_active;
                 Seq<DetailMark> splay = rightAngle.DistanceTo(c) <= 1d
-                    ? [Lettered(c + (d - c) / 2d + new Vector2d(0d, 12d), Readout.Of($"Back opening  {Readout.Length(backEdge.Length)}"), 10.5d)]
+                    ? [Lettered(c + (d - c) / 2d + new Vector2d(0d, 12d), Readout.Of($"Back opening  {Readout.Length(plan.Back.Length)}"), 10.5d)]
                     : [
-                        Measured(rightAngle, c, double.CopySign(10d, offset), Readout.Length(double.Abs(offset)), !depthActive),
-                        new DetailMark.Angular(a, normal, turn, double.Min(Radius / 2d, 0.55d * double.Abs(depth) * scale), turnInk) {
-                            Caption = Some((Readout.Angle(side < 0d ? ring.LeftJamb : ring.RightJamb), 10.5d)),
+                        Measured(rightAngle, c, double.CopySign(10d, rear.X), Readout.Length(double.Abs(rear.X)), !depthActive),
+                        new DetailMark.Angular(a, double.Pi / 2d, -side * angle, double.Min(Radius / 2d, 0.55d * depth * scale), turnInk) {
+                            Caption = Some((Readout.Angle(angle), 10.5d)),
                             Width = 1.45d,
                         },
                         new DetailMark.Dot(c, 2.7d, turnInk),
@@ -179,8 +166,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                     new DetailMark.Path([a, b, d, c], s_ink, 1.15d) { Closed = true, Fill = Faded(s_ink, 0.08d) },
                     new DetailMark.Path([a, rightAngle], s_ink, 1d) { Dash = (4d, 3d) },
                     new DetailMark.Path(depthActive ? [a, rightAngle] : [a, c], s_active, 1.55d),
-                    Measured(a, rightAngle, double.CopySign(1d, depth) * side * (13d + double.Max(0d, -side * offset * scale)), Readout.Length(depth), depthActive),
-                    Noted(a, b, -side * 10d, Readout.Length(double.Abs(foot))),
+                    Measured(a, rightAngle, side * (13d + double.Max(0d, -side * rear.X * scale)), Readout.Length(depth), depthActive),
+                    Noted(a, b, -side * 10d, Readout.Length(double.Abs(front.X))),
                     .. splay,
                 ]);
             }).IfNone(Widget.Empty);
@@ -192,12 +179,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         Point2d Project(Point3d point) => new((point - arch.Span.Frame.Origin) * arch.Span.Frame.XAxis, (point - arch.Span.Frame.Origin) * arch.Inward);
         Seq<(Line Front, Line Back)> plans = arch.Stood.Map(bay => {
             Line span = new(bay.Span.Start, bay.Span.End);
-            return SettingOut.Footprint(bay).Map(plan => {
-                double outward = bay.Section.Map(section => double.Max(0d, -section.Haunch.Real - 0.5d) * bay.Length).IfNone(0d);
-                Vector3d along = bay.Facing.XAxis * outward;
-                Vector3d rear = along * bay.Widened(bay.Ring.Map(static ring => ring.Depth).IfNone(0d));
-                return (Front: new Line(plan.Front.From - along, plan.Front.To + along), Back: new Line(plan.Back.From - rear, plan.Back.To + rear));
-            }).IfNone((Front: span, Back: span));
+            return SettingOut.Footprint(bay, outsideRing: true).IfNone((Front: span, Back: span));
         }).Strict();
         Seq<Point2d> corners = plans.Bind(plan => Seq(plan.Front.From, plan.Front.To, plan.Back.From, plan.Back.To).Map(Project));
         return DetailProjection.Fit(corners, Radius - 23d).Map(fit => {
@@ -452,23 +434,23 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
 
     private static Seq<DetailMark> EdgeDimension(Seq<Point2d> edge, double offset, Readout caption, ColorBinding ink) {
         Seq<Point2d> points = toSeq(edge.Distinct()).Strict();
-        if (points.Count < 2)
-            return [];
+        return points.Count >= 2 ? MeasuredEdge() : [];
 
-        Vector2d Normal(int index) {
-            Vector2d tangent = points[int.Min(points.Count - 1, index + 1)] - points[int.Max(0, index - 1)];
-            return tangent.Length > 0d ? new Vector2d(-tangent.Y, tangent.X) / tangent.Length : Vector2d.Zero;
+        Seq<DetailMark> MeasuredEdge() {
+            Vector2d Normal(int index) {
+                Vector2d tangent = points[int.Min(points.Count - 1, index + 1)] - points[int.Max(0, index - 1)];
+                return tangent.Length > 0d ? new Vector2d(-tangent.Y, tangent.X) / tangent.Length : Vector2d.Zero;
+            }
+
+            Seq<Point2d> dimension = points.Map((point, index) => point + offset * Normal(index)).Strict();
+            int center = points.Count / 2;
+            return [
+                new DetailMark.Path(dimension, ink, 1.2d),
+                .. Seq(0, points.Count - 1).Map<DetailMark>(index => new DetailMark.Path(
+                    [points[index], dimension[index] + double.CopySign(3d, offset) * Normal(index)], Faded(ink, 0.65d), 0.85d)),
+                new DetailMark.Label(dimension[center] + double.CopySign(11d, offset) * Normal(center), caption, ink, 10.5d),
+            ];
         }
-
-        Seq<Point2d> dimension = points.Map((point, index) => point + offset * Normal(index)).Strict();
-        int center = points.Count / 2;
-        ColorBinding witness = Faded(ink, 0.65d);
-        return [
-            new DetailMark.Path(dimension, ink, 1.2d),
-            new DetailMark.Path([points[0], dimension[0] + double.CopySign(3d, offset) * Normal(0)], witness, 0.85d),
-            new DetailMark.Path([points[^1], dimension[^1] + double.CopySign(3d, offset) * Normal(points.Count - 1)], witness, 0.85d),
-            new DetailMark.Label(dimension[center] + double.CopySign(11d, offset) * Normal(center), caption, ink, 10.5d),
-        ];
     }
 
     private static Seq<DetailMark> Bearing(Arch arch, Func<Complex, Point2d> face, Joint bed, string label, double radius,
@@ -476,16 +458,12 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
         (Point2d a, Point2d b) = (face(bed.Intrados), face(bed.Extrados));
         double thickness = Complex.Abs(bed.Span) * arch.Length;
         double margin = 0.58d * radius;
-        if (a.DistanceTo(b) < 1d)
-            return [];
-
-        DetailMark.Dimension depth = Measured(a, b, 14d, Readout.Of($"{label}  {Readout.Length(thickness)}"), active: selected.IsNone) with { CaptionAngle = 0d };
         Option<Fin<Standing>> solution = selected.Map(static held => Fin.Succ(held.Solution)) | Standing.Known(arch);
-        return solution.Map(result => result.Match(
-            Succ: Traced,
-            Fail: error => Seq<DetailMark>(new DetailMark.Label(new Point2d(0d, -margin), Standing.Unavailable(arch, error), ThrustDrawing.Ink(BedPressure.Departure), 10.5d))))
+        return a.DistanceTo(b) >= 1d ? solution.Map(result => result.Match(Succ: Traced, Fail: error => Seq<DetailMark>(
+                new DetailMark.Label(new Point2d(0d, -margin), Standing.Unavailable(arch, error), ThrustDrawing.Ink(BedPressure.Departure), 10.5d))))
             .IfNone(() => Seq<DetailMark>(Lettered(new Point2d(0d, -margin), "Calculating thrust", 10.5d)))
-            .Add(depth);
+            .Add(Measured(a, b, 14d, Readout.Of($"{label}  {Readout.Length(thickness)}"), active: selected.IsNone) with { CaptionAngle = 0d })
+            : [];
 
         Seq<DetailMark> Traced(Standing standing) {
             ColorBinding compression = ThrustDrawing.Ink(BedPressure.Central);
@@ -534,7 +512,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             .Choose(pair => Intersection.LineLine(bedLine, new Line(Point(pair.First), Point(pair.Second)), out double at, out double station)
                 && double.IsFinite(at) && station is >= -ArchProfile.Tolerance and <= 1d + ArchProfile.Tolerance
                     ? Some((At: at, span.Pressure, Exact: Option<JointThrust>.None)) : None))
-            .Map(Some).DefaultIfEmpty(None).MinBy(static row => row.Map(static held => double.Abs(held.At - 0.5d)).IfNone(double.PositiveInfinity));
+            .Map(static row => Some(row)).DefaultIfEmpty(None).MinBy(static row => row.Map(static held => double.Abs(held.At - 0.5d)).IfNone(double.PositiveInfinity));
     }
 
     private Widget ForceDetail(WidgetState<ArchState> widget, Arch bay, RingSection section, int bayIndex, Standing standing, Standing.Bed selected) {

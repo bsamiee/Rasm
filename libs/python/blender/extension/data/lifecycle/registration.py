@@ -13,7 +13,7 @@ from itertools import chain, starmap
 from pathlib import Path
 import sys
 from threading import Event
-from types import MappingProxyType, new_class
+from types import MappingProxyType
 from typing import ClassVar, Final, NoReturn, override, Protocol, runtime_checkable, TypeIs
 
 import bpy
@@ -27,7 +27,7 @@ from rasm.records import Fault, Faults, Outcome, Reason
 from ...errors import HostReason, rendered
 from ..ids.ids import invalidate_handles
 from ..rna.paths import rna_definition, root_in, Struct
-from ..rna.properties import annotated, hosted_annotations, needs_hosting, scoped_group_name
+from ..rna.properties import annotated, hosted_annotations, needs_hosting, scoped_group_name, subclass
 from .events import runtime
 from .identity import Identity, Key
 
@@ -518,7 +518,7 @@ class Registration:
                             .map(lambda band: pairs.setdefault((band, cls), False))
                             .map(lambda _: None)
                         )
-                    case (Tier() as band, acquisition):
+                    case (Tier() as band, (type() | Classes() | AbstractContextManager()) as acquisition):
                         pairs.setdefault((band, acquisition), False)
                         return Ok(None)
                     case _ if row in declarations:
@@ -615,12 +615,7 @@ def _is_registrable(cls: type, /) -> TypeIs[RegistrableClass]:
 
 
 def entered(
-    identity: Identity,
-    stack: ExitStack,
-    acquisitions: tuple[_Acquisition, ...],
-    /,
-    *,
-    scoped_groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] | None = None,
+    identity: Identity, stack: ExitStack, acquisitions: tuple[_Acquisition, ...], /, *, scoped_groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] | None = None
 ) -> Outcome[None]:
     """Registers a band's classes after the pointer targets and parent panels they name, then its managers and deferred builds."""
     registry = {} if scoped_groups is None else scoped_groups
@@ -652,11 +647,11 @@ def _prepared_class(identity: Identity, cls: type, registry: dict[type[bpy.types
             target: type = cls
         else:
             derived_name = scoped_group_name(identity, cls)
-            target = new_class(derived_name, (cls,), exec_body=lambda namespace: namespace.update(__annotations__=hosted_annotations(cls, remap=registry)))
+            target = subclass(cls, derived_name, hosted_annotations(cls, remap=registry))
         if not _is_registrable(target):
             return NOTHING
         return Some((target, named))
-    target = new_class(named, (cls,), exec_body=lambda namespace: namespace.update(__annotations__=hosted_annotations(cls, remap=registry))) if issubclass(cls, bpy.types.bpy_struct) and needs_hosting(cls) else cls
+    target = subclass(cls, named, hosted_annotations(cls, remap=registry)) if issubclass(cls, bpy.types.bpy_struct) and needs_hosting(cls) else cls
     return Some((target, named)) if _is_registrable(target) else NOTHING
 
 

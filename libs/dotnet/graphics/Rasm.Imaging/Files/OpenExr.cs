@@ -306,10 +306,8 @@ internal static class OpenExr {
         => toSeq(header.Channels.Select(Named).GroupBy(static channel => channel.Prefix).OrderBy(static group => group.Key.IsSome));
 
     internal static IO<PixelFrame> Loaded(Stream stream, string path, Option<string> layer)
-        => Parsed(stream, reader =>
-            from chosen in IO.lift(Chosen(toSeq(Range(0, reader.NumParts)).Map(reader.GetHeader), layer))
-            from frame in Decoded(reader, path, chosen.Index, chosen.Header, chosen.Layout)
-            select frame);
+        => Parsed(stream, reader => IO.lift(Chosen(toSeq(Range(0, reader.NumParts)).Map(reader.GetHeader), layer))
+            .Bind(chosen => Decoded(reader, path, chosen.Index, chosen.Header, chosen.Layout)));
 
     internal static IO<PixelFrame> Loaded(Stream stream, string path, ExrPlane plane, Option<string> channel)
         => Parsed(stream, reader =>

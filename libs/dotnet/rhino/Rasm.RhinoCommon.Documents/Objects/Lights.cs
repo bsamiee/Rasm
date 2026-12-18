@@ -59,15 +59,15 @@ public closed record LightShape {
         DirectionalLight { Space: LightSpace.World } directional => directional.Location,
         LinearLight line => line.Location + line.Length / 2d,
         RectangularLight rectangle => rectangle.Location + (rectangle.Length + rectangle.Width) / 2d,
-        _ => None,
+        PointLight or SpotLight or DirectionalLight or AmbientLight => None,
     };
 
-    public Option<LightAim> Aim => this switch {
-        SpotLight { Space: LightSpace.World } spot => new LightAim(spot.Location, spot.Direction),
-        DirectionalLight { Space: LightSpace.World } directional => new LightAim(directional.Location, directional.Direction),
-        RectangularLight rectangle => new LightAim(rectangle.Location + (rectangle.Length + rectangle.Width) / 2d, rectangle.Direction),
-        _ => None,
-    };
+    public Option<LightAim> Aim => Center.Bind<LightAim>(center => this switch {
+        SpotLight spot => new LightAim(center, spot.Direction),
+        DirectionalLight directional => new LightAim(center, directional.Direction),
+        RectangularLight rectangle => new LightAim(center, rectangle.Direction),
+        PointLight or LinearLight or AmbientLight => None,
+    });
 
     public LightShape Translated(Vector3d offset) => this switch {
         PointLight point => point with { Location = point.Location + offset },
@@ -98,14 +98,9 @@ public closed record LightShape {
             Width = rotation * rectangle.Width,
         };
 
-    public Step<Light> Written()
-        => Step.Write<Light>(light => IO.lift(() => {
-            bool keepFocus = this is SpotLight spot && light.LightStyle == Style && light.HotSpot == spot.HotSpot;
-            light.LightStyle = Style;
-            Writer(light, keepFocus);
-        })) with {
-            Holds = Some<Func<Light, bool>>(light => Of(light).Exists(found => found.Exists(shape => shape == this))),
-        };
+    public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Some<Func<Light, bool>>(Matches) };
+
+    internal bool Matches(Light light) => Of(light).Exists(found => found.Exists(shape => shape == this));
 
     public LightStyle Style
         => this switch {
@@ -117,8 +112,11 @@ public closed record LightShape {
             AmbientLight => LightStyle.Ambient,
         };
 
-    internal Action<Light, bool> Writer
-        => this switch {
+    internal void Write(Light target) {
+        LightStyle style = Style;
+        bool keepFocus = this is SpotLight current && target.LightStyle == style && target.HotSpot == current.HotSpot;
+        target.LightStyle = style;
+        Action<Light, bool> apply = this switch {
             PointLight point => (light, _) => (light.Location, light.Radius) = (point.Location, point.Radius),
             SpotLight spot => (light, keepFocus) => {
                 (light.Location, light.Direction, light.SpotAngleRadians, light.Radius) =
@@ -131,6 +129,8 @@ public closed record LightShape {
                 (rectangular.Location, rectangular.Length, rectangular.Width, rectangular.Direction),
             AmbientLight => static (_, _) => { },
         };
+        apply(target, keepFocus);
+    }
 
     public static Fin<Option<LightShape>> Of(Light light)
         => Conversions.Known(light.LightStyle).Map(Option<LightShape> (style) => style switch {
@@ -206,9 +206,9 @@ public sealed record LightSpec(
         (Color diffuse, double gain) = Color.Emitted(gamma);
         double intensity = Intensity * gain;
         return Step.Then<Light>(light => IO.lift(() => {
-            (light.Diffuse, light.LightStyle, light.Name, light.IsEnabled, light.Intensity, light.ShadowIntensity, light.AttenuationVector) =
-                (diffuse, Shape.Style, Conversions.Unset(Name), Enabled, intensity, ShadowIntensity, AttenuationVector);
-            Shape.Writer(light, false);
+            (light.Diffuse, light.Name, light.IsEnabled, light.Intensity, light.ShadowIntensity, light.AttenuationVector) =
+                (diffuse, Conversions.Unset(Name), Enabled, intensity, ShadowIntensity, AttenuationVector);
+            Shape.Write(light);
             Ambient.Iter(value => light.Ambient = value);
             Specular.Iter(value => light.Specular = value);
             return LightPower.Write(light, Power).Map(_ => light);
@@ -217,8 +217,7 @@ public sealed record LightSpec(
                 light.IsEnabled == Enabled && light.Intensity == intensity && light.ShadowIntensity == ShadowIntensity &&
                 light.AttenuationVector == AttenuationVector && Conversions.Present(light.Name) == Name &&
                 Conversions.Same(light.Diffuse, diffuse) && Ambient.ForAll(value => Conversions.Same(light.Ambient, value)) &&
-                Specular.ForAll(value => Conversions.Same(light.Specular, value)) && LightPower.Of(light) == Power &&
-                LightShape.Of(light).Exists(found => found.Exists(shape => shape == Shape))),
+                Specular.ForAll(value => Conversions.Same(light.Specular, value)) && LightPower.Of(light) == Power && Shape.Matches(light)),
         };
     }
 }

@@ -41,7 +41,7 @@ public sealed class ExpectTests {
             Seq<Fault<ProbeReason>> matching = toSeq(Enumerable.Range(0, matchingCount).Select(static index => Fault.Of(ProbeReason.Invalid, index, index))).Strict();
             Seq<Error> matched = matching.Map<Error>(static fault => fault);
             Seq<Error> noise = toSeq(Enumerable.Range(0, noiseCount).Select(static index => (Error)Fault.Of(OtherReason.Denied, index)));
-            Error cause = Error.New("wrapped", Fault.Of(ProbeReason.Invalid, "inner cause"));
+            Error cause = Error.New("wrapped", inner: Fault.Of(ProbeReason.Invalid, "inner cause"));
             Error nested = new ManyErrors([new ManyErrors(matched.Take(1) + noise), cause, ManyErrors.Empty, new ManyErrors(matched.Tail)]);
             Assert.Collection(nested.Failures<Fault<ProbeReason>>(), [.. matching.Map<Action<Fault<ProbeReason>>>(fault => actual => Assert.Same(fault, actual))]);
         });
@@ -72,8 +72,8 @@ public sealed class ExpectTests {
 
     [Fact]
     public void FailedReasonReportsTheExpectedReasonWhenTheOperationSucceeds() {
-        const int result = 42;
-        FailException failure = Assert.Throws<FailException>(() => Expect.FailedReason(Fin.Succ(result), ProbeReason.Taken));
+        const int Result = 42;
+        FailException failure = Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Succ(Result), ProbeReason.Taken));
         Assert.Contains(ProbeReason.Taken.Message, failure.Message, StringComparison.Ordinal);
         Assert.Contains("42", failure.Message, StringComparison.Ordinal);
     }
@@ -135,8 +135,7 @@ public sealed class ExpectTests {
     [InlineData(float.NaN)]
     [InlineData(float.PositiveInfinity)]
     public void InvalidToleranceIsRejectedBeforeAnyDistanceIsMeasured(float tolerance) {
-        const string parameter = nameof(tolerance);
-        Assert.Throws<ArgumentOutOfRangeException>(parameter, () => Expect.Close(0d, 0d, tolerance, static (_, _) => throw new InvalidOperationException()));
-        Assert.Throws<ArgumentOutOfRangeException>(parameter, () => Expect.Close([0f], [0f], tolerance));
+        Assert.Throws<ArgumentOutOfRangeException>(nameof(tolerance), () => Expect.Close(0d, 0d, tolerance, static (_, _) => throw new InvalidOperationException()));
+        Assert.Throws<ArgumentOutOfRangeException>(nameof(tolerance), () => Expect.Close([0f], [0f], tolerance));
     }
 }

@@ -19,7 +19,7 @@ import msgspec
 from opentelemetry.exporter.otlp.proto.http import Compression, trace_exporter
 from structlog.stdlib import LEVEL_TO_NAME
 
-from rasm.records import accumulated, Fault, joined, merge, Outcome, paired, Reason, transfer, Tree, typed, Dated, History, label, Retention
+from rasm.records import accumulated, Dated, Fault, History, joined, label, merge, Outcome, paired, Reason, Retention, transfer, Tree, typed
 from rasm.telemetry import LogSettings
 
 from ..data.ids.ids import embedded_tree
@@ -86,7 +86,7 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
             return references.get(bytes(data).decode()) if code == self.reference_code else hook(code, data) if hook is not None else msgspec.msgpack.Ext(code, data)
 
         def unpacked(references: IDPropertyGroup, data: bytes) -> Outcome[T]:
-            if len(references) == 0:
+            if next(iter(references.keys()), None) is None:
                 return catch(_decode_cached, exception=msgspec.DecodeError)(self.decoder, owner_uid, data).map_error(partial(Fault.of, Reason.OUTSIDE, request, member=self.decoder.type))
             reading = msgspec.msgpack.Decoder(self.decoder.type, strict=self.decoder.strict, dec_hook=decoded, ext_hook=partial(extended, references))
             return catch(reading.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, request, member=self.decoder.type))
@@ -377,7 +377,19 @@ class Attachment(Generic[_G_co]):  # ruff: ignore[non-pep695-generic-class]
     def bound(self, identity: Identity) -> Outcome[Attached[_G_co]]:
         """Binds to registered pointer target."""
         name = identity.identifier(self.key)
-        return Ok(Attached(name=name, owner=self.owner, form=self.form)) if name in self.owner.bl_rna.properties else Error(Fault.of(Reason.ABSENT, self.owner, member=name))
+
+        def registered(target: bpy.types.Struct) -> Outcome[Attached[_G_co]]:
+            form: object = bpy.types.PropertyGroup.bl_rna_get_subclass_py(target.identifier)
+            match form:
+                case type() if issubclass(form, self.form):
+                    return Ok(Attached(name=name, owner=self.owner, form=form))
+                case _:
+                    return Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
+
+        def attached(member: Descriptor[bpy.types.PointerProperty]) -> Outcome[Attached[_G_co]]:
+            return option.of_optional(member.prop.fixed_type).to_result_with(lambda: Fault.of(Reason.ABSENT, member.prop, member="fixed type")).bind(registered)
+
+        return Descriptor.resolve(self.owner, (name,), bpy.types.PointerProperty).bind(attached)
 
     def read(self, identity: Identity, host: Host) -> Outcome[_G_co]:
         """Returns host form group through the registered binding."""
@@ -407,7 +419,7 @@ class Attachment(Generic[_G_co]):  # ruff: ignore[non-pep695-generic-class]
             yield (
                 *groups,
                 (Tier.ATTACHMENTS, pointed(self.owner, name, pointer)),
-                *(Startup(body=lambda: seed(identity).bind(Attached(name=name, owner=self.owner, form=self.form).seeded)) for seed in self.seed.to_list()),
+                *(Startup(body=lambda: seed(identity).bind(Attached(name=name, owner=self.owner, form=derived_form).seeded)) for seed in self.seed.to_list()),
             )
 
 

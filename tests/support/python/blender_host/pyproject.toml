@@ -16,7 +16,7 @@ dependencies = [
     "opentelemetry-api",               # Severity numbers that mark a profile log record a fault
     "psutil",                          # Process-tree termination when a Blender session times out
     "pytest",                          # Fixtures, markers, hooks, and in-Blender test execution
-    "rasm-extension",                  # Extension identity and scoped registration lifecycle
+    "rasm-extension[render]",          # Extension identity, registration lifecycle, and native render fixtures
     "rasm-records",                    # Fault and Outcome types
     "rasm-testing[arrays,bench,ocio]", # Common fixtures and oracles, and the counters the bootstrap reads in measured modes
 ]

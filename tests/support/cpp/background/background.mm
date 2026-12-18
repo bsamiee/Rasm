@@ -22,19 +22,18 @@
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSFileHandle.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSThread.h>
 #import <Foundation/NSUserDefaults.h>
 #include <boost/scope/scope_exit.hpp>
 #include <dispatch/dispatch.h>
-#include <fcntl.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <os/lock.h>
 #include <os/log.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -44,6 +43,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -81,9 +81,10 @@ struct Config {
     NSString* _Nullable bundle;
     NSUserDefaults* suite;
     NSString* alerts;
+    mutable os_unfair_lock logging = OS_UNFAIR_LOCK_INIT;
 };
 
-struct HostBundle {
+struct Host_bundle {
     NSString* _Nullable identifier;
     NSDictionary<NSString*, id>* _Nullable info;
 };
@@ -92,25 +93,25 @@ struct HostBundle {
 
 class Background {
 public:
-    static auto install(std::string_view preferences, std::string_view alerts) -> bool;
+    static auto install(std::string_view preferences, std::string_view alerts, NSString* process, NSString* _Nullable identifier) -> bool;
 
     static auto configuration() noexcept -> std::optional<const Config&> {
         const Config* const current = config.load(std::memory_order_acquire);
         return current != nullptr ? std::optional<const Config&>{*current} : std::nullopt;
     }
 
-    static auto host_bundle() noexcept -> const HostBundle* _Nullable;
+    static auto host_bundle() noexcept -> std::optional<const Host_bundle&>;
 
     static inline constinit thread_local bool license_progress{false};
 
 private:
-    static auto publish_bundle() -> const HostBundle* _Nullable;
-    static auto apply(NSString* domain, NSString* alerts) -> bool;
+    static auto publish_bundle() -> std::optional<const Host_bundle&>;
+    static auto apply(NSString* domain, NSString* alerts, NSString* process, NSString* _Nullable identifier) -> bool;
 
     static inline constinit os_unfair_lock installation = OS_UNFAIR_LOCK_INIT;
     static inline constinit os_unfair_lock bundle_resolution = OS_UNFAIR_LOCK_INIT;
     static inline constinit std::atomic<const Config* _Nullable> config{nullptr};
-    static inline constinit std::atomic<const HostBundle* _Nullable> bundle{nullptr};
+    static inline constinit std::atomic<const Host_bundle* _Nullable> bundle{nullptr};
     static inline constinit thread_local bool resolving_bundle{false};
 };
 
@@ -130,100 +131,103 @@ auto contain(Fallback fallback, Operation&& operation) noexcept -> std::invoke_r
 }
 
 template <std::invocable Operation>
-auto contain(Operation&& operation) noexcept -> void {
+auto contain(
+    Operation&& operation, void (^report)() = ^{
+        os_log_error(OS_LOG_DEFAULT, "Unable to record the refused window");
+    }) noexcept -> void {
     @autoreleasepool {
         try {
             std::invoke(std::forward<Operation>(operation));
         } catch (...) {
-            os_log_error(OS_LOG_DEFAULT, "Unable to record the refused window");
+            report();
         }
     }
 }
 
 // --- [PREFERENCES]
 
-auto Background::host_bundle() noexcept -> const HostBundle* _Nullable {
+auto Background::host_bundle() noexcept -> std::optional<const Host_bundle&> {
     const auto* const cached = bundle.load(std::memory_order_acquire);
-    return cached != nullptr || resolving_bundle ? cached : contain(nullptr, publish_bundle);
+    const auto held = cached != nullptr ? std::optional<const Host_bundle&>{*cached} : std::nullopt;
+    return held || resolving_bundle ? held : contain(std::optional<const Host_bundle&>{}, publish_bundle);
 }
 
-auto Background::publish_bundle() -> const HostBundle* _Nullable {
+auto Background::publish_bundle() -> std::optional<const Host_bundle&> {
     @autoreleasepool {
         resolving_bundle = true;
         const boost::scope::scope_exit resolved{[] noexcept { resolving_bundle = false; }};
         os_unfair_lock_lock(&bundle_resolution);
         const boost::scope::scope_exit unlock{[] noexcept { os_unfair_lock_unlock(&bundle_resolution); }};
         const auto* const cached = bundle.load(std::memory_order_relaxed);
-        const auto publish = [](NSBundle* application) static -> const HostBundle* {
-            const auto* const published = std::make_unique<HostBundle>(HostBundle{.identifier = application.bundleIdentifier, .info = application.infoDictionary}).release();
+        const auto publish = [](NSBundle* application) static -> std::optional<const Host_bundle&> {
+            const auto* const published = std::make_unique<Host_bundle>(Host_bundle{.identifier = application.bundleIdentifier, .info = application.infoDictionary}).release();
             bundle.store(published, std::memory_order_release);
-            return published;
+            return *published;
         };
         NSBundle* const application = cached == nullptr && [NSBundle respondsToSelector:@selector(rhinoApplicationBundle)] ? NSBundle.rhinoApplicationBundle : nil;
-        return application != nil ? publish(application) : cached;
+        return cached != nullptr ? std::optional<const Host_bundle&>{*cached} : application != nil ? publish(application) : std::nullopt;
     }
 }
 
-auto redirected(const Config& cfg, CFStringRef _Nullable app) noexcept -> CFStringRef _Nullable {
+auto preference_domain(CFStringRef _Nullable app, const Config& cfg) noexcept -> std::optional<std::remove_pointer_t<CFStringRef>&> {
     const auto domain = (__bridge CFStringRef)cfg.domain;
-    const auto matches = [app](CFStringRef _Nullable name) { return name != nullptr && CFEqual(app, name) != 0U; };
+    const auto matches = [app](CFStringRef _Nullable name) { return app != nullptr && name != nullptr && CFEqual(app, name) != 0U; };
     const auto matches_rhino = [&] {
-        const auto* const host = Background::host_bundle();
-        return host != nullptr && matches((__bridge CFStringRef)host->identifier);
+        const auto host = Background::host_bundle();
+        return host && matches((__bridge CFStringRef)host->identifier);
     };
     const bool local = app == nullptr || app == kCFPreferencesAnyApplication || matches(domain);
     const bool host = !local && (app == kCFPreferencesCurrentApplication || matches((__bridge CFStringRef)cfg.process) || matches((__bridge CFStringRef)cfg.bundle) || matches_rhino());
-    return host ? domain : app;
+    return host && domain != nullptr ? std::optional<std::remove_pointer_t<CFStringRef>&>{*domain} : std::nullopt;
 }
 
-auto redirected(const Config& cfg, NSString* app) noexcept -> NSString* { return (__bridge NSString*)redirected(cfg, (__bridge CFStringRef)app); }
+auto redirected(const Config& cfg, NSString* app) noexcept -> NSString* {
+    const auto domain = preference_domain((__bridge CFStringRef)app, cfg);
+    return domain ? (__bridge NSString*)&*domain : app;
+}
 
 template <auto Function, std::size_t... Domains>
 constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
     .replacement =
-        [](auto... arguments) {
+        [](auto... arguments) static {
             const auto cfg = Background::configuration();
-            const auto supplied = std::tuple{arguments...};
-            const auto argument = [&]<std::size_t Index>(std::integral_constant<std::size_t, Index>) {
-                const auto value = std::get<Index>(supplied);
-                if constexpr (((Index == Domains) || ...)) {
-                    return cfg ? redirected(*cfg, value) : value;
-                } else {
-                    return value;
-                }
+            const auto invoke = [&] {
+                const auto replace = [&cfg](auto& argument) {
+                    const auto domain = preference_domain(argument, *cfg);
+                    argument = domain ? &*domain : argument;
+                };
+                (replace(arguments...[Domains]), ...);
+                return Function(arguments...);
             };
-            return [&]<std::size_t... Indices>(std::index_sequence<Indices...>) { return Function(argument(std::integral_constant<std::size_t, Indices>{})...); }(
-                std::index_sequence_for<decltype(arguments)...>{});
+            return cfg ? invoke() : Function(arguments...);
         },
     .original = Function
 };
 
 // --- [REFUSALS]
 
-auto appended(NSString* const path, NSData* const record) -> bool {
-    static constinit os_unfair_lock logging = OS_UNFAIR_LOCK_INIT;
-    os_unfair_lock_lock(&logging);
-    const boost::scope::scope_exit unlock{[] noexcept { os_unfair_lock_unlock(&logging); }};
-    const int descriptor = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR);
-    const auto write_all = [&] {
-        const boost::scope::scope_exit close_file{[descriptor] noexcept { static_cast<void>(close(descriptor)); }};
-        const auto append = [descriptor](std::string_view remaining) -> std::optional<std::string_view> {
-            const ssize_t written = write(descriptor, remaining.data(), remaining.size());
-            return written > 0 ? std::optional{remaining.substr(static_cast<std::size_t>(written))} : written < 0 && errno == EINTR ? std::optional{remaining} : std::nullopt;
+auto appended(const Config& cfg, NSData* const record) -> bool {
+    os_unfair_lock_lock(&cfg.logging);
+    const boost::scope::scope_exit unlock{[&cfg] noexcept { os_unfair_lock_unlock(&cfg.logging); }};
+    const char* const filename = cfg.alerts.fileSystemRepresentation;
+    auto fresh = std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>>{std::fopen(filename, "wxe")};
+    const auto save = [filename, record] {
+        auto stream = std::unique_ptr<std::FILE, std::constant_wrapper<std::fclose>>{std::fopen(filename, "ae")};
+        const auto write_record = [&stream, record] {
+            NSFileHandle* const target = [[NSFileHandle alloc] initWithFileDescriptor:fileno(stream.get()) closeOnDealloc:NO];
+            const BOOL written = [target writeData:record error:nil];
+            return std::fclose(stream.release()) == 0 && written;
         };
-        auto remaining = std::optional{std::string_view{static_cast<const char*>(record.bytes), record.length}};
-        while (remaining && !remaining->empty()) {
-            remaining = append(*remaining);
-        }
-        return remaining.has_value();
+        return stream && write_record();
     };
-    return descriptor >= 0 && write_all();
+    const bool available = fresh ? fchmod(fileno(fresh.get()), S_IRUSR | S_IWUSR) == 0 && std::fclose(fresh.release()) == 0 : errno == EEXIST;
+    return available && save();
 }
 
 auto refuse(const Config& cfg, NSString* const line) -> void {
     NSString* const flattened = [[line componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
     NSData* const record = [[flattened stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
-    const bool recorded = record != nil && appended(cfg.alerts, record);
+    const bool recorded = record != nil && appended(cfg, record);
     NSString* const message = recorded ? flattened : [NSString stringWithFormat:@"Could not append refusal to %@: %@", cfg.alerts, flattened];
     os_log_with_type(OS_LOG_DEFAULT, recorded ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR, "%{public}@", message);
 }
@@ -235,7 +239,7 @@ auto refuse_transform(ProcessApplicationTransformState state) noexcept -> OSStat
 
 auto collect_texts(NSView* const view, NSMutableArray<NSString*>* const texts) -> void {
     NSString* const text = [view isKindOfClass:NSTextField.class] ? static_cast<NSTextField*>(view).stringValue : nil;
-    std::ranges::for_each(text.length != 0U ? std::optional{text} : std::nullopt, [texts](NSString* value) { [texts addObject:value]; });
+    [texts addObjectsFromArray:text.length != 0U ? @[ text ] : @[]];
     [view.subviews enumerateObjectsUsingBlock:^(NSView* child, NSUInteger, BOOL*) {
         collect_texts(child, texts);
     }];
@@ -253,26 +257,32 @@ auto refuse_alert(const Config& cfg, NSAlert* const alert) -> void {
     contain([&cfg, alert] { refuse(cfg, [NSString stringWithFormat:@"alert refused: %@ | %@", alert.messageText, alert.informativeText]); });
 }
 
-auto abort_sheet(const Config& cfg, void (^ _Nullable completion)(NSModalResponse)) -> void {
+auto abort_sheet(const Config& cfg, void (^_Nullable completion)(NSModalResponse)) -> void {
     const Config* const active = &cfg;
-    std::ranges::for_each(completion != nil ? std::optional{completion} : std::nullopt, [active](auto callback) {
+    const dispatch_block_t enqueue = ^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            try {
-                callback(NSModalResponseAbort);
-            } catch (...) {
-                contain([active] { refuse(*active, @"sheet cancellation callback failed"); });
-            }
+            contain([completion] { completion(NSModalResponseAbort); },
+                ^{
+                    contain([active] { refuse(*active, @"sheet cancellation callback failed"); });
+                });
         });
-    });
+    };
+    const dispatch_block_t schedule = completion == nil ? ^{} : enqueue;
+    schedule();
 }
 
-auto abort_sheet(const Config& cfg, id sheet, id _Nullable delegate, SEL _Nullable did_end, void* _Nullable context) -> void {
-    void (^ const _Nullable completed)(NSModalResponse) = delegate != nil && did_end != nullptr
-        ? ^(NSModalResponse response) {
-            std::bit_cast<void (*)(id, SEL, id, NSModalResponse, void*)>(&objc_msgSend)(delegate, did_end, sheet, response, context);
-        }
-        : nil;
-    abort_sheet(cfg, completed);
+struct Sheet_delegate {
+    id _Nullable delegate;
+    SEL _Nullable did_end;
+    void* _Nullable context;
+};
+
+auto abort_sheet(const Config& cfg, id sheet, Sheet_delegate reply) -> void {
+    const auto deliver = ^(NSModalResponse response) {
+        std::bit_cast<void (*)(id, SEL, id, NSModalResponse, void*)> (&objc_msgSend)(reply.delegate, reply.did_end, sheet, response, reply.context);
+    };
+    decltype(deliver) absent{};
+    abort_sheet(cfg, reply.delegate != nil && reply.did_end != nullptr ? deliver : absent);
 }
 
 // --- [HOOKS]
@@ -331,8 +341,8 @@ auto extension_tags(NSArray<NSDictionary<NSString*, id>*>* declarations, NSStrin
 }
 
 auto document_class(NSString* type) -> Class {
-    const auto* const host = Background::host_bundle();
-    NSDictionary<NSString*, id>* const info = host != nullptr ? host->info : nil;
+    const auto host = Background::host_bundle();
+    NSDictionary<NSString*, id>* const info = host ? host->info : nil;
     NSArray<NSDictionary<NSString*, id>*>* const rows = info[@"CFBundleDocumentTypes"];
     const auto through_extensions = [type, info, rows] {
         NSArray<NSString*>* const exported = extension_tags(info[@"UTExportedTypeDeclarations"], type);
@@ -341,7 +351,9 @@ auto document_class(NSString* type) -> Class {
             NSArray<NSString*>* const legacy = row[@"CFBundleTypeExtensions"];
             NSArray<NSString*>* const identifiers = row[@"LSItemContentTypes"];
             return identifiers.count == 0U && legacy.count != 0U && [legacy indexOfObjectPassingTest:^BOOL(NSString* candidate, NSUInteger, BOOL*) {
-                return [extensions indexOfObjectPassingTest:^BOOL(NSString* ext, NSUInteger, BOOL*) { return [candidate caseInsensitiveCompare:ext] == NSOrderedSame; }] != NSNotFound;
+                return [extensions indexOfObjectPassingTest:^BOOL(NSString* ext, NSUInteger, BOOL*) {
+                    return [candidate caseInsensitiveCompare:ext] == NSOrderedSame;
+                }] != NSNotFound;
             }] != NSNotFound;
         });
     };
@@ -355,29 +367,32 @@ auto document_class(NSString* type) -> Class {
 
 auto text_of(std::string_view bytes) -> NSString* _Nullable { return bytes.empty() ? nil : [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:NSUTF8StringEncoding]; }
 
-auto Background::install(std::string_view preferences, std::string_view alerts) -> bool {
+auto Background::install(std::string_view preferences, std::string_view alerts, NSString* process, NSString* _Nullable identifier) -> bool {
     NSString* const domain = text_of(preferences);
     NSString* const alerts_path = text_of(alerts);
     const auto activate = [&] {
         os_unfair_lock_lock(&installation);
         const boost::scope::scope_exit unlock{[] noexcept { os_unfair_lock_unlock(&installation); }};
         const auto active = configuration();
-        return active ? [active->domain isEqualToString:domain] && [active->alerts isEqualToString:alerts_path] : apply(domain, alerts_path);
+        return active ? [active->domain isEqualToString:domain] && [active->alerts isEqualToString:alerts_path] : apply(domain, alerts_path, process, identifier);
     };
     return domain != nil && alerts_path != nil && activate();
 }
 
-auto Background::apply(NSString* domain, NSString* alerts) -> bool {
+auto Background::apply(NSString* domain, NSString* alerts, NSString* process, NSString* _Nullable identifier) -> bool {
     const auto order_selector = @selector(orderWindow:relativeTo:);
     const auto order = std::bit_cast<void (*)(NSWindow*, SEL, NSWindowOrderingMode, NSInteger)>(class_getMethodImplementation(NSWindow.class, order_selector));
     const auto hide = [order, order_selector](NSWindow* window) {
-        std::ranges::for_each([window isKindOfClass:MRDocumentWindow.class] ? std::optional{window} : std::nullopt, [&](NSWindow* document) {
-            document.alphaValue = 0;
-            document.ignoresMouseEvents = YES;
-            order(document, order_selector, NSWindowBelow, 0);
-        });
+        const dispatch_block_t suppress = ^{
+            window.alphaValue = 0;
+            window.ignoresMouseEvents = YES;
+            order(window, order_selector, NSWindowBelow, 0);
+        };
+        const dispatch_block_t order_document = [window isKindOfClass:MRDocumentWindow.class] ? suppress : ^{
+        };
+        order_document();
     };
-    const auto refuse_sheet = [](const Config& cfg, NSWindow*, auto, NSWindow* sheet, void (^ _Nullable completion)(NSModalResponse)) {
+    const auto refuse_sheet = [](const Config& cfg, NSWindow*, auto, NSWindow* sheet, void (^_Nullable completion)(NSModalResponse)) {
         refuse_window(cfg, @"sheet", sheet);
         abort_sheet(cfg, completion);
     };
@@ -422,7 +437,7 @@ auto Background::apply(NSString* domain, NSString* alerts) -> bool {
             @selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:),
             [](const Config& cfg, NSApplication*, auto, NSWindow* sheet, NSWindow*, id _Nullable delegate, SEL _Nullable did_end, void* _Nullable context) {
                 refuse_window(cfg, @"sheet", sheet);
-                abort_sheet(cfg, sheet, delegate, did_end, context);
+                abort_sheet(cfg, sheet, {.delegate = delegate, .did_end = did_end, .context = context});
             }),
         hook<NSApplication*, NSModalResponse, NSModalSession>(NSApplication.class,
             @selector(runModalSession:),
@@ -448,7 +463,7 @@ auto Background::apply(NSString* domain, NSString* alerts) -> bool {
             @selector(beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:),
             [](const Config& cfg, NSAlert* alert, auto, NSWindow*, id _Nullable delegate, SEL _Nullable did_end, void* _Nullable context) {
                 refuse_alert(cfg, alert);
-                abort_sheet(cfg, alert, delegate, did_end, context);
+                abort_sheet(cfg, alert, {.delegate = delegate, .did_end = did_end, .context = context});
             }),
         hook<NSDocumentController*, Class, NSString*>(NSDocumentController.class,
             @selector(documentClassForType:),
@@ -459,13 +474,16 @@ auto Background::apply(NSString* domain, NSString* alerts) -> bool {
         hook<NSApplication*, NSApplication* _Nonnull, NSWindow* _Nonnull, NSWindow* _Nullable>(NSApplication.class,
             @selector(_orderFrontModalWindow:relativeToWindow:),
             [](const Config& cfg, NSApplication* app, auto, NSWindow* _Nonnull window, NSWindow* _Nullable) {
-                std::ranges::for_each(Background::license_progress ? std::nullopt : std::optional{window}, [&](NSWindow* refused) { refuse_window(cfg, @"modal session", refused); });
-                return app;
+                const auto refused = [&] {
+                    refuse_window(cfg, @"modal session", window);
+                    return app;
+                };
+                return Background::license_progress ? app : refused();
             }));
     return order != nullptr && std::apply([](const auto&... held) { return ((held.method != nullptr) && ...); }, hooks) && [&] {
         NSUserDefaults* const suite = [[NSUserDefaults alloc] initWithSuiteName:domain];
         return suite != nil && [&] {
-            auto cfg = std::make_unique<Config>(Config{.domain = domain, .process = NSProcessInfo.processInfo.processName, .bundle = NSBundle.mainBundle.bundleIdentifier, .suite = suite, .alerts = alerts});
+            auto cfg = std::make_unique<Config>(Config{.domain = domain, .process = process, .bundle = identifier, .suite = suite, .alerts = alerts});
             auto replacements = std::apply([](const auto&... held) { return std::array{held.prepare(static_cast<Method _Nonnull>(held.method))...}; }, hooks);
             return std::ranges::all_of(replacements, [](const Replacement& held) { return held.implementation != nullptr; }) && [&] {
                 std::ranges::for_each(replacements, &Replacement::install);
@@ -503,10 +521,14 @@ auto Background::apply(NSString* domain, NSString* alerts) -> bool {
     };
 } interposed{};
 
-extern "C" bool background_install(const char* const preferences, const char* const alerts) noexcept {
+extern "C" bool background_install(const char* const preferences_domain, const char* const alert_log_path) noexcept {
     @autoreleasepool {
-        return contain(false, [preferences, alerts] {
-            return preferences != nullptr && alerts != nullptr && Background::install(static_cast<const char* _Nonnull>(preferences), static_cast<const char* _Nonnull>(alerts));
+        return contain(false, [preferences_domain, alert_log_path] {
+            return preferences_domain != nullptr && alert_log_path != nullptr
+                   && Background::install(static_cast<const char* _Nonnull>(preferences_domain),
+                       static_cast<const char* _Nonnull>(alert_log_path),
+                       NSProcessInfo.processInfo.processName,
+                       NSBundle.mainBundle.bundleIdentifier);
         });
     }
 }

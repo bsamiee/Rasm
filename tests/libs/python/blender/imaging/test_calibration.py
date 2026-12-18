@@ -9,6 +9,7 @@ import pytest
 
 from rasm.imaging.color.calibration import Calibration, ChartPlacement, Clipped, converted_colors, PublishedChart, Reversed, Skewed, Wide
 from rasm.imaging.color.processors import converted, REC709_SCENE
+from rasm.imaging.errors import ImagingReason
 from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import Equirectangular, PanoramaView, Rectilinear
 from rasm.records import Reason
@@ -105,7 +106,7 @@ def test_calibration_fit_recovers_exact_matrix_inverts_normalizes_and_refuses_si
     assert settled(fit.normalized((0.0, 0.0, 0.0), (0.5, 0.5, 0.5), ocio_config)) is NOTHING
 
     degenerate = (((1.0, 0.0, 0.0), (0.5, 0.5, 0.5)), ((0.0, 1.0, 0.0), (0.5, 0.5, 0.5)), ((0.0, 0.0, 1.0), (0.5, 0.5, 0.5)))
-    assert len(refused(Calibration.fit(degenerate), Reason.OUTSIDE)) == 1
+    assert len(refused(Calibration.fit(degenerate), ImagingReason.RANK_DEFICIENT)) == 1
 
     with pytest.raises(ValueError, match=r"\("):
         Calibration(color_matrix=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1e-18)))

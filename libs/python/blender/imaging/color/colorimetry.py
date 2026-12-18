@@ -374,7 +374,7 @@ def diagram_extent() -> NDArray[numpy.float64]:
 
 
 def bradford_matrix(source: NDArray[numpy.float64], target: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-    """Returns float64 3×3 Bradford chromatic adaptation matrix mapping `source` white to `target` white, each normalized to `Y = 1`."""
+    """Returns float64 3x3 Bradford chromatic adaptation matrix mapping `source` white to `target` white, each normalized to `Y = 1`."""
     src_cone = M_BFD @ (source / source[1])
     dst_cone = M_BFD @ (target / target[1])
     return numpy.asarray(numpy.linalg.solve(M_BFD, (dst_cone / src_cone)[:, None] * M_BFD), dtype=numpy.float64)
@@ -445,7 +445,7 @@ def rgb_to_ycbcr(rgb: NDArray[numpy.float32 | numpy.float64], weights: tuple[flo
 
 
 def ycbcr_to_rgb_matrix(weights: tuple[float, float] = YCBCR_WEIGHTS_TABLE["BT.709"]) -> NDArray[numpy.float64]:
-    """Returns the exact closed-form 3×3 full-range `YCbCr -> RGB` conversion matrix for `(Kr, Kb)`."""
+    """Returns the exact closed-form 3x3 full-range `YCbCr -> RGB` conversion matrix for `(Kr, Kb)`."""
     kr, kb = weights
     kg = 1.0 - kr - kb
     return numpy.array([[1.0, 0.0, 2.0 * (1.0 - kr)], [1.0, -2.0 * kb * (1.0 - kb) / kg, -2.0 * kr * (1.0 - kr) / kg], [1.0, 2.0 * (1.0 - kb), 0.0]], dtype=numpy.float64)

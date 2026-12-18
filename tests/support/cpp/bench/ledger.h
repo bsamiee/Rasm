@@ -47,16 +47,16 @@ typedef struct bench_site_extent {
 
 // --- [RECORDING] -----------------------------------------------------------------------
 
-void bench_contended(void) BENCH_NOEXCEPT;
+[[gnu::nothrow]] void bench_contended() BENCH_NOEXCEPT;
 
 // --- [READING] -------------------------------------------------------------------------
 
-bool bench_ledger_hooked(void) BENCH_NOEXCEPT;
-void bench_ledger_clear(void) BENCH_NOEXCEPT;
-void bench_ledger_start(void) BENCH_NOEXCEPT;
-void bench_ledger_stop(void) BENCH_NOEXCEPT;
-bench_reading bench_ledger_read(void) BENCH_NOEXCEPT;
-[[nodiscard]] bench_site_extent bench_ledger_copy_sites(bench_site* BENCH_NULLABLE output, size_t capacity) BENCH_NOEXCEPT;
+[[gnu::nothrow]] bool bench_ledger_hooked() BENCH_NOEXCEPT;
+[[gnu::nothrow]] void bench_ledger_clear() BENCH_NOEXCEPT;
+[[gnu::nothrow]] void bench_ledger_start() BENCH_NOEXCEPT;
+[[gnu::nothrow]] void bench_ledger_stop() BENCH_NOEXCEPT;
+[[gnu::nothrow]] bench_reading bench_ledger_read() BENCH_NOEXCEPT;
+[[gnu::nothrow]] bench_site_extent bench_ledger_copy_sites(bench_site* BENCH_NULLABLE output, size_t capacity) BENCH_NOEXCEPT;
 
 #undef BENCH_NULLABLE
 #undef BENCH_NOEXCEPT

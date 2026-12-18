@@ -7,7 +7,7 @@ import enum
 from functools import partial, reduce
 import graphlib
 import inspect
-from types import MappingProxyType, new_class
+from types import MappingProxyType, prepare_class
 from typing import Final, get_args, get_type_hints, Literal, Never, overload, ReadOnly, TypeAliasType, TypedDict
 from uuid import NAMESPACE_URL, uuid5
 import zlib
@@ -18,7 +18,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import numpy
 
-from rasm.records import Fault, Outcome, reached, label
+from rasm.records import Fault, label, Outcome, reached
 
 from ...errors import HostReason
 from ..ids.ids import Handle, holder
@@ -293,13 +293,13 @@ def _hosted(definition: bpy.props._PropertyDeferred, /) -> bpy.props._PropertyDe
     return replaced_keywords(definition, wrapped) if wrapped else definition
 
 
-def hosted_annotations(form: type, /, *, remap: Mapping[type, type] = MappingProxyType({})) -> dict[str, bpy.props._PropertyDeferred]:
+def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({})) -> dict[str, bpy.props._PropertyDeferred]:
     """Returns fresh hosted property definitions for `form`, remapping pointer/collection targets without mutating `form.__annotations__`."""
 
     def rewritten(definition: bpy.props._PropertyDeferred, /) -> bpy.props._PropertyDeferred:
         if definition.function in {bpy.props.PointerProperty, bpy.props.CollectionProperty}:
             target = definition.keywords.get("type")
-            if isinstance(target, type) and target in remap:
+            if isinstance(target, type) and issubclass(target, bpy.types.PropertyGroup) and target in remap:
                 definition = replaced_keywords(definition, {"type": remap[target]})
         return _hosted(definition)
 
@@ -311,11 +311,28 @@ def needs_hosting(form: type, /) -> bool:
     return any((name == "items" or name in _CALLBACK_ARITIES) and callable(callback) for definition in annotated(form).values() for name, callback in definition.keywords.items())
 
 
+def subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:
+    """Builds a native subclass in the form's module with its own RNA annotations.
+
+    Returns:
+        The subclass built by the same metaclass as the declared form.
+
+    Raises:
+        TypeError: The native metaclass did not create a subclass of the form.
+    """
+    bases = (form,)
+    factory, namespace, keywords = prepare_class(name, bases)
+    namespace.update(__module__=form.__module__, __annotations__=dict(annotations))
+    derived = factory(name, bases, namespace, **keywords)
+    if isinstance(derived, type) and issubclass(derived, form):
+        return derived
+    raise TypeError(derived)
+
+
 def rebound[T: Struct](form: type[T], /, **callbacks: Callbacks | Callbacks[T]) -> type[T]:
     """Returns a same-named subclass of form declaring each named property with its callbacks, never mutating `form`."""
     held = annotated(form)
-    derived: type[T] = type(form.__name__, (form,), {"__annotations__": {name: replaced_keywords(held[name], bound) for name, bound in callbacks.items()}})  # ty: ignore[invalid-assignment, unsupported-dynamic-base]
-    return derived
+    return subclass(form, form.__name__, {name: replaced_keywords(held[name], bound) for name, bound in callbacks.items()})
 
 
 def nested(form: type[bpy.types.PropertyGroup]) -> tuple[type[bpy.types.PropertyGroup], ...]:
@@ -400,10 +417,7 @@ def declaring[G: bpy.types.PropertyGroup](
             bound = change.map(partial(_updated, bound)).default_value(bound)
             fresh_annotations[name] = _hosted(bound)
         derived_name = scoped_group_name(identity, group, scope=scope if customized else "")
-        derived = new_class(derived_name, (group,), exec_body=lambda namespace: namespace.update(__annotations__=fresh_annotations))
-        if not issubclass(derived, bpy.types.PropertyGroup):
-            raise TypeError(derived)
-        rebuilt[group] = derived
+        rebuilt[group] = subclass(group, derived_name, fresh_annotations)
 
     derived_form = rebuilt[form]
     if not issubclass(derived_form, form):
@@ -466,5 +480,6 @@ __all__ = [
     "redeclared",
     "replaced_keywords",
     "scoped_group_name",
+    "subclass",
     "titled",
 ]

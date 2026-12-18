@@ -63,8 +63,7 @@ internal static class CameraRows {
         Option<Series> motion = entry.Series.Filter(static series => series.Moves);
         Option<CameraPlayback> preview = room.View.CameraPlayback.Filter(play => play.Entry == entry.Id);
         (Option<Guid> Id, RenderView View) current = (entry.SourceId, entry.View);
-        Option<CameraView> lens = KeyPlanSnapshot.Held(room).Bind(plan => plan.Cameras.Find(camera => camera.Entry == Some(entry.Id)))
-            .Map(static camera => camera.Camera);
+        Option<CameraView> lens = PlannedCamera(room, entry);
         Seq<View> edits = [
             ViewRows.Setting(Word("Camera.Source"), current, room.Queue.Sources, source =>
                 room.Queue.Sources.Contains(source) ? Source(source.View)
@@ -109,6 +108,10 @@ internal static class CameraRows {
             RenderView.Named { View: var name } => DarkroomWords.Write(LocalText.Culture, "Camera.Named", ("name", name)),
             RenderView.Snapshot { State: var name } => DarkroomWords.Write(LocalText.Culture, "Camera.Snapshot", ("name", name)),
         };
+
+    internal static Option<CameraView> PlannedCamera(DarkroomState room, QueuedRender entry)
+        => KeyPlanSnapshot.Held(room).Bind(plan => plan.Cameras.Find(camera => camera.Entry == Some(entry.Id))).Map(static camera => camera.Camera)
+            || room.Picture.LiveCamera.Filter(_ => entry.View is RenderView.Active && entry.Opening.IsNone);
 
     internal static string Projection(CameraView camera)
         => Word(camera.Pose.Lens switch {
@@ -698,7 +701,7 @@ internal static class CameraRows {
     internal static IO<Unit> Seek(RhinoDoc doc, QueuedRender entry, int frame)
         => Navigate(doc, Sought(doc, entry, frame));
 
-    internal static IO<Unit> Navigate(RhinoDoc doc, IO<Unit> move)
+    internal static IO<Unit> Navigate(RhinoDoc doc, IO<Unit> move, bool background = true)
         => IO.lift(() => {
             Navigation state = s_navigation.GetValue(doc, static _ => new());
             Option<Visit> prior = state.Pending;
@@ -717,7 +720,7 @@ internal static class CameraRows {
                 return ignore(next.Ended.TrySetResult());
             }).OnMainThread.Uninterrupted;
             return run.Ensuring(finish);
-        }).Bind(run => Start(doc, "Camera.Frame", run)).OnMainThread;
+        }).Bind(run => background ? Start(doc, "Camera.Frame", run) : run).OnMainThread;
 
     private static IO<Unit> Wait(Option<Visit> visit)
         => visit.Map(held => Session.Waited(token => held.Ended.Task.WaitAsync(token).ToUnit())).IfNone(unitIO);

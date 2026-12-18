@@ -23,7 +23,7 @@ from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import acquired_rows, Acquisitions, Classes, Declaration, Tier
 from ...data.rna.conditions import Condition
 from ...data.rna.descriptors import assign
-from ...data.rna.paths import context_path, rna, rna_definition, Struct, struct_at
+from ...data.rna.paths import context_path, rna, Struct, struct_at
 from ...data.rna.properties import annotated, Callbacks, pointed, replaced_keywords
 from ...errors import HostReason
 from ...settings.attachments import Attached, Attachment
@@ -214,7 +214,7 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
     ) -> Outcome[tuple[builtins.type[bpy.types.UIList], ...]]:
         """Builds the list class once its tier opens and its fields, cells, item members, and drag operator resolve."""
         fixed = collection.descriptor.prop.fixed_type
-        label = option.of_optional(fixed).bind(lambda held: option.of_optional(rna_definition(held).name_property)).map(lambda named: named.identifier)
+        label = option.of_optional(fixed).bind(lambda held: option.of_optional(held.name_property)).map(lambda named: named.identifier)
 
         def fielded(attachment: Attachment[_T_co]) -> Outcome[tuple[RowDraw, ...]]:
             return attachment.bound(identity).bind(

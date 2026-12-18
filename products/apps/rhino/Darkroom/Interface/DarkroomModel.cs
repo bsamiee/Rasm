@@ -155,7 +155,7 @@ internal static class DarkroomModel {
             }).IfNone(Widget.Empty);
 
     private static Widget Prints(DarkroomState state, PictureCache cache)
-        => new(state.Queue.Entries.Filter(entry => entry.Id != state.Picture.SourceId && state.Run.Kept.Exists(id => id == entry.Id))
+        => new(state.Queue.Entries.Filter(entry => entry.Id != state.Picture.SourceId && state.Run.Kept.ContainsKey(entry.Id))
             .Choose(entry =>
                 from print in state.Picture.Prints.Find(entry.Id)
                 from stack in entry.Stack(state.Looks, state.Stack).ToOption()

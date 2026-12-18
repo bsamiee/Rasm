@@ -466,7 +466,7 @@ internal sealed unsafe class DisplayList {
             },
             ReadoutRun.Displacement => new rhino_readout_run { kind = rhino_readout_kind.displacement },
         }) with {
-            unless = Lowered(1d - run.When),
+            unless = Lowered(run.When <= 0d),
             size = run.Size.Map(Lowered).IfNone(default(rhino_scalar)),
             accent = Lowered(run.Accent),
             refused = run is ReadoutRun.Field { Of.Refused.IsSome: true } ? s_whole : Lowered(run.Refused),

@@ -8,6 +8,7 @@ using Xunit;
 
 namespace Rasm.Data.S3.Tests;
 
+[Collection<RustFsFixture>]
 public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     [Fact]
     public async Task RecoveryKeepsAnAlreadyPublishedDestinationAndFinishesTheMissingCopiesInManifestOrder() {

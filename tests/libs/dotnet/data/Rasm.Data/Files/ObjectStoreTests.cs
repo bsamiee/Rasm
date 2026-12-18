@@ -9,6 +9,7 @@ using Xunit;
 
 namespace Rasm.Data.Tests.Files;
 
+[Collection<RustFsFixture>]
 public sealed class ObjectBlobTests(RustFs server) : BlobTests {
     protected override async ValueTask<StoreAddress> AddressAsync() => await server.BucketAsync(TestContext.Current.CancellationToken);
 
@@ -36,6 +37,7 @@ public sealed class ObjectBlobTests(RustFs server) : BlobTests {
     }
 }
 
+[Collection<RustFsFixture>]
 public sealed class ObjectStageTests(RustFs server) : StageTests {
     public static TheoryData<Precondition> UnsupportedConditions
         => [

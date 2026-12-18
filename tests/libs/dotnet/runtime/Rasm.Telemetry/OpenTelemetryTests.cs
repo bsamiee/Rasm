@@ -5,7 +5,6 @@ using Microsoft.Extensions.Configuration;
 using OpenTelemetry;
 using OpenTelemetry.Context.Propagation;
 using OpenTelemetry.Trace;
-using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Telemetry.Tests;
@@ -97,7 +96,7 @@ public sealed class OpenTelemetryTests {
         TextMapPropagator propagator = new CompositeTextMapPropagator([new TraceContextPropagator(), new BaggagePropagator()]);
         try {
             Baggage.Current = Baggage.Create(new Dictionary<string, string>(StringComparer.Ordinal) { ["ambient"] = "kept" });
-            Dictionary<string, string?> empty = new(StringComparer.Ordinal);
+            Dictionary<string, string?> empty = [with(StringComparer.Ordinal)];
 
             Assert.Equal(None, ProcessEnvironment.Read(Some("plot"), Some<IReadOnlyDictionary<string, string?>>(empty), Some(propagator)));
             (Option<ActivityContext> absentParent, string? ambientInside) = ProcessEnvironment.Within(
@@ -133,7 +132,7 @@ public sealed class OpenTelemetryTests {
         TextMapPropagator propagator = new CompositeTextMapPropagator([new TraceContextPropagator(), new BaggagePropagator()]);
         try {
             Baggage.Current = Baggage.Create(new Dictionary<string, string>(StringComparer.Ordinal) { ["outer"] = "root" });
-            Dictionary<string, string?> carrier = new(StringComparer.Ordinal);
+            Dictionary<string, string?> carrier = [with(StringComparer.Ordinal)];
             ActivityContext sourceContext = new(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
             Baggage sourceBaggage = Baggage.Create(new Dictionary<string, string>(StringComparer.Ordinal) { ["worker"] = "tile" });
             _ = ProcessEnvironment.Inject(carrier, Some("plot"), new PropagationContext(sourceContext, sourceBaggage), Some(propagator));
@@ -145,7 +144,7 @@ public sealed class OpenTelemetryTests {
                     return (parent, Baggage.Current.GetBaggage("worker"));
                 }),
                 Some<IReadOnlyDictionary<string, string?>>(carrier),
-                Some(propagator)).RequireSuccessAsync();
+                Some(propagator)).RunAsync(TestContext.Current.CancellationToken);
 
             Assert.Equal(Some(sourceContext.SpanId), observedParent.Map(static context => context.SpanId));
             Assert.Equal("tile", observedWorker);
@@ -210,7 +209,7 @@ public sealed class OpenTelemetryTests {
             ["OTEL_PROPAGATORS"] = "baggage",
             ["OTEL_TRACES_EXPORTER"] = "local",
         };
-        SignalExporter local = new("local", Traces: static tracing => tracing.SetSampler(new AlwaysOnSampler()));
+        SignalExporter local = new("local", Traces: Some<Action<TracerProviderBuilder>>(static tracing => tracing.SetSampler(new AlwaysOnSampler())));
 
         ExportPlan plan = Exporters.Plan(settings, local);
         using OpenTelemetrySdk sdk = OpenTelemetrySdk.Create(builder => builder.Apply(plan));

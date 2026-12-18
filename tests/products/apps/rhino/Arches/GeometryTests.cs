@@ -232,6 +232,7 @@ public sealed class GeometryTests {
     public async Task PullingDepthThroughTheFaceMovesTheWholeRingToTheOtherSide() {
         ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d) }, [], 0.1);
         Arch moved = ArchGuides.Depth.Written(state, -0.35).ThrowIfFail().Arch;
+        Assert.Equal(state.Arch.Span, moved.Span);
         using GeometryBase solid = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, moved));
         BoundingBox box = solid.GetBoundingBox(accurate: true);
         RhinoHost.PointsClose(new(-6d, 0d, 0d), box.Min, ModelGrid.Model.Absolute);

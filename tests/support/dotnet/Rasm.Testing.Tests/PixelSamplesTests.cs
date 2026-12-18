@@ -57,7 +57,7 @@ public sealed class PixelSamplesTests {
 
     [Fact]
     public void FillRejectsAnExtentWhoseRgbaChannelsCannotFitInASpan()
-        => Assert.Throws<OverflowException>(() => _ = PixelSamples.Fill(int.MaxValue / 4 + 1, 1, Vector4.One));
+        => Assert.Throws<OverflowException>(static () => _ = PixelSamples.Fill(int.MaxValue / 4 + 1, 1, Vector4.One));
 
     [Fact]
     public void BorrowedSamplesReadTheSourceSliceAtFillTimeAndPermitOverlap() {

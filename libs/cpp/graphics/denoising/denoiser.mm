@@ -107,6 +107,7 @@ struct Filter_spec {
     const char* name;
     const char* primary;
     std::size_t slots;
+    metal_denoise_kind kind;
 };
 
 struct Filter_setting {
@@ -296,16 +297,16 @@ auto request_of(const metal_denoise_request& request, id<MTLDevice> device) -> s
     });
 }
 
-constexpr auto spec_of(const Settings& settings) noexcept -> Filter_spec {
+constexpr auto spec_of(const Settings& settings) -> Filter_spec {
     return settings.mode.visit(Overloaded{
-        [](const Beauty_mode&) static noexcept { return Filter_spec{.name = "RT", .primary = "color", .slots = 4U}; },
-        [](const Lightmap_mode&) static noexcept { return Filter_spec{.name = "RTLightmap", .primary = "color", .slots = 2U}; },
-        [](const Albedo_mode&) static noexcept { return Filter_spec{.name = "RT", .primary = "albedo", .slots = 2U}; },
-        [](const Normal_mode&) static noexcept { return Filter_spec{.name = "RT", .primary = "normal", .slots = 2U}; }
+        [](const Beauty_mode&) static noexcept { return Filter_spec{.name = "RT", .primary = "color", .slots = 4U, .kind = metal_denoise_kind_beauty}; },
+        [](const Lightmap_mode&) static noexcept { return Filter_spec{.name = "RTLightmap", .primary = "color", .slots = 2U, .kind = metal_denoise_kind_lightmap}; },
+        [](const Albedo_mode&) static noexcept { return Filter_spec{.name = "RT", .primary = "albedo", .slots = 2U, .kind = metal_denoise_kind_albedo}; },
+        [](const Normal_mode&) static noexcept { return Filter_spec{.name = "RT", .primary = "normal", .slots = 2U, .kind = metal_denoise_kind_normal}; }
     });
 }
 
-auto filter_settings(const Settings& settings, const std::optional<Settings>& previous) noexcept -> std::array<std::optional<Filter_setting>, 6U> {
+auto filter_settings(const Settings& settings, const std::optional<Settings>& previous) -> std::array<std::optional<Filter_setting>, 6U> {
     const auto when = [](bool active, const char* name, auto value) static noexcept -> std::optional<Filter_setting> {
         return active ? std::optional{Filter_setting{.name = name, .value = value}} : std::nullopt;
     };
@@ -343,7 +344,7 @@ auto synchronize(metal_denoiser& denoiser) -> std::expected<void, Failure> {
 
 auto execute(metal_denoiser& denoiser, const Request& request) -> std::expected<void, Failure> {
     const Filter_spec spec = spec_of(request.settings);
-    Lane& lane = denoiser.filters[request.settings.mode.index()];
+    Lane& lane = denoiser.filters[std::to_underlying(spec.kind)];
     const auto open_filter = [&] -> std::expected<void, Failure> {
         lane.filter = denoiser.device.newFilter(spec.name);
         return checked(denoiser.device).and_then([&] -> std::expected<void, Failure> {

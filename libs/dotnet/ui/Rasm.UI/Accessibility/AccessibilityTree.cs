@@ -149,12 +149,12 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
         => root.Visible ? toSeq(SuperEnumerable.TraverseDepthFirst(root, static node => node.Children.Filter(static child => child.Visible))) : [];
 
     internal Trampoline<Seq<AccessibilityNode>> Projected(Seq<LayoutNode> layouts, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner,
-        bool absorbed, Accessible inherited, Seq<AccessibilityNode> projected = default)
+        bool absorbed, Accessible inherited, HashSet<string> superseded = default, Seq<AccessibilityNode> projected = default)
         => Trampoline.More(() => layouts.Head.Match(
             Some: layout => !layout.Visible
-                ? Projected(layouts.Tail, owner, absorbed, inherited, projected)
-                : Described(layout, owner, absorbed, inherited)
-                    .Bind(described => Projected(layouts.Tail, owner, absorbed, inherited, projected + described)),
+                ? Projected(layouts.Tail, owner, absorbed, inherited, superseded, projected)
+                : Described(layout, owner, absorbed, inherited, superseded)
+                    .Bind(described => Projected(layouts.Tail, owner, absorbed, inherited, superseded, projected + described)),
             None: () => Trampoline.Pure(projected)));
 
     private (Key Key, Accessible Spoken, Seq<Act> Acts) Labeled(LayoutNode layout, bool absorbed) {
@@ -222,7 +222,8 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
     private static Option<string> Contents(LayoutNode layout)
         => Accessible.Joined(Visible(layout).Choose(static node => node.TextNode.Filter(static text => !Masked(text)).Map(static text => text.Written.Content)));
 
-    private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner, bool absorbed, Accessible inherited) {
+    private Trampoline<Seq<AccessibilityNode>> Described(LayoutNode layout, Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owner,
+        bool absorbed, Accessible inherited, HashSet<string> superseded) {
         Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> here = Hits.PartAt(layout.Path).Map(static held => (Owner: held, Offers: held.Part.Offers(held.Layout)));
         Option<(PartOwner Owner, HashSet<Seq<Key>> Offers)> owning = here || owner;
         (Key key, Accessible accessible, Seq<Act> acts) = Labeled(layout, absorbed || here.IsSome);
@@ -230,6 +231,10 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
         Option<(Key Key, Option<string> Text)> caption = (accessible.LabelledBy || inherited.LabelledBy)
             .Bind(label => Caption(Labels.Paths, layout.Path, label)).Filter(path => path != layout.Path).Bind(Tree.Index.Find)
             .Map(static held => (Key: (Key)new Key.Path(held.Path), Text: Contents(held)));
+        Option<string> replacement = caption.Bind(static held => held.Text);
+        HashSet<string> replaced = (accessible.Label || inherited.Label)
+            .Filter(label => replacement.Exists(text => !string.Equals(text, label, StringComparison.Ordinal)))
+            .Map(superseded.TryAdd).IfNone(superseded);
         bool covered = here.IsSome || accessible.Role.Map(static role => role.NamedByContents).IfNone(absorbed);
         return from nested in Projected(layout.Children, owning, covered, accessible.Role
                    .Map(static _ => Accessible.Derived)
@@ -238,7 +243,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                        Help = accessible.Help,
                        Shortcut = accessible.Shortcut,
                        LabelledBy = accessible.LabelledBy,
-                   }).Combine(inherited)))
+                   }).Combine(inherited)), replaced)
                let children = (nested + layout.TextNode.Map(text => toSeq(text.Typeset.Parts.Keys).Choose(head =>
                    from owner in Hits.PartAt(layout.Path.Add(new Key.Position((uint)head)))
                    let span = text.Written.Spans[head]
@@ -255,13 +260,14 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                        []) { Path = owner.Path, Clip = Some(Tree.Visible(owner.Path).IfNone(SKRect.Empty)) })).IfNone([])).Strict()
                select (from role in accessible.Role
                        from frame in Tree.Frame(layout.Path)
+                       let named = accessible
+                           .Combine(Accessible.Derived with { Label = role.NamedByContents && !(role == AccessRole.Text && accessible.Value.IsSome) ? Contents(layout) : None })
+                           .Combine(inherited)
                        select Seq(new AccessibilityNode(
                            key,
                            role,
-                           (Accessible.Derived with { Label = caption.Bind(static held => held.Text) })
-                               .Combine(accessible)
-                               .Combine(Accessible.Derived with { Label = role.NamedByContents && !(role == AccessRole.Text && accessible.Value.IsSome) ? Contents(layout) : None })
-                               .Combine(inherited) with {
+                           named with {
+                               Label = replacement || named.Label.Filter(label => !superseded.Contains(label)),
                                LabelledBy = caption.Map(static held => held.Key),
                                Value = accessible.Value.Map(value => value is AccessValue.Ranged ranged
                                    ? ranged with {

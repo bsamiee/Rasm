@@ -1,3 +1,4 @@
+using System.Globalization;
 using SkiaSharp;
 using Xunit.Sdk;
 
@@ -5,7 +6,8 @@ namespace Rasm.Testing;
 
 internal static class Snapshots {
     public static SKSurface Raster(SKImageInfo info)
-        => SKSurface.Create(info) ?? throw FailException.ForFailure($"{nameof(SKSurface)}.{nameof(SKSurface.Create)} refused a {info.Width}×{info.Height} {info.ColorType}/{info.AlphaType} raster");
+        => SKSurface.Create(info) ?? throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture,
+            $"{nameof(SKSurface)}.{nameof(SKSurface.Create)} refused a {info.Width}×{info.Height} {info.ColorType}/{info.AlphaType} raster"));
 
     public static SKImage Draw(SKImageInfo info, Action<SKCanvas> draw) {
         using SKSurface surface = Raster(info);

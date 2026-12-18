@@ -38,8 +38,7 @@ public class DisplayListBenchmarks {
     private WidgetPeer<BaySpan>? _peer;
     private ShownWidget? _shown;
     private Store<BaySpan>? _store;
-    private double[] _poseA = [];
-    private double[] _poseB = [];
+    private double _initialOffset;
     private BoundingBox _boundsA;
     private BoundingBox _boundsB;
     private bool _toSecond;
@@ -56,10 +55,8 @@ public class DisplayListBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         ImmutableArray<double> initialOffsets = new DeterministicLcg(352u).Generate(Grips, static (rng, _) => rng.NextRange(1d, 2.5d)).Items;
-        _poseA = [.. initialOffsets];
-        _poseB = [.. initialOffsets];
-        _poseB[0] = _poseA[0] + DragShift;
-        BaySpan initial = new(toSeq(_poseA).Map(static offset => new BaySlot(offset)).Strict());
+        _initialOffset = initialOffsets[0];
+        BaySpan initial = new(toSeq(initialOffsets).Map(static offset => new BaySlot(offset)).Strict());
         _scope = RhinoBenchHost.OpenSession(Cancellation,
             DisplayBenchHarness.InDocument(document =>
                 from source in IO.lift(() => StateSource.Held(initial))
@@ -84,9 +81,9 @@ public class DisplayListBenchmarks {
                 (_peer, _shown, _store) = prepared;
                 _toSecond = true;
                 _ = Drag(cancellation);
-                _boundsB = CurrentBounds(_poseB[0], cancellation);
+                _boundsB = CurrentBounds(_initialOffset + DragShift, cancellation);
                 _ = Drag(cancellation);
-                _boundsA = CurrentBounds(_poseA[0], cancellation);
+                _boundsA = CurrentBounds(_initialOffset, cancellation);
                 DigestValidator.Require(nameof(Drag), _boundsA.IsValid && _boundsB.IsValid
                     && double.Abs(_boundsB.Max.Y - _boundsA.Max.Y - DragShift) <= 1e-3d);
             }).Scope;
@@ -96,7 +93,7 @@ public class DisplayListBenchmarks {
     public Unit Drag() => Drag(Cancellation);
 
     private Unit Drag(CancellationToken cancellation) {
-        double value = _toSecond ? _poseB[0] : _poseA[0];
+        double value = _toSecond ? _initialOffset + DragShift : _initialOffset;
         _toSecond = !_toSecond;
         WidgetPeer<BaySpan> peer = DigestValidator.Required(_peer);
         unsafe {
@@ -144,7 +141,7 @@ public class DisplayListBenchmarks {
     }
 
     private void ValidateCurrent(CancellationToken cancellation) {
-        (double expectedOffset, BoundingBox expectedBounds) = _toSecond ? (_poseA[0], _boundsA) : (_poseB[0], _boundsB);
+        (double expectedOffset, BoundingBox expectedBounds) = _toSecond ? (_initialOffset, _boundsA) : (_initialOffset + DragShift, _boundsB);
         BoundingBox actual = CurrentBounds(expectedOffset, cancellation);
         DigestValidator.Require(nameof(Drag), actual.IsValid
             && actual.Min.DistanceTo(expectedBounds.Min) <= 1e-3d

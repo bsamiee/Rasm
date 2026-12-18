@@ -76,35 +76,23 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
                 .Map(IO.pure));
     }
 
-    protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan) {
-        Fin<(SqlAccess Access, IsolationLevel Isolation)> entered = Fault
-            .Unless(ambient.IsNone, DataReason.Invalid, (Engine: GetType(), Scope: scope, Ambient: AmbientScope))
-            .Bind(Fin<(SqlAccess Access, IsolationLevel Isolation)> (_) => scope switch {
-                Scope.ReadTransaction { Isolation: var isolation } => (SqlAccess.Read, isolation),
-                Scope.WriteTransaction { Isolation: var isolation } => (SqlAccess.Write, isolation),
-                Scope.Batch => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Scope: scope)),
-            });
-        return IO.lift(entered).Bind(Run).MapFail(Faulted);
-
-        IO<TResult> Run((SqlAccess Access, IsolationLevel Isolation) held) => Opened(held.Access, Some(held.Isolation), Execute);
-
-        IO<TResult> Execute(DataConnection db)
-            => from at in Now
-               from stage in IO.lift(() => plan(Joined(IO.pure(at), db, scope)))
-               from read in stage
-               from result in read
-               select result;
-    }
+    protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
+        => IO.lift(Entered(scope, scoped => IO.lift(() => plan(scoped)).Flatten().Flatten())).Flatten();
 
     protected internal override Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work)
-        => Fault
-            .Unless(ambient.IsNone, DataReason.Invalid, (Engine: GetType(), Scope: AmbientScope))
-            .Map(_ => Opened(
-                    SqlAccess.Write,
-                    Some(isolation),
-                    db => Now.Bind(at => work(Joined(IO.pure(at), db, new Scope.WriteTransaction(isolation)))))
-                .MapFail(Faulted)
-                .Map(IO.pure));
+        => Entered(new Scope.WriteTransaction(isolation), work).Map(static transaction => transaction.Map(IO.pure));
+
+    private Fin<IO<TResult>> Entered<TResult>(Scope scope, Func<StoreInterpreter, IO<TResult>> work) {
+        return Fault.Unless(ambient.IsNone, DataReason.Invalid, (Engine: GetType(), Scope: scope, Ambient: AmbientScope))
+            .Bind(Fin<IO<TResult>> (_) => scope switch {
+                Scope.ReadTransaction { Isolation: var isolation } => Open(SqlAccess.Read, isolation),
+                Scope.WriteTransaction { Isolation: var isolation } => Open(SqlAccess.Write, isolation),
+                Scope.Batch => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Scope: scope)),
+            });
+
+        IO<TResult> Open(SqlAccess access, IsolationLevel isolation)
+            => Opened(access, Some(isolation), db => Now.Bind(at => work(Joined(IO.pure(at), db, scope)))).MapFail(Faulted);
+    }
 
     protected internal override Fin<IO<IO<TResult>>> RunSavepoint<TResult>(Func<StoreInterpreter, IO<TResult>> work)
         => ambient.Filter(static held => held.Scope is Scope.WriteTransaction)

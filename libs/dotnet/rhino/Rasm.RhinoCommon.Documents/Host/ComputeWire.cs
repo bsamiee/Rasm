@@ -24,28 +24,30 @@ internal enum ScriptFault {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record TreeWire(string ParamName, Dictionary<GrasshopperPath, GrasshopperItem?[]> InnerTree) {
+internal sealed record TreeWire(
+    [property: JsonPropertyName(nameof(TreeWire.ParamName))] string ParamName,
+    [property: JsonPropertyName(nameof(TreeWire.InnerTree))] Dictionary<GrasshopperPath, GrasshopperItem?[]> InnerTree) {
     public static TreeWire Of(string name, GrasshopperTree<GrasshopperItem> tree)
         => new(name, tree.Branches.AsEnumerable().ToDictionary(static branch => branch.Key, static branch => branch.Value.Map(static slot => slot.ValueUnsafe()).ToArray()));
 
     public Fin<(string Name, GrasshopperTree<GrasshopperItem> Tree)> Decoded
-        => GrasshopperTree<GrasshopperItem>.OfBranches(toSeq(InnerTree).Map(static branch => (branch.Key, toSeq(branch.Value).Map(static slot => Optional(slot)))))
+        => GrasshopperTree.OfBranches<GrasshopperItem>(toSeq(InnerTree).Map(static branch => (branch.Key, toSeq(branch.Value).Map(static slot => Optional(slot)))))
             .Map(tree => (ParamName, tree));
 }
 
-internal sealed record NativeWire(string Data);
+internal sealed record NativeWire([property: JsonPropertyName(nameof(NativeWire.Data))] string? Data = null);
 
 internal sealed record SolveWire(
-    double? AbsoluteTolerance = null,
-    double? AngleTolerance = null,
-    string? ModelUnits = null,
-    int? DataVersion = null,
-    GrasshopperDataFormat? DataFormat = null,
+    [property: JsonPropertyName("absolutetolerance")] double? AbsoluteTolerance = null,
+    [property: JsonPropertyName("angletolerance")] double? AngleTolerance = null,
+    [property: JsonPropertyName("modelunits")] string? ModelUnits = null,
+    [property: JsonPropertyName("dataversion")] int? DataVersion = null,
+    [property: JsonPropertyName("dataformat")] GrasshopperDataFormat? DataFormat = null,
     string? Algo = null,
     string? Pointer = null,
-    string? FileName = null,
-    bool? CacheSolve = null,
-    int? RecursionLevel = null,
+    [property: JsonPropertyName("filename")] string? FileName = null,
+    [property: JsonPropertyName("cachesolve")] bool? CacheSolve = null,
+    [property: JsonPropertyName("recursionlevel")] int? RecursionLevel = null,
     TreeWire[]? Values = null,
     [property: JsonPropertyName("values-grasshopper")] NativeWire? Native = null,
     string[]? Warnings = null,
@@ -63,21 +65,22 @@ internal sealed record SolveWire(
             AngleTolerance = request.Context.AngleToleranceDegrees,
             ModelUnits = request.Context.Units.ToString(),
             DataVersion = request.Context.DataVersion.ToNullable(),
-            DataFormat = request.Context.DataFormat.ToNullable(),
+            DataFormat = request.Format.ToNullable(),
             CacheSolve = request.Context.CacheSolve.ToNullable(),
             RecursionLevel = request.Context.RecursionLevel.ToNullable(),
             Values = [.. request.Inputs.AsEnumerable().Select(static input => TreeWire.Of(input.Key, input.Value))],
             Native = request.NativeInputs.Map(static archive => new NativeWire(archive.ToBase64())).ValueUnsafe(),
         };
 
-    public Fin<DefinitionSolveResult> Decoded(Option<ComputeTimings> timings)
+    public Fin<DefinitionSolveResult> Decoded(SolveContext requested, Option<ComputeTimings> timings)
         => (Calls.Each(toSeq(Values ?? []), static (tree, _) => tree.Decoded).Bind(static trees => Conversions.Unique(trees, static tree => tree.Name, StringComparer.Ordinal)),
-                Optional(Native).Traverse(static native => GrasshopperArchive.FromBase64(native.Data)).As())
+                Conversions.Present(Native?.Data).Traverse(GrasshopperArchive.FromBase64).As())
             .Apply((trees, native) => new DefinitionSolveResult(
                 toMap(trees),
                 native,
                 Conversions.Present(Pointer),
                 Conversions.Present(ModelUnits).Bind(static units => Enum.TryParse(units, ignoreCase: true, out UnitSystem parsed) && Enum.IsDefined(parsed) ? Some(parsed) : None),
+                requested,
                 Optional(DataFormat).Bind(static format => Conversions.Known(format).ToOption()),
                 toSeq(Warnings ?? []),
                 toSeq(Errors ?? []),
@@ -156,7 +159,7 @@ internal sealed record ScriptWire(string Language, string Script, Dictionary<str
         => new(
             request.Language.Key,
             request.Script,
-            request.Inputs.IsEmpty ? null : request.Inputs.AsEnumerable().ToDictionary(static input => input.Key, static input => input.Value),
+            request.Inputs.IsEmpty ? null : request.Inputs.AsEnumerable().ToDictionary(static input => input.Key, static input => input.Value, StringComparer.Ordinal),
             request.Outputs.IsEmpty ? null : [.. request.Outputs],
             request.DataVersion.ToNullable());
 }
@@ -165,10 +168,10 @@ internal sealed record ScriptReplyWire(Dictionary<string, JsonElement>? Outputs 
     public ScriptEvaluationResult Decoded(ScriptLanguage language)
         => new(
             language,
-            toMap((Outputs ?? []).Select(static output => (output.Key, output.Value))),
-            Stdout ?? string.Empty,
-            Stderr ?? string.Empty,
-            Optional(ElapsedMs).Filter(double.IsFinite).Map(static span => NodaTime.Duration.FromMilliseconds(span)).IfNone(NodaTime.Duration.Zero));
+            toMap(Outputs?.Select(static output => (output.Key, output.Value)) ?? []),
+            Optional(Stdout),
+            Optional(Stderr),
+            Optional(ElapsedMs).Filter(static span => span is >= 0d and < double.PositiveInfinity).Map(static span => NodaTime.Duration.FromMilliseconds(span)));
 }
 
 internal sealed record ScriptFaultWire(
@@ -180,7 +183,7 @@ internal sealed record ScriptFaultWire(
             ScriptFault.ScriptRuntimeUnavailable => Fault.Of(RhinoReason.Unavailable, (language, Message)),
             ScriptFault.ScriptRuntimeBindingError => Fault.Of(RhinoReason.Failed, (language, Message)),
             ScriptFault.ScriptError => Fault.Of(RhinoReason.Raised, new ScriptFailure(
-                Conversions.Present(Type), Message ?? string.Empty, Conversions.Present(Traceback), Stdout ?? string.Empty, Stderr ?? string.Empty)),
+                Conversions.Present(Type), Conversions.Present(Message), Conversions.Present(Traceback), Optional(Stdout), Optional(Stderr))),
         };
 }
 

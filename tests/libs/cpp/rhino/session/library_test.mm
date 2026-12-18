@@ -28,7 +28,7 @@ TEST_CASE("Refusing a session clears the incoming pointer without consuming the 
 
 TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore the pending command only when the last owner leaves", "[rhino][session]") {
     REQUIRE(ready());
-    auto* history = RhinoHistoryManager(document());
+    auto* const history = RhinoHistoryManager(&*document());
     REQUIRE(history != nullptr);
     const auto depth = history->RecordSettingStackCount();
     const auto pending = history->RecordNextCommand();
@@ -63,10 +63,10 @@ TEST_CASE("A stale or off-thread release cannot retire the replacement display r
     REQUIRE(library.opened == rhino_status_done);
     rhino_display_list list{};
     list.scale = 1.0;
-    const auto old = test::Display_list_registration::add(library.ownership.get(), list);
+    const auto old = test::Display_list_registration::add(library.ownership, list);
     REQUIRE(old.has_value());
     REQUIRE(rhino_release(library.ownership.get(), old->handle()) == rhino_status_done);
-    const auto replacement = test::Display_list_registration::add(library.ownership.get(), list);
+    const auto replacement = test::Display_list_registration::add(library.ownership, list);
     REQUIRE(replacement.has_value());
     CHECK(rhino_release(library.ownership.get(), old->handle()) == rhino_status_missing);
     CHECK(test::off_main_thread([&] { return rhino_release(library.ownership.get(), replacement->handle()); }) == rhino_status_declined);
@@ -83,14 +83,14 @@ TEST_CASE("Reopening a product leaves its closed session and registrations retir
     auto* const closed = first.ownership.get();
     rhino_display_list list{};
     list.scale = 1.0;
-    const auto retired = test::Display_list_registration::add(closed, list);
+    const auto retired = test::Display_list_registration::add(first.ownership, list);
     REQUIRE(retired.has_value());
     first.ownership.reset();
     CHECK(retired->await_release() == 1U);
 
     test::Library_session reopened{.product = first.product};
     REQUIRE(reopened.opened == rhino_status_done);
-    const auto current = test::Display_list_registration::add(reopened.ownership.get(), list);
+    const auto current = test::Display_list_registration::add(reopened.ownership, list);
     REQUIRE(current.has_value());
     CHECK(rhino_release(closed, current->handle()) == rhino_status_missing);
     CHECK(rhino_release(reopened.ownership.get(), retired->handle()) == rhino_status_mismatched);

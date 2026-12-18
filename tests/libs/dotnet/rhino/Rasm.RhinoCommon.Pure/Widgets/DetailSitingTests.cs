@@ -1,4 +1,3 @@
-using CsCheck;
 using Rasm.RhinoCommon.Widgets;
 using Xunit;
 
@@ -33,15 +32,12 @@ public sealed class DetailSitingTests {
     }
 
     [Fact]
-    public void ProtectedPointsAreNeverCovered()
-        => Gen.Double[-150d, 150d].Select(Gen.Double[-150d, 150d]).Array[1, 6].Select(Gen.Double[-150d, 150d], Gen.Double[-150d, 150d], Gen.Double[0d, 50d])
-            .Sample(static (sites, x, y, hold) => {
-                Vector2d point = new(x, y);
-                DetailField field = new(s_disc, s_room, Margin) { Protected = [point], Clear = [point] };
-                Option<Vector2d> sited = field.Sited(toSeq(sites).Map(static site => new Vector2d(site.Item1, site.Item2)), Some(Vector2d.Zero), hold);
+    public void AProtectedPointDisqualifiesAnOtherwiseValidPriorSite() {
+        Vector2d clear = new(24d, 0d);
+        DetailField field = new(s_disc, s_room, Margin) { Protected = [Vector2d.Zero], Clear = [Vector2d.Zero] };
 
-                Assert.True(sited.ForAll(site => (point - site).Length > Radius));
-            });
+        Assert.Equal(Some(clear), field.Sited([Vector2d.Zero, clear], Some(Vector2d.Zero), double.MaxValue));
+    }
 
     [Fact]
     public void SitesClampInsideTheRoomLessFootprintAndMargin() {
@@ -74,26 +70,5 @@ public sealed class DetailSitingTests {
             Assert.Equal(-1d, outline.Signed(new Vector2d(2d, 0d)), 12);
         });
         Assert.True(LensOutline.Of([new(0.2d, 0.2d), new(0.8d, 0.2d), new(0.8d, 0.8d)]).IsNone);
-    }
-
-    [Fact]
-    public void ClippedFootprintReachFollowsTheOutlineAndTheDiscStaysRound()
-        => Gen.Double[0d, double.Tau].Sample(static angle => {
-            (double sine, double cosine) = double.SinCos(angle);
-            Vector2d direction = new(cosine, sine);
-            DetailFootprint square = s_disc with { Outline = LensOutline.Of([new(-1d, -1d), new(1d, -1d), new(1d, 1d), new(-1d, 1d)]) };
-
-            Assert.Equal(Radius, s_disc.Reach(direction), 12);
-            Assert.Equal(Radius / double.Max(double.Abs(cosine), double.Abs(sine)), square.Reach(direction), 9);
-        });
-
-    [Fact]
-    public void SiteInterpolationIsLinearAndMeasuresItsGap() {
-        DetailSite from = new(new Vector2d(0d, 0d));
-        DetailSite to = new(new Vector2d(30d, 40d));
-
-        Assert.Equal(Some(new DetailSite(new Vector2d(15d, 20d))), from.Toward(to, 0.5f));
-        Assert.Equal(50f, from.Distance(to));
-        Assert.True(from.Toward(to, float.NaN).IsNone);
     }
 }

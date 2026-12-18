@@ -2,39 +2,32 @@
 
 #include <boost/scope/scope_exit.hpp>
 
-#include <cstddef>
-#include <format>
-#include <mutex>
-#include <stdexcept>
+#include <expected>
 
 namespace test {
 
-extern "C" auto TL_Begin() -> int;
-extern "C" auto TL_End() -> int;
+extern "C" [[gnu::nothrow]] auto TL_Begin() noexcept -> int;
+extern "C" [[gnu::nothrow]] auto TL_End() noexcept -> int;
 
-class [[nodiscard]] Geometry_kernel {
-public:
-    Geometry_kernel() = default;
-
-private:
-    static inline constinit std::mutex lifecycle_;
-    static inline constinit std::size_t owners_{};
-
+class Geometry_kernel {
     struct Release {
         static auto operator()() noexcept -> void {
-            const std::lock_guard lock{lifecycle_};
-            if (--owners_ == 0 && TL_End() != 0) {
-                __builtin_verbose_trap("Rhino geometry kernel", "TL_End failed");
-            }
+            const int status = TL_End();
+            status == 0 ? void() : __builtin_verbose_trap("Rhino geometry kernel", "TL_End failed");
         }
     };
 
-    boost::scope::scope_exit<Release> ownership_ = [] static {
-        const std::lock_guard lock{lifecycle_};
-        const auto status = owners_ == 0 ? TL_Begin() : 0;
-        owners_ = status == 0 ? owners_ + 1 : throw std::runtime_error{std::format("TL_Begin returned {}", status)};
-        return boost::scope::scope_exit{Release{}};
-    }();
+    explicit Geometry_kernel(Release release) noexcept
+        : ownership_{release} {}
+
+public:
+    static auto open() -> std::expected<Geometry_kernel, int> {
+        const int status = TL_Begin();
+        return status == 0 ? std::expected<Geometry_kernel, int>{Geometry_kernel{Release{}}} : std::unexpected{status};
+    }
+
+private:
+    boost::scope::scope_exit<Release> ownership_;
 };
 
 }

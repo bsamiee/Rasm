@@ -345,9 +345,11 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
 
     /// <summary>Copies encoded texels into a shared 2D color texture.</summary>
     /// <remarks>The span starts at the lowest address. A negative stride puts the first image row at the end of the span's strided rows.</remarks>
-    public unsafe Fin<TextureLease> Leased(TextureShape shape, ReadOnlySpan<byte> bytes, int bytesPerRow) {
-        fixed (byte* start = bytes)
-            return Leased(shape, (nint)start, bytes.Length, bytesPerRow);
+    public Fin<TextureLease> Leased(TextureShape shape, ReadOnlySpan<byte> bytes, int bytesPerRow) {
+        unsafe {
+            fixed (byte* start = bytes)
+                return Leased(shape, (nint)start, bytes.Length, bytesPerRow);
+        }
     }
 
     private Fin<TextureLease> Leased(TextureShape shape, nint start, int length, int bytesPerRow)
@@ -510,6 +512,10 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             .Integer(file.Content.Map(Straight).Match(Some: static straight => straight ? 2 : 1, None: static () => 0));
 
     internal static UInt128 Digest(PixelTable table) => Memoized(table, static held => new XxHash128().Integer(held.Width).Bytes(MemoryMarshal.AsBytes(held.Texels.AsSpan())));
+
+    internal static UInt128 Digest(Lut3D table)
+        => Memoized(table, static held => new XxHash128().Integer(held.Size)
+            .Vector(held.DomainMinimum).Vector(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
 
     internal static UInt128 Digest(Lut1D table)
         => Memoized(table, static held => new XxHash128().Integer(held.Length).Flag(held.HalfDomain)

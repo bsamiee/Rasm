@@ -84,7 +84,7 @@ public sealed class NightTests(Fixtures fixtures) {
             from added in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
             from set in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Queue draft", _ => new RenderQueue([entry], capture)))
             from kept in RhinoHost.Observed(
-                QueueRun.Reading.Changed(doc).Choose(change => change.After.Kept.Exists(kept => kept == entry.Id) ? Some(change.After) : None),
+                QueueRun.Reading.Changed(doc).Choose(change => change.After.Kept.ContainsKey(entry.Id) ? Some(change.After) : None),
                 QueueRun.Act(doc, new RunAct.Now(entry)))
             from written in KeptFrames.Stamp(entry.Id, 0, KeptSize.Print)
             select (added, kept, written)).OnMainThread);
@@ -169,8 +169,8 @@ public sealed class NightTests(Fixtures fixtures) {
             from job in QueueJob.Of(doc, new RenderQueue(shots, OutputCapture.Default))
             from plan in QueuePlan.Of(doc, job, new QueueSettings { KeptSide = 32 })
             from completed in plan.Batch.Run(doc, change => IO.lift(() => events.Enqueue(change)))
-            from saved in KeptFrames.Held([cropped.Id, ready.Id])
-            select (completed, saved)).OnMainThread);
+            from index in KeptFrames.ReadIndex([cropped.Id, ready.Id])
+            select (completed, toSeq(index.Kept.Keys))).OnMainThread);
 
         Assert.Collection(events.Where(static change => change is not BatchEvent.Progressed),
             change => Assert.Equal(0, Assert.IsType<BatchEvent.Rendering>(change).Take),

@@ -15,7 +15,7 @@ from rasm.records import combined, Outcome, paired
 
 from ...commands.operators import PopupKind, PopupTarget
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import acquired_rows, Acquisitions
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
 from ...data.rna.conditions import Condition, satisfied
 from ...data.rna.paths import context_path, is_collection, rna_definition, root_in, Struct, struct_at
 from ...data.rna.properties import annotated
@@ -105,7 +105,12 @@ class Section(msgspec.Struct, Generic[_T_co], frozen=True, kw_only=True):  # ruf
             *(held for held in self.holder.to_list() if isinstance(held, ItemList)),
         )
 
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Acquires the attachment needed to build the registered store fields."""
+        return tuple(store.attachment for store in self.store.to_list())
+
+    def acquisitions(self, identity: Identity, /) -> Outcome[Acquisitions]:
         """Acquires the attachments its holder, item collection, header boolean, and store host read, then the store and every held row that registers what it holds."""
         match self.holder.to_optional():
             case Member() as member:
@@ -115,7 +120,9 @@ class Section(msgspec.Struct, Generic[_T_co], frozen=True, kw_only=True):  # ruf
             case _:
                 held = ()
         members = (*held, *self.enable.to_list(), *(member for store in self.store.to_list() for member in store.host.to_list()))
-        return (*(declaration for member in members for declaration in member.prerequisites), *acquired_rows((*self.store.to_list(), *self.children)))
+        fields = self.store.map(lambda store: store.attachment.bound(identity).map(lambda attached: field_rows(attached.form, store.attachment.key, store.fields))).default_value(Ok(()))
+        children = (*self.store.to_list(), *self.rows, *self.header, *self.absent, *(item for item in self.holder.to_list() if isinstance(item, ItemList)))
+        return fields.map(lambda rows: (*(declaration for member in members for declaration in member.prerequisites), *acquired_rows((*children, *rows))))
 
     def realized(self, identity: Identity) -> "Outcome[SectionDraws]":
         """Realizes the layout panel name, header boolean, store parts, header, body, and absent rows, and the holder reach once."""
@@ -138,19 +145,20 @@ class Section(msgspec.Struct, Generic[_T_co], frozen=True, kw_only=True):  # ruf
                 Opens(target=PopupTarget(store.panel, PopupKind.PANEL), keywords={"text": ""}, icon=Some("PRESET")),
                 OperatorButton(target=store.commands[StoreCommand.RESET], keywords={"text": ""}),
             )
-            return combined(
-                lambda bound, host, buttons, fields: (
-                    bound,
-                    lambda holder, context: host.map(lambda held: held.at(holder, context).bind(lambda at: Some(found) if isinstance(found := getattr(*at), owner) else NOTHING)).default_with(
-                        lambda: (Some(holder) if isinstance(holder, owner) else NOTHING).or_else_with(lambda: root_in(owner, context))
+            return store.attachment.bound(identity).bind(
+                lambda bound: combined(
+                    lambda host, buttons, fields: (
+                        bound,
+                        lambda holder, context: host.map(lambda held: held.at(holder, context).bind(lambda at: Some(found) if isinstance(found := getattr(*at), owner) else NOTHING)).default_with(
+                            lambda: (Some(holder) if isinstance(holder, owner) else NOTHING).or_else_with(lambda: root_in(owner, context))
+                        ),
+                        buttons,
+                        fields,
                     ),
-                    buttons,
-                    fields,
-                ),
-                store.attachment.bound(identity),
-                host,
-                realized(buttons, identity),
-                realized(field_rows(store.attachment.form, store.attachment.key, store.fields), identity),
+                    host,
+                    realized(buttons, identity),
+                    realized(field_rows(bound.form, store.attachment.key, store.fields), identity),
+                )
             )
 
         enable = self.enable.map(

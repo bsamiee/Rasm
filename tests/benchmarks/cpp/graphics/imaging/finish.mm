@@ -179,7 +179,8 @@ auto scaled(std::size_t factor) {
         .wander = 0.002F * static_cast<float>(std::min(extent.width, extent.height)),
         .scratch_run = 0.5F,
         .opacity = 0.22F,
-        .gate = 0.0F
+        .gate = 0.0F,
+        .window = {}
     };
     run_workload(state, context, [&](const Compute_harness& harness) { return stitched_of(harness, extent, std::array{step("damage_marks", marks)}); });
 }

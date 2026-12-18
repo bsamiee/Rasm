@@ -1,6 +1,7 @@
 """Film characteristic curves: C0/C1 continuity, monotonicity, black-point and saturation controls, and LUT accuracy."""
 
 from collections.abc import Callable
+from contextvars import Context
 
 import numpy
 from numpy.typing import NDArray
@@ -118,4 +119,4 @@ def develop() -> Callable[[], NDArray[numpy.float32]]:
 def test_film_developments_stay_under_a_few_working_planes_and_keep_nothing(develop: Callable[[], NDArray[numpy.float32]], repetitions: int) -> None:
     """Repeated 640x360 developments peak and settle under a few float64 three-by-three working planes and keep no native or Python allocation and no object past each plate."""
     with memory_footprint_budget(_BUDGET_MIB * 1024**2, settle=clear_type_lookup_cache):
-        assert all(numpy.isfinite(develop()).all() for _ in range(repetitions))
+        assert all(numpy.isfinite(Context().run(develop)).all() for _ in range(repetitions))

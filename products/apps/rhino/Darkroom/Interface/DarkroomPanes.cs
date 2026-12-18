@@ -249,7 +249,7 @@ internal static class DarkroomPanes {
             Content = static (state, session, _, _) => [
                 new Display<DarkroomState>((room, _) => from frame in room.Picture.Frame
                     from center in session.Spot.Bind(room.Picture.Projected)
-                    select room.StackFor(session).Match<View>(Succ: stack => Lens(room, frame, stack, center),
+                    select room.StackFor(session).Match<View>(Succ: stack => Lens(room, session, frame, room.Shown(session, stack), center, state.Format.Culture),
                         Fail: error => GradeRefusal(room, error, state.Format.Culture))),
             ],
         }) {
@@ -333,11 +333,20 @@ internal static class DarkroomPanes {
         };
     }
 
-    private static View.Layers Lens(DarkroomState room, GradedFrame frame, EffectChain stack, UnitPoint center) {
+    private static View Lens(DarkroomState room, SessionView session, GradedFrame frame, PictureKind kind, UnitPoint center, CultureInfo culture)
+        => room.View.ViewportComparison.IsSome || room.View.CornerHeld || (session.Tool == DarkroomInterface.Views && room.View.ShowViewport)
+            || (session.Tool == DarkroomInterface.Picture && !room.View.Plain && (room.ShowingModel && room.View.Tool.IsNone
+                || room.View.Proof.Exists(static proof => proof is PicturePreview.Layer { Mode: LayerProof.Difference })
+                || room.View.Tool.Exists(static tool => tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary)))
+            || kind is PictureKind.Keyed { Against: CompareSide.Model } or PictureKind.Film or PictureKind.ModelCapture
+            ? new View.Text(DarkroomWords.Write(culture, "Rail.LoupeSingle")) { Role = TypeRole.Body, Style = new(StyleRole.Caption) }
+            : Magnified(room, frame, kind, center);
+
+    private static View.Layers Magnified(DarkroomState room, GradedFrame frame, PictureKind kind, UnitPoint center) {
         Vector2 at = frame.Extent.Point(center.Vector);
         SKPointI pixel = new(int.Min(frame.Extent.Width - 1, (int)at.X), int.Min(frame.Extent.Height - 1, (int)at.Y));
-        return new View.Layers(new LivePicture(new ItemPicture.Live((frame, room.Picture.Revision, stack, pixel),
-            _ => RenderPicture.Loupe(PictureCache.Of(room.Document), room, frame, stack, center))) {
+        return new View.Layers(new LivePicture(new ItemPicture.Live((frame, room.Picture.Revision, room.Picture.RegisteredPrevious, kind, pixel),
+            _ => RenderPicture.Loupe(room, frame, kind, center))) {
             Rules = new ImageRules { Rendering = ImageRendering.CrispEdges },
         }.Grown()) {
             Style = new Look(StyleRole.Ring) {

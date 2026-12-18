@@ -346,14 +346,6 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         prior = self.live(owner)
         held = IdName.of(prior) if isinstance(prior, bpy.types.ID) and isinstance(value, IdName) else prior
 
-        def published(_: object) -> Option[Value | Struct]:
-            match self.prop.is_runtime, owner:
-                case True, bpy.types.bpy_struct():
-                    _publish_rna(owner, name)
-                case _:
-                    pass
-            return Some(prior)
-
         def stored_value() -> Outcome[object]:
             match self.prop, value:
                 case bpy.types.FloatProperty() as real, _:
@@ -390,7 +382,7 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
                 return Error(Fault.of(HostReason.REFUSED, rna(self.path), error))
             return Ok(None)
 
-        return Ok(NOTHING) if self.equal(held, value) else stored_value().bind(hosted).bind(placed).map(published)
+        return Ok(NOTHING) if self.equal(held, value) else stored_value().bind(hosted).bind(placed).map(lambda _: Some(prior))
 
     @staticmethod
     @numpy.errstate(over="ignore")
@@ -498,15 +490,6 @@ def differing[K: RnaPath | Descriptor](root: Native, members: Mapping[K, Value])
             for owner in struct_at(root, descriptor.owner).to_list()
         )
     }
-
-
-def _publish_rna(owner: bpy.types.bpy_struct[object], name: str, /) -> None:
-    """Publishes an RNA message-bus notification for a runtime property write on `owner`."""
-    resolved = owner.path_resolve(name, False)  # ruff: ignore[boolean-positional-value-in-call]
-    key: bpy.types.Property | bpy.types.Struct | tuple[bpy.types.Struct, str] | None = (
-        resolved if isinstance(resolved, bpy.types.Property | bpy.types.Struct) else (rna_definition(owner), name)
-    )
-    bpy.msgbus.publish_rna(key=key)
 
 
 def _is_definition(root: type[Struct] | Native, /) -> TypeIs[type[Struct]]:

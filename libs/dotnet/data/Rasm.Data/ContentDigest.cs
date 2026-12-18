@@ -111,7 +111,7 @@ public sealed class DigestStream(
     Option<long> expectedLength = default) : Stream {
     private readonly (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) _hash = kind.Start();
 
-    private Phase _phase = Phase.Idle.Instance;
+    private Phase _phase = Phase.Active.Idle;
     private long _passed;
     private int _disposed;
 
@@ -121,8 +121,8 @@ public sealed class DigestStream(
         => (_phase, Volatile.Read(ref _disposed)) switch {
             (Phase.Verified { Digest: var verified }, _) => verified,
             (Phase.Faulted { Cause: var cause }, _) => throw new InvalidOperationException("Digest verification failed", cause.ToException()),
-            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing, 0) => Current,
-            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing, not 0) => throw new ObjectDisposedException(nameof(DigestStream)),
+            (Phase.Active, 0) => Current,
+            (Phase.Active, not 0) => throw new ObjectDisposedException(nameof(DigestStream)),
         };
 
     public override bool CanRead => Volatile.Read(ref _disposed) is 0 && inner.CanRead;
@@ -144,16 +144,18 @@ public sealed class DigestStream(
         (Fin<ContentDigest> verdict, Phase next) = (_phase, Volatile.Read(ref _disposed)) switch {
             (Phase.Verified verified, _) => (verified.Digest, verified),
             (Phase.Faulted fault, _) => (Incomplete, fault),
-            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing, 0) => Verify(),
-            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing, not 0) => (Incomplete, _phase),
+            (Phase.Active { Mode: var mode }, 0) => Verify(mode),
+            (Phase.Active active, not 0) => (Incomplete, active),
         };
         _phase = next;
         return verdict;
 
-        (Fin<ContentDigest>, Phase) Verify()
+        (Fin<ContentDigest>, Phase) Verify(Transfer mode)
             => (from size in Fault.Unless(!limit.Exists(held => held < 0 || _passed > held), DataReason.Invalid, (Limit: limit, Passed: _passed))
                 from length in Fault.Unless(!expectedLength.Exists(held => held < 0 || _passed != held), DataReason.Corrupt, (ExpectedLength: expectedLength, Passed: _passed))
-                from ended in Fault.Unless(!_phase.Unverified(CanWrite) || limit.Exists(held => _passed == held), DataReason.Corrupt,
+                from ended in Fault.Unless(
+                    mode is Transfer.Drained or Transfer.Writing || (mode is Transfer.Idle && CanWrite) || limit.Exists(held => _passed == held),
+                    DataReason.Corrupt,
                     (Kind: kind, Passed: _passed, VerifiedEof: false))
                 let actual = Current
                 from matched in Fault.Unless(!expected.Exists(target => target != actual), DataReason.Corrupt, (Expected: expected, Actual: actual))
@@ -162,13 +164,13 @@ public sealed class DigestStream(
     }
 
     public IO<ContentDigest> Finish()
-        => IO.lift(() => _phase.Flushes(CanWrite))
+        => IO.lift(() => _phase is Phase.Active { Mode: Transfer.Writing } || (_phase is Phase.Active { Mode: Transfer.Idle } && CanWrite))
             .Bind(flushes => flushes ? IO.liftAsync(env => FlushAsync(env.Token).ToUnit()) : unitIO)
             .Bind(_ => IO.lift(Complete()));
 
     public override int Read(Span<byte> buffer) {
         Opened();
-        _phase = _phase.Read;
+        _phase = _phase is Phase.Active { Mode: Transfer.Idle } ? Phase.Active.Reading : _phase;
         return Passed(Window(buffer.Length) switch {
             <= 0 => 0,
             var allowed => Watched(static (stream, slice) => stream.Read(slice), buffer[..allowed]),
@@ -180,7 +182,7 @@ public sealed class DigestStream(
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
         Opened();
         cancellationToken.ThrowIfCancellationRequested();
-        _phase = _phase.Read;
+        _phase = _phase is Phase.Active { Mode: Transfer.Idle } ? Phase.Active.Reading : _phase;
         return Passed(Window(buffer.Length) switch {
             <= 0 => 0,
             var allowed => await WatchedAsync(static (stream, slice, token) => stream.ReadAsync(slice, token), buffer[..allowed], cancellationToken).ConfigureAwait(false),
@@ -191,7 +193,7 @@ public sealed class DigestStream(
 
     public override void Write(ReadOnlySpan<byte> buffer) {
         Admitted(buffer.Length);
-        _phase = _phase.Wrote;
+        _phase = Phase.Active.Writing;
         _ = Watched(static (stream, chunk) => {
             stream.Write(chunk);
             return unit;
@@ -203,7 +205,7 @@ public sealed class DigestStream(
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) {
         Admitted(buffer.Length);
-        _phase = _phase.Wrote;
+        _phase = Phase.Active.Writing;
         _ = await WatchedAsync(static async (stream, chunk, token) => {
             await stream.WriteAsync(chunk, token).ConfigureAwait(false);
             return unit;
@@ -255,11 +257,10 @@ public sealed class DigestStream(
 
     private void Admitted(int count) {
         Opened();
-        _ = (_phase, limit.Exists(held => held < _passed || held - _passed < count)) switch {
-            (Phase.Verified, _) => throw new InvalidOperationException("Digest has already been verified"),
-            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing or Phase.Faulted, true)
-                => Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed, Count: count)).Throw<LanguageExt.Unit>(),
-            (Phase.Idle or Phase.Reading or Phase.Drained or Phase.Writing or Phase.Faulted, false) => unit,
+        _ = (_phase is Phase.Verified, limit.Exists(held => held < _passed || held - _passed < count)) switch {
+            (true, _) => throw new InvalidOperationException("Digest has already been verified"),
+            (false, true) => Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed, Count: count)).Throw<LanguageExt.Unit>(),
+            (false, false) => unit,
         };
     }
 
@@ -270,7 +271,7 @@ public sealed class DigestStream(
         };
 
     private int Ended(int read) {
-        _phase = _phase.Ended;
+        _phase = _phase is Phase.Active { Mode: Transfer.Idle or Transfer.Reading } ? Phase.Active.Drained : _phase;
         _ = Complete().ThrowIfFail();
         return read;
     }
@@ -299,58 +300,28 @@ public sealed class DigestStream(
         }
     }
 
+    private enum Transfer {
+        Idle,
+        Reading,
+        Drained,
+        Writing,
+    }
+
     private closed record Phase {
-        internal sealed record Idle : Phase {
-            internal static Idle Instance { get; } = new();
-        }
+        internal sealed record Active(Transfer Mode) : Phase {
+            internal static Active Idle { get; } = new(Transfer.Idle);
 
-        internal sealed record Reading : Phase {
-            internal static Reading Instance { get; } = new();
-        }
+            internal static Active Reading { get; } = new(Transfer.Reading);
 
-        internal sealed record Drained : Phase {
-            internal static Drained Instance { get; } = new();
-        }
+            internal static Active Drained { get; } = new(Transfer.Drained);
 
-        internal sealed record Writing : Phase {
-            internal static Writing Instance { get; } = new();
+            internal static Active Writing { get; } = new(Transfer.Writing);
         }
 
         internal sealed record Verified(ContentDigest Digest) : Phase;
 
         internal sealed record Faulted(Error Cause) : Phase;
 
-        internal Phase Read
-            => this switch {
-                Idle => Reading.Instance,
-                Reading or Drained or Writing or Verified or Faulted => this,
-            };
-
-        internal Phase Wrote
-            => this switch {
-                Idle or Reading => Writing.Instance,
-                Drained or Writing or Verified or Faulted => this,
-            };
-
-        internal Phase Ended
-            => this switch {
-                Idle or Reading => Drained.Instance,
-                Drained or Writing or Verified or Faulted => this,
-            };
-
-        internal bool Unverified(bool writable)
-            => this switch {
-                Reading => true,
-                Idle => !writable,
-                Drained or Writing or Verified or Faulted => false,
-            };
-
-        internal bool Flushes(bool writable)
-            => this switch {
-                Writing => true,
-                Idle => writable,
-                Reading or Drained or Verified or Faulted => false,
-            };
     }
 }
 

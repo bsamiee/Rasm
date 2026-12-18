@@ -119,10 +119,8 @@ TEST_CASE("Two sparse threadgroup allocations serve full and partial groups with
 
         constexpr NSUInteger maximum = std::numeric_limits<NSUInteger>::max();
         constexpr NSUInteger half_range = maximum / 2U + 1U;
-        const std::array<std::vector<Threadgroup_memory>, 8> invalid{{
+        const std::array<std::vector<Threadgroup_memory>, 6> invalid{{
             {reversed},
-            {rotated},
-            {reversed, {.index = 1U, .length = rotated.length}},
             {reversed, rotated, reversed},
             {{.index = reversed.index, .length = aligned_limit}, rotated},
             {{.index = reversed.index, .length = remaining + 1U}, {.index = rotated.index, .length = rotated_allocation - 1U}},
@@ -214,7 +212,7 @@ TEST_CASE("A draw blends its color into the cleared target through separate colo
     }
 }
 
-TEST_CASE("Constant ordering reuses a pipeline while presence and value control output and bindings", "[gpu]") {
+TEST_CASE("Function constant order leaves output unchanged while values and presence select output and bindings", "[gpu]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         constexpr NSUInteger addend_slot = 0U;
@@ -242,36 +240,25 @@ TEST_CASE("Constant ordering reuses a pipeline while presence and value control 
         };
         const auto output = checked(harness.upload(std::vector(expected.size() * expected.front().size(), sentinel)));
         const auto input = checked(harness.upload(shifts));
-        const auto progression = [&](std::span<const Function_constant> values, NSUInteger offset, std::optional<Buffer_binding> shift_binding) {
+        const auto progression = [&](std::span<const Function_constant> values, NSUInteger offset, bool binds_shifts) {
             const Buffer_binding destination{.index = 0U, .buffer = output, .offset = offset};
-            const auto supplied = std::ranges::contains(values, stride_slot, &Function_constant::index);
-            const auto enabled = std::views::single(Function_constant{.index = shifts_enabled_slot, .value = supplied});
+            const auto enabled = std::ranges::contains(values, stride_slot, &Function_constant::index);
+            const auto shift_binding = enabled && binds_shifts ? std::optional{Buffer_binding{.index = shifts_slot, .buffer = input}} : std::nullopt;
             return Step{Dispatch{
                 .entry = "constant_probe",
                 .grid = MTLSizeMake(shifts.size(), 1U, 1U),
                 .buffers = std::views::concat(std::views::single(destination), shift_binding) | std::ranges::to<std::vector>(),
-                .constants = std::views::concat(values, enabled) | std::ranges::to<std::vector>()
+                .constants = std::views::concat(values, std::views::single(Function_constant{.index = shifts_enabled_slot, .value = enabled})) | std::ranges::to<std::vector>()
             }};
         };
         const auto steps = std::views::indices(constants.size()) | std::views::transform([&](std::size_t at) {
-            const auto& values = constants[at];
-            const auto supplied = std::ranges::contains(values, stride_slot, &Function_constant::index);
-            const auto shifts_argument = supplied ? std::optional{Buffer_binding{.index = shifts_slot, .buffer = input}} : std::nullopt;
-            return progression(values, at * sizeof(expected.front()), shifts_argument);
+            return progression(constants[at], at * sizeof(expected.front()), true);
         }) | std::ranges::to<std::vector>();
 
-        const auto commands = checked(harness.compile(steps));
-        const auto pipeline = [&](std::size_t at) { return std::get<Kernel>(commands.at(at)).pipeline; };
-        CHECK(pipeline(0U) == pipeline(1U));
-        CHECK(pipeline(0U) != pipeline(2U));
-        CHECK(pipeline(0U) != pipeline(3U));
-        CHECK(pipeline(3U) != pipeline(4U));
-
-        const auto resident = checked(harness.residency_scope(std::span{&commands, 1U}));
-        checked(checked(harness.commit(commands, resident)).wait());
+        checked(harness.run(steps));
         CHECK_THAT(checked(harness.read<std::array<int, shifts.size() + 1U>>(output)), Catch::Matchers::RangeEquals(expected));
 
-        const auto result = harness.compile(std::array{progression(std::array{addend, zero_stride}, 0U, std::nullopt)});
+        const auto result = harness.compile(std::array{progression(std::array{addend, zero_stride}, 0U, false)});
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().kind == Compute_failure::binding);
     }

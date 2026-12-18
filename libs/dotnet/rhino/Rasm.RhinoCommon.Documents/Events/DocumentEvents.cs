@@ -341,7 +341,7 @@ public static unsafe partial class DocumentEvents {
 
     // --- [SOURCES]
 
-    private sealed class SharedWatcher(bool includeHeadlessDocuments) {
+    private sealed class SharedWatcher(bool includeHeadlessDocuments) : IDisposable {
         private readonly Lock _gate = new();
         private EventWatcher? _watcher;
         private int _subscribers;
@@ -350,22 +350,24 @@ public static unsafe partial class DocumentEvents {
             => Scopes.Acquired(
                 IO.lift(() => {
                     lock (_gate) {
-                        if (_watcher is null) _watcher = new EventWatcher(includeHeadlessDocuments);
+                        _watcher ??= new EventWatcher(includeHeadlessDocuments);
                         _subscribers++;
                         return _watcher;
                     }
                 }).OnMainThread,
-                _ => IO.lift(() => {
-                    EventWatcher? retired = null;
-                    lock (_gate) {
-                        _subscribers--;
-                        if (_subscribers is 0) {
-                            retired = _watcher;
-                            _watcher = null;
-                        }
-                    }
-                    retired?.Dispose();
-                }).OnMainThread);
+                _ => IO.lift(() => Close(static count => int.Max(0, count - 1))).OnMainThread);
+
+        public void Dispose() => Close(static _ => 0);
+
+        private void Close(Func<int, int> remaining) {
+            EventWatcher? retired = null;
+            lock (_gate) {
+                _subscribers = remaining(_subscribers);
+                if (_subscribers is 0) (retired, _watcher) = (_watcher, null);
+            }
+
+            retired?.Dispose();
+        }
     }
 
     private static readonly SharedWatcher s_visibleWatcher = new(includeHeadlessDocuments: false);

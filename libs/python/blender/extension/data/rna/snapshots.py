@@ -559,6 +559,7 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
             items: _Elements, path: RnaPath, rows: tuple[Mapping[str, object], ...], adding: Callable[[_Elements, Mapping[str, object]], object], last: Callable[[_Elements], object]
         ) -> Applied:
             report = Applied(written=(path,) if len(items) != len(rows) else ())
+
             def added(row: Mapping[str, object]) -> None:
                 adding(items, row)
 

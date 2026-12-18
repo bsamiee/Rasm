@@ -58,10 +58,7 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     internal LiveModel() { }
 
-    public TState Value
-        => _reading.Value.Current.Match(
-            Some: static value => value,
-            None: static () => throw new InvalidOperationException($"{nameof(LiveModel<TState>)} has no published state."));
+    public Option<TState> Value => _reading.Value.Current;
 
     public HostEvent<Transition<TState>> Changed => HostEvent.Of(_reading).Choose(static reading => reading.Change);
 
@@ -70,14 +67,10 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     // --- [VISIBILITY]
 
-    internal IO<Unit> Show(IO<TState> read, HostEvent<Unit> marks, Action evict)
-        => Scopes.Attached(Scopes.Acquired(
+    internal IO<Unit> Show(IO<TState> read, HostEvent<Unit> marks, Action evict) {
+        return Scopes.Attached(Scopes.Acquired(
                 IO.lift(() => _watch.Value.Active).Bind(active => active.Map(IO.pure).IfNone(() =>
-                    Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), fresh =>
-                        (from gate in Scopes.Acquired(IO.lift(static () => new AsyncSemaphore(1)))
-                         from subscribed in marks.Choose(_ => Some(_reading.Swap(static held => held with { Mark = held.Mark + 1, Stale = true, Change = None }).Mark))
-                             .PerTurn().Within(_ => RefreshFromTurn(read, gate))
-                         select (Scope: fresh, Gate: gate)).Scoped(Some(fresh)))))
+                    Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), Observe)))
                     .Bind(active => _watch.SwapIO(held => new Watch(held.Readers + 1, Some(active)))).OnMainThread,
                 reader => _watch.SwapIO(static held => held.Readers is 1 ? new Watch(0, None) : new Watch(held.Readers - 1, held.Active))
                     .Bind(held => when(held.Readers is 0,
@@ -90,20 +83,21 @@ public sealed class LiveModel<TState> where TState : notnull {
                 Some: active => EnsureFresh(read, active.Gate),
                 None: () => IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, typeof(ReadModel<TState>))))));
 
-    private IO<Unit> EnsureFresh(IO<TState> read, AsyncSemaphore gate)
-        => IO.liftVAsync(async environment => {
-            using AsyncSemaphore.Releaser held = await gate.EnterAsync(environment.Token).ConfigureAwait(false);
-            for (int attempt = 0; attempt < MaxRefreshAttempts && _reading.Value.Stale; attempt++)
-                await RefreshCore(read).RunAsync(environment).ConfigureAwait(false);
-            return _reading.Value.Stale;
-        }).Bind(static stale => stale ? IO.fail<Unit>(Fault.Of(RhinoReason.Busy, typeof(ReadModel<TState>))) : unitIO);
+        IO<(EnvIO Scope, AsyncSemaphore Gate)> Observe(EnvIO scope)
+            => (from gate in Scopes.Acquired(IO.lift(static () => new AsyncSemaphore(1)))
+                from subscribed in marks.Choose(_ => Some(_reading.Swap(static held => held with { Mark = held.Mark + 1, Stale = true, Change = None }).Mark))
+                    .PerTurn().Within(_ => IO.lift(() => gate.CurrentCount > 0)
+                        .Bind(available => available ? EnsureFresh(read, gate) : unitIO).OnMainThread)
+                select (Scope: scope, Gate: gate)).Scoped(Some(scope));
+    }
 
-    private IO<Unit> RefreshFromTurn(IO<TState> read, AsyncSemaphore gate)
-        => IO.liftVAsync(async environment => {
-            if (gate.CurrentCount is 0) return await RefreshCore(read).RunAsync(environment).ConfigureAwait(false);
-            using AsyncSemaphore.Releaser held = await gate.EnterAsync(environment.Token).ConfigureAwait(false);
-            return await RefreshCore(read).RunAsync(environment).ConfigureAwait(false);
-        });
+    private IO<Unit> EnsureFresh(IO<TState> read, AsyncSemaphore gate)
+        => Scopes.Acquired(IO.liftAsync(environment => gate.EnterAsync(environment.Token))).Bind(_ =>
+            Monad.recur<IO, int, Unit>(MaxRefreshAttempts, remaining => (_reading.Value.Stale, _watch.Value.Readers, remaining) switch {
+                (false, _, _) or (_, 0, _) => IO.pure(Next.Done<int, Unit>(unit)),
+                (_, _, 0) => IO.fail<Next<int, Unit>>(Fault.Of(RhinoReason.Busy, typeof(ReadModel<TState>))),
+                _ => RefreshCore(read).Map(_ => Next.Loop<int, Unit>(remaining - 1)),
+            }).As()).Bracket().OnMainThread;
 
     private IO<Unit> RefreshCore(IO<TState> read)
         => _reading.ValueIO.Bind(held => when(held.Stale, read.Bind(next => _reading.SwapIO(current =>

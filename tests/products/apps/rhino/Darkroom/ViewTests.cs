@@ -55,7 +55,7 @@ public sealed class ViewTests(Fixtures fixtures) {
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         DarkroomState room = Studio.Room(doc);
         SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Views, Hidden: false);
-        RunReading run = room.Run with { Work = Some(Studio.Work(WorkStatus.Leased, [shot])), Alive = true, Kept = [shot.Id] };
+        RunReading run = room.Run with { Work = Some(Studio.Work(WorkStatus.Leased, [shot])), Alive = true };
         DarkroomState night = room with { Queue = room.Queue.Added(shot), Run = run };
         DarkroomState wall = night with { View = new DarkroomView { Wall = new WallState.Every(None, Some(shot.Id)) } };
         DarkroomState morning = night with { Run = run with { Work = Some(Studio.Work(WorkStatus.Completed, [shot])), Alive = false } };

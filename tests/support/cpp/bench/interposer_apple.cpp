@@ -30,11 +30,9 @@ counted_\function:
         ".text\n");
 #undef BENCH_OBJC_INTERPOSE
 
-extern "C" {
-[[gnu::used, gnu::visibility("default")]] extern constinit const char bench_apple_interposer_anchor{};
-}
-
 namespace {
+
+[[gnu::used, gnu::section("__TEXT," BENCH_INTERPOSER_SECTION)]] constexpr char interposer_anchor{};
 
 // --- [MODELS] --------------------------------------------------------------------------
 

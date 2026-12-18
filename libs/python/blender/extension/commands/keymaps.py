@@ -1,6 +1,6 @@
 """Add-on shortcuts in host keyconfig-data form with lazy session-cached mouse-role probing and native event matching."""
 
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, ExitStack
 from enum import auto, Enum
 from functools import cache, partial
@@ -249,9 +249,11 @@ def resolved(identity: Identity, bindings: Bindings, /) -> Outcome[tuple[Row, ..
     """Resolves bindings into keyconfig-data rows, probing `blender_default.py` lazily only when mouse roles or unset pie values require it."""
 
     def doubled(rows: tuple[Row, ...]) -> tuple[Row, ...]:
-        data: list[tuple[str, dict[str, object], dict[str, list[Row]]]] = [("", {}, {"items": list(rows)})]
-        darwin: list[tuple[str, dict[str, object], dict[str, list[Row]]]] = platform_helpers.keyconfig_data_oskey_from_ctrl_for_macos(data) if sys.platform == "darwin" else data  # type: ignore[func-returns-value]
-        return tuple(item for _, _, block in darwin for item in block["items"])
+        matching: Callable[[list[tuple[str, dict[str, object], dict[str, list[Row]]]]], list[tuple[str, dict[str, object], dict[str, list[Row]]]]] = (
+            platform_helpers.keyconfig_data_oskey_from_ctrl_for_macos
+        )
+        data = [("", {}, {"items": list(rows)})]
+        return tuple(item for _, _, block in (matching(data) if sys.platform == "darwin" else data) for item in block["items"])
 
     def row(held: Option[Parameters], chord: Chord, placement: Placement, placed: tuple[str, Pairs]) -> Row:
         match chord["type"], held:

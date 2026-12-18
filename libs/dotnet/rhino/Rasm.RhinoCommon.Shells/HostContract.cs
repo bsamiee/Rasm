@@ -11,7 +11,7 @@ internal static class Spelling {
         .WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted)
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    internal static readonly SymbolDisplayFormat Signature = s_type
+    internal static SymbolDisplayFormat Signature { get; } = s_type
         .WithMemberOptions(SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeRef)
         .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeName | SymbolDisplayParameterOptions.IncludeParamsRefOut);
 
@@ -177,7 +177,7 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
     }
 
     private sealed record Mapping(ImmutableArray<string> Arguments, ImmutableHashSet<int> Outputs, int Exact, int Next) {
-        internal static Mapping Empty { get; } = new([], ImmutableHashSet<int>.Empty, Exact: 0, Next: 0);
+        internal static Mapping Empty { get; } = new([], [], Exact: 0, Next: 0);
 
         internal Mapping Passing(string argument) => this with { Arguments = Arguments.Add(argument) };
 
@@ -219,14 +219,15 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
 
     // --- [INPUTS]
 
-    internal InputMatch Input(IParameterSymbol parameter)
-        => Spelling.Best(
-                Named(parameter.Name).Select(member => (Member: member, Exact: Exactness(member, parameter))).Where(static fit => fit.Exact.HasValue),
-                static fit => fit.Exact.GetValueOrDefault()) switch {
+    internal InputMatch Input(IParameterSymbol parameter) {
+        IEnumerable<(ISymbol Member, bool? Exact)> compatible = Named(parameter.Name).Select(member => (Member: member, Exact: Exactness(member, parameter)))
+            .Where(static fit => fit.Exact is not null);
+        return Spelling.Best(compatible, static fit => fit.Exact is true) switch {
             [] => new InputMatch.Missing(),
             [var one] => new InputMatch.Matched(one.Member),
             var tied => new InputMatch.Ambiguous(Spelling.Listed(tied.Select(static fit => fit.Member))),
         };
+    }
 
     internal ImmutableArray<ShellFinding> Refusals(string subject, IParameterSymbol input, InputMatch match, SourceSite site)
         => match switch {
@@ -310,15 +311,17 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
             ? Advanced(slot, inputs[held.Arguments.Length], held) is { } next ? Mapped(slot, inputs, next) : null
             : held;
 
-    private Mapping? Advanced(Slot slot, IParameterSymbol input, Mapping held)
-        => (slot.Parameters.Skip(held.Next).FirstOrDefault(candidate => input.RefKind switch {
-                RefKind.Ref or RefKind.Out => candidate.RefKind == input.RefKind && Spelling.Same(candidate.Type, input.Type),
-                _ => candidate.RefKind is not RefKind.Out && Spelling.Accepts(Compilation, candidate.Type, input.Type),
-            }), input.RefKind) switch {
-            ({ } matched, _) => held.Bound(input, matched),
+    private Mapping? Advanced(Slot slot, IParameterSymbol input, Mapping held) {
+        IParameterSymbol? parameter = slot.Parameters.Skip(held.Next).FirstOrDefault(candidate => input.RefKind switch {
+            RefKind.Ref or RefKind.Out => candidate.RefKind == input.RefKind && Spelling.Same(candidate.Type, input.Type),
+            _ => candidate.RefKind is not RefKind.Out && Spelling.Accepts(Compilation, candidate.Type, input.Type),
+        });
+        return (parameter, input.RefKind) switch {
+            (IParameterSymbol matched, _) => held.Bound(input, matched),
             (null, RefKind.None) when slot.Inherits && Spelling.Accepts(Compilation, slot.Target, input.Type) => held.Passing(slot.Inherited),
             _ => null,
         };
+    }
 
     private string? Body(Slot slot, ImmutableArray<IParameterSymbol> outputs, ITypeSymbol result, string call) {
         ImmutableArray<IFieldSymbol> fields = result is INamedTypeSymbol { IsTupleType: true } tuple && !outputs.IsEmpty ? tuple.TupleElements : [];
@@ -336,16 +339,16 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
         };
     }
 
-    private string? Valued(Slot slot, ITypeSymbol result, string call)
-        => (Inner: result is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : null,
-            Annotated: result.NullableAnnotation is NullableAnnotation.Annotated,
-            slot.Member.IsAbstract) switch {
+    private string? Valued(Slot slot, ITypeSymbol result, string call) {
+        ITypeSymbol? innerType = result is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : null;
+        return (innerType, result.NullableAnnotation is NullableAnnotation.Annotated, slot.Member.IsAbstract) switch {
             (_, true, true) when slot.Target.NullableAnnotation is NullableAnnotation.NotAnnotated => null,
-            ({ } inner, _, false) when Spelling.Accepts(Compilation, result, slot.Target) || Spelling.Accepts(Compilation, inner, slot.Target) => $"=> {call} ?? {slot.Inherited};",
+            (ITypeSymbol inner, _, false) when Spelling.Accepts(Compilation, result, slot.Target) || Spelling.Accepts(Compilation, inner, slot.Target) => $"=> {call} ?? {slot.Inherited};",
             (_, true, false) when Spelling.Accepts(Compilation, result, slot.Target) => $"=> {call} ?? {slot.Inherited};",
             _ when Spelling.Accepts(Compilation, result, slot.Target) => $"=> {call};",
             _ => null,
         };
+    }
 
     private bool Fit(IEnumerable<IFieldSymbol> fields, ImmutableArray<IParameterSymbol> outputs)
         => fields.Zip(outputs, (field, output) => Spelling.Accepts(Compilation, field.Type, output.Type)).All(static fits => fits);
@@ -422,8 +425,9 @@ internal static class Constraints {
                 || (narrow.HasReferenceTypeConstraint && narrow.ReferenceTypeConstraintNullableAnnotation is not NullableAnnotation.Annotated))
             && (!wide.HasReferenceTypeConstraint
                 || narrow.HasReferenceTypeConstraint
-                || narrow.ConstraintTypes.Any(static constraint => constraint is
-                    { TypeKind: TypeKind.Class, SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum) }))
+                || narrow.ConstraintTypes.Any(static constraint => constraint is {
+                    TypeKind: TypeKind.Class, SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum),
+                }))
             && wide.ConstraintTypes.All(wanted => wanted.SpecialType switch {
                 SpecialType.System_Object => true,
                 SpecialType.System_ValueType when narrow.HasValueTypeConstraint || narrow.HasUnmanagedTypeConstraint => true,

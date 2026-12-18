@@ -15,13 +15,13 @@ TEST_CASE_METHOD(test::Headless_document, "Closing a headless document retires o
     const auto retired = [&] {
         const test::Headless_document another;
         REQUIRE(another.ready());
-        CHECK(another.document() != document());
+        CHECK(&*another.document() != &*document());
         CHECK(another.serial() != serial());
         REQUIRE(another.document()->AddPointObject(ON_3dPoint::Origin) != nullptr);
         return another.serial();
     }();
     CHECK(CRhinoDoc::FromRuntimeSerialNumber(retired) == nullptr);
-    CHECK(CRhinoDoc::FromRuntimeSerialNumber(serial()) == document());
+    CHECK(CRhinoDoc::FromRuntimeSerialNumber(serial()) == &*document());
     REQUIRE(document()->AddPointObject(ON_3dPoint{1.0, 0.0, 0.0}) != nullptr);
 }
 
@@ -30,15 +30,15 @@ TEST_CASE_METHOD(test::Headless_document, "A headless fixture observes a native 
     const test::Headless_document closed;
     REQUIRE(closed.ready());
     REQUIRE(CRhinoDoc::CloseDocument(closed.serial()));
-    CHECK(closed.document() == nullptr);
+    CHECK_FALSE(closed.document());
     CHECK_FALSE(closed.ready());
 
     CHECK(test::off_main_thread([this] {
         const test::Headless_document on_worker;
-        return on_worker.serial() == CRhinoDoc::NullRuntimeSerialNumber && on_worker.document() == nullptr && !on_worker.ready() && document() == nullptr;
+        return on_worker.serial() == CRhinoDoc::NullRuntimeSerialNumber && !on_worker.document() && !on_worker.ready() && !document();
     }));
     CHECK(ready());
-    CHECK(CRhinoDoc::FromRuntimeSerialNumber(serial()) == document());
+    CHECK(CRhinoDoc::FromRuntimeSerialNumber(serial()) == &*document());
 }
 
 TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on Rhino's main thread", "[rhino][document]") {

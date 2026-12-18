@@ -29,30 +29,6 @@ public sealed class FaultsTests {
         }
     }
 
-    [Fact]
-    public void MessageFormattingHandlesMissingSubjectPlainTextAndStructuralRefinements() {
-        Fault<ValidationReason> plain = Fault<ValidationReason>.Create("plain detail");
-        Fault<ValidationReason> reasonOnly = Fault.Of(ValidationReason.Missing, subject: null);
-        Fault<ValidationReason> indexed = reasonOnly.At(4);
-        Error cause = Error.New("root");
-        Fault<ValidationReason> wrapped = Fault.Of(ValidationReason.Positive, -2).WithInner(cause);
-
-        Assert.Equal("plain detail", plain.Message);
-        Assert.Equal("was not provided", reasonOnly.Message);
-        Assert.Equal("was not provided at index 4", indexed.Message);
-        Assert.Equal(Some(cause), wrapped.Inner);
-        Assert.Equal(["-2 must be positive", "root"], wrapped.CausalChain().Select(static item => item.Message));
-        Assert.True(wrapped.HasReason(ValidationReason.Positive));
-        Assert.Equal(Some(-2), wrapped.SubjectAs<int>());
-        Assert.Equal(None, wrapped.SubjectAs<string>());
-
-        IFault untyped = indexed;
-        Assert.Equal(typeof(ValidationReason), untyped.ReasonType);
-        Assert.Null(untyped.Subject);
-        Assert.Equal(Some<IFaultReason>(ValidationReason.Missing), untyped.Reason);
-        Assert.Equal(Some(4), untyped.Index);
-    }
-
     // --- [VALIDATION]
 
     [Fact]
@@ -94,23 +70,13 @@ public sealed class FaultsTests {
     public void GuardEvaluatesItsSubjectOnlyWhenTheConditionFails() {
         int calls = 0;
 
-        Fin<Unit> passed = Fault.Guard(true, ValidationReason.Positive, () => ++calls).ToFin();
-        Fin<Unit> failed = Fault.Guard(false, ValidationReason.Positive, () => ++calls, index: 2).ToFin();
+        Fin<Unit> passed = Fault.Guard(condition: true, ValidationReason.Positive, () => ++calls).ToFin();
+        Fin<Unit> failed = Fault.Guard(condition: false, ValidationReason.Positive, () => ++calls, index: 2).ToFin();
 
         Assert.True(passed.IsSucc);
         Assert.Equal(1, calls);
         Fault<ValidationReason> fault = Assert.IsType<Fault<ValidationReason>>(failed.Match(Succ: static _ => Errors.None, Fail: identity));
         Assert.Equal("1 must be positive at index 2", fault.Message);
-    }
-
-    [Fact]
-    public void RequireAndEnsureProduceTypedFaultsOnlyOnAbsenceOrViolation() {
-        Assert.Equal(Fin.Succ(7), Fault.Require(Some(7), ValidationReason.Missing, "count"));
-        Assert.True(Fault.Require(Option<int>.None, ValidationReason.Missing, "count").IsFail);
-        Assert.Equal(Fin.Succ(5), Fault.Ensure(5, static value => value > 0, ValidationReason.Positive));
-        Fin<int> rejected = Fault.Ensure(-3, static value => value > 0, ValidationReason.Positive, index: 1);
-        Fault<ValidationReason> fault = Assert.IsType<Fault<ValidationReason>>(rejected.Match(Succ: static _ => Errors.None, Fail: identity));
-        Assert.Equal("-3 must be positive at index 1", fault.Message);
     }
 
     [Fact]

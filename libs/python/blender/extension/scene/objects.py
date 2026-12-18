@@ -275,7 +275,11 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
             def sized(materials: bpy.types.IDMaterials) -> None:
                 delta = len(slots) - len(materials)
                 change = partial(materials.append, None) if delta > 0 else materials.pop
-                seq.iter(lambda _: change())(range(abs(delta)))
+
+                def changed(_: int) -> None:
+                    change()
+
+                seq.iter(changed)(range(abs(delta)))
 
             return (
                 data
