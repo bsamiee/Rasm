@@ -86,8 +86,15 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
     constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
     const float2 uv = uniforms.center + sample.plane * uniforms.texel;
-    const float4 color = uniforms.zoom > 1.0F ? image.sample(nearest, uv) : image.sample(linear, uv);
-    const float4 picture = uniforms.ruler > 0.0F ? float4(color.rgb, 1.0F) : float4(color.rgb * color.a, color.a);
+    const bool straight = uniforms.opaque == 0U && uniforms.associated_alpha == 0U;
+    const auto input = [&] {
+        const float4 color = uniforms.nearest != 0U ? image.sample(nearest, uv) : image.sample(linear, uv);
+        return uniforms.opaque != 0U ? float4(color.rgb, 1.0F) : straight ? premultiply(color) : color;
+    };
+    const auto filtered = [&] {
+        return bilinear(image, uv * float2(texture_extent(image)), metal_wrap_mode_code_black, metal_wrap_mode_code_black, float2(0.0F), [](const float4 color) { return premultiply(color); });
+    };
+    const float4 picture = straight && uniforms.nearest == 0U ? filtered() : input();
     const float4 tinted = blend_normal_premul(picture, uniforms.wash);
     const float2 delta = metal::abs(sample.plane - float2(0.0F, uniforms.baseline));
     const float end = delta.x - uniforms.ruler;

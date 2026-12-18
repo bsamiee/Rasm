@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Metal;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -698,6 +699,11 @@ internal sealed unsafe class DisplayList {
         rhino_inset frame = new() {
             center = Lowered(inset.Center), zoom = Lowered(inset.Zoom), radius = Lowered(inset.Radius), places = Lowered(inset.Places),
             clip = inset.Clip.Map(outline => 1u + Crossed(outline)).IfNone(0u),
+            filter = inset.Filter.Match(Some: filter => filter switch {
+                MTLSamplerMinMagFilter.Nearest => rhino_inset_filter.nearest,
+                MTLSamplerMinMagFilter.Linear => rhino_inset_filter.linear,
+                _ => Failing(Fault.Of(RhinoReason.Unsupported, filter), rhino_inset_filter.automatic),
+            }, None: static () => rhino_inset_filter.automatic),
         };
         return inset switch {
             Primitive.Inset.Model model when model.Viewport.Exists(static id => id == Guid.Empty) || model.Mode.Exists(static id => id == Guid.Empty)
@@ -721,6 +727,7 @@ internal sealed unsafe class DisplayList {
             Primitive.Inset.Texture texture => frame with {
                 texture = (void*)(nint)texture.Surface.Handle,
                 sample = new Vector2d(texture.Sample.Vector.X, texture.Sample.Vector.Y),
+                associated_alpha = texture.Alpha == AlphaConvention.Associated ? 1u : 0u,
             },
         };
     }

@@ -330,6 +330,7 @@ auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, 
                         either(rows.scalars.size(), inset.section, pair * coordinates),
                         inset.clip == 0U ? std::expected<void, values::Rhino_error>{} : outline(),
                         values::require(readable && (surface == nil || inset.image == rhino_handle{}) && !(picture && model), values::Rhino_error::mismatched),
+                        values::require(inset.filter <= rhino_inset_filter_linear && inset.associated_alpha <= 1U, values::Rhino_error::invalid),
                         values::require(ON_Interval::ZeroToOne.Includes(inset.sample.x) && ON_Interval::ZeroToOne.Includes(inset.sample.y), values::Rhino_error::out_of_range));
                 },
                 [&rows](const rhino_label& label) { return check(rows, label); }

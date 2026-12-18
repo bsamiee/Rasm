@@ -1,4 +1,5 @@
 using Metal;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.UI.Editing.Properties;
@@ -173,8 +174,12 @@ public closed record Primitive {
         public ScalarPoint At { get; init; } = ScalarPoint.Origin;
     }
 
+    /// <summary>A clipped image or viewport detail. The widget's fill tints the picture and the stroke marks its edge.</summary>
     public closed record Inset(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Primitive {
         public Seq<LabelPlace> Places { get; init; }
+
+        /// <summary>Defaults to nearest for magnified pixels and textures, and linear otherwise.</summary>
+        public Option<MTLSamplerMinMagFilter> Filter { get; init; }
 
         /// <summary>Simple closed XY outline in the unit square, with Y increasing down the inset.</summary>
         public Option<Curve> Clip { get; init; }
@@ -189,7 +194,10 @@ public closed record Primitive {
 
         public sealed record Pixels(ScalarPoint Center, Scalar Zoom, Scalar Radius, DisplayImage.Pixels Picture, UnitPoint Sample) : Inset(Center, Zoom, Radius);
 
-        public sealed record Texture(ScalarPoint Center, Scalar Zoom, Scalar Radius, IMTLTexture Surface, UnitPoint Sample) : Inset(Center, Zoom, Radius);
+        public sealed record Texture(ScalarPoint Center, Scalar Zoom, Scalar Radius, IMTLTexture Surface, UnitPoint Sample) : Inset(Center, Zoom, Radius) {
+            /// <summary>Alpha association of the supplied texture.</summary>
+            public AlphaConvention Alpha { get; init; } = AlphaConvention.Straight;
+        }
     }
 
     public sealed record Painting(Rasm.UI.View View, ScalarPoint At, Scalar Width) : Primitive;

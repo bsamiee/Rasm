@@ -63,11 +63,14 @@ struct Inset_uniforms {
     float width;
     float spread;
     float opacity;
-    float zoom;
+    uint32_t nearest;
     float ruler;
     float baseline;
     float weight;
     uint32_t clip_count;
+    uint32_t associated_alpha;
+    uint32_t opaque;
+    uint32_t reserved;
 };
 
 static_assert(sizeof(Gradient_mode) == 4U && alignof(Gradient_mode) == 4U);
@@ -106,11 +109,13 @@ static_assert(__builtin_offsetof(Inset_uniforms, radius) == 80U);
 static_assert(__builtin_offsetof(Inset_uniforms, width) == 84U);
 static_assert(__builtin_offsetof(Inset_uniforms, spread) == 88U);
 static_assert(__builtin_offsetof(Inset_uniforms, opacity) == 92U);
-static_assert(__builtin_offsetof(Inset_uniforms, zoom) == 96U);
+static_assert(__builtin_offsetof(Inset_uniforms, nearest) == 96U);
 static_assert(__builtin_offsetof(Inset_uniforms, ruler) == 100U);
 static_assert(__builtin_offsetof(Inset_uniforms, baseline) == 104U);
 static_assert(__builtin_offsetof(Inset_uniforms, weight) == 108U);
 static_assert(__builtin_offsetof(Inset_uniforms, clip_count) == 112U);
+static_assert(__builtin_offsetof(Inset_uniforms, associated_alpha) == 116U);
+static_assert(__builtin_offsetof(Inset_uniforms, opaque) == 120U);
 
 #ifndef __METAL_VERSION__
 }

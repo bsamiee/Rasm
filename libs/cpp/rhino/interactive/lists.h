@@ -702,6 +702,8 @@ typedef struct rhino_burst {
     uint32_t count;
 } rhino_burst;
 
+typedef enum rhino_inset_filter : uint32_t { rhino_inset_filter_automatic, rhino_inset_filter_nearest, rhino_inset_filter_linear } rhino_inset_filter;
+
 typedef struct rhino_inset {
     rhino_place center;
     rhino_scalar zoom;
@@ -717,6 +719,8 @@ typedef struct rhino_inset {
     const void* _Nullable texture;
     rhino_handle image;
     uint32_t clip; // One-based geometry index, or zero for a circle.
+    rhino_inset_filter filter;
+    uint32_t associated_alpha;
 } rhino_inset;
 
 typedef union rhino_primitive_data {

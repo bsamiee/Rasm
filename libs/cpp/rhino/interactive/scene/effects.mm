@@ -902,18 +902,21 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             .ink = rgba(ink),
             .rim = rgba(rim),
             .halo = rgba(look.halo),
-            .wash = rgba(visible(look.fill) ? look.fill : look.halo) * static_cast<float>(std::min(look.dpi / radius, 1.0)),
+            .wash = rgba(look.fill),
             .center = model ? simd_float2{0.5F, 0.5F} : simd_float2{static_cast<float>(inset.sample.x), static_cast<float>(flipped ? 1.0 - inset.sample.y : inset.sample.y)},
             .texel = {static_cast<float>(1.0 / (static_cast<double>(surface.width) * zoom)), static_cast<float>((flipped ? -1.0 : 1.0) / (static_cast<double>(surface.height) * zoom))},
             .radius = static_cast<float>(radius),
             .width = static_cast<float>(width),
             .spread = static_cast<float>(spread),
             .opacity = static_cast<float>(look.opacity),
-            .zoom = static_cast<float>(zoom),
+            .nearest = inset.filter == rhino_inset_filter_nearest || (inset.filter == rhino_inset_filter_automatic && zoom > 1.0) ? 1U : 0U,
             .ruler = static_cast<float>(0.5 * length * scale),
             .baseline = static_cast<float>(baseline),
             .weight = static_cast<float>(look.dpi),
-            .clip_count = static_cast<std::uint32_t>(outline.size() / 3U)
+            .clip_count = static_cast<std::uint32_t>(outline.size() / 3U),
+            .associated_alpha = inset.associated_alpha,
+            .opaque = model ? 1U : 0U,
+            .reserved = 0U
         };
         const auto corner = [&](double across, double down) {
             const simd_float2 xy = screen_of(view, at + ON_2dVector{across, down});
