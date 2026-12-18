@@ -73,8 +73,10 @@ public static class StoreHosting {
 
     extension(IServiceCollection services) {
         public IServiceCollection AddStore(StoreAddress address, Option<string> key = default, Option<ExecutionPolicy> policy = default) {
-            object registration = new();
             string? name = key.ValueUnsafe();
+            _ = Fault.Unless(!services.Any(descriptor => descriptor.ServiceType == typeof(Store) && Equals(descriptor.ServiceKey, name)),
+                DataReason.Taken, (Service: typeof(Store), Key: key)).ThrowIfFail();
+            object registration = new();
             ExecutionPolicy execution = policy.Fold(new ExecutionPolicy(Trace: s_source), static (seed, stated) => stated with { Trace = stated.Trace || seed.Trace });
             return services
                 .AddKeyedSingleton(registration, (provider, _) => new StoreHost(
@@ -118,10 +120,10 @@ public static class StoreHosting {
 
         public IServiceCollection AddTieredCache(TieredCacheAddress address, Option<ExecutionPolicy> policy = default)
             => services
+                .AddStore(address, address.Name, policy)
                 .AddKeyedSingleton(address.Name, (provider, _) => CacheTiers.Create(address with { Telemetry = Telemetry(provider) }).ThrowIfFail())
                 .AddKeyedSingleton<HybridCache>(address.Name, static (provider, name) => new FusionHybridCache(provider.GetRequiredKeyedService<CacheTiers>(name).Cache))
-                .AddSingleton(provider => provider.GetRequiredKeyedService<HybridCache>(address.Name))
-                .AddStore(address, address.Name, policy);
+                .AddSingleton(provider => provider.GetRequiredKeyedService<HybridCache>(address.Name));
     }
 
     private static Option<(StackExchangeRedisInstrumentation Tracing, ILoggerFactory Loggers)> Telemetry(IServiceProvider provider)

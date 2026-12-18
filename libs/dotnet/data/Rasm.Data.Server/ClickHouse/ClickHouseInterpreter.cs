@@ -39,6 +39,10 @@ internal sealed class ClickHouseDatabase {
     internal int KeyBatchSize { get; }
 
     internal IO<DataConnection> Rows => IO.lift(() => new DataConnection(_rows));
+
+    internal IO<DataConnection> Reconciliation
+        => IO.lift(() => new DataConnection(_rows.UseConnectionFactory(ClickHouseTypes.Provider,
+            _ => new ClickHouseConnection(new ClickHouseClientSettings(Source.Settings) { UseSession = true, SessionId = null }))));
 }
 
 internal sealed class ClickHouseBatch(DataConnection connection) {
@@ -104,13 +108,8 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         }));
 
     protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
-        => Unbatched<StoreSchema>(mode, None).Map(_ => use(() => new ClickHouseClient(
-                new ClickHouseClientSettings(database.Source.Settings) { UseSession = true, SessionId = Guid.NewGuid().ToString() }))
-            .Bind(client => IO.lift(() => new DataConnection(new DataOptions()
-                    .UseMappingSchema(database.Mapping)
-                    .UseConnection(ClickHouseTypes.Provider, new ClickHouseConnection(client), disposeConnection: true)))
-                .Using(session => ClickHouseSchema.Reconcile(database, session, mode)))
-            .Bracket()
+        => Unbatched<StoreSchema>(mode, None).Map(_ => database.Reconciliation
+            .Using(session => ClickHouseSchema.Reconcile(database, session, mode))
             .MapFail(static error => Faulted(typeof(StoreSchema), error))
             .Map(IO.pure));
 
