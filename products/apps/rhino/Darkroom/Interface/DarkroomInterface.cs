@@ -223,7 +223,7 @@ internal static class DarkroomInterface {
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
 public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPanel>(document), IDefined<HostView.Panel> {
     internal static RhinoInterface<DarkroomState> Interface { get; } =
-        new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Of) { Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of, PointerDepth = true };
+        new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Of) { Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of };
 
     public static HostView.Panel Definition { get; } = Interface.Panel with {
         Presentation = Interface.Panel.Presentation with { Name = nameof(Darkroom), Caption = nameof(Darkroom) },

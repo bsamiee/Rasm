@@ -89,6 +89,7 @@ internal static class DarkroomPanes {
                 Row.Show<DarkroomState>(nameof(Tiles), room => Rail(room, state.Format.Culture, session, theme)),
             ],
         }) {
+        Style = new(StyleRole.Flex),
         Tier = Tier.Strip,
         WhileHidden = true,
         Shown = static (_, session) => session.Panel != PanelState.Closed,
