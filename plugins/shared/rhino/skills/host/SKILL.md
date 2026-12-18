@@ -62,18 +62,37 @@ Slots can change owners, and writes check their document:
 
 ## [04]-[COMPUTE]
 
-Install Hops through Rhino's Package Manager. On Rhino 9.2 or later for Mac, open Grasshopper and select Solver → Hops → Use local rhino.compute instance. Hops 9.0.2 starts the loopback proxy and manages its workers. [McNeel setup](https://discourse.mcneel.com/t/hops-9-0-2-rhino-compute-now-runs-on-your-mac/225751)
+Install Hops through Rhino's Package Manager. On Rhino 9.2 or later for Mac, select File → Preferences → Solver → Hops → Use local rhino.compute instance in Grasshopper. Hops manages a proxy and separate Rhino workers. [Mac setup](https://discourse.mcneel.com/t/hops-9-0-2-rhino-compute-now-runs-on-your-mac/225751)
 
-- Send `.gh` and `.ghx` definitions through Hops. Read `/io` for the port contract and export the last solve request when replaying Model Objects
-- Evaluate `.ghz` in Grasshopper 2 following [03]. The Compute worker loads classic Grasshopper for its definition endpoint
-- Address the proxy, normally port 6500. A remote caller can forward that loopback port over SSH to the licensed Mac
-- `/healthcheck` covers the proxy, `/activechildren` can report zero while idle, and `/version` can start Rhino
-- If the worker answers directly while the proxy times out, inspect `$TMPDIR/Compute/Logs`
+Use the configured proxy URL from desktop, VM, or container clients. Hops usually listens on loopback port 6500. Forward it over SSH when the client cannot reach it. Forwarded calls use the original worker and its license. An independent Linux worker uses McNeel's `rhino-compute` package and core-hour billing. [Linux setup](https://developer.rhino3d.com/guides/compute/compute-linux-getting-started/)
+
+### [04.1]-[GEOMETRY_CLIENTS]
+
+Use `rhino3dm` for archive reads and local openNURBS geometry. Use Compute when the calculation requires RhinoCommon on a worker. Read `/sdk` on that worker for available operations and use `RhinoComputeKey` when the proxy requires a key. [Compute features](https://developer.rhino3d.com/guides/compute/features/)
+
+- .NET -> use `/sdk/csharp` from the chosen worker for `RhinoCompute.cs` and operation signatures
+- Python -> set `compute_rhino3d.Util.url` and `Util.apiKey`
+- JavaScript or TypeScript -> set `compute-rhino3d` fields `url` and `apiKey`
+
+Python and JavaScript clients concatenate the base URL and endpoint, so end the configured base URL with `/`. Their settings and .NET's `ComputeServer` settings apply to the process or module. Set them once for a single endpoint. For requests to different workers from one service, use URL and key per request through its HTTP client. The generated .NET client uses synchronous `HttpWebRequest`. Use its method signatures with an asynchronous HTTP client where calls need cancellation or run in a shared service. [McNeel .NET guide](https://developer.rhino3d.com/guides/compute/compute-net-getting-started/)
+
+Prefer explicit method overload routes. POST a positional argument array with the receiver first for an instance call. When the method returns `ref` or `out` values, read the result first and the remaining slots in signature order. Keep the source model's units and tolerances with the request.
+
+### [04.2]-[GRASSHOPPER_DEFINITIONS]
+
+POST `.gh` or `.ghx` as base64 `algo` to `/io` for named ports and `supporteddataformats`. A server-readable definition can use `pointer`. POST the same definition and named inputs to `/grasshopper`. For a capture replayed on another worker, use inline `algo` and clear `pointer` so a cached or remote definition cannot take priority. Grasshopper 2 `.ghz` files use the Grasshopper 2 evaluator. [Definition endpoints](https://github.com/mcneel/compute.rhino3d/blob/9.x/src/compute.geometry/ResthopperEndpoints.cs)
+
+- JSON trees -> use McNeel's `EvaluateDefinition` in Python or `evaluateDefinition` in JavaScript for `values` trees
+- Native Grasshopper trees -> export Last Solve request from Hops and replay `dataformat: 1` with `values-grasshopper` intact
+
+Native values use the Grasshopper archive codec and worker-side plug-ins supplying their data types. Read `values-grasshopper.Data` when present, even when a response reports `dataformat: 0`. Keep branch paths, null slots, object IDs, attributes and units through the application boundary. [Schema](https://github.com/mcneel/compute.rhino3d/blob/9.x/src/compute.geometry/IO/Schema.cs) · [Tree codec](https://github.com/mcneel/compute.rhino3d/blob/9.x/src/compute.geometry/IO/GhPath.cs)
+
+### [04.3]-[DIAGNOSTICS]
+
+- Use `/healthcheck` for the proxy, `/activechildren?initialize=false` for worker count, and `/version` to exercise startup
+- Read HTTP status and the response body, including Grasshopper `errors` in a successful HTTP response
+- Worker responds while the macOS proxy stalls -> inspect `$TMPDIR/Compute/Logs` for socket discovery in Hops 9.0.2
 - Compare returned geometry, object IDs, units and attributes against the source
-
-On macOS 27, stock Hops 9.0.2 can miss healthy workers when its listener query sees only its own sockets.
-
-For an independent Linux worker, use McNeel's `rhino-compute` package on Ubuntu Server 24.04 or Amazon Linux 2023 with core-hour billing. [Linux setup](https://developer.rhino3d.com/guides/compute/compute-linux-getting-started/)
 
 ## [05]-[SDK_BEHAVIOR]
 
