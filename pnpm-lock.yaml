@@ -1074,6 +1074,7 @@ patchedDependencies:
   ppu-paddle-ocr@6.12.0: 27e07ee1282954ca459980e2e013fc8276c80dc3ac8eaf34cda58bd1c156b26d
   spectral.js@3.0.0: bab6db74aec727b9445b1f156020fc6f776243e5ab4e836695b2ef4652256141
   stylelint-order@9.0.0: dda157e793c0ed1015c514ae556f4187dbce066b711158464f052866c85610ca
+  svg-path-commander@2.4.3: a14a6bf6a76894e6578102edbcad6bba27b7665426623f94beb00236757ea34c
   unplugin-macros@0.23.4: c6f68fe6d3cfeeb75cce1f157051353262b6d2699a34694770d12560239e0e2e
   woff-lib@0.1.0: e8a782154455586d56610d43d0f1d9c70b4f5158193cf16d67995c473361ecdb
 
@@ -2273,7 +2274,7 @@ importers:
         version: 1.0.0-rc.2(patch_hash=67b55623c0883eeb3d10ea0420884bdad9b43f089e076fe3cf2e6b3ed3d6c979)(@napi-rs/canvas@1.2.1)
       svg-path-commander:
         specifier: 'catalog:'
-        version: 2.4.3
+        version: 2.4.3(patch_hash=a14a6bf6a76894e6578102edbcad6bba27b7665426623f94beb00236757ea34c)
       transformation-matrix:
         specifier: 'catalog:'
         version: 3.1.0
@@ -24355,7 +24356,7 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
-  svg-path-commander@2.4.3:
+  svg-path-commander@2.4.3(patch_hash=a14a6bf6a76894e6578102edbcad6bba27b7665426623f94beb00236757ea34c):
     dependencies:
       '@thednp/dommatrix': 3.1.7
 

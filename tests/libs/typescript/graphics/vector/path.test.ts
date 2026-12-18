@@ -55,6 +55,13 @@ describe(Path, () => {
         assert.deepStrictEqual(Schema.decodeSync(Path.Svg)(drawn.toSvg()), drawn);
     });
 
+    it('starts a drawing command after a closepath where the closed subpath started', () => {
+        assert.deepStrictEqual(Schema.decodeSync(Path.Svg)('M 3 4 h 5 v 5 z v 2 z').contours, [
+            { start: Point.of(3, 4), segments: [Path.Command.Line({ to: Point.of(8, 4) }), Path.Command.Line({ to: Point.of(8, 9) })], closed: true },
+            { start: Point.of(3, 4), segments: [Path.Command.Line({ to: Point.of(3, 6) })], closed: true },
+        ]);
+    });
+
     it('refuses text that is not path data', () => {
         assert.isTrue(Result.isFailure(Schema.decodeResult(Path.Svg)('not a path')));
     });
