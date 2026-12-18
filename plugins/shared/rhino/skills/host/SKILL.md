@@ -20,7 +20,7 @@ Tools load through ToolSearch as `mcp__plugin_rhino_rhino-mcp-platform__<tool>`:
 - `run_csharp` compiles C# 10 on Rhino's main thread, and `#r "<assembly>"` goes below line 1, where its server inserts `using` lines
 - `g2_apply_graph` opens the Grasshopper 2 editor where none is open, then places, connects, and solves a whole definition in one call
 
-Members come from installed assemblies, with `/Applications/Rhino 9.app/Contents/Frameworks/RhCore.framework/Versions/A/Resources` as `<rhcore>`:
+On macOS, look up installed members under `<rhino-app>/Contents/Frameworks/RhCore.framework/Resources`, abbreviated `<rhcore>`.
 - Referenced build of a project -> `inspect_external_assembly` of `roslyn-codelens`, `mode` `namespace` with one `namespaceFilter`
 - Installed RhinoCommon -> `ilspycmd -t <Namespace.Type> <rhcore>/RhinoCommon.dll`
 - Installed Grasshopper 2 -> `ilspycmd -t <Namespace.Type> <rhcore>/ManagedPlugIns/Grasshopper2Plugin.rhp/Grasshopper2.dll`
@@ -29,8 +29,8 @@ Members come from installed assemblies, with `/Applications/Rhino 9.app/Contents
 
 Sessions run in order:
 1. `dotnet run scripts/Instances.cs` lists each Rhino with its slots, documents, and Grasshopper 2 documents
-2. With none listed, `open -g -a "Rhino 9" --args -nosplash` opens an untitled document in the background, which the router adopts as a slot
-3. `close_doc` saves the task's document to `path` or discards it, and Rhino then quits with no prompt
+2. With none listed, `open -g -a "<rhino-app>" --args -nosplash` opens an untitled document in the background for the router to adopt
+3. Use `close_doc` to close the task's document. Pass `path` to save first, or omit it to discard the document
 
 Rhino and its router follow host rules:
 - Documents hold the listener a slot names, and a Rhino opened from Dock or Finder waits at its Start window with no document
@@ -38,7 +38,8 @@ Rhino and its router follow host rules:
 - Tool calls with no slot listed start a Rhino that takes focus, and one already at its Start window fails that start with `startup_timeout`
 - Listeners start where RhinoAI's MCP auto-load option is on and one of its agents is enabled, or where `RHINO_MCP_AUTOSTART_PORT` holds a value
 - Start, progress, Settings, and About panels hide while Rhino is inactive, and a window capture still shows them
-- Quits with an edited document ask in a file panel, where Delete discards
+- `close_slot` closes a router-started process. Closing an adopted process goes through its application and can prompt to save
+- Rhino 9.4 on macOS can ignore viewport hover in the background. Observe the expected widget state after delivery
 
 Slots can change owners, and writes check their document:
 - Resolve the `RhinoDoc` by full path and a known object ID inside the `run_csharp` call that writes it
