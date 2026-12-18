@@ -115,6 +115,7 @@ public sealed class OperationTests(Fixtures fixtures) {
         } finally {
             _ = released.Release();
         }
+
         await stopping.WaitAsync(token);
     }
 

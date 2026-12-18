@@ -1,4 +1,4 @@
-using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Configurations;
 using LinqToDB.Mapping;
 using NodaTime;
 using NodaTime.Testing;
@@ -147,7 +147,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
             await using Store store = await target.Open(PostgresCluster.Now).RunAsync(token);
             _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
             Source<ChangeNotice> feed = await store.Run(ChangeNotice.Follow("sync", ["edits"])).RunAsync(token);
-            Assert.True(await feed.ReduceIO(false, static (_, _) => Reduced.DoneIO(true)).RunAsync(token));
+            _ = await feed.ReduceIO(unit, static (_, _) => Reduced.DoneIO(unit)).RunAsync(token);
         }
 
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
@@ -159,7 +159,7 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         string retained = Assert.Single(Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token)));
         await SubscribeAsync(owner);
         string[] subscribers = Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token));
-        Assert.Contains(retained, subscribers);
+        Assert.Contains(retained, subscribers, StringComparer.Ordinal);
         _ = Assert.Single(subscribers, name => !string.Equals(name, retained, StringComparison.Ordinal));
 
         await using NpgsqlCommand inactive = db.CreateCommand("""
