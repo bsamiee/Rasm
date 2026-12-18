@@ -122,7 +122,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
                && (!Sites.IsEmpty || PreferredDirection.Exists(static direction => direction.IsValid && direction.Length > 0d)),
                RhinoReason.OutOfRange, (Radius, CaptionGap, Sites.Count))
            let format = RhinoQuantities.Of(view.Document, Viewports.SpaceIn(viewport), coordinates: true)
-           let written = (Readout readout) => readout.Written(format, ScalarScope.Still)
+           let written = new Func<Readout, string>(readout => readout.Written(format, ScalarScope.Still))
            let caption = Captioned(theme, written)
            from widget in Sited(viewport, dpi, caption, theme.Points(Gap.Row))
                .Traverse(site => Drawn(viewport, theme, dpi, site, caption, written)).As()
@@ -219,7 +219,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
             return sites.Map(site => new Vector2d(double.Clamp(site.X, left, right), double.Clamp(site.Y, bottom, top)))
                 .MinBy(shift => (clear.Exists(point => Overlap(point - shift) > 0d),
                     avoided.Map(point => double.Max(0d, Overlap(point - shift))).Max(0d),
-                    preferred.Map(axis => shift.Length > 0d ? 1d - (axis * shift) / shift.Length : 1d).IfNone(0d), shift.Length));
+                    preferred.Map(axis => shift.Length > 0d ? 1d - axis * shift / shift.Length : 1d).IfNone(0d), shift.Length));
         }
     }
 
